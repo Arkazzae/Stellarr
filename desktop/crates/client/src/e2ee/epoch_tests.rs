@@ -58,6 +58,8 @@ struct Stand {
     log: Vec<(String, String, Value)>,
     // The codes of the refusals given, in order.
     refused: Vec<String>,
+    // Whether this session can register a device, as the server lets it.
+    devices: bool,
 }
 impl Stand {
     fn new(keys: Value, f: &Value) -> Arc<Mutex<Self>> {
@@ -76,6 +78,7 @@ impl Stand {
             reads: 0,
             log: vec![],
             refused: vec![],
+            devices: false,
         };
         // The web's epoch, as the server lists it.
         if stand.keys["currentEpoch"].is_object() {
@@ -249,6 +252,24 @@ impl Stand {
                 (200, json!({"messages":[],"nextCursor":null}))
             }
             ("GET", "/api/me/encryption/backup") => (200, self.params.clone()),
+            // As `register_device` (api/crates/server/src/encryption/account.rs):
+            // the same key again is the same device; a new one is listed
+            // among the keys every epoch must cover.
+            ("POST", "/api/me/encryption/devices") if self.devices => {
+                let again = self.account["device"]["publicKey"] == body["publicKey"];
+                if !again {
+                    let id = crate::new_message_id();
+                    self.account["device"] = json!({"id":id,"algorithm":"x25519","publicKey":body["publicKey"],"label":body["label"]});
+                    self.keys["currentDeviceKeyId"] = json!(id);
+                    self.keys["recipients"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"kind":"device","userId":me,"keyId":id,"algorithm":"x25519"}));
+                }
+                let mut device = self.account["device"].clone();
+                device["current"] = json!(true);
+                (if again { 200 } else { 201 }, device)
+            }
             ("POST", "/api/me/encryption/backup/unlock") => (200, self.answer.clone()),
             ("GET", p) if p.contains("/encryption/epochs?after=") => {
                 let after: u64 = p.rsplit('=').next().unwrap().parse().unwrap();
@@ -1103,6 +1124,45 @@ async fn an_epoch_for_a_key_never_seen_here_opens_under_a_code_that_may_be_read(
     chat.verify();
     assert_eq!(chat.unlock("").await, Ok(true));
     assert!(chat.vault.reader(&chat.id, &old).is_err());
+}
+
+#[tokio::test]
+async fn this_session_is_registered_as_a_device_as_on_the_web() {
+    // As the web's ensureDevice (client.ts 344–383): a new key when none is
+    // registered, and the key kept here refreshed once a session.
+    let mut chat = Chat::new(false).await;
+    chat.stand.lock().unwrap().devices = true;
+    let registered = |chat: &Chat| {
+        chat.stand
+            .lock()
+            .unwrap()
+            .posts("/api/me/encryption/devices")
+    };
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let first = registered(&chat);
+    assert_eq!(first.len(), 1);
+    // The next message goes under an epoch that covers it.
+    sent(chat.send("with this device").await, "with this device");
+    let device = chat.stand.lock().unwrap().account["device"]["id"].clone();
+    let made = chat.epochs();
+    assert_eq!(made.len(), 1);
+    assert!(
+        made[0]["deviceKeyIds"]
+            .as_array()
+            .unwrap()
+            .contains(&device)
+    );
+    // Opened again in this session: nothing more.
+    assert_eq!(chat.unlock("").await, Ok(true));
+    assert_eq!(registered(&chat).len(), 1);
+    // After a restart the kept key is registered again, as the same device.
+    let locker = std::mem::take(&mut chat.vault.locker);
+    chat.vault = Vault::new(locker);
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let again = registered(&chat);
+    assert_eq!(again.len(), 2);
+    assert_eq!(again[1]["publicKey"], first[0]["publicKey"]);
+    assert_eq!(chat.stand.lock().unwrap().account["device"]["id"], device);
 }
 
 #[tokio::test]

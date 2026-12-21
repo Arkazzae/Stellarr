@@ -606,6 +606,8 @@ pub(crate) struct Vault {
     pub(crate) opened: Option<String>,
     replacement: Option<setup::Pending>,
     device: Option<PrivateKey>,
+    // This session's device was registered or refreshed once.
+    device_refreshed: bool,
     unlocked: Option<Unlocked>,
     // The epoch the last send or call went out with, or the current one at
     // the unlock when it was made for exactly today's keys. Only a guess:
@@ -683,7 +685,46 @@ impl Vault {
         let account = Self::account(api).await?;
         let same = self.account.as_ref() == Some(&account);
         self.account = Some(account);
+        // This session's own registration is no change: the account is
+        // read again as it now stands.
+        match self.ensure_device(api).await {
+            Ok(true) => self.account = Some(Self::account(api).await?),
+            Err(crate::SESSION) => return Err(crate::SESSION),
+            _ => {}
+        }
         Ok(!same)
+    }
+
+    // As the web's ensureDevice (client.ts 344–383): an account with keys
+    // has this session as one of its devices, under the key kept here or a
+    // new one. The same key again only refreshes its label and last-seen
+    // time, once a session. A full device list or an account without keys
+    // leaves it unregistered. Whether a new device was registered.
+    async fn ensure_device(&mut self, api: &Api) -> ResultWire<bool> {
+        let Some(account) = &self.account else {
+            return Ok(false);
+        };
+        if !account["accountKey"].is_object() {
+            return Ok(false);
+        }
+        if let Some((key, public)) = self.locker.device()
+            && account["device"]["publicKey"] == public.as_str()
+        {
+            self.device = Some(key);
+            if !self.device_refreshed {
+                self.device_refreshed = true;
+                setup::register_device(api, &public).await?;
+            }
+            return Ok(false);
+        }
+        let (key, public, raw) = setup::device_key()?;
+        if setup::register_device(api, &public).await?.is_none() {
+            return Ok(false);
+        }
+        self.locker.keep_device(&public, raw.as_ref()).await;
+        self.device = Some(key);
+        self.device_refreshed = true;
+        Ok(true)
     }
 
     pub(crate) fn tracked(&self) -> bool {
@@ -1148,12 +1189,20 @@ impl Vault {
         // code. Reading checks each epoch against the codes confirmed here.
         let confirmed = !self.locker.trust.changed(peer, &pin);
         let account = Self::account(api).await?;
+        let read = self.account.replace(account);
+        // A device registered now changes the keys: they are read again.
+        match self.ensure_device(api).await {
+            Ok(true) => return Err(MOVED),
+            Err(crate::SESSION) => return Err(crate::SESSION),
+            _ => {}
+        }
+        let account = self.account.as_ref().ok_or(LOCKED)?;
         if account["accountKey"] != keys["self"]["accountKey"]
             || account["device"]["id"] != keys["currentDeviceKeyId"]
         {
+            self.account = read;
             return Err(LOCKED);
         }
-        self.account = Some(account);
         let own = &keys["self"]["accountKey"];
         let private = match opened {
             Some((key, private)) if key == own => &*private,

@@ -20,7 +20,7 @@ An encrypted call follows the conversation's keys as the web's does (`callCrypto
 
 ## Keys kept on this device
 
-After the recovery code opens the account backup, or after setup or a backup change, desktop keeps the validated backup payload on this device. An encryption device key registered by a backup change is kept the same way. Entering the recovery code again always opens the server backup and replaces the kept copy.
+After the recovery code opens the account backup, or after setup or a backup change, desktop keeps the validated backup payload on this device. This session's encryption device key is kept the same way. As on web (`client.ts` 344–383), opening an encrypted conversation or a change to the account registers this session as one of the account's encryption devices, under the key kept here or a new one, and refreshes it once a session. A full device list leaves it unregistered. A new device appears under **Szyfrowanie**, and the next message or call makes a conversation key that covers it. Entering the recovery code again always opens the server backup and replaces the kept copy.
 
 Opening an encrypted direct conversation tries the kept key first, without the code. Only when nothing is kept does the conversation wait for the recovery code. A try without the code never reaches the server backup, so it costs no unlock attempt.
 

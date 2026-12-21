@@ -381,6 +381,34 @@ pub(super) struct Pending {
     created: std::time::Instant,
 }
 
+/// Registers this session's device key, as the web's registerDevice. The
+/// same key again answers with the same device. None when the account has
+/// no keys or its device list is full.
+pub(super) async fn register_device(api: &Api, public: &str) -> ResultWire<Option<Value>> {
+    let url = format!("{}/api/me/encryption/devices", api.origin);
+    let body = json!({"algorithm":"x25519","publicKey":public,"label":"Stellarr Desktop"});
+    let response = (api.session(api.client.post(url)).json(&body).send())
+        .await
+        .map_err(|_| NETWORK)?;
+    let status = response.status().as_u16();
+    if status >= 400 && status != 401 {
+        let refusal: Value = http::decode(response).await.unwrap_or(Value::Null);
+        if matches!(
+            refusal["code"].as_str(),
+            Some("device-limit" | "account-key-missing")
+        ) {
+            return Ok(None);
+        }
+        return http::status(status).map(|_| None);
+    }
+    http::status(status)?;
+    let device: Value = http::decode(response).await?;
+    if device["current"] != true || device["publicKey"] != public || device["algorithm"] != "x25519"
+    {
+        return Err(LOCKED);
+    }
+    Ok(Some(device))
+}
 // A device key from raw bytes, so this device can keep it between sign-ins.
 pub(super) fn device_key() -> ResultWire<(PrivateKey, String, Zeroizing<[u8; 32]>)> {
     let raw = random::<32>()?;

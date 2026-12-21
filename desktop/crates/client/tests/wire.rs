@@ -77,6 +77,9 @@ impl Server {
         self.respond(stream, path, Some(data))
     }
     fn respond(&self, stream: TcpStream, path: &str, data: Option<Value>) -> Value {
+        self.answer(stream, path, "200 OK", data)
+    }
+    fn answer(&self, stream: TcpStream, path: &str, status: &str, data: Option<Value>) -> Value {
         let mut reader = BufReader::new(stream);
         let mut first = String::new();
         reader.read_line(&mut first).unwrap();
@@ -112,7 +115,7 @@ impl Server {
         let data = data.to_string();
         write!(
             reader.into_inner(),
-            "HTTP/1.1 200 OK\r\n{cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{data}",
+            "HTTP/1.1 {status}\r\n{cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{data}",
             data.len()
         )
         .unwrap();
@@ -1140,6 +1143,11 @@ fn account_echo_timeout_and_reconnect_revalidation() {
         account,
         json!({"accountKey":{"keyId":"replaced"},"recoveryVersion":2}),
     );
+    // As the web's ensureDevice, an account with keys registers this
+    // session; a full device list leaves it unregistered.
+    let devices = "POST /api/me/encryption/devices";
+    let full = json!({"code":"device-limit"});
+    server.answer(server.accept(), devices, "409 Conflict", Some(full));
     server.reply(server.accept(), "GET /api/channels/general/messages", page);
     server.reply(server.accept(), sync, journal);
     loop {

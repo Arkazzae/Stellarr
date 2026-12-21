@@ -16,6 +16,9 @@ const [keys,epoch,pin,recovery,messages,bytes] = await Promise.all(['keys','epoc
 const b64 = bytes.toBase64;
 const code = '12345678-90ABCDEF-12345678-90ABCDEF-12345678-90ABCDEF-12345678-90ABCDEF';
 let conversationId = crypto.randomUUID();
+// What the test tells the live web client: the conversation, people, keys
+// and the devices an epoch must cover.
+let ids = {};
 const epochId = crypto.randomUUID();
 const wire=obj=>Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,v instanceof Uint8Array?b64(v):v]));
 const live=process.argv.includes('--interop');
@@ -40,7 +43,7 @@ if (live) {
   const peerBackup=await pin.sealBackup(recovery.encodeKeyBackup(await keys.exportPrivateKey(peer.privateKey)),recovery.recoveryCredential(recovery.generateRecoveryCode()));
   const setup=(account,box)=>({algorithm:'x25519',publicKey:b64(account.publicKey),backup:{version:2,...wire(box)}});
   respond({guest:setup(self,backup),owner:setup(peer,peerBackup)});
-  const ids=await receive();
+  ids=await receive();
   conversationId=ids.id;
   self.userId=ids.guest;
   peer.userId=ids.owner;
@@ -53,7 +56,7 @@ const {key}=await epoch.deriveAccountEpoch(seed,peer,self,conversationId,epochId
 const encrypted=await messages.encryptPayload(key,{conversationId,epochId,authorId:peer.userId},{v:1,text:'Zażółć 🌌',attachments:[]});
 if (live) {
   const other=await epoch.wrapEpochKey(bytes.concatBytes(seed,self.publicKey),peer.publicKey,{conversationId,epochId,recipientKeyId:peer.keyId});
-  respond({epoch:{epochId,version:2,previousEpochId:null,envelopes:[wire(envelope),wire(other)],deviceKeyIds:[]},message:{epochId,...wire(encrypted)}});
+  respond({epoch:{epochId,version:2,previousEpochId:null,envelopes:[wire(envelope),wire(other)],deviceKeyIds:ids.devices??[]},message:{epochId,...wire(encrypted)}});
   const reply=await receive();
   const plain=await messages.decryptPayload(key,{conversationId,epochId,authorId:self.userId},bytes.fromBase64(reply.iv),bytes.fromBase64(reply.ciphertext));
   if (plain.text!=='Rust → web' || plain.attachments.length!==0) throw new Error('Invalid desktop payload');

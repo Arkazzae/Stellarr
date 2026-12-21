@@ -207,9 +207,33 @@ async fn exercise(encrypted: bool) {
             .await
             .unwrap();
         let peer = &request.user.id;
-        writeln!(input,"{}",json!({"id":id,"guest":guest["id"],"owner":peer,"guestKey":guest_key["accountKey"]["keyId"],"ownerKey":owner_key["accountKey"]["keyId"]})).unwrap();
-        let wire = read();
         let base = format!("{origin}/api/social/conversations/{id}");
+        // This session registers as one of the guest's encryption devices
+        // once the account has keys, as the web's ensureDevice does, and an
+        // epoch the web makes covers the devices the key directory lists.
+        let mut devices = Vec::new();
+        for _ in 0..150 {
+            let keys = owner.get(format!("{base}/encryption/keys")).send().await;
+            let keys: Value = keys
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let listed = keys["recipients"].as_array().unwrap().iter();
+            devices = listed
+                .filter(|r| r["kind"] == "device")
+                .map(|r| r["keyId"].clone())
+                .collect();
+            if !devices.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(devices.len(), 1, "this session as the guest's device");
+        writeln!(input,"{}",json!({"id":id,"guest":guest["id"],"owner":peer,"guestKey":guest_key["accountKey"]["keyId"],"ownerKey":owner_key["accountKey"]["keyId"],"devices":devices})).unwrap();
+        let wire = read();
         {
             let client = &owner;
             let action = "request";
