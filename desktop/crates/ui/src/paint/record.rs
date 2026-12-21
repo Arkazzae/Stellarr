@@ -71,6 +71,8 @@ pub(super) struct Recorder {
     pub(super) images: Vec<u8>,
     /// Pictures this frame left out because the sprite space was full.
     pub(super) refused: usize,
+    /// This frame's videos, each at the index of its placeholder command.
+    pub(super) videos: Vec<super::Video>,
     commands: Vec<Command>,
     atlas: Vec<u8>,
     hot: Box<[CachedGlyph]>,
@@ -97,6 +99,7 @@ impl Recorder {
             overflowed: false,
             images: Vec::new(),
             refused: 0,
+            videos: Vec::new(),
             commands: Vec::with_capacity(1024),
             atlas: vec![0; (SIDE * rows) as usize],
             hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
@@ -245,6 +248,7 @@ impl Surface {
         rec.commands.clear();
         rec.images.clear();
         rec.refused = 0;
+        rec.videos.clear();
         rec.dirty = 0..0;
         rec.clean = rec.revision;
         // Arbitrary caller-owned mask slices cannot serve as persistent keys.
