@@ -336,6 +336,32 @@ pub fn profile_date(iso: &str) -> Option<String> {
         En => date.strftime("%-d %B %Y").to_string(),
     })
 }
+/// The day as settings panes write it, the web's `formatShortDate`:
+/// "6.03.2026" in Polish and German, "6/03/2026" in English, in local
+/// time, and nothing for a date that does not parse.
+pub fn short_date(iso: &str) -> String {
+    short_date_in(iso, system(), crate::language::current())
+}
+fn short_date_in(iso: &str, zone: &TimeZone, locale: crate::language::Locale) -> String {
+    use crate::language::Locale::*;
+    let date = match iso.parse::<Timestamp>() {
+        Ok(at) => at.to_zoned(zone.clone()).date(),
+        Err(_) => match iso.parse::<Date>() {
+            Ok(day) => day,
+            Err(_) => return String::new(),
+        },
+    };
+    let mark = match locale {
+        En => '/',
+        Pl | De => '.',
+    };
+    format!(
+        "{}{mark}{:02}{mark}{}",
+        date.day(),
+        date.month(),
+        date.year()
+    )
+}
 /// Coarse age under a name in a list, as the web client's `formatAgo`.
 pub fn ago(iso: &str) -> Option<String> {
     ago_at(iso, Timestamp::now())
@@ -510,6 +536,27 @@ mod tests {
         ] {
             assert_eq!(stamp(invalid), invalid);
         }
+    }
+
+    #[test]
+    fn short_dates_follow_the_web() {
+        use crate::language::Locale::*;
+        let warsaw = TimeZone::get("Europe/Warsaw").unwrap();
+        // Late on 30 November in UTC is already 1 December in Warsaw.
+        assert_eq!(
+            short_date_in("2026-11-30T23:30:00Z", &warsaw, Pl),
+            "1.12.2026"
+        );
+        assert_eq!(
+            short_date_in("2026-03-06T12:00:00Z", &warsaw, En),
+            "6/03/2026"
+        );
+        assert_eq!(
+            short_date_in("2026-03-06T12:00:00Z", &warsaw, De),
+            "6.03.2026"
+        );
+        assert_eq!(short_date_in("2026-03-06", &warsaw, Pl), "6.03.2026");
+        assert_eq!(short_date_in("not a date", &warsaw, Pl), "");
     }
 
     #[test]

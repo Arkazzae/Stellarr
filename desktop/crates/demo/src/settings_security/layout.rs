@@ -123,6 +123,8 @@ pub(super) fn button_width(label: &str) -> u32 {
 }
 
 /// A row of a card: icon, title, detail and an optional action on the right.
+/// The detail is `small` px: 12 under `.sec-copy`, 13 in the session,
+/// device and history lists.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row(
     f: &mut Flow,
@@ -130,7 +132,7 @@ pub(super) fn row(
     w: u32,
     glyph: &'static str,
     title: &str,
-    detail: &str,
+    (detail, small): (&str, u32),
     detail_color: Color,
     action: Option<(Target, &str, Tone)>,
 ) {
@@ -145,7 +147,7 @@ pub(super) fn row(
     f.list.push(Piece::Icon(glyph, x, top + 2, 18, LILAC));
     let mut y = f.para(x + 30, top, text_w, title, 14, INK);
     if !detail.is_empty() {
-        y = f.para(x + 30, y + 2, text_w, detail, 13, detail_color);
+        y = f.para(x + 30, y + 2, text_w, detail, small, detail_color);
     }
     if let Some((target, label, tone)) = action {
         let r = if narrow {
@@ -163,8 +165,10 @@ pub(super) fn row(
     f.y = y.max(top + 22);
 }
 
+/// The web's `formatShortDate`, "1.12.2026", as every security list
+/// writes its dates.
 pub(super) fn date(value: &str) -> String {
-    stellarr_client::chat_ops::agenda::clock::stamp(value)
+    stellarr_client::chat_ops::agenda::clock::short_date(value)
 }
 
 /// The strength meter's three bars: lit up to `score`, coloured by it.

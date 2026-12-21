@@ -179,7 +179,7 @@ impl ChatScene {
                         web!("security.method.remove"),
                         Tone::Danger,
                     );
-                    row(f, x, w, glyph, &title, &detail, DIM, Some(remove));
+                    row(f, x, w, glyph, &title, (&detail, 12), DIM, Some(remove));
                     rule(f, x, w);
                 }
                 let n = acc.remaining_recovery_codes;
@@ -206,7 +206,16 @@ impl ChatScene {
                     Tone::Plain,
                 );
                 let title = web!("security.codes.title");
-                row(f, x, w, "list", title, &detail, color, Some(regenerate));
+                row(
+                    f,
+                    x,
+                    w,
+                    "list",
+                    title,
+                    (&detail, 12),
+                    color,
+                    Some(regenerate),
+                );
                 rule(f, x, w);
                 // The label and the ways share a line, as on the web.
                 let label = web!("security.twoStep.addAnother");
@@ -260,7 +269,8 @@ impl ChatScene {
                         _ => way_name(way),
                     };
                     let y = f.para(cx + 14, cy + 42, cw - 28, name, 14, INK);
-                    let end = f.para(cx + 14, y + 2, cw - 28, &detail, 13, DIM) + 12;
+                    // `.sec-way span`, 12 px.
+                    let end = f.para(cx + 14, y + 2, cw - 28, &detail, 12, DIM) + 12;
                     let r = Rect::new(cx, cy, cw, (end - cy) as u32);
                     f.list.insert(
                         at,
@@ -292,14 +302,17 @@ impl ChatScene {
             }
         });
         section(f, web!("account.passwordAndEmail"), |f, x, w| {
-            let (detail, color) = match &v.me.email {
-                Some(email) => (email.clone(), BODY),
+            // The address is `.sec-value`, 14 px; without one the line is
+            // mostly the 12 px note under it.
+            let (detail, small, color) = match &v.me.email {
+                Some(email) => (email.clone(), 14, BODY),
                 None => (
                     format!(
                         "{} {}",
                         web!("account.emailNotSet"),
                         web!("account.emailMissingDetail")
                     ),
+                    12,
                     DIM,
                 ),
             };
@@ -314,7 +327,7 @@ impl ChatScene {
                 w,
                 "mail",
                 web!("account.email"),
-                &detail,
+                (&detail, small),
                 color,
                 Some(change),
             );
@@ -386,7 +399,7 @@ impl ChatScene {
                 )
             };
             let edit = (Target::Edit(Editing::Password), label, Tone::Plain);
-            row(f, x, w, "lock", title, detail, DIM, Some(edit));
+            row(f, x, w, "lock", title, (detail, 12), DIM, Some(edit));
             if a.editing == Some(Editing::Password) {
                 f.y += 14;
                 let mut fields = vec![];
@@ -480,7 +493,16 @@ impl ChatScene {
                     web!("security.identities.unlink"),
                     Tone::Plain,
                 );
-                row(f, x, w, "link", &identity.name, &detail, DIM, Some(unlink));
+                row(
+                    f,
+                    x,
+                    w,
+                    "link",
+                    &identity.name,
+                    (&detail, 12),
+                    DIM,
+                    Some(unlink),
+                );
                 let spoken = tr_fmt!(
                     "Odłącz {}",
                     "Unlink {}",
@@ -511,7 +533,7 @@ impl ChatScene {
                     w,
                     "link",
                     &provider.display_name,
-                    detail,
+                    (detail, 12),
                     DIM,
                     Some(link),
                 );
@@ -588,7 +610,7 @@ impl ChatScene {
                     w,
                     glyph,
                     &device_label(&s.device),
-                    &detail,
+                    (&detail, 13),
                     color,
                     action,
                 );
@@ -630,7 +652,7 @@ impl ChatScene {
                         web!("security.devices.revoke"),
                         Tone::Plain,
                     );
-                    row(f, x, w, "shield", &title, &detail, DIM, Some(stop));
+                    row(f, x, w, "shield", &title, (&detail, 13), DIM, Some(stop));
                 }
             });
         }
@@ -650,7 +672,7 @@ impl ChatScene {
                     w,
                     "history",
                     &event_label(&e.kind),
-                    &detail,
+                    (&detail, 13),
                     DIM,
                     None,
                 );
