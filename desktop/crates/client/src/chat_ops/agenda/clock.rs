@@ -336,6 +336,71 @@ pub fn profile_date(iso: &str) -> Option<String> {
         En => date.strftime("%-d %B %Y").to_string(),
     })
 }
+/// Coarse age under a name in a list, as the web client's `formatAgo`.
+pub fn ago(iso: &str) -> Option<String> {
+    ago_at(iso, Timestamp::now())
+}
+fn ago_at(iso: &str, now: Timestamp) -> Option<String> {
+    use crate::language::Locale::*;
+    let then = iso.parse::<Timestamp>().ok()?;
+    let seconds = (now.as_second() - then.as_second()).max(0);
+    let (minutes, hours, days) = (seconds / 60, seconds / 3600, seconds / 86400);
+    // Polish and German plural forms, matching Intl.PluralRules.
+    let few = |n: i64| (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100));
+    let locale = crate::language::current();
+    let unit = |n: i64, pl: [&str; 3], en: &str, de: [&str; 2]| match locale {
+        Pl if n == 1 => format!("{n} {} temu", pl[0]),
+        Pl if few(n) => format!("{n} {} temu", pl[1]),
+        Pl => format!("{n} {} temu", pl[2]),
+        En => format!("{n} {en}{} ago", if n == 1 { "" } else { "s" }),
+        De => format!("vor {n} {}", de[usize::from(n != 1)]),
+    };
+    Some(if seconds < 60 {
+        crate::tr!("przed chwilą", "just now", "gerade eben").into()
+    } else if minutes < 60 {
+        unit(
+            minutes,
+            ["minutę", "minuty", "minut"],
+            "minute",
+            ["Minute", "Minuten"],
+        )
+    } else if hours < 24 {
+        unit(
+            hours,
+            ["godzinę", "godziny", "godzin"],
+            "hour",
+            ["Stunde", "Stunden"],
+        )
+    } else if days == 1 {
+        crate::tr!("wczoraj", "yesterday", "gestern").into()
+    } else if days < 30 {
+        match locale {
+            Pl => format!("{days} dni temu"),
+            En => format!("{days} days ago"),
+            De => format!("vor {days} Tagen"),
+        }
+    } else {
+        return profile_date(iso);
+    })
+}
+#[cfg(test)]
+#[test]
+fn ago_follows_the_web_steps_and_plural_forms() {
+    let now: Timestamp = "2026-12-21T12:00:00Z".parse().unwrap();
+    let at = |iso| ago_at(iso, now).unwrap();
+    let previous = crate::language::activate(crate::language::Locale::Pl);
+    assert_eq!(at("2026-12-21T11:59:30Z"), "przed chwilą");
+    assert_eq!(at("2026-12-21T11:58:00Z"), "2 minuty temu");
+    assert_eq!(at("2026-12-21T11:48:00Z"), "12 minut temu");
+    assert_eq!(at("2026-12-21T09:00:00Z"), "3 godziny temu");
+    assert_eq!(at("2026-12-20T10:00:00Z"), "wczoraj");
+    assert_eq!(at("2026-12-16T12:00:00Z"), "5 dni temu");
+    crate::language::activate(crate::language::Locale::En);
+    assert_eq!(at("2026-12-21T11:00:00Z"), "1 hour ago");
+    crate::language::activate(crate::language::Locale::De);
+    assert_eq!(at("2026-12-21T11:58:00Z"), "vor 2 Minuten");
+    crate::language::activate(previous);
+}
 fn heading(
     date: jiff::civil::Date,
     today: jiff::civil::Date,

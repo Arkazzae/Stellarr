@@ -93,10 +93,29 @@ async fn exercise(encrypted: bool) {
     )
     .unwrap();
     let submit = |op| call(&client, &wake, op);
-    let View::List(list) = submit(Op::Invite("owner".into())).await else {
+    use stellarr_client::social::Invite;
+    for (name, expected) in [("guestuser", Invite::Own), ("nobody-here", Invite::Unknown)] {
+        let View::Invited(_, answer, list) = submit(Op::Invite(name.into())).await else {
+            panic!("invite answer")
+        };
+        assert_eq!(answer, expected);
+        assert!(list.requests.is_empty());
+    }
+    let View::Invited(name, Invite::Sent, list) = submit(Op::Invite("@owner".into())).await else {
         panic!("invite")
     };
+    assert_eq!(name, "@owner");
+    let View::Invited(_, Invite::AlreadySent, _) = submit(Op::Invite("owner".into())).await else {
+        panic!("repeated invite")
+    };
     let request = &list.requests[0];
+    assert_eq!(request.direction, "outgoing");
+    assert!(
+        request
+            .sent_at
+            .as_deref()
+            .is_some_and(|at| at.parse::<jiff::Timestamp>().is_ok())
+    );
     owner
         .post(format!(
             "{origin}/api/social/requests/{}/accept",

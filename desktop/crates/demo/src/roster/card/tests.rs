@@ -48,6 +48,7 @@ fn fixture(w: u32, h: u32, relation: &str) -> ChatScene {
             id: "i".into(),
             direction: relation.into(),
             user,
+            sent_at: None,
         }),
         _ => {}
     }

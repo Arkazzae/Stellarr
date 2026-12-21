@@ -18,17 +18,25 @@ pub(super) struct Home {
     pub profile: Option<String>,
     pub find: bool,
     pub focus: Option<Button>,
-    query: Draft,
+    pub(super) query: Draft,
     recent: Draft,
     rail_scroll: i32,
     mouse: i32,
 }
 type Controls = Vec<(Button, Rect, &'static str)>;
-pub(super) struct Row<'a> {
-    user: &'a User,
-    actions: Vec<(&'static str, Op)>,
+#[derive(Clone, Copy)]
+pub(super) enum Kind<'a> {
+    Friend(Option<&'a str>),
+    Incoming(&'a str),
+    Outgoing(&'a str),
+    Blocked,
 }
-fn online(u: &User) -> bool {
+pub(super) struct Row<'a> {
+    pub user: &'a User,
+    pub kind: Kind<'a>,
+    pub sent: Option<&'a str>,
+}
+pub(super) fn online(u: &User) -> bool {
     !matches!(u.presence.as_str(), "offline" | "" | "invisible")
 }
 fn status(u: &User) -> &str {
@@ -48,7 +56,7 @@ fn contains(u: &User, q: &str) -> bool {
         || u.display_name.to_lowercase().contains(q)
 }
 impl Panel {
-    fn user(&self, id: &str) -> Option<&User> {
+    pub(super) fn user(&self, id: &str) -> Option<&User> {
         self.list
             .friends
             .iter()
@@ -83,30 +91,27 @@ impl Panel {
         let mut rows = Vec::new();
         match self.home.tab {
             Tab::Online | Tab::All => {
-                for u in self
-                    .list
-                    .friends
-                    .iter()
-                    .map(|f| &f.user)
-                    .filter(|u| self.home.tab == Tab::All || online(u))
-                {
-                    rows.push(Row {
-                        user: u,
-                        actions: vec![("send", Op::Open(u.id.clone()))],
-                    });
+                for f in &self.list.friends {
+                    if self.home.tab == Tab::All || online(&f.user) {
+                        rows.push(Row {
+                            user: &f.user,
+                            kind: Kind::Friend(f.since.as_deref()),
+                            sent: None,
+                        })
+                    }
                 }
             }
+            // As on web, the search does not narrow the requests.
             Tab::Pending => {
                 for r in &self.list.requests {
-                    let incoming = r.direction == "incoming";
-                    let mut actions = vec![];
-                    if incoming {
-                        actions.push(("check", Op::Accept(r.id.clone())))
-                    }
-                    actions.push(("x", Op::Dismiss(r.id.clone())));
                     rows.push(Row {
                         user: &r.user,
-                        actions,
+                        kind: if r.direction == "incoming" {
+                            Kind::Incoming(&r.id)
+                        } else {
+                            Kind::Outgoing(&r.id)
+                        },
+                        sent: r.sent_at.as_deref(),
                     });
                 }
             }
@@ -114,34 +119,27 @@ impl Panel {
                 for u in &self.list.blocked {
                     rows.push(Row {
                         user: u,
-                        actions: vec![("unlock", Op::Unblock(u.id.clone()))],
+                        kind: Kind::Blocked,
+                        sent: None,
                     })
                 }
             }
             Tab::Add => {}
         }
-        rows.retain(|r| contains(r.user, &q));
+        if self.home.tab != Tab::Pending {
+            rows.retain(|r| contains(r.user, &q));
+        }
         if matches!(self.home.tab, Tab::All | Tab::Online) {
             rows.sort_by_cached_key(|r| r.user.display_name.to_lowercase())
         }
         rows
     }
-    fn badge(&self) -> usize {
+    pub(super) fn badge(&self) -> usize {
         self.list
             .requests
             .iter()
             .filter(|r| r.direction == "incoming")
             .count()
-    }
-    fn selected(&self) -> Option<&User> {
-        self.home
-            .profile
-            .as_ref()
-            .and_then(|id| self.user(id))
-            .or_else(|| {
-                self.current()
-                    .map(|c| self.user(&c.peer.id).unwrap_or(&c.peer))
-            })
     }
 }
 fn badge(s: &mut Surface, right: i32, y: i32, n: u64) {
@@ -162,20 +160,19 @@ impl ChatScene {
         }
     }
     pub(super) fn profile_width(&self) -> i32 {
-        if self.geometry.w >= 1110 && self.social.security.is_none() {
-            260
-        } else {
-            0
-        }
+        if self.column_open() { panel::COLUMN } else { 0 }
     }
-    fn rail_only(&self) -> bool {
+    pub(super) fn rail_only(&self) -> bool {
         let p = &self.social;
         self.side_width() == 0 && p.home.drawer
     }
-    fn floating(&self) -> bool {
-        self.profile_width() == 0 && self.social.home.profile.is_some()
+    /// The profile as a drawer over the room.
+    pub(super) fn floating(&self) -> bool {
+        self.profile_width() == 0
+            && self.social.home.profile.is_some()
+            && self.social.security.is_none()
     }
-    fn social_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, u: &User) {
+    pub(super) fn social_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, u: &User) {
         view::avatar(self, s, x, y, size, &u.id, None);
         let x = x + size as i32 - 12;
         let y = y + size as i32 - 12;
@@ -237,58 +234,9 @@ impl ChatScene {
             "arrowLeft",
         ));
     }
-    fn profile_controls(&self, out: &mut Controls) {
-        let p = &self.social;
-        let right = self.geometry.w as i32;
-        if p.home.profile.is_some() {
-            out.push((Button::HideProfile, Rect::new(right - 47, 10, 34, 34), "x"))
-        }
-        if let Some(u) = p.selected() {
-            if let Some(url) = &u.avatar_url {
-                out.push((
-                    Button::Avatar(url.clone(), u.display_name.clone()),
-                    Rect::new(if self.floating() { 20 } else { right - 240 }, 38, 78, 78),
-                    "",
-                ))
-            }
-            let x = if self.floating() { 18 } else { right - 244 };
-            let y = (self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 56).min(388);
-            if p.list.friends.iter().any(|f| f.user.id == u.id) {
-                out.push((
-                    Button::Run(Op::Remove(u.id.clone())),
-                    Rect::new(x, y, 112, 32),
-                    tr!("Usuń znaj.", "Unfriend", "Entfernen"),
-                ));
-            }
-            let blocked = p.list.blocked.iter().any(|b| b.id == u.id);
-            out.push((
-                Button::Run(if blocked {
-                    Op::Unblock(u.id.clone())
-                } else {
-                    Op::Block(u.id.clone())
-                }),
-                Rect::new(x + 120, y, 100, 32),
-                if blocked {
-                    web!("common.unblock")
-                } else {
-                    tr!("Blokuj", "Block", "Sperren")
-                },
-            ));
-        }
-    }
     pub(super) fn home_controls(&self, out: &mut Controls) -> bool {
         let p = &self.social;
-        let BoxArea {
-            x,
-            width: w,
-            end,
-            bottom,
-        } = self.social_area();
-        if self.floating() {
-            out.clear();
-            self.profile_controls(out);
-            return true;
-        }
+        let BoxArea { x, end, .. } = self.social_area();
         if self.rail_only() {
             out.clear();
             self.rail_controls(out);
@@ -297,93 +245,25 @@ impl ChatScene {
         if self.side_width() > 0 {
             self.rail_controls(out)
         }
-        if self.profile_width() > 0 {
-            self.profile_controls(out)
-        }
         if let Some(c) = p.current() {
             if self.side_width() == 0 {
                 out[0] = (Button::Drawer, Rect::new(x, 14, 35, 34), "sidebar");
                 out.push((Button::Back, Rect::new(x + 38, 14, 34, 34), "arrowLeft"))
             }
-            if self.profile_width() == 0 {
-                out.push((
-                    Button::Profile(c.peer.id.clone()),
-                    Rect::new(end - 76, 14, 34, 34),
-                    "user",
-                ));
-                out[1] = (Button::Refresh, Rect::new(end - 38, 14, 38, 34), "refresh")
+            out.push((
+                Button::Profile(c.peer.id.clone()),
+                Rect::new(end - 76, 14, 34, 34),
+                "user",
+            ));
+            out[1] = (Button::Refresh, Rect::new(end - 38, 14, 38, 34), "refresh");
+            if self.profile_width() > 0 {
+                self.panel_controls(out)
             }
             return false;
         }
         out.drain(0..2);
-        if self.side_width() == 0 {
-            out.push((Button::Drawer, Rect::new(x, 10, 34, 34), "sidebar"));
-            out.push((Button::Back, Rect::new(end - 34, 10, 34, 34), "x"));
-            out.push((Button::Renew, Rect::new(end - 112, 10, 34, 34), "key"))
-        }
-        out.push((
-            Button::Refresh,
-            Rect::new(
-                end - if self.side_width() == 0 { 73 } else { 34 },
-                10,
-                34,
-                34,
-            ),
-            "refresh",
-        ));
-        let small = w < 510;
-        let mut left = x;
-        for (tab, name, short, size) in [
-            (Tab::Online, "Online", "Online", 80),
-            (Tab::All, web!("friends.tabAll"), web!("friends.tabAll"), 86),
-            (Tab::Pending, web!("friends.tabPending"), "clock", 112),
-            (Tab::Blocked, web!("friends.tabBlocked"), "ban", 114),
-            (Tab::Add, web!("friends.addFriend"), "userAdd", 148),
-        ] {
-            let size = if small {
-                if tab == Tab::All {
-                    72
-                } else if tab == Tab::Online {
-                    61
-                } else {
-                    ((w - 148) / 3).min(68)
-                }
-            } else {
-                size * w.min(640) / 560
-            };
-            out.push((
-                Button::Tab(tab),
-                Rect::new(left, 58, size, 32),
-                if small { short } else { name },
-            ));
-            left += size as i32 + 4;
-        }
-        if p.home.tab == Tab::Add {
-            out.push((Button::Input, Rect::new(x, 148, w - 94, 40), ""));
-            out.push((
-                Button::Submit,
-                Rect::new(end - 88, 148, 88, 40),
-                web!("invite.button"),
-            ));
-        } else {
-            out.push((Button::Input, Rect::new(x, 102, w, 32), ""));
-            for (i, row) in p.people().into_iter().enumerate() {
-                let y = 162 + 52 * i as i32 - p.scroll;
-                if y < 155 || y + 44 > bottom + 47 {
-                    continue;
-                }
-                let mut right = end;
-                for (name, op) in row.actions {
-                    right -= 40;
-                    out.push((Button::Run(op), Rect::new(right, y + 5, 34, 34), name))
-                }
-                out.push((
-                    Button::Profile(row.user.id.clone()),
-                    Rect::new(x, y, (right - x) as u32, 44),
-                    "",
-                ));
-            }
-        }
+        self.friends_controls(out);
+        self.panel_controls(out);
         true
     }
 }
@@ -605,10 +485,9 @@ impl ChatScene {
     }
     pub(super) fn draw_home(&self, s: &mut Surface) -> bool {
         let p = &self.social;
-        let BoxArea { x, end, bottom, .. } = self.social_area();
         let h = self.geometry.h.saturating_sub(self.voice_inset());
         let right = self.geometry.w as i32;
-        if !self.floating() && (self.side_width() > 0 || self.rail_only()) {
+        if self.side_width() > 0 || self.rail_only() {
             s.fill(Rect::new(0, 0, 68, h), CANVAS);
             s.fill(Rect::new(68, 0, 248, h), PANEL);
             draw(
@@ -630,160 +509,19 @@ impl ChatScene {
                 )
             }
         }
-        if !self.rail_only() && (self.profile_width() > 0 || self.floating()) {
-            let x = if self.floating() { 0 } else { right - 260 };
-            s.fill(Rect::new(x, 0, (right - x) as u32, h), PANEL);
-            if let Some(u) = p.selected() {
-                s.fill(Rect::new(x, 0, (right - x) as u32, 85), SOFT);
-                self.social_avatar(s, x + 20, 38, 78, u);
-                let x = x + 18;
-                label(s, x, 124, right - 12, &u.display_name, 18, INK);
-                label(s, x, 150, right - 12, &format!("@{}", u.username), 13, DIM);
-                let max = (h as i32 - 66).min(386);
-                s.with_clip(
-                    Rect::new(x, 174, (right - x - 12) as u32, (max - 174).max(0) as u32),
-                    |s| {
-                        let mut y = 174;
-                        for text in [Some(status(u)), u.pronouns.as_deref(), u.bio.as_deref()]
-                            .into_iter()
-                            .flatten()
-                        {
-                            for line in wrap(text, 14, (right - x - 20) as u32) {
-                                draw(s, x, y, line, 14, BODY);
-                                y += 20
-                            }
-                            y += 8;
-                        }
-                    },
-                )
-            } else {
-                draw(s, x + 16, 20, web!("friends.activeNow"), 17, INK);
-                let mut y = 68;
-                for u in p.list.friends.iter().map(|f| &f.user).filter(|u| online(u)) {
-                    if y + 44 > h as i32 {
-                        break;
-                    }
-                    self.person_row(s, Rect::new(x + 10, y, 239, 44), u, status(u));
-                    y += 50;
-                }
-                if y == 68 {
-                    draw(
-                        s,
-                        x + 16,
-                        74,
-                        tr!(
-                            "Nikt nie jest teraz online.",
-                            "Nobody is online right now.",
-                            "Niemand ist gerade online."
-                        ),
-                        13,
-                        DIM,
-                    )
-                }
-            }
+        if !self.rail_only() {
+            self.draw_column(s);
         }
-        if p.conversation.is_some() && !self.floating() && !self.rail_only() {
+        if p.conversation.is_some() && !self.rail_only() {
             return false;
         }
-        if !self.floating() && !self.rail_only() {
-            let left = x + if self.side_width() == 0 { 43 } else { 6 };
-            icon(s, "users", left, 16, 20, LILAC);
-            label(s, left + 29, 14, end - 115, web!("friends.title"), 17, INK);
-            badge(
-                s,
-                end - if self.side_width() == 0 { 120 } else { 52 },
-                17,
-                p.badge() as u64,
-            );
-            if p.home.tab == Tab::Add {
-                label(
-                    s,
-                    x,
-                    107,
-                    end,
-                    tr!(
-                        "Wpisz nazwę użytkownika, aby wysłać zaproszenie.",
-                        "Enter a username to send a request.",
-                        "Für eine Anfrage Benutzernamen eingeben."
-                    ),
-                    14,
-                    BODY,
-                );
-            } else {
-                let count = p.people().len();
-                let title = match p.home.tab {
-                    Tab::Pending => tr!("ZAPROSZENIA", "REQUESTS", "ANFRAGEN"),
-                    Tab::Blocked => tr!("ZABLOKOWANI", "BLOCKED", "BLOCKIERT"),
-                    Tab::All => tr!("WSZYSCY", "ALL", "ALLE"),
-                    _ => "ONLINE",
-                };
-                draw(s, x + 2, 142, &format!("{title}  ·  {count}"), 11, DIM);
-                if count == 0 && !p.pending {
-                    let mid = (bottom / 2 + 68).max(164);
-                    if bottom > 340 {
-                        use stellarr_client::social::Moment;
-                        let art = if !p.home.query.body.is_empty() {
-                            Moment::Search
-                        } else {
-                            match p.home.tab {
-                                Tab::Pending => Moment::Pending,
-                                Tab::Blocked => Moment::Blocked,
-                                Tab::Online if !p.list.friends.is_empty() => Moment::Offline,
-                                _ => Moment::Invite,
-                            }
-                        };
-                        let (w, h, pixels) = art.rgba();
-                        s.bitmap(
-                            Rect::new((x + end) / 2 - 52, mid - 110, 104, 104),
-                            w,
-                            h,
-                            pixels,
-                            false,
-                        );
-                    }
-                    let msg = if !p.home.query.body.is_empty() {
-                        tr!(
-                            "Brak wyników wyszukiwania",
-                            "No search results",
-                            "Keine Suchergebnisse"
-                        )
-                    } else {
-                        match p.home.tab {
-                            Tab::Pending => tr!(
-                                "Brak oczekujących zaproszeń",
-                                "No pending requests",
-                                "Keine offenen Anfragen"
-                            ),
-                            Tab::Blocked => tr!(
-                                "Nie masz zablokowanych osób",
-                                "Nobody blocked",
-                                "Niemand blockiert"
-                            ),
-                            Tab::Online if !p.list.friends.is_empty() => tr!(
-                                "Znajomi są teraz offline",
-                                "Your friends are offline",
-                                "Deine Freunde sind offline"
-                            ),
-                            _ => tr!(
-                                "Zaproś znajomych, aby zacząć",
-                                "Invite friends to get started",
-                                "Lade zuerst Freunde ein"
-                            ),
-                        }
-                    };
-                    draw(
-                        s,
-                        ((x + end - width(msg, 15) as i32) / 2).max(x),
-                        mid,
-                        msg,
-                        15,
-                        BODY,
-                    );
-                }
-            }
+        if !self.rail_only() {
+            self.draw_friends(s);
         }
-        for (b, r, t) in self.social_buttons() {
-            self.nav_button(s, &b, r, t);
+        for (b, r, t) in self.social_layer() {
+            if !self.friends_button(s, &b, r, t) && r.x < right - self.profile_width() {
+                self.nav_button(s, &b, r, t);
+            }
         }
         let msg = if p.pending {
             tr!("Łączenie…", "Connecting…", "Verbinde…")
@@ -791,13 +529,14 @@ impl ChatScene {
             p.notice
         };
         if !msg.is_empty() {
-            let x = if self.floating() || self.rail_only() {
+            let x = if self.rail_only() {
                 10
             } else {
-                x
+                self.room_span().0 + 20
             };
             label(s, x, h as i32 - 23, right - 10, msg, 13, LILAC)
         }
+        self.draw_overlays(s);
         true
     }
 }
@@ -830,6 +569,40 @@ impl ChatScene {
                 let b = controls[next].0.clone();
                 p.home.find = b == Button::Find;
                 p.home.focus = Some(b);
+                return None;
+            }
+            Event::Key(Key::Escape)
+                if p.security.is_none()
+                    && !p.pending
+                    && (p.friends.ask.is_some() || p.friends.menu.is_some()) =>
+            {
+                if p.friends.ask.take().is_none() {
+                    p.friends.menu = None;
+                }
+                return None;
+            }
+            Event::Key(key @ (Key::Left | Key::Right | Key::Home | Key::End))
+                if p.security.is_none()
+                    && !p.pending
+                    && matches!(p.home.focus, Some(Button::Tab(t)) if t != Tab::Add) =>
+            {
+                // The tablist: arrows move and select, as `FriendsTabList`.
+                const TABS: [Tab; 4] = [Tab::Online, Tab::All, Tab::Pending, Tab::Blocked];
+                let from = TABS
+                    .iter()
+                    .position(|t| Some(&Button::Tab(*t)) == p.home.focus.as_ref());
+                let from = from.unwrap_or(0);
+                let to = match key {
+                    Key::Left => (from + 3) % 4,
+                    Key::Right => (from + 1) % 4,
+                    Key::Home => 0,
+                    _ => 3,
+                };
+                p.home.tab = TABS[to];
+                p.home.focus = Some(Button::Tab(TABS[to]));
+                p.home.profile = None;
+                p.home.query = Draft::default();
+                p.scroll = 0;
                 return None;
             }
             Event::Key(Key::Escape) if p.security.is_none() && !p.pending => {
@@ -871,7 +644,24 @@ impl ChatScene {
                     && !p.pending
                     && !matches!(event, Event::Key(Key::Enter | Key::Escape)) =>
             {
-                if floating || drawer && !p.home.find {
+                if floating
+                    || drawer && !p.home.find
+                    || p.friends.ask.is_some()
+                    || p.friends.menu.is_some()
+                {
+                    return None;
+                }
+                if !p.home.find && p.conversation.is_none() && p.home.tab == Tab::Add {
+                    let f = &mut p.friends.add;
+                    match event {
+                        Event::Text(t) if f.body.len() + t.len() <= 128 => {
+                            f.insert(&t.replace(['\n', '\r'], " "))
+                        }
+                        Event::Key(key) => f.edit(key),
+                        _ => {}
+                    }
+                    p.friends.answer = None;
+                    p.home.focus = None;
                     return None;
                 }
                 if p.home.find || p.conversation.is_none() && p.home.tab != Tab::Add {
@@ -911,7 +701,12 @@ impl ChatScene {
                     p.home.drawer = false;
                     p.home.recent = Draft::default();
                     p.home.focus.as_ref()?;
-                } else if p.conversation.is_none() && matches!(p.home.tab, Tab::All | Tab::Online) {
+                } else if p.conversation.is_none()
+                    && matches!(p.home.tab, Tab::All | Tab::Online)
+                    && !p.home.query.body.trim().is_empty()
+                {
+                    // Enter in a typed search opens the first match; a bare
+                    // Enter never opens anyone.
                     p.home.focus = p
                         .people()
                         .first()
@@ -970,6 +765,7 @@ impl ChatScene {
             Button::HideProfile => p.home.profile = None,
             Button::Profile(id) => p.home.profile = Some(id.clone()),
             Button::Tab(t) => {
+                p.friends.menu = None;
                 p.home.tab = *t;
                 p.home.profile = None;
                 p.home.query = Draft::default();

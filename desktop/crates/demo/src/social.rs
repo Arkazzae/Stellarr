@@ -1,8 +1,10 @@
 mod composer;
 pub(crate) use composer::EmojiPicker;
 mod emoji;
+mod friends;
 mod home;
 mod incoming;
+mod panel;
 mod profile;
 use super::*;
 use home::{Home, Tab};
@@ -37,6 +39,7 @@ pub(super) struct Panel {
     pressed: Option<Button>,
     hover: Option<Button>,
     confirm: Option<Op>,
+    friends: friends::Friends,
 }
 enum Security {
     History,
@@ -84,6 +87,14 @@ enum Button {
     Submit,
     Input,
     Run(Op),
+    Menu(String),
+    Ask(Op),
+    Agree,
+    Dismiss,
+    Scrim,
+    ClearSearch,
+    Invite,
+    CallPerson(String),
 }
 struct BoxArea {
     x: i32,
@@ -148,6 +159,7 @@ impl Panel {
     pub fn cursor(&self) -> Cursor {
         match self.hover {
             Some(Button::Input | Button::Find) => Cursor::Text,
+            Some(Button::Scrim) => Cursor::Default,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }
@@ -374,7 +386,11 @@ impl ChatScene {
         ) {
             stellarr_ui::text::clear_cache();
         }
-        if let View::List(list) | View::Conversation(list, ..) | View::Sync(list) = &view {
+        if let View::List(list)
+        | View::Conversation(list, ..)
+        | View::Sync(list)
+        | View::Invited(_, _, list) = &view
+        {
             for user in list
                 .friends
                 .iter()
@@ -436,6 +452,12 @@ impl ChatScene {
                     drop(Secret::new(std::mem::take(&mut p.field).body));
                     self.images.gallery = None;
                     p.profile = None;
+                    p.home.profile = None;
+                    p.home.focus = None;
+                    p.confirm = None;
+                    p.friends.menu = None;
+                    p.friends.ask = None;
+                    p.friends.call = None;
                     p.conversation = None;
                     p.unlocked = false;
                     p.history = false;
@@ -454,6 +476,7 @@ impl ChatScene {
             p.list = list;
             p.hover = None;
             p.pressed = None;
+            self.friends_synced();
             return None;
         }
         if matches!(view, View::AccountChanged) {
@@ -560,6 +583,16 @@ impl ChatScene {
             View::AccountChanged | View::Changed(..) | View::Sync(_) | View::Profile(..) => {
                 unreachable!()
             }
+            View::Invited(name, answer, list) => {
+                if answer == stellarr_client::social::Invite::Sent {
+                    p.friends.add = Draft::default();
+                }
+                p.friends.answer = Some((answer, name));
+                p.unread = list.conversations.iter().any(|c| c.unread > 0)
+                    || list.requests.iter().any(|r| r.direction == "incoming");
+                p.list = list;
+                self.friends_synced();
+            }
             View::Schedule(id, rows) => {
                 if p.current()
                     .is_some_and(|c| c.id == id && c.plain() && !p.history)
@@ -647,6 +680,7 @@ impl ChatScene {
             }
             View::Safety(code) => p.security = Some(Security::Compare(code)),
             View::Error(msg) => {
+                p.friends.call = None;
                 if p.conversation.is_none() {
                     p.profile = None;
                 }
@@ -685,9 +719,6 @@ impl ChatScene {
             }
             View::List(list) => {
                 p.profile = None;
-                if p.home.tab == Tab::Add && !p.field.body.is_empty() {
-                    p.home.tab = Tab::Pending
-                }
                 p.home.profile = None;
                 p.home.drawer = false;
                 p.home.find = false;
@@ -704,6 +735,8 @@ impl ChatScene {
                 p.files.clear();
                 p.unread = p.list.conversations.iter().any(|c| c.unread > 0)
                     || p.list.requests.iter().any(|r| r.direction == "incoming");
+                p.friends.call = None;
+                self.friends_synced();
             }
             View::Conversation(list, id, page) => {
                 p.home.drawer = false;
@@ -725,6 +758,16 @@ impl ChatScene {
                     .any(|c| c.id == id && c.unread > 0 && c.plain());
                 p.conversation = Some((id.clone(), page));
                 p.restore_profile(false);
+                p.friends.menu = None;
+                p.friends.ask = None;
+                // A call from a Friends row waits for the verified conversation.
+                if let Some(peer) = p.friends.call.take()
+                    && let Some(c) = p.current().filter(|c| c.peer.id == peer && p.can_call(c))
+                    && let Some(v) = self.voice.as_mut().filter(|v| v.current.is_none())
+                {
+                    v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
+                }
+                let p = &mut self.social;
                 if mark {
                     p.read_local(&id);
                     return Some(id);
@@ -769,9 +812,11 @@ impl ChatScene {
         if self.social.extra.open() {
             return self.social.extra.buttons(&self.social_area());
         }
-        self.social_base_buttons()
+        self.overlay_controls()
+            .unwrap_or_else(|| self.social_layer())
     }
-    fn social_base_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
+    /// The room's controls under any menu, drawer or confirmation.
+    fn social_layer(&self) -> Vec<(Button, Rect, &'static str)> {
         let p = &self.social;
         let BoxArea {
             x,
@@ -1074,9 +1119,9 @@ impl ChatScene {
                     p.scroll = (p.scroll - delta.clamp(-640, 640) as i32)
                         .clamp(0, (22 * lines - visible).max(0))
                 } else {
-                    let n = p.people().len() as i32;
-                    p.scroll = (p.scroll + delta.signum() as i32 * 52)
-                        .clamp(0, 52 * (n - ((area.bottom - 95) / 52).max(1)).max(0))
+                    p.hover = None;
+                    self.friends_scroll(delta);
+                    return;
                 }
                 p.hover = None;
                 return;
@@ -1158,7 +1203,7 @@ impl ChatScene {
             }
             return;
         }
-        if self.navigate(&action) {
+        if self.friends_nav(&action) || self.navigate(&action) {
             return;
         }
         let p = &mut self.social;
@@ -1381,7 +1426,24 @@ impl ChatScene {
                     _ => return,
                 }
             }
-            Button::Submit if p.conversation.is_none() && p.home.tab != Tab::Add => return,
+            Button::Agree => match p.friends.ask.take() {
+                Some(op) => op,
+                None => return,
+            },
+            Button::CallPerson(id) => {
+                p.friends.menu = None;
+                p.friends.call = Some(id.clone());
+                Op::Open(id)
+            }
+            Button::Submit if p.conversation.is_none() && p.home.tab == Tab::Add => {
+                let name = p.friends.add.body.trim().trim_start_matches('@');
+                if name.is_empty() {
+                    return;
+                }
+                p.friends.answer = None;
+                Op::Invite(name.into())
+            }
+            Button::Submit if p.conversation.is_none() => return,
             Button::Submit if p.editable() => {
                 let text = if p.code() {
                     std::mem::take(&mut p.field).body
@@ -1822,7 +1884,10 @@ impl ChatScene {
             13,
             LILAC,
         );
-        for (button, r, text) in self.social_base_buttons() {
+        for (button, r, text) in self.social_layer() {
+            if r.x >= self.geometry.w as i32 - self.profile_width() {
+                continue;
+            }
             if self.nav_button(s, &button, r, text) {
                 continue;
             }
@@ -1916,6 +1981,7 @@ impl ChatScene {
                 );
             }
         }
+        self.draw_overlays(s);
         if p.extra.picking() {
             self.draw_composer_tool(s);
         }
@@ -1985,7 +2051,7 @@ impl ChatScene {
 mod tests {
     use super::*;
     use stellarr_client::social::{Encryption, User};
-    fn person(id: &str) -> User {
+    pub(super) fn person(id: &str) -> User {
         User {
             id: id.into(),
             username: id.into(),
@@ -1998,7 +2064,7 @@ mod tests {
             ..Default::default()
         }
     }
-    fn state() -> State {
+    pub(super) fn state() -> State {
         State {
             conversations: vec![Conversation {
                 id: "dm".into(),
@@ -2014,7 +2080,7 @@ mod tests {
             ..Default::default()
         }
     }
-    fn page(decrypted: bool) -> Page {
+    pub(super) fn page(decrypted: bool) -> Page {
         let messages = [
             "Masz jeszcze zdjęcia z wyprawy w Tatry?",
             "Tak, właśnie je przeglądam. Których szukasz?",
@@ -2046,7 +2112,7 @@ mod tests {
             next_cursor: None,
         }
     }
-    fn chat() -> ChatScene {
+    pub(super) fn chat() -> ChatScene {
         ChatScene::connected(
             960,
             640,
@@ -2055,7 +2121,7 @@ mod tests {
             vec!["ogólny".into(), "podróże".into()],
         )
     }
-    fn click(scene: &mut ChatScene, rect: Rect) {
+    pub(super) fn click(scene: &mut ChatScene, rect: Rect) {
         for e in [Event::Move(rect.x + 3, rect.y + 4), Event::Down, Event::Up] {
             scene.event(e, 0);
         }
@@ -2747,7 +2813,7 @@ mod tests {
             Some(Action::Social(Op::Invite("newuser".into())))
         );
     }
-    fn friends() -> State {
+    pub(super) fn friends() -> State {
         use stellarr_client::social::{Friend, Request};
         let mut list = state();
         for (i, (id, name, status)) in [
@@ -2786,6 +2852,7 @@ mod tests {
             id: "pending".into(),
             direction: "incoming".into(),
             user: person("ania"),
+            sent_at: None,
         });
         list
     }

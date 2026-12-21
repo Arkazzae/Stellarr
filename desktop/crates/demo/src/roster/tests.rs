@@ -216,6 +216,7 @@ fn menu_offers_one_friendship_item_in_web_order() {
         id: "r".into(),
         direction: "outgoing".into(),
         user: user.clone(),
+        sent_at: None,
     });
     assert_eq!(
         s.menu_entries(emil, ROW),

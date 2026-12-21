@@ -44,6 +44,18 @@ pub struct Request {
     pub id: String,
     pub user: User,
     pub direction: String,
+    #[serde(rename = "sentAt", default)]
+    pub sent_at: Option<String>,
+}
+/// The server's answer to a friend invitation, as the add form words it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invite {
+    Sent,
+    Unknown,
+    AlreadyFriends,
+    AlreadySent,
+    Own,
+    Blocked,
 }
 #[derive(Debug, Deserialize)]
 pub struct Conversation {
@@ -180,6 +192,7 @@ pub enum View {
     Queued(String),
     Schedule(String, Vec<crate::chat_ops::agenda::Scheduled>),
     Sync(State),
+    Invited(String, Invite, State),
     Changed(String, Option<Encryption>),
     AccountChanged,
     Saved,
@@ -502,11 +515,11 @@ pub(crate) async fn run(
     let mut result = execute(api, op, vault, me).await?;
     match &result {
         View::Conversation(_, id, _) => vault.opened = Some(id.clone()),
-        View::List(_) => vault.opened = None,
+        View::List(_) | View::Invited(..) => vault.opened = None,
         _ => {}
     }
     match &mut result {
-        View::List(list) | View::Conversation(list, ..) => {
+        View::List(list) | View::Conversation(list, ..) | View::Invited(_, _, list) => {
             vault.lock();
             for c in &mut list.conversations {
                 if !c.plain() {
@@ -687,12 +700,16 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 ),
             )
             .await?;
-            match result["result"].as_str() {
-                Some("sent") => return Ok(View::List(state(api).await?)),
-                Some("already-sent") => return Err("Zaproszenie już wysłano."),
-                Some("already-friends") => return Err("Ta osoba jest już na liście znajomych."),
-                _ => return Err("Nie można zaprosić tej osoby. Sprawdź nazwę użytkownika."),
-            }
+            let answer = match result["result"].as_str() {
+                Some("sent") => Invite::Sent,
+                Some("already-sent") => Invite::AlreadySent,
+                Some("already-friends") => Invite::AlreadyFriends,
+                Some("self") => Invite::Own,
+                Some("blocked") => Invite::Blocked,
+                Some("unknown-user") => Invite::Unknown,
+                _ => return Err(INVALID),
+            };
+            return Ok(View::Invited(name, answer, state(api).await?));
         }
         Op::Accept(id) => client.post(format!("{url}/requests/{}/accept", identifier(&id)?)),
         Op::Dismiss(id) => client.delete(format!("{url}/requests/{}", identifier(&id)?)),
@@ -879,6 +896,7 @@ pub enum Moment {
     Search,
     Offline,
     Blocked,
+    Safety,
 }
 impl Moment {
     pub fn rgba(&self) -> (u32, u32, &'static [u8]) {
@@ -902,6 +920,7 @@ impl Moment {
             Self::Offline => baked!("51-quiet-night"),
             Self::Pending => baked!("10-reading"),
             Self::Blocked => baked!("55-moderation"),
+            Self::Safety => baked!("41-avatar-online"),
         };
         (image.width(), image.height(), image.as_raw())
     }
