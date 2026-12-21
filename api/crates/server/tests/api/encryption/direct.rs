@@ -215,7 +215,7 @@ async fn outsiders_find_nothing_and_a_block_closes_the_encryption_too() {
     }
     assert_eq!(nothing(&ilya.get(&path(&conversation, "keys")).await), (404, true));
     assert_eq!(nothing(&ilya.get(&path(&conversation, "epochs")).await), (404, true));
-    let strange = post_epoch(ilya, &conversation, &epoch_body(&Id::random().to_string(), Some(&epoch), &[Id::random().to_string()])).await;
+    let strange = post_epoch(ilya, &conversation, &epoch_body(&Id::random().to_string(), Some(&epoch), &Recipients::strangers())).await;
     assert_eq!(nothing(&strange), (404, true));
     // A conversation that does not exist is no different from one that is not theirs.
     let unknown = Id::random().to_string();
@@ -232,34 +232,43 @@ async fn outsiders_find_nothing_and_a_block_closes_the_encryption_too() {
     assert_eq!(nothing(&action(&crowd.maja.client, &conversation, "request").await), (403, true));
     assert_eq!(nothing(&crowd.ada.client.get(&path(&conversation, "keys")).await), (404, true));
     assert_eq!(nothing(&crowd.maja.client.get(&path(&conversation, "epochs")).await), (404, true));
-    let blocked = post_epoch(&crowd.ada.client, &conversation, &epoch_body(&Id::random().to_string(), Some(&epoch), &[Id::random().to_string()])).await;
+    let blocked = post_epoch(&crowd.ada.client, &conversation, &epoch_body(&Id::random().to_string(), Some(&epoch), &Recipients::strangers())).await;
     assert_eq!(nothing(&blocked), (403, true));
 }
 
 #[tokio::test]
-async fn account_bound_epochs_store_only_account_envelopes_and_prevent_downgrade() {
+async fn an_epoch_is_bound_to_both_account_keys_and_no_other_kind_is_taken() {
     let crowd = Crowd::ready().await;
     let client = &crowd.maja.client;
     let conversation = crowd.conversation(&crowd.maja, &crowd.ada);
     crowd.enable(&crowd.maja, &crowd.ada, &conversation).await;
-    let keys = crowd.keys(client, &conversation).await;
     let every = crowd.recipients(client, &conversation).await;
-    let legacy = Id::random().to_string();
-    assert_eq!(post_epoch(client, &conversation, &epoch_body(&legacy, None, &every)).await.status, 201);
-    let ids = |kind: &str| keys["recipients"].as_array().unwrap().iter()
-        .filter(|r| r["kind"] == kind)
-        .map(|r| r["keyId"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     let id = Id::random().to_string();
-    let mut body = epoch_body(&id, Some(&legacy), &ids("account"));
-    body["version"] = json!(2);
-    body["deviceKeyIds"] = json!(ids("device"));
-    for e in body["envelopes"].as_array_mut().unwrap() {
-        e["ciphertext"] = json!(text(&bytes(80, 3)));
+    let body = epoch_body(&id, None, &every);
+
+    // An envelope for every key, as epochs were once made, with no version,
+    // with version 1 or with a version to come.
+    let legacy = json!({ "epochId": id, "previousEpochId": null, "envelopes": every.all().iter().map(|key| envelope(key)).collect::<Vec<_>>() });
+    assert_eq!(post_epoch(client, &conversation, &legacy).await.status, 400);
+    for version in [Value::Null, json!(1), json!(3), json!("2")] {
+        let mut other = body.clone();
+        other["version"] = version.clone();
+        assert_eq!(post_epoch(client, &conversation, &other).await.status, 400, "{version}");
     }
+    let mut unversioned = body.clone();
+    unversioned.as_object_mut().unwrap().remove("version");
+    assert_eq!(post_epoch(client, &conversation, &unversioned).await.status, 400);
+    // A device given the envelope and an account key named as a device.
     let mut swapped = body.clone();
-    swapped["envelopes"][0]["recipientKeyId"] = body["deviceKeyIds"][0].clone();
-    swapped["deviceKeyIds"][0] = body["envelopes"][0]["recipientKeyId"].clone();
+    swapped["envelopes"][0]["recipientKeyId"] = json!(every.devices[0]);
+    swapped["deviceKeyIds"][0] = json!(every.accounts[0]);
     assert_eq!(post_epoch(client, &conversation, &swapped).await.status, 400);
+    // An envelope of the size a bare key had.
+    let mut short = body.clone();
+    short["envelopes"][1]["ciphertext"] = json!(text(&bytes(48, 9)));
+    assert_eq!(post_epoch(client, &conversation, &short).await.status, 400);
+    assert!(crowd.keys(client, &conversation).await["currentEpoch"].is_null());
+
     assert_eq!(post_epoch(client, &conversation, &body).await.status, 201);
     for reader in [client, &crowd.ada.client] {
         let view = crowd.keys(reader, &conversation).await;
@@ -268,14 +277,8 @@ async fn account_bound_epochs_store_only_account_envelopes_and_prevent_downgrade
         let envelopes = current["envelopes"].as_array().unwrap();
         assert_eq!(envelopes.len(), 1);
         assert_eq!(envelopes[0]["recipientKeyId"], view["self"]["accountKey"]["keyId"]);
-        assert_eq!(current["recipients"].as_array().unwrap().len(), every.len());
+        assert_eq!(current["recipients"].as_array().unwrap().len(), every.all().len());
     }
-    let old = epoch_body(&Id::random().to_string(), Some(&id), &every);
-    assert_eq!(post_epoch(client, &conversation, &old).await.status, 400);
-    assert_eq!(action(client, &conversation, "disable").await.status, 200);
-    crowd.enable(&crowd.maja, &crowd.ada, &conversation).await;
-    let old = epoch_body(&Id::random().to_string(), None, &every);
-    assert_eq!(post_epoch(client, &conversation, &old).await.status, 400);
 }
 
 #[tokio::test]
@@ -284,19 +287,16 @@ async fn an_epoch_follows_the_current_one_and_reaches_exactly_every_key_of_both_
     let (maja, ada) = (&crowd.maja.client, &crowd.ada.client);
     let conversation = crowd.conversation(&crowd.maja, &crowd.ada);
 
-    let off = post_epoch(maja, &conversation, &epoch_body(&Id::random().to_string(), None, &[Id::random().to_string()])).await;
+    let off = post_epoch(maja, &conversation, &epoch_body(&Id::random().to_string(), None, &Recipients::strangers())).await;
     assert_eq!(refusal(&off), (409, Some("encryption-off".into())));
     assert_eq!(off.json::<Value>()["encryption"]["state"], "off");
     crowd.enable(&crowd.maja, &crowd.ada, &conversation).await;
 
     let keys = crowd.keys(maja, &conversation).await;
     let every = crowd.recipients(maja, &conversation).await;
-    assert_eq!(every.len(), 4);
-    let mut own: Vec<String> = vec![
-        keys["self"]["accountKey"]["keyId"].as_str().unwrap().to_string(),
-        keys["currentDeviceKeyId"].as_str().unwrap().to_string(),
-    ];
-    own.sort();
+    assert_eq!((every.accounts.len(), every.devices.len()), (2, 2));
+    // A reader is given the envelope of their own account key: a device has none.
+    let own: Vec<String> = vec![keys["self"]["accountKey"]["keyId"].as_str().unwrap().to_string()];
     let envelope_ids = |epoch: &Value| -> Vec<String> {
         let mut ids: Vec<String> = epoch["envelopes"].as_array().unwrap().iter().map(|e| e["recipientKeyId"].as_str().unwrap().to_string()).collect();
         ids.sort();
@@ -319,8 +319,11 @@ async fn an_epoch_follows_the_current_one_and_reaches_exactly_every_key_of_both_
     assert_eq!(refusal(&stale), (409, Some("epoch-stale".into())));
     assert!(stale.text().contains("\"status\":409,\"currentEpochId\":null,\"code\":\"epoch-stale\""), "{}", stale.text());
 
-    let wrapped: Vec<String> = every.iter().filter(|key| **key != ada_device).cloned().chain([stranger.clone()]).collect();
-    let uncovered = post_epoch(maja, &conversation, &epoch_body(&Id::random().to_string(), None, &wrapped)).await;
+    let named = Recipients {
+        accounts: every.accounts.clone(),
+        devices: every.devices.iter().filter(|key| **key != ada_device).cloned().chain([stranger.clone()]).collect(),
+    };
+    let uncovered = post_epoch(maja, &conversation, &epoch_body(&Id::random().to_string(), None, &named)).await;
     assert_eq!(refusal(&uncovered), (409, Some("epoch-coverage".into())));
     let coverage: Value = uncovered.json();
     assert_eq!((coverage["missing"].clone(), coverage["extra"].clone()), (json!([ada_device]), json!([stranger])));
@@ -340,7 +343,7 @@ async fn an_epoch_follows_the_current_one_and_reaches_exactly_every_key_of_both_
     let epoch: Value = created.json();
     assert_eq!((epoch["sequence"].clone(), epoch["previousEpochId"].clone()), (json!(1), Value::Null));
     assert_eq!(epoch["createdById"], crowd.maja.id.as_str());
-    // The answer holds the envelopes of the keys of the person who made it, and no other.
+    // The answer holds the envelope of the account key of the person who made it, and no other.
     assert_eq!(envelope_ids(&epoch), own);
     assert_eq!(epoch["recipients"].as_array().unwrap().len(), 4);
     assert!(created.text().starts_with(&format!("{{\"id\":\"{first}\",\"sequence\":1,\"previousEpochId\":null,\"createdById\":\"")), "{}", created.text());
@@ -355,15 +358,14 @@ async fn an_epoch_follows_the_current_one_and_reaches_exactly_every_key_of_both_
     let second = Id::random().to_string();
     assert_eq!(post_epoch(ada, &conversation, &epoch_body(&second, Some(&first), &every)).await.status, 201);
 
-    // The keys route hands the reader the envelopes of the current epoch for their own keys, and no others.
+    // The keys route hands the reader the envelope of the current epoch for their own account key, and no other.
     let seen = crowd.keys(maja, &conversation).await;
     assert_eq!(seen["currentEpoch"]["recipients"].as_array().unwrap().len(), 4);
     assert_eq!(envelope_ids(&seen["currentEpoch"]), own);
     let ada_keys = crowd.keys(ada, &conversation).await;
-    let mut ada_own = vec![ada_keys["self"]["accountKey"]["keyId"].as_str().unwrap().to_string(), ada_keys["currentDeviceKeyId"].as_str().unwrap().to_string()];
-    ada_own.sort();
+    let ada_own = vec![ada_keys["self"]["accountKey"]["keyId"].as_str().unwrap().to_string()];
     assert_eq!(envelope_ids(&ada_keys["currentEpoch"]), ada_own);
-    // Each reader gets the envelopes for their own account key and browser, and no others.
+    // Each reader gets the envelope for their own account key, and no other.
     let epochs = read(maja, &path(&conversation, "epochs")).await;
     assert_eq!(epochs["currentEpochId"], second.as_str());
     let ids: Vec<&str> = epochs["epochs"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
@@ -390,14 +392,14 @@ async fn an_epoch_follows_the_current_one_and_reaches_exactly_every_key_of_both_
 }
 
 #[tokio::test]
-async fn an_epoch_wrapped_for_a_key_of_nobody_in_the_conversation_is_refused_though_nothing_is_missing() {
+async fn an_epoch_naming_a_key_of_nobody_in_the_conversation_is_refused_though_nothing_is_missing() {
     let crowd = Crowd::ready().await;
     let maja = &crowd.maja.client;
     let conversation = crowd.conversation(&crowd.maja, &crowd.ada);
     crowd.enable(&crowd.maja, &crowd.ada, &conversation).await;
     let mut every = crowd.recipients(maja, &conversation).await;
     let stranger = Id::random().to_string();
-    every.push(stranger.clone());
+    every.devices.push(stranger.clone());
 
     let refused = post_epoch(maja, &conversation, &epoch_body(&Id::random().to_string(), None, &every)).await;
 
@@ -407,18 +409,21 @@ async fn an_epoch_wrapped_for_a_key_of_nobody_in_the_conversation_is_refused_tho
 }
 
 #[tokio::test]
-async fn what_an_epoch_says_of_the_keys_it_is_wrapped_for_is_checked_before_it_is_stored() {
+async fn what_an_epoch_says_of_the_keys_it_is_made_for_is_checked_before_it_is_stored() {
     let crowd = Crowd::ready().await;
     let maja = &crowd.maja.client;
     let conversation = crowd.conversation(&crowd.maja, &crowd.ada);
     crowd.enable(&crowd.maja, &crowd.ada, &conversation).await;
     let every = crowd.recipients(maja, &conversation).await;
-    let envelope = |key: &str, ephemeral: Value, iv: Value, ciphertext: Value| {
+    let first = every.accounts[0].as_str();
+    let sealed = |key: &str, ephemeral: Value, iv: Value, ciphertext: Value| {
         json!({ "recipientKeyId": key, "ephemeralPublicKey": ephemeral, "iv": iv, "ciphertext": ciphertext })
     };
-    let good = |key: &str| envelope(key, json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(48, 9))));
-    let body_of = |envelopes: Vec<Value>| json!({ "epochId": Id::random().to_string(), "previousEpochId": null, "envelopes": envelopes });
-    let all_good = || every.iter().map(|key| good(key)).collect::<Vec<_>>();
+    let body_with = |envelopes: Vec<Value>, devices: Value| {
+        json!({ "version": 2, "epochId": Id::random().to_string(), "previousEpochId": null, "envelopes": envelopes, "deviceKeyIds": devices })
+    };
+    let body_of = |envelopes: Vec<Value>| body_with(envelopes, json!(every.devices));
+    let all_good = || every.accounts.iter().map(|key| envelope(key)).collect::<Vec<_>>();
     let with_first = |change: Value| {
         let mut envelopes = all_good();
         envelopes[0] = change;
@@ -430,53 +435,57 @@ async fn what_an_epoch_says_of_the_keys_it_is_wrapped_for_is_checked_before_it_i
     };
 
     for (what, change) in [
-        ("an iv one byte short", envelope(&every[0], json!(text(&bytes(32, 7))), json!(text(&bytes(11, 8))), json!(text(&bytes(48, 9))))),
-        ("an iv one byte long", envelope(&every[0], json!(text(&bytes(32, 7))), json!(text(&bytes(13, 8))), json!(text(&bytes(48, 9))))),
-        ("no iv", envelope(&every[0], json!(text(&bytes(32, 7))), Value::Null, json!(text(&bytes(48, 9))))),
-        ("an empty iv", envelope(&every[0], json!(text(&bytes(32, 7))), json!(""), json!(text(&bytes(48, 9))))),
-        ("a ciphertext that is only a tag", envelope(&every[0], json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(16, 9))))),
-        ("a ciphertext one byte too long", envelope(&every[0], json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(257, 9))))),
-        ("no ciphertext", envelope(&every[0], json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), Value::Null)),
-        ("no ephemeral key", envelope(&every[0], Value::Null, json!(text(&bytes(12, 8))), json!(text(&bytes(48, 9))))),
-        ("an ephemeral key one byte short", envelope(&every[0], json!(text(&bytes(31, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(48, 9))))),
-        ("an ephemeral key one byte long", envelope(&every[0], json!(text(&bytes(33, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(48, 9))))),
-        ("an id spelled in capitals", good(&every[0].to_uppercase())),
-        ("a key that is no id", good("not-an-id")),
-        ("no key id", json!({ "ephemeralPublicKey": text(&bytes(32, 7)), "iv": text(&bytes(12, 8)), "ciphertext": text(&bytes(48, 9)) })),
+        ("an iv one byte short", sealed(first, json!(text(&bytes(32, 7))), json!(text(&bytes(11, 8))), json!(text(&bytes(80, 9))))),
+        ("an iv one byte long", sealed(first, json!(text(&bytes(32, 7))), json!(text(&bytes(13, 8))), json!(text(&bytes(80, 9))))),
+        ("no iv", sealed(first, json!(text(&bytes(32, 7))), Value::Null, json!(text(&bytes(80, 9))))),
+        ("an empty iv", sealed(first, json!(text(&bytes(32, 7))), json!(""), json!(text(&bytes(80, 9))))),
+        ("a ciphertext that is only a tag", sealed(first, json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(16, 9))))),
+        ("a ciphertext one byte short", sealed(first, json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(79, 9))))),
+        ("a ciphertext one byte long", sealed(first, json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(81, 9))))),
+        ("no ciphertext", sealed(first, json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), Value::Null)),
+        ("no ephemeral key", sealed(first, Value::Null, json!(text(&bytes(12, 8))), json!(text(&bytes(80, 9))))),
+        ("an ephemeral key one byte short", sealed(first, json!(text(&bytes(31, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(80, 9))))),
+        ("an ephemeral key one byte long", sealed(first, json!(text(&bytes(33, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(80, 9))))),
+        ("an id spelled in capitals", envelope(&first.to_uppercase())),
+        ("a key that is no id", envelope("not-an-id")),
+        ("no key id", json!({ "ephemeralPublicKey": text(&bytes(32, 7)), "iv": text(&bytes(12, 8)), "ciphertext": text(&bytes(80, 9)) })),
         ("a hole in the list", Value::Null),
     ] {
         assert_eq!(status(with_first(change)).await, 400, "{what}");
     }
-    // Exactly at the edges they are taken.
-    let at_edges = |ciphertext: usize| {
-        let mut envelopes = all_good();
-        envelopes[0] = envelope(&every[0], json!(text(&bytes(32, 7))), json!(text(&bytes(12, 8))), json!(text(&bytes(ciphertext, 9))));
-        body_of(envelopes)
-    };
-    let epoch = at_edges(17);
-    assert_eq!(status(epoch).await, 201);
-    let current = crowd.keys(maja, &conversation).await["encryption"]["currentEpochId"].as_str().unwrap().to_string();
-    let mut longest = at_edges(256);
-    longest["previousEpochId"] = json!(current);
-    assert_eq!(status(longest).await, 201);
 
-    // The same key twice, none, and too many.
+    // The same key twice, one envelope, three, none, and no list.
     let mut twice = all_good();
-    twice.push(good(&every[0]));
+    twice[1] = envelope(first);
     assert_eq!(status(body_of(twice)).await, 400);
+    assert_eq!(status(body_of(all_good()[..1].to_vec())).await, 400);
+    let mut three = all_good();
+    three.push(envelope(&Id::random().to_string()));
+    assert_eq!(status(body_of(three)).await, 400);
     assert_eq!(status(body_of(vec![])).await, 400);
-    assert_eq!(status(json!({ "epochId": Id::random().to_string() })).await, 400);
-    assert_eq!(status(json!({ "epochId": Id::random().to_string(), "envelopes": null })).await, 400);
-    assert_eq!(status(json!({ "envelopes": all_good() })).await, 400);
-    let crowded: Vec<Value> = (0..203).map(|_| good(&Id::random().to_string())).collect();
-    assert_eq!(status(body_of(crowded)).await, 400);
-    let crowded: Vec<Value> = (0..202).map(|_| good(&Id::random().to_string())).collect();
-    assert_eq!(status(body_of(crowded)).await, 409, "202 are a coverage problem, not an invalid request");
+    assert_eq!(status(json!({ "version": 2, "epochId": Id::random().to_string() })).await, 400);
+    assert_eq!(status(json!({ "version": 2, "epochId": Id::random().to_string(), "envelopes": null })).await, 400);
+    assert_eq!(status(json!({ "version": 2, "envelopes": all_good() })).await, 400);
+    // A device named twice, or as an account key too.
+    let mut device_twice = every.devices.clone();
+    device_twice.push(every.devices[0].clone());
+    assert_eq!(status(body_with(all_good(), json!(device_twice))).await, 400);
+    let mut account_too = every.devices.clone();
+    account_too.push(first.to_string());
+    assert_eq!(status(body_with(all_good(), json!(account_too))).await, 400);
+    // Every device both people may have, and no more.
+    let crowded: Vec<String> = (0..201).map(|_| Id::random().to_string()).collect();
+    assert_eq!(status(body_with(all_good(), json!(crowded))).await, 400);
+    let crowded: Vec<String> = (0..200).map(|_| Id::random().to_string()).collect();
+    let refused = post(maja, &path(&conversation, "epochs"), &body_with(all_good(), json!(crowded))).await;
+    assert_eq!(refusal(&refused), (409, Some("epoch-coverage".into())), "200 are a coverage problem, not an invalid request");
     // A previous epoch that is not an id is not a body.
     let mut body = body_of(all_good());
     body["previousEpochId"] = json!("nope");
     let refused = post(maja, &path(&conversation, "epochs"), &body).await;
     assert_eq!((refused.status.as_u16(), refused.body.is_empty()), (400, true));
+
+    assert_eq!(status(body_of(all_good())).await, 201);
 }
 
 #[tokio::test]
@@ -488,7 +497,7 @@ async fn an_epoch_needs_every_key_to_be_the_kind_its_algorithm_takes() {
     let every = crowd.recipients(maja, &conversation).await;
     let mut body = epoch_body(&Id::random().to_string(), None, &every);
 
-    body["envelopes"][2]["ephemeralPublicKey"] = json!(text(&bytes(33, 7)));
+    body["envelopes"][1]["ephemeralPublicKey"] = json!(text(&bytes(33, 7)));
 
     assert_eq!(post_epoch(maja, &conversation, &body).await.status, 400);
 }
@@ -577,7 +586,7 @@ async fn both_people_and_nobody_else_hear_about_switches_epochs_and_new_devices(
         assert_eq!((sent["conversationId"].clone(), sent["epoch"]["id"].clone()), (json!(conversation), json!(epoch)));
         assert_eq!(sent["epoch"]["recipients"].as_array().unwrap().len(), 4);
         let mine = sent["epoch"]["envelopes"].as_array().unwrap();
-        assert_eq!(mine.len(), 2, "the keys of {}", who.username);
+        assert_eq!(mine.len(), 1, "the account key of {}", who.username);
     }
 
     let phone = crowd.server.sign_in(&crowd.maja).await;

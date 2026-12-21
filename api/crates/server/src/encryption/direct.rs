@@ -23,8 +23,11 @@ use crate::http::{ApiError, ApiResult, Json, Path, QueryValues, json_response};
 use crate::state::AppState;
 use crate::values::{Id, Timestamp};
 
-/// Both account keys and every device both people may have at once.
-const MAX_ENVELOPES: usize = 2 * (store::MAX_ACTIVE_DEVICES as usize + 1);
+/// Every device both people may have at once.
+const MAX_DEVICES: usize = 2 * store::MAX_ACTIVE_DEVICES as usize;
+/// An envelope seals the 32-byte seed and the other person's 32-byte public
+/// key, with the 16-byte tag.
+const ENVELOPE_CIPHERTEXT_BYTES: usize = 80;
 const EPOCH_PAGE_SIZE: i64 = 200;
 
 /// What a switch asks of the conversation.
@@ -390,8 +393,9 @@ fn invalid_epoch(state: &AppState) -> ApiError {
     problems::invalid(state, "envelopes", MessageKey::EncryptionEpochInvalid, &[])
 }
 
-/// An envelope as the protocol makes it: a nonce of 96 bits, a wrapped 256-bit
-/// key with its tag, and the id of the key it is for in the one spelling.
+/// An envelope as the protocol makes it: a nonce of 96 bits, the sealed seed
+/// and public key with their tag, and the id of the account key it is for in
+/// the one spelling.
 struct Wrapped {
     key_id: Id,
     ephemeral_public_key: Vec<u8>,
@@ -405,7 +409,7 @@ fn wrapped(envelope: &EnvelopeRequest) -> Option<Wrapped> {
     let ciphertext = envelope
         .ciphertext
         .clone()
-        .filter(|bytes| (17..=256).contains(&bytes.len()))?;
+        .filter(|bytes| bytes.len() == ENVELOPE_CIPHERTEXT_BYTES)?;
     Some(Wrapped {
         key_id,
         ephemeral_public_key: envelope.ephemeral_public_key.clone()?,
@@ -427,10 +431,11 @@ enum Made {
 }
 
 /// Starts a new epoch. It must follow the current one, so two browsers rotating
-/// at once cannot both win, and it must reach exactly the account keys and
+/// at once cannot both win, and it must name exactly the account keys and
 /// active devices of both people, so that no browser can leave a device out
-/// without anybody noticing. Sending the same epoch again answers with the
-/// stored one.
+/// without anybody noticing. Only the two account keys get an envelope: an
+/// epoch is bound to both of them, and one of any other kind is refused.
+/// Sending the same epoch again answers with the stored one.
 pub async fn create_epoch(
     State(state): State<AppState>,
     caller: Caller,
@@ -441,19 +446,11 @@ pub async fn create_epoch(
     let Some(epoch_id) = request.epoch_id.as_deref().and_then(is_wire_id) else {
         return Err(invalid_epoch(&state));
     };
-    let Some(envelopes) = request
-        .envelopes
-        .as_ref()
-        .filter(|list| (1..=MAX_ENVELOPES).contains(&list.len()))
-    else {
+    let Some(envelopes) = request.envelopes.as_ref().filter(|list| list.len() == 2) else {
         return Err(invalid_epoch(&state));
     };
-    let version = request.version.unwrap_or(1);
     let devices = request.device_key_ids.unwrap_or_default();
-    if !matches!(version, 1 | 2)
-        || (version == 1 && !devices.is_empty())
-        || (version == 2 && (envelopes.len() != 2 || devices.len() + 2 > MAX_ENVELOPES))
-    {
+    if request.version != Some(store::EPOCH_VERSION) || devices.len() > MAX_DEVICES {
         return Err(invalid_epoch(&state));
     }
     let mut keys: Vec<Wrapped> = Vec::with_capacity(envelopes.len());
@@ -507,13 +504,6 @@ pub async fn create_epoch(
             if conversation.current_epoch != previous {
                 return Ok(Made::Stale(conversation.current_epoch));
             }
-            if version == 1 && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM EncryptionEpochs e JOIN AccountBoundEpochs a ON a.EpochId = e.Id WHERE e.ConversationId = ?1)",
-                [id],
-                |row| row.get::<_, bool>(0),
-            )? {
-                return Ok(Made::Invalid);
-            }
             let recipients = store::recipients(tx, conversation.first, conversation.second, now)?;
             let required: HashSet<Id> = recipients.iter().map(|recipient| recipient.key_id).collect();
             let mut missing: Vec<Id> = required.difference(&distinct).copied().collect();
@@ -525,8 +515,9 @@ pub async fn create_epoch(
             }
             let mut envelopes = Vec::with_capacity(recipients.len());
             for recipient in &recipients {
-                // Device membership still triggers rotation. It carries no secret in v2.
-                if version == 2 && recipient.kind == store::DEVICE {
+                // A device is named so that a change of devices makes a new
+                // epoch; it carries no secret.
+                if recipient.kind == store::DEVICE {
                     if !devices.contains(&recipient.key_id) {
                         return Ok(Made::Invalid);
                     }
@@ -543,9 +534,6 @@ pub async fn create_epoch(
                 let Some(key) = keys.iter().find(|key| key.key_id == recipient.key_id) else {
                     return Ok(Made::Invalid);
                 };
-                if version == 2 && key.ciphertext.len() != 80 {
-                    return Ok(Made::Invalid);
-                }
                 if !store::is_public_key(Some(&recipient.algorithm), Some(&key.ephemeral_public_key)) {
                     return Ok(Made::Invalid);
                 }
@@ -559,7 +547,6 @@ pub async fn create_epoch(
                 });
             }
             let epoch = Epoch {
-                version,
                 id: epoch_id,
                 conversation: id,
                 sequence: store::last_sequence(tx, id)? + 1,

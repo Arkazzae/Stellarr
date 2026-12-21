@@ -201,15 +201,18 @@ impl Crowd {
             .collect()
     }
 
-    /// The ids of every key the conversation's next epoch has to reach.
-    pub async fn recipients(&self, client: &Client, conversation: &str) -> Vec<String> {
+    /// Every key the conversation's next epoch has to name.
+    pub async fn recipients(&self, client: &Client, conversation: &str) -> Recipients {
         let keys = read(client, &format!("/api/social/conversations/{conversation}/encryption/keys")).await;
-        keys["recipients"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|key| key["keyId"].as_str().unwrap().to_string())
-            .collect()
+        let mut recipients = Recipients::default();
+        for key in keys["recipients"].as_array().unwrap() {
+            let id = key["keyId"].as_str().unwrap().to_string();
+            match key["kind"].as_str().unwrap() {
+                "account" => recipients.accounts.push(id),
+                _ => recipients.devices.push(id),
+            }
+        }
+        recipients
     }
 
     pub async fn keys(&self, client: &Client, conversation: &str) -> Value {
@@ -217,16 +220,43 @@ impl Crowd {
     }
 }
 
-pub fn epoch_body(epoch: &str, previous: Option<&str>, key_ids: &[String]) -> Value {
+/// The keys an epoch is made for: each account key gets an envelope, a device
+/// is only named.
+#[derive(Clone, Debug, Default)]
+pub struct Recipients {
+    pub accounts: Vec<String>,
+    pub devices: Vec<String>,
+}
+
+impl Recipients {
+    /// Two account keys of nobody, for a body that is refused before what it
+    /// names is looked at.
+    pub fn strangers() -> Recipients {
+        Recipients { accounts: vec![Id::random().to_string(), Id::random().to_string()], devices: Vec::new() }
+    }
+
+    pub fn all(&self) -> Vec<String> {
+        self.accounts.iter().chain(&self.devices).cloned().collect()
+    }
+}
+
+/// An envelope of the size the protocol makes: the sealed seed and public key.
+pub fn envelope(key: &str) -> Value {
     json!({
+        "recipientKeyId": key,
+        "ephemeralPublicKey": text(&bytes(32, 7)),
+        "iv": text(&bytes(12, 8)),
+        "ciphertext": text(&bytes(80, 9)),
+    })
+}
+
+pub fn epoch_body(epoch: &str, previous: Option<&str>, recipients: &Recipients) -> Value {
+    json!({
+        "version": 2,
         "epochId": epoch,
         "previousEpochId": previous,
-        "envelopes": key_ids.iter().map(|key| json!({
-            "recipientKeyId": key,
-            "ephemeralPublicKey": text(&bytes(32, 7)),
-            "iv": text(&bytes(12, 8)),
-            "ciphertext": text(&bytes(48, 9)),
-        })).collect::<Vec<_>>(),
+        "envelopes": recipients.accounts.iter().map(|key| envelope(key)).collect::<Vec<_>>(),
+        "deviceKeyIds": recipients.devices,
     })
 }
 
@@ -239,9 +269,9 @@ pub async fn post_epoch(client: &Client, conversation: &str, body: &Value) -> Re
 pub async fn rotate(crowd: &Crowd, client: &Client, conversation: &str) -> String {
     let keys = crowd.keys(client, conversation).await;
     let previous = keys["encryption"]["currentEpochId"].as_str().map(str::to_string);
-    let ids = crowd.recipients(client, conversation).await;
+    let recipients = crowd.recipients(client, conversation).await;
     let epoch = Id::random().to_string();
-    let response = post_epoch(client, conversation, &epoch_body(&epoch, previous.as_deref(), &ids)).await;
+    let response = post_epoch(client, conversation, &epoch_body(&epoch, previous.as_deref(), &recipients)).await;
     assert_eq!(response.status, 201, "{}", response.text());
     epoch
 }
