@@ -506,12 +506,14 @@ impl ChatScene {
                 || self.gifs.open()
                 || self.emoji.is_open()
                 || self.shell.card.is_some()
+                || self.shell.menu.is_some()
                 || self.suggesting()
                 || (self.panel.open && self.geometry.w < 1280)
                 || (mode == Mode::Room && self.shell.drawer))
     }
     pub(crate) fn activity_cursor(&self) -> Option<Cursor> {
-        if self.under_banner(self.pointer) {
+        // The member menu is drawn over everything and takes input first.
+        if self.shell.menu.is_some() || self.under_banner(self.pointer) {
             return None;
         }
         if self.activity.picker.is_some() {
