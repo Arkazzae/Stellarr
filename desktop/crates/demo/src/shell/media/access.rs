@@ -468,7 +468,7 @@ mod tests {
         scene.event(Event::Key(Key::Enter), 0);
         tab_to(&mut scene, Strip, false);
         scene.event(Event::Key(Key::Enter), 0);
-        assert!(scene.shell.stage.strip_hidden);
+        assert!(scene.voice.as_ref().unwrap().strip_hidden());
         assert_eq!(scene.shell.media_focus, Some(Strip));
         // A screen: watching it hands the keyboard to Grid, stopping to the
         // screen's tile, which now watches again.

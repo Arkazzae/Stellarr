@@ -192,7 +192,7 @@ impl ChatScene {
             Grid => v.show_grid(),
             Slot => self.shell.stage.slot.keys = true,
             FullStage => self.shell.stage_full = !self.shell.stage_full,
-            Strip => self.shell.stage.strip_hidden = !self.shell.stage.strip_hidden,
+            Strip => v.hide_strip(!v.strip_hidden()),
             ScreenFull => self.shell.stage.screen_full = !self.shell.stage.screen_full,
             Unwatch => v.stop_watching(),
             // The activity waiting in the strip takes the stage back.

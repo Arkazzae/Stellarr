@@ -42,7 +42,6 @@ pub(crate) struct StageActivity {
 #[derive(Default)]
 pub(crate) struct StageView {
     pub scroll: i32,
-    pub strip_hidden: bool,
     pub screen_full: bool,
     pub wake: u64,
     pub idle: bool,
@@ -235,7 +234,7 @@ impl ChatScene {
                 end.max(h)
             }
             (Some(f), _) => {
-                let hidden = self.shell.stage.strip_hidden || act.is_some_and(|a| a.cinema);
+                let hidden = v.strip_hidden() || act.is_some_and(|a| a.cinema);
                 if area.width < NARROW {
                     let top = w * 9. / 16.;
                     out.push((f, [0., 0., w, top]));
@@ -323,7 +322,7 @@ impl ChatScene {
             let cinema = act.is_some_and(|a| a.cinema);
             let room = !full && !cinema && !layout.direct && area.width >= NARROW;
             let handle = (room && strip > 0).then(|| {
-                if self.shell.stage.strip_hidden {
+                if v.strip_hidden() {
                     web!("stage.showPeople")
                 } else {
                     web!("stage.hidePeople")
@@ -336,7 +335,7 @@ impl ChatScene {
                     tr!("Dźwięk ekranu", "Screen audio", "Bildschirmton")
                 }
             });
-            let faces = if self.shell.stage.strip_hidden {
+            let faces = if v.strip_hidden() {
                 faces(v).len() as u32
             } else {
                 0
@@ -556,7 +555,7 @@ impl ChatScene {
                 ListenShare => "speaker",
                 ScreenFull if full => "collapse",
                 ScreenFull => "expand",
-                Strip if st.strip_hidden => "caretUp",
+                Strip if v.strip_hidden() => "caretUp",
                 _ => "caret",
             };
             if b.width == 32 {
@@ -575,7 +574,7 @@ impl ChatScene {
                 12,
                 ON_VEIL,
             );
-            if c == Strip && st.strip_hidden {
+            if c == Strip && v.strip_hidden() {
                 let mut x = end + 2;
                 for m in faces(v) {
                     let ring = if v.speaking(&m.user_id) {
@@ -1179,6 +1178,13 @@ mod tests {
         assert_eq!(handle.map(|b| b.2), Some(web!("stage.showPeople")));
         scene.media_action(Grid);
         assert!(layout(&scene).focus.is_none());
+        // The choice outlives the stage: closed, opened, another focus.
+        scene.media_action(Media);
+        scene.media_action(Media);
+        scene.media_action(Tile(person));
+        assert_eq!(layout(&scene).tiles.len(), 1);
+        scene.media_action(Strip);
+        assert_eq!(layout(&scene).tiles.len(), 6);
 
         // Narrow: the focus at 16:9 on top, the rest two to a row at 4:3.
         let mut scene = crowd(320, 600, 4, 0);

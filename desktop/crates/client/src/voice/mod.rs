@@ -141,6 +141,8 @@ pub struct Controller {
     share_audio: bool,
     pub sources: Vec<Track>,
     stage: stage::Stage,
+    /// The strip of people under a focus is hidden, on this device.
+    strip_hidden: bool,
     pub preview: Option<Vec<u8>>,
     tx: watch::Sender<Option<Target>>,
     pub rooms: Vec<Channel>,
@@ -171,6 +173,7 @@ pub(super) fn controller(
     let (mut ui, rx) = fresh_controller(rooms, members);
     ui.file = preferences::location();
     ui.load_voice_settings();
+    ui.load_stage_memory();
     // Never start at full volume while account preferences are in flight.
     ui.board.volume = 0;
     (ui, rx)
@@ -211,6 +214,7 @@ fn fresh_controller(
             capture: None,
             watching: None,
             stage: Default::default(),
+            strip_hidden: false,
             sharing: None,
             share_epoch: 0,
             preview: None,

@@ -73,7 +73,10 @@ fn store(path: &Path, r: &devices::Routes) -> std::io::Result<()> {
         screen_quality: r.screen_quality,
         devices: r.selected.clone(),
     };
-    let bytes = serde_json::to_vec(&data)?;
+    replace(path, &serde_json::to_vec(&data)?)
+}
+/// Writes `bytes` readable by this user only, whole or not at all.
+pub(super) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension(uuid::Uuid::new_v4().to_string());
     let mut options = fs::OpenOptions::new();
@@ -83,7 +86,7 @@ fn store(path: &Path, r: &devices::Routes) -> std::io::Result<()> {
         options.mode(0o600);
     }
     let mut f = options.create_new(true).write(true).open(&tmp)?;
-    let result = f.write_all(&bytes).and_then(|_| f.sync_all());
+    let result = f.write_all(bytes).and_then(|_| f.sync_all());
     drop(f);
     let result = result.and_then(|_| fs::rename(&tmp, path));
     if result.is_err() {

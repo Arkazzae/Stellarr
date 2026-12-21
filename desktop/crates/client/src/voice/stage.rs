@@ -2,6 +2,8 @@
 //! tiles are on screen, and only those, capped at `STREAMS`, receive pictures.
 //! Screens are opt in: only the watched one is received and may carry sound.
 use super::*;
+use serde::{Deserialize, Serialize};
+use std::io::Read;
 
 /// Remote pictures received at once, one decoder each.
 pub const STREAMS: usize = 6;
@@ -242,6 +244,104 @@ impl Controller {
         self.stage.pictures.retain(|(old, _)| old != &t);
         self.stage.pictures.push((t, p))
     }
+}
+
+/// What the stage remembers on this device: whether the strip of people
+/// under a focus is hidden. The voice settings are an explicit save; this
+/// is saved as it changes, as the web keeps it, in a file of its own.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Memory {
+    version: u8,
+    strip_hidden: bool,
+}
+fn read_memory(bytes: &[u8]) -> Option<bool> {
+    let memory: Memory = serde_json::from_slice(bytes).ok()?;
+    (memory.version == 1).then_some(memory.strip_hidden)
+}
+fn memory(strip_hidden: bool) -> Vec<u8> {
+    serde_json::to_vec(&Memory {
+        version: 1,
+        strip_hidden,
+    })
+    .unwrap_or_default()
+}
+impl Controller {
+    /// The stage's file beside the voice settings; none for a detached
+    /// controller.
+    fn memory_path(&self) -> Option<std::path::PathBuf> {
+        let file = self.file.as_deref()?;
+        Some(file.with_file_name("stage-v1.json"))
+    }
+    pub(super) fn load_stage_memory(&mut self) {
+        let Some(path) = self
+            .memory_path()
+            .filter(|p| p.is_file() && !p.is_symlink())
+        else {
+            return;
+        };
+        let mut bytes = Vec::new();
+        let read = std::fs::File::open(&path).and_then(|f| f.take(257).read_to_end(&mut bytes));
+        if read.is_ok()
+            && bytes.len() <= 256
+            && let Some(hidden) = read_memory(&bytes)
+        {
+            self.strip_hidden = hidden;
+        }
+    }
+    pub fn strip_hidden(&self) -> bool {
+        self.strip_hidden
+    }
+    /// Hides or shows the strip, and remembers it. A controller with no
+    /// settings file, or no call running on it, as in tests, remembers it
+    /// only while it lives.
+    pub fn hide_strip(&mut self, hidden: bool) {
+        if hidden == self.strip_hidden {
+            return;
+        }
+        self.strip_hidden = hidden;
+        if !self.tx.is_closed()
+            && let Some(path) = self.memory_path()
+        {
+            let _ = preferences::replace(&path, &memory(hidden));
+        }
+    }
+}
+
+#[test]
+fn strip_memory_reads_back_and_refuses_other_files() {
+    assert_eq!(read_memory(&memory(true)), Some(true));
+    assert_eq!(read_memory(&memory(false)), Some(false));
+    assert_eq!(read_memory(br#"{"version":2,"stripHidden":true}"#), None);
+    assert_eq!(read_memory(b"[]"), None);
+    // Nobody listens on the channel, so nothing is written.
+    let (mut c, _) = fresh_controller(vec![], HashMap::new());
+    c.hide_strip(true);
+    // Leaving the stage, or the call, does not forget it.
+    c.monitor(false);
+    c.select(None);
+    assert!(c.strip_hidden());
+}
+#[test]
+fn strip_memory_is_kept_beside_the_voice_settings() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let (mut c, _rx) = fresh_controller(vec![], HashMap::new());
+    c.file = Some(dir.join("voice-v1.json"));
+    c.hide_strip(true);
+    let (mut again, _rx) = fresh_controller(vec![], HashMap::new());
+    again.file = c.file.clone();
+    again.load_stage_memory();
+    assert!(again.strip_hidden());
+    c.hide_strip(false);
+    let (mut shown, _rx) = fresh_controller(vec![], HashMap::new());
+    shown.file = c.file.clone();
+    shown.load_stage_memory();
+    assert!(!shown.strip_hidden());
+    std::fs::remove_dir_all(&dir).unwrap();
+    // A controller with no settings file keeps it only while it lives.
+    let (mut detached, _rx) = fresh_controller(vec![], HashMap::new());
+    detached.hide_strip(true);
+    assert!(!dir.exists());
 }
 
 #[test]
