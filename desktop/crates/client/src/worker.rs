@@ -1362,6 +1362,13 @@ impl Chat<'_> {
                     {
                         self.queue_art(library);
                     }
+                    // A public server's picture is open to anyone, so the
+                    // directory shows it before joining, as the web does.
+                    if let ResultView::Servers(chat_ops::servers::View::Public(list)) = &view {
+                        for path in list.iter().filter_map(|l| l.icon_url.as_deref()) {
+                            crate::images::queue(&self.images, path, true);
+                        }
+                    }
                     if layout_change && !matches!(view, ResultView::Error(_)) {
                         let mut api = (*self.api).clone();
                         let mut updated = api.bootstrap().await?;

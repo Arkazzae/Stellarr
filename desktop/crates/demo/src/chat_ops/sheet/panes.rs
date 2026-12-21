@@ -118,8 +118,9 @@ pub(super) enum Mark {
     Color(Color),
     Icon(&'static str),
     Emoji(String),
-    /// A server without its picture: the initials of its name.
-    Initials(String),
+    /// A server by its name and picture: the picture once it has loaded,
+    /// the initials of its name until then or without one.
+    Server(String, Option<String>),
 }
 pub(super) enum Control {
     Input(usize, &'static str),

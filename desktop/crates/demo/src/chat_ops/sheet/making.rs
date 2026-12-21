@@ -526,12 +526,20 @@ impl ChatScene {
                 s.rounded(rail, 13, c[13]);
                 let mut ty = rail.y + 12;
                 let start = self.shell.servers.len().saturating_sub(TILES);
-                for other in &self.shell.servers[start..] {
+                for (i, other) in self.shell.servers.iter().enumerate().skip(start) {
                     let tile = Rect::new(rail.x + 11, ty, 40, 40);
-                    s.rounded(tile, 13, ROOM);
-                    let mark = initials(other);
-                    let tw = width(&mark, 13) as i32;
-                    draw(s, tile.x + (40 - tw) / 2, tile.y + 12, &mark, 13, DIM);
+                    // The rail's picture of the server, else its initials.
+                    if !self
+                        .shell
+                        .server_icons
+                        .get(&i)
+                        .is_some_and(|path| self.draw_server_icon(s, path, tile))
+                    {
+                        s.rounded(tile, 13, ROOM);
+                        let mark = initials(other);
+                        let tw = width(&mark, 13) as i32;
+                        draw(s, tile.x + (40 - tw) / 2, tile.y + 12, &mark, 13, DIM);
+                    }
                     ty += 48;
                     if ty + 40 > rail.y + rail.height as i32 {
                         break;

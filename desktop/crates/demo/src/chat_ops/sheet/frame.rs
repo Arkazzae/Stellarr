@@ -1644,7 +1644,8 @@ impl ChatScene {
                 s.rounded(r, 10, OVER);
                 icon(s, name, r.x + 9, r.y + 9, 18, BODY);
             }
-            Mark::Initials(name) => {
+            Mark::Server(_, Some(path)) if self.draw_server_icon(s, path, r) => {}
+            Mark::Server(name, _) => {
                 s.rounded(r, 12, BRAND);
                 let initials: String = name
                     .split_whitespace()

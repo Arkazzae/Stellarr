@@ -2710,13 +2710,18 @@ fn discovering(w: u32, h: u32) -> ChatScene {
     s
 }
 fn found(s: &mut ChatScene) {
+    let mut club = listing("p1", "Klub Planszówek", Some("Gramy w czwartki"));
+    club.icon_url = Some("/assets/klub".into());
     s.chat_result(
         0,
-        ResultView::Servers(Found::Public(vec![
-            listing("p1", "Klub Planszówek", Some("Gramy w czwartki")),
-            listing("p2", "Kino Nocne", None),
-        ])),
+        ResultView::Servers(Found::Public(vec![club, listing("p2", "Kino Nocne", None)])),
     );
+}
+/// A server picture for previews: a soft two-way gradient.
+fn picture() -> Vec<u8> {
+    (0..64 * 64)
+        .flat_map(|i| [40 + (i % 64) as u8 * 3, 90 + (i / 64) as u8 * 2, 160, 255])
+        .collect()
 }
 
 #[test]
@@ -2827,6 +2832,7 @@ fn preview_discover() {
             let mut s = discovering(w, h);
             if name != "loading" {
                 found(&mut s);
+                s.image("/assets/klub".into(), 64, 64, picture());
             }
             if name == "refused" {
                 typed(&mut s, Hit::Field(LOOSE), "abc123");
@@ -2887,6 +2893,47 @@ fn preview_invite() {
     }
 }
 
+#[test]
+fn discover_rows_show_a_servers_picture_once_it_loads() {
+    let mut s = discovering(1280, 800);
+    let mut garden = listing("p1", "Ogród", None);
+    garden.icon_url = Some("/assets/garden".into());
+    s.chat_result(
+        0,
+        ResultView::Servers(Found::Public(vec![
+            garden,
+            listing("p2", "Kino Nocne", None),
+        ])),
+    );
+    let rows: Vec<Rect> = s
+        .sheet_frame()
+        .paint
+        .iter()
+        .filter_map(|p| match p {
+            frame::Paint::Mark(r, panes::Mark::Server(..)) => Some(*r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 2);
+    let mut surface = Surface::new(1280, 800);
+    // Beside the initials, inside the tile's rounded corners.
+    let mut pixel = |s: &ChatScene, r: Rect| {
+        s.draw(&mut surface);
+        let at = ((r.y + 18) as usize * 1280 + (r.x + 4) as usize) * 4;
+        surface.pixels()[at..at + 3].to_vec()
+    };
+    let initials = pixel(&s, rows[1]);
+    assert_eq!(pixel(&s, rows[0]), initials, "initials until it loads");
+    s.image(
+        "/assets/garden".into(),
+        64,
+        64,
+        [12, 34, 56, 255].repeat(64 * 64),
+    );
+    assert_eq!(pixel(&s, rows[0]), [12, 34, 56]);
+    assert_eq!(pixel(&s, rows[1]), initials);
+}
+
 use stellarr_client::chat_ops::servers::NewServer;
 fn creating(w: u32, h: u32) -> ChatScene {
     let mut s = scene(w, h, MEMBER, "me");
@@ -2903,6 +2950,32 @@ fn created(s: &mut ChatScene) -> Option<NewServer> {
         Some(Action::Chat(0, Op::Servers(Directory::Create(new)))) => Some(*new),
         _ => None,
     }
+}
+
+#[test]
+fn the_preview_rail_shows_the_other_servers_pictures() {
+    let mut s = creating(1280, 800);
+    s.servers(vec!["Studio".into(), "Klub".into()], 0);
+    s.server_icon(1, Some("/assets/club".into()));
+    let aside = s.sheet_frame().aside.unwrap();
+    let mut surface = Surface::new(1280, 800);
+    // The k-th tile of the preview's rail, beside its initials.
+    let mut pixel = |s: &ChatScene, k: i32| {
+        s.draw(&mut surface);
+        let (x, y) = (aside.x + 40, aside.y + 87 + k * 48);
+        let at = (y as usize * 1280 + x as usize) * 4;
+        surface.pixels()[at..at + 3].to_vec()
+    };
+    let initials = pixel(&s, 0);
+    assert_eq!(pixel(&s, 1), initials, "initials until it loads");
+    s.image(
+        "/assets/club".into(),
+        64,
+        64,
+        [12, 34, 56, 255].repeat(64 * 64),
+    );
+    assert_eq!(pixel(&s, 1), [12, 34, 56]);
+    assert_eq!(pixel(&s, 0), initials);
 }
 
 #[test]
@@ -3094,6 +3167,9 @@ fn preview_create() {
                 creating(w, h)
             };
             if name != "done" {
+                s.servers(vec!["Studio".into(), "Ogród".into()], 0);
+                s.server_icon(1, Some("/assets/garden".into()));
+                s.image("/assets/garden".into(), 64, 64, picture());
                 s.sheet.loose[0] = Draft {
                     body: "Klub Planszówek".into(),
                     caret: 0,

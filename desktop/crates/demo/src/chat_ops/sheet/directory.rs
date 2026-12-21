@@ -101,7 +101,7 @@ impl ChatScene {
                 for l in shown {
                     let here = s.joining.as_deref() == Some(&l.id);
                     b.push(Block::Item {
-                        mark: Mark::Initials(l.name.clone()),
+                        mark: Mark::Server(l.name.clone(), l.icon_url.clone()),
                         title: l.name.clone(),
                         detail: l
                             .description
