@@ -104,11 +104,9 @@ impl Controller {
             .as_ref()
             .and_then(|v| list.iter().position(|name| name == v))
             .map_or(0, |i| i + 1);
+        // Another microphone carries the mute as it was, as on the web
+        // (webrtcMicrophone.ts replace keeps the store's muted state).
         *current = list.get(index).cloned();
-        if kind == DeviceKind::Microphone {
-            self.muted = true;
-            self.opened_mic = false;
-        }
         if kind == DeviceKind::Camera && self.camera() {
             self.stop(Source::Camera);
         }
@@ -156,7 +154,7 @@ impl Controller {
     }
 }
 #[test]
-fn changing_input_requires_new_consent() {
+fn changing_the_microphone_keeps_the_mute_as_on_the_web() {
     let (mut v, _) = fresh_controller(
         vec![Channel {
             id: "1".into(),
@@ -170,7 +168,7 @@ fn changing_input_requires_new_consent() {
     v.mute();
     v.capture(Some(Source::Camera));
     v.cycle_device(DeviceKind::Microphone);
-    assert!(v.muted);
+    assert!(!v.muted && v.can_toggle_by_key());
     assert_eq!(v.device(DeviceKind::Microphone), "USB");
     v.cycle_device(DeviceKind::Camera);
     assert!(v.source().is_none());
