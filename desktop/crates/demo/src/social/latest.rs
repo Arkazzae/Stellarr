@@ -191,6 +191,50 @@ mod tests {
     }
 
     #[test]
+    fn counts_of_private_messages_follow_the_web() {
+        let line = |id: &str, kind: &str| Message {
+            channel_id: "other".into(),
+            system: Some([("kind", kind)].into_iter().collect()),
+            ..arrival(id)
+        };
+        let mut scene = open();
+        let mut other = state().conversations.remove(0);
+        (other.id, other.unread) = ("other".into(), 0);
+        scene.social.list.conversations.push(other);
+        let count = |scene: &ChatScene| {
+            let mut all = scene.social.list.conversations.iter();
+            all.find(|c| c.id == "other").unwrap().unread
+        };
+        let first = |scene: &ChatScene| scene.social.list.conversations[0].id.clone();
+        // Someone's keys are not news: no count, and no move to the top.
+        scene.incoming(line("k1", "device_added"));
+        scene.incoming(line("k2", "keys_reset"));
+        assert_eq!((count(&scene), first(&scene)), (0, "dm".into()));
+        // Of the other lines, only a request that waits for an answer counts.
+        scene.incoming(line("k3", "encryption_enabled"));
+        assert_eq!((count(&scene), first(&scene)), (0, "other".into()));
+        scene.incoming(line("k4", "encryption_requested"));
+        assert_eq!(count(&scene), 1);
+    }
+
+    #[test]
+    fn a_list_older_than_the_receipt_leaves_the_open_conversation_read() {
+        let mut scene = open();
+        assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));
+        let late = |newest: &str| {
+            let mut list = state();
+            list.conversations[0].unread = 1;
+            list.conversations[0].last_message = Some(arrival(newest));
+            View::Sync(list)
+        };
+        assert_eq!(scene.social_result(late("m30")), Some("dm".into()));
+        assert_eq!(scene.direct_unread(), 0);
+        // What is not on screen yet stays unread.
+        assert_eq!(scene.social_result(late("m31")), None);
+        assert_eq!(scene.direct_unread(), 1);
+    }
+
+    #[test]
     fn a_reader_at_the_end_follows_it_and_sees_no_pill() {
         let mut scene = open();
         assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));

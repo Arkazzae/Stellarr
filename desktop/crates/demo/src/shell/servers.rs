@@ -241,9 +241,6 @@ impl ChatScene {
                 let count = self.direct_unread();
                 if count > 0 {
                     Self::column_badge(s, r, &count.to_string());
-                } else if self.social.unread {
-                    s.rounded(Rect::new(r.x + 34, r.y + 34, 14, 14), 7, CANVAS);
-                    s.rounded(Rect::new(r.x + 36, r.y + 36, 10, 10), 5, BRAND);
                 }
             }
             Directory => {

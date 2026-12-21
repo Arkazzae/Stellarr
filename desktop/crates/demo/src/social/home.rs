@@ -702,10 +702,8 @@ impl ChatScene {
                 }
             }
             Button::ExitRail | Button::Server(_) => {
-                let unread = p.unread;
                 p.park_dm_draft();
                 *p = Panel {
-                    unread,
                     list: std::mem::take(&mut p.list),
                     ringing: std::mem::take(&mut p.ringing),
                     parked: std::mem::take(&mut p.parked),

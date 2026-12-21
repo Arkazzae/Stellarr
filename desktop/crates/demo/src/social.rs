@@ -31,7 +31,6 @@ pub(super) struct Panel {
     extra: composer::Composer,
     /// The draft's time and the popover choosing it.
     later: later::Later,
-    pub unread: bool,
     call_pointer: Option<(i32, i32)>,
     call_press: Option<(String, bool)>,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
@@ -285,15 +284,21 @@ impl Panel {
         if let Some(c) = self.list.conversations.iter_mut().find(|c| c.id == id) {
             c.unread = 0
         }
-        self.unread = self.list.conversations.iter().any(|c| c.unread > 0)
-            || self.list.requests.iter().any(|r| r.direction == "incoming");
     }
     fn append(&mut self, message: Message) {
+        // Lines about someone's keys stay in the history but are not news:
+        // they neither lift a conversation nor count. Of the other lines only
+        // a request to switch encryption on counts, since it waits for an
+        // answer.
+        let line = notices::kind(&message);
+        let quiet = matches!(line, Some("device_added" | "keys_reset"));
+        let counts = line.is_none_or(|kind| kind == "encryption_requested");
         if let Some(i) = self
             .list
             .conversations
             .iter()
             .position(|c| c.id == message.channel_id)
+            .filter(|_| !quiet)
         {
             self.list.conversations[..=i].rotate_right(1);
         }
@@ -303,16 +308,14 @@ impl Panel {
             if !page.messages.iter().any(|m| m.id == message.id) {
                 page.messages.push(message)
             }
-        } else {
-            self.unread = true;
-            if let Some(c) = self
+        } else if counts
+            && let Some(c) = self
                 .list
                 .conversations
                 .iter_mut()
                 .find(|c| c.id == message.channel_id)
-            {
-                c.unread = c.unread.saturating_add(1)
-            }
+        {
+            c.unread = c.unread.saturating_add(1)
         }
     }
     fn lines(&self, w: u32) -> Vec<(String, Color, Option<&str>)> {
@@ -451,9 +454,6 @@ impl ChatScene {
         }
         p.ringing
             .insert(roster.channel_id.clone(), (roster.sequence, caller));
-        if self.ringing_channel().is_some() {
-            self.social.unread = true
-        }
     }
     pub(super) fn open_social(&mut self) {
         stellarr_ui::text::clear_cache();
@@ -612,11 +612,23 @@ impl ChatScene {
             {
                 p.profile = None;
             }
-            p.unread = list.conversations.iter().any(|c| c.unread > 0)
-                || list.requests.iter().any(|r| r.direction == "incoming");
             if !p.open {
                 p.list = list;
                 return None;
+            }
+            // A list read before the open conversation's own receipt still has
+            // it unread. Its newest message is on screen, so it is read, as
+            // the web reads the open conversation whenever its count changes.
+            let mut seen = None;
+            if let Some((id, page)) = &p.conversation
+                && let Some(c) = list.conversations.iter_mut().find(|c| &c.id == id)
+                && c.unread > 0
+                && let (Some(newest), Some(last)) = (page.messages.last(), &c.last_message)
+                && newest.id == last.id
+                && (newest.encrypted.is_none() || newest.decrypted)
+            {
+                c.unread = 0;
+                seen = Some(id.clone());
             }
             // This refresh updates the directory, never the active trust state,
             // composer, pending operations, unlock prompt or transcript.
@@ -670,7 +682,7 @@ impl ChatScene {
             p.hover = None;
             p.pressed = None;
             self.friends_synced();
-            return None;
+            return seen;
         }
         if matches!(view, View::AccountChanged) {
             // The account key changed: this device may keep the new one.
@@ -789,8 +801,6 @@ impl ChatScene {
                     p.friends.add = Draft::default();
                 }
                 p.friends.answer = Some((answer, name));
-                p.unread = list.conversations.iter().any(|c| c.unread > 0)
-                    || list.requests.iter().any(|r| r.direction == "incoming");
                 p.list = list;
                 self.friends_synced();
             }
@@ -994,8 +1004,6 @@ impl ChatScene {
                 p.field = Draft::default();
                 p.retry = None;
                 p.files.clear();
-                p.unread = p.list.conversations.iter().any(|c| c.unread > 0)
-                    || p.list.requests.iter().any(|r| r.direction == "incoming");
                 p.friends.call = None;
                 self.friends_synced();
             }
@@ -1706,7 +1714,6 @@ impl ChatScene {
             Button::Back if p.conversation.is_none() => {
                 stellarr_ui::text::clear_cache();
                 self.social = Panel {
-                    unread: p.unread,
                     list: std::mem::take(&mut p.list),
                     ringing: std::mem::take(&mut p.ringing),
                     parked: std::mem::take(&mut p.parked),

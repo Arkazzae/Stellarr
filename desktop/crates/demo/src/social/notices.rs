@@ -39,7 +39,7 @@ enum Note {
 }
 
 /// The kind of a system line, as the server names it.
-fn kind(message: &Message) -> Option<&str> {
+pub(super) fn kind(message: &Message) -> Option<&str> {
     message.system.as_ref()?.get("kind")?.as_str()
 }
 /// A message this device holds but cannot read.
