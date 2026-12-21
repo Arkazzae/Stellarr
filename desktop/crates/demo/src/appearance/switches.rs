@@ -14,7 +14,7 @@ use stellarr_ui::icons::draw as icon;
 const STARTUP: bool = cfg!(any(windows, target_os = "linux"));
 const TRACK: (u32, u32) = (44, 26);
 /// Below this column width a shortcut sits under its sentence.
-const STACK: u32 = 480;
+pub(super) const STACK: u32 = 480;
 const DEVICES: [DeviceKind; 3] = [
     DeviceKind::Microphone,
     DeviceKind::Speaker,
@@ -25,6 +25,8 @@ const DEVICES: [DeviceKind; 3] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ask {
     Preference(&'static str, bool),
+    /// A switch in the notifications table: one setting, or two together.
+    Cell(u8, (&'static str, bool), Option<(&'static str, bool)>),
     Startup(Option<bool>),
     Volume(u8),
 }
@@ -188,12 +190,7 @@ impl ChatScene {
                 _ if key == "joinLeaveSound" && self.voice.is_some() => {
                     self.voice.as_ref().map(|v| v.board_arrivals())
                 }
-                _ => self
-                    .appearance
-                    .profile
-                    .account
-                    .as_ref()
-                    .map(|a| a.preferences.get(key).copied().unwrap_or(false)),
+                _ => self.preference(key),
             },
             Target::Giphy => self.gifs.privacy().or(sw.giphy),
             Target::Startup => match sw.asked {
@@ -301,86 +298,6 @@ impl ChatScene {
             p.y += 60;
         }
         p.close();
-    }
-    pub(super) fn notifications_pane(&self, p: &mut Pane) {
-        if self.account_missing(p) {
-            return;
-        }
-        let labels = stellarr_client::chat_ops::admin::preference_labels();
-        let label = |key: &str| labels.iter().find(|l| l.0 == key).map_or("", |l| l.1);
-        p.heading(web!("notifications.stage.title"));
-        self.switch_rows(
-            p,
-            &[
-                preference(
-                    "callRingtone",
-                    label("callRingtone"),
-                    tr!(
-                        "Gra, gdy ktoś do Ciebie dzwoni.",
-                        "Plays when someone calls you.",
-                        "Spielt, wenn dich jemand anruft."
-                    ),
-                ),
-                preference(
-                    "messageSound",
-                    label("messageSound"),
-                    tr!(
-                        "Wzmianka gra krótki dźwięk.",
-                        "A mention plays a short sound.",
-                        "Eine Erwähnung spielt einen kurzen Ton."
-                    ),
-                ),
-                preference(
-                    "mentionsOnly",
-                    label("mentionsOnly"),
-                    tr!(
-                        "Gdy wyłączone, gra też nowa wiadomość na kanale, którego nie czytasz.",
-                        "When off, a new message in a channel you are not reading plays too.",
-                        "Wenn ausgeschaltet, spielt auch eine neue Nachricht in einem Kanal, den du gerade nicht liest."
-                    ),
-                ),
-            ],
-        );
-        p.heading(web!("preference.popups"));
-        self.switch_rows(
-            p,
-            &[
-                preference(
-                    "desktopNotifications",
-                    web!("preference.desktopNotifications"),
-                    web!("preference.desktopNotificationsCallsDetail"),
-                ),
-                preference(
-                    "mentionPopups",
-                    label("mentionPopups"),
-                    tr!(
-                        "Wzmianki wyskakują nad innymi aplikacjami, gdy Stellarr jest w tle.",
-                        "Mentions pop up over other apps while Stellarr is in the background.",
-                        "Erwähnungen erscheinen über anderen Apps, während Stellarr im Hintergrund ist."
-                    ),
-                ),
-            ],
-        );
-        p.heading(web!("preference.delivery"));
-        self.switch_rows(
-            p,
-            &[
-                preference(
-                    "emailNotifications",
-                    web!("preference.emailNotifications"),
-                    web!("preference.emailDetail"),
-                ),
-                preference(
-                    "pushNotifications",
-                    web!("preference.pushNotifications"),
-                    web!("preference.pushDetail"),
-                ),
-            ],
-        );
-        p.heading(web!("preference.muted"));
-        p.links(&[Link::Notices], self.voice.is_some());
-        p.y -= 20;
-        p.note(web!("preference.mutedNote"));
     }
     pub(super) fn sounds_pane(&self, p: &mut Pane) {
         if self.account_missing(p) {
@@ -593,6 +510,10 @@ impl ChatScene {
     pub(super) fn entered_page(&mut self) {
         match self.appearance.page {
             Page::Advanced => self.settings_follow_up(),
+            // The system's notifications may have changed since the last visit.
+            Page::Notifications => {
+                self.appearance.popups.ask = Some(super::notifications::PopupAsk::Check)
+            }
             Page::Voice => {
                 if let Some(v) = &mut self.voice
                     && v.source().is_none()
@@ -620,7 +541,7 @@ impl ChatScene {
             self.ask(Ask::Startup(None), Op::Admin(Request::Startup(None)))
         }
     }
-    fn ask(&mut self, ask: Ask, op: Op) {
+    pub(super) fn ask(&mut self, ask: Ask, op: Op) {
         let p = &mut self.appearance.profile;
         if self.live.is_none() || p.waiting.is_some() {
             return;
@@ -704,6 +625,7 @@ impl ChatScene {
             ResultView::Error(e) => {
                 let failed = match ask {
                     Ask::Preference(key, _) => (Target::Switch(key), language::worker_message(e)),
+                    Ask::Cell(i, ..) => (Target::Cell(i), language::worker_message(e)),
                     Ask::Startup(_) => (Target::Startup, web!("preference.startupFailed")),
                     Ask::Volume(_) => (Target::Volume(true), language::worker_message(e)),
                 };
@@ -965,10 +887,10 @@ mod tests {
     #[test]
     fn notifications_and_sounds_draw_the_account_switches() {
         let c = sheet(Page::Notifications, &["messageSound"]);
-        assert_eq!(count(&c, |t| matches!(t, Target::Switch(_))), 7);
+        assert_eq!(count(&c, |t| matches!(t, Target::Switch(_))), 2);
         assert_eq!(count(&c, |t| t == Target::Launch(Link::Notices)), 1);
-        assert_eq!(c.switch_value(Target::Switch("messageSound")), Some(true));
-        assert_eq!(c.switch_value(Target::Switch("mentionsOnly")), Some(false));
+        assert_eq!(c.preference("messageSound"), Some(true));
+        assert_eq!(c.preference("mentionsOnly"), Some(false));
         let c = sheet(Page::Sounds, &[]);
         assert_eq!(count(&c, |t| t == Target::Switch("joinLeaveSound")), 1);
         // The volume belongs to the call, so it has no buttons outside one.

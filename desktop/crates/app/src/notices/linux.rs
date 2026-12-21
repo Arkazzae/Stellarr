@@ -39,6 +39,37 @@ pub(super) fn show(label: &'static str, reply: Reply) -> Option<Handle> {
         .ok()?;
     Some(Handle(tx))
 }
+/// Asks the session bus whether a notification service answers.
+pub(super) fn probe(answer: Answer) {
+    if WORKERS
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            (n < 4).then_some(n + 1)
+        })
+        .is_err()
+    {
+        return;
+    }
+    let permit = Permit;
+    let _ = std::thread::Builder::new()
+        .name("desktop-notice".into())
+        .spawn(move || {
+            let _permit = permit;
+            answer.send(if pollster::block_on(capabilities()).is_ok() {
+                Popups::Ready
+            } else {
+                Popups::Missing
+            })
+        });
+}
+async fn capabilities() -> zbus::Result<Vec<String>> {
+    let bus = Builder::session()?
+        .method_timeout(std::time::Duration::from_secs(3))
+        .build()
+        .await?;
+    let name = "org.freedesktop.Notifications";
+    let p = Proxy::new(&bus, name, "/org/freedesktop/Notifications", name).await?;
+    p.call("GetCapabilities", &()).await
+}
 async fn deliver(label: &str, reply: &Reply, rx: async_channel::Receiver<()>) -> zbus::Result<()> {
     let bus = Builder::session()?
         .method_timeout(std::time::Duration::from_secs(3))

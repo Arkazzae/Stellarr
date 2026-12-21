@@ -41,6 +41,8 @@ pub enum Request {
         pronouns: String,
     },
     Preference(&'static str, bool),
+    /// Several switches that change together, saved in one request.
+    Preferences(Vec<(&'static str, bool)>),
     Server(String, String),
     CreateChannel(String, &'static str),
     EditChannel(String, String, String),
@@ -496,6 +498,13 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
             if !preference_labels().iter().any(|p|p.0==key){return Err(INVALID)}
             let data:Value=read(patch("me/preferences",json!({(key):enabled}))).await?;
             if data[key]!=enabled{return Err(INVALID)}
+            Panel::Account(read(get("me")).await?)
+        }
+        Preferences(pairs)=>{
+            if pairs.is_empty()||pairs.iter().any(|(key,_)|!preference_labels().iter().any(|p|p.0==*key)){return Err(INVALID)}
+            let body:serde_json::Map<String,Value>=pairs.iter().map(|&(key,enabled)|(key.to_owned(),Value::Bool(enabled))).collect();
+            let data:Value=read(patch("me/preferences",Value::Object(body))).await?;
+            if pairs.iter().any(|&(key,enabled)|data[key]!=enabled){return Err(INVALID)}
             Panel::Account(read(get("me")).await?)
         }
         Server(name,description)=>{

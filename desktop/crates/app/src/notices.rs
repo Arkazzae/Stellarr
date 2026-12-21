@@ -7,7 +7,7 @@ use stellarr_client::{
     voice::memo::Playback,
 };
 use stellarr_demo::{
-    ChatScene,
+    ChatScene, PopupAsk, Popups,
     language::{self, Locale},
 };
 use winit::event_loop::EventLoopProxy;
@@ -24,6 +24,9 @@ mod platform {
         reply.send(false);
         None
     }
+    pub(super) fn probe(answer: super::Answer) {
+        answer.send(super::Popups::Missing)
+    }
 }
 struct Reply {
     wake: EventLoopProxy<crate::Wake>,
@@ -32,6 +35,18 @@ struct Reply {
 impl Reply {
     fn send(&self, clicked: bool) {
         if self.sender.try_send(clicked).is_ok() {
+            let _ = self.wake.send_event(crate::Wake::Client);
+        }
+    }
+}
+/// What the system said when asked whether it shows notifications.
+struct Answer {
+    wake: EventLoopProxy<crate::Wake>,
+    sender: mpsc::SyncSender<Popups>,
+}
+impl Answer {
+    fn send(&self, state: Popups) {
+        if self.sender.try_send(state).is_ok() {
             let _ = self.wake.send_event(crate::Wake::Client);
         }
     }
@@ -53,9 +68,16 @@ fn label(call: bool) -> &'static str {
 }
 impl Popup {
     fn show(channel: String, call: bool, wake: &EventLoopProxy<crate::Wake>) -> Option<Self> {
+        Self::text(channel, label(call), wake)
+    }
+    fn text(
+        channel: String,
+        text: &'static str,
+        wake: &EventLoopProxy<crate::Wake>,
+    ) -> Option<Self> {
         let (sender, result) = mpsc::sync_channel(1);
         let handle = platform::show(
-            label(call),
+            text,
             Reply {
                 wake: wake.clone(),
                 sender,
@@ -82,6 +104,10 @@ pub struct Notices {
     attempted: bool,
     audio_attempted: bool,
     last_popup: Option<std::time::Instant>,
+    /// The settings' test, in a slot of its own: nothing hides it early.
+    test: Option<Popup>,
+    popups: Popups,
+    probe: Option<mpsc::Receiver<Popups>>,
 }
 #[derive(Debug, Default, PartialEq)]
 struct Decision {
@@ -173,6 +199,41 @@ impl Notices {
             self.call = Popup::show(channel.clone(), true, wake);
         }
     }
+    /// Does what the settings asked of the system's notifications.
+    pub fn ask(&mut self, ask: PopupAsk, wake: &EventLoopProxy<crate::Wake>) {
+        if let PopupAsk::Test(text) = ask {
+            self.test = Popup::text(String::new(), text, wake);
+            if self.test.is_none() {
+                self.popups = Popups::Missing;
+            }
+        }
+        // After a test the system knows the app, so its answer is current.
+        let (sender, rx) = mpsc::sync_channel(1);
+        self.probe = Some(rx);
+        platform::probe(Answer {
+            wake: wake.clone(),
+            sender,
+        });
+    }
+    /// What the settings show about the system's notifications. A test the
+    /// system could not show means it shows none; a click on one opens nothing.
+    pub fn popups(&mut self) -> Popups {
+        if let Some(rx) = &self.probe
+            && let Ok(state) = rx.try_recv()
+        {
+            self.popups = state;
+            self.probe = None;
+        }
+        if let Some(p) = &self.test
+            && let Ok(clicked) = p.result.try_recv()
+        {
+            if !clicked {
+                self.popups = Popups::Missing;
+            }
+            self.test = None;
+        }
+        self.popups
+    }
     pub fn take_click(&mut self, chat: &mut ChatScene) -> Option<(bool, String)> {
         for (call, slot) in [(true, &mut self.call), (false, &mut self.mention)] {
             if let Some(p) = slot
@@ -242,4 +303,20 @@ fn web_delivery_rules() {
     s.muted_channel_ids = Some(vec![Some("c".into())]);
     p.marked = false;
     assert_eq!(decide(&s, &p, &me, true, false), Decision::default());
+}
+#[test]
+fn the_settings_hear_what_the_system_can_show() {
+    let mut n = Notices::default();
+    assert_eq!(n.popups(), Popups::Unknown);
+    let (sender, rx) = mpsc::sync_channel(1);
+    n.probe = Some(rx);
+    assert_eq!(n.popups(), Popups::Unknown);
+    sender.send(Popups::Ready).unwrap();
+    assert_eq!(n.popups(), Popups::Ready);
+    assert!(n.probe.is_none());
+    // A later answer replaces it, as the system's setting may change.
+    let (sender, rx) = mpsc::sync_channel(1);
+    n.probe = Some(rx);
+    sender.send(Popups::Blocked).unwrap();
+    assert_eq!(n.popups(), Popups::Blocked);
 }

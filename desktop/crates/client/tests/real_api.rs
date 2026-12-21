@@ -1099,6 +1099,15 @@ async fn native_settings() {
         .await;
     reader
         .operation(
+            Op::Admin(Request::Preferences(vec![
+                ("messageSound", true),
+                ("mentionsOnly", false),
+            ])),
+            |r| matches!(r,ResultView::Admin(Panel::Account(a)) if a.preferences["messageSound"] && !a.preferences["mentionsOnly"]),
+        )
+        .await;
+    reader
+        .operation(
             Op::Admin(Request::Profile {
                 display_name: "Owner".into(),
                 status: Some("Available".into()),

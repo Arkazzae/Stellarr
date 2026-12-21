@@ -50,6 +50,14 @@ pub(super) enum Target {
     Volume(bool),
     /// A voice shortcut by its place in the call's bindings.
     Shortcut(u8),
+    /// A switch in the notifications table, by row and column.
+    Cell(u8),
+    /// A fixed rule in the notifications table, which says why.
+    Fact(u8),
+    /// Plays the message sound once.
+    Sound,
+    /// Shows a system notification now.
+    TestPopup,
     /// A control of a pane drawn in its own file: see `security.rs` and
     /// `encryption.rs`. The number is the pane's to give out.
     #[allow(dead_code)]
@@ -84,6 +92,12 @@ pub(super) enum Decor {
     Wrap(Rect, Cow<'static, str>, u32, u32, Color),
     /// A text box drawn behind the controls inside it.
     Input(Rect),
+    /// An icon: x, y, size, name, colour.
+    Icon(i32, i32, u32, &'static str, Color),
+    /// An icon in a quiet disc, where a person's avatar would be.
+    Glyph(Rect, &'static str),
+    /// The default avatar of an example person.
+    Face(Rect, &'static str),
 }
 /// Stacks a pane's sections down the scrolling column, the way the web
 /// stacks `.sc` sections: a heading on the sheet, then a box of rows.
@@ -917,6 +931,21 @@ impl ChatScene {
                     }
                 }
                 Decor::Input(r) => s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 8, FIELD),
+                Decor::Icon(x, y, size, name, color) => icon(s, name, *x, y - dy, *size, *color),
+                Decor::Glyph(r, name) => {
+                    s.rounded(
+                        Rect::new(r.x, r.y - dy, r.width, r.height),
+                        r.width / 2,
+                        self.tint(13),
+                    );
+                    let side = r.width / 2;
+                    let (x, y) = (
+                        r.x + (r.width - side) as i32 / 2,
+                        r.y - dy + (r.height - side) as i32 / 2,
+                    );
+                    icon(s, name, x, y, side, DIM)
+                }
+                Decor::Face(r, id) => view::avatar(self, s, r.x, r.y - dy, r.width, id, None),
             }
         }
     }
@@ -1014,6 +1043,7 @@ impl ChatScene {
         if self.paint_profile_item(s, item, hot)
             || self.paint_switch_item(s, l, item, hot)
             || self.paint_slot_item(s, item, hot)
+            || self.paint_notification_item(s, item, hot)
         {
             return;
         }
@@ -1289,7 +1319,12 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
                 };
                 let lead = if i.icon.is_empty() { 10 } else { 39 };
                 // A switch names itself for the keyboard but draws no text.
-                if !i.label.is_empty() && !matches!(i.target, Target::Nav(_) | Target::Switch(_)) {
+                if !i.label.is_empty()
+                    && !matches!(
+                        i.target,
+                        Target::Nav(_) | Target::Switch(_) | Target::Cell(_) | Target::Fact(_)
+                    )
+                {
                     assert!(
                         width(i.label, size) + lead <= i.rect.width,
                         "{} at {}",

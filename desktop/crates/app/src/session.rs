@@ -645,6 +645,12 @@ impl Session {
             return;
         }
         self.notices.sync(chat, &self.wake);
+        if let Some(ask) = chat.take_popup_ask() {
+            self.notices.ask(ask, &self.wake)
+        }
+        if chat.set_popups(self.notices.popups()) {
+            window.request_redraw();
+        }
         let Some((call, id)) = self.notices.take_click(chat) else {
             return;
         };

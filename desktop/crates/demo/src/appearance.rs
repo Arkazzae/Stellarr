@@ -7,6 +7,8 @@ use stellarr_client::chat_ops::appearance::{Change, Theme};
 mod presets;
 use presets::PRESETS;
 mod encryption;
+mod notifications;
+pub use notifications::{PopupAsk, Popups};
 mod pages;
 mod pane;
 mod profile;
@@ -152,6 +154,7 @@ pub(super) struct Appearance {
     error: Option<&'static str>,
     profile: profile::Profile,
     switches: switches::Switches,
+    popups: notifications::System,
 }
 impl Appearance {
     pub fn initial() -> Self {
@@ -333,6 +336,11 @@ impl ChatScene {
             Switch(_) | Giphy | Startup | Unblock(_) | Device(_) | Volume(_) | Shortcut(_) => {
                 a.error = None;
                 self.switch_action(target);
+                return;
+            }
+            Cell(_) | Fact(_) | Sound | TestPopup => {
+                a.error = None;
+                self.notification_action(target);
                 return;
             }
             Slot(Page::Encryption, id) => {
@@ -1141,6 +1149,17 @@ mod tests {
                 if matches!(page, Page::Voice | Page::Sounds | Page::Shortcuts) {
                     c.voice = Some(stellarr_client::voice::fixture());
                     shots.push((format!("{page:?}-call"), c.picture(w, h)));
+                }
+                if page == Page::Notifications {
+                    // The rest of the pane: the sound, the system row and its test.
+                    c.voice = Some(stellarr_client::voice::fixture());
+                    c.appearance.scroll = 520;
+                    shots.push(("notifications-end".into(), c.picture(w, h)));
+                    c.set_popups(Popups::Missing);
+                    c.appearance.scroll = 0;
+                    shots.push(("notifications-missing".into(), c.picture(w, h)));
+                    c.appearance.scroll = 520;
+                    shots.push(("notifications-missing-end".into(), c.picture(w, h)));
                 }
                 if page == Page::Account {
                     c.appearance.focus = Some(Target::Field(2));

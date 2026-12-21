@@ -1187,6 +1187,78 @@ fn server_icon_updates_follow_known_memberships_and_local_asset_paths() {
 }
 
 #[test]
+fn paired_preferences_save_in_one_request_and_both_must_stick() {
+    use stellarr_client::chat_ops::{
+        Op, ResultView,
+        admin::{Panel, Request},
+    };
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let (history, hub) = bootstrap(&server);
+    server.reply(
+        history,
+        "GET /api/channels/general/messages",
+        json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+    );
+    let _ws = server.join(hub);
+    server.reply(
+        server.accept(),
+        "GET /api/channels/general/messages/sync?after=1",
+        json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+    );
+    let deadline = Instant::now() + LIMIT;
+    let next = || channel_event(&client, &rx, deadline);
+    while !matches!(next(), Event::Status("Live")) {}
+    let pair = || {
+        Command::Chat(
+            "general".into(),
+            Op::Admin(Request::Preferences(vec![
+                ("messageSound", true),
+                ("mentionsOnly", false),
+            ])),
+        )
+    };
+    // An answer that kept one old value is not taken as saved.
+    assert!(client.command(pair()));
+    let body = server.reply(
+        server.accept(),
+        "PATCH /api/me/preferences",
+        json!({"messageSound":true,"mentionsOnly":true}),
+    );
+    assert_eq!(body, json!({"messageSound":true,"mentionsOnly":false}));
+    loop {
+        match next() {
+            Event::Chat(_, ResultView::Error(_)) => break,
+            Event::Chat(_, ResultView::Admin(_)) => panic!("a refused pair was taken as saved"),
+            _ => {}
+        }
+    }
+    // Both switches travel in one request, and the account is read back.
+    assert!(client.command(pair()));
+    let body = server.reply(
+        server.accept(),
+        "PATCH /api/me/preferences",
+        json!({"messageSound":true,"mentionsOnly":false,"callRingtone":true}),
+    );
+    assert_eq!(body, json!({"messageSound":true,"mentionsOnly":false}));
+    server.reply(
+        server.accept_foreground("GET /api/me"),
+        "GET /api/me",
+        json!({"id":"user","displayName":"Ada","username":"ada","customStatus":"","bio":"",
+            "pronouns":"","preferences":{"messageSound":true,"mentionsOnly":false}}),
+    );
+    loop {
+        if let Event::Chat(_, ResultView::Admin(Panel::Account(a))) = next() {
+            assert_eq!(a.preferences.get("messageSound"), Some(&true));
+            assert_eq!(a.preferences.get("mentionsOnly"), Some(&false));
+            break;
+        }
+    }
+    assert!(client.command(Command::Logout));
+    server.reply(server.accept(), "POST /api/auth/logout", json!({}));
+}
+
+#[test]
 fn profile_save_omits_an_unshown_status_and_loads_the_banner() {
     use stellarr_client::chat_ops::{
         Op, ResultView,
