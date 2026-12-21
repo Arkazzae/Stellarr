@@ -1519,6 +1519,17 @@ mod tests {
         assert_eq!(redraws(Cause::Input, false), [true, true, true]);
     }
 
+    /// `.cargo/config.toml` links the C runtime into the executable, so it
+    /// imports no Visual C++ runtime library.
+    #[cfg(all(windows, target_env = "msvc"))]
+    #[test]
+    fn the_c_runtime_is_inside_the_executable() {
+        let image = std::fs::read(std::env::current_exe().unwrap())
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(!image.windows(16).any(|name| name == b"vcruntime140.dll"));
+    }
+
     #[test]
     fn every_edge_resizes_its_own_way() {
         let edges = [

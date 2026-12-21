@@ -1,0 +1,7 @@
+# Windows builds carry the C runtime inside the executable, so a computer
+# without the Visual C++ Redistributable runs them. Every C library here
+# follows the same choice: cc and aws-lc-sys read `crt-static` and build
+# with /MT, and cmake passes cc's flags to Opus, whose build sets no
+# runtime of its own. A RUSTFLAGS variable replaces this setting.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
