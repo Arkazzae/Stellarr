@@ -639,7 +639,8 @@ struct Ask {
 }
 
 impl ChatScene {
-    /// Where row `i` of the channel draws its card.
+    /// Where row `i` of the channel draws its card, with the keyboard on it
+    /// while its focus is visible.
     fn poll_place(&self, i: usize) -> Place {
         let (row, area) = (&self.room().messages[i], self.material(i));
         let files = row.files_height(area.width, self.appearance.style);
@@ -653,7 +654,7 @@ impl ChatScene {
             y: area.y + files as i32,
             w: area.width,
             pointer: self.pointer.filter(|_| part(self.focus.hovered).is_some()),
-            focus: part(self.focus.focused),
+            focus: part(self.focus.focused).filter(|_| self.focus_visible()),
         }
     }
     /// The parts of channel row `i`'s card, for the pointer and the keyboard.

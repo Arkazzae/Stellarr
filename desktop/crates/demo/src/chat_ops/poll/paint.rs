@@ -291,8 +291,7 @@ impl ChatScene {
     /// The channel's cards' tips, over every row.
     pub(crate) fn paint_poll_tips(&self, s: &mut Surface) {
         if let Some(spot) = self.poll_pointed().filter(|spot| !spot.thread) {
-            let mut at = self.poll_place(spot.row);
-            at.focus = at.focus.filter(|_| self.focus_visible());
+            let at = self.poll_place(spot.row);
             self.paint_poll_tip(s, &self.room().messages[spot.row], &at);
         }
     }

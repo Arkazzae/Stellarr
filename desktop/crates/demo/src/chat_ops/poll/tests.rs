@@ -323,6 +323,17 @@ fn a_finger_gets_taller_answers_and_buttons() {
 }
 
 #[test]
+fn the_ring_is_the_keyboards_alone() {
+    let mut c = scene(1280);
+    post(&mut c, open(), false);
+    press(&mut c, Part::Answer(0));
+    assert_eq!(c.focus.focused, Some(Control::Poll(0, Part::Answer(0))));
+    assert_eq!(c.poll_place(0).focus, None, "a click draws no ring");
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.poll_place(0).focus, Some(Part::Answer(1)));
+}
+
+#[test]
 fn a_bar_grows_to_its_new_share_and_rests() {
     use stellarr_ui::motion::Reduce;
     for (reduce, moves) in [(Reduce::Off, true), (Reduce::System, false)] {
