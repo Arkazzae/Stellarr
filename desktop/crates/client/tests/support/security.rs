@@ -1,7 +1,10 @@
 use super::*;
 use stellarr_client::{
     Enroll, Enrollment,
-    chat_ops::{Op, ResultView, security::Op as Task},
+    chat_ops::{
+        Op, ResultView,
+        security::{Op as Task, say},
+    },
 };
 
 #[tokio::test(flavor = "current_thread")]
@@ -151,14 +154,18 @@ async fn exercise(required: bool) {
                 assert!(!codes.contains(first.get().unwrap()));
                 assert!(!format!("{event:?}").contains(codes[0].reveal()));
                 assert!(r.client.command(Command::Enroll(Enroll::Acknowledge)));
+                false
+            }
+            // New codes keep the session: the page refreshes without a reload.
+            Event::Chat(_, ResultView::Security(v)) => {
+                assert_eq!(v.message, Some(say::CODES_REPLACED));
+                assert_eq!(v.account.remaining_recovery_codes, 10);
                 true
             }
+            Event::Bootstrap { .. } => panic!("regenerating codes reloaded chat"),
             Event::Chat(_, ResultView::Error(error)) => panic!("{error}"),
             _ => false,
         })
-        .await;
-    reader
-        .wait(|event, _| matches!(event, Event::Status("Live")))
         .await;
     assert!(reader.client.command(Command::Chat(
         reader.channel.clone(),
@@ -171,7 +178,7 @@ async fn exercise(required: bool) {
                 true
             }
             Event::Chat(_, ResultView::Error(error)) => {
-                assert!(required && error.contains("Polityka"), "{error}");
+                assert!(required && *error == say::LAST_REQUIRED, "{error}");
                 true
             }
             _ => false,
@@ -343,13 +350,234 @@ async fn account_credentials() {
             |r| matches!(r,ResultView::Security(v) if !v.account.has_password),
         )
         .await;
+    // A provider account that is the only way in stays linked.
+    let identity = new_message_id();
+    seed(format!(
+        r#"INSERT INTO "ExternalIdentities" ("Id","UserId","Issuer","Subject","ProviderId","CreatedAt")
+        SELECT '{}',"Id",'https://id.example.test','subject-1',NULL,datetime('now') FROM "Users" WHERE "Username"='owner';"#,
+        identity.to_uppercase()
+    ));
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Security(Task::Unlink(identity.clone(), None))
+    )));
+    reader
+        .wait(|event, _| match event {
+            Event::Chat(_, ResultView::Error(error)) => {
+                assert_eq!(*error, say::LAST_PROVIDER);
+                true
+            }
+            Event::Chat(_, view) => panic!("{view:?}"),
+            _ => false,
+        })
+        .await;
     let password = format!("Qa7!{}", new_message_id());
     reader
         .operation(
             Op::Security(Task::FirstPassword(Secret::new(password.clone()))),
-            |r| matches!(r,ResultView::Security(v) if v.account.has_password),
+            |r| matches!(r,ResultView::Security(v) if v.account.has_password && v.message == Some(say::PASSWORD_SET)),
+        )
+        .await;
+    reader
+        .operation(
+            Op::Security(Task::Unlink(identity.clone(), None)),
+            |r| matches!(r,ResultView::Security(v) if v.account.identities.is_empty() && v.message == Some(say::UNLINKED)),
+        )
+        .await;
+    // Unlinked already, from here or elsewhere: the page just shows it gone.
+    reader
+        .operation(
+            Op::Security(Task::Unlink(identity, None)),
+            |r| matches!(r,ResultView::Security(v) if v.account.identities.is_empty() && v.message == Some(say::UNLINKED)),
         )
         .await;
     drop(reader);
     let _reader = Reader::start(&server, &password).await;
+}
+
+async fn register(server: &Server, code: &str) -> String {
+    let password = format!("Qa7!{}", new_message_id());
+    http(&server.origin, None)
+        .post(format!("{}/api/auth/register", server.origin))
+        .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    password
+}
+
+/// A second desktop signed in to the same account, with no disk cache.
+async fn elsewhere(server: &Server, password: &str) -> Reader {
+    let wake = Arc::new(Notify::new());
+    let signal = wake.clone();
+    let client = Client::start(
+        Credentials {
+            origin: server.origin.clone(),
+            username: "owner".into(),
+            password: password.into(),
+            server_id: None,
+            cache_dir: None,
+        },
+        move || signal.notify_one(),
+    )
+    .unwrap();
+    let mut reader = Reader {
+        client,
+        wake,
+        rows: vec![],
+        channel: String::new(),
+        older: false,
+    };
+    reader
+        .wait(|event, _| matches!(event, Event::Status("Live")))
+        .await;
+    reader
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API"]
+async fn sessions_ended_elsewhere() {
+    let (server, code) = server();
+    let password = register(&server, &code).await;
+    let mut first = Reader::start(&server, &password).await;
+    let mut second = elsewhere(&server, &password).await;
+    let other = std::cell::OnceCell::new();
+    second
+        .operation(Op::Security(Task::Overview), |r| {
+            let ResultView::Security(v) = r else {
+                return false;
+            };
+            let mine = v.sessions.iter().find(|s| s.current).unwrap();
+            assert!(
+                mine.device.starts_with("Stellarr-Desktop/"),
+                "{}",
+                mine.device
+            );
+            // Registering opened a session of its own; the other desktop is the one to end.
+            let desktop = v
+                .sessions
+                .iter()
+                .find(|s| !s.current && s.device.starts_with("Stellarr-Desktop/"))
+                .unwrap();
+            other.set(desktop.id.clone()).unwrap();
+            v.sessions.len() == 3
+        })
+        .await;
+    let other = other.into_inner().unwrap();
+    second
+        .operation(Op::Security(Task::Revoke(other.clone())), |r| {
+            matches!(r,ResultView::Security(v) if v.sessions.len()==2 && v.message==Some(say::SIGNED_OUT))
+        })
+        .await;
+    // A session that already ended is not an error: the list just shows it gone.
+    second
+        .operation(
+            Op::Security(Task::Revoke(other)),
+            |r| matches!(r,ResultView::Security(v) if v.sessions.len()==2 && v.message.is_none()),
+        )
+        .await;
+    // The desktop whose session ended signs out instead of failing later.
+    first
+        .wait(|event, _| matches!(event, Event::Ended(e) if e.starts_with("Sesja wygasła")))
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API and sqlite3 to age the session"]
+async fn password_proof_and_a_wrong_code() {
+    let (server, code) = server();
+    let password = register(&server, &code).await;
+    let mut reader = Reader::start(&server, &password).await;
+    // Older than five minutes: a change now needs the password again.
+    let database = server.dir.join("db/stellarr.db");
+    assert!(
+        std::process::Command::new("sqlite3")
+            .arg(&database)
+            .arg(r#"UPDATE "UserSessions" SET "AuthenticatedAt"=datetime('now','-1 hour'), "CreatedAt"=datetime('now','-1 hour');"#)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Security(Task::Enroll)
+    )));
+    let asked = std::cell::Cell::new(0);
+    let wrong = std::cell::Cell::new(false);
+    let key = std::cell::RefCell::new(None::<String>);
+    reader
+        .wait(|event, r| match event {
+            Event::PasswordProof(problem) => {
+                let n = asked.get();
+                asked.set(n + 1);
+                let given = if n == 0 {
+                    assert_eq!(*problem, None);
+                    "not-the-password".to_owned()
+                } else {
+                    assert_eq!(*problem, Some(say::WRONG_PASSWORD));
+                    password.clone()
+                };
+                assert!(r.client.command(Command::Enroll(Enroll::Password(
+                    stellarr_client::social::Secret::new(given)
+                ))));
+                false
+            }
+            Event::Enrollment(Enrollment::Choose { .. }) => {
+                assert!(
+                    r.client
+                        .command(Command::Enroll(Enroll::Start { email: false }))
+                );
+                false
+            }
+            Event::Enrollment(Enrollment::Enter(Some(secret), _)) => {
+                let good = authenticator(secret.reveal(), 0);
+                let bad: String = good
+                    .chars()
+                    .map(|c| {
+                        if c == '9' {
+                            '0'
+                        } else {
+                            char::from(c as u8 + 1)
+                        }
+                    })
+                    .collect();
+                key.replace(Some(secret.reveal().to_owned()));
+                assert!(
+                    r.client
+                        .command(Command::Enroll(Enroll::Name("Laptop".into())))
+                );
+                assert!(r.client.command(Command::Verify(0, bad)));
+                false
+            }
+            Event::ChallengeMessage(_) => {
+                // The wrong code keeps the step open for another try.
+                assert!(!wrong.replace(true));
+                let secret = key.borrow().clone().unwrap();
+                assert!(
+                    r.client
+                        .command(Command::Verify(0, authenticator(&secret, 0)))
+                );
+                false
+            }
+            Event::Enrollment(Enrollment::Save(codes)) => {
+                assert_eq!(codes.len(), 10);
+                assert!(r.client.command(Command::Enroll(Enroll::Acknowledge)));
+                true
+            }
+            Event::Chat(_, ResultView::Error(error)) => panic!("{error}"),
+            _ => false,
+        })
+        .await;
+    assert_eq!(asked.get(), 2);
+    assert!(wrong.get());
+    reader
+        .wait(|event, _| matches!(event, Event::Status("Live")))
+        .await;
+    reader
+        .operation(Op::Security(Task::Overview), |r| {
+            matches!(r,ResultView::Security(v) if v.account.methods.len()==1 && v.account.methods[0].name=="Laptop")
+        })
+        .await;
 }

@@ -121,6 +121,7 @@ impl Api {
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .default_headers(headers)
+            .user_agent(agent())
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|_| NETWORK)?;
@@ -150,7 +151,8 @@ impl Api {
             use crate::auth::passkey;
             drop(creds.password);
             session(
-                &passkey::perform(&client, &origin, passkey::Kind::Login, None, rx, out).await?,
+                &passkey::perform(&client, &origin, passkey::Kind::Login, None, None, rx, out)
+                    .await?,
             )?
         } else if matches!(access, Access::Browser) {
             session(&crate::auth::browser(&client, &origin, out).await?)?
@@ -265,7 +267,10 @@ impl Api {
             }
             status(code)?;
             if let Some(preauth) = crate::auth::cookie(&response, &origin, "preauth") {
-                crate::auth::challenge(&client, &origin, preauth, response, rx, out).await?
+                // A sign-in left waiting starts over like an expired session.
+                crate::auth::challenge(&client, &origin, preauth, response, rx, out)
+                    .await
+                    .map_err(at_sign_in)?
             } else if let Ok(cookie) = session(&response) {
                 cookie
             } else {
@@ -414,13 +419,49 @@ impl Api {
     }
 }
 
+/// Names this app and system in the account's session list, as a browser does.
+/// No machine name, user name or build detail beyond the release.
+pub(crate) fn agent() -> String {
+    let system = match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "Mac OS X",
+        _ => "Linux",
+    };
+    format!("Stellarr-Desktop/{VERSION} ({system})")
+}
+
 pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// A sign-in step left waiting starts over like an expired session; in the
+/// settings the same timeout only cancels the change.
+fn at_sign_in(e: &'static str) -> &'static str {
+    if e == crate::chat_ops::security::say::EXPIRED {
+        SESSION
+    } else {
+        e
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_sign_in_left_waiting_starts_over() {
+        assert_eq!(at_sign_in(crate::chat_ops::security::say::EXPIRED), SESSION);
+        assert_eq!(at_sign_in(NETWORK), NETWORK);
+    }
+    #[test]
+    fn the_session_list_names_this_app_and_system_only() {
+        let agent = agent();
+        assert!(agent.starts_with(&format!("Stellarr-Desktop/{VERSION} (")));
+        assert!(
+            ["(Linux)", "(Windows)", "(Mac OS X)"]
+                .iter()
+                .any(|s| agent.ends_with(s))
+        );
+    }
     #[test]
     fn account_links_are_scoped() {
         assert_eq!(

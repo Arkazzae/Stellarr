@@ -206,9 +206,9 @@ pub(super) async fn challenge(
     })
     .await;
     loop {
-        let command = timeout(Duration::from_secs(300), rx.recv())
+        let command = timeout(WAIT, rx.recv())
             .await
-            .map_err(|_| crate::SESSION)?;
+            .map_err(|_| crate::chat_ops::security::say::EXPIRED)?;
         let (index, code) = match command {
             Some(Command::Enroll(Enroll::Passkey)) if key => {
                 let reply = passkey::perform(
@@ -216,6 +216,7 @@ pub(super) async fn challenge(
                     origin,
                     passkey::Kind::Second,
                     Some((&challenge.challenge_id, &cookie)),
+                    None,
                     rx,
                     out,
                 )
@@ -227,6 +228,9 @@ pub(super) async fn challenge(
                 if methods.get(index).is_some_and(|m| m.r#type == "email") =>
             {
                 (index, None)
+            }
+            None | Some(Command::Enroll(Enroll::Cancel)) => {
+                return Err(crate::chat_ops::security::say::CANCELLED);
             }
             _ => return Err(INVALID),
         };
@@ -279,11 +283,16 @@ pub enum Enrollment {
     Save(Vec<Secret>),
 }
 pub enum Enroll {
-    Start { email: bool },
+    Start {
+        email: bool,
+    },
     Passkey,
     UseKey(Secret),
     Acknowledge,
     Cancel,
+    Password(Secret),
+    /// The name the new method shows in the list, sent before its code or key.
+    Name(String),
 }
 
 #[derive(Deserialize)]
@@ -316,51 +325,128 @@ async fn save_codes(
     Err(crate::SESSION)
 }
 
-pub(crate) async fn change_mfa(
+/// How long a step of a ceremony may wait for the person. Running out ends
+/// only the ceremony, never the session.
+const WAIT: Duration = Duration::from_secs(300);
+
+/// What a change of the account's security came to. A new session cookie
+/// means the scene must be rebuilt on it, whatever the change came to.
+pub(crate) struct Outcome {
+    pub cookie: Option<HeaderValue>,
+    pub result: ResultWire<&'static str>,
+}
+
+/// Run one change, proving it is the account holder first when the server
+/// asks, in the web client's order: a second step when the account has one,
+/// else its password, else a fresh sign-in through the provider.
+pub(crate) async fn change_security(
     action: crate::chat_ops::security::Op,
     api: &http::Api,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
-) -> ResultWire<Option<HeaderValue>> {
-    use crate::chat_ops::security::Op;
-    let base = format!("{}/api/me/security", api.origin);
-    if let Op::Password(current, new) = action {
-        return crate::chat_ops::security::change_password(api, current, new)
-            .await
-            .map(Some);
+) -> Outcome {
+    use crate::chat_ops::security::{Account, say};
+    let mut api = api.clone();
+    let mut cookie = None;
+    let mut proof: Option<Secret> = None;
+    let mut reverified = false;
+    loop {
+        let result = match attempt(&action, proof.as_ref(), &api, rx, out).await {
+            Ok(Some(session)) => {
+                return Outcome {
+                    cookie: Some(session),
+                    result: Ok(action.done()),
+                };
+            }
+            Ok(None) => Ok(action.done()),
+            Err(error) => Err(error),
+        };
+        if result != Err(say::FRESH) {
+            return Outcome { cookie, result };
+        }
+        let url = format!("{}/api/me/security", api.origin);
+        let page: Account = match http::read(api.session(api.client.get(url))).await {
+            Ok(page) => page,
+            Err(error) => {
+                return Outcome {
+                    cookie,
+                    result: Err(error),
+                };
+            }
+        };
+        if page.methods.iter().any(|m| !m.pending) {
+            if reverified {
+                return Outcome { cookie, result };
+            }
+            reverified = true;
+            match reverify(&api, rx, out).await {
+                Ok(session) => {
+                    api.cookie = session.clone();
+                    cookie = Some(session);
+                }
+                Err(error) => {
+                    return Outcome {
+                        cookie,
+                        result: Err(error),
+                    };
+                }
+            }
+        } else if page.has_password {
+            let wrong = proof.is_some() || action.password().is_some();
+            out.emit(Event::PasswordProof(wrong.then_some(say::WRONG_PASSWORD)))
+                .await;
+            match password(rx).await {
+                Ok(given) => proof = Some(given),
+                Err(error) => {
+                    return Outcome {
+                        cookie,
+                        result: Err(error),
+                    };
+                }
+            }
+        } else {
+            return Outcome {
+                cookie,
+                result: Err(say::PROVIDER),
+            };
+        }
     }
-    let url = match &action {
-        Op::Reverify => format!("{base}/mfa/reverify/start"),
-        Op::Enroll => format!("{base}/mfa/enroll/start"),
-        Op::RemoveMethod(id) if http::valid_id(id) => format!("{base}/mfa/{id}/remove"),
-        Op::Regenerate => format!("{base}/recovery/regenerate"),
-        _ => return Err(INVALID),
-    };
+}
+
+async fn password(rx: &mut mpsc::Receiver<Command>) -> ResultWire<Secret> {
+    password_within(rx, WAIT).await
+}
+async fn password_within(rx: &mut mpsc::Receiver<Command>, wait: Duration) -> ResultWire<Secret> {
+    use crate::chat_ops::security::say;
+    loop {
+        match timeout(wait, rx.recv()).await.map_err(|_| say::EXPIRED)? {
+            Some(Command::Enroll(Enroll::Password(given))) => return Ok(given),
+            None | Some(Command::Enroll(Enroll::Cancel)) => return Err(say::CANCELLED),
+            _ => continue,
+        }
+    }
+}
+
+async fn reverify(
+    api: &http::Api,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<HeaderValue> {
+    let url = format!("{}/api/me/security/mfa/reverify/start", api.origin);
     let response = api
         .session(api.client.post(url))
         .json(&json!({}))
         .send()
         .await
         .map_err(|_| NETWORK)?;
-    if response.status().as_u16() == 403 {
-        return Err("Zaloguj się ponownie, aby potwierdzić tożsamość.");
-    }
-    if response.status().as_u16() == 409 {
-        return Err("Polityka konta nie pozwala na tę zmianę MFA.");
-    }
     http::status(response.status().as_u16())?;
-    if let Op::RemoveMethod(_) = action {
-        return cookie(&response, &api.origin, "session")
-            .map(Some)
-            .ok_or(crate::SESSION);
-    }
-    if action == Op::Regenerate {
-        let answer: Answer = http::decode(response).await?;
-        save_codes(answer.recovery_codes.ok_or(INVALID)?, rx, out).await?;
-        // Regeneration leaves the current session unchanged.
-        return Ok(Some(api.cookie.clone()));
-    }
-    let preauth = cookie(&response, &api.origin, "preauth").ok_or(INVALID)?;
+    let both = preauth(api, &response)?;
+    challenge(&api.client, &api.origin, both, response, rx, out).await
+}
+
+/// The session and the ceremony's pre-authentication cookie together.
+fn preauth(api: &http::Api, response: &Response) -> ResultWire<HeaderValue> {
+    let preauth = cookie(response, &api.origin, "preauth").ok_or(INVALID)?;
     let mut both = HeaderValue::from_str(&format!(
         "{}; {}",
         api.cookie.to_str().map_err(|_| INVALID)?,
@@ -368,16 +454,87 @@ pub(crate) async fn change_mfa(
     ))
     .map_err(|_| INVALID)?;
     both.set_sensitive(true);
-    if action == Op::Reverify {
-        return challenge(&api.client, &api.origin, both, response, rx, out)
-            .await
-            .map(Some);
+    Ok(both)
+}
+
+/// One try at the change. `Some` is the new session cookie.
+async fn attempt(
+    action: &crate::chat_ops::security::Op,
+    proof: Option<&Secret>,
+    api: &http::Api,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<Option<HeaderValue>> {
+    use crate::chat_ops::security::{Op, credential, say};
+    let base = format!("{}/api/me/security", api.origin);
+    let url = match action {
+        Op::Password(current, new) => {
+            return crate::chat_ops::security::change_password(api, current.clone(), new.clone())
+                .await
+                .map(Some);
+        }
+        Op::FirstPassword(_) => return credential(api, action.clone()).await.map(|_| None),
+        Op::Email(email, own) => {
+            let given = proof.or(own.as_ref()).cloned();
+            return credential(api, Op::Email(email.clone(), given))
+                .await
+                .map(|_| None);
+        }
+        Op::Unlink(id, own) => {
+            let given = proof.or(own.as_ref()).cloned();
+            return credential(api, Op::Unlink(id.clone(), given))
+                .await
+                .map(|_| None);
+        }
+        Op::Reverify => return reverify(api, rx, out).await.map(Some),
+        Op::Enroll => format!("{base}/mfa/enroll/start"),
+        Op::RemoveMethod(id) if http::valid_id(id) => format!("{base}/mfa/{id}/remove"),
+        Op::Regenerate => format!("{base}/recovery/regenerate"),
+        _ => return Err(INVALID),
+    };
+    let mut body = json!({});
+    if let Some(given) = proof {
+        body["password"] = json!(given.reveal());
     }
+    let response = api
+        .session(api.client.post(url))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| NETWORK)?;
+    match response.status().as_u16() {
+        403 => return Err(say::FRESH),
+        409 if matches!(action, Op::RemoveMethod(_)) => {
+            let answer: serde_json::Value = http::decode(response).await.unwrap_or_default();
+            return Err(if answer["code"] == "last-way-in" {
+                say::LAST_PASSKEY
+            } else {
+                say::LAST_REQUIRED
+            });
+        }
+        409 => return Err("Polityka konta nie pozwala na tę zmianę MFA."),
+        code => http::status(code)?,
+    }
+    if let Op::RemoveMethod(_) = action {
+        return cookie(&response, &api.origin, "session")
+            .map(Some)
+            .ok_or(crate::SESSION);
+    }
+    if *action == Op::Regenerate {
+        let answer: Answer = http::decode(response).await?;
+        save_codes(answer.recovery_codes.ok_or(INVALID)?, rx, out).await?;
+        // Regeneration leaves the current session as it was.
+        return Ok(None);
+    }
+    let both = preauth(api, &response)?;
     let challenge: Challenge = http::decode(response).await?;
     if challenge.status != "mfa_enrollment_required" {
         return Err(INVALID);
     }
-    enroll(&api.client, &api.origin, both, challenge, rx, out).await
+    enroll(&api.client, &api.origin, both, challenge, rx, out)
+        .await?
+        .map(Some)
+        .ok_or(say::CANCELLED)
 }
 
 async fn enroll(
@@ -408,17 +565,20 @@ async fn enroll(
         account: challenge.account.username.clone(),
     }))
     .await;
+    let mut name = None;
     let email = loop {
-        match timeout(Duration::from_secs(300), rx.recv())
+        match timeout(WAIT, rx.recv())
             .await
-            .map_err(|_| crate::SESSION)?
+            .map_err(|_| crate::chat_ops::security::say::EXPIRED)?
         {
+            Some(Command::Enroll(Enroll::Name(given))) => name = named(given),
             Some(Command::Enroll(Enroll::Passkey)) if challenge.passkey_available => {
                 let reply = passkey::perform(
                     client,
                     origin,
                     passkey::Kind::Create,
                     Some((&challenge.challenge_id, &credentials)),
+                    name.as_deref(),
                     rx,
                     out,
                 )
@@ -458,15 +618,22 @@ async fn enroll(
     out.emit(Event::Enrollment(Enrollment::Enter(secret, qr)))
         .await;
     loop {
-        let code = match timeout(Duration::from_secs(300), rx.recv())
+        let code = match timeout(WAIT, rx.recv())
             .await
-            .map_err(|_| crate::SESSION)?
+            .map_err(|_| crate::chat_ops::security::say::EXPIRED)?
         {
+            Some(Command::Enroll(Enroll::Name(given))) => {
+                name = named(given);
+                continue;
+            }
             Some(Command::Verify(0, code)) => Secret::new(code),
             None | Some(Command::Enroll(Enroll::Cancel)) => return Ok(None),
             _ => continue,
         };
         body["code"] = json!(code.reveal());
+        if let Some(name) = &name {
+            body["name"] = json!(name);
+        }
         let reply = post(kind, "confirm")
             .json(&body)
             .send()
@@ -482,6 +649,11 @@ async fn enroll(
         http::status(reply.status().as_u16())?;
         return finish(reply, origin, rx, out).await;
     }
+}
+/// A method's name as the web client limits it: trimmed, at most 64 characters.
+fn named(given: String) -> Option<String> {
+    let name: String = given.trim().chars().take(64).collect();
+    (!name.is_empty()).then_some(name)
 }
 async fn finish(
     reply: Response,
@@ -576,6 +748,40 @@ pub(super) fn token(origin: &str, input: &str) -> ResultWire<Secret> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn a_step_left_waiting_expires_without_ending_the_session() {
+        use crate::chat_ops::security::say;
+        let (tx, mut rx) = mpsc::channel(4);
+        let wait = Duration::from_millis(20);
+        // Nothing answers: the change ends, but not as an ended session.
+        assert_eq!(
+            password_within(&mut rx, wait).await.err(),
+            Some(say::EXPIRED)
+        );
+        assert_ne!(say::EXPIRED, crate::SESSION);
+        tx.send(Command::Enroll(Enroll::Password(Secret::new(
+            "sample".into(),
+        ))))
+        .await
+        .unwrap();
+        assert_eq!(
+            password_within(&mut rx, wait)
+                .await
+                .map(|s| s.reveal().to_owned()),
+            Ok("sample".into())
+        );
+        tx.send(Command::Enroll(Enroll::Cancel)).await.unwrap();
+        assert_eq!(
+            password_within(&mut rx, wait).await.err(),
+            Some(say::CANCELLED)
+        );
+    }
+    #[test]
+    fn method_names_are_trimmed_and_limited_like_the_web() {
+        assert_eq!(named("  Laptop ".into()).as_deref(), Some("Laptop"));
+        assert_eq!(named("   ".into()), None);
+        assert_eq!(named("ż".repeat(80)).map(|n| n.chars().count()), Some(64));
+    }
     #[test]
     fn only_a_matching_local_approval_is_opened() {
         let id = crate::new_message_id();

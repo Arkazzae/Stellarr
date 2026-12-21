@@ -151,6 +151,10 @@ pub enum Action {
     MarkRead(usize),
     Logout,
     Copy(String),
+    /// Text with a key or recovery codes, kept out of debug output.
+    CopySecret(stellarr_client::social::Secret),
+    /// A step of a security change running on the worker.
+    Ceremony(crate::Ceremony),
     OpenWeb(String),
     Server(usize),
     Reply(usize, String, String),

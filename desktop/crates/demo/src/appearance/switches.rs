@@ -1048,7 +1048,7 @@ mod tests {
         assert_eq!(count(&c, |t| matches!(t, Target::Unblock(_))), 1);
     }
     #[test]
-    fn shortcuts_open_the_binding_dialog_and_slots_default_to_launch_rows() {
+    fn shortcuts_open_the_binding_dialog_and_account_panes_have_no_launch_rows() {
         let mut c = sheet(Page::Shortcuts, &[]);
         assert_eq!(count(&c, |t| matches!(t, Target::Shortcut(_))), 5);
         // The bindings live in the call, so outside one a row says so.
@@ -1058,12 +1058,10 @@ mod tests {
         c.voice = Some(stellarr_client::voice::fixture());
         c.activate_setting(Target::Shortcut(0));
         assert!(c.tools.is_open());
-        for (page, link) in [
-            (Page::Security, Link::Security),
-            (Page::Sessions, Link::Activity),
-        ] {
+        // Security and sessions are drawn in the sheet, without launch rows.
+        for page in [Page::Security, Page::Sessions] {
             let c = sheet(page, &[]);
-            assert_eq!(count(&c, |t| t == Target::Launch(link)), 1);
+            assert_eq!(count(&c, |t| matches!(t, Target::Launch(_))), 0);
         }
     }
     #[test]

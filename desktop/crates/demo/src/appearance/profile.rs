@@ -1382,7 +1382,7 @@ mod tests {
             Target::Nav(Page::Language),
             Target::Logout,
             Target::Close,
-            Target::Launch(Link::Direct),
+            Target::Launch(Link::Notices),
         ] {
             c.activate_setting(target);
             assert!(c.appearance.open && c.appearance.page == Page::Account);

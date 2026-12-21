@@ -631,6 +631,7 @@ impl ChatScene {
         }
         if self.appearance.open {
             self.draw_appearance(s);
+            self.paint_security_step(s);
         }
         self.draw_tools(s);
         self.paint_voice_overlay(s);

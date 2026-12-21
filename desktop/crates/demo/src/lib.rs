@@ -56,6 +56,8 @@ mod suggestions;
 use shell::*;
 mod live;
 mod reading;
+mod settings_security;
+pub use settings_security::{Ceremony, Page as SecurityPage};
 mod typing;
 mod view;
 pub use live::{Action, Message};
@@ -141,6 +143,7 @@ pub struct ChatScene {
     inbox_unread: u64,
     locale_choice: Option<language::Locale>,
     appearance: Appearance,
+    account: settings_security::Pane,
     suggestions: suggestions::Suggestions,
     panel: channel_panel::ChannelPanel,
     threads: channel_panel::Threads,
@@ -190,6 +193,7 @@ impl ChatScene {
             inbox_unread: 0,
             locale_choice: None,
             appearance: Appearance::initial(),
+            account: Default::default(),
             suggestions: Default::default(),
             panel: Default::default(),
             threads: Default::default(),
@@ -294,7 +298,7 @@ impl ChatScene {
             return Cursor::Pointer;
         }
         if self.appearance.open && !self.tools.is_open() && !self.social.open {
-            return self.appearance.cursor();
+            return self.security_cursor().unwrap_or(self.appearance.cursor());
         }
         if self.social.open {
             if self.shell.card.is_some() {

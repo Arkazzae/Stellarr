@@ -1164,23 +1164,38 @@ impl Chat<'_> {
                             .await;
                         continue;
                     }
-                    match crate::auth::change_mfa(task, &self.api, commands, self.out).await {
-                        Err(SESSION) => return Err(SESSION),
-                        Ok(Some(cookie)) => {
-                            let mut api = (*self.api).clone();
-                            api.cookie = cookie;
-                            let data = api.bootstrap().await?;
-                            if data.user.id != self.cache.scope().user_id {
-                                return Err(ACCESS);
+                    let outcome =
+                        crate::auth::change_security(task, &self.api, commands, self.out).await;
+                    if let Some(cookie) = outcome.cookie {
+                        let mut api = (*self.api).clone();
+                        api.cookie = cookie;
+                        // Say what the change came to before the scene is
+                        // rebuilt on the new session.
+                        let view = match outcome.result {
+                            Ok(message) => chat_ops::security::page(&api, message).await,
+                            Err(error) => {
+                                self.out.emit(Event::EnrollmentCancelled).await;
+                                ResultView::Error(error)
                             }
-                            self.api = Arc::new(api);
-                            return Ok(Some(data));
+                        };
+                        self.out.emit(Event::Chat(id, view)).await;
+                        let data = api.bootstrap().await?;
+                        if data.user.id != self.cache.scope().user_id {
+                            return Err(ACCESS);
                         }
-                        result => {
+                        self.api = Arc::new(api);
+                        return Ok(Some(data));
+                    }
+                    match outcome.result {
+                        Err(SESSION) => return Err(SESSION),
+                        Ok(message) => {
+                            let view = chat_ops::security::page(&self.api, message).await;
+                            self.out.emit(Event::Chat(id, view)).await;
+                        }
+                        Err(error) => {
                             self.out.emit(Event::EnrollmentCancelled).await;
-                            let message = result.err().unwrap_or("Anulowano konfigurację.");
                             self.out
-                                .emit(Event::Chat(id, ResultView::Error(message)))
+                                .emit(Event::Chat(id, ResultView::Error(error)))
                                 .await;
                         }
                     }

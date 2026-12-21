@@ -4,7 +4,7 @@ impl ChatScene {
     pub(crate) fn setting_request(&mut self, index: usize) {
         let pick = match index {
             0 => admin::request(web!("settings.group.account"), Request::Account),
-            1 => security::overview(),
+            1 => return self.open_security(crate::settings_security::Page::Login),
             2 => admin::notices::personal(),
             5 => run(
                 web!("settings.sessions.title"),

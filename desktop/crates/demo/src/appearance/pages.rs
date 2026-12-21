@@ -120,27 +120,14 @@ impl Page {
 /// A native dialog that holds a pane's function until it is drawn inline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Link {
-    Security,
-    Activity,
     Notices,
     Media,
-    Direct,
     Keys,
     Sounds,
 }
 impl Link {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Security => tr!(
-                "Bezpieczeństwo i sesje",
-                "Security and sessions",
-                "Sicherheit und Sitzungen"
-            ),
-            Self::Activity => tr!(
-                "Historia zabezpieczeń",
-                "Security history",
-                "Sicherheitsverlauf"
-            ),
             Self::Notices => tr!(
                 "Moje wyciszenia kanałów",
                 "My channel mutes",
@@ -150,11 +137,6 @@ impl Link {
                 "Urządzenia i jakość rozmowy",
                 "Devices and call quality",
                 "Geräte und Anrufqualität"
-            ),
-            Self::Direct => tr!(
-                "Rozmowy prywatne i kopia E2EE",
-                "Direct messages and E2EE backup",
-                "Direktnachrichten und E2EE-Sicherung"
             ),
             Self::Keys => tr!("Skróty głosowe", "Voice shortcuts", "Sprachtasten"),
             Self::Sounds => tr!(
@@ -167,16 +149,6 @@ impl Link {
     /// One sentence on what the dialog does, so the row is not a bare name.
     pub fn detail(self) -> &'static str {
         match self {
-            Self::Security => tr!(
-                "Hasło, e-mail, MFA, zaufane urządzenia i sesje",
-                "Password, email, MFA, trusted devices and sessions",
-                "Passwort, E-Mail, MFA, vertraute Geräte und Sitzungen"
-            ),
-            Self::Activity => tr!(
-                "Ostatnie logowania i zmiany zabezpieczeń",
-                "Recent sign-ins and security changes",
-                "Letzte Anmeldungen und Sicherheitsänderungen"
-            ),
             Self::Notices => tr!(
                 "Kanały tego serwera, które nie powiadamiają",
                 "Channels on this server that stay quiet",
@@ -186,11 +158,6 @@ impl Link {
                 "Mikrofon, odtwarzanie, kamera i zapis lokalny",
                 "Microphone, playback, camera and local saving",
                 "Mikrofon, Wiedergabe, Kamera und lokales Speichern"
-            ),
-            Self::Direct => tr!(
-                "Klucz rozmowy, kod bezpieczeństwa i kopia odzyskiwania",
-                "Conversation key, safety code and recovery backup",
-                "Gesprächsschlüssel, Sicherheitscode und Wiederherstellung"
             ),
             Self::Keys => tr!(
                 "Mikrofon, odsłuch, rozłączenie i mówienie z klawisza",
@@ -222,19 +189,6 @@ impl Link {
     }
 }
 impl ChatScene {
-    pub(super) fn page_links(&self) -> Vec<Link> {
-        use Page::*;
-        match self.appearance.page {
-            Security => vec![Link::Security],
-            Sessions => vec![Link::Security, Link::Activity],
-            Encryption => vec![Link::Direct],
-            Notifications => vec![Link::Notices],
-            Sounds => vec![Link::Sounds],
-            Voice => vec![Link::Media],
-            Shortcuts => vec![Link::Keys],
-            Account | Privacy | Appearance | Language | Advanced => vec![],
-        }
-    }
     /// Opens a dialog above the sheet. Conversations replace the scene, so
     /// the sheet closes first instead of waiting invisibly underneath.
     pub(super) fn open_link(&mut self, link: Link) {
@@ -247,16 +201,10 @@ impl ChatScene {
             return;
         }
         match link {
-            Link::Security => self.setting_request(1),
             Link::Notices => self.setting_request(2),
             Link::Media => self.setting_request(4),
-            Link::Activity => self.setting_request(5),
             Link::Keys => self.sound_menu(true),
             Link::Sounds => self.sound_menu(false),
-            Link::Direct => {
-                self.close_settings();
-                self.open_social()
-            }
         }
     }
 }

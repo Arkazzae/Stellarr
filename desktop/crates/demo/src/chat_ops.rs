@@ -85,7 +85,7 @@ enum Pick {
     OpenWeb(String),
     Memo(memo::Step),
     Board(Box<board::Step>),
-    Credential(security::Step),
+    AccountSecurity,
     Ownership(Box<admin::ownership::Step>),
     Asset(Box<admin::assets::Step>),
     VoiceMember(Box<admin::voice_members::Step>),
@@ -95,7 +95,6 @@ enum Pick {
     Bots(Box<admin::bots::Step>),
     Servers(servers::Step),
     Import(servers::import::Step),
-    Security(stellarr_client::chat_ops::security::Op),
     Activity(Box<activities::Step>),
     Agenda(Box<agenda::Step>),
     Member(Box<moderation::Target>),
@@ -789,25 +788,7 @@ impl ChatScene {
             }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Servers(view) => servers::show(&mut self.tools, view),
-            ResultView::Security(view) => {
-                if self
-                    .voice
-                    .as_ref()
-                    .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
-                {
-                    self.tools.show(
-                        tr!(
-                            "Zakończ udostępnianie ekranu",
-                            "Stop screen sharing",
-                            "Bildschirmfreigabe beenden"
-                        ),
-                        "",
-                        vec![security::overview()],
-                    )
-                } else {
-                    security::show(&mut self.tools, view, self.geometry.w)
-                }
-            }
+            ResultView::Security(_) => {}
             ResultView::Activity(_) => unreachable!(),
             ResultView::Agenda(view) => {
                 let Some(view) = self.inbox_result(view) else {
@@ -1178,64 +1159,8 @@ impl ChatScene {
                 servers::choose(&mut self.tools, step);
                 return;
             }
-            Pick::Credential(step) => {
-                if self
-                    .voice
-                    .as_ref()
-                    .is_some_and(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
-                {
-                    self.tools.show(
-                        tr!(
-                            "Zakończ udostępnianie ekranu",
-                            "Stop screen sharing",
-                            "Bildschirmfreigabe beenden"
-                        ),
-                        "",
-                        vec![security::overview()],
-                    );
-                    return;
-                }
-                let Some(task) = security::choose(&mut self.tools, step, self.geometry.w) else {
-                    return;
-                };
-                Op::Security(task)
-            }
-            Pick::Security(task) => {
-                let title = self.tools.choices[i].0.clone();
-                use stellarr_client::chat_ops::security::Op as Task;
-                let (confirm, warning) = match &task {
-                    Task::RemoveMethod(_) => (
-                        tr!(
-                            "Potwierdź usunięcie MFA",
-                            "Confirm MFA removal",
-                            "MFA-Entfernung bestätigen"
-                        ),
-                        tr!(
-                            "Inne sesje wygasną.",
-                            "Other sessions will expire.",
-                            "Andere Sitzungen laufen ab."
-                        ),
-                    ),
-                    Task::Regenerate => (
-                        tr!(
-                            "Wygeneruj nowe kody",
-                            "Generate new codes",
-                            "Neue Codes erstellen"
-                        ),
-                        tr!(
-                            "Stare kody wygasną.",
-                            "Old codes will expire.",
-                            "Alte Codes laufen ab."
-                        ),
-                    ),
-                    _ => (web!("e2ee.card.confirm"), ""),
-                };
-                self.tools.show(
-                    title,
-                    "",
-                    vec![security::overview(), run(confirm, Op::Security(task))],
-                );
-                self.tools.error = warning.into();
+            Pick::AccountSecurity => {
+                self.open_security(crate::settings_security::Page::Login);
                 return;
             }
             Pick::Run(op @ (Op::Pins | Op::Threads)) => {
@@ -1922,27 +1847,6 @@ mod tests {
             } else {
                 s.tools = Tools::default();
             }
-        }
-    }
-    #[test]
-    fn changing_mfa_requires_explicit_confirmation() {
-        use stellarr_client::chat_ops::security::Op as Change;
-        for task in [Change::RemoveMethod("m".into()), Change::Regenerate] {
-            let mut s = scene();
-            s.tools.show(
-                "MFA",
-                "",
-                vec![("Change".into(), Pick::Security(task.clone()))],
-            );
-            s.choose(0);
-            assert!(s.take_action().is_none());
-            assert!(!s.tools.error.is_empty());
-            assert!(matches!(
-                s.tools.choices[s.tools.selected].1,
-                Pick::Run(Op::Security(Change::Overview))
-            ));
-            s.choose(1);
-            assert_eq!(s.take_action(), Some(Action::Chat(0, Op::Security(task))));
         }
     }
     #[test]

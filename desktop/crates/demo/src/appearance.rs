@@ -1108,9 +1108,6 @@ mod tests {
         c.activate_setting(Target::Nav(Page::Voice));
         c.activate_setting(Target::Launch(Link::Media));
         assert!(c.appearance.error.is_some() && !c.tools.is_open());
-        c.activate_setting(Target::Nav(Page::Encryption));
-        c.activate_setting(Target::Launch(Link::Direct));
-        assert!(!c.appearance.open && c.social.open);
     }
     /// Writes the panes beside the web captures (320 × 700, 680 × 680, 1280 × 800).
     #[test]

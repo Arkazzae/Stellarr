@@ -63,7 +63,7 @@ fn confirmation(origin: &str, link: &str) -> ResultWire<Secret> {
     }
     Ok(Secret::new(value.into_owned()))
 }
-pub(super) async fn apply(api: &Api, op: Op) -> ResultWire<&'static str> {
+pub(crate) async fn apply(api: &Api, op: Op) -> ResultWire<&'static str> {
     let post =
         |suffix: &str| api.session(api.client.post(format!("{}/api/me/{suffix}", api.origin)));
     let result = match op {
@@ -103,7 +103,8 @@ pub(super) async fn apply(api: &Api, op: Op) -> ResultWire<&'static str> {
                 read(api.session(api.client.get(format!("{}/api/me/security", api.origin))))
                     .await?;
             if !account.identities.iter().any(|i| i.id == id) {
-                return Err(INVALID);
+                // Unlinked meanwhile: the page shows it gone.
+                return Ok(super::say::UNLINKED);
             }
             let reply = post(&format!("security/identities/{id}/remove"))
                 .json(&Proof {
@@ -113,11 +114,13 @@ pub(super) async fn apply(api: &Api, op: Op) -> ResultWire<&'static str> {
                 .send()
                 .await
                 .map_err(|_| NETWORK)?;
-            if reply.status().as_u16() == 409 {
-                return Err("Zachowaj co najmniej jedną metodę logowania.");
+            match reply.status().as_u16() {
+                409 => return Err(super::say::LAST_PROVIDER),
+                // Unlinked meanwhile: the page shows it gone.
+                404 => return Ok(super::say::UNLINKED),
+                code => crate::http::status(code).map_err(refusal)?,
             }
-            crate::http::status(reply.status().as_u16()).map_err(refusal)?;
-            return Ok("Odłączono konto.");
+            return Ok(super::say::UNLINKED);
         }
         _ => return Err(INVALID),
     };

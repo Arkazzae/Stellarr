@@ -10,9 +10,9 @@ Use the instance’s public HTTPS origin, including its nonstandard port if any.
 
 ## Add or remove a credential
 
-When the server asks you to enroll, choose **Klucz dostępu**. From a signed-in account use **Bezpieczeństwo i sesje → Dodaj metodę MFA** first. A recent sign-in may be required. Finish sends, clear drafts and leave calls and screen sharing before changing MFA. Save any single-use recovery codes securely, tick **Kody są zapisane w bezpiecznym miejscu** and choose **Przejdź do Stellarr**.
+When the server asks you to enroll, choose **Klucz dostępu**. Save any single-use recovery codes securely, tick **Kody są zapisane w bezpiecznym miejscu** and choose **Przejdź do Stellarr**. From a signed-in account open **Logowanie i bezpieczeństwo** in the settings and choose **Klucz dostępu**, then give the key an optional name. A recent sign-in, the password or a second step may be required first. Finish sends, clear drafts and leave calls and screen sharing before changing sign-in methods. Save new recovery codes the same way before choosing **Gotowe**.
 
-The client requests a discoverable ES256 credential. A device without storage for discoverable credentials may refuse enrollment. To remove an existing method, check its type, ID prefix and name, choose **Usuń MFA**, then confirm. Removal ends other sessions and revokes remembered devices. Server policy can disallow removing the last method. The credential may still exist in the device’s storage. Manage that copy with the operating system or key vendor’s tools.
+The client requests a discoverable ES256 credential. A device without storage for discoverable credentials may refuse enrollment. To remove an existing method, check its name and dates, choose **Usuń**, then confirm. Removal ends other sessions and revokes remembered devices. Server policy can disallow removing the last method. The credential may still exist in the device’s storage. Manage that copy with the operating system or key vendor’s tools.
 
 ## Platform requirements and limits
 

@@ -241,6 +241,7 @@ pub(crate) async fn perform(
     origin: &str,
     kind: Kind,
     challenge: Option<(&str, &HeaderValue)>,
+    name: Option<&str>,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<Response> {
@@ -296,7 +297,7 @@ pub(crate) async fn perform(
     .map_err(|_| REJECTED)??;
     body["response"] = response;
     if kind == Kind::Create {
-        body["name"] = json!("Stellarr Desktop");
+        body["name"] = json!(name.unwrap_or("Stellarr Desktop"));
     }
     if kind == Kind::Login {
         body["keepSignedIn"] = json!(false);

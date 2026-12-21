@@ -131,7 +131,7 @@ pub enum ResultView {
     Suggested(u64, Vec<admin::BotCommand>),
     Theme(Option<appearance::Theme>),
     Applied(appearance::Theme),
-    Security(security::View),
+    Security(Box<security::View>),
     Servers(servers::View),
     Moderated(moderation::View),
     Admin(admin::Panel),
@@ -522,7 +522,11 @@ pub(crate) async fn run(
         }
 
         Op::Servers(req) => return servers::execute(api, req).await.map(ResultView::Servers),
-        Op::Security(task) => return security::execute(api, task).await.map(ResultView::Security),
+        Op::Security(task) => {
+            return security::execute(api, task)
+                .await
+                .map(|view| ResultView::Security(Box::new(view)));
+        }
         Op::Moderate(task) => {
             return moderation::execute(api, &scope, task)
                 .await

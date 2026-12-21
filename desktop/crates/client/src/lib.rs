@@ -144,6 +144,9 @@ pub enum Event {
     Founded(Option<String>),
     Enrollment(Enrollment),
     EnrollmentCancelled,
+    /// A change in the security settings needs the account's password; the
+    /// text says why it is asked again. Answered with `Enroll::Password`.
+    PasswordProof(Option<&'static str>),
     ReducedMotion(bool),
     DeveloperMode(bool),
     Wallpaper(Option<images::Wallpaper>),

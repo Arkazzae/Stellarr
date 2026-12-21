@@ -180,6 +180,8 @@ async fn passkey_loopback() {
                                 saved = true;
                                 assert!(client.command(Command::Enroll(Enroll::Acknowledge)));
                             }
+                            // Enrolment shows the refreshed page before the session restarts.
+                            Event::Chat(_, ResultView::Security(_)) if first || second => {}
                             Event::Chat(_, ResultView::Security(view)) if removed => {
                                 assert!(view.account.methods.is_empty());
                                 return;

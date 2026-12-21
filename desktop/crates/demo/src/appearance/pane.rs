@@ -101,6 +101,8 @@ pub(super) enum Decor {
     Bio(Rect),
     /// The bio on the profile card, with its formatting and emoji.
     Card(Rect),
+    /// A small filled bar, like a segment of a strength meter.
+    Bar(Rect, Color),
 }
 /// Stacks a pane's sections down the scrolling column, the way the web
 /// stacks `.sc` sections: a heading on the sheet, then a box of rows.
@@ -500,16 +502,6 @@ impl ChatScene {
         p.close();
         p.y -= 20;
         p.note(web!("language.interface.description"));
-    }
-    /// The pane as rows that open the native dialogs holding its settings.
-    pub(super) fn link_pane(&self, p: &mut Pane) {
-        p.links(&self.page_links(), self.voice.is_some());
-        p.y -= 20;
-        p.note(tr!(
-            "Ten panel otwiera osobne okno aplikacji. Esc wraca do ustawień.",
-            "This pane opens a separate app dialog. Escape returns to settings.",
-            "Dieser Bereich öffnet ein eigenes Fenster. Esc führt zurück."
-        ));
     }
     fn appearance_pane(&self, l: &mut Layout) {
         use Target::*;
@@ -955,6 +947,9 @@ impl ChatScene {
                 }
                 Decor::Card(r) => {
                     self.paint_card_bio(s, Rect::new(r.x, r.y - dy, r.width, r.height))
+                }
+                Decor::Bar(r, color) => {
+                    s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 2, *color)
                 }
             }
         }

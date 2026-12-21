@@ -218,6 +218,30 @@ impl Session {
             chat.resize(w, h)
         }
     }
+    /// Send one step of a security change to the worker.
+    fn ceremony(client: &Client, step: stellarr_demo::Ceremony) -> bool {
+        use stellarr_client::Enroll;
+        use stellarr_demo::Ceremony;
+        let named = |name: Option<String>| name.map(|n| Command::Enroll(Enroll::Name(n)));
+        let commands: Vec<Command> = match step {
+            Ceremony::Start { email } => vec![Command::Enroll(Enroll::Start { email })],
+            Ceremony::Passkey(name) => named(name)
+                .into_iter()
+                .chain([Command::Enroll(Enroll::Passkey)])
+                .collect(),
+            Ceremony::UsePasskey => vec![Command::Enroll(Enroll::Passkey)],
+            Ceremony::Key(pin) => vec![Command::Enroll(Enroll::UseKey(pin))],
+            Ceremony::Verify(index, code, name) => named(name)
+                .into_iter()
+                .chain([Command::Verify(index, code.reveal().to_owned())])
+                .collect(),
+            Ceremony::SendEmail(index) => vec![Command::SendEmail(index)],
+            Ceremony::Password(given) => vec![Command::Enroll(Enroll::Password(given))],
+            Ceremony::Acknowledge => vec![Command::Enroll(Enroll::Acknowledge)],
+            Ceremony::Cancel => vec![Command::Enroll(Enroll::Cancel)],
+        };
+        commands.into_iter().all(|command| client.command(command))
+    }
     pub fn next_frame(&self) -> Option<u64> {
         if self.login.is_some() || self.switching || self.signing_out {
             return None;
@@ -227,6 +251,7 @@ impl Session {
             .into_iter()
             .chain(chat.import_deadline())
             .chain(chat.search_deadline())
+            .chain(chat.security_deadline())
             .min()
     }
     pub fn tick(&mut self, now: u64) -> bool {
@@ -258,6 +283,19 @@ impl Session {
                 token,
                 stellarr_client::chat_ops::ResultView::Error(busy()),
             );
+        }
+        // The open security pane loads its lists and polls sessions.
+        if !self.switching
+            && !self.signing_out
+            && self.login.is_none()
+            && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+            && let Some((i, op)) = chat.poll_security(now)
+            && !client.command(Command::Chat(
+                self.ids.get(i).cloned().unwrap_or_default(),
+                op,
+            ))
+        {
+            chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(busy()));
         }
         self.chat.as_mut().is_some_and(|c| c.tick(now))
     }
@@ -456,7 +494,12 @@ impl Session {
         let Some(action) = chat.take_action() else {
             return redraw;
         };
-        if let Action::Copy(text) = action {
+        if let Action::Copy(_) | Action::CopySecret(_) = &action {
+            let text = match action {
+                Action::Copy(text) => text,
+                Action::CopySecret(secret) => secret.reveal().to_owned(),
+                _ => unreachable!(),
+            };
             // Keep ownership of the selection alive on X11.
             if self.clipboard.is_none() {
                 self.clipboard = arboard::Clipboard::new().ok()
@@ -483,7 +526,12 @@ impl Session {
                     chat.language_result(Some(locale), Err(busy()));
                 }
             }
-            Action::Copy(_) => unreachable!(),
+            Action::Copy(_) | Action::CopySecret(_) => unreachable!(),
+            Action::Ceremony(step) => {
+                if !Self::ceremony(client, step) {
+                    chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
+                }
+            }
             Action::OpenWeb(url) => {
                 if let Some(target) = stellarr_client::chat_ops::safe_link(&url)
                     && open::that_detached(target).is_err()
@@ -881,17 +929,50 @@ impl Session {
                     login.founded(link)
                 }
             }
+            // Steps of a change made in the security settings go to that pane;
+            // steps of a sign-in go to the login screen.
             Update::Enrollment(state) => {
                 if let Some(chat) = &mut self.chat {
                     chat.leave_voice()
                 }
-                self.login
-                    .get_or_insert_with(|| Login::new(self.w, self.h, String::new()))
-                    .enrollment(state);
+                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
+                    if let Some(step) = chat.security_enrollment(state)
+                        && !self
+                            .client
+                            .as_ref()
+                            .is_some_and(|c| Self::ceremony(c, step))
+                    {
+                        chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
+                    }
+                } else {
+                    self.login
+                        .get_or_insert_with(|| Login::new(self.w, self.h, String::new()))
+                        .enrollment(state);
+                }
+            }
+            Update::PasswordProof(problem) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.security_password(problem)
+                }
             }
             Update::EnrollmentCancelled => {
-                if self.chat.is_some() {
+                if let Some(chat) = &mut self.chat {
+                    chat.security_cancelled();
                     self.login = None;
+                }
+            }
+            Update::ChallengeWithKey(methods)
+                if self.chat.as_ref().is_some_and(|c| c.security_waiting()) =>
+            {
+                if let Some(chat) = &mut self.chat {
+                    chat.security_challenge(methods, true)
+                }
+            }
+            Update::Challenge(methods)
+                if self.chat.as_ref().is_some_and(|c| c.security_waiting()) =>
+            {
+                if let Some(chat) = &mut self.chat {
+                    chat.security_challenge(methods, false)
                 }
             }
             Update::ChallengeWithKey(methods) => {
@@ -905,7 +986,9 @@ impl Session {
                     .challenge(methods);
             }
             Update::ChallengeMessage(message) => {
-                if let Some(login) = &mut self.login {
+                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
+                    chat.security_message(message)
+                } else if let Some(login) = &mut self.login {
                     login.challenge_message(worker_message(message))
                 }
             }
@@ -977,7 +1060,8 @@ impl Session {
                 }
                 chat.channels(details);
                 chat.navigation(layout, &self.ids);
-                if let Some(old) = previous {
+                if let Some(mut old) = previous {
+                    chat.adopt_security(&mut old);
                     chat.restore_drafts(old, &old_ids, &self.ids);
                 }
                 chat.unread(shown(&self.unread, self.open));
