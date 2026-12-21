@@ -33,6 +33,8 @@ pub struct Draft {
 pub enum Action {
     Get(String),
     Edit(Option<Version>),
+    /// A new event from the channel composer, announced there unless changed.
+    Compose,
     Save(Box<Draft>),
     Cancel(Version),
     People(Version, Option<String>),
@@ -41,6 +43,8 @@ pub enum Action {
 pub struct Editor {
     pub event: Option<Meeting>,
     pub rooms: Vec<admin::Room>,
+    /// The channel a new event is announced in by default.
+    pub announce: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,7 +176,11 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
     let base = format!("{}/api/events", api.origin);
     Ok(match action {
         Action::Get(id) => View::Meeting(Box::new(load(api, scope, &id).await?)),
-        Action::Edit(version) => {
+        Action::Edit(_) | Action::Compose => {
+            let (version, here) = match action {
+                Action::Edit(version) => (version, false),
+                _ => (None, true),
+            };
             let event = match version {
                 Some(v) => Some(fresh(api, scope, &v).await?),
                 None => None,
@@ -182,9 +190,15 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
             if !menu.matches(scope) {
                 return Err(INVALID);
             }
+            let announce = menu
+                .channels
+                .iter()
+                .find(|r| here && r.kind == "text" && r.id == scope.channel_id)
+                .map(|r| r.id.clone());
             View::Editor(Box::new(Editor {
                 event,
                 rooms: menu.channels,
+                announce,
             }))
         }
         Action::Cancel(v) => {

@@ -614,7 +614,7 @@ impl ChatScene {
                 );
                 return;
             }
-            Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Edit(None))),
+            Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Compose)),
             Pinned => {
                 self.open_channel_panel(1);
                 return;

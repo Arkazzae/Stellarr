@@ -181,6 +181,7 @@ fn event_sheet_opens_and_cancel_defaults_to_safe_back() {
         Editor {
             event: None,
             rooms: vec![],
+            announce: None,
         },
     );
     assert_eq!(t.title, web!("composer.event.title"));

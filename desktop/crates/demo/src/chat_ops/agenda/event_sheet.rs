@@ -96,12 +96,24 @@ fn put(d: &mut Draft, text: &str, limit: usize) {
         d.insert(text)
     }
 }
+/// "pt., 27 listopada", "Fri 27 November", "Fr., 27. November".
 fn day_label(day: Date) -> String {
-    format!(
-        "{}, {}",
-        picker::weekday_short(clock::weekday(day)),
-        clock::day_month(day, language::current())
-    )
+    let i = clock::weekday(day);
+    let date = clock::day_month(day, language::current());
+    match language::current() {
+        language::Locale::Pl => {
+            let names = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."];
+            format!("{}, {date}", names[i])
+        }
+        language::Locale::En => {
+            let names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+            format!("{} {date}", names[i])
+        }
+        language::Locale::De => {
+            let names = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."];
+            format!("{}, {date}", names[i])
+        }
+    }
 }
 fn repeat_label(i: usize) -> &'static str {
     [
@@ -134,10 +146,10 @@ impl EventSheet {
             || clock::add_days(clock::wall(now, &zone).date, 1),
             |at| clock::wall(at, &zone).date,
         );
-        let channel = match e {
-            Some(e) => e.place.channel_id.clone(),
-            None => voices.first().map(|v| v.0.clone()),
-        };
+        // A saved place elsewhere still offers the first voice channel.
+        let channel = e
+            .and_then(|e| e.place.channel_id.clone())
+            .or_else(|| voices.first().map(|v| v.0.clone()));
         let text = |value: Option<&str>| picker::draft(value.unwrap_or_default().into());
         Self {
             calendar: Picker::days(zone.clone(), fixed, day, DAYS_AHEAD),
@@ -157,7 +169,11 @@ impl EventSheet {
             repeat: e
                 .and_then(|e| REPEATS.iter().position(|r| *r == e.repeat))
                 .unwrap_or(0),
-            announce: None,
+            announce: if e.is_none() {
+                editor.announce.clone()
+            } else {
+                None
+            },
             menu: None,
             focus: Field::Name,
             scroll: 0,
@@ -659,7 +675,7 @@ impl ChatScene {
         }
         y = times_y + INPUT as i32 + 8;
         if let Some(r) = calendar {
-            y = y.max(r.y + r.height as i32 + 8);
+            y = y.max(r.y + r.height as i32 + 20);
         }
         let (hint, problem) = sheet.hint();
         lines(
@@ -1158,6 +1174,7 @@ mod tests {
         Editor {
             event,
             rooms: vec![room("lounge", "voice"), room("general", "text")],
+            announce: Some("general".into()),
         }
     }
     fn meeting(start: &str, end: Option<&str>) -> Meeting {
@@ -1248,6 +1265,60 @@ mod tests {
         let d = s.data().unwrap();
         assert_eq!(d.original.unwrap().revision, 3);
         assert_eq!(d.start, "2026-11-26 16:00");
+    }
+    #[test]
+    fn edits_fall_back_to_a_voice_channel_and_new_events_announce_here() {
+        let e = meeting("2026-11-27T15:00:00.000Z", Some("2026-11-27T17:00:00.000Z"));
+        let mut s = EventSheet::new(&editor(Some(e)), warsaw(), Some(at("2026-11-26T15:30:00Z")));
+        assert_eq!(
+            s.announce, None,
+            "an edit never posts a new announcement by itself"
+        );
+        s.voice = true;
+        let d = s.data().unwrap();
+        assert_eq!((d.voice.as_deref(), d.place.as_str()), (Some("lounge"), ""));
+        let s = EventSheet::new(&editor(None), warsaw(), None);
+        assert_eq!(s.announce.as_deref(), Some("general"));
+    }
+    #[test]
+    fn day_labels_follow_the_language() {
+        use crate::language::{Locale, sign_in};
+        let day = Date::new(2026, 11, 27).unwrap();
+        for (locale, label) in [
+            (Locale::En, "Fri 27 November"),
+            (Locale::De, "Fr., 27. November"),
+            (Locale::Pl, "pt., 27 listopada"),
+        ] {
+            sign_in(locale);
+            assert_eq!(day_label(day), label);
+        }
+    }
+    #[test]
+    fn a_stale_event_keeps_the_form_and_says_why() {
+        let mut c = ChatScene::connected(680, 800, "S".into(), "Me".into(), vec!["general".into()]);
+        let e = meeting("2026-11-27T15:00:00.000Z", Some("2026-11-27T17:00:00.000Z"));
+        super::super::events::editor_at(
+            &mut c.tools,
+            editor(Some(e)),
+            warsaw(),
+            Some(at("2026-11-26T15:30:00Z")),
+        );
+        assert_eq!(c.tools.title, web!("composer.event.editTitle"));
+        c.event(Event::Key(Key::End), 0);
+        c.event(Event::Text(" II".into()), 0);
+        c.choose(0);
+        assert!(matches!(
+            c.take_action(),
+            Some(Action::Chat(_, Op::Agenda(Request::Calendar(Calendar::Save(d))))) if d.name == "Raid II"
+        ));
+        c.chat_result(
+            0,
+            ResultView::Error("Wydarzenie się zmieniło. Otwórz je ponownie."),
+        );
+        let form = c.tools.agenda.as_deref().unwrap().event.as_deref().unwrap();
+        assert_eq!(form.name.body, "Raid II", "the typed change survives");
+        assert!(c.tools.error.contains("zmieniło"));
+        assert!(!c.tools.busy);
     }
     #[test]
     fn sheet_takes_keys_pointer_and_saves() {
