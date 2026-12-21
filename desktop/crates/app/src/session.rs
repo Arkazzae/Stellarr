@@ -300,15 +300,21 @@ impl Session {
         session.start_form();
         session
     }
-    /// Asks an address given by STELLARR_URL what it offers, as the first
-    /// page does with a typed one.
+    /// Signs in with the session kept for the address given by STELLARR_URL,
+    /// or else the instance last signed in to, or asks it what it offers, as
+    /// the first page does with a typed one.
     fn start_form(&mut self) {
         let action = self.login.as_mut().and_then(Login::start);
         self.login_action(action);
     }
     fn form(w: u32, h: u32) -> Login {
         stellarr_demo::language::reset();
-        Login::new(w, h, env::var("STELLARR_URL").unwrap_or_default())
+        let origin = env::var("STELLARR_URL")
+            .ok()
+            .filter(|url| !url.trim().is_empty())
+            .or_else(stellarr_client::last_instance)
+            .unwrap_or_default();
+        Login::new(w, h, origin)
     }
     pub fn resize(&mut self, w: u32, h: u32) {
         (self.w, self.h) = (w, h);
@@ -501,7 +507,8 @@ impl Session {
                             .map(Into::into),
                     };
                     let wake = self.wake.clone();
-                    match Client::connect(credentials, access, move || {
+                    let keep = login.keep_signed_in();
+                    match Client::connect_kept(credentials, access, keep, move || {
                         let _ = wake.send_event(crate::Wake::Client);
                     }) {
                         Ok(client) => self.client = Some(client),
@@ -988,7 +995,9 @@ impl Session {
         self.attempts.clear();
         stellarr_demo::language::reset();
         let login = self.login.get_or_insert_with(|| Self::form(self.w, self.h));
-        login.error(worker_message(reason));
+        // A new form asks its instance again, so it offers every way in.
+        let action = login.restart(worker_message(reason));
+        self.login_action(action);
     }
     pub fn receive(&mut self, now: u64) -> bool {
         self.stage_only = false;

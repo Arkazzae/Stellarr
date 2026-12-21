@@ -167,6 +167,7 @@ macro_rules! web {
     ("auth.login.haveInvite") => { tr!("Mam link zaproszenia", "I have an invite link", "Ich habe einen Einladungslink") };
     ("auth.login.identifier") => { tr!("Login lub e-mail", "Username or email", "Benutzername oder E-Mail-Adresse") };
     ("auth.login.inviteOnly") => { tr!("Nie masz konta? Tutaj dołącza się z zaproszenia.", "No account? You join here with an invite.", "Noch kein Konto? Sie benötigen eine Einladung.") };
+    ("auth.login.keepSignedIn") => { tr!("Nie wylogowuj mnie na tym urządzeniu", "Keep me logged in on this device", "Auf diesem Gerät angemeldet bleiben") };
     ("auth.login.missing") => { tr!("Podaj login lub e-mail oraz hasło.", "Enter your username or email and password.", "Geben Sie Ihren Benutzernamen oder E-Mail-Adresse und Ihr Passwort ein.") };
     ("auth.login.or") => { tr!("albo", "or", "oder") };
     ("auth.login.passkey") => { tr!("Klucz dostępu", "Passkey", "Passkey") };

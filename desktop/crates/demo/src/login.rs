@@ -86,6 +86,8 @@ pub(super) enum Id {
     Way(usize),
     Send,
     Saved,
+    /// The web's "keep me signed in" box.
+    Keep,
     Cancel,
     Copy,
     Download,
@@ -140,6 +142,10 @@ pub struct Login {
     enrollment: Option<Enrollment>,
     code_page: usize,
     saved: bool,
+    /// Keep the session on this device, as the web's box, checked at first.
+    keep: bool,
+    /// Said once the instance has answered, after the session it replaces ended.
+    pending: Option<String>,
     facts: Option<Facts>,
     /// The previewed invite; `Some(None)` when it cannot be used.
     preview: Option<Option<Preview>>,
@@ -213,6 +219,8 @@ impl Login {
             enrollment: None,
             code_page: 0,
             saved: false,
+            keep: true,
+            pending: None,
             facts: None,
             preview: None,
             joining: None,
@@ -245,6 +253,27 @@ impl Login {
             return None;
         }
         self.probe()
+    }
+    /// The form after a session ended for `msg`: a given address is asked
+    /// again what it offers, and `msg` is said with its answer.
+    pub fn restart(&mut self, msg: &str) -> Option<LoginAction> {
+        if self.page != Page::SignIn || self.origin.is_empty() || self.busy || self.facts.is_some()
+        {
+            self.error(msg);
+            return None;
+        }
+        self.pending = (!msg.is_empty()).then(|| msg.to_owned());
+        self.ask(Access::Probe)
+    }
+    /// Whether a sign-in from this form keeps its session on this device: as
+    /// the box says on the sign-in page, always for an account made here, as
+    /// the web's stays signed in, and never for the operator's credential.
+    pub fn keep_signed_in(&self) -> bool {
+        match self.page {
+            Page::SignIn => self.keep,
+            Page::Register | Page::Setup | Page::Server => true,
+            _ => false,
+        }
     }
     pub fn resize(&mut self, w: u32, h: u32) {
         self.w = w;
@@ -308,6 +337,7 @@ impl Login {
         self.page = page;
         self.access_scope = accessibility::fresh_scope();
         self.problem = None;
+        self.pending = None;
         self.notice.clear();
         self.busy = false;
         self.browser = false;
@@ -353,8 +383,12 @@ impl Login {
             }
             Recovery::Instance(facts) if self.busy && self.probing => {
                 let setup = facts.setup;
+                let pending = self.pending.take();
                 self.facts = Some(facts);
                 self.go(if setup { Page::Setup } else { Page::SignIn });
+                if let Some(msg) = pending {
+                    self.error(&msg);
+                }
             }
             Recovery::Invite(preview) if self.busy && self.inviting => {
                 self.preview = Some(preview);
@@ -541,6 +575,7 @@ impl Login {
 
     pub fn error(&mut self, msg: &str) {
         stellarr_ui::text::clear_cache();
+        self.pending = None;
         if self.busy && self.probing && msg == language::worker_message(stellarr_client::NETWORK) {
             self.go(Page::Offline);
             return;
@@ -1046,6 +1081,12 @@ impl Login {
                 self.saved = !self.saved;
                 None
             }
+            Id::Keep => {
+                if !self.busy {
+                    self.keep = !self.keep;
+                }
+                None
+            }
             Id::Way(i) if self.page == Page::Enroll => self.choose(i),
             Id::Way(i) => {
                 self.way = i;
@@ -1291,14 +1332,19 @@ impl Login {
         }
     }
 
+    /// Signs in with the session this device kept for the instance, or asks
+    /// what the instance offers when none is kept.
     fn probe(&mut self) -> Option<LoginAction> {
+        self.ask(Access::Restore)
+    }
+    fn ask(&mut self, access: Access) -> Option<LoginAction> {
         self.busy = true;
         self.probing = true;
         self.problem = None;
         self.facts = None;
         self.focus.focused = None;
         Some(LoginAction::Connect {
-            access: Access::Probe,
+            access,
             origin: self.origin.clone(),
             username: String::new(),
             password: String::new(),
@@ -1481,7 +1527,7 @@ impl Login {
                     Role::PasswordInput
                 }
                 Id::Field(_) => Role::TextInput,
-                Id::Saved => Role::CheckBox,
+                Id::Saved | Id::Keep => Role::CheckBox,
                 Id::Voice => Role::Switch,
                 _ => Role::Button,
             };
@@ -1493,10 +1539,10 @@ impl Login {
                 self.focus.focused == Some(hit.id),
             );
             if matches!(role, Role::CheckBox | Role::Switch) {
-                let on = if hit.id == Id::Saved {
-                    self.saved
-                } else {
-                    self.voice
+                let on = match hit.id {
+                    Id::Saved => self.saved,
+                    Id::Keep => self.keep,
+                    _ => self.voice,
                 };
                 node.set_toggled(if on { Toggled::True } else { Toggled::False });
                 node.add_action(Action::Click);

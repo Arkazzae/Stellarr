@@ -600,6 +600,8 @@ impl Login {
             false,
             Some((Id::Forgot, web!("auth.login.forgot"))),
         );
+        p.check(Id::Keep, web!("auth.login.keepSignedIn"), self.keep);
+        p.space(16);
         self.problem(p);
         let inviting = self.busy && self.inviting;
         if inviting {

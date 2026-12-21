@@ -133,7 +133,7 @@ fn instance_page_leads_to_sign_in_and_back() {
     assert!(login.problem.is_none());
     assert!(matches!(
         login.event(Event::Key(Key::Enter)),
-        Some(LoginAction::Connect { access: Access::Probe, origin, .. }) if origin == "https://chat.example.test"
+        Some(LoginAction::Connect { access: Access::Restore, origin, .. }) if origin == "https://chat.example.test"
     ));
     login.recovery(Recovery::Instance(facts("Stellarr", false, true)));
     assert_eq!(login.page, Page::SignIn);
@@ -368,13 +368,14 @@ fn keyboard_demo_and_password_visibility() {
     login.event(Event::Key(Key::Enter));
     login.recovery(Recovery::Instance(facts("Stellarr", false, true)));
     assert_eq!(
-        &ids(&login)[..6],
+        &ids(&login)[..7],
         [
             Id::Change,
             Id::Field(Field::Identifier),
             Id::Forgot,
             Id::Field(Field::Password),
             Id::Show,
+            Id::Keep,
             Id::Submit
         ]
     );
@@ -643,7 +644,7 @@ fn instance_answers_lead_to_setup_sign_in_or_offline() {
     assert!(matches!(
         login.event(Event::Key(Key::Enter)),
         Some(LoginAction::Connect {
-            access: Access::Probe,
+            access: Access::Restore,
             ..
         })
     ));
@@ -753,12 +754,81 @@ fn the_operator_credential_can_be_shown_like_a_password() {
 }
 
 #[test]
+fn keep_me_signed_in_is_the_webs_box_checked_at_first() {
+    let mut login = probed(1280, 800, facts("Nocna ekipa", false, true));
+    let order = ids(&login);
+    let at = |id: Id| order.iter().position(|&i| i == id).unwrap();
+    // After the password, before the problem and the button, as on the web.
+    assert!(at(Id::Field(Field::Password)) < at(Id::Keep) && at(Id::Keep) < at(Id::Submit));
+    let tree = crate::accessibility::Snapshot::new(1.0, Some(&login), None);
+    let item = |tree: &crate::accessibility::Snapshot| {
+        let label = web!("auth.login.keepSignedIn");
+        let found = tree.items.iter().find(|i| i.node.label() == Some(label));
+        let node = &found.expect("the box is in the tree").node;
+        (node.role(), node.toggled())
+    };
+    use accesskit::{Role, Toggled};
+    assert_eq!(item(&tree), (Role::CheckBox, Some(Toggled::True)));
+    assert!(login.keep && login.keep_signed_in());
+    click(&mut login, Id::Keep);
+    assert!(!login.keep_signed_in());
+    let tree = crate::accessibility::Snapshot::new(1.0, Some(&login), None);
+    assert_eq!(item(&tree), (Role::CheckBox, Some(Toggled::False)));
+    click(&mut login, Id::Keep);
+    // A running sign-in keeps the choice it was sent with.
+    type_in(&mut login, Field::Identifier, "maja");
+    type_in(&mut login, Field::Password, "correct horse");
+    assert!(matches!(
+        login.activate(Id::Submit),
+        Some(LoginAction::Connect {
+            access: Access::Password,
+            ..
+        })
+    ));
+    assert!(login.activate(Id::Keep).is_none());
+    assert!(login.keep_signed_in());
+    // An account made here is kept; the operator's credential never is.
+    login.error("");
+    click(&mut login, Id::Keep);
+    login.go(Page::Register);
+    assert!(login.keep_signed_in());
+    login.go(Page::Redeem);
+    assert!(!login.keep_signed_in());
+    login.go(Page::SignIn);
+    assert!(!login.keep_signed_in());
+}
+
+#[test]
+fn a_session_that_ended_asks_the_instance_again_and_says_why() {
+    let mut login = Login::new(320, 640, "https://example.test".into());
+    // Nothing is restored: the session that ended is gone.
+    assert!(matches!(
+        login.restart("Wylogowano."),
+        Some(LoginAction::Connect { access: Access::Probe, origin, .. }) if origin == "https://example.test"
+    ));
+    assert!(login.problem.is_none());
+    login.recovery(Recovery::Instance(facts("Nocna ekipa", false, true)));
+    assert_eq!(login.page, Page::SignIn);
+    assert!(ids(&login).contains(&Id::Passkey));
+    assert_eq!(login.problem, Some((None, "Wylogowano.".into())));
+    // A form that knows the instance says it at once.
+    assert!(login.restart("Koniec sesji.").is_none());
+    assert_eq!(login.problem, Some((None, "Koniec sesji.".into())));
+    // The person going back drops what was to be said.
+    let mut login = Login::new(320, 640, "https://example.test".into());
+    login.restart("Wylogowano.");
+    login.event(Event::Key(Key::Escape));
+    login.recovery(Recovery::Instance(facts("Nocna ekipa", false, true)));
+    assert!(login.problem.is_none());
+}
+
+#[test]
 fn a_given_address_is_asked_what_it_offers_first() {
     let given = || Login::new(320, 640, "https://example.test".into());
     let mut login = given();
     assert!(matches!(
         login.start(),
-        Some(LoginAction::Connect { access: Access::Probe, origin, .. }) if origin == "https://example.test"
+        Some(LoginAction::Connect { access: Access::Restore, origin, .. }) if origin == "https://example.test"
     ));
     assert!(!ids(&login).contains(&Id::Field(Field::Identifier)));
     assert!(login.start().is_none());
