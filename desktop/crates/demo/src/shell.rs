@@ -909,14 +909,9 @@ impl ChatScene {
         };
         let g = &self.geometry;
         let server_height = self.server_clip().height;
-        let roster_max = self.roster_limit();
+        let roster_max = self.roster_most();
         let (y, max) = if self.overlay() || (!self.shell.drawer && x >= g.end()) {
-            let inset = if self.overlay() {
-                self.voice_inset() as i32
-            } else {
-                0
-            };
-            (&mut self.shell.roster_y, roster_max + inset)
+            (&mut self.shell.roster_y, roster_max)
         } else if x < g.viewport.x || self.shell.drawer {
             if x < g.rail.x {
                 (

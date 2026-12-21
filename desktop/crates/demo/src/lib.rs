@@ -401,6 +401,8 @@ impl ChatScene {
             }
         }
         self.geometry = next;
+        // A taller window, or the column of faces, may end the list sooner.
+        self.shell.roster_y = self.shell.roster_y.min(self.roster_most());
         self.reflow_thread();
         self.reflow_panel();
 

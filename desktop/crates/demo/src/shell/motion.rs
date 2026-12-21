@@ -238,6 +238,12 @@ impl ChatScene {
         };
         s.border(ring, (radius as i32 + out).max(0) as u32, 2, color);
     }
+    /// The page's default outline round `r` while the keyboard is on `c`.
+    pub(crate) fn rail_focus_in(&self, s: &mut Surface, c: Control, r: Rect, radius: u32) {
+        if self.shell_focus() == Some(c) {
+            self.rail_focus_ring(s, r, radius, 2, false);
+        }
+    }
     /// Each rail control's outline as the web draws it: the channel rows'
     /// inside the row, the toggles' and seats' just outside, the rest the
     /// page's default two pixels out.

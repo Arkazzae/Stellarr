@@ -150,12 +150,13 @@ const ROW: Origin = Origin::Row { more: false };
 fn seated_people_count_as_reachable_and_rows_show_name_only() {
     let scene = people(1440, 900);
     let mut titles = vec![];
-    scene.roster_layout(|i, _, title| {
+    scene.roster_layout(|i, _, title, count| {
         if i.is_none() {
-            titles.push(title.to_owned())
+            titles.push((title.to_owned(), count))
         }
     });
-    assert_eq!(titles, ["W SIECI · 5", "POZA SIECIĄ · 1"]);
+    let online = (web!("presence.online").to_owned(), 5);
+    assert_eq!(titles, [online, (web!("presence.offline").to_owned(), 1)]);
     let mut order = vec![];
     scene.roster_rows(|i, _| order.push(scene.shell.members[i].display_name.clone()));
     assert_eq!(order[4], "Stefan Król");
@@ -180,18 +181,44 @@ fn seated_people_count_as_reachable_and_rows_show_name_only() {
 }
 
 #[test]
-fn narrow_drawer_takes_most_of_the_window_with_touch_sized_buttons() {
-    for (w, width) in [(320, 232), (680, 408)] {
-        let s = people(w, 700);
+fn narrow_drawer_takes_most_of_the_window_and_a_finger_gets_larger_buttons() {
+    for (w, width, top) in [(320, 232, 56), (680, 408, 56), (1440, 264, 52)] {
+        let mut s = people(w, 700);
         assert_eq!(s.geometry.roster.width, width);
-        assert_eq!(s.roster_top(), 56);
-        let more = rect(&s, Control::PersonMore(1));
-        assert_eq!((more.width, more.height), (44, 44));
+        assert_eq!(s.roster_top(), top);
+        for (coarse, size) in [(false, 32), (true, 44)] {
+            s.pointer_coarse(coarse);
+            let more = rect(&s, Control::PersonMore(1));
+            assert_eq!((more.width, more.height), (size, size), "{w}");
+        }
     }
-    let s = people(1440, 900);
-    assert_eq!(s.roster_top(), 52);
-    let more = rect(&s, Control::PersonMore(1));
-    assert_eq!((more.width, more.height), (32, 32));
+}
+
+/// Measured on the web at the same sizes: the first group's caption and
+/// rows, the second group under them, and the column of faces.
+#[test]
+fn the_list_stands_where_the_web_has_it() {
+    let mut s = people(1440, 900);
+    let row = rect(&s, Control::Person(1));
+    assert_eq!((row.x, row.width, row.height), (1189, 240, 44));
+    assert_eq!(rect(&s, Control::PersonMore(1)).x, row.x + 240 - 36);
+    let mut at = vec![];
+    s.roster_layout(|_, r, _, _| at.push(r.y));
+    assert_eq!(at[..2], [64, 86]);
+    // A list that scrolls keeps 8 px for its bar, and ends 16 px under its
+    // last row.
+    s.resize(1440, 200);
+    assert_eq!(rect(&s, Control::Person(1)).width, 232);
+    s.shell.roster_y = s.roster_limit();
+    let mut end = 0;
+    s.roster_layout(|_, r, _, _| end = r.y + r.height as i32);
+    assert!((183..=184).contains(&end), "{end}");
+    s.resize(1100, 800);
+    s.show_roster(false);
+    s.relayout();
+    let face = rect(&s, Control::Person(1));
+    assert_eq!((face.x, face.width, face.height), (1055, 32, 32));
+    assert_eq!(rect(&s, Control::Roster), Rect::new(1055, 12, 32, 32));
 }
 
 #[test]

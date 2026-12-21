@@ -1,9 +1,22 @@
 use super::*;
 use stellarr_client::Member;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::motion::Pose;
-use stellarr_ui::text::{Face, LineBox, centred_in};
+use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
+use stellarr_ui::text::{Face, LineBox};
 use view::{label, label_face};
+
+/// `viewIn var(--dur-base) var(--ease-standard)`.
+const VIEW_IN: Keyframes<Pose> = Keyframes::new(
+    140,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
+)
+.calm(Calm::None);
+/// `.group-caption` with the 4 px under it: a 17.6 px line of 11 px text.
+const CAPTION: f32 = 21.6;
+/// What the list keeps for its scrollbar once it scrolls.
+const GUTTER: u32 = 8;
 
 pub(super) fn demo_member(id: String, display_name: String, online: bool) -> Member {
     Member {
@@ -54,20 +67,25 @@ impl ChatScene {
         }
         self.drop_stale_menu();
         self.account_heard();
-        self.shell.roster_y = self.shell.roster_y.min(self.roster_limit());
+        self.shell.roster_y = self.shell.roster_y.min(self.roster_most());
+    }
+    /// Where the list's own box starts: past the line beside the room,
+    /// which a drawer has no need of.
+    fn roster_left(&self) -> i32 {
+        self.geometry.roster.x + i32::from(!self.overlay())
     }
     pub(super) fn roster_toggle(&self) -> Rect {
-        let mini = self.geometry.roster.width == 60;
-        Rect::new(
-            self.geometry.w as i32 - if mini { 46 } else { 38 },
-            if !mini && self.geometry.w < 768 {
-                12
-            } else {
-                10
-            },
-            32,
-            32,
-        )
+        let r = self.geometry.roster;
+        if r.width == 60 {
+            return Rect::new(r.x + 15, 12, 32, 32);
+        }
+        // 8 px from the edge, 12 in the header of a narrow window.
+        let (end, y) = if self.geometry.w < 768 {
+            (12, 12)
+        } else {
+            (8, 10)
+        };
+        Rect::new(self.roster_left() + r.width as i32 - end - 32, y, 32, 32)
     }
     pub(super) fn roster_top(&self) -> i32 {
         if self.geometry.roster.width == 60 {
@@ -83,36 +101,57 @@ impl ChatScene {
         online(m) || self.call_name(&m.id).is_some()
     }
     /// The trailing button that opens the member menu, as on web: there on
-    /// hover or focus, always with coarse pointers, never in the avatar column.
+    /// hover or focus, always for a finger, never in the avatar column.
     pub(super) fn person_more(&self, row: Rect) -> Option<Rect> {
         if self.live.is_none() || self.geometry.roster.width == 60 {
             return None;
         }
         let end = row.x + row.width as i32;
-        Some(if self.coarse_roster() {
+        Some(if self.shell.coarse {
             Rect::new(end - 44, row.y, 44, 44)
         } else {
             Rect::new(end - 36, row.y + 6, 32, 32)
         })
     }
-    fn coarse_roster(&self) -> bool {
-        self.shell.coarse || self.geometry.w < 768
-    }
     pub(super) fn roster_limit(&self) -> i32 {
-        let extra = if self.geometry.roster.width == 60 {
-            54
-        } else {
-            140
-        };
-        (self.shell.members.len() as i32 * 44 + extra - self.geometry.h as i32).max(0)
+        let n = self.shell.members.len() as i32;
+        let h = self.geometry.h as i32;
+        if self.geometry.roster.width == 60 {
+            return (54 + 44 * n - h).max(0);
+        }
+        let on = self.shell.members.iter().filter(|m| self.reachable(m));
+        let on = on.count() as i32;
+        let groups = i32::from(on > 0) + i32::from(on < n);
+        // 12 px over the list, 16 between its groups and under them.
+        let tall = 12. + groups as f32 * (CAPTION + 16.) + (44 * n) as f32;
+        (tall.ceil() as i32 + self.roster_top() - h).max(0)
     }
-    fn roster_layout(&self, mut visit: impl FnMut(Option<usize>, Rect, &str)) {
-        if self.geometry.roster.width == 0 {
+    /// How far the list scrolls: as a drawer, clear of the call's strip too.
+    pub(super) fn roster_most(&self) -> i32 {
+        let strip = if self.overlay() {
+            self.voice_inset()
+        } else {
+            0
+        };
+        self.roster_limit() + strip as i32
+    }
+    fn roster_layout(&self, mut visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
+        let r = self.geometry.roster;
+        if r.width == 0 {
             return;
         }
-        let r = self.geometry.roster;
         let mini = r.width == 60;
-        let mut y = if mini { 48 } else { self.roster_top() + 12 } - self.shell.roster_y;
+        let h = self.geometry.h as i32;
+        let top = self.roster_top();
+        let start = if mini { 54 } else { top + 12 } - self.shell.roster_y;
+        let mut y = start as f32;
+        let (x, width) = if mini {
+            (r.x + 15, 32)
+        } else {
+            let gutter = if self.roster_limit() > 0 { GUTTER } else { 0 };
+            (self.roster_left() + 12, r.width - 24 - gutter)
+        };
+        let tall = if mini { 32 } else { 44 };
         for (on, title) in [
             (true, web!("presence.online")),
             (false, web!("presence.offline")),
@@ -128,29 +167,27 @@ impl ChatScene {
                 if count == 0 {
                     continue;
                 }
-                visit(
-                    None,
-                    Rect::new(r.x + 20, y, r.width - 32, 22),
-                    &format!("{} · {count}", title.to_uppercase()),
-                );
-                y += 22;
+                let line = Rect::new(x + 8, y.round() as i32, width - 16, 18);
+                visit(None, line, title, count);
+                y += CAPTION;
             }
             for (i, _) in rows {
-                if y >= self.geometry.h as i32 {
+                let at = y.round() as i32;
+                if at >= h {
                     return;
                 }
-                if y + 44 > self.roster_top() {
-                    visit(Some(i), Rect::new(r.x + 8, y, r.width - 16, 44), "");
+                if at + tall as i32 > top {
+                    visit(Some(i), Rect::new(x, at, width, tall), "", 0);
                 }
-                y += 44;
+                y += 44.;
             }
             if !mini {
-                y += 16;
+                y += 16.;
             }
         }
     }
     pub(super) fn roster_rows(&self, mut visit: impl FnMut(usize, Rect)) {
-        self.roster_layout(|i, r, _| {
+        self.roster_layout(|i, r, _, _| {
             if let Some(i) = i {
                 visit(i, r)
             }
@@ -163,7 +200,6 @@ impl ChatScene {
     pub(super) fn paint_roster(&self, s: &mut Surface) {
         let g = &self.geometry;
         let r = g.roster;
-        let mini = r.width == 60;
         if self.overlay() {
             self.drawer_shadow(s, r);
         }
@@ -171,101 +207,151 @@ impl ChatScene {
         if !self.overlay() {
             s.fill(Rect::new(r.x, 0, 1, g.h), LINE);
         }
-        let top = self.roster_top();
-        if !mini {
-            let dy = (top - 52) / 2;
-            s.fill(Rect::new(r.x, top - 1, r.width, 1), LINE);
-            icon(s, "users", r.x + 16, 16 + dy, 20, BODY);
-            let y = LineBox::in_head(18, 2250, 0, top as u32);
-            draw(s, r.x + 46, y, web!("roster.people"), 18, INK);
-        }
-        let b = self.roster_toggle();
-        if self.focus.hovered == Some(Control::Roster)
-            || self.focus.focused == Some(Control::Roster)
-        {
-            s.rounded(b, 8, OVER);
-        }
-        icon(
-            s,
-            if mini { "caretL" } else { "x" },
-            b.x + 8,
-            b.y + 8,
-            16,
-            DIM,
-        );
-        s.with_clip(
-            Rect::new(r.x, top, r.width, g.h.saturating_sub(top as u32)),
-            |s| {
-                if !mini && self.shell.members.is_empty() {
-                    draw(s, r.x + 20, top + 18, web!("roster.empty"), 13, DIM);
-                }
-                let mut away = vec![];
-                self.roster_layout(|i, row, title| {
-                    let Some(i) = i else {
-                        // `.group-caption`: 11 px at 600, 0.08 em apart.
-                        Face::new(11, 600)
-                            .tracking(80)
-                            .draw(s, row.x, row.y + 1, title, DIM);
-                        return;
-                    };
-                    if self.reachable(&self.shell.members[i]) {
-                        self.paint_member(s, i, row);
-                    } else {
-                        away.push((i, row));
-                    }
-                });
-                // `.person.offline` and `.av.dim`: the whole row at 60%. No
-                // two rows overlap, so one group stands for them all.
-                if !away.is_empty() {
-                    s.group(Pose::faded(0.6), r, |s| {
-                        for (i, row) in away {
-                            self.paint_member(s, i, row);
-                        }
-                    });
-                }
-            },
-        );
-    }
-    fn paint_member(&self, s: &mut Surface, i: usize, row: Rect) {
-        let g = &self.geometry;
-        let mini = g.roster.width == 60;
-        let m = &self.shell.members[i];
-        let seated = self.call_name(&m.id).is_some();
-        let keys = [Some(Control::Person(i)), Some(Control::PersonMore(i))];
-        let lit = keys.contains(&self.focus.hovered)
-            || keys.contains(&self.focus.focused)
-            || self.menu_for(&m.id);
-        if lit {
-            s.rounded(row, 8, OVER);
-        }
-        let x = row.x + if mini { 6 } else { 12 };
-        let at = Rect::new(x, row.y + 6, 32, 32);
-        // In a call the ring speaks in place of the dot.
-        let speaking = seated && self.speaking(&m.id);
-        self.speaking_ring(s, "people", at, &m.id, speaking);
-        let presence = (!seated).then_some(m.presence.as_str());
-        self.person_face(s, at, &m.id, presence, PANEL);
-        if mini {
+        if r.width == 60 {
+            let pose = s.play("people.column", (), &VIEW_IN);
+            s.group(pose, r, |s| {
+                self.paint_roster_toggle(s, "caretL", 16);
+                self.paint_people(s);
+            });
             return;
         }
-        let more = self
-            .person_more(row)
-            .filter(|_| lit || self.coarse_roster());
-        let right = more.map_or(g.w as i32 - 16, |b| b.x - 4);
-        let name = Face::new(14, 500);
-        let y = row.y + centred_in(14, 14 * 130, row.height);
-        label_face(s, row.x + 56, y, right, &m.display_name, name, INK);
-        if let Some(b) = more {
-            let hot = self.focus.hovered == keys[1]
-                || self.focus.focused == keys[1]
-                || self.menu_for(&m.id);
-            if !self.coarse_roster() {
-                s.rounded(b, 6, if hot { FIELD } else { PANEL });
+        let top = self.roster_top();
+        let dy = (top - 52) / 2;
+        let left = self.roster_left();
+        let rule = self.appearance.tones.line_subtle;
+        s.fill(Rect::new(left, top - 1, r.width, 1), rule);
+        icon(s, "users", left + 16, 16 + dy, 19, BODY);
+        let y = LineBox::in_head(18, 2250, 0, top as u32);
+        draw(s, left + 45, y, web!("roster.people"), 18, INK);
+        self.paint_roster_toggle(s, "x", 17);
+        self.paint_people(s);
+    }
+    /// The button that opens the list out of its column or puts it away.
+    fn paint_roster_toggle(&self, s: &mut Surface, name: &str, size: u32) {
+        let b = self.roster_toggle();
+        let c = Control::Roster;
+        let on = if self.focus.hovered == Some(c) {
+            1f32
+        } else {
+            0.
+        };
+        let lit = (s.ease("people.toggle", (), on, FAST) * 255.).round() as u8;
+        self.rail_wash(s, b, 6, OVER, lit);
+        // The narrow header is the window's own bar: its mark is stronger,
+        // and stays so under the pointer.
+        let ink = if self.geometry.w < 768 {
+            self.rail_tone(BODY)
+        } else {
+            self.rail_lit(DIM, INK, lit)
+        };
+        let inset = (32 - size as i32) / 2;
+        // An odd mark is half a pixel off, which goes to the right.
+        let x = b.x + (33 - size as i32) / 2;
+        icon(s, name, x, b.y + inset, size, ink);
+        self.rail_focus(s, c, b);
+    }
+    fn paint_people(&self, s: &mut Surface) {
+        let r = self.geometry.roster;
+        let top = self.roster_top();
+        let list = Rect::new(r.x, top, r.width, r.height.saturating_sub(top as u32));
+        s.with_clip(list, |s| {
+            if r.width != 60 && self.shell.members.is_empty() {
+                let x = self.roster_left() + 20;
+                draw(s, x, top + 18, web!("roster.empty"), 13, DIM);
             }
-            let ink = if hot { INK } else { DIM };
-            let c = (b.x + b.width as i32 / 2 - 8, b.y + b.height as i32 / 2 - 8);
-            icon(s, "dots", c.0, c.1, 16, ink);
+            let mut away = vec![];
+            self.roster_layout(|i, row, title, count| {
+                let Some(i) = i else {
+                    // `.group-caption`: 11 px at 600, 0.08 em apart, its
+                    // count after a dot with 5 px on either side.
+                    let face = Face::new(11, 600).tracking(80);
+                    let mut x = i64::from(row.x) << 6;
+                    let title = title.to_uppercase();
+                    for part in [title.as_str(), "·", &count.to_string()] {
+                        let face = face.tabular();
+                        face.draw_run(s, x, row.y + 1, part, DIM);
+                        x += face.run_advance(part) as i64 + (5 << 6);
+                    }
+                    return;
+                };
+                if self.reachable(&self.shell.members[i]) {
+                    self.paint_member(s, i, row);
+                } else {
+                    away.push((i, row));
+                }
+            });
+            // `.person.offline` and `.av.dim`: the whole row at 60%. No
+            // two rows overlap, so one group stands for them all.
+            if !away.is_empty() {
+                s.group(Pose::faded(0.6), r, |s| {
+                    for (i, row) in away {
+                        self.paint_member(s, i, row);
+                    }
+                });
+            }
+        });
+    }
+    fn paint_member(&self, s: &mut Surface, i: usize, row: Rect) {
+        let mini = self.geometry.roster.width == 60;
+        let m = &self.shell.members[i];
+        let seated = self.call_name(&m.id).is_some();
+        let (main, more) = (Control::Person(i), Control::PersonMore(i));
+        let (hover, focus) = (self.focus.hovered, self.focus.focused);
+        let over = hover == Some(main) || hover == Some(more);
+        let level = |s: &mut Surface, name: &str, on: bool| {
+            let to = if on { 1f32 } else { 0. };
+            (s.ease(name, m.id.as_str(), to, FAST) * 255.).round() as u8
+        };
+        let face = if mini {
+            row
+        } else {
+            let lit = level(s, "people.row", over);
+            self.rail_wash(s, row, 10, OVER, lit);
+            Rect::new(row.x + 8, row.y + 6, 32, 32)
+        };
+        // In a call the ring speaks in place of the dot.
+        let speaking = seated && self.speaking(&m.id);
+        self.speaking_ring(s, "people", face, &m.id, speaking);
+        let presence = (!seated).then_some(m.presence.as_str());
+        self.person_face(s, face, &m.id, presence, PANEL);
+        if mini {
+            // `brightness(1.08)`, as near as a wash of white comes to it.
+            if over {
+                s.rounded(row, 16, Color::rgba(255, 255, 255, 15));
+            }
+            self.rail_focus_in(s, main, row, 16);
+            return;
         }
+        // The button lies over the name's end: the name does not move.
+        let end = row.x + row.width as i32 - 8;
+        let right = end - if self.shell.coarse { 40 } else { 0 };
+        let name = Face::new(14, 500);
+        let y = LineBox::centred_in(14, 14 * 130, row.y, row.height);
+        label_face(s, row.x + 52, y, right, &m.display_name, name, INK);
+        let inner = Rect::new(row.x + 8, row.y, row.width - 16, row.height);
+        self.rail_focus_in(s, main, inner, 10);
+        let Some(b) = self.person_more(row) else {
+            return;
+        };
+        let near = over || focus == Some(main) || focus == Some(more);
+        let shown = level(s, "people.more", near || self.shell.coarse);
+        let hot = level(
+            s,
+            "people.dots",
+            hover == Some(more) || self.menu_for(&m.id),
+        );
+        if shown == 0 {
+            return;
+        }
+        s.group(Pose::faded(f32::from(shown) / 255.), b, |s| {
+            if !self.shell.coarse {
+                s.rounded(b, 6, self.rail_lit(PANEL, OVER, hot));
+            }
+            let inset = (b.width as i32 - 15) / 2;
+            let ink = self.rail_lit(DIM, INK, hot);
+            icon(s, "dots", b.x + inset, b.y + inset, 15, ink);
+        });
+        self.rail_focus_in(s, more, b, 6);
     }
     pub(super) fn speaking(&self, id: &str) -> bool {
         self.voice.as_ref().is_some_and(|v| {

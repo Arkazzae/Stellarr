@@ -1033,6 +1033,8 @@ fn the_channel_menu_rises_and_its_highlight_fades() {
     let mut s = scene();
     let mut window = Surface::recorder(1280, 800);
     let mut frame = |s: &ChatScene, now| window_frame(&mut window, s, now, Reduce::Off);
+    // The column of faces comes in with the room.
+    frame(&s, 500);
     assert_eq!(frame(&s, 900), (None, None));
     open_menu(&mut s, Channel(1));
     // Not there yet, then half its time gone, then at rest.
