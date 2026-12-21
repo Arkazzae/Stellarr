@@ -113,6 +113,8 @@ pub(super) enum Control {
     Chip(usize, crate::composer::chips::Part),
     /// The × on the draft's time: it goes out at once again.
     DropTime,
+    /// A button of the recording in the box.
+    Tape(crate::composer::voice::Knob),
     /// A control of the schedule popover over the field.
     TimeSpot(crate::chat_ops::agenda::when::Spot),
     /// A row of the send button's **Wyślij później** menu.
@@ -799,7 +801,10 @@ impl ChatScene {
         if let Some(r) = self.latest_place() {
             list.push((Latest, r));
         }
-        if !self.panel.reading() {
+        let field = !self.panel.reading();
+        if field && self.taping() {
+            list.extend(g.slots.iter().copied())
+        } else if field {
             list.push((Input, g.field));
             if self.live.is_some() && self.room().language().is_none() {
                 list.push((Attach, g.lead));
@@ -1121,6 +1126,9 @@ impl ChatScene {
             // What was focused in the drawer goes with it.
             return self.dismiss();
         }
+        if self.taping() {
+            return self.close_tape();
+        }
         if self.shell.search {
             self.shell.search = false;
             self.shell.found = None;
@@ -1236,11 +1244,8 @@ impl ChatScene {
                 self.show_roster(!self.expanded(self.geometry.w));
                 self.shell.roster_y = 0;
             }
-            Record => {
-                if self.recorder_available() {
-                    self.open_recorder()
-                }
-            }
+            Record => self.open_recorder(),
+            Tape(knob) => self.press_tape(knob),
             Gif => self.open_gifs(),
             Emoji => self.toggle_emoji(),
             Spoiler => {

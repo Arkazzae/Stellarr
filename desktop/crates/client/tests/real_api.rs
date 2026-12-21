@@ -503,14 +503,23 @@ async fn real_api() {
         .await;
     #[cfg(feature = "fixtures")]
     {
+        // A recording uploads as a composer's file does and answers a post.
         let clip = stellarr_client::voice::memo::synthetic_voice_message();
+        let source = stellarr_client::chat_ops::uploads::Source::Voice(clip);
+        assert!(reader.client.command(Command::Chat(
+            reader.channel.clone(),
+            Op::Attach(90, source)
+        )));
+        let (file, _) = uploads::uploaded(&mut reader, 90).await;
         let id = new_message_id();
-        reader
-            .operation(
-                Op::ThreadPost(parent.clone(), Box::new(Op::Voice(clip, id.clone()))),
-                |r| matches!(r, ResultView::Done),
-            )
-            .await;
+        assert!(reader.client.command(Command::Compose {
+            channel_id: reader.channel.clone(),
+            mode: Compose::Reply(parent.clone()),
+            content: String::new(),
+            client_message_id: id.clone(),
+            attachments: vec![file.id],
+        }));
+        reader.wait(|_, r| r.rows.iter().any(|m| m.id == id)).await;
         let message = reader.rows.iter().find(|m| m.id == id).unwrap();
         assert_eq!(message.reply_to.as_ref().unwrap().id, parent);
         assert_eq!(message.attachments.len(), 1);

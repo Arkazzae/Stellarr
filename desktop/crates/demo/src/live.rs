@@ -380,6 +380,9 @@ impl ChatScene {
                 return Some(Action::Select(self.active));
             }
             self.flush_sheet();
+            if self.action.is_none() {
+                self.post_tape()
+            }
         }
         if self.action.is_none() {
             self.flush_polls();
@@ -412,6 +415,9 @@ impl ChatScene {
             return self.finish_inline_edit(index, error);
         }
         self.outgoing_answered(index, error.is_none());
+        if self.tape_posted(index, error.is_none()) {
+            return;
+        }
         // Only a confirmed send uses up its files, in the channel's field or
         // a thread's; after a refusal they wait.
         self.chips.sent(index, error.is_none());

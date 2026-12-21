@@ -82,6 +82,29 @@ impl ChatScene {
             .collect()
         };
         let fit = self.fit();
+        let limit = (self.geometry.h / 4).max(50);
+        let told = self.panel.reader.as_ref().and_then(|t| t.error.as_deref());
+        let told = composer::refusal_height(told.unwrap_or_default(), width);
+        let bottom = r.y + r.height as i32 - 16 - told as i32;
+        // A recording takes the whole box, and its buttons are its own.
+        if self.taping_thread()
+            && let Some(height) = self.tape_height(width)
+        {
+            let frame = Rect::new(x, bottom - height as i32, width, height);
+            return ThreadBox {
+                frame,
+                lead: Rect::default(),
+                text: Rect::default(),
+                slots: self.tape_knobs(frame),
+                send: None,
+                go: Rect::default(),
+                touch,
+                chips: chips::lay(list, x, frame.y, width, limit, touch),
+                at: None,
+                time: None,
+                strip: 0,
+            };
+        }
         let probe = composer::row(
             Rect::new(x, 0, width, 54),
             1,
@@ -121,11 +144,8 @@ impl ChatScene {
         });
         // The strip never takes more than a quarter of the window, as over
         // the channel's field; the field gives up rows before it does.
-        let limit = (self.geometry.h / 4).max(50);
         let strip = |bottom| chips::lay(list, x, bottom, width, limit, touch);
         let lifted = strip(0).height;
-        let told = self.panel.reader.as_ref().and_then(|t| t.error.as_deref());
-        let told = composer::refusal_height(told.unwrap_or_default(), width);
         let room = r.height.saturating_sub(
             52 + 24 + 88 + self.thread_waiting_reserve() as u32 + strip_over + lifted + told,
         );
@@ -134,7 +154,6 @@ impl ChatScene {
             .min(room / ROW + 1)
             .max(1);
         let height = command.unwrap_or_else(|| composer::box_height(rows, fit));
-        let bottom = r.y + r.height as i32 - 16 - told as i32;
         let frame = Rect::new(x, bottom - height as i32, width, height);
         let mut row = composer::row(frame, rows, fit, true, slots.len(), payload);
         let shown = time.as_ref().filter(|_| command.is_none() || !inline);
@@ -267,6 +286,7 @@ impl ChatScene {
         } else {
             Vec::new()
         };
+        let taping = self.taping_thread();
         let p = &mut self.panel;
         if let Event::Move(x, y) = e {
             p.pointer = Some((*x, *y))
@@ -342,7 +362,7 @@ impl ChatScene {
                 } else {
                     None
                 };
-                if hit.is_none() && laid.frame.contains(x, y) {
+                if hit.is_none() && laid.text.width > 0 && laid.frame.contains(x, y) {
                     self.threads
                         .drafts
                         .entry(key.clone())
@@ -414,9 +434,11 @@ impl ChatScene {
                             current.format = false;
                             self.thread_code_menu()
                         }
-                        Some(Hit::Tool(Control::Record)) if laid.send.is_none() => {
+                        Some(Hit::Tool(Control::Record)) => {
+                            current.format = false;
                             self.open_recorder()
                         }
+                        Some(Hit::Tool(Control::Tape(knob))) => self.press_tape(knob),
                         Some(Hit::Send) => self.send_thread(),
                         Some(Hit::DropTime) => self.drop_thread_time(),
                         Some(Hit::Chip(n, part)) => {
@@ -444,6 +466,7 @@ impl ChatScene {
             }
             Event::Key(Key::Escape) if current.selected.take().is_some() => {}
             Event::Key(Key::Escape) if current.format => current.format = false,
+            Event::Key(Key::Escape) if taping => self.close_tape(),
             Event::Key(Key::Escape) => self.close_channel_panel(),
             Event::Move(..) => {
                 current.hover = None;
@@ -451,6 +474,9 @@ impl ChatScene {
             }
             Event::Up | Event::Scroll(_) => return false,
             _ if !p.focused => return false,
+            // There is no field to write in meanwhile.
+            Event::Text(_) | Event::Preedit(_) | Event::Extend(_) if taping => {}
+            Event::Key(k) if taping && !matches!(k, Key::PageUp | Key::PageDown) => {}
             Event::Key(_) if !self.preedit.is_empty() => return false,
             Event::Key(Key::Up | Key::Down)
                 if !current.rows.is_empty()
@@ -700,6 +726,14 @@ impl ChatScene {
         let blocked = place
             .as_ref()
             .is_some_and(|place| self.chips.blocked(place) || self.sending_later(place));
+        if self.taping_thread() {
+            let stop = |k| focused && self.panel.stop == Some(Hit::Tool(Tape(k)));
+            let within = matches!(self.panel.stop, Some(Hit::Tool(Tape(_))));
+            return self.paint_tape(s, laid.frame, focused && within, |knob, r| Look {
+                focus: stop(knob),
+                ..look(r)
+            });
+        }
         if let Some(show) = self.thread_waiting_show(laid.base()) {
             let ring = focused && self.panel.stop == Some(Hit::ShowScheduled);
             self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
@@ -766,7 +800,7 @@ impl ChatScene {
                     r,
                     "mic",
                     Look {
-                        disabled: pending || laid.send.is_some() || !self.recorder_available(),
+                        disabled: !self.recorder_available(),
                         ..l
                     },
                 ),

@@ -11,7 +11,7 @@ use stellarr_client::{
 
 /// Waits for the chip's upload to end and gives the server's file, with
 /// the last byte count the worker reported for it.
-async fn uploaded(reader: &mut Reader, chip: u64) -> (Attachment, u64) {
+pub(super) async fn uploaded(reader: &mut Reader, chip: u64) -> (Attachment, u64) {
     let counted = std::cell::Cell::new(0);
     let file = std::cell::RefCell::new(None);
     reader

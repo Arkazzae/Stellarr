@@ -3,6 +3,7 @@
 //! The request body counts the bytes it hands to the connection, so a chip
 //! can show how far its file has gone. Dropping a job closes its request.
 use super::*;
+use crate::voice::memo::Clip;
 use bytes::Bytes;
 use extras::Held;
 use http_body::{Frame, SizeHint};
@@ -26,6 +27,8 @@ const CHUNK: usize = 64 * 1024;
 
 /// The name a browser gives a pasted picture.
 pub const PICTURE: &str = "image.png";
+/// The name a voice message has on the server.
+const VOICE: &str = "voice.ogg";
 
 /// What a chip uploads.
 #[derive(Clone, PartialEq, Eq)]
@@ -44,6 +47,8 @@ pub enum Source {
     },
     /// A draft's file as this device keeps it, opened when it is sent.
     Kept(crate::drafts::Sealed),
+    /// A voice message, which the server marks as one.
+    Voice(Clip),
 }
 
 /// A file waiting in a field, under an id its draft is kept by.
@@ -68,6 +73,7 @@ impl std::fmt::Debug for Source {
             Self::Bytes { name, data } => write!(f, "Bytes({name:?}, {} B)", data.len()),
             Self::Picture { width, height, .. } => write!(f, "Picture({width}x{height})"),
             Self::Kept(file) => write!(f, "Kept({} B)", file.size()),
+            Self::Voice(clip) => f.debug_tuple("Voice").field(clip).finish(),
         }
     }
 }
@@ -84,6 +90,7 @@ impl Source {
             Self::Bytes { name, .. } => name.clone(),
             Self::Picture { .. } => PICTURE.into(),
             Self::Kept(file) => file.name().into(),
+            Self::Voice(_) => VOICE.into(),
         }
     }
     /// The size known before sending: a file's as it is now. A picture has
@@ -94,6 +101,7 @@ impl Source {
             Self::Bytes { data, .. } => data.len() as u64,
             Self::Picture { .. } => 0,
             Self::Kept(file) => file.size(),
+            Self::Voice(clip) => clip.size(),
         }
     }
     /// All its bytes, if they can be read and are no more than `limit`, with
@@ -117,6 +125,7 @@ impl Source {
                 rgba,
             } => Zeroizing::new(png(*width, *height, rgba)?),
             Self::Kept(file) => file.open()?,
+            Self::Voice(clip) => Zeroizing::new(clip.upload().ok()?),
         };
         (data.len() as u64 <= limit).then_some(data)
     }
@@ -296,6 +305,10 @@ pub(crate) async fn send_file(
     sent: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
 ) -> Result<Attachment, Refusal> {
+    let spoken = match &source {
+        Source::Voice(clip) => Some(clip.seconds()),
+        _ => None,
+    };
     let (name, mime, size, from, held) = match source {
         Source::Path(path) => {
             let held = Held::Disk(path.clone());
@@ -345,6 +358,15 @@ pub(crate) async fn send_file(
             let held = Held::Memory(data.clone());
             (name, mime, size, Reader::Memory(data), held)
         }
+        Source::Voice(clip) => {
+            let data = clip.upload().map_err(|_| Refusal::Unreadable)?;
+            let size = data.len() as u64;
+            let data = Bytes::from(data);
+            // The clip says how long it is by itself.
+            let held = Held::Memory(data.clone());
+            let from = Reader::Memory(data);
+            (VOICE.into(), "audio/ogg".into(), size, from, held)
+        }
     };
     total.store(size, Ordering::Relaxed);
     let extras = extras::of(&mime, held).await;
@@ -357,10 +379,16 @@ pub(crate) async fn send_file(
         .file_name(name)
         .mime_str(&mime)
         .map_err(|_| Refusal::Unreadable)?;
+    let mut form = extras.beside(Form::new().part("file", part));
+    if let Some(seconds) = spoken {
+        form = form
+            .text("voiceMessage", "true")
+            .text("durationSeconds", seconds.to_string());
+    }
     let request = api
         .client
         .post(format!("{}/api/uploads/images", api.origin))
-        .multipart(extras.beside(Form::new().part("file", part)))
+        .multipart(form)
         .timeout(TRANSFER_TIMEOUT);
     let response = api.session(request).send().await.map_err(|e| {
         if e.is_body() {
@@ -380,7 +408,7 @@ pub(crate) async fn send_file(
             Refusal::Malformed
         }
     })?;
-    if !valid_id(&file.id) || file.size != size {
+    if !valid_id(&file.id) || file.size != size || file.is_voice_message != spoken.is_some() {
         return Err(Refusal::Malformed);
     }
     Ok(file)

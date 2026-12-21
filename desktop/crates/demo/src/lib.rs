@@ -353,6 +353,7 @@ pub struct ChatScene {
     gifs: gifs::Browser,
     /// The files waiting over the channels' fields.
     chips: composer::chips::Chips,
+    tapes: composer::voice::Tapes,
     /// The schedule popover and send-later menu over the channel's field.
     timing: composer::later::Timing,
     images: images::Images,
@@ -436,6 +437,7 @@ impl ChatScene {
             crop: Default::default(),
             gifs: Default::default(),
             chips: Default::default(),
+            tapes: Default::default(),
             timing: Default::default(),
             images: Default::default(),
             clips: Default::default(),
@@ -626,6 +628,7 @@ impl ChatScene {
         self.settle_side();
         self.follow_talk();
         self.settle_emoji();
+        self.settle_tape();
         self.settle_call_view();
         let redraw = redraw || spot != self.row_spot();
         self.place_activity();
@@ -659,9 +662,6 @@ impl ChatScene {
         }
         if let Event::Fling { at, velocity } = event {
             return self.fling(at, velocity, now_ms);
-        }
-        if matches!(event, Event::Blur) {
-            self.blur_memo();
         }
         if self.menu_event(&event) {
             return true;
@@ -1020,6 +1020,7 @@ impl ChatScene {
             | self.settings_tick(now_ms)
             | self.activity_tick(now_ms)
             | self.clip_tick(now_ms)
+            | self.tick_tape(now_ms)
             | self.poll_tick(now_ms)
             | self.event_tick(now_ms)
             | self.saves_tick(now_ms);

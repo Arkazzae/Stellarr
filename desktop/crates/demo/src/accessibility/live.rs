@@ -22,6 +22,9 @@ pub(crate) enum Line {
     Edit,
     /// Why the last message did not go, under the channel's field.
     Refusal,
+    /// What the recording in the box is doing, and why it failed.
+    Tape,
+    TapeError,
     Thread,
     Uploading,
     NotUploaded,
@@ -163,6 +166,7 @@ impl ChatScene {
         if !refusal.is_empty() {
             tree.live(Line::Refusal, refusal.as_str(), Live::Assertive);
         }
+        self.accessible_tape(tree);
         let (uploading, failed) = self.uploads_told();
         for (line, words, live) in [
             (Line::Uploading, uploading, Live::Polite),

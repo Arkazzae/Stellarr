@@ -60,7 +60,9 @@ impl ChatScene {
     }
     /// The channel draft's time, while its field can schedule.
     pub(crate) fn channel_later_at(&self) -> Option<Timestamp> {
-        self.room().send_at.filter(|_| self.channel_schedules())
+        self.room()
+            .send_at
+            .filter(|_| self.channel_schedules() && !self.taping())
     }
     fn channel_time_label(&self) -> Option<String> {
         let at = self.channel_later_at()?;

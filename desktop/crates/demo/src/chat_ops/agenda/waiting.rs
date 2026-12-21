@@ -119,7 +119,8 @@ impl ChatScene {
     /// What the author has waiting for the channel on screen, its threads
     /// included, while its field is shown.
     pub(crate) fn waiting_here(&self) -> Option<Waiting> {
-        if self.live.is_none() || self.no_text() || self.panel.reading() {
+        // A recording has the box to itself.
+        if self.live.is_none() || self.no_text() || self.panel.reading() || self.taping() {
             return None;
         }
         let active = self.active;
@@ -213,7 +214,7 @@ impl ChatScene {
     /// first message in its channel, as the web's thread place counts them.
     pub(crate) fn thread_waiting(&self) -> Option<Waiting> {
         let (channel, root) = self.panel.thread_place()?;
-        self.live.as_ref()?;
+        self.live.as_ref().filter(|_| !self.taping_thread())?;
         Waiting::among(self.scheduled.as_deref()?, |r| {
             r.target.channel_index == Some(channel) && r.in_thread(root)
         })

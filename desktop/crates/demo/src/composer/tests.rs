@@ -1,4 +1,7 @@
-use super::Fit;
+use super::{
+    Fit,
+    voice::tests::{take, tape},
+};
 use crate::*;
 use stellarr_client::{
     chat_ops::{Op, ResultView},
@@ -150,7 +153,11 @@ fn preview_composer() {
             "channel-long",
             "channel-coarse",
             "channel-format",
+            "channel-tape",
+            "channel-take",
+            "channel-fault",
             "thread-empty",
+            "thread-take",
             "thread-typed",
             "thread-long",
             "direct-empty",
@@ -173,6 +180,9 @@ fn preview_composer() {
                     c.event(Event::Text("Pogrubię to".into()), 0);
                     c.activate(Control::Format)
                 }
+                "channel-tape" => tape(&mut c, None),
+                "channel-take" | "thread-take" => take(&mut c),
+                "channel-fault" => c.activate(Control::Record),
                 _ => {}
             };
             if name.ends_with("typed") {

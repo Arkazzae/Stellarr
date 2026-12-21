@@ -391,7 +391,7 @@ fn a_command_that_cannot_run_now_stays_listed_and_does_nothing() {
     c.voice = voice();
     write(&mut c, "/voice");
     choose(&mut c, "głosówka");
-    assert!(c.tools.is_open());
+    assert!(c.taping() && c.room().draft.body.is_empty());
 }
 #[test]
 fn a_name_two_commands_share_waits_for_a_choice() {

@@ -11,6 +11,7 @@ pub(crate) mod chips;
 mod emoji;
 mod intake;
 pub(crate) mod later;
+pub(crate) mod voice;
 
 /// One line of composer text.
 pub(crate) const ROW: u32 = 22;
@@ -307,7 +308,7 @@ impl ChatScene {
     /// The code button while the draft is code.
     pub(crate) fn paint_code_on(&self, s: &mut Surface, r: Rect, focus: bool) {
         let c = circle(r);
-        s.rounded(c, c.width / 2, SOFT);
+        s.rounded(c, c.width / 2, self.appearance.tones.accent_soft);
         if focus {
             self.ring(s, r)
         }
@@ -568,6 +569,16 @@ impl ChatScene {
         // A finger's taller box stands in the middle of the same band.
         let low = if fit.coarse && g.w >= 768 { 3 } else { 0 };
         let bottom = g.field.y + g.field.height as i32 + low - told as i32;
+        // A recording takes the whole box, and its buttons are its own.
+        if self.taping()
+            && let Some(height) = self.tape_height(g.field.width)
+        {
+            g.field = Rect::new(g.field.x, bottom - height as i32, g.field.width, height);
+            g.viewport.height = g.viewport.height.saturating_sub(height - low as u32 - 54);
+            (g.lead, g.text, g.send) = Default::default();
+            g.slots = self.tape_knobs(g.field);
+            return;
+        }
         // A command in the field takes the row between the plus and send.
         if !self.panel.reading()
             && let Some(height) = self.argument_height(g.field.width, g.w)
@@ -768,6 +779,11 @@ impl ChatScene {
             self.paint_bar(s, bar, parts, close);
         }
         self.paint_chips(s);
+        if self.taping() {
+            let within = matches!(self.focus.focused, Some(Tape(_)));
+            self.paint_tape(s, g.field, within, |knob, _| self.look(Tape(knob)));
+            return self.paint_refusal(s, g.field, &self.room().refusal);
+        }
         self.paint_waiting(s, list);
         self.paint_box(s, g.field, Site::Channel, self.composer_focused());
         self.paint_refusal(s, g.field, &self.room().refusal);

@@ -256,7 +256,7 @@ impl ChatScene {
     }
     /// This client's own reply went out. Its echo may have come already or
     /// not, so the server says what the thread holds now.
-    fn replied(&mut self, channel: usize) {
+    pub(crate) fn replied(&mut self, channel: usize) {
         self.threads.stale.insert(channel);
         self.invalidate_reader(Some(channel), None);
     }

@@ -1133,6 +1133,18 @@ macro_rules! web {
     ("pwa.shareFull") => { tr!("Jedna wiadomość może zawierać do 10 plików.", "A message can contain up to 10 files.", "Eine Nachricht kann bis zu 10 Dateien enthalten.") };
     ("rail.reorderFailed") => { tr!("Nie udało się zapisać kolejności kanałów.", "The channel order could not be saved.", "Die Kanalreihenfolge konnte nicht gespeichert werden.") };
     ("rail.sectionOrderFailed") => { tr!("Nie udało się zapisać kolejności sekcji.", "The section order could not be saved.", "Die Reihenfolge der Bereiche konnte nicht gespeichert werden.") };
+    ("recorder.cancelVoiceMessage") => { tr!("Anuluj wiadomość głosową", "Cancel voice message", "Sprachnachricht abbrechen") };
+    ("recorder.deleteRecording") => { tr!("Usuń nagranie", "Delete recording", "Aufzeichnung löschen") };
+    ("recorder.finish") => { tr!("Zakończ nagrywanie", "Finish recording", "Aufnahme beenden") };
+    ("recorder.interrupted") => { tr!("Nagrywanie zostało przerwane. Spróbuj ponownie.", "Recording was interrupted. Try again.", "Die Aufnahme wurde unterbrochen. Versuchen Sie es noch einmal.") };
+    ("recorder.pausePreview") => { tr!("Wstrzymaj podgląd", "Pause preview", "Vorschau anhalten") };
+    ("recorder.playPreview") => { tr!("Odtwórz podgląd", "Play preview", "Vorschau abspielen") };
+    ("recorder.previewFailed") => { tr!("Nie udało się odtworzyć podglądu nagrania.", "The recording preview could not be played.", "Die Aufnahmevorschau konnte nicht abgespielt werden.") };
+    ("recorder.sendFailed") => { tr!("Nie udało się wysłać wiadomości głosowej. Nagranie zostało zachowane.", "The voice message could not be sent. The recording was kept.", "Die Sprachnachricht konnte nicht gesendet werden. Die Aufnahme wurde gehalten.") };
+    ("recorder.sendVoiceMessage") => { tr!("Wyślij wiadomość głosową", "Send voice message", "Sprachnachricht senden") };
+    ("recorder.sending") => { tr!("Wysyłanie nagrania…", "Sending recording…", "Aufnahme wird gesendet…") };
+    ("recorder.tooShort") => { tr!("Nagranie jest zbyt krótkie. Przytrzymaj chwilę i spróbuj ponownie.", "The recording is too short. Hold for a moment and try again.", "Die Aufnahme ist zu kurz. Halten Sie für einen Moment und versuchen Sie es erneut.") };
+    ("recorder.unavailable") => { tr!("Nagrywanie niedostępne", "Recording unavailable", "Aufnahme nicht verfügbar") };
     ("room.cameraSettings") => { tr!("Ustawienia kamery", "Camera settings", "Kameraeinstellungen") };
     ("room.channelPanel") => { tr!("Panel kanału", "Channel panel", "Kanalleiste") };
     ("room.closePanel") => { tr!("Zamknij panel", "Close panel", "Seitenleiste schließen") };
@@ -2058,6 +2070,8 @@ macro_rules! web {
     ("voice.profile.premiumHint") => { tr!("128 kb/s, FEC i ciągła transmisja. Bardzo wysoka jakość mowy.", "128 kb/s, FEC and continuous transmission. Very high speech quality.", "128 kb/s, FEC und kontinuierliche Übertragung. Sehr hohe Sprachqualität.") };
     ("voice.profile.studio") => { tr!("Studio", "Studio", "Studio") };
     ("voice.profile.studioHint") => { tr!("256 kb/s, pełne pasmo i FEC. Maksimum praktyczne dla głosu mono.", "256 kb/s, full band and FEC. The practical maximum for mono voice.", "256 kb/s, Vollband und FEC. Das praktische Maximum für Monostimmen.") };
+    ("voice.recording") => { tr!("Nagrywanie", "Recording", "Aufnahme") };
+    ("voice.recordingReady") => { tr!("Nagranie gotowe", "Recording ready", "Aufnahme bereit") };
     ("voice.resetConfirm") => { tr!("Tak, przywróć", "Yes, restore", "Ja, wiederherstellen") };
     ("voice.resetSettingsDetail") => { tr!("Mikrofon, odtwarzanie, kamera, redukcja szumu i jakość rozmowy wrócą do stanu wyjściowego. Przywrócić?", "Microphone, playback, camera, noise reduction and call quality go back to how they started. Restore them?", "Mikrofon, Wiedergabe, Kamera, Rauschunterdrückung und Anrufqualität werden auf die Standardwerte zurückgesetzt. Fortfahren?") };
     ("voice.screen.balanced") => { tr!("Zrównoważona", "Balanced", "Ausgewogen") };

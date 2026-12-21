@@ -8,7 +8,7 @@ use super::{
     tap::{Kind, Tap},
     *,
 };
-use crate::voice::Controller;
+use crate::{media::peaks::Meter, voice::Controller};
 use ogg::{
     PacketReader,
     PacketWriteEndInfo::{EndPage, EndStream, NormalPacket},
@@ -16,16 +16,24 @@ use ogg::{
 };
 use std::{
     io::Cursor,
-    sync::atomic::AtomicU32,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 use stream::Stream;
 
 const INVALID: &str = "Nie można odtworzyć nagrania.";
-const SHORT: &str = "Nagranie jest za krótkie.";
+/// The longest recording, in frames: ten minutes.
 const LIMIT: u32 = 600 * 50;
+/// The shortest, half a second.
+const LEAST: u32 = 25;
 const BYTES: usize = 16 * 1024 * 1024;
+
+/// How often a recording says how loud it is, in frames: every 80 ms.
+const LEVEL: u32 = 4;
+/// Bars of a recording's picture.
+pub const BARS: usize = 240;
+/// The longest recording in seconds.
+pub const SECONDS: f64 = LIMIT as f64 / 50.;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Clip {
@@ -42,6 +50,9 @@ impl std::fmt::Debug for Clip {
 impl Clip {
     pub fn seconds(&self) -> f64 {
         self.frames as f64 / 50.
+    }
+    pub(crate) fn size(&self) -> u64 {
+        self.bytes.len() as u64
     }
     pub(crate) fn upload(&self) -> ResultWire<Vec<u8>> {
         if self.frames == 0 || self.frames > LIMIT || self.bytes.len() > BYTES {
@@ -117,9 +128,6 @@ impl Recorder {
             .map_err(|_| DEVICE)
     }
     fn finish(mut self) -> ResultWire<Clip> {
-        if self.frames < 5 {
-            return Err(SHORT);
-        }
         let flush = self
             .codec
             .encode_vec_float(&[0.; N], 1275)
@@ -139,11 +147,43 @@ impl Recorder {
     }
 }
 
+/// Why there is no recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// The microphone did not open.
+    Closed,
+    /// The microphone stopped while it was recorded.
+    Broken,
+    Short,
+}
+/// A finished recording and its bars.
+#[derive(Debug)]
+pub struct Take {
+    pub clip: Clip,
+    /// [BARS] levels up to 1, measured over the whole of it.
+    pub peaks: Vec<f32>,
+}
+/// What the recording has said so far.
+#[derive(Default)]
+struct Heard {
+    open: bool,
+    frames: u32,
+    /// Loudness since the last look, oldest first.
+    levels: Vec<f32>,
+}
+/// How loud the end of a frame is, from the web's 0.08 of silence to 1:
+/// its analyser holds 256 samples.
+fn level(frame: &[f32; N]) -> f32 {
+    let last = &frame[N - 256..];
+    let energy: f32 = last.iter().map(|x| x * x).sum();
+    ((energy / last.len() as f32).sqrt() * 5.5).clamp(0.08, 1.)
+}
+
 pub struct Recording {
     cancel: Flag,
     finish: Flag,
-    frames: Arc<AtomicU32>,
-    job: Option<JoinHandle<ResultWire<Clip>>>,
+    heard: Arc<Mutex<Heard>>,
+    job: Option<JoinHandle<Result<Take, Fault>>>,
 }
 impl Drop for Recording {
     fn drop(&mut self) {
@@ -154,47 +194,60 @@ impl Recording {
     pub fn stop(&self) {
         self.finish.store(true, Ordering::Release);
     }
-    pub fn elapsed(&self) -> u32 {
-        self.frames.load(Ordering::Acquire) / 50
+    /// Whether the microphone is open.
+    pub fn open(&self) -> bool {
+        self.heard.lock().unwrap().open
     }
-    pub fn poll(&mut self) -> Option<ResultWire<Clip>> {
+    /// Seconds recorded.
+    pub fn elapsed(&self) -> f64 {
+        f64::from(self.heard.lock().unwrap().frames) / 50.
+    }
+    /// The levels heard since the last call, oldest first.
+    pub fn levels(&self) -> Vec<f32> {
+        std::mem::take(&mut self.heard.lock().unwrap().levels)
+    }
+    pub fn poll(&mut self) -> Option<Result<Take, Fault>> {
         if !self.job.as_ref()?.is_finished() {
             return None;
         }
-        Some(self.job.take()?.join().unwrap_or(Err(DEVICE)))
+        Some(self.job.take()?.join().unwrap_or(Err(Fault::Broken)))
     }
 }
 impl Controller {
-    pub fn record(&self) -> ResultWire<Recording> {
-        if self.current.is_some() || self.tx.is_closed() {
-            return Err(DEVICE);
+    /// Records from the chosen microphone, beside a call too.
+    pub fn record(&self) -> Result<Recording, Fault> {
+        if self.tx.is_closed() {
+            return Err(Fault::Closed);
         }
         let cancel = Flag::default();
         let finish = Flag::default();
-        let frames = Arc::new(AtomicU32::new(0));
+        let heard = Arc::<Mutex<Heard>>::default();
         let aborted = cancel.clone();
         let stop = finish.clone();
-        let count = frames.clone();
+        let tell = heard.clone();
         let routes = self.routes.clone();
         let job = thread::Builder::new()
             .name("voice-message".into())
             .spawn(move || {
                 let samples = queue();
                 let failed = Flag::default();
-                let mut writer = Recorder::new()?;
+                let mut writer = Recorder::new().map_err(|_| Fault::Closed)?;
+                let mut meter = Meter::default();
                 // Processed as in voice activity, as the web processes a
                 // recording: push to talk belongs to calls, and its gate
                 // would stay shut with no key to open it.
                 let mut processor = processing::Capture::new(routes.tuning, false);
                 if aborted.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
-                    return Err(SHORT);
+                    return Err(Fault::Short);
                 }
                 let stream = start(
                     routes.selected[0].as_deref(),
                     true,
                     samples.clone(),
                     failed.clone(),
-                )?;
+                )
+                .map_err(|_| Fault::Closed)?;
+                tell.lock().unwrap().open = true;
                 let started = Instant::now();
                 let mut last = Instant::now();
                 while !stop.load(Ordering::Acquire)
@@ -205,7 +258,7 @@ impl Controller {
                         || failed.load(Ordering::Acquire)
                         || last.elapsed() > Duration::from_secs(3)
                     {
-                        return Err(DEVICE);
+                        return Err(Fault::Broken);
                     }
                     let mut q = samples.lock().unwrap();
                     if q.len() < N {
@@ -218,21 +271,32 @@ impl Controller {
                         *s = x;
                     }
                     drop(q);
-                    if processor.process(&mut frame, None).is_err() {
-                        return Err(DEVICE);
-                    }
-                    writer.push(&frame)?;
+                    processor
+                        .process(&mut frame, None)
+                        .map_err(|_| Fault::Broken)?;
+                    writer.push(&frame).map_err(|_| Fault::Broken)?;
+                    meter.push(&frame);
                     last = Instant::now();
-                    count.store(writer.frames, Ordering::Release);
+                    let mut heard = tell.lock().unwrap();
+                    heard.frames = writer.frames;
+                    if writer.frames.is_multiple_of(LEVEL) {
+                        heard.levels.push(level(&frame))
+                    }
                 }
                 drop(stream);
-                writer.finish()
+                if writer.frames < LEAST {
+                    return Err(Fault::Short);
+                }
+                Ok(Take {
+                    clip: writer.finish().map_err(|_| Fault::Broken)?,
+                    peaks: meter.peaks(BARS),
+                })
             })
-            .map_err(|_| DEVICE)?;
+            .map_err(|_| Fault::Closed)?;
         Ok(Recording {
             cancel,
             finish,
-            frames,
+            heard,
             job: Some(job),
         })
     }
@@ -281,9 +345,8 @@ pub(super) fn decode(bytes: &[u8], each: Each) -> ResultWire<()> {
     }
 }
 pub struct Playback {
-    stop: Flag,
-    job: Option<JoinHandle<ResultWire<()>>>,
-    /// Plays through a tap instead, as messages' sounds do.
+    /// Plays through a tap, as messages' sounds do. None in the call's own
+    /// mixer.
     feed: Option<Feed>,
 }
 impl std::fmt::Debug for Playback {
@@ -291,19 +354,10 @@ impl std::fmt::Debug for Playback {
         f.write_str("Playback")
     }
 }
-impl Drop for Playback {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release)
-    }
-}
 impl Playback {
     /// Nothing of its own: the sound plays elsewhere.
     fn silent() -> Self {
-        Self {
-            stop: Flag::default(),
-            job: None,
-            feed: None,
-        }
+        Self { feed: None }
     }
     /// What `produce` gives, left and right, through a tap.
     fn through(
@@ -314,19 +368,15 @@ impl Playback {
         + 'static,
     ) -> ResultWire<Self> {
         Ok(Self {
-            stop: Flag::default(),
-            job: None,
             feed: Some(Feed::through(tap, 0., gain, produce)?),
         })
     }
+    /// Seconds into the clip.
+    pub fn position(&self) -> f64 {
+        self.feed.as_ref().map_or(0., Feed::position)
+    }
     pub fn poll(&mut self) -> Option<ResultWire<()>> {
-        if let Some(feed) = &mut self.feed {
-            return feed.poll();
-        }
-        if !self.job.as_ref()?.is_finished() {
-            return None;
-        }
-        Some(self.job.take()?.join().unwrap_or(Err(DEVICE)))
+        self.feed.as_mut()?.poll()
     }
 }
 /// Where an alert plays.
@@ -370,14 +420,17 @@ impl Controller {
             AlertRoute::Tap
         }
     }
-    pub fn play_clip(&self, clip: Clip) -> ResultWire<Playback> {
+    /// Plays a recording from `from` seconds on, into the call while one is
+    /// up.
+    pub fn play_clip(&self, clip: Clip, from: f64) -> ResultWire<Playback> {
+        if self.tx.is_closed() {
+            return Err(DEVICE);
+        }
         let gain = self.routes.tuning.output_volume as f32 / 100.;
-        self.local_stream(gain, move |feed| {
-            decode(&clip.bytes, &mut |frames, _| {
-                let mono: Vec<f32> = frames.iter().map(|[l, r]| (l + r) * 0.5).collect();
-                feed(&mono)
-            })
-        })
+        let feed = Feed::start(player::Route::Tap, from, gain, move |feed| {
+            player::decode(&clip.bytes, from, feed)
+        })?;
+        Ok(Playback { feed: Some(feed) })
     }
     /// A room sound outside a call, left and right on the speaker that
     /// plays messages' sounds, at the soundboard's level alone as in one.
@@ -423,71 +476,6 @@ impl Controller {
             return Ok(Playback::silent());
         }
         Playback::through(Tap::open(Kind::Media), gain, produce)
-    }
-    /// Plays one channel on a stream of its own, outside a call. A detached
-    /// controller opens no device.
-    fn local_stream(
-        &self,
-        gain: f32,
-        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
-        + Send
-        + 'static,
-    ) -> ResultWire<Playback> {
-        if self.current.is_some() || self.tx.is_closed() {
-            return Err(DEVICE);
-        }
-        let routes = self.routes.clone();
-        let stop = Flag::default();
-        let cancel = stop.clone();
-        let job = thread::Builder::new()
-            .name("voice-playback".into())
-            .spawn(move || {
-                let failed = Flag::default();
-                let samples = queue();
-                let mut stream = None;
-                let wait = |limit| {
-                    let now = Instant::now();
-                    loop {
-                        if failed.load(Ordering::Acquire)
-                            || cancel.load(Ordering::Acquire)
-                            || now.elapsed() > Duration::from_secs(3)
-                        {
-                            return Err(DEVICE);
-                        }
-                        if samples.lock().unwrap().len() <= limit {
-                            return Ok(());
-                        }
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                };
-                produce(&mut |pcm| {
-                    for block in pcm.chunks(N) {
-                        wait(N * 4)?;
-                        if stream.is_none() {
-                            stream = Some(start(
-                                routes.selected[1].as_deref(),
-                                false,
-                                samples.clone(),
-                                failed.clone(),
-                            )?);
-                        }
-                        samples
-                            .lock()
-                            .unwrap()
-                            .extend(block.iter().map(|x| (x * gain).clamp(-1., 1.)));
-                    }
-                    Ok(())
-                })?;
-                wait(0)?;
-                thread::sleep(Duration::from_millis(60));
-                Ok(())
-            })
-            .map_err(|_| DEVICE)?;
-        Ok(Playback {
-            stop,
-            job: Some(job),
-            feed: None,
-        })
     }
 }
 #[test]
@@ -581,7 +569,6 @@ fn a_ring_let_go_of_leaves_the_speaker() {
 #[test]
 fn silent_memo_trims_encoder_delay_and_matches_duration() {
     let mut r = Recorder::new().unwrap();
-    assert!(Recorder::new().unwrap().finish().is_err());
     for _ in 0..55 {
         r.push(&[0.; N]).unwrap();
     }
@@ -604,11 +591,62 @@ fn silent_memo_trims_encoder_delay_and_matches_duration() {
     assert!(decode(&clip.bytes[..80], &mut |_, _| Ok(())).is_err());
 }
 
+#[test]
+fn a_level_is_the_loudness_of_the_last_samples() {
+    // Silence keeps the web's least level, and what came before the last
+    // 256 samples is not counted.
+    assert_eq!(level(&[0.; N]), 0.08);
+    let mut frame = [1.; N];
+    frame[N - 256..].fill(0.1);
+    assert!((level(&frame) - 0.55).abs() < 1e-3);
+    assert_eq!(level(&[0.5; N]), 1.);
+}
+
 #[cfg(feature = "fixtures")]
 pub fn synthetic_voice_message() -> Clip {
+    synthetic_take(1.).clip
+}
+/// `seconds` of a hum that swells and fades.
+#[cfg(feature = "fixtures")]
+fn synthetic_take(seconds: f64) -> Take {
     let mut recorder = Recorder::new().unwrap();
-    for _ in 0..50 {
-        recorder.push(&[0.; N]).unwrap();
+    let mut meter = Meter::default();
+    for i in 0..(seconds * 50.).ceil() as usize {
+        let loud = 0.05 + 0.2 * (i as f32 * 0.19).sin().abs();
+        let mut frame = [0.; N];
+        for (n, x) in frame.iter_mut().enumerate() {
+            *x = loud * (n as f32 * std::f32::consts::TAU / 240.).sin();
+        }
+        recorder.push(&frame).unwrap();
+        meter.push(&frame);
     }
-    recorder.finish().unwrap()
+    Take {
+        clip: recorder.finish().unwrap(),
+        peaks: meter.peaks(BARS),
+    }
+}
+/// A recording that opened no device: `seconds` in, with the `levels` heard
+/// so far. Stopped, it hands over a take of that length, or `fault`.
+#[cfg(feature = "fixtures")]
+pub fn synthetic_recording(seconds: f64, levels: Vec<f32>, fault: Option<Fault>) -> Recording {
+    let cancel = Flag::default();
+    let finish = Flag::default();
+    let (aborted, stop) = (cancel.clone(), finish.clone());
+    let job = thread::spawn(move || {
+        while !stop.load(Ordering::Acquire) && !aborted.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        fault.map_or_else(|| Ok(synthetic_take(seconds)), Err)
+    });
+    let heard = Heard {
+        open: true,
+        frames: (seconds * 50.) as u32,
+        levels,
+    };
+    Recording {
+        cancel,
+        finish,
+        heard: Arc::new(Mutex::new(heard)),
+        job: Some(job),
+    }
 }

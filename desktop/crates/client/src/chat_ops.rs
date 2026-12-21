@@ -155,7 +155,6 @@ pub enum Op {
         nonce: String,
     },
     Upload(Vec<PathBuf>, String, String),
-    Voice(Clip, String),
     Listen(String, String),
     CancelTransfer,
     RetryUpload(Box<UploadedPost>),
@@ -494,10 +493,7 @@ impl Op {
         };
         matches!(
             op,
-            Self::Upload(..)
-                | Self::Voice(..)
-                | Self::Listen(..)
-                | Self::Agenda(agenda::Request::Upload(..))
+            Self::Upload(..) | Self::Listen(..) | Self::Agenda(agenda::Request::Upload(..))
         )
     }
     // Never strip a thread destination from an unsupported operation.
@@ -508,7 +504,6 @@ impl Op {
                     && matches!(
                         *op,
                         Self::Upload(..)
-                            | Self::Voice(..)
                             | Self::Poll { .. }
                             | Self::Agenda(
                                 agenda::Request::Upload(..)
@@ -593,43 +588,6 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                     content,
                     nonce,
                     attachments,
-                })))
-            }))
-        }
-        Op::Voice(clip, nonce) => {
-            if !valid_id(&nonce) {
-                return Err(INVALID);
-            }
-            Ok(Box::pin(async move {
-                let bytes = clip.upload()?;
-                let size = bytes.len() as u64;
-                let part = Part::bytes(bytes)
-                    .file_name("voice.ogg")
-                    .mime_str("audio/ogg")
-                    .map_err(|_| INVALID)?;
-                let form = Form::new()
-                    .part("file", part)
-                    .text("voiceMessage", "true")
-                    .text("durationSeconds", clip.seconds().to_string());
-                let req = api
-                    .client
-                    .post(format!("{}/api/uploads/images", api.origin))
-                    .multipart(form)
-                    .timeout(TRANSFER_TIMEOUT);
-                let file: Attachment = read(api.session(req)).await?;
-                if !valid_id(&file.id)
-                    || file.size != size
-                    || !file.is_voice_message
-                    || file.content_type != "audio/ogg"
-                {
-                    return Err(INVALID);
-                }
-                Ok(Finished::Uploaded(Box::new(UploadedPost {
-                    scope,
-                    reply,
-                    content: String::new(),
-                    nonce,
-                    attachments: vec![file.id],
                 })))
             }))
         }
@@ -950,7 +908,6 @@ pub(crate) async fn run(
             json!({"content":"","clientMessageId":nonce,"poll":{"question":question,"answers":answers,"multiple":multiple,"duration":duration}})
         }
         Op::ThreadPost(..)
-        | Op::Voice(..)
         | Op::Listen(..)
         | Op::Upload(..)
         | Op::Download(..)

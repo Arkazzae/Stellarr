@@ -258,6 +258,17 @@ impl Chips {
             })
             .collect()
     }
+    /// A number for something that uploads or posts beside the chips.
+    pub(crate) fn number(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+    /// Uploads something that has no chip, and gives its number.
+    pub(crate) fn upload(&mut self, room: usize, source: Source) -> u64 {
+        let id = self.number();
+        self.outbox.push((room, Op::Attach(id, source)));
+        id
+    }
     /// Queues a file and starts its upload; false while ten already wait.
     pub(crate) fn add(&mut self, place: impl Into<Place>, source: Source) -> bool {
         let place = place.into();
@@ -706,6 +717,9 @@ impl ChatScene {
         if let ResultView::ChipReady { file, .. } = view {
             let known = (file.id.clone(), file.as_ref().clone());
             self.chips.taken.extend([known]);
+        }
+        if self.tape_result(view) {
+            return true;
         }
         if !self.chips.result(view) {
             return false;

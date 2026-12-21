@@ -431,8 +431,8 @@ impl ChatScene {
         }
     }
     // Keep an explicit destination through each dialog transition, including
-    // file selection, recorder review and scheduling. RetryUpload already owns
-    // an immutable scope, root, uploaded IDs, caption and nonce.
+    // file selection and scheduling. RetryUpload already owns an immutable
+    // scope, root, uploaded IDs, caption and nonce.
     /// Closes the list dialog when the room it works on was lost: its
     /// answers would come back for a room no longer shown.
     pub(crate) fn close_tools_of_lost_room(&mut self) {
@@ -821,10 +821,8 @@ impl ChatScene {
                 return;
             }
             Pick::Memo(step) => {
-                let Some(op) = self.memo_choose(step) else {
-                    return;
-                };
-                op
+                self.memo_choose(step);
+                return;
             }
             Pick::IntegrationLink(url) => {
                 self.confirm_link(url);
@@ -1005,7 +1003,7 @@ impl ChatScene {
                     | Request::Attached(_, text, _)
                     | Request::Save(text, _),
                 ) => self.tools.submitted = Some(text.clone()),
-                Op::Voice(..) | Op::Poll { .. } | Op::RetryUpload(..) => {}
+                Op::Poll { .. } | Op::RetryUpload(..) => {}
                 _ => {
                     self.tools = Tools::default();
                     return;

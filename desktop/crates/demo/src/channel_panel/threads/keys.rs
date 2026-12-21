@@ -7,6 +7,7 @@ use super::*;
 use crate::accessibility::live::Line;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
+use crate::composer::voice::Knob;
 use accesskit::{Node, Role};
 
 impl ChatScene {
@@ -23,7 +24,9 @@ impl ChatScene {
         // The time's × on its strip comes before the plus, in the row
         // after it, as the channel's does.
         let cross = laid.time.map(|_| Some(Hit::DropTime));
-        if laid.strip > 0 {
+        if self.taping_thread() {
+            // A recording has the box to itself.
+        } else if laid.strip > 0 {
             stops.extend(cross);
             stops.extend([Some(Hit::Extras), None]);
         } else {
@@ -111,6 +114,17 @@ impl ChatScene {
         self.panel.pointer = pointer;
         Some(true)
     }
+    /// Keeps the keys in the row of a recording whose button left.
+    pub(crate) fn keep_thread_tape(&mut self, gone: impl Fn(Knob) -> bool, next: Knob) {
+        if matches!(self.panel.stop, Some(Hit::Tool(Control::Tape(k))) if gone(k)) {
+            self.panel.stop = Some(Hit::Tool(Control::Tape(next)))
+        }
+    }
+    /// A recording left the thread's box: the keys go to its field.
+    pub(crate) fn leave_thread_tape(&mut self) {
+        self.panel.stop = None;
+        self.panel.focused = true;
+    }
     /// The ring on the button the keyboard is on.
     pub(super) fn paint_thread_stop(&self, s: &mut Surface, r: Rect, laid: &ThreadBox) {
         // The bar's button, the chips', the time's × and the wide
@@ -118,7 +132,12 @@ impl ChatScene {
         if !self.panel.focused
             || matches!(
                 self.panel.stop,
-                None | Some(Hit::ShowScheduled | Hit::Chip(..) | Hit::DropTime)
+                None | Some(
+                    Hit::ShowScheduled
+                        | Hit::Chip(..)
+                        | Hit::DropTime
+                        | Hit::Tool(Control::Tape(_))
+                )
             )
             || self.panel.stop == Some(Hit::Send) && laid.at.is_some()
         {
@@ -201,6 +220,7 @@ impl ChatScene {
                 Some(Hit::Tool(Control::CodeMode)) => web!("composer.sendAsCode"),
                 Some(Hit::Tool(Control::Gif)) => web!("gif.browse"),
                 Some(Hit::Tool(Control::Record)) => web!("composer.recordVoice"),
+                Some(Hit::Tool(Control::Tape(knob))) => self.tape_name(knob),
                 Some(Hit::Send) if blocked => web!("composer.waitForAttachments"),
                 Some(Hit::Send) if laid.at.is_some() => web!("composer.schedule.send"),
                 Some(Hit::Send) => web!("composer.send"),

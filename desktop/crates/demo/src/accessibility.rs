@@ -172,6 +172,7 @@ impl Snapshot {
                 target,
                 Target::Shell(
                     Control::Record
+                        | Control::Tape(composer::voice::Knob::Retry)
                         | Control::Voice(_)
                         | Control::Occupant(..)
                         | Control::MicToggle
@@ -862,6 +863,7 @@ impl ChatScene {
                 DropTime => web!("composer.schedule.remove"),
                 Attach => web!("composer.commands.open"),
                 Record => web!("composer.recordVoice"),
+                Tape(knob) => self.tape_name(knob),
                 Emoji => web!("emoji.open"),
                 Gif => "GIF",
                 Cancel if matches!(self.room().mode, Some(Mode::Reply(..))) => {

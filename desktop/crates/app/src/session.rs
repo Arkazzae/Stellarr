@@ -1123,7 +1123,9 @@ impl Session {
                 {
                     // Security changes rebuild the scene and may rotate the session.
                     // Never cut a message off or show secrets during capture.
-                    let reason = if self.attempts.iter().flatten().any(|a| a.pending) {
+                    let reason = if chat.tapes_waiting()
+                        || self.attempts.iter().flatten().any(|a| a.pending)
+                    {
                         Some(tr!(
                             "Przed zmianą zabezpieczeń poczekaj, aż wiadomość się wyśle.",
                             "Wait for your message to send before changing security.",
@@ -1152,7 +1154,8 @@ impl Session {
                     stellarr_client::chat_ops::Op::Admin(
                         stellarr_client::chat_ops::admin::Request::Ownership(Some(_))
                     )
-                ) && (self.attempts.iter().flatten().any(|a| a.pending)
+                ) && (chat.tapes_waiting()
+                    || self.attempts.iter().flatten().any(|a| a.pending)
                     || chat
                         .voice
                         .as_ref()
@@ -1173,7 +1176,7 @@ impl Session {
                     stellarr_client::chat_ops::Op::Moderate(
                         stellarr_client::chat_ops::moderation::Task::DeleteChannel(_)
                     )
-                ) && self.attempts.iter().flatten().any(|a| a.pending)
+                ) && (chat.tapes_waiting() || self.attempts.iter().flatten().any(|a| a.pending))
                 {
                     chat.chat_result(
                         i,
@@ -1216,7 +1219,7 @@ impl Session {
                     .take_event_after_switch()
                     .filter(|(server, _)| *server == i)
                     .and_then(|(_, event)| Some((self.servers.get(i)?.clone(), event)));
-                if self.attempts.iter().flatten().any(|a| a.pending) {
+                if chat.tapes_waiting() || self.attempts.iter().flatten().any(|a| a.pending) {
                     chat.notice(tr!(
                         "Poczekaj na zakończenie wysyłania.",
                         "Wait for sending to finish.",
