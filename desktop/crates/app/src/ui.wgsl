@@ -44,8 +44,11 @@ fn fragment(q: Quad) -> @location(0) vec4f {
             let uv = (p + 0.5) / q.rect.zw;
             let d = uv * 2.0 - 1.0;
             if q.shape.x < -2.0 && dot(d,d)>1.0 {return vec4f(0.0);}
-            let offset = floor(uv * q.color.zw);
-            let idx = i32(q.color.x + q.color.y * 2048.0 + offset.x + offset.y * q.color.z);
+            // In integers, as Surface::cover samples on the CPU: a float
+            // product can land just under a whole texel and take its
+            // neighbour.
+            let offset = (2 * vec2i(p) + 1) * vec2i(q.color.zw) / (2 * vec2i(q.rect.zw));
+            let idx = i32(q.color.x) + i32(q.color.y) * 2048 + offset.x + offset.y * i32(q.color.z);
             let texel = textureLoad(sprites,vec2i(idx%2048,idx/2048),0);
             // A picture in a rounded rectangle: shape.y is its radius.
             if q.shape.y > 0.0 {
