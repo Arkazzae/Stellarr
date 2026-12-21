@@ -82,6 +82,8 @@ pub enum Update {
     Streams(u64, Streams),
     Picture(u64, Track, Vec<u8>),
     Preview(u64, u64, Vec<u8>),
+    /// Your own shared screen as the others see it, for its tile.
+    SharePreview(u64, u64, Vec<u8>),
     VideoError(u64, u64, Source),
     Speakers(u64, Vec<String>),
     /// Round trip in milliseconds and the worse direction's loss fraction.
@@ -119,6 +121,8 @@ pub(super) struct Target {
     capture: Option<Arc<video::Permit>>,
     sharing: Option<Arc<video::Permit>>,
     share_epoch: u64,
+    /// Decode your own share for its tile.
+    share_monitor: bool,
     watching: Option<Track>,
     focus: Option<Track>,
     video_epoch: u64,
@@ -154,6 +158,9 @@ pub struct Controller {
     /// The strip of people under a focus is hidden, on this device.
     strip_hidden: bool,
     pub preview: Option<Vec<u8>>,
+    /// Your own share's latest picture, and whether you hid it.
+    share_picture: Option<Vec<u8>>,
+    share_hidden: bool,
     tx: watch::Sender<Option<Target>>,
     pub rooms: Vec<Channel>,
     pub members: HashMap<String, Vec<Member>>,
@@ -229,6 +236,8 @@ fn fresh_controller(
             sharing: None,
             share_epoch: 0,
             preview: None,
+            share_picture: None,
+            share_hidden: false,
             video_epoch: 0,
             routes: Default::default(),
             file: None,
@@ -280,6 +289,7 @@ impl Controller {
             self.watching = None;
             self.routes.listen = false;
             self.preview = None;
+            self.share_picture = None;
             if self.preview_only() {
                 self.stop(Source::Camera);
                 return;
@@ -307,6 +317,18 @@ impl Controller {
     pub fn sharing(&self) -> bool {
         self.sharing.is_some()
     }
+    /// Your own share's tile shows it, as the others see it, unless hidden.
+    /// Hiding stops decoding it; the others still see the screen.
+    pub fn hide_share_preview(&mut self, hidden: bool) {
+        self.share_hidden = hidden;
+        if hidden {
+            self.share_picture = None;
+        }
+        self.send();
+    }
+    pub fn share_preview_hidden(&self) -> bool {
+        self.share_hidden
+    }
     fn revoke(&mut self, kind: Source) {
         let permit = match kind {
             Source::Camera => {
@@ -315,6 +337,7 @@ impl Controller {
                 self.capture.take()
             }
             Source::Screen => {
+                self.share_picture = None;
                 self.share_epoch += 1;
                 self.sharing.take()
             }
@@ -400,6 +423,8 @@ impl Controller {
         }
         self.watching = None;
         self.preview = None;
+        self.share_picture = None;
+        self.share_hidden = false;
         self.routes.monitor = false;
         self.routes.listen = false;
         self.sources.clear();
@@ -579,6 +604,10 @@ impl Controller {
             capture: self.capture.clone(),
             sharing: self.sharing.clone(),
             share_epoch: self.share_epoch,
+            share_monitor: self.sharing()
+                && !self.share_hidden
+                && self.routes.monitor
+                && !self.stage.hidden,
             wanted: self.wanted(),
             large: self.focused().is_none() && self.tiles().len() <= 2,
             watching: self.watching.clone().filter(|_| !self.stage.hidden),
@@ -627,6 +656,17 @@ impl Controller {
                     && p.len() == 960 * 540 * 4 =>
             {
                 self.preview = Some(p)
+            }
+            Update::SharePreview(g, epoch, p)
+                if g == self.generation
+                    && epoch == self.share_epoch
+                    && self.sharing()
+                    && !self.share_hidden
+                    && self.routes.monitor
+                    && !self.stage.hidden
+                    && p.len() == 960 * 540 * 4 =>
+            {
+                self.share_picture = Some(p)
             }
             Update::Picture(g, t, p) if g == self.generation => self.picture(t, p),
             Update::Speakers(g, ids) if g == self.generation => self.stage.speakers = ids,

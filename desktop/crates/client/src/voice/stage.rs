@@ -41,6 +41,7 @@ impl Controller {
             self.stage.hidden = hidden;
             if hidden {
                 self.preview = None;
+                self.share_picture = None;
             }
             self.routes.listen = !hidden && self.watching.is_some();
             self.send_stage()
@@ -234,8 +235,13 @@ impl Controller {
         self.send()
     }
     pub fn frame(&self, tile: &Tile) -> Option<&[u8]> {
-        if tile.user == self.stage.me && !tile.screen {
-            return self.preview.as_deref();
+        if tile.user == self.stage.me {
+            let own = if tile.screen {
+                &self.share_picture
+            } else {
+                &self.preview
+            };
+            return own.as_deref();
         }
         let track = self.track(tile)?;
         self.stage
@@ -474,6 +480,54 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
     assert!(cam.revoked());
 }
 
+#[test]
+fn own_screen_preview_shows_until_hidden_and_stops_with_the_share() {
+    let (mut c, rx) = fresh_controller(
+        vec![Channel {
+            id: "room".into(),
+            name: "R".into(),
+        }],
+        HashMap::new(),
+    );
+    c.select(Some(0));
+    c.update(Update::Connected(1));
+    c.open_stage("0");
+    let monitor = |rx: &Receiver| rx.borrow().as_ref().is_some_and(|t| t.share_monitor);
+    assert!(!monitor(&rx));
+    c.capture(Some(Source::Screen));
+    assert!(c.sharing() && monitor(&rx));
+    let mine = Tile {
+        user: "0".into(),
+        screen: true,
+    };
+    let picture = vec![7; 960 * 540 * 4];
+    let epoch = c.share_epoch;
+    // Another share's picture, or a broken one, never shows.
+    c.update(Update::SharePreview(1, epoch - 1, picture.clone()));
+    c.update(Update::SharePreview(1, epoch, vec![1; 4]));
+    assert!(c.frame(&mine).is_none());
+    c.update(Update::SharePreview(1, epoch, picture.clone()));
+    assert_eq!(c.frame(&mine), Some(picture.as_slice()));
+    // Hidden: the picture goes, and the decoder with it.
+    c.hide_share_preview(true);
+    assert!(c.share_preview_hidden() && c.frame(&mine).is_none() && !monitor(&rx));
+    c.update(Update::SharePreview(1, epoch, picture.clone()));
+    assert!(c.frame(&mine).is_none());
+    c.hide_share_preview(false);
+    assert!(monitor(&rx));
+    c.update(Update::SharePreview(1, epoch, picture.clone()));
+    c.stage_hidden(true);
+    assert!(c.frame(&mine).is_none() && !monitor(&rx));
+    c.stage_hidden(false);
+    c.update(Update::SharePreview(1, epoch, picture.clone()));
+    assert!(c.frame(&mine).is_some());
+    c.stop(Source::Screen);
+    assert!(c.frame(&mine).is_none() && !monitor(&rx));
+    c.hide_share_preview(true);
+    c.select(None);
+    assert!(!c.share_preview_hidden());
+}
+
 #[cfg(feature = "fixtures")]
 impl Controller {
     pub fn fixture_tracks(&mut self) {
@@ -494,6 +548,18 @@ impl Controller {
             })
             .collect();
         self.fixture_sources(tracks);
+    }
+    /// A picture of your own camera, as its preview decoder would give it.
+    pub fn fixture_camera_preview(&mut self, picture: Vec<u8>) {
+        self.update(Update::Preview(self.generation, self.video_epoch, picture));
+    }
+    /// A picture of your own share, as its decoder would give it.
+    pub fn fixture_share_preview(&mut self, picture: Vec<u8>) {
+        self.update(Update::SharePreview(
+            self.generation,
+            self.share_epoch,
+            picture,
+        ));
     }
     /// The tracks, every shared screen with its sound.
     fn fixture_sources(&mut self, tracks: Vec<Track>) {

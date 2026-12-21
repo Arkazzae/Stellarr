@@ -332,7 +332,8 @@ pub(super) async fn run(
     let mut decoders: Vec<Remote> = vec![];
     let mut sources = vec![];
     let mut streams = Streams::default();
-    let mut last_preview = Instant::now();
+    // One throttle per source, so the camera never starves the screen.
+    let mut last_preview = [Instant::now(); 2];
     let mut active_voices = HashMap::<String, Instant>::new();
     let mut last_voices = vec![];
     let mut voice_tick = Instant::now();
@@ -622,7 +623,7 @@ pub(super) async fn run(
                         let (slot,epoch)=if i==0{(&mut current.capture,current.video_epoch)}else{(&mut current.sharing,current.share_epoch)};
                         let Some(permit)=slot.as_ref() else {continue};
                         if permit.revoked(){continue}
-                        let monitor=i==0 && current.routes.monitor;
+                        let monitor=if i==0{current.routes.monitor}else{current.share_monitor};
                         let mut failed=false;
                         if captures[i].is_none(){
                             captures[i]=video::Capture::start(kind,permit.clone(),&current.routes).ok();
@@ -642,13 +643,17 @@ pub(super) async fn run(
                                 _=>{}
                             }
                         }
-                        if monitor && let Some(camera)=captures[i].as_mut(){
-                            match camera.preview(){
-                                Ok(Some(picture)) if last_preview.elapsed()>=Duration::from_millis(100) && out.events.capacity()>=14=>{
-                                    last_preview=Instant::now();
-                                    out.emit(Event::Voice(Update::Preview(target.generation,epoch,picture))).await;
+                        if monitor && let Some(capture)=captures[i].as_mut(){
+                            match capture.preview(){
+                                Ok(Some(picture)) if last_preview[i].elapsed()>=Duration::from_millis(100) && out.events.capacity()>=14=>{
+                                    last_preview[i]=Instant::now();
+                                    let update=if i==0{Update::Preview(target.generation,epoch,picture)}else{Update::SharePreview(target.generation,epoch,picture)};
+                                    out.emit(Event::Voice(update)).await;
                                 }
-                                Err(_)=>failed=true,
+                                Err(_) if i==0=>failed=true,
+                                // The share goes on without its own picture;
+                                // the next key frame starts a fresh decoder.
+                                Err(_)=>capture.drop_preview(),
                                 _=>{}
                             }
                         }

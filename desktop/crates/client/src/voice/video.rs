@@ -214,6 +214,9 @@ pub(super) struct Capture {
     process: Process,
     screen: Option<Screen>,
     monitor: Option<Decoder>,
+    /// The local decoder would not start; a published picture goes on
+    /// without its local copy instead of retrying every key frame.
+    monitor_failed: bool,
     sound: Option<audio::Share>,
     frames: Receiver<Vec<u8>>,
     deadline: Instant,
@@ -300,6 +303,7 @@ impl Capture {
                 deadline: Instant::now() + Duration::from_secs(seconds),
                 screen: None,
                 monitor: None,
+                monitor_failed: false,
                 sound: None,
             },
             tx,
@@ -387,6 +391,10 @@ impl Capture {
         }
         Ok(None)
     }
+    /// Lets the local decoder go; `packet` starts another on a key frame.
+    pub fn drop_preview(&mut self) {
+        self.monitor = None;
+    }
     // A local preview permit can never release a packet to the network.
     // Publishing requires a fresh encoder so that buffered frames stay private.
     pub fn packet(&mut self, monitor: bool) -> ResultWire<Option<Vec<u8>>> {
@@ -399,8 +407,17 @@ impl Capture {
         match self.frames.try_recv() {
             Ok(data) => {
                 self.deadline = Instant::now() + Duration::from_secs(8);
-                if monitor && self.monitor.is_none() && data.first().is_some_and(|b| b & 1 == 0) {
-                    self.monitor = Some(Decoder::start(Codec::Vp8)?);
+                if monitor
+                    && self.monitor.is_none()
+                    && !self.monitor_failed
+                    && data.first().is_some_and(|b| b & 1 == 0)
+                {
+                    match Decoder::start(Codec::Vp8) {
+                        Ok(decoder) => self.monitor = Some(decoder),
+                        // A preview alone has nothing else to show.
+                        Err(error) if self.process.0.local => return Err(error),
+                        Err(_) => self.monitor_failed = true,
+                    }
                 }
                 if let Some(decoder) = &self.monitor {
                     decoder.push(Codec::Vp8, &data);
@@ -513,6 +530,26 @@ impl Decoder {
             _ => Err(ERROR),
         }
     }
+}
+
+/// Runs where FFmpeg is missing, as on the test machine, so the local
+/// decoder cannot start: a published picture goes on without its copy, a
+/// preview alone fails.
+#[test]
+fn a_local_decoder_that_will_not_start_spares_a_published_picture() {
+    if command().is_ok() {
+        return;
+    }
+    let key = vec![0x10; 8];
+    let (mut published, tx) = Capture::pipe(Arc::new(Permit::publish(false)), 8);
+    tx.send(key.clone()).unwrap();
+    assert_eq!(published.packet(true), Ok(Some(key.clone())));
+    assert!(published.monitor.is_none() && published.monitor_failed);
+    tx.send(key.clone()).unwrap();
+    assert_eq!(published.packet(true), Ok(Some(key.clone())));
+    let (mut preview, tx) = Capture::pipe(Arc::new(Permit::preview()), 8);
+    tx.send(key).unwrap();
+    assert!(preview.packet(true).is_err());
 }
 
 #[test]
