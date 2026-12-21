@@ -30,8 +30,8 @@
 //! - Full screen. An activity asks for it with `activity_full_screen`; it is
 //!   the stage's full screen, which the window follows. While the activity
 //!   has the stage, full screen shows the activity alone with its dock, as
-//!   the web's call bar asks it of the activity's panel. Cinema is the
-//!   activity's own flag in `StageActivity`.
+//!   the web's call bar asks it of the activity's panel. Cinema is
+//!   `StageActivity::cinema`, toggled from the stage's header.
 //!
 //! The activities view draws the session's body into the slot and takes the
 //! input given to it (`chat_ops::activities::stage`). Without a session, as
@@ -242,6 +242,12 @@ impl ChatScene {
         } else {
             0
         }
+    }
+
+    /// Cinema is on and the activity has the stage, so Escape leaves it.
+    pub(crate) fn cinema_shown(&self) -> bool {
+        self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema)
+            && self.activity_rect().is_some()
     }
 
     /// The pointer went onto something drawn over the slot: the activity

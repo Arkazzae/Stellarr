@@ -1795,11 +1795,36 @@ fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
 }
 
 #[test]
-fn full_screen_gives_the_activity_the_stage() {
+fn full_screen_and_cinema_give_the_activity_the_stage() {
     let mut c = in_call(1280);
     c.voice.as_mut().unwrap().fixture_crowd(3, 0);
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    let log = install(&mut c, 1, true);
+    let before = slot_rect(&c);
+    // Cinema: the activity alone on the stage, nobody under it. Escape
+    // leaves cinema before the stage.
+    assert!(named(&c, "Tryb kinowy"));
+    let cinema = c
+        .media_buttons()
+        .into_iter()
+        .find(|b| b.0 == Control::Cinema);
+    click(&mut c, cinema.unwrap().1);
+    let k = c.activity_slot().unwrap();
+    assert!(k.cinema && slot_rect(&c).height > before.height);
+    assert!(named(&c, "Wyjdź z trybu kinowego (Esc)"));
+    assert!(log.has(&format!("resize {}x{} @1", k.width, k.height)));
+    shot(&c, "stage-cinema-1280");
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.activity_slot().unwrap().cinema && c.stage_panel());
+    assert_eq!(slot_rect(&c), before);
+    // Cinema is the call's: the next activity in the call keeps it.
+    stage(&mut c, Control::Cinema);
+    let (next, _next_rx) = Handle::fixture("room-2", QUIZ, "Kometa");
+    deliver(&mut c, View::Playing(VOICE.into(), next, playing()));
+    let a = c.shell.stage.activity.as_ref().unwrap();
+    assert!(a.cinema && a.name == "Kometa");
+    stage(&mut c, Control::Cinema);
     // Full screen is the activity's alone with its dock; the window
     // follows the stage.
     let log = install(&mut c, 1, true);

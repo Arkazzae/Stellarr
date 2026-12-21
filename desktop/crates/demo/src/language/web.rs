@@ -1215,6 +1215,8 @@ macro_rules! web {
     ("voiceBar.cameraStart") => { tr!("Włącz kamerę", "Turn camera on", "Kamera einschalten") };
     ("voiceBar.cameraStop") => { tr!("Wyłącz kamerę", "Turn camera off", "Kamera ausschalten") };
     ("voiceBar.channelSettings") => { tr!("Ustawienia kanału", "Channel settings", "Kanaleinstellungen") };
+    ("voiceBar.cinema") => { tr!("Tryb kinowy", "Cinema mode", "Kinomodus") };
+    ("voiceBar.cinemaExit") => { tr!("Wyjdź z trybu kinowego (Esc)", "Exit cinema mode (Esc)", "Kinomodus (Esc)") };
     ("voiceBar.disconnect") => { tr!("Rozłącz", "Disconnect", "Verbindung trennen") };
     ("voiceBar.fullscreen") => { tr!("Pełny ekran", "Fullscreen", "Vollbild") };
     ("voiceBar.fullscreenExit") => { tr!("Wyjdź z pełnego ekranu (Esc)", "Exit fullscreen (Esc)", "Vollbild beenden (Esc)") };

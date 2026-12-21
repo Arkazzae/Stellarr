@@ -49,6 +49,8 @@ pub(super) enum Control {
     /// One of the activity's own controls in the call's bar, or in its
     /// settings and menu over the bar.
     Act(chat_ops::ActivityPart),
+    /// Cinema: the activity alone on the stage, nobody under it.
+    Cinema,
     Grid,
     Strip,
     Unwatch,
@@ -936,9 +938,9 @@ impl ChatScene {
         match c {
             Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
             | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-            | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Grid | FullStage | Strip
-            | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume | SharePreview
-            | ShareStop | MicToggle | SoundToggle => self.media_action(c),
+            | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid | FullStage
+            | Strip | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume
+            | SharePreview | ShareStop | MicToggle | SoundToggle => self.media_action(c),
             Call(c) => self.call_action(c),
             Social => {
                 if let Some(voice) = &mut self.voice {
@@ -1420,6 +1422,8 @@ impl ChatScene {
             Event::Key(Key::Escape) if panel && self.shell.stage_full && self.stage_panel() => {
                 FullStage
             }
+            // Cinema goes first, as on the web.
+            Event::Key(Key::Escape) if panel && self.cinema_shown() && self.stage_panel() => Cinema,
             Event::Key(Key::Escape) if panel => Media,
             Event::Tab { reverse } if panel => {
                 let mut buttons = self.media_buttons();
@@ -1496,9 +1500,9 @@ impl ChatScene {
                 Hangup => self.leave_voice(),
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-                | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Grid | FullStage
-                | Strip | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume
-                | SharePreview | ShareStop | MicToggle | SoundToggle | Call(_) => {
+                | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid
+                | FullStage | Strip | Unwatch | ScreenFull | StopCamera | StopScreen
+                | ShareVolume | SharePreview | ShareStop | MicToggle | SoundToggle | Call(_) => {
                     self.media_action(action)
                 }
                 Mute if !v.muted => v.mute(),

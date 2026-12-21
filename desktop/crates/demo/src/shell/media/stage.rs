@@ -116,6 +116,15 @@ impl ChatScene {
             },
             30,
         );
+        if layout.activity.is_some() {
+            let cinema = self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema);
+            let title = if cinema {
+                web!("voiceBar.cinemaExit")
+            } else {
+                web!("voiceBar.cinema")
+            };
+            header(Cinema, title, 30);
+        }
         if let Some(t) = self.stage_focus(v)
             && t.user != self.shell.me_id
             && let Some(i) = v.participants().iter().position(|m| m.user_id == t.user)
@@ -209,6 +218,10 @@ impl ChatScene {
             }
             let glyph = match c {
                 Media => "x",
+                Cinema if self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema) => {
+                    "cinemaOff"
+                }
+                Cinema => "cinema",
                 FullStage if self.shell.stage_full => "collapse",
                 FullStage => "expand",
                 MicToggle if v.muted => "micSlash",
