@@ -298,11 +298,12 @@ pub fn draw_weighted(
     Face::new(size, weight).draw(surface, x, y, value, color)
 }
 
-// Format version 2 from tools/bake-font.mjs: a four byte header, one
+// Format version 3 from tools/bake-font.mjs: a four byte header, one
 // advance per character in 1/64 pixels, which keeps rounding errors from
-// adding up, then an eight byte placement record per character and phase
-// followed by tightly packed 8-bit coverage masks. A cut baked with
-// tabular figures has ten more characters, the digits, at the end.
+// adding up, Chrome's kerning as a table of character classes, then an
+// eight byte placement record per character and phase followed by
+// tightly packed 8-bit coverage masks. A cut baked with tabular figures
+// has ten more characters, the digits, at the end.
 pub(crate) const GLYPHS: usize = 130;
 pub(crate) const FIGURES: usize = 10;
 pub(crate) const PHASES: usize = 4;
@@ -312,14 +313,34 @@ struct Cut {
     glyphs: [Glyph; GLYPHS],
     /// Tabular digits, when baked.
     figures: Option<[Glyph; FIGURES]>,
-    /// Advances by code point below 384; zero where a line needs
-    /// grapheme segmentation.
-    latin: [u16; 384],
+    /// What a scan of Latin text needs, by code point below 384.
+    latin: [Latin; 384],
+    /// Pair adjustments in 1/64 px, little-endian i16, by the left
+    /// glyph's [Glyph::row] plus the right one's [Glyph::column].
+    pairs: &'static [u8],
+    /// Entries in a row of [Cut::pairs].
+    columns: usize,
     bytes: &'static [u8],
+}
+/// A character's advance, zero where a line needs grapheme segmentation,
+/// and its kerning row and column, see [Glyph], read together while text
+/// is measured.
+#[derive(Clone, Copy, Default)]
+struct Latin {
+    advance: u16,
+    row: u16,
+    column: u16,
+    /// The advance with the largest adjustment any glyph before can add,
+    /// so a line can be known to fit without reading its pairs.
+    widest: u16,
 }
 #[derive(Clone, Copy)]
 struct Glyph {
     advance: u16,
+    /// Where this glyph's kerning row starts when it is on the left: its
+    /// class times the number of columns. Row 0 kerns nothing.
+    row: u16,
+    column: u8,
     places: [Place; PHASES],
 }
 /// Where a mask starts in the cut's bytes and where it sits from the pen.
@@ -333,7 +354,7 @@ struct Place {
 }
 const fn cut(bin: &'static [u8]) -> Cut {
     let n = u16::from_le_bytes([bin[2], bin[3]]) as usize;
-    assert!(bin[0] == 2 && bin[1] as usize == PHASES && (n == GLYPHS || n == GLYPHS + FIGURES));
+    assert!(bin[0] == 3 && bin[1] as usize == PHASES && (n == GLYPHS || n == GLYPHS + FIGURES));
     let mut glyphs = [glyph(bin, n, 0); GLYPHS];
     let mut i = 1;
     while i < GLYPHS {
@@ -351,18 +372,38 @@ const fn cut(bin: &'static [u8]) -> Cut {
     } else {
         None
     };
+    let (start, size) = kerning(bin, n);
+    let pairs = bin.split_at(start).1.split_at(size).0;
+    let columns = bin[4 + 4 * n] as usize;
     Cut {
-        latin: latin(&glyphs),
+        latin: latin(&glyphs, pairs, columns),
         glyphs,
         figures,
+        pairs,
+        columns,
         bytes: bin,
     }
 }
+/// Where the kerning table of a cut of `n` characters starts, and its
+/// length in bytes.
+const fn kerning(bin: &[u8], n: usize) -> (usize, usize) {
+    let classes = 4 + 2 * n;
+    let (columns, rows) = (
+        bin[classes + 2 * n] as usize,
+        bin[classes + 2 * n + 1] as usize,
+    );
+    (classes + 2 * n + 2, 2 * rows * columns)
+}
 /// Character `i` of a cut of `n` characters.
 const fn glyph(bin: &[u8], n: usize, i: usize) -> Glyph {
-    let records = 4 + 2 * n;
+    let (start, size) = kerning(bin, n);
+    let records = start + size;
+    let classes = 4 + 2 * n + 2 * i;
+    let columns = bin[4 + 4 * n] as u16;
     let mut g = Glyph {
         advance: u16::from_le_bytes([bin[4 + 2 * i], bin[5 + 2 * i]]),
+        row: bin[classes] as u16 * columns,
+        column: bin[classes + 1],
         places: [place(bin, records); PHASES],
     };
     let mut phase = 0;
@@ -382,7 +423,7 @@ const fn tabular(mut cut: Cut) -> Cut {
         cut.glyphs['0' as usize - 32 + d] = figures[d];
         d += 1;
     }
-    cut.latin = latin(&cut.glyphs);
+    cut.latin = latin(&cut.glyphs, cut.pairs, cut.columns);
     cut
 }
 const fn place(bin: &[u8], g: usize) -> Place {
@@ -402,6 +443,8 @@ impl Place {
         &bytes[offset..offset + usize::from(self.w) * usize::from(self.h)]
     }
 }
+/// A character's own advance, without kerning.
+#[cfg(test)]
 fn advance(atlas: &Cut, ch: char) -> u64 {
     if hidden(ch) {
         return 0;
@@ -412,6 +455,22 @@ fn advance(atlas: &Cut, ch: char) -> u64 {
 /// draw nothing, as in the browser.
 fn hidden(c: char) -> bool {
     c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r')
+}
+impl Cut {
+    /// Chrome's adjustment in 1/64 px between the glyph whose kerning row
+    /// is `row` and `next`, as the browser adds it to the first advance.
+    #[inline]
+    fn kern(&self, row: u16, next: &Glyph) -> i64 {
+        self.pair(row, next.column.into())
+    }
+    #[inline]
+    fn pair(&self, row: u16, column: u16) -> i64 {
+        let k = 2 * (usize::from(row) + usize::from(column));
+        match self.pairs.get(k..k + 2) {
+            Some(&[a, b]) => i16::from_le_bytes([a, b]).into(),
+            _ => 0,
+        }
+    }
 }
 /// Size and bytes of every baked mask, all cuts and phases, each once.
 #[cfg(test)]
@@ -486,13 +545,6 @@ fn baked(unit: &str) -> Option<char> {
     let c = unit.chars().next()?;
     (unit.len() == c.len_utf8() && bundled(c)).then_some(c)
 }
-fn measure(font: Font, unit: &str) -> u64 {
-    if let Some(ch) = baked(unit) {
-        advance(font.cut, ch) + font.track
-    } else {
-        fallback::render(unit, font.size, None)
-    }
-}
 /// Rounded advance in pixels, saturated at u32::MAX, of [Face::regular].
 pub fn width(value: &str, size: u32) -> u32 {
     Face::regular(size).width(value)
@@ -501,23 +553,97 @@ fn measured(value: &str, font: Font) -> u32 {
     ((advance_of(value, font) + 32) / 64).min(u32::MAX.into()) as u32
 }
 fn advance_of(value: &str, font: Font) -> u64 {
+    let mut kern = Kerning::default();
     if value.chars().all(bundled) {
+        let widths = &font.cut.latin;
         value.chars().fold(0_u64, |pen, c| {
-            pen.saturating_add(advance(font.cut, c) + font.track)
+            let step = match widths.get(c as usize) {
+                Some(&latin) if latin.advance > 0 => kern.latin(font, latin),
+                _ => kern.step(font, c),
+            };
+            pen.saturating_add_signed(step)
         })
     } else if bidi::directional(value) {
         u64::from(bidi::render(value, font.size, None)) << 6
     } else {
         units(value).fold(0_u64, |pen, (_, unit)| {
-            pen.saturating_add(measure(font, unit))
+            pen.saturating_add_signed(kern.unit(font, unit))
         })
+    }
+}
+/// Chrome's kerning along a run: what each glyph moves the pen by, with
+/// the adjustment to the glyph before it. Text the system draws breaks
+/// the run, as a change of font does in the browser.
+#[derive(Default, Clone, Copy)]
+struct Kerning {
+    row: u16,
+}
+impl Kerning {
+    /// The adjustment before baked character `c` and its advance.
+    #[inline]
+    fn glyph(&mut self, font: Font, c: char) -> (i64, u64) {
+        if hidden(c) {
+            self.row = 0;
+            return (0, 0);
+        }
+        let glyph = &font.cut.glyphs[index(c)];
+        let kern = font.cut.kern(self.row, glyph);
+        self.row = glyph.row;
+        (kern, u64::from(glyph.advance) + font.track)
+    }
+    /// The adjustment before a grapheme and its advance.
+    fn split(&mut self, font: Font, unit: &str) -> (i64, u64) {
+        match baked(unit) {
+            Some(c) => self.glyph(font, c),
+            None => {
+                self.row = 0;
+                (0, fallback::render(unit, font.size, None))
+            }
+        }
+    }
+    /// How far a character below U+0180, read from the cut's Latin table,
+    /// moves the pen.
+    #[inline]
+    fn latin(&mut self, font: Font, latin: Latin) -> i64 {
+        let kern = font.cut.pair(self.row, latin.column);
+        self.row = latin.row;
+        kern + i64::from(latin.advance) + font.track as i64
+    }
+    /// How far baked character `c` moves the pen.
+    #[inline]
+    fn step(&mut self, font: Font, c: char) -> i64 {
+        let (kern, advance) = self.glyph(font, c);
+        kern + advance as i64
+    }
+    /// How far a grapheme moves the pen.
+    fn unit(&mut self, font: Font, unit: &str) -> i64 {
+        let (kern, advance) = self.split(font, unit);
+        kern + advance as i64
     }
 }
 
 // Keep the common Latin range in a small direct lookup. Zero means the
 // current line needs grapheme segmentation. All baked advances are positive.
-const fn latin(glyphs: &[Glyph; GLYPHS]) -> [u16; 384] {
-    let mut widths = [0; 384];
+const fn latin(glyphs: &[Glyph; GLYPHS], pairs: &[u8], columns: usize) -> [Latin; 384] {
+    // The largest adjustment in each column, none below zero.
+    let mut rise = [0_u16; 256];
+    let mut k = 0;
+    while k + 1 < pairs.len() {
+        let (pair, column) = (
+            i16::from_le_bytes([pairs[k], pairs[k + 1]]),
+            k / 2 % columns,
+        );
+        if pair > rise[column] as i16 {
+            rise[column] = pair as u16;
+        }
+        k += 2;
+    }
+    let mut widths = [Latin {
+        advance: 0,
+        row: 0,
+        column: 0,
+        widest: 0,
+    }; 384];
     let mut n = 0;
     while n < widths.len() {
         let c = char::from_u32(n as u32).unwrap();
@@ -527,7 +653,13 @@ const fn latin(glyphs: &[Glyph; GLYPHS]) -> [u16; 384] {
             _ => extended_index(c),
         };
         if let Some(i) = index {
-            widths[n] = glyphs[i].advance;
+            let g = &glyphs[i];
+            widths[n] = Latin {
+                advance: g.advance,
+                row: g.row,
+                column: g.column as u16,
+                widest: g.advance + rise[g.column as usize],
+            };
         }
         n += 1;
     }
@@ -539,23 +671,32 @@ pub fn line_count(value: &str, size: u32, max_width: u32) -> u32 {
     Face::regular(size).line_count(value, max_width)
 }
 fn count_lines(value: &str, font: Font, max_width: u32) -> u32 {
-    // Avoid scanning long paragraphs twice when wrapping is likely.
-    if value.len() <= 1024 && value.len() as u64 * u64::from(font.size) <= 3 * u64::from(max_width)
-    {
-        let widths = &font.cut.latin;
-        let mut pen = 32u64;
-        for c in value.chars() {
-            let advance = widths.get(c as usize).copied().unwrap_or_default();
-            if advance == 0 || matches!(c, '\r' | '\n') {
-                return wrap_inner(value, font, max_width, true).count() as u32;
-            }
-            pen += u64::from(advance) + font.track;
-        }
-        if pen / 64 <= u64::from(max_width) {
-            return 1;
-        }
+    if fits(value, font, max_width) == Some(value.len()) {
+        return 1;
     }
     wrap_inner(value, font, max_width, true).count() as u32
+}
+/// Where the first line of `line` ends, at a line break or the end, when
+/// it fits however its pairs kern. None when it may not, or when it holds a
+/// character the cut's Latin table lacks. Stops at the width, so a long
+/// paragraph is read only as far as its first line.
+fn fits(line: &str, font: Font, max_width: u32) -> Option<usize> {
+    let (widths, limit) = (&font.cut.latin, (u64::from(max_width) + 1) * 64);
+    let mut pen = 32_u64;
+    for (i, c) in line.char_indices() {
+        let latin = widths.get(c as usize).copied().unwrap_or_default();
+        if latin.advance == 0 {
+            return None;
+        }
+        if matches!(c, '\n' | '\r') {
+            return Some(i);
+        }
+        pen += u64::from(latin.widest) + font.track;
+        if pen >= limit {
+            return None;
+        }
+    }
+    Some(line.len())
 }
 
 /// Greedily wraps by rounded pixel advance, returning borrowed lines.
@@ -582,7 +723,8 @@ fn wrap_inner(
         let line = remaining.take()?.trim_start_matches(' ');
         let mut pen = 32_u64;
         let mut last_space = None;
-        let scan = |i: usize, ch: char, n: u64, pen: &mut u64, last_space: &mut Option<usize>| {
+        let mut kern = Kerning::default();
+        let scan = |i: usize, ch: char, n: i64, pen: &mut u64, last_space: &mut Option<usize>| {
             if ch == '\n' || ch == '\r' {
                 let tail = &line[i + 1..];
                 return Some((
@@ -594,7 +736,7 @@ fn wrap_inner(
                     },
                 ));
             }
-            *pen = pen.saturating_add(n);
+            *pen = pen.saturating_add_signed(n);
             if ch == ' ' {
                 // Defer the width check until the next non-space character.
                 // Spaces at the end of a paragraph never need a line.
@@ -606,22 +748,29 @@ fn wrap_inner(
             }
             None
         };
+        if simple && let Some(end) = fits(line, font, max_width) {
+            // Most lines fit however their pairs kern, and need none read.
+            let next = line[end..].chars().next();
+            return match next.and_then(|c| scan(end, c, 0, &mut pen, &mut last_space)) {
+                Some((head, tail)) => {
+                    remaining = Some(tail);
+                    Some(head)
+                }
+                None => Some(line.trim_end_matches(' ')),
+            };
+        }
         if simple {
             for (i, c) in line.char_indices() {
-                let n = widths.get(c as usize).copied().unwrap_or_else(|| {
-                    if bundled(c) {
-                        advance(font.cut, c) as u16
-                    } else {
-                        0
-                    }
-                });
-                if n == 0 {
+                let latin = widths.get(c as usize);
+                if !latin.map_or_else(|| bundled(c), |l| l.advance > 0) {
                     simple = false;
                     break;
                 }
-                if let Some((head, tail)) =
-                    scan(i, c, u64::from(n) + font.track, &mut pen, &mut last_space)
-                {
+                let n = match latin {
+                    Some(&l) => kern.latin(font, l),
+                    None => kern.step(font, c),
+                };
+                if let Some((head, tail)) = scan(i, c, n, &mut pen, &mut last_space) {
                     // A combining mark can change the width of the scalar
                     // that overflowed. Recheck that line by grapheme.
                     if !matches!(c, '\n' | '\r')
@@ -646,11 +795,12 @@ fn wrap_inner(
             // Restart from the base of any extended grapheme cluster.
             pen = 32;
             last_space = None;
+            kern = Kerning::default();
             for (i, u) in units(line) {
                 if let Some((head, tail)) = scan(
                     i,
                     u.chars().next().unwrap(),
-                    measure(font, u),
+                    kern.unit(font, u),
                     &mut pen,
                     &mut last_space,
                 ) {
@@ -670,7 +820,8 @@ pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color
 }
 /// The unrounded advance of a run in 1/64 pixels. Runs that follow one
 /// another on a line add these and round once, as the browser does, where
-/// adding [width]s would round every run.
+/// adding [width]s would round every run. Kerning stops at the ends of a
+/// run, where the browser kerns on across elements set in the same face.
 pub fn run_advance(value: &str, size: u32) -> u64 {
     Face::regular(size).run_advance(value)
 }
@@ -687,18 +838,22 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
     let mut pen = x;
     let slots = font.source * PHASES as u32 * PER_SOURCE;
     let track = track as i64;
-    let draw_glyph = |surface: &mut Surface, pen: i64, ch| {
+    // The kerning row of the glyph before, see [Kerning].
+    let mut row = 0;
+    // Takes the pen and the row before the glyph, returns them after it.
+    let draw_glyph = |surface: &mut Surface, pen: i64, row: u16, ch| -> (i64, u16) {
         if hidden(ch) {
-            return 0;
+            return (pen, 0);
         }
         let i = index(ch);
         let glyph = &cut.glyphs[i];
+        let pen = pen + cut.kern(row, glyph);
         let quarter = (pen + 8) >> 4;
         let phase = (quarter & 3) as u32;
         let p = glyph.places[phase as usize];
         let left = (quarter >> 2) + i64::from(p.left);
         if left > i64::from(i32::MAX) {
-            return 0;
+            return (pen, glyph.row);
         }
         if p.w > 0 && left >= i64::from(i32::MIN) {
             let top = y.saturating_add(p.top.into());
@@ -706,11 +861,11 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
             let id = slots + phase * PER_SOURCE + i as u32;
             surface.glyph(rect, id, p.mask(cut), color);
         }
-        i64::from(glyph.advance) + track
+        (pen + i64::from(glyph.advance) + track, glyph.row)
     };
     if value.chars().all(bundled) {
         for c in value.chars() {
-            pen += draw_glyph(surface, pen, c);
+            (pen, row) = draw_glyph(surface, pen, row, c);
         }
     } else if bidi::directional(value) {
         bidi::render(
@@ -721,9 +876,14 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
     } else {
         for (_, unit) in units(value) {
             if let Some(c) = baked(unit) {
-                pen += draw_glyph(surface, pen, c);
-            } else if let Ok(left) = i32::try_from((pen + 32) >> 6) {
-                pen += fallback::render(unit, font.size, Some((surface, left, y, color))) as i64;
+                (pen, row) = draw_glyph(surface, pen, row, c);
+            } else {
+                // The system's text breaks the kerning run, see [Kerning].
+                row = 0;
+                if let Ok(left) = i32::try_from((pen + 32) >> 6) {
+                    pen +=
+                        fallback::render(unit, font.size, Some((surface, left, y, color))) as i64;
+                }
             }
         }
     }
@@ -737,15 +897,26 @@ fn caret(value: &str, font: Font, x: u32) -> usize {
     if bidi::directional(value) {
         return bidi::hit(value, font.size, x);
     }
-    let mut pen = 32_u64;
+    // As in the browser, a pair's kerning belongs to its first glyph: each
+    // grapheme reaches to where the next one starts.
+    let x = 2 * u64::from(x);
+    let mut kern = Kerning::default();
+    let (mut before, mut pen) = (None, 32_u64);
     for (i, unit) in units(value) {
-        let next = pen + measure(font, unit);
-        if 2 * u64::from(x) < pen / 64 + next / 64 {
-            return i;
+        let (adjust, advance) = kern.split(font, unit);
+        let start = pen.saturating_add_signed(adjust);
+        if let Some((j, left)) = before
+            && x < left / 64 + start / 64
+        {
+            return j;
         }
-        pen = next;
+        before = Some((i, start));
+        pen = start.saturating_add(advance);
     }
-    value.len()
+    match before {
+        Some((j, left)) if x < left / 64 + pen / 64 => j,
+        _ => value.len(),
+    }
 }
 
 #[cfg(test)]
@@ -819,6 +990,47 @@ mod tests {
     }
 
     #[test]
+    fn pairs_kern_as_page_text_does() {
+        // Chrome's adjustments at 14 px in 64ths of a pixel.
+        let face = Face::new(14, 400);
+        let alone = |t: &str| {
+            t.chars()
+                .map(|c| face.run_advance(&c.to_string()))
+                .sum::<u64>()
+        };
+        assert_eq!(face.run_advance("AVAVAV") + 5 * 85, alone("AVAVAV"));
+        assert_eq!(face.run_advance("To") + 118, alone("To"));
+        // Page text kerns across a space, which canvas text does not.
+        assert_eq!(face.run_advance(" A") + 25, alone(" A"));
+        // Pairs across the two font files, or across system text, do not.
+        assert_eq!(face.run_advance("Tą"), alone("Tą"));
+        assert_eq!(
+            face.run_advance("T🦀o"),
+            alone("T") + face.run_advance("🦀") + alone("o")
+        );
+        // Wrapping and line counts measure the kerned line.
+        assert!(face.width("AVAVAV") < ((alone("AVAVAV") + 32) / 64) as u32);
+        let limit = face.width("AVAVAV");
+        assert!(face.wrap("AVAVAV AV", limit).eq(["AVAVAV", "AV"]));
+        assert_eq!(face.line_count("AVAVAV AV", limit), 2);
+        // Each glyph is drawn and hit where the kerned advance before it
+        // ends.
+        let white = Color::rgb(255, 255, 255);
+        let mut s = Surface::recorder(200, 40);
+        let text = "AVATówo";
+        draw_with(&mut s, 640, 0, text, face.font(), white);
+        let drawn: Vec<_> = s.commands().iter().map(|c| c.rect).collect();
+        for (k, (i, c)) in text.char_indices().enumerate() {
+            let one = c.to_string();
+            let start = face.run_advance(&text[..i + c.len_utf8()]) - face.run_advance(&one);
+            s.reset();
+            draw_with(&mut s, 640 + start as i64, 0, &one, face.font(), white);
+            assert_eq!(s.commands()[0].rect, drawn[k], "{c} in {text}");
+            assert_eq!(face.caret_at(text, ((start + 32) / 64) as u32), i);
+        }
+    }
+
+    #[test]
     fn tracking_follows_every_character() {
         let face = Face::new(11, 600);
         // 0.06 em at 11 px is 0.66 px, 42/64.
@@ -858,7 +1070,7 @@ mod tests {
                 .filter(|&c| (c as usize) < 384)
             {
                 let cut = Face::regular(size).font().cut;
-                assert_eq!(u64::from(cut.latin[c as usize]), advance(cut, c));
+                assert_eq!(u64::from(cut.latin[c as usize].advance), advance(cut, c));
             }
         }
         for text in [
@@ -976,22 +1188,22 @@ mod tests {
     }
     #[rustfmt::skip]
     const PINNED_WIDTHS: [[u32; 23]; 14] = [
-        [92, 99, 107, 115, 124, 140, 148, 155, 194, 217, 116, 85, 101, 110, 79, 84, 100, 107, 109, 123, 84, 126, 92],
-        [120, 130, 140, 151, 163, 183, 193, 204, 254, 285, 153, 112, 132, 144, 103, 111, 131, 141, 142, 162, 110, 166, 120],
-        [148, 161, 173, 185, 201, 226, 238, 251, 313, 351, 188, 138, 163, 178, 127, 136, 162, 173, 175, 199, 136, 204, 161],
-        [137, 148, 160, 171, 185, 208, 220, 231, 289, 324, 173, 127, 150, 164, 117, 126, 149, 160, 162, 184, 125, 188, 147],
-        [204, 221, 238, 255, 277, 312, 329, 346, 433, 485, 260, 191, 225, 246, 176, 188, 223, 239, 242, 275, 187, 281, 204],
-        [58, 63, 68, 72, 78, 88, 93, 97, 122, 136, 73, 54, 63, 69, 49, 53, 63, 68, 68, 78, 53, 80, 58],
-        [176, 191, 205, 220, 238, 268, 283, 298, 372, 417, 223, 164, 194, 212, 151, 162, 192, 206, 209, 237, 161, 242, 192],
+        [91, 99, 107, 114, 124, 139, 147, 155, 193, 217, 116, 85, 101, 110, 79, 84, 100, 107, 108, 123, 84, 126, 91],
+        [120, 129, 139, 149, 162, 182, 192, 202, 252, 283, 151, 111, 131, 143, 102, 110, 130, 140, 141, 161, 110, 164, 120],
+        [147, 159, 172, 184, 199, 224, 237, 249, 311, 349, 187, 137, 162, 177, 126, 135, 161, 172, 174, 198, 135, 202, 161],
+        [136, 147, 158, 170, 184, 207, 218, 230, 287, 322, 172, 126, 149, 163, 117, 125, 148, 159, 161, 183, 124, 187, 147],
+        [202, 219, 236, 253, 275, 309, 326, 343, 429, 481, 257, 189, 223, 244, 174, 186, 221, 237, 240, 273, 185, 278, 202],
+        [57, 62, 67, 72, 77, 87, 92, 96, 121, 135, 72, 53, 63, 68, 49, 53, 62, 67, 68, 77, 52, 79, 57],
+        [174, 188, 202, 217, 236, 265, 280, 295, 368, 412, 221, 162, 191, 209, 150, 160, 190, 203, 206, 234, 159, 239, 192],
         [164, 178, 192, 205, 223, 251, 265, 279, 349, 391, 209, 154, 182, 198, 142, 151, 180, 193, 195, 222, 151, 226, 164],
-        [139, 151, 162, 174, 191, 215, 227, 239, 299, 335, 179, 132, 155, 170, 122, 129, 154, 164, 167, 190, 127, 191, 139],
-        [235, 255, 274, 294, 319, 358, 378, 398, 498, 557, 299, 219, 259, 283, 202, 216, 257, 274, 279, 316, 215, 323, 235],
-        [91, 98, 106, 113, 125, 141, 149, 156, 195, 219, 117, 86, 102, 112, 80, 84, 100, 107, 110, 124, 83, 124, 91],
-        [118, 128, 137, 147, 158, 178, 187, 197, 247, 276, 148, 109, 128, 139, 100, 107, 128, 137, 138, 157, 108, 162, 118],
-        [171, 186, 200, 214, 233, 262, 277, 292, 364, 408, 219, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 236, 173],
-        [824, 893, 962, 1031, 1123, 1263, 1333, 1404, 1755, 1965, 1053, 772, 913, 998, 713, 760, 905, 967, 983, 1114, 756, 1134, 830],
+        [138, 150, 161, 173, 191, 214, 226, 238, 298, 333, 179, 131, 155, 170, 121, 129, 153, 164, 167, 189, 127, 190, 138],
+        [234, 253, 273, 292, 317, 357, 376, 396, 495, 554, 297, 218, 257, 282, 201, 214, 255, 273, 277, 314, 214, 321, 234],
+        [89, 97, 104, 111, 123, 139, 146, 154, 193, 216, 116, 85, 100, 110, 79, 83, 99, 105, 108, 122, 82, 123, 89],
+        [117, 127, 137, 147, 157, 177, 187, 197, 246, 275, 147, 108, 128, 139, 99, 107, 127, 136, 138, 156, 108, 161, 117],
+        [171, 185, 200, 214, 233, 262, 276, 291, 364, 407, 218, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 235, 172],
+        [817, 886, 954, 1022, 1115, 1254, 1323, 1393, 1741, 1950, 1045, 766, 906, 991, 708, 754, 898, 959, 975, 1105, 749, 1124, 824],
     ];
-    const PINNED_BREAKS: u64 = 0x1ec0ef7b85f18dce;
+    const PINNED_BREAKS: u64 = 0xceee3bd1545423f3;
 
     #[test]
     fn every_glyph_keeps_its_cache_slot() {
@@ -1115,7 +1327,8 @@ mod tests {
             let glyphs: Vec<_> = data.glyphs.iter().chain(figures).collect();
             let characters = CHARACTERS.chars().chain("0123456789".chars());
             // Masks follow the records phase by phase, in character order.
-            let mut next = 4 + 2 * n + n * PHASES * 8;
+            let (start, size) = kerning(data.bytes, n);
+            let mut next = start + size + n * PHASES * 8;
             for phase in 0..PHASES {
                 for (glyph, ch) in glyphs.iter().zip(characters.clone()) {
                     let p = glyph.places[phase];
@@ -1130,7 +1343,9 @@ mod tests {
             }
             assert_eq!(next, data.bytes.len());
         }
-        assert!(heavy_width("Kanał", 13) > width("Kanał", 13));
+        // Kerned, the two round to the same pixel: compare the advances.
+        let advance = |face: Face| face.run_advance("Kanał");
+        assert!(advance(heavy(13)) > advance(Face::regular(13)));
         assert_eq!(heavy_width("Kanał", 18), width("Kanał", 18));
         // Each weight sits between its neighbours.
         let line = "Sprawy klubowe i spotkania";

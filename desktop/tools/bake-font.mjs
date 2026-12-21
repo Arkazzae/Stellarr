@@ -4,14 +4,22 @@
 // runtime builds need neither Chrome nor installed fonts. Each run writes
 // text/bake.txt with the Chrome build, platform, command and font hashes.
 //
-// Format version 2, all numbers little-endian:
-//   version u8 = 2, phases u8 = 4, characters u16
+// Format version 3, all numbers little-endian:
+//   version u8 = 3, phases u8 = 4, characters u16
 //   advances: one u16 per character, in 1/64 px
+//   kerning: characters × [left class u8, right class u8], columns u8, rows u8,
+//     then rows × columns i16 in 1/64 px; class 0 kerns nothing
 //   records: characters × phases × [mask offset u32, left i8, top i8, width u8, height u8]
 //   masks: every phase 0 mask in character order, then phases 1, 2 and 3
 // Phase p is the glyph drawn p/4 px right of a whole pixel, as the browser
 // places text at quarter pixels. Cuts the web draws with tabular figures
 // end with the ten tabular digits, after the characters in characters.txt.
+//
+// Kerning is Chrome's: the width of each pair less the widths of its two
+// characters, measured as the web sets text, so pairs that span the two
+// font files kern nothing, as on the web. Pairs with a space come from page
+// text, which kerns across spaces where canvas does not. Tabular figures
+// kern nothing.
 //
 // Masks are cut from page text, which is what the web shows: canvas text
 // draws 10 to 17% more ink. Page text keeps baselines on whole pixels, here
@@ -90,6 +98,41 @@ async function lay(cells, size, weight, side, origin, columns, colours) {
   const figure = run.getBoundingClientRect().width / 100;
   run.remove();
   return cells.map(([char, , tabular]) => Math.round((tabular ? figure : ctx.measureText(char).width) * 64));
+}
+
+// Chrome's pair adjustments in 1/64 px, and the tabular figures' largest one,
+// which must be nothing.
+function kern(chars, size, weight) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = `${weight} ${size}px Outfit`;
+  const one = Array.from(chars, (c) => ctx.measureText(c).width);
+  const pairs = Array.from(chars, (a, i) => Array.from(chars, (b, j) => Math.round((ctx.measureText(a + b).width - one[i] - one[j]) * 64)));
+  // Canvas shapes the words between spaces apart, page text does not: "A"
+  // and "J" after a space kern there. A run of sixteen space pairs gives
+  // both of a character's pairs with the space below a 64th of a pixel.
+  const page = document.createElement("span");
+  page.style.cssText = `position:absolute;white-space:pre;font:${weight} ${size}px Outfit`;
+  document.body.append(page);
+  const run = (t) => { page.textContent = t.repeat(16); return page.getBoundingClientRect().width - 16 * Array.from(t, (c) => one[chars.indexOf(c)]).reduce((a, b) => a + b); };
+  const space = chars.indexOf(" ");
+  Array.from(chars).forEach((c, i) => {
+    if (i === space) return;
+    // 16 pairs one way and 15 the other in each run.
+    const [after, before] = [run(" " + c), run(c + " ")];
+    pairs[space][i] = Math.round(((16 * after - 15 * before) / 31) * 64);
+    pairs[i][space] = Math.round(((16 * before - 15 * after) / 31) * 64);
+  });
+  page.remove();
+  const span = document.createElement("span");
+  span.style.cssText = `position:absolute;white-space:pre;font:${weight} ${size}px Outfit;font-variant-numeric:tabular-nums`;
+  document.body.append(span);
+  const wide = (t) => { span.textContent = t.repeat(16); return span.getBoundingClientRect().width / 16; };
+  let figures = 0;
+  for (const d of "0123456789") for (const o of " .,:-/–+%·0123456789") {
+    figures = Math.max(figures, Math.abs(wide(d + o) - wide(d) - wide(o)), Math.abs(wide(o + d) - wide(o) - wide(d)));
+  }
+  span.remove();
+  return {pairs, figures};
 }
 
 // The green channel of a screenshot, which is the coverage for white on black.
@@ -182,17 +225,50 @@ async function rasterize(page, size, weight, tabular) {
       if (Math.abs(baked / page - 1) > 0.02) throw Error(`${char} at ${size} px: mask ink ${baked}, page text ${page} in ${colours}`);
     });
   }
-  return {glyphs, worst, ink, lost};
+  const {pairs, figures} = await page.call(kern, chars, size, weight);
+  if (figures > 1.5 / 64) throw Error(`Tabular figures kern by ${figures} px at ${size} px`);
+  return {glyphs, worst, pairs, ink, lost};
 }
 
-function encode(glyphs) {
+// Characters with the same row of pairs share a left class, and with the
+// same column a right class. Class 0 is the one that kerns nothing.
+function classes(pairs) {
+  const group = (key) => {
+    const ids = new Map([[key(-1), 0]]);
+    return pairs.map((_, i) => {
+      const k = key(i);
+      if (!ids.has(k)) ids.set(k, ids.size);
+      return ids.get(k);
+    });
+  };
+  const zero = pairs.map(() => 0).join();
+  const left = group((i) => i < 0 ? zero : pairs[i].join());
+  const right = group((j) => j < 0 ? zero : pairs.map((row) => row[j]).join());
+  const rows = Math.max(...left) + 1, columns = Math.max(...right) + 1;
+  if (rows > 255 || columns > 255) throw Error(`${rows} × ${columns} kerning classes`);
+  const table = new Int16Array(rows * columns);
+  pairs.forEach((row, i) => row.forEach((k, j) => { table[left[i] * columns + right[j]] = k; }));
+  return {left, right, rows, columns, table};
+}
+
+function encode(glyphs, pairs) {
   const n = glyphs.length;
-  const records = 4 + 2 * n;
+  const {left, right, rows, columns, table} = classes(pairs);
+  const kerning = 4 + 2 * n;
+  const records = kerning + 2 * n + 2 + 2 * table.length;
   const head = Buffer.alloc(records + 8 * PHASES * n);
-  head.writeUInt8(2, 0);
+  head.writeUInt8(3, 0);
   head.writeUInt8(PHASES, 1);
   head.writeUInt16LE(n, 2);
   glyphs.forEach(({advance}, i) => head.writeUInt16LE(advance, 4 + 2 * i));
+  // Tabular figures, after the measured characters, kern nothing.
+  glyphs.forEach((_, i) => {
+    head.writeUInt8(left[i] ?? 0, kerning + 2 * i);
+    head.writeUInt8(right[i] ?? 0, kerning + 2 * i + 1);
+  });
+  head.writeUInt8(columns, kerning + 2 * n);
+  head.writeUInt8(rows, kerning + 2 * n + 1);
+  table.forEach((k, i) => head.writeInt16LE(k, kerning + 2 * n + 2 + 2 * i));
   const masks = [];
   let offset = head.length;
   for (let phase = 0; phase < PHASES; phase++) {
@@ -233,9 +309,10 @@ try {
       : cut === "bold" ? 700 : cut === "semibold" || size >= 16 ? 600 : 400;
     const baked = await rasterize(page, size, weight, TABULAR.has(String(name)));
     worst = Math.max(worst, baked.worst);
-    await writeFile(new URL(`${name}.bin`, target), encode(baked.glyphs));
+    await writeFile(new URL(`${name}.bin`, target), encode(baked.glyphs, baked.pairs));
     const lost = [...baked.lost].filter(([, f]) => f >= 0.001).sort((a, b) => b[1] - a[1]).slice(0, 8);
-    console.log(`${name}: ${weight}, page ink ${baked.ink.join(", ")}; line box cuts ${lost.map(([c, f]) => `${c} ${(f * 100).toFixed(2)}%`).join(", ") || "nothing"}`);
+    const kerned = baked.pairs.flat().filter((k) => k).length;
+    console.log(`${name}: ${weight}, ${kerned} kerned pairs, page ink ${baked.ink.join(", ")}; line box cuts ${lost.map(([c, f]) => `${c} ${(f * 100).toFixed(2)}%`).join(", ") || "nothing"}`);
   }
   const chrome = execFileSync(browser.executable, ["--version"], {encoding: "utf8"}).trim();
   const sha = (data) => createHash("sha256").update(data).digest("hex");
@@ -244,6 +321,7 @@ try {
     `masks: ${names.join(" ")}`,
     "source: page text, white on black at 1x, -webkit-font-smoothing: antialiased",
     `tabular figures: ${[...TABULAR].join(" ")}, from page text with font-variant-numeric: tabular-nums`,
+    "kerning: canvas pair widths in the web's Outfit faces, pairs with a space from page text, 1/64 px",
     `check: ${CHECKED} in ${PAIRS.map(([fg, bg]) => `rgb(${fg}) on rgb(${bg})`).join(" and ")} within ${(worst * 100).toFixed(2)}% of the masks' ink`,
     `chrome: ${chrome} (${browser.executable})`,
     `platform: ${platform()} ${release()} ${arch()}`,
