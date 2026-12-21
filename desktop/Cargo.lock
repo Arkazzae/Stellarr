@@ -4485,6 +4485,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stellarr-denoise"
+version = "0.3.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "stellarr-desktop"
 version = "0.3.0"
 dependencies = [
