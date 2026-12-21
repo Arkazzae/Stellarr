@@ -13,7 +13,6 @@ use super::pane::{Decor, Item, Pane, Target};
 use super::*;
 use crate::settings_security::{self as account, Piece};
 use stellarr_client::chat_ops::ResultView;
-use stellarr_ui::text::Face;
 
 fn shown(page: Page) -> Option<account::Page> {
     match page {
@@ -53,14 +52,10 @@ impl ChatScene {
             match piece {
                 Piece::Card(r) => p.decor.push(Decor::Group(*r)),
                 Piece::Rule(r) => p.decor.push(Decor::Rule(*r)),
-                Piece::Text(x, y, text, size, color) if free(*x, *y) => p.decor.push(Decor::Text(
-                    *x,
-                    *y,
-                    end,
-                    text.clone().into(),
-                    Face::regular(*size),
-                    *color,
-                )),
+                Piece::Text(x, y, text, face, color) if free(*x, *y) => {
+                    p.decor
+                        .push(Decor::Text(*x, *y, end, text.clone().into(), *face, *color))
+                }
                 Piece::Icon(name, x, y, size, color) if free(*x, *y) => {
                     p.decor.push(Decor::Icon(*x, *y, *size, name, *color))
                 }

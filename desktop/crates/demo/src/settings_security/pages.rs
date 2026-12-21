@@ -2,6 +2,7 @@
 use super::layout::{Flow, Piece, Tone, button_width, date, row};
 use super::*;
 use stellarr_client::chat_ops::security::{Method, Session};
+use stellarr_ui::text::Face;
 
 /// A section: heading, then a bordered card with the content inside.
 fn section(f: &mut Flow, heading: &str, body: impl FnOnce(&mut Flow, i32, u32)) {
@@ -152,7 +153,8 @@ impl ChatScene {
                     web!("security.twoStep.offLeadNoPassword"),
                 )
             };
-            f.y = f.para(x, f.y, w, title, 15, INK) + 4;
+            // `.sec-hero b`, 15/600.
+            f.y = f.para_in(x, f.y, w, title, Face::new(15, 600), INK) + 4;
             f.y = f.para(x, f.y, w, lead, 13, DIM) + 16;
             if on {
                 for (i, m) in acc.methods.iter().enumerate().filter(|(_, m)| !m.pending) {
@@ -179,7 +181,16 @@ impl ChatScene {
                         web!("security.method.remove"),
                         Tone::Danger,
                     );
-                    row(f, x, w, glyph, &title, (&detail, 12), DIM, Some(remove));
+                    row(
+                        f,
+                        x,
+                        w,
+                        glyph,
+                        (&title, 550),
+                        (&detail, 12),
+                        DIM,
+                        Some(remove),
+                    );
                     rule(f, x, w);
                 }
                 let n = acc.remaining_recovery_codes;
@@ -211,7 +222,7 @@ impl ChatScene {
                     x,
                     w,
                     "list",
-                    title,
+                    (title, 550),
                     (&detail, 12),
                     color,
                     Some(regenerate),
@@ -220,7 +231,13 @@ impl ChatScene {
                 // The label and the ways share a line, as on the web.
                 let label = web!("security.twoStep.addAnother");
                 let lead = stellarr_ui::text::width(label, 13) as i32 + 12;
-                f.list.push(Piece::Text(x, f.y + 8, label.into(), 13, DIM));
+                f.list.push(Piece::Text(
+                    x,
+                    f.y + 8,
+                    label.into(),
+                    Face::regular(13),
+                    DIM,
+                ));
                 let mut cx = x + lead;
                 for way in a.ways() {
                     let label = way_name(way);
@@ -233,8 +250,13 @@ impl ChatScene {
                     f.button(r, Target::Way(way), "", Tone::Plain);
                     f.list
                         .push(Piece::Icon(way_glyph(way), r.x + 10, r.y + 7, 18, LILAC));
-                    f.list
-                        .push(Piece::Text(r.x + 34, r.y + 7, label.into(), 14, INK));
+                    f.list.push(Piece::Text(
+                        r.x + 34,
+                        r.y + 7,
+                        label.into(),
+                        Face::regular(14),
+                        INK,
+                    ));
                     cx += bw as i32 + 8;
                 }
                 f.y += 32;
@@ -268,7 +290,8 @@ impl ChatScene {
                         Way::Email => web!("security.way.email"),
                         _ => way_name(way),
                     };
-                    let y = f.para(cx + 14, cy + 42, cw - 28, name, 14, INK);
+                    // `.sec-way b`, 14/600.
+                    let y = f.para_in(cx + 14, cy + 42, cw - 28, name, Face::new(14, 600), INK);
                     // `.sec-way span`, 12 px.
                     let end = f.para(cx + 14, y + 2, cw - 28, &detail, 12, DIM) + 12;
                     let r = Rect::new(cx, cy, cw, (end - cy) as u32);
@@ -326,7 +349,7 @@ impl ChatScene {
                 x,
                 w,
                 "mail",
-                web!("account.email"),
+                (web!("account.email"), 550),
                 (&detail, small),
                 color,
                 Some(change),
@@ -399,7 +422,7 @@ impl ChatScene {
                 )
             };
             let edit = (Target::Edit(Editing::Password), label, Tone::Plain);
-            row(f, x, w, "lock", title, (detail, 12), DIM, Some(edit));
+            row(f, x, w, "lock", (title, 550), (detail, 12), DIM, Some(edit));
             if a.editing == Some(Editing::Password) {
                 f.y += 14;
                 let mut fields = vec![];
@@ -498,7 +521,7 @@ impl ChatScene {
                     x,
                     w,
                     "link",
-                    &identity.name,
+                    (&identity.name, 550),
                     (&detail, 12),
                     DIM,
                     Some(unlink),
@@ -532,7 +555,7 @@ impl ChatScene {
                     x,
                     w,
                     "link",
-                    &provider.display_name,
+                    (&provider.display_name, 550),
                     (detail, 12),
                     DIM,
                     Some(link),
@@ -609,7 +632,7 @@ impl ChatScene {
                     x,
                     w,
                     glyph,
-                    &device_label(&s.device),
+                    (&device_label(&s.device), 600),
                     (&detail, 13),
                     color,
                     action,
@@ -652,7 +675,16 @@ impl ChatScene {
                         web!("security.devices.revoke"),
                         Tone::Plain,
                     );
-                    row(f, x, w, "shield", &title, (&detail, 13), DIM, Some(stop));
+                    row(
+                        f,
+                        x,
+                        w,
+                        "shield",
+                        (&title, 600),
+                        (&detail, 13),
+                        DIM,
+                        Some(stop),
+                    );
                 }
             });
         }
@@ -671,7 +703,7 @@ impl ChatScene {
                     x,
                     w,
                     "history",
-                    &event_label(&e.kind),
+                    (&event_label(&e.kind), 400),
                     (&detail, 13),
                     DIM,
                     None,
@@ -930,8 +962,13 @@ impl ChatScene {
                         Way::Email => web!("auth.enroll.emailName"),
                         Way::Passkey => web!("auth.enroll.passkeyName"),
                     };
-                    f.list
-                        .push(Piece::Text(r.x + 44, r.y + 12, name.into(), 15, INK));
+                    f.list.push(Piece::Text(
+                        r.x + 44,
+                        r.y + 12,
+                        name.into(),
+                        Face::regular(15),
+                        INK,
+                    ));
                     f.y += 52;
                 }
                 actions(&mut f, None, cancel);
@@ -1023,8 +1060,13 @@ impl ChatScene {
                 for (i, code) in codes.codes.iter().enumerate() {
                     let cx = fx + if i % 2 == 0 { 0 } else { half as i32 + 12 };
                     let cy = top + (i / 2) as i32 * 28;
-                    f.list
-                        .push(Piece::Text(cx, cy, code.reveal().to_owned(), 15, INK));
+                    f.list.push(Piece::Text(
+                        cx,
+                        cy,
+                        code.reveal().to_owned(),
+                        Face::regular(15),
+                        INK,
+                    ));
                 }
                 f.y = top + codes.codes.len().div_ceil(2) as i32 * 28 + 10;
                 let copy = if a.copied {

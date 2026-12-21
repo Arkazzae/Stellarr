@@ -2,6 +2,7 @@
 //! pointer or keyboard is on, so the two can never disagree.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -16,7 +17,7 @@ pub(crate) enum Tone {
 pub(crate) enum Piece {
     Card(Rect),
     Rule(Rect),
-    Text(i32, i32, String, u32, Color),
+    Text(i32, i32, String, Face, Color),
     Icon(&'static str, i32, i32, u32, Color),
     Button(Rect, Target, String, Tone),
     Field(Rect, Target, String),
@@ -72,11 +73,16 @@ impl Flow {
     }
     /// Wrapped text at `x` within `w`; returns the bottom.
     pub fn para(&mut self, x: i32, y: i32, w: u32, text: &str, size: u32, color: Color) -> i32 {
-        let line = size as i32 + size as i32 * 2 / 5;
+        self.para_in(x, y, w, text, Face::regular(size), color)
+    }
+    /// [Flow::para] in `face`, for the web's bold titles.
+    pub fn para_in(&mut self, x: i32, y: i32, w: u32, text: &str, face: Face, color: Color) -> i32 {
+        let size = face.size() as i32;
+        let line = size + size * 2 / 5;
         let mut y = y;
-        for row in wrap(text, size, w.max(40)) {
+        for row in face.wrap(text, w.max(40)) {
             self.list
-                .push(Piece::Text(x, y, row.to_owned(), size, color));
+                .push(Piece::Text(x, y, row.to_owned(), face, color));
             y += line;
         }
         y
@@ -84,13 +90,14 @@ impl Flow {
     pub fn text(&mut self, text: &str, size: u32, color: Color, gap: i32) {
         self.y = self.para(self.x, self.y, self.w, text, size, color) + gap;
     }
-    /// A section's name above its box, placed as the settings sheet places it.
+    /// A section's name above its box, placed as the settings sheet places
+    /// it: `.sc-h`, 14/600.
     pub fn heading(&mut self, text: &str) {
         self.list.push(Piece::Text(
             self.x + 4,
             self.y + 6,
             text.to_owned(),
-            14,
+            Face::new(14, 600),
             INK,
         ));
         self.y += 38;
@@ -123,15 +130,16 @@ pub(super) fn button_width(label: &str) -> u32 {
 }
 
 /// A row of a card: icon, title, detail and an optional action on the right.
-/// The detail is `small` px: 12 under `.sec-copy`, 13 in the session,
-/// device and history lists.
+/// The title is 14 px at `weight`: 550 under `.sec-copy`, 600 in the
+/// session and device lists, 400 in the history. The detail is `small` px:
+/// 12 under `.sec-copy`, 13 in the session, device and history lists.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row(
     f: &mut Flow,
     x: i32,
     w: u32,
     glyph: &'static str,
-    title: &str,
+    (title, weight): (&str, u16),
     (detail, small): (&str, u32),
     detail_color: Color,
     action: Option<(Target, &str, Tone)>,
@@ -145,7 +153,7 @@ pub(super) fn row(
         w.saturating_sub(34 + button + 12)
     };
     f.list.push(Piece::Icon(glyph, x, top + 2, 18, LILAC));
-    let mut y = f.para(x + 30, top, text_w, title, 14, INK);
+    let mut y = f.para_in(x + 30, top, text_w, title, Face::new(14, weight), INK);
     if !detail.is_empty() {
         y = f.para(x + 30, y + 2, text_w, detail, small, detail_color);
     }
@@ -229,7 +237,7 @@ impl ChatScene {
             }
             Piece::Rule(r) => s.fill(*r, LINE),
             Piece::Said(..) => {}
-            Piece::Text(x, y, text, size, color) => draw(s, *x, *y, text, *size, *color),
+            Piece::Text(x, y, text, face, color) => face.draw(s, *x, *y, text, *color),
             Piece::Icon(name, x, y, size, color) => icon(s, name, *x, *y, *size, *color),
             Piece::Button(r, _, label, t) => {
                 let (bg, fg, edge) = tone(*t);
@@ -267,9 +275,10 @@ impl ChatScene {
                 };
                 let inner = Rect::new(r.x + 10, r.y, r.width.saturating_sub(20), r.height);
                 s.with_clip(inner, |s| {
-                    let ty = r.y + (r.height as i32 - 20) / 2;
+                    // The web's fields set 14/400.
+                    let ty = r.y + (r.height as i32 - 18) / 2;
                     if draft.body.is_empty() {
-                        draw(s, inner.x, ty, hint, 15, DIM);
+                        draw(s, inner.x, ty, hint, 14, DIM);
                     }
                     let shown;
                     let (body, at) = if masked {
@@ -279,13 +288,13 @@ impl ChatScene {
                     } else {
                         (draft.body.as_str(), draft.caret)
                     };
-                    let caret = caret_x(body, 15, at);
+                    let caret = caret_x(body, 14, at);
                     let start =
                         inner.x - caret.saturating_sub(inner.width.saturating_sub(4)) as i32;
                     if focused && draft.anchor.is_some() {
-                        s.fill(Rect::new(inner.x, ty - 1, inner.width, 22), BRAND)
+                        s.fill(Rect::new(inner.x, ty - 2, inner.width, 22), BRAND)
                     }
-                    draw(s, start, ty, body, 15, INK);
+                    draw(s, start, ty, body, 14, INK);
                     if focused {
                         s.fill(Rect::new(start + caret as i32, ty - 1, 1, 20), LILAC)
                     }

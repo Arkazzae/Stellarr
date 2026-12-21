@@ -533,9 +533,10 @@ impl ChatScene {
         let a = &self.account;
         let mut f = Flow::new(x, y, w);
         if let Some((bad, text)) = a.note {
+            // The web's result notes set 13 px.
             f.text(
                 language::worker_message(text),
-                14,
+                13,
                 if bad { RED } else { MINT },
                 14,
             );
@@ -557,7 +558,7 @@ impl ChatScene {
             } else {
                 web!("security.loadFailed")
             };
-            f.text(text, 14, DIM, 0);
+            f.text(text, 13, DIM, 0);
         } else if page == Page::Login {
             self.login_page(&mut f)
         } else {
