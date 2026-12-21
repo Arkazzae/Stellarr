@@ -143,6 +143,15 @@ pub enum Op {
     ReplaceBackup(String, Secret),
     /// The encryption settings page. Answers with `View::Encryption`.
     Encryption(crate::encryption::Task),
+    /// Whether the backup is a PIN backup and the unlock attempts left.
+    /// Answers with `View::BackupState`.
+    BackupState,
+    /// The safety code confirmed for a person on this device. Answers with
+    /// `View::Verification`. `Review` with a code confirms one.
+    Verification(String),
+    /// Forgets the confirmed code for a person. Answers with
+    /// `View::Verification(peer, None)`.
+    Unverify(String),
     Setup(Secret),
     Enable(String, bool),
     Disable(String, String, Option<Encryption>),
@@ -213,6 +222,9 @@ pub enum View {
     Sent(Message),
     Marked(String),
     Encryption(crate::encryption::Report),
+    BackupState(crate::encryption::Backup),
+    /// A person and the safety code confirmed for them on this device.
+    Verification(String, Option<String>),
     Error(&'static str),
 }
 
@@ -622,6 +634,21 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             return Ok(View::Prepared(None));
         }
         Op::Safety(id) => return Ok(View::Safety(vault.safety(&id)?)),
+        Op::BackupState => {
+            return Ok(View::BackupState(
+                crate::e2ee::Vault::backup_state(api).await?,
+            ));
+        }
+        Op::Verification(peer) => {
+            identifier(&peer)?;
+            let code = vault.verification(&peer);
+            return Ok(View::Verification(peer, code));
+        }
+        Op::Unverify(peer) => {
+            identifier(&peer)?;
+            vault.unverify(&peer);
+            return Ok(View::Verification(peer, None));
+        }
         Op::Disable(id, peer, expected) => {
             // Bind the confirmation to this conversation and peer. An
             // already disabled remote chat needs local consent, no POST.

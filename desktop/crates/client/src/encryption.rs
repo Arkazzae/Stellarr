@@ -41,6 +41,23 @@ pub enum Report {
     Error(&'static str),
 }
 
+/// The account's key backup, as the unlock dialogs need it before a code
+/// is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Backup {
+    /// The backup is the old six-digit PIN kind (`recoveryVersion` 1).
+    pub legacy: bool,
+    /// Unlock attempts left before the server deletes the backup; none
+    /// without a backup.
+    pub remaining: Option<u32>,
+}
+
+/// An unlock refused because the code or PIN was wrong. The attempts left
+/// come with `Op::BackupState` afterwards.
+pub const WRONG_CODE: &str = "Błędny kod odzyskiwania.";
+/// The last wrong attempt deleted the backup; only new keys help.
+pub const BACKUP_DELETED: &str = "Po dziesięciu błędnych próbach kopia klucza została usunięta. Na odblokowanym urządzeniu możesz utworzyć nową kopię.";
+
 /// Where this device keeps the account key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keeping {

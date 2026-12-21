@@ -567,6 +567,18 @@ impl Trust {
         self.save();
     }
 
+    /// The code confirmed for this person, if any.
+    pub(super) fn verification(&self, peer: &str) -> Option<&str> {
+        self.verified.get(peer).map(|v| v.code.as_str())
+    }
+
+    /// Forgets a confirmation; unlocking no longer waits for a comparison.
+    pub(super) fn unverify(&mut self, peer: &str) {
+        if self.verified.remove(peer).is_some() {
+            self.save();
+        }
+    }
+
     pub(super) fn known(&self, peer: &str) -> &[Value] {
         self.known.get(peer).map_or(&[], Vec::as_slice)
     }

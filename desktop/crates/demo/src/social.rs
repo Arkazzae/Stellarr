@@ -619,6 +619,8 @@ impl ChatScene {
                 p.list = list;
                 self.friends_synced();
             }
+            // Answers the direct message dialogs ask for; nothing sends them yet.
+            View::BackupState(_) | View::Verification(..) => {}
             View::Schedule(id, rows) => {
                 if p.current()
                     .is_some_and(|c| c.id == id && c.plain() && !p.history)

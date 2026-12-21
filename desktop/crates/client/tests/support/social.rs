@@ -988,7 +988,27 @@ async fn encryption_settings() {
             .unwrap(),
     );
     assert!(reset.has_key && reset.unlocked && reset.backup);
-    assert!(run(Task::Unlock(second_code)).await.is_err());
+    assert_eq!(
+        run(Task::Unlock(second_code)).await.unwrap_err(),
+        stellarr_client::encryption::WRONG_CODE
+    );
+    // The dialogs read the attempts left and the backup kind before a try.
+    assert!(client.command(Command::Social(Op::BackupState)));
+    let backup = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            wake.notified().await;
+            while let Some(event) = client.try_recv() {
+                match event {
+                    Event::Social(View::BackupState(backup)) => return backup,
+                    Event::Social(View::Error(e)) | Event::Ended(e) => panic!("{e}"),
+                    _ => {}
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!backup.legacy && backup.remaining == Some(9));
     let unlocked = status(run(Task::Unlock(reset_code_again)).await.unwrap());
     assert!(unlocked.unlocked);
 }

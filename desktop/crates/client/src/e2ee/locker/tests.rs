@@ -298,6 +298,25 @@ async fn confirmations_survive_a_restart_and_flag_a_changed_code() {
 }
 
 #[tokio::test]
+async fn a_confirmation_can_be_read_and_forgotten_across_restarts() {
+    let dir = Dir::new();
+    let store = Arc::new(Memory::default());
+    let mut first = locker(&store, &dir).await;
+    assert_eq!(first.trust.verification("peer-1"), None);
+    first.trust.verify("peer-1", &code('1'));
+    let mut second = locker(&store, &dir).await;
+    assert_eq!(
+        second.trust.verification("peer-1"),
+        Some(code('1').as_str())
+    );
+    // Codes that differ forget the confirmation, as the web does.
+    second.trust.unverify("peer-1");
+    let third = locker(&store, &dir).await;
+    assert_eq!(third.trust.verification("peer-1"), None);
+    assert!(!third.trust.changed("peer-1", &code('2')));
+}
+
+#[tokio::test]
 async fn an_invalid_trust_file_is_ignored() {
     let dir = Dir::new();
     let store = Arc::new(Memory::default());

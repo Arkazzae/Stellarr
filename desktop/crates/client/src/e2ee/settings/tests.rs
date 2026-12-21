@@ -353,3 +353,66 @@ async fn a_new_code_says_whether_the_password_confirms_it() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_wrong_code_and_a_deleted_backup_are_told_apart() {
+    use crate::encryption::{BACKUP_DELETED, Backup, WRONG_CODE};
+    let f = fixture();
+    let own = f["keys"]["self"]["accountKey"].clone();
+    let mut params = f["params"].clone();
+    params["remainingAttempts"] = 9.into();
+    for (refused, reply, error) in [
+        (
+            403,
+            json!({"code":"pin-incorrect","remainingAttempts":8}),
+            WRONG_CODE,
+        ),
+        (
+            410,
+            json!({"code":"backup-deleted","remainingAttempts":0}),
+            BACKUP_DELETED,
+        ),
+        (500, json!({}), FAILED),
+    ] {
+        let mut state = account(&own);
+        state["backup"]["remainingAttempts"] = 8.into();
+        let params = params.clone();
+        let (api, _) = serve(move |method, path, _| match (method, path) {
+            ("GET", "/api/me/encryption") => (200, state.clone()),
+            ("GET", "/api/me/encryption/backup") => (200, params.clone()),
+            ("POST", "/api/me/encryption/backup/unlock") => (refused, reply.clone()),
+            _ => (404, json!({})),
+        });
+        let dir = dir();
+        let store = Arc::new(locker::Memory::default());
+        let mut vault = kept(&store, &dir.0).await;
+        let code = Secret::new(f["code"].as_str().unwrap().into());
+        assert_eq!(
+            vault.settings(&api, Task::Unlock(code)).await.unwrap_err(),
+            error
+        );
+        // The attempts left are read before the next try.
+        assert_eq!(
+            Vault::backup_state(&api).await.unwrap(),
+            Backup {
+                legacy: false,
+                remaining: Some(8)
+            }
+        );
+    }
+    // A PIN backup says so before anything is typed.
+    let (api, _) = serve(|_, path, _| match path {
+        "/api/me/encryption" => (
+            200,
+            json!({"accountKey":null,"backup":null,"device":null,"recoveryVersion":1}),
+        ),
+        _ => (404, json!({})),
+    });
+    assert_eq!(
+        Vault::backup_state(&api).await.unwrap(),
+        Backup {
+            legacy: true,
+            remaining: None
+        }
+    );
+}

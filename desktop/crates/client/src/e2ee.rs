@@ -426,7 +426,14 @@ async fn unlock_backup(api: &Api, code: &str, version: u8) -> ResultWire<(Bytes,
         .await
         .map_err(|_| NETWORK)?;
     if !response.status().is_success() {
-        return Err(FAILED);
+        // The refusal names a wrong code and a deleted backup, as the web
+        // reads it; anything else stays a plain failure.
+        let refusal: Value = http::decode(response).await.unwrap_or(Value::Null);
+        return Err(match refusal["code"].as_str() {
+            Some("pin-incorrect") => crate::encryption::WRONG_CODE,
+            Some("backup-deleted") => crate::encryption::BACKUP_DELETED,
+            _ => FAILED,
+        });
     }
     let answer: Value = http::decode(response).await?;
     Ok((enc, answer))
@@ -597,6 +604,28 @@ impl Vault {
         }
         self.confirmed_plain.remove(id);
         self.protected.insert(id.into());
+    }
+    /// Whether the backup is a legacy PIN backup and how many unlock
+    /// attempts are left, read before the code is typed.
+    pub async fn backup_state(api: &Api) -> ResultWire<crate::encryption::Backup> {
+        // Read as sent: `account` drops the attempt counters it compares without.
+        let url = format!("{}/api/me/encryption", api.origin);
+        let account: Value = http::read(api.session(api.client.get(url))).await?;
+        Ok(crate::encryption::Backup {
+            legacy: account["recoveryVersion"] == 1,
+            remaining: account["backup"]["remainingAttempts"]
+                .as_u64()
+                .map(|n| n.min(u64::from(u32::MAX)) as u32),
+        })
+    }
+    /// The safety code confirmed for this person on this device, if any.
+    pub fn verification(&self, peer: &str) -> Option<String> {
+        self.locker.trust.verification(peer).map(Into::into)
+    }
+    /// Forgets the confirmed code, as the web does when the codes differ.
+    pub fn unverify(&mut self, peer: &str) {
+        self.pins.remove(peer);
+        self.locker.trust.unverify(peer);
     }
     pub fn safety(&self, id: &str) -> ResultWire<String> {
         let epoch = self
