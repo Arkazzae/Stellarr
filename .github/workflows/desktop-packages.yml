@@ -31,6 +31,9 @@ jobs:
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
       # Compile the bundled static Opus, never the host's shared library.
       OPUS_NO_PKG: "1"
+      # The activity engine, the helper with CEF's runtime beside the app, in
+      # every package. "false" leaves it out of all of them.
+      ENGINE: "true"
     defaults:
       run:
         working-directory: desktop
@@ -98,6 +101,26 @@ jobs:
           if ($dependents -match '(?i)\b(vcruntime|msvcp)[0-9_]*\.dll') {
             throw 'The executable imports the Visual C++ runtime.'
           }
+      - if: env.ENGINE == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      # CEF's archive is checked against packaging/engine/cef.json however it
+      # arrives; a release still downloads its own.
+      - if: env.ENGINE == 'true' && !inputs.release
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desktop/target/cef
+          key: cef-${{ runner.os }}-${{ hashFiles('desktop/packaging/engine/cef.json') }}
+      - name: Build the activity engine's helper and unpack its runtime
+        if: env.ENGINE == 'true'
+        shell: bash
+        env:
+          PLATFORM: ${{ runner.os == 'Windows' && 'windows64' || 'linux64' }}
+        run: |
+          cargo build --locked --profile ship -p stellarr-engine-helper
+          node packaging/engine-pack.mjs "$PLATFORM" target/ship
       - name: Package and smoke-test the Linux AppImage
         if: runner.os == 'Linux'
         timeout-minutes: 20
@@ -137,6 +160,26 @@ jobs:
             cmp ../../../web/public/pwa/icon-512.png squashfs-root/.DirIcon
           )
           timeout 90s xvfb-run -a target/dist/Stellarr-x86_64.AppImage --appimage-extract-and-run --smoke-test
+      - name: Start the activity engine from the AppImage
+        if: runner.os == 'Linux' && env.ENGINE == 'true'
+        timeout-minutes: 20
+        run: |
+          root=$PWD/target/verify/squashfs-root
+          cmp target/ship/stellarr-engine-helper "$root/usr/bin/stellarr-engine-helper"
+          cmp target/ship/engine/libcef.so "$root/usr/bin/engine/libcef.so"
+          test -f "$root/usr/bin/engine/locales/pl.pak"
+          test ! -e "$root/usr/bin/engine/chrome-sandbox"
+          cmp target/ship/licences/CEF-LICENSE.txt "$root/usr/share/doc/stellarr/CEF-LICENSE.txt"
+          cmp target/ship/licences/CHROMIUM-CREDITS.html "$root/usr/share/doc/stellarr/CHROMIUM-CREDITS.html"
+          # The app's own switches, with no display.
+          if ! STELLARR_ENGINE_HELPER=$root/usr/bin/stellarr-engine-helper STELLARR_ENGINE_DIR=$root/usr/bin/engine \
+            STELLARR_ENGINE_SWITCHES='ozone-platform=headless;disable-gpu-compositing;enable-unsafe-swiftshader' \
+            cargo test --locked -p stellarr-engine-helper --test boot --test killed_app -- --ignored --nocapture --test-threads=1; then
+            for log in "${TMPDIR:-/tmp}"/stellarr-engine-*/helper.log "${TMPDIR:-/tmp}"/stellarr-engine-*/profile/engine.log; do
+              [[ -f $log ]] && { echo "== $log"; tail -n 200 "$log"; }
+            done
+            exit 1
+          fi
       - name: Install the deb and rpm tools
         if: runner.os == 'Linux'
         timeout-minutes: 15
@@ -208,7 +251,7 @@ jobs:
           retention-days: 3
       - name: Package the Windows executable
         if: runner.os == 'Windows'
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: |
           packaging/windows.ps1
           # The same executable must give the same packages.
@@ -220,8 +263,27 @@ jobs:
           }
       - name: Install, run and uninstall the Windows packages
         if: runner.os == 'Windows'
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: packaging/windows-test.ps1
+      - name: Start the activity engine the installer puts in place
+        if: runner.os == 'Windows' && env.ENGINE == 'true'
+        timeout-minutes: 20
+        run: |
+          $setup = Start-Process target/dist/Stellarr-Setup-x64.exe -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode) { throw "The silent install failed with $($setup.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Stellarr Desktop'
+          $env:STELLARR_ENGINE_HELPER = Join-Path $dir 'stellarr-engine-helper.exe'
+          $env:STELLARR_ENGINE_DIR = Join-Path $dir 'engine'
+          # The app's own switches.
+          $env:STELLARR_ENGINE_SWITCHES = 'disable-gpu-compositing;enable-unsafe-swiftshader'
+          cargo test --locked -p stellarr-engine-helper --test boot --test killed_app -- --ignored --nocapture --test-threads=1
+          $code = $LASTEXITCODE
+          if ($code) {
+            Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'stellarr-engine-*' |
+              ForEach-Object { Get-ChildItem $_.FullName -Recurse -File -Include helper.log, engine.log } |
+              ForEach-Object { Write-Output "== $($_.FullName)"; Get-Content $_.FullName -Tail 200 }
+            exit $code
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Stellarr-${{ runner.os }}-x64

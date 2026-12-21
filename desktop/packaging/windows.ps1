@@ -13,6 +13,17 @@ $ErrorActionPreference = 'Stop'
 $licences = 'OPUS', 'TURN', 'ACCESSKIT', 'SONORA', 'SPEEXDSP', 'RNNOISE', 'GTCRN', 'PFFFT', 'OGG', 'SYMPHONIA' |
     ForEach-Object { "packaging/$_.txt" }
 $files = @($Exe, '../LICENSE', '../web/public/fonts/OFL.txt') + $licences
+# The activity engine, when the build has it: the helper and its licences
+# beside the app, and CEF's runtime (packaging/engine-pack.mjs) in engine\,
+# which both packages take from the build folder.
+$ship = Split-Path $Exe
+$engine = Join-Path $ship 'engine'
+$withEngine = (Test-Path (Join-Path $ship 'stellarr-engine-helper.exe')) -and (Test-Path $engine)
+if ($withEngine) {
+    $files += 'stellarr-engine-helper.exe', 'licences/CEF-LICENSE.txt', 'licences/CHROMIUM-CREDITS.html' |
+        ForEach-Object { Join-Path $ship $_ }
+    $engine = (Resolve-Path $engine).Path
+}
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 Copy-Item $files $Out
@@ -22,7 +33,13 @@ $epoch = $env:SOURCE_DATE_EPOCH
 if (-not $epoch) { $epoch = git log -1 --format=%ct }
 $time = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch).UtcDateTime
 $packed | ForEach-Object { (Get-Item $_).LastWriteTimeUtc = $time }
+$nsis = @("/DDIST=$Out")
+if ($withEngine) {
+    Get-ChildItem $engine -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = $time }
+    $packed += $engine
+    $nsis += "/DENGINE=$engine"
+}
 
 Compress-Archive -Path $packed -DestinationPath (Join-Path $Out 'Stellarr-Portable-x64.zip') -Force
-& (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe') /V2 /WX "/DDIST=$Out" packaging/windows.nsi
+& (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe') /V2 /WX @nsis packaging/windows.nsi
 if ($LASTEXITCODE) { throw "makensis failed with $LASTEXITCODE" }

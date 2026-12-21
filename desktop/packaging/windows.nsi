@@ -115,6 +115,17 @@ Section
     File "OGG.txt"
     File "SYMPHONIA.txt"
     File "..\..\web\public\fonts\OFL.txt"
+!ifdef ENGINE
+    ; The activity engine: the helper and its licences beside the app, and
+    ; CEF's runtime from the build folder in engine\, none of an older one left.
+    File "${DIST}\stellarr-engine-helper.exe"
+    File "${DIST}\CEF-LICENSE.txt"
+    File "${DIST}\CHROMIUM-CREDITS.html"
+    RMDir /r "$INSTDIR\engine"
+    SetOutPath "$INSTDIR\engine"
+    File /r "${ENGINE}\*"
+    SetOutPath "$INSTDIR"
+!endif
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     ; Start only: the server's installer adds no shortcuts either.
     CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}"
@@ -148,6 +159,10 @@ Section "-un.${APP}"
     Delete "$INSTDIR\OGG.txt"
     Delete "$INSTDIR\SYMPHONIA.txt"
     Delete "$INSTDIR\OFL.txt"
+    Delete "$INSTDIR\stellarr-engine-helper.exe"
+    Delete "$INSTDIR\CEF-LICENSE.txt"
+    Delete "$INSTDIR\CHROMIUM-CREDITS.html"
+    RMDir /r "$INSTDIR\engine"
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"
     DeleteRegKey HKCU "${REGKEY}"

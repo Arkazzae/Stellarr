@@ -29,6 +29,14 @@ monitor="$(dirname "$binary")/stellarr-monitor"
 if [[ -f $monitor ]]; then
     install -m 755 "$monitor" "$app/usr/bin/stellarr-monitor"
 fi
+# The activity engine, when the build has it: the helper and CEF's runtime
+# (packaging/engine-pack.mjs) beside the app, the licences with the others.
+ship=$(dirname "$binary")
+if [[ -f $ship/stellarr-engine-helper && -d $ship/engine ]]; then
+    install -m 755 "$ship/stellarr-engine-helper" "$app/usr/bin/stellarr-engine-helper"
+    cp -R "$ship/engine" "$app/usr/bin/engine"
+    cp "$ship/licences/CEF-LICENSE.txt" "$ship/licences/CHROMIUM-CREDITS.html" "$app/usr/share/doc/stellarr/"
+fi
 cp packaging/PULSE.txt packaging/SONORA.txt packaging/SPEEXDSP.txt packaging/RNNOISE.txt packaging/GTCRN.txt packaging/PFFFT.txt packaging/OGG.txt packaging/SYMPHONIA.txt packaging/OPUS.txt packaging/TURN.txt packaging/ACCESSKIT.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
 # The app ID names the entry and its icon, and StartupWMClass ties windows of
 # that class to the entry.

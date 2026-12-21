@@ -14,6 +14,11 @@ $exe = Join-Path $Dist 'stellarr-desktop.exe'
 $setup = Join-Path $Dist 'Stellarr-Setup-x64.exe'
 $files = 'stellarr-desktop.exe', 'LICENSE', 'OFL.txt', 'OPUS.txt', 'TURN.txt', 'ACCESSKIT.txt',
     'SONORA.txt', 'SPEEXDSP.txt', 'RNNOISE.txt', 'GTCRN.txt', 'PFFFT.txt', 'OGG.txt', 'SYMPHONIA.txt'
+# The activity engine is in both packages when the build has it.
+$helper = Join-Path $Dist 'stellarr-engine-helper.exe'
+$engine = Test-Path $helper
+$engineFiles = 'libcef.dll', 'chrome_elf.dll', 'icudtl.dat', 'resources.pak', 'v8_context_snapshot.bin', 'locales\pl.pak'
+if ($engine) { $files += 'stellarr-engine-helper.exe', 'CEF-LICENSE.txt', 'CHROMIUM-CREDITS.html', 'engine' }
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Stellarr Desktop'
 $installed = Join-Path $dir 'stellarr-desktop.exe'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\StellarrDesktop'
@@ -142,6 +147,11 @@ Expand-Archive (Join-Path $Dist 'Stellarr-Portable-x64.zip') $unpacked
 $listed = (Get-ChildItem $unpacked -Name | Sort-Object) -join ','
 Check ($listed -eq (($files | Sort-Object) -join ',')) "it holds the executable and the licences ($listed)"
 Check ((Get-FileHash (Join-Path $unpacked 'stellarr-desktop.exe')).Hash -eq (Get-FileHash $exe).Hash) 'its executable is the build'
+if ($engine) {
+    Check ((Get-FileHash (Join-Path $unpacked 'stellarr-engine-helper.exe')).Hash -eq (Get-FileHash $helper).Hash) 'its engine helper is the build'
+    foreach ($file in $engineFiles) { Check (Test-Path (Join-Path $unpacked "engine\$file")) "it holds engine\$file" }
+    Check (-not (Test-Path (Join-Path $unpacked 'engine\bootstrap.exe'))) 'it leaves out CEF''s bootstrap executable'
+}
 Remove-Item -Recurse $unpacked
 
 Write-Host '== Install'
@@ -149,6 +159,10 @@ Check (-not (Test-Path $dir)) 'no earlier install'
 Install
 foreach ($file in $files + 'Uninstall.exe') { Check (Test-Path (Join-Path $dir $file)) "installed $file" }
 Check ((Get-FileHash $installed).Hash -eq (Get-FileHash $exe).Hash) 'the installed executable is the build'
+if ($engine) {
+    Check ((Get-FileHash (Join-Path $dir 'stellarr-engine-helper.exe')).Hash -eq (Get-FileHash $helper).Hash) 'the installed engine helper is the build'
+    foreach ($file in $engineFiles) { Check (Test-Path (Join-Path $dir "engine\$file")) "installed engine\$file" }
+}
 Check ((Get-Value $uninstallKey 'DisplayVersion') -eq $version) 'Apps shows the version'
 Check ((Get-Value $uninstallKey 'Publisher') -eq 'Stellarr') 'Apps shows the publisher'
 Check ((Get-Value $uninstallKey 'EstimatedSize') -gt 10000) "Apps shows the size ($(Get-Value $uninstallKey 'EstimatedSize') KB)"
