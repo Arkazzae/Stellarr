@@ -292,9 +292,9 @@ impl Win {
         wake: EventLoopProxy<crate::Wake>,
         first: Option<&gpu::Gpu>,
     ) -> Result<Self> {
-        let window = Arc::new(
-            events.create_window(attributes.with_visible(false).with_title(title.as_str()))?,
-        );
+        let window = Arc::new(events.create_window(brand(
+            attributes.with_visible(false).with_title(title.as_str()),
+        ))?);
         let adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(events, &window, wake.clone());
         window.set_visible(true);
@@ -1449,14 +1449,51 @@ impl ApplicationHandler<Wake> for App {
     }
 }
 
+/// The mark and the name every window shows the desktop: the Wayland app
+/// id and the X11 class are the one a .desktop file names in
+/// StartupWMClass, so all windows group under the app's launcher.
+fn brand(attributes: WindowAttributes) -> WindowAttributes {
+    let icon = stellarr_client::mascot::window_icon()
+        .and_then(|(w, h, rgba)| winit::window::Icon::from_rgba(rgba, w, h).ok());
+    #[cfg(windows)]
+    let attributes = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(
+        attributes,
+        icon.clone(),
+    );
+    #[cfg(target_os = "linux")]
+    let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
+        attributes,
+        instance::NAME,
+        instance::NAME,
+    );
+    attributes.with_window_icon(icon)
+}
+
+/// What `--version` prints, as command-line tools print theirs.
+fn version() -> String {
+    format!("stellarr-desktop {}", env!("CARGO_PKG_VERSION"))
+}
+
 fn main() -> std::process::ExitCode {
+    use std::io::Write;
+    // A windowless Windows build answers in the terminal it was started from.
+    let answer = || {
+        #[cfg(windows)]
+        stellarr_client::system::attach_console();
+    };
     let mode = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Mode::Interactive,
         [arg] if arg == "--smoke-test" => Mode::Smoke,
         [arg] if arg == "--benchmark" => Mode::Benchmark,
         [arg] if arg == "--idle" => Mode::Idle,
+        [arg] if arg == "--version" || arg == "-V" => {
+            answer();
+            let _ = writeln!(std::io::stdout(), "{}", version());
+            return std::process::ExitCode::SUCCESS;
+        }
         _ => {
-            eprintln!("Usage: stellarr-desktop [--smoke-test | --benchmark | --idle]");
+            answer();
+            eprintln!("Usage: stellarr-desktop [--smoke-test | --benchmark | --idle | --version]");
             return std::process::ExitCode::from(2);
         }
     };

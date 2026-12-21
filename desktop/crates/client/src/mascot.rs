@@ -46,8 +46,33 @@ art!(
     "41-avatar-online" "104",
 );
 
+/// The app's mark for title bars and window switchers, from the web's
+/// install icon, at a size every desktop takes as it is.
+pub fn window_icon() -> Option<(u32, u32, Vec<u8>)> {
+    const SIDE: u32 = 64;
+    let image = image::load_from_memory_with_format(
+        include_bytes!("../../../../web/public/pwa/icon-192.png"),
+        image::ImageFormat::Png,
+    )
+    .ok()?;
+    let small = image::imageops::resize(
+        &image.into_rgba8(),
+        SIDE,
+        SIDE,
+        image::imageops::FilterType::Triangle,
+    );
+    Some((SIDE, SIDE, small.into_raw()))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_window_icon_is_the_install_icon_at_64() {
+        let (w, h, rgba) = super::window_icon().unwrap();
+        assert_eq!((w, h, rgba.len()), (64, 64, 64 * 64 * 4));
+        assert!(rgba.chunks(4).any(|p| p[3] == 255));
+    }
+
     #[test]
     fn every_account_picture_decodes_at_its_web_size() {
         for name in ["61-launch-mission", "70-launch-party"] {

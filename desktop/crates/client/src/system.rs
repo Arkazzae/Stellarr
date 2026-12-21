@@ -107,6 +107,23 @@ fn known_downloads() -> Option<PathBuf> {
     found.filter(|p| p.is_absolute())
 }
 
+/// Lets a windowless build print to the terminal it was started from, as
+/// `--version` does. Output a script redirected stays where it was sent;
+/// started any other way, the text goes nowhere.
+#[cfg(windows)]
+pub fn attach_console() {
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE},
+    };
+    // SAFETY: reads this process's standard output handle.
+    let out = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if out.is_null() || out == INVALID_HANDLE_VALUE {
+        // SAFETY: takes a process id constant; failing leaves output as it was.
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    }
+}
+
 /// The language of Windows' own interface, as a LANGID.
 #[cfg(windows)]
 pub fn ui_language() -> u16 {
