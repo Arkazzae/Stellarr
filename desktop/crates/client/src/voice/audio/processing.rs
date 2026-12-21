@@ -7,7 +7,7 @@ use sonora::{
 };
 use std::collections::VecDeque;
 use stellarr_denoise::detector::{self, Detector, Options, QUANTUM};
-use stellarr_denoise::{Rnnoise, Speex};
+use stellarr_denoise::{Gtcrn, Rnnoise, Speex};
 
 /// Noise suppression, as the web names and stores its modes.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -20,8 +20,6 @@ pub(in crate::voice) enum Noise {
     #[default]
     Browser,
     Rnnoise,
-    /// Listed as on the web, which runs GTCRN in a worklet. It has no engine
-    /// here yet, so choosing it runs the built-in suppressor.
     Gtcrn,
     Speex,
     Off,
@@ -42,10 +40,9 @@ impl Noise {
     pub fn at(index: u8) -> Option<Self> {
         Self::ORDER.get(usize::from(index)).copied()
     }
-    /// Whether the built-in suppressor runs: for its own mode, and for GTCRN
-    /// in its place.
+    /// Whether the built-in suppressor runs.
     fn built_in(self) -> bool {
-        matches!(self, Self::Browser | Self::Gtcrn)
+        self == Self::Browser
     }
 }
 
@@ -115,6 +112,7 @@ pub(super) struct Capture {
     front: Option<Box<AudioProcessing>>,
     gain: f32,
     rnnoise: Option<Box<Rnnoise>>,
+    gtcrn: Option<Box<GtcrnFrames>>,
     quanta: Box<Quanta>,
     sensitivity: u8,
 }
@@ -164,6 +162,55 @@ impl Quanta {
                 } else {
                     self.output.extend(self.quantum);
                 }
+                self.filled = 0;
+            }
+        }
+        for y in frame.iter_mut() {
+            *y = self.output.pop_front().unwrap_or(0.);
+        }
+    }
+}
+/// GTCRN cleans 16 ms frames, of which a 20 ms frame holds 1.25. Each one is
+/// cleaned once it is whole, and the cleaned audio waits in `output` behind
+/// the least silence that never leaves a 20 ms frame short.
+struct GtcrnFrames {
+    engine: Gtcrn,
+    frame: [f32; Gtcrn::FRAME],
+    filled: usize,
+    output: VecDeque<f32>,
+}
+/// The most a run of 20 ms frames leaves waiting in a part-filled GTCRN
+/// frame: 576 samples, 12 ms. With the quanta's 64 after it, GTCRN's audio
+/// is as late as the web's worklet makes it, five quanta.
+const GTCRN_DELAY: usize = {
+    let (mut rest, mut most, mut frames) = (0, 0, 0);
+    while frames < Gtcrn::FRAME {
+        rest = (rest + N) % Gtcrn::FRAME;
+        if rest > most {
+            most = rest;
+        }
+        frames += 1;
+    }
+    most
+};
+impl GtcrnFrames {
+    fn new() -> Self {
+        let mut output = VecDeque::with_capacity(GTCRN_DELAY + N + Gtcrn::FRAME);
+        output.extend([0.; GTCRN_DELAY]);
+        Self {
+            engine: Gtcrn::new(),
+            frame: [0.; Gtcrn::FRAME],
+            filled: 0,
+            output,
+        }
+    }
+    fn process(&mut self, frame: &mut [f32; N]) {
+        for &x in frame.iter() {
+            self.frame[self.filled] = x;
+            self.filled += 1;
+            if self.filled == Gtcrn::FRAME {
+                self.engine.process(&mut self.frame);
+                self.output.extend(self.frame);
                 self.filled = 0;
             }
         }
@@ -225,6 +272,7 @@ impl Capture {
             front,
             gain: 1.,
             rnnoise: (t.noise == Noise::Rnnoise).then(|| Box::new(Rnnoise::new())),
+            gtcrn: (t.noise == Noise::Gtcrn).then(|| Box::new(GtcrnFrames::new())),
             quanta: Box::new(Quanta::new(t.noise == Noise::Speex, detector)),
             sensitivity: t.vad_sensitivity,
         };
@@ -296,6 +344,9 @@ impl Capture {
             for block in frame.as_chunks_mut::<{ Rnnoise::FRAME }>().0 {
                 r.process(block);
             }
+        }
+        if let Some(g) = &mut self.gtcrn {
+            g.process(frame);
         }
         self.quanta.detector.hold(held);
         self.quanta.process(frame);
@@ -583,11 +634,10 @@ mod tests {
         let full = Capture::new(Tuning::default(), false);
         assert!(full.front.is_some() && full.quanta.detector.gates());
         let off = Capture::new(bare(Noise::Off), false);
-        assert!(off.front.is_none() && off.rnnoise.is_none() && off.quanta.speex.is_none());
-        assert!(!off.quanta.detector.shapes());
-        // GTCRN has no engine here: it runs the built-in suppressor.
+        assert!(off.front.is_none() && off.rnnoise.is_none() && off.gtcrn.is_none());
+        assert!(off.quanta.speex.is_none() && !off.quanta.detector.shapes());
         let gtcrn = Capture::new(bare(Noise::Gtcrn), false);
-        assert!(gtcrn.front.is_some() && gtcrn.rnnoise.is_none() && gtcrn.quanta.speex.is_none());
+        assert!(gtcrn.front.is_none() && gtcrn.gtcrn.is_some() && gtcrn.rnnoise.is_none());
     }
     #[test]
     fn the_engines_put_out_what_they_make_of_the_frames() {
@@ -609,7 +659,20 @@ mod tests {
             rnnoise.process(&mut block);
             cleaned.extend(block.map(|v| v.clamp(-1., 1.)));
         }
-        for (noise, expected) in [(Noise::Speex, expected), (Noise::Rnnoise, cleaned)] {
+        // GTCRN's frames wait behind their own silence, then the quanta's.
+        let mut gtcrn = Gtcrn::new();
+        let mut network = vec![0.; GTCRN_DELAY + QUANTA_DELAY];
+        for chunk in input.as_chunks::<{ Gtcrn::FRAME }>().0 {
+            let mut frame = *chunk;
+            gtcrn.process(&mut frame);
+            network.extend(frame.map(|v| v.clamp(-1., 1.)));
+        }
+        let engines = [
+            (Noise::Speex, expected),
+            (Noise::Rnnoise, cleaned),
+            (Noise::Gtcrn, network),
+        ];
+        for (noise, expected) in engines {
             let mut p = Capture::new(only(noise), false);
             let mut out = vec![];
             for chunk in input.as_chunks::<N>().0 {
