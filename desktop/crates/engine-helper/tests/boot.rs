@@ -84,14 +84,21 @@ fn the_engine_starts_and_paints_the_host_page() {
 /// sandbox a renderer has a PID namespace of its own and a seccomp filter.
 /// `STELLARR_ENGINE_SANDBOX_EXPECTED`, `on` or `off`, names what this
 /// machine gives: the CI runner allows the namespaces, Ubuntu 24.04 refuses
-/// them to a program without an AppArmor profile.
+/// them to a program without an AppArmor profile. `required` asks for the
+/// sandbox as the deb and rpm do, for the installed helper under its
+/// profile.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR"]
 fn a_tried_sandbox_runs_where_the_system_allows_it() {
+    let expected = std::env::var("STELLARR_ENGINE_SANDBOX_EXPECTED").unwrap_or_default();
     let mut run = Run::start(
         "sandbox",
-        Sandbox::Try,
+        if expected == "required" {
+            Sandbox::On
+        } else {
+            Sandbox::Try
+        },
         &["host-resolver-rules=MAP * ~NOTFOUND".into()],
     )
     .unwrap();
@@ -147,9 +154,9 @@ fn a_tried_sandbox_runs_where_the_system_allows_it() {
         );
     }
     eprintln!("sandbox tried: {}", if sandboxed { "on" } else { "off" });
-    match std::env::var("STELLARR_ENGINE_SANDBOX_EXPECTED").as_deref() {
-        Ok("on") => assert!(sandboxed, "the sandbox should run here"),
-        Ok("off") => assert!(!sandboxed, "the kernel should refuse the sandbox here"),
+    match expected.as_str() {
+        "on" | "required" => assert!(sandboxed, "the sandbox should run here"),
+        "off" => assert!(!sandboxed, "the kernel should refuse the sandbox here"),
         _ => {}
     }
     assert!(

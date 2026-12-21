@@ -9,7 +9,9 @@
 # test-key.asc. EXPECT_PROFILE=loaded or absent checks the AppArmor profile of
 # the engine helper on a machine with AppArmor; containers have none.
 # VALIDATE_METADATA=1 also checks the installed desktop entry and AppStream
-# file with the system's validators.
+# file with the system's validators. ENGINE_TEST names the engine helper's
+# boot test, built elsewhere, to start the installed helper in the sandbox
+# the package requires.
 # Installing and removing packages changes the system: run it only on a
 # throwaway machine.
 set -euo pipefail
@@ -133,6 +135,16 @@ kill "$xvfb" 2>/dev/null || true
 echo "$output"
 (( status == 0 )) && grep -q '^smoke-test OK' <<< "$output" ||
     fail "the installed app's smoke test ended with $status"
+
+# The installed helper, from its real path and so under its profile where
+# there is one, in the sandbox the package requires.
+if [[ -n ${ENGINE_TEST:-} && -f $lib/stellarr-engine-helper ]]; then
+    (cd /tmp && "${run[@]}" env STELLARR_ENGINE_HELPER="$lib/stellarr-engine-helper" \
+        STELLARR_ENGINE_DIR="$lib/engine" STELLARR_ENGINE_SANDBOX_EXPECTED=required \
+        STELLARR_ENGINE_SWITCHES='ozone-platform=headless;disable-gpu-compositing;enable-unsafe-swiftshader' \
+        "$ENGINE_TEST" --ignored --exact a_tried_sandbox_runs_where_the_system_allows_it --nocapture) ||
+        fail 'the installed engine helper did not start in its sandbox'
+fi
 
 # Remove it again.
 case $format in

@@ -212,6 +212,12 @@ jobs:
             done
             exit 1
           fi
+          # The same boot test starts the helper the deb installs, on the
+          # systems the deb and rpm are installed on.
+          test=$(cargo test --locked -p stellarr-engine-helper --test boot --no-run --message-format=json |
+            jq -r 'select(.profile.test == true and .target.name == "boot") | .executable')
+          mkdir -p target/install-test
+          cp "$test" target/install-test/engine-boot-test
       - name: Install the deb and rpm tools
         if: runner.os == 'Linux'
         timeout-minutes: 15
@@ -384,6 +390,10 @@ jobs:
           if [[ $EXPECT_PROFILE == loaded ]]; then
             # As on a desktop install of Ubuntu 24.04, whatever the runner sets.
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          fi
+          if [[ -f ../packages/engine-boot-test ]]; then
+            chmod +x ../packages/engine-boot-test
+            export ENGINE_TEST=$PWD/../packages/engine-boot-test
           fi
           bash packaging/linux/install-test.sh ../packages
       - name: Install, run and remove in a container
