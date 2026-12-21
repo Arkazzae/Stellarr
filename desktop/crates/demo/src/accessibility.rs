@@ -120,6 +120,16 @@ impl Snapshot {
         tree
     }
 
+    /// While the app opens on another server and its outline stands for it.
+    pub fn opening(scale: f64, w: u32, h: u32) -> Self {
+        let mut tree = Self::new(scale, None, None);
+        tree.opens(w, h);
+        tree
+    }
+    pub(super) fn opens(&mut self, w: u32, h: u32) {
+        self.notice(Rect::new(0, 0, w, h), web!("app.loading"), Live::Polite)
+    }
+
     pub fn same_scope(&self, other: &Self) -> bool {
         self.scope == other.scope
     }

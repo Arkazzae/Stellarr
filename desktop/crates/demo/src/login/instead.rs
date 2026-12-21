@@ -4,7 +4,7 @@
 //! a browser's bar lets one on the web.
 use super::*;
 use crate::{
-    appearance::Appearance,
+    appearance::DeviceTheme,
     error_notice::{ErrorNotice, Hands, Laid},
     outline,
 };
@@ -172,10 +172,10 @@ impl Login {
         });
         [action].into_iter().chain(link).collect()
     }
-    pub(super) fn draw_instead(&self, s: &mut Surface) {
-        let tones = Appearance::initial().tones;
+    pub(super) fn draw_instead(&self, s: &mut Surface, theme: &DeviceTheme) {
+        let tones = &theme.tones;
         let Page::Stopped(stop) = self.page else {
-            return outline::draw(s, self.w, self.h, &tones);
+            return outline::draw(s, self.w, self.h, tones);
         };
         s.clear(CANVAS);
         let card = Card::of(stop);
@@ -186,7 +186,7 @@ impl Login {
             press: on(self.focus.pressed),
             focus: on(self.focus.focused),
         };
-        card.notice().paint(s, &laid, &tones, hands);
+        card.notice().paint(s, &laid, tones, hands);
         let Some(r) = link else { return };
         let hover = self.focus.hovered == Some(Id::Change);
         LINK.draw(
@@ -209,11 +209,7 @@ impl Login {
     pub(super) fn accessible_instead(&self, tree: &mut accessibility::Snapshot) {
         use accesskit::Live;
         match self.page {
-            Page::Loading => tree.notice(
-                Rect::new(0, 0, self.w, self.h),
-                web!("app.loading"),
-                Live::Polite,
-            ),
+            Page::Loading => tree.opens(self.w, self.h),
             Page::Stopped(stop) => {
                 let card = Card::of(stop);
                 let words = format!("{}. {}", card.title, card.message);

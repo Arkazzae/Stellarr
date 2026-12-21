@@ -132,10 +132,17 @@ impl Login {
         (hits, said)
     }
 
-    pub fn draw(&self, s: &mut Surface) {
-        if self.instead() {
-            return self.draw_instead(s);
-        }
+    /// Paints the page in the theme this device keeps.
+    pub fn draw(&self, s: &mut Surface, theme: &DeviceTheme) {
+        theme.paint(s, |s| {
+            if self.instead() {
+                self.draw_instead(s, theme)
+            } else {
+                self.draw_page(s)
+            }
+        })
+    }
+    fn draw_page(&self, s: &mut Surface) {
         s.clear(CANVAS);
         let g = self.geometry();
         if let Some(scene) = g.scene {
@@ -631,7 +638,7 @@ impl Login {
         // The form waits for what the instance offers, and after a sign-in
         // for the app, as the web's does.
         if self.checking() {
-            p.text(web!("auth.login.checking"), 14, FAINT, 21);
+            p.text(web!("auth.login.checking"), 14, BODY, 21);
             self.utility(p, false);
             return;
         }

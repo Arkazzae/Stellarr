@@ -11,6 +11,8 @@ mod presets;
 use presets::PRESETS;
 mod tones;
 pub(crate) use tones::Tones;
+mod device;
+pub use device::DeviceTheme;
 mod encryption;
 mod languages;
 mod notifications;

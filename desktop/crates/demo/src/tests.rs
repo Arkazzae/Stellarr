@@ -326,10 +326,10 @@ fn login_masks_and_drops_password_on_submission() {
     login.event(Event::Key(Key::Backspace));
     let mut a = Surface::new(320, 300);
     let mut b = Surface::new(320, 300);
-    login.draw(&mut a);
+    login.draw(&mut a, &DeviceTheme::default());
     login.event(Event::Key(Key::Backspace));
     login.event(Event::Text("ź".into()));
-    login.draw(&mut b);
+    login.draw(&mut b, &DeviceTheme::default());
     assert!(a.pixels() == b.pixels());
     let Some(LoginAction::Connect {
         password, username, ..

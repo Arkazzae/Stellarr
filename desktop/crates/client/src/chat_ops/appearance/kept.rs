@@ -41,6 +41,14 @@ pub fn read(path: &Path, account: &str) -> Option<Kept> {
         reset: entry["reset"] == true,
     })
 }
+/// The account used last on this device and what it showed.
+pub fn last(path: &Path) -> Option<(String, Theme)> {
+    let entry = accounts(path).into_iter().next()?;
+    Some((
+        entry["account"].as_str()?.to_owned(),
+        Theme::parse(&entry["here"]),
+    ))
+}
 /// Keeps one account's theme, whole or not at all.
 pub fn keep(path: &Path, account: &str, kept: &Kept) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
@@ -82,7 +90,9 @@ fn each_account_finds_its_own_theme_and_a_damaged_file_finds_none() {
     assert_eq!(read(&path, "ada"), Some(kept(3)));
     assert_eq!(read(&path, "bo"), Some(kept(2)));
     assert_eq!(read(&path, "cy"), None);
+    assert_eq!(last(&path), Some(("ada".into(), kept(3).here)));
     std::fs::write(&path, "[{").unwrap();
     assert_eq!(read(&path, "ada"), None);
+    assert_eq!(last(&path), None);
     std::fs::remove_dir_all(dir).unwrap();
 }

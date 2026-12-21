@@ -29,7 +29,7 @@ pub(super) struct Saving {
     sent: VecDeque<Change>,
     /// This device's copy, whose it is and what it last said.
     file: Option<(PathBuf, String)>,
-    written: Kept,
+    written: Option<Kept>,
 }
 
 impl ChatScene {
@@ -160,7 +160,10 @@ impl ChatScene {
         let s = &mut self.appearance.saving;
         s.held = kept.held.clone();
         s.reset = kept.reset;
-        s.written = kept.clone();
+        // The account used last colours the next first window, so another
+        // one's is written even when it is the same as before.
+        let last = kept::last(&path).is_some_and(|(id, _)| id == account);
+        s.written = last.then(|| kept.clone());
         s.file = Some((path, account.to_owned()));
         self.show_theme(kept.here);
     }
@@ -180,10 +183,10 @@ impl ChatScene {
             reset: s.reset || s.sent.iter().any(|c| c.reset),
         };
         if let Some((path, account)) = &s.file
-            && now != s.written
+            && s.written.as_ref() != Some(&now)
             && kept::keep(path, account, &now).is_ok()
         {
-            s.written = now;
+            s.written = Some(now);
         }
     }
 }
@@ -335,6 +338,23 @@ mod tests {
         c.receive_theme(Some(Theme::default()));
         assert_eq!(preset(&c), 0);
         assert_eq!(c.theme_deadline(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn the_account_used_last_colours_the_next_window() {
+        let dir = std::env::temp_dir().join(stellarr_client::new_message_id());
+        let path = dir.join("appearance.json");
+        // Coming back counts, though nothing about the theme changed.
+        for (account, preset) in [("ada", 1), ("bo", 2), ("ada", 1)] {
+            let mut c = scene(1280, 800);
+            c.kept_theme(Some(path.clone()), account);
+            let theme = Theme {
+                preset,
+                ..Default::default()
+            };
+            c.receive_theme(Some(theme.clone()));
+            assert_eq!(kept::last(&path), Some((account.into(), theme)));
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

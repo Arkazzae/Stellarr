@@ -2,7 +2,7 @@ use crate::drafts::{Mirror, Rooms};
 use crate::notices::Place;
 use crate::{Cause, both};
 use std::env;
-use stellarr_client::chat_ops::appearance::better_discord::Ask;
+use stellarr_client::chat_ops::appearance::{Theme, better_discord::Ask};
 use stellarr_client::images::{Frame, PhotoResult};
 use stellarr_client::live::{Page, Read, Target};
 use stellarr_client::tr;
@@ -12,7 +12,7 @@ use stellarr_client::{
 use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
 use stellarr_demo::{
-    Action, Advance, ChatScene, Cursor, Event, Follow, Login, LoginAction, Windows,
+    Action, Advance, ChatScene, Cursor, DeviceTheme, Event, Follow, Login, LoginAction, Windows,
 };
 use stellarr_ui::{motion::Reduce, paint::Surface};
 use winit::event_loop::EventLoopProxy;
@@ -29,6 +29,13 @@ pub fn choose_locale() {
         language::system(),
     );
     stellarr_demo::language::sign_in(locale);
+}
+
+/// The theme this device showed last, whoever was signed in.
+fn last_theme() -> Theme {
+    use stellarr_client::chat_ops::appearance::kept;
+    let last = kept::location().and_then(|path| kept::last(&path));
+    last.map(|(_, theme)| theme).unwrap_or_default()
 }
 
 /// Leaving a channel marks it read, as the web does, whether or not its
@@ -318,9 +325,10 @@ struct Attempt {
 pub struct Session {
     notices: crate::notices::Notices,
     icon: crate::notices::Icon,
-    light: bool,
     /// Whether a finger is the main pointer.
     coarse: bool,
+    /// The theme this device keeps, for what shows without a signed-in app.
+    theme: DeviceTheme,
     login: Option<Login>,
     chat: Option<ChatScene>,
     client: Option<Client>,
@@ -360,8 +368,11 @@ pub struct Session {
 
 impl Session {
     pub fn snapshot(&self, scale: f64, visible: bool) -> Snapshot {
-        if !visible || self.signing_out || self.switching {
+        if !visible || self.signing_out {
             return Snapshot::new(scale, None, None);
+        }
+        if self.switching {
+            return Snapshot::opening(scale, self.w, self.h);
         }
         Snapshot::new(scale, self.login.as_ref(), self.chat.as_ref())
     }
@@ -371,7 +382,7 @@ impl Session {
     }
 
     pub fn shortcut_scene(&mut self) -> Option<&mut ChatScene> {
-        if self.login.is_some() {
+        if self.login.is_some() || self.signing_out {
             return None;
         }
         self.chat.as_mut()
@@ -472,8 +483,8 @@ impl Session {
             h,
             notices: Default::default(),
             icon: Default::default(),
-            light: false,
             coarse: false,
+            theme: DeviceTheme::new(last_theme()),
             wake,
             login: (!demo).then(|| {
                 if smoke {
@@ -680,6 +691,9 @@ impl Session {
             .map_or_else(Advance::default, |c| c.advance(now))
     }
     pub fn cursor(&self) -> Cursor {
+        if self.switching || self.signing_out {
+            return Cursor::Default;
+        }
         self.login
             .as_ref()
             .map(Login::cursor)
@@ -694,7 +708,7 @@ impl Session {
         }
     }
     pub fn scheme(&mut self, light: bool) {
-        self.light = light;
+        self.theme.scheme(light);
         if let Some(chat) = &mut self.chat {
             chat.system_scheme(light);
         }
@@ -712,8 +726,10 @@ impl Session {
         }
     }
     pub fn draw(&self, s: &mut Surface) {
-        if let Some(login) = &self.login {
-            login.draw(s)
+        if self.switching {
+            self.theme.outline(s, self.w, self.h)
+        } else if let Some(login) = &self.login {
+            login.draw(s, &self.theme)
         } else if let Some(chat) = &self.chat {
             chat.draw(s)
         }
@@ -1247,6 +1263,7 @@ impl Session {
                     );
                     if client.command(Command::Server(self.servers[i].clone())) {
                         chat.leave_voice();
+                        self.theme.follow(chat);
                         self.switching = true;
                         return true;
                     }
@@ -1331,14 +1348,11 @@ impl Session {
                     client.command(Command::Appearance(Box::new(change)));
                 }
                 if client.command(Command::Logout) {
+                    // The app stays as it is until the worker is done, and
+                    // what was being written is no longer kept.
                     chat.leave_voice();
                     self.signing_out = true;
-                    self.chat = None;
-                    self.attempts.clear();
-                    self.ids.clear();
-                    let mut login = Self::form(self.w, self.h);
-                    login.error(tr!("Wylogowywanie…", "Signing out…", "Abmeldung…"));
-                    self.login = Some(login);
+                    self.drafts = Mirror::fresh();
                 } else {
                     chat.notice(busy())
                 }
@@ -1564,6 +1578,7 @@ impl Session {
         // Nothing can be sent any more, but this device keeps the theme.
         if let Some(chat) = &mut self.chat {
             chat.flush_theme();
+            self.theme.follow(chat);
         }
         self.switching = false;
         self.open_after = None;
@@ -1802,7 +1817,12 @@ impl Session {
             // takes the drafts of the one behind.
             Update::Status("Opening") => match &mut self.login {
                 Some(login) => login.opening(),
-                None => self.login = Some(Login::waiting(self.w, self.h, self.origin.clone())),
+                None => {
+                    if let Some(chat) = &self.chat {
+                        self.theme.follow(chat)
+                    }
+                    self.login = Some(Login::waiting(self.w, self.h, self.origin.clone()))
+                }
             },
             Update::Stopped(stop) => {
                 if self.chat.is_some() {
@@ -1885,8 +1905,8 @@ impl Session {
                     .collect::<Vec<_>>();
                 let (ids, names) = servers.into_iter().map(|v| (v.id, v.name)).unzip();
                 self.servers = ids;
-                chat.system_scheme(self.light);
                 chat.pointer_coarse(self.coarse);
+                chat.system_scheme(self.theme.system_light());
                 if let Some(old) = &mut previous {
                     chat.adopt_theme(old);
                 } else {
@@ -2341,6 +2361,7 @@ impl Session {
         }
         if self.live
             && !self.switching
+            && !self.signing_out
             && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
             && self.servers.get(chat.active_server()).is_some()
         {
@@ -2356,7 +2377,8 @@ impl Session {
     }
     /// Reads again what is open or counted and has changed since.
     fn refresh_views(&mut self) {
-        if let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+        if !self.signing_out
+            && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
             && let Some(server) = self.servers.get(chat.active_server())
         {
             chat.refresh_open_views(client, &self.me, server, &self.ids);

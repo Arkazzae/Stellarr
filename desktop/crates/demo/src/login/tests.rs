@@ -163,7 +163,7 @@ fn enrollment_requires_explicit_choice_and_backup_acknowledgment() {
     login.enrollment(Enrollment::Save(vec![Secret::new("A".repeat(31)); 10]));
     assert!(login.event(Event::Key(Key::Escape)).is_none());
     let mut surface = Surface::new(320, 300);
-    login.draw(&mut surface);
+    login.draw(&mut surface, &DeviceTheme::default());
     assert!(click(&mut login, Id::Submit).is_none());
     assert_eq!(login.focus.focused, Some(Id::Saved));
     login.event(Event::Text(" ".into()));
@@ -1242,7 +1242,7 @@ fn every_page_fits_at_web_widths_in_three_languages() {
         for (w, h) in [(320, 300), (320, 640), (680, 900), (1280, 800)] {
             for login in sample_pages(w, h) {
                 let mut list = Surface::recorder(w, h);
-                login.draw(&mut list);
+                login.draw(&mut list, &DeviceTheme::default());
                 let pictures = list
                     .commands()
                     .iter()
@@ -1443,10 +1443,10 @@ fn first_frame_cost() {
         let login = Login::new(1280, 800, String::new());
         let built = start.elapsed();
         let mut list = Surface::recorder(1280, 800);
-        login.draw(&mut list);
+        login.draw(&mut list, &DeviceTheme::default());
         let recorded = start.elapsed();
         let mut cpu = Surface::new(1280, 800);
-        login.draw(&mut cpu);
+        login.draw(&mut cpu, &DeviceTheme::default());
         samples.push([built, recorded - built, start.elapsed() - recorded]);
     }
     let cold = samples.remove(0);
@@ -1484,7 +1484,7 @@ fn preview_account() {
                     login.scroll = login.max_scroll();
                 }
                 let mut surface = Surface::new(w, h);
-                login.draw(&mut surface);
+                login.draw(&mut surface, &DeviceTheme::default());
                 let mut file = std::io::BufWriter::new(
                     std::fs::File::create(dir.join(format!("{tag}-{name}-{w}.ppm"))).unwrap(),
                 );
