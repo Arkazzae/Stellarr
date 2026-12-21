@@ -1,31 +1,18 @@
 //! A time for the draft of a plain conversation, as the web's composer
 //! keeps one: the schedule popover over the field picks it, the chip in the
 //! field shows it until the message goes, and the send button says
-//! **Zaplanuj** while it is set.
-//!
-//! The popover is modal, as on the web: the keyboard starts on the chosen
-//! day, Tab stays inside it, and Escape or a press beside it cancels.
-//! **Zaplanuj** gives the draft its time; nothing is sent until the draft is.
+//! **Zaplanuj** while it is set. The popover and the chip are the channel's
+//! and the thread's, in `chat_ops::agenda::when`.
 use super::*;
-use crate::chat_ops::agenda::picker::{self, Hit, Part, Picker};
+#[cfg(test)]
+use crate::chat_ops::agenda::picker::{Hit, Part};
+use crate::chat_ops::agenda::when::Card;
+pub(super) use crate::chat_ops::agenda::when::Spot;
+use crate::chat_ops::agenda::when::{Outcome, When};
+#[cfg(test)]
+use crate::chat_ops::agenda::when::{ROOM_FOR_TIME, STRIP};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 use stellarr_client::social::Plan;
-
-/// The popover's controls, in the web's Tab order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Spot {
-    Pick(Part),
-    Cancel,
-    Confirm,
-}
-
-pub(super) struct When {
-    pub picker: Picker,
-    /// Where the keyboard is; it opens on the chosen day.
-    pub focus: Spot,
-    down: Option<Spot>,
-    hover: Option<Spot>,
-}
 
 /// What the draft holds for later.
 #[derive(Default)]
@@ -34,54 +21,6 @@ pub(super) struct Later {
     pub at: Option<Timestamp>,
     /// The popover choosing it.
     pub when: Option<Box<When>>,
-}
-
-/// Where the popover stands: its card, the month and time inside it, and
-/// the two buttons at its foot.
-pub(super) struct Card {
-    pub frame: Rect,
-    pub area: Rect,
-    pub cancel: Rect,
-    pub confirm: Rect,
-}
-
-/// Over the field the popover keeps this far from what stands on the box:
-/// the web's 8 px under the form and the form's 4 px above the box.
-const GAP: i32 = 12;
-/// Under this width the popover spans the field, as on a phone.
-const NARROW: u32 = 768;
-/// A field narrower than this keeps the chip over the box, as the web's
-/// form does when its row has no room for the time beside the words.
-pub(super) const ROOM_FOR_TIME: u32 = 640;
-/// The chip's strip over the box: 28 px and the 6 px under it.
-pub(super) const STRIP: i32 = 34;
-
-impl When {
-    fn new(initial: Option<Timestamp>) -> Self {
-        Self {
-            picker: Picker::schedule(clock::zone(), None, initial),
-            focus: Spot::Pick(Part::Grid),
-            down: None,
-            hover: None,
-        }
-    }
-    /// Tab's stops: the month's arrows while they can move, the grid, the
-    /// time, **Anuluj**, and **Zaplanuj** while the time can be taken.
-    fn order(&self) -> Vec<Spot> {
-        let p = &self.picker;
-        let mut list = Vec::with_capacity(6);
-        if p.can_back() {
-            list.push(Spot::Pick(Part::Prev));
-        }
-        if p.can_on() {
-            list.push(Spot::Pick(Part::Next));
-        }
-        list.extend([Spot::Pick(Part::Grid), Spot::Pick(Part::Time), Spot::Cancel]);
-        if p.checked().is_ok() {
-            list.push(Spot::Confirm);
-        }
-        list
-    }
 }
 
 impl ChatScene {
@@ -113,76 +52,24 @@ impl ChatScene {
         let when = self.dm_when()?;
         let a = self.social_area();
         let row = self.dm_row(a.x, a.width);
-        let f = row.frame;
-        let (x, width) = if self.geometry.w < NARROW {
-            (f.x - 4, f.width + 8)
-        } else {
-            let width = self.geometry.w.saturating_sub(32).min(320);
-            (f.x + f.width as i32 - width as i32, width)
-        };
-        let inner = width.saturating_sub(28).max(1);
-        let tall = when.picker.height(inner);
-        let height = 14 + tall + 12 + 34 + 14;
-        let top = f.y - row.strip - self.dm_waiting_reserve() - GAP;
-        let y = (top - height as i32).max(8);
-        let foot = y + 14 + tall as i32 + 12;
-        let right = x + width as i32 - 14;
-        let confirm = picker::button_width(web!("composer.schedule.confirm"));
-        let cancel = picker::button_width(web!("common.cancel"));
-        let confirm = Rect::new(right - confirm as i32, foot, confirm, 34);
-        Some(Card {
-            frame: Rect::new(x, y, width, height),
-            area: Rect::new(x + 14, y + 14, inner, tall),
-            cancel: Rect::new(confirm.x - 8 - cancel as i32, foot, cancel, 34),
-            confirm,
-        })
+        let over = row.frame.y - row.strip - self.dm_waiting_reserve();
+        Some(when.card(row.frame, over, self.geometry.w))
     }
     /// The popover's controls for the accessibility tree, in Tab's order.
     pub(super) fn dm_when_controls(&self) -> Option<Vec<(Button, Rect, &'static str)>> {
         let when = self.dm_when()?;
         let card = self.dm_when_card()?;
-        let p = &when.picker;
-        let area = card.area;
-        let prev = Rect::new(area.x + area.width as i32 - 62, area.y, 30, picker::HEAD);
-        let next = Rect::new(area.x + area.width as i32 - 30, area.y, 30, picker::HEAD);
-        let grid_top = area.y + picker::HEAD as i32 + 12;
-        let time = p.time_rect(area);
-        let grid = Rect::new(
-            area.x,
-            grid_top,
-            area.width,
-            (time.y - 12 - grid_top).max(0) as u32,
-        );
-        let list = when
-            .order()
-            .into_iter()
-            .map(|spot| {
-                let (r, label) = match spot {
-                    Spot::Pick(Part::Prev) => (prev, web!("composer.schedule.previousMonth")),
-                    Spot::Pick(Part::Next) => (next, web!("composer.schedule.nextMonth")),
-                    Spot::Pick(Part::Grid) => (grid, ""),
-                    Spot::Pick(Part::Time) => (time, web!("composer.schedule.time")),
-                    Spot::Cancel => (card.cancel, web!("common.cancel")),
-                    Spot::Confirm => (card.confirm, web!("composer.schedule.confirm")),
-                };
-                (Button::When(spot), r, label)
-            })
-            .collect();
-        Some(list)
+        let list = when.controls(&card);
+        Some(
+            list.into_iter()
+                .map(|(spot, r, label)| (Button::When(spot), r, label))
+                .collect(),
+        )
     }
     /// The chosen day as the web names the grid's focused button:
     /// "poniedziałek, 30 listopada 2026".
     pub(super) fn dm_when_day(&self) -> Option<String> {
-        let day = self.dm_when()?.picker.day;
-        let i = clock::weekday(day);
-        let locale = language::current();
-        let weekday = match locale {
-            language::Locale::Pl => clock::PL_WEEKDAYS[i],
-            language::Locale::En => clock::EN_WEEKDAYS[i],
-            language::Locale::De => clock::DE_WEEKDAYS[i],
-        };
-        let date = clock::day_month(day, locale);
-        Some(format!("{weekday}, {date} {}", day.year()))
+        Some(self.dm_when()?.day_name())
     }
     /// Takes every event while the popover is open. A press beside it, or
     /// Escape, cancels; the field keeps the time it had.
@@ -191,111 +78,22 @@ impl ChatScene {
             self.social.later.when = None;
             return false;
         };
+        if let Event::Move(x, y) = e {
+            self.pointer = Some((*x, *y));
+        }
         let pointer = self.pointer;
         let Some(when) = self.social.later.when.as_deref_mut() else {
             return false;
         };
-        let spot_at = |x: i32, y: i32, when: &When| {
-            if card.cancel.contains(x, y) {
-                return Some(Spot::Cancel);
+        match when.event(e, &card, pointer) {
+            Outcome::Open => {}
+            Outcome::Cancelled => self.close_dm_when(),
+            Outcome::Chosen(at) => {
+                self.social.later.at = Some(at);
+                self.close_dm_when();
             }
-            if card.confirm.contains(x, y) {
-                return Some(Spot::Confirm);
-            }
-            match when.picker.hit(card.area, x, y) {
-                Some(Hit::Part(part)) => Some(Spot::Pick(part)),
-                _ => None,
-            }
-        };
-        let focus = when.focus;
-        match e {
-            Event::Move(x, y) => {
-                self.pointer = Some((*x, *y));
-                when.hover = spot_at(*x, *y, when);
-            }
-            Event::Leave | Event::Blur => {
-                when.hover = None;
-                when.down = None;
-            }
-            Event::Down => {
-                let Some((x, y)) = pointer else { return true };
-                if !card.frame.contains(x, y) {
-                    self.close_dm_when();
-                    return true;
-                }
-                when.down = None;
-                match when.picker.hit(card.area, x, y) {
-                    Some(Hit::Part(Part::Prev)) => when.down = Some(Spot::Pick(Part::Prev)),
-                    Some(Hit::Part(Part::Next)) => when.down = Some(Spot::Pick(Part::Next)),
-                    Some(Hit::Part(part)) => when.focus = Spot::Pick(part),
-                    Some(Hit::Day(day)) => {
-                        if when.picker.choose(day) {
-                            when.focus = Spot::Pick(Part::Grid);
-                        }
-                    }
-                    None => when.down = spot_at(x, y, when),
-                }
-            }
-            Event::Up => {
-                let down = when.down.take();
-                if let (Some(spot), Some((x, y))) = (down, pointer)
-                    && spot_at(x, y, when) == Some(spot)
-                {
-                    self.press_dm_when(spot);
-                }
-            }
-            Event::Tab { reverse } => {
-                let order = when.order();
-                let n = order.len();
-                let at = order.iter().position(|s| *s == focus);
-                let next = match (at, reverse) {
-                    (Some(i), false) => (i + 1) % n,
-                    (Some(i), true) => (i + n - 1) % n,
-                    (None, false) => 0,
-                    (None, true) => n - 1,
-                };
-                when.focus = order[next];
-            }
-            Event::Key(Key::Escape) => self.close_dm_when(),
-            Event::Key(Key::Enter | Key::Submit) => self.press_dm_when(focus),
-            Event::Text(v) if v == " " && focus != Spot::Pick(Part::Time) => {
-                self.press_dm_when(focus)
-            }
-            Event::Text(v) if focus == Spot::Pick(Part::Time) => when.picker.text(v),
-            Event::Key(
-                k @ (Key::Left
-                | Key::Right
-                | Key::Home
-                | Key::End
-                | Key::Backspace
-                | Key::Delete
-                | Key::SelectAll),
-            ) if focus == Spot::Pick(Part::Time) => when.picker.edit(*k),
-            Event::Key(k) => {
-                if let Spot::Pick(part) = focus {
-                    when.picker.key(part, *k);
-                }
-            }
-            _ => {}
         }
         true
-    }
-    fn press_dm_when(&mut self, spot: Spot) {
-        let Some(when) = self.social.later.when.as_deref_mut() else {
-            return;
-        };
-        match spot {
-            Spot::Pick(Part::Prev) => when.picker.shift(-1),
-            Spot::Pick(Part::Next) => when.picker.shift(1),
-            Spot::Pick(part) => when.focus = Spot::Pick(part),
-            Spot::Cancel => self.close_dm_when(),
-            Spot::Confirm => {
-                if let Ok(at) = when.picker.checked() {
-                    self.social.later.at = Some(at);
-                    self.close_dm_when();
-                }
-            }
-        }
     }
     /// Back to the field, where typing goes on.
     fn close_dm_when(&mut self) {
@@ -344,29 +142,8 @@ impl ChatScene {
         true
     }
     pub(super) fn paint_dm_when(&self, s: &mut Surface) {
-        let (Some(when), Some(card)) = (self.dm_when(), self.dm_when_card()) else {
-            return;
-        };
-        s.rounded(card.frame, 12, PANEL);
-        s.border(card.frame, 12, 1, LINE);
-        let part = match when.focus {
-            Spot::Pick(part) => Some(part),
-            _ => None,
-        };
-        when.picker.draw(s, card.area, part);
-        let blocked = when.picker.checked().is_err();
-        for (spot, r, label, style) in [
-            (Spot::Cancel, card.cancel, web!("common.cancel"), 1),
-            (
-                Spot::Confirm,
-                card.confirm,
-                web!("composer.schedule.confirm"),
-                0,
-            ),
-        ] {
-            let lit = when.focus == spot || when.hover == Some(spot);
-            let dim = spot == Spot::Confirm && blocked;
-            picker::button(s, r, label, style, lit && !dim, dim);
+        if let (Some(when), Some(card)) = (self.dm_when(), self.dm_when_card()) {
+            when.paint(s, &card)
         }
     }
 }

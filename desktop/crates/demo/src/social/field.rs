@@ -8,7 +8,7 @@
 //! field has room for it and over the box where it does not; the box takes
 //! the accent edge and the send button says **Zaplanuj**.
 use super::*;
-use crate::chat_ops::agenda::picker;
+use crate::chat_ops::agenda::{picker, when};
 use crate::composer::{self, Look, ROW};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 
@@ -30,14 +30,6 @@ impl Row {
         let f = self.frame;
         Rect::new(f.x, f.y - self.strip, f.width, f.height)
     }
-}
-/// The chip: 10 px, the clock, 6 px, the label, 6 px and the 22 px ×, 4 px.
-fn chip_width(label: &str) -> u32 {
-    10 + 14 + 6 + width(label, 13) + 6 + 22 + 4
-}
-/// **Zaplanuj** on the send button: the clock and the word, 12 px either side.
-fn later_width() -> u32 {
-    12 + 15 + 6 + width(web!("composer.schedule.send"), 13) + 12
 }
 
 impl ChatScene {
@@ -93,12 +85,12 @@ impl ChatScene {
         // the row has room for it, and the wider send button.
         let later = self.dm_later_at();
         let grow = match later {
-            Some(_) if payload => later_width().saturating_sub(probe.send.width),
+            Some(_) if payload => when::later_width().saturating_sub(probe.send.width),
             _ => 0,
         };
         let label = later.map(|at| picker::when_label(at, Timestamp::now(), &clock::zone()));
-        let inline = width >= super::later::ROOM_FOR_TIME;
-        let chip_w = label.as_deref().map_or(0, chip_width);
+        let inline = width >= when::ROOM_FOR_TIME;
+        let chip_w = label.as_deref().map_or(0, when::chip_width);
         let shift = if inline && label.is_some() {
             chip_w + 8
         } else {
@@ -140,24 +132,11 @@ impl ChatScene {
         let words = row.text;
         row.text = narrowed(words);
         let strip = if label.is_some() && !inline {
-            super::later::STRIP
+            when::STRIP
         } else {
             0
         };
-        let chip = label.map(|_| {
-            let chip = if inline {
-                Rect::new(
-                    words.x,
-                    frame.y + (frame.height as i32 - 28) / 2,
-                    chip_w,
-                    28,
-                )
-            } else {
-                Rect::new(frame.x, frame.y - strip, chip_w, 28)
-            };
-            let remove = Rect::new(chip.x + chip.width as i32 - 26, chip.y + 3, 22, 22);
-            (chip, remove)
-        });
+        let chip = label.map(|label| when::chip_rects(frame, words.x, &label));
         Row {
             frame,
             lead: row.lead,
@@ -185,17 +164,10 @@ impl ChatScene {
         self.paint_box(s, row.frame, within);
         // A box that will schedule rather than send says so at its edge.
         if row.chip.is_some() {
-            let f = row.frame;
-            s.border(
-                Rect::new(f.x - 3, f.y - 3, f.width + 6, f.height + 6),
-                19,
-                3,
-                SOFT,
-            );
-            s.border(f, 16, 1, BRAND);
+            when::paint_scheduled_edge(s, row.frame);
         }
-        if let Some((chip, remove)) = row.chip {
-            self.paint_dm_chip(s, chip, remove, look(&Button::DropTime));
+        if let (Some(chip), Some(at)) = (row.chip, self.dm_later_at()) {
+            self.paint_time_chip(s, chip, at, look(&Button::DropTime));
         }
         self.paint_lead(s, row.lead, look(&Button::Browse), within);
         for (button, r) in &row.slots {
@@ -214,7 +186,7 @@ impl ChatScene {
             }
         }
         if let (Some(r), Some(_)) = (row.send, row.chip) {
-            self.paint_dm_later_send(s, r, look(&Button::Submit), p.pending || p.transferring);
+            self.paint_later_send(s, r, look(&Button::Submit), p.pending || p.transferring);
         } else if let Some(r) = row.send {
             self.paint_send(
                 s,
@@ -233,65 +205,6 @@ impl ChatScene {
             });
         }
         self.paint_draft(s, row.text, &p.field, "", true, None);
-    }
-    /// The draft's time, with the × that drops it; red once the time has
-    /// passed or lies too far, until it is changed.
-    fn paint_dm_chip(&self, s: &mut Surface, chip: Rect, remove: Rect, look: Look) {
-        let Some(at) = self.dm_later_at() else { return };
-        let now = Timestamp::now();
-        let (bg, ink) = if clock::problem(at, now).is_some() {
-            (self.role_tint(12, 40), RED)
-        } else {
-            (SOFT, LILAC)
-        };
-        s.rounded(chip, 6, bg);
-        stellarr_ui::icons::draw(s, "clock", chip.x + 10, chip.y + 7, 14, ink);
-        let words = picker::when_label(at, now, &clock::zone());
-        draw(s, chip.x + 30, chip.y + 5, &words, 13, ink);
-        if look.hover || look.focus {
-            s.rounded(remove, 6, Color::rgba(ink.r, ink.g, ink.b, 36));
-        }
-        if look.focus {
-            s.border(
-                Rect::new(
-                    remove.x - 2,
-                    remove.y - 2,
-                    remove.width + 4,
-                    remove.height + 4,
-                ),
-                8,
-                2,
-                LILAC,
-            );
-        }
-        stellarr_ui::icons::draw(s, "x", remove.x + 4, remove.y + 4, 14, ink);
-    }
-    /// The send button while the draft has a time: the clock and
-    /// **Zaplanuj**, as the web's `.later`.
-    fn paint_dm_later_send(&self, s: &mut Surface, r: Rect, look: Look, busy: bool) {
-        s.rounded(r, 8, BRAND);
-        let y = r.y + (r.height as i32 - 15) / 2;
-        stellarr_ui::icons::draw(s, "clock", r.x + 12, y, 15, ON_BRAND);
-        let words = web!("composer.schedule.send");
-        draw(
-            s,
-            r.x + 33,
-            r.y + (r.height as i32 - 18) / 2,
-            words,
-            13,
-            ON_BRAND,
-        );
-        if busy {
-            s.rounded(r, 8, self.role_tint(2, 115))
-        }
-        if look.focus {
-            s.border(
-                Rect::new(r.x - 2, r.y - 2, r.width + 4, r.height + 4),
-                10,
-                2,
-                LILAC,
-            );
-        }
     }
     /// Web `dm.writeTo`.
     fn dm_hint(&self) -> String {

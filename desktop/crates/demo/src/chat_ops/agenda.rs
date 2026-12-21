@@ -6,6 +6,7 @@ pub(crate) mod picker;
 mod queue;
 mod sheet;
 mod waiting;
+pub(crate) mod when;
 use super::*;
 use crate::composer::chips::Place;
 use picker::Picker;
