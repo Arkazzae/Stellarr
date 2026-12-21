@@ -175,7 +175,10 @@ impl Controller {
                 let samples = queue();
                 let failed = Flag::default();
                 let mut writer = Recorder::new()?;
-                let mut processor = processing::Capture::new(routes.tuning);
+                // Processed as in voice activity, as the web processes a
+                // recording: push to talk belongs to calls, and its gate
+                // would stay shut with no key to open it.
+                let mut processor = processing::Capture::new(routes.tuning, false);
                 if aborted.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
                     return Err(SHORT);
                 }
@@ -208,8 +211,7 @@ impl Controller {
                         *s = x;
                     }
                     drop(q);
-                    // A voice message keeps every frame: the gate is held open.
-                    if !processor.process(&mut frame, Some(true)) {
+                    if processor.process(&mut frame, None).is_err() {
                         return Err(DEVICE);
                     }
                     writer.push(&frame)?;

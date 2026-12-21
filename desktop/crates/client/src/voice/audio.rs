@@ -224,15 +224,25 @@ struct TrackAudio {
 /// as the web's NOISE_SETTLE_MS: running through the list builds no engine
 /// for the modes passed on the way.
 const NOISE_SETTLE: Duration = Duration::from_millis(700);
+/// A pause between frames this long means the microphone was shut.
+const SHUT: Duration = Duration::from_millis(200);
+/// The most silence the capture catches up on after it: enough for the
+/// longest hangover and the gate's lookahead to run out.
+const IDLE_MOST: Duration = Duration::from_millis(1500);
 pub(super) struct Mixer {
+    /// The capture's detector hears speech in the frame just sent.
     pub speaking: bool,
     tuning: Tuning,
+    /// Push to talk, which the capture's gate is built for.
+    ptt: bool,
     /// The noise mode the capture runs, and a newer choice while it settles.
     noise: Noise,
     pending: Option<(Noise, Instant)>,
     /// The microphone the capture was built for.
     input: Option<String>,
     capture: processing::Capture,
+    /// When the capture last had a frame from the microphone.
+    heard: Option<Instant>,
     epoch: u64,
     encoder: opus::Encoder,
     peers: HashMap<String, TrackAudio>,
@@ -242,10 +252,12 @@ impl Mixer {
         Ok(Self {
             speaking: false,
             tuning: Tuning::default(),
+            ptt: false,
             noise: Noise::default(),
             pending: None,
             input: None,
-            capture: processing::Capture::new(Tuning::default()),
+            capture: processing::Capture::new(Tuning::default(), false),
+            heard: None,
             epoch: u64::MAX,
             encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip)
                 .map_err(|_| DEVICE)?,
@@ -288,11 +300,15 @@ impl Mixer {
         // capture for it. A mute closes and reopens the same one, and the
         // chain carries on with what it has learnt of the room, as the web's
         // runs on behind its track switch. Otherwise only a change of
-        // processors rebuilds it; gain and gate change in place.
+        // processors, or a gate that comes or goes, rebuilds it; the gain
+        // and the dial change in place.
         let now = self.capture_tuning();
-        if self.input != r.selected[0] || processing::Capture::rebuilds(before, now) {
+        let was_ptt = std::mem::replace(&mut self.ptt, r.ptt);
+        if self.input != r.selected[0]
+            || processing::Capture::rebuilds((before, was_ptt), (now, r.ptt))
+        {
             self.input.clone_from(&r.selected[0]);
-            self.capture = processing::Capture::new(now);
+            self.capture = processing::Capture::new(now, r.ptt);
         } else {
             self.capture.retune(now);
         }
@@ -412,12 +428,24 @@ impl Mixer {
         let before = self.capture_tuning();
         self.settle();
         if before.noise != self.noise {
-            self.capture = processing::Capture::new(self.capture_tuning());
+            self.capture = processing::Capture::new(self.capture_tuning(), self.ptt);
         }
-        if !self.capture.process(&mut pcm, held) {
+        // While the microphone is shut the web's chain runs on behind a
+        // disabled track, on silence. Catch up on it, so that the gate's
+        // lookahead lets out nothing heard before and the detector has let
+        // go of a voice the mute cut off.
+        let now = Instant::now();
+        if let Some(gap) = self.heard.replace(now).map(|last| now - last)
+            && gap > SHUT
+        {
+            let frames = gap.min(IDLE_MOST).as_millis() / 20;
+            self.capture.idle(frames as usize);
+        }
+        let sends = self.capture.process(&mut pcm, held).ok()?;
+        self.speaking = self.capture.speaking();
+        if !sends {
             return None;
         }
-        self.speaking = active_voice(&pcm);
         self.encoder.encode_vec_float(&pcm, 1275).ok()
     }
 }
@@ -561,26 +589,47 @@ fn a_reopened_microphone_carries_the_chain_on() {
     let mut mix = Mixer::new().unwrap();
     let mut r = super::devices::Routes::default();
     r.tuning.noise = Noise::Speex;
+    // Without the gate, which would shut on this steady tone.
+    r.tuning.input_gate = false;
     mix.configure(&r).unwrap();
     // What the chain makes of the frames with the microphone never closed.
-    let mut straight = processing::Capture::new(mix.capture_tuning());
+    let mut straight = processing::Capture::new(mix.capture_tuning(), false);
     let mut same = |mix: &mut Mixer, i: usize| {
         let mut a: [f32; N] = std::array::from_fn(|j| ((i * N + j) as f32 * 0.05).sin() * 0.3);
         let mut b = a;
-        mix.capture.process(&mut a, None);
-        straight.process(&mut b, None);
+        mix.capture.process(&mut a, None).unwrap();
+        straight.process(&mut b, None).unwrap();
         a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits())
     };
     assert!((0..3).all(|i| same(&mut mix, i)));
-    // Unmuting, or a switch to push to talk, reopens the same microphone.
+    // Unmuting reopens the same microphone.
     r.input_epoch += 1;
-    r.ptt = true;
     mix.configure(&r).unwrap();
     assert!((3..6).all(|i| same(&mut mix, i)));
     // Another microphone starts afresh.
     r.selected[0] = Some("USB".into());
     mix.configure(&r).unwrap();
     assert!(!same(&mut mix, 6));
+}
+
+#[test]
+fn a_microphone_shut_a_while_lets_out_nothing_from_before() {
+    let mut mix = Mixer::new().unwrap();
+    let mut r = super::devices::Routes::default();
+    (r.tuning.noise, r.tuning.echo_cancellation) = (Noise::Off, false);
+    mix.configure(&r).unwrap();
+    let input = queue();
+    let mut sent = 0;
+    for chunk in processing::room_then_voice(40, 20).chunks(N) {
+        input.lock().unwrap().extend(chunk);
+        sent += usize::from(mix.encode(&input, None).is_some());
+    }
+    assert!(sent > 0 && mix.speaking);
+    // Muted mid-word for a second, then open on silence: the gate's
+    // lookahead holds nothing of the word.
+    mix.heard = Instant::now().checked_sub(Duration::from_secs(1));
+    input.lock().unwrap().extend([0.; N]);
+    assert!(mix.encode(&input, None).is_none() && !mix.speaking);
 }
 
 #[test]

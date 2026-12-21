@@ -3,9 +3,10 @@ use super::N;
 use serde::{Deserialize, Serialize};
 use sonora::{
     AudioProcessing, Config, StreamConfig,
-    config::{GainController2, NoiseSuppression, NoiseSuppressionLevel},
+    config::{NoiseSuppression, NoiseSuppressionLevel},
 };
 use std::collections::VecDeque;
+use stellarr_denoise::detector::{self, Detector, Options, QUANTUM};
 use stellarr_denoise::{Rnnoise, Speex};
 
 /// Noise suppression, as the web names and stores its modes.
@@ -108,37 +109,42 @@ impl Tuning {
 /// The microphone's path, in the web's order: the echo canceller and the
 /// built-in suppressor on the device's own signal, as the browser runs them
 /// before the page sees it; then the input gain; then a compiled suppressor,
-/// where the web runs its worklet; then automatic gain, where the web's
-/// leveller sits; then the gate.
+/// where the web runs its worklet; then the web's detector with its gate and
+/// leveller, where the web runs its detector worklet.
 pub(super) struct Capture {
     front: Option<Box<AudioProcessing>>,
     gain: f32,
-    engine: Option<Engine>,
-    level: Option<Box<AudioProcessing>>,
-    threshold: f32,
-    hold: u8,
+    rnnoise: Option<Box<Rnnoise>>,
+    quanta: Box<Quanta>,
+    sensitivity: u8,
 }
-enum Engine {
-    Speex(Box<SpeexFraming>),
-    Rnnoise(Box<Rnnoise>),
-}
-/// Speex runs on the web's render quanta of 128 samples, which a 20 ms frame
-/// does not divide: 960 is 7.5 of them. Cleaned quanta wait in `output`,
-/// which starts with the least silence that never leaves a frame short.
-struct SpeexFraming {
-    speex: Speex,
-    quantum: [f32; Speex::FRAME],
+/// The capture failed in a processor and has no frame to give.
+#[derive(Debug)]
+pub(super) struct Failed;
+/// Speex and the detector run on the web's render quanta of 128 samples,
+/// which a 20 ms frame does not divide: 960 is 7.5 of them. The detector's
+/// gate picks its target once a quantum, as the web's worklet does, so it is
+/// fed the same quanta. Cleaned quanta wait in `output`, which starts with
+/// the least silence that never leaves a frame short.
+struct Quanta {
+    speex: Option<Speex>,
+    detector: Detector,
+    quantum: [f32; QUANTUM],
+    cleaned: [f32; QUANTUM],
     filled: usize,
     output: VecDeque<f32>,
 }
-const SPEEX_DELAY: usize = (Speex::FRAME - N % Speex::FRAME) % Speex::FRAME;
-impl SpeexFraming {
-    fn new() -> Self {
-        let mut output = VecDeque::with_capacity(N + Speex::FRAME);
-        output.extend([0.; SPEEX_DELAY]);
+const _: () = assert!(Speex::FRAME == QUANTUM);
+const QUANTA_DELAY: usize = (QUANTUM - N % QUANTUM) % QUANTUM;
+impl Quanta {
+    fn new(speex: bool, detector: Detector) -> Self {
+        let mut output = VecDeque::with_capacity(N + QUANTUM);
+        output.extend([0.; QUANTA_DELAY]);
         Self {
-            speex: Speex::new(48000),
-            quantum: [0.; Speex::FRAME],
+            speex: speex.then(|| Speex::new(48000)),
+            detector,
+            quantum: [0.; QUANTUM],
+            cleaned: [0.; QUANTUM],
             filled: 0,
             output,
         }
@@ -147,9 +153,17 @@ impl SpeexFraming {
         for &x in frame.iter() {
             self.quantum[self.filled] = x;
             self.filled += 1;
-            if self.filled == Speex::FRAME {
-                self.speex.process(&mut self.quantum);
-                self.output.extend(self.quantum);
+            if self.filled == QUANTUM {
+                if let Some(speex) = &mut self.speex {
+                    speex.process(&mut self.quantum);
+                }
+                // Without a gate or a leveller the detector only listens.
+                self.detector.process(&self.quantum, &mut self.cleaned);
+                if self.detector.shapes() {
+                    self.output.extend(self.cleaned);
+                } else {
+                    self.output.extend(self.quantum);
+                }
                 self.filled = 0;
             }
         }
@@ -168,19 +182,30 @@ fn processor(config: Config) -> Box<AudioProcessing> {
             .build(),
     )
 }
-/// Runs a frame through a processor in its 10 ms blocks; false when it fails.
-fn run(p: &mut AudioProcessing, frame: &mut [f32; N]) -> bool {
+/// Runs a frame through a processor in its 10 ms blocks.
+fn run(p: &mut AudioProcessing, frame: &mut [f32; N]) -> Result<(), Failed> {
     for block in frame.as_chunks_mut::<480>().0 {
         let mut out = [0.; 480];
-        if p.process_capture_f32(&[block], &mut [&mut out]).is_err() {
-            return false;
-        }
+        p.process_capture_f32(&[block], &mut [&mut out])
+            .map_err(|_| Failed)?;
         *block = out;
     }
-    true
+    Ok(())
+}
+/// The detector the web builds into the capture graph (gateNode.ts): the
+/// gate when the speech gate or push to talk wants one, the leveller for
+/// automatic gain, at the dial's thresholds.
+fn detector(t: Tuning, ptt: bool) -> Detector {
+    Detector::new(Options {
+        thresholds: Some(detector::thresholds(f64::from(t.vad_sensitivity))),
+        publish_silent_levels: false,
+        gate: t.input_gate || ptt,
+        leveller: t.auto_gain_control,
+    })
 }
 impl Capture {
-    pub fn new(t: Tuning) -> Self {
+    /// The chain for `t`; `ptt` builds the gate push to talk holds.
+    pub fn new(t: Tuning, ptt: bool) -> Self {
         let front = (t.echo_cancellation || t.noise.built_in()).then(|| {
             processor(Config {
                 echo_canceller: t.echo_cancellation.then(Default::default),
@@ -191,44 +216,40 @@ impl Capture {
                 ..Default::default()
             })
         });
-        let engine = match t.noise {
-            Noise::Speex => Some(Engine::Speex(Box::new(SpeexFraming::new()))),
-            Noise::Rnnoise => Some(Engine::Rnnoise(Box::new(Rnnoise::new()))),
-            _ => None,
-        };
-        let level = t.auto_gain_control.then(|| {
-            processor(Config {
-                gain_controller2: Some(GainController2 {
-                    adaptive_digital: Some(Default::default()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
-        });
+        let mut detector = detector(t, ptt);
+        // Made for push to talk, the gate starts shut until the key opens it.
+        if ptt {
+            detector.hold(Some(false));
+        }
         let mut capture = Self {
             front,
             gain: 1.,
-            engine,
-            level,
-            threshold: 0.,
-            hold: 0,
+            rnnoise: (t.noise == Noise::Rnnoise).then(|| Box::new(Rnnoise::new())),
+            quanta: Box::new(Quanta::new(t.noise == Noise::Speex, detector)),
+            sensitivity: t.vad_sensitivity,
         };
         capture.retune(t);
         capture
     }
-    /// Whether a change from `a` to `b` needs new processors; the gain and the
-    /// gate change in place, without losing what the processors have learnt.
-    pub fn rebuilds(a: Tuning, b: Tuning) -> bool {
+    /// Whether a change from `a` to `b`, each with its push to talk, needs a
+    /// new chain, as the web recaptures (`needsRecapture`): another
+    /// processor, or a gate that has to come or go. The gain and the dial
+    /// change in place, without losing what the processors have learnt.
+    pub fn rebuilds((a, a_ptt): (Tuning, bool), (b, b_ptt): (Tuning, bool)) -> bool {
         (a.noise, a.echo_cancellation, a.auto_gain_control)
             != (b.noise, b.echo_cancellation, b.auto_gain_control)
+            || (a.input_gate || a_ptt) != (b.input_gate || b_ptt)
     }
     pub fn retune(&mut self, t: Tuning) {
         self.gain = 10f32.powf(t.input_gain_db as f32 / 20.);
-        self.threshold = if t.input_gate {
-            10f32.powf((-24. - 0.42 * t.vad_sensitivity as f32) / 20.)
-        } else {
-            0.
-        };
+        // The web moves the dial on the running detector, which keeps the
+        // noise floor it has learnt.
+        if t.vad_sensitivity != self.sensitivity {
+            self.sensitivity = t.vad_sensitivity;
+            self.quanta
+                .detector
+                .configure(detector::thresholds(f64::from(t.vad_sensitivity)));
+        }
     }
     pub fn reference(&mut self, frame: &[f32; N], delay: i32) {
         if let Some(p) = &mut self.front {
@@ -238,54 +259,71 @@ impl Capture {
             }
         }
     }
-    /// Cleans a frame, and says whether the gate lets it out. `held` is push
-    /// to talk's hold on the gate: the key decides then, not the level, as
-    /// the web holds its detector's gate rather than closing the microphone.
-    pub fn process(&mut self, frame: &mut [f32; N], held: Option<bool>) -> bool {
+    /// Whether the detector hears speech now: the speaking ring, which
+    /// follows the same decision that opens the gate.
+    pub fn speaking(&self) -> bool {
+        self.quanta.detector.speaking()
+    }
+    /// Cleans a frame, and says whether it carries anything to send: with a
+    /// gate, a frame it shut entirely does not. `held` is push to talk's
+    /// hold on the gate, as the web holds its detector's gate rather than
+    /// closing the microphone.
+    pub fn process(&mut self, frame: &mut [f32; N], held: Option<bool>) -> Result<bool, Failed> {
         for x in frame.iter_mut() {
             if !x.is_finite() {
                 *x = 0.;
             }
         }
-        if let Some(p) = &mut self.front
-            && !run(p, frame)
-        {
-            return false;
+        if let Some(p) = &mut self.front {
+            run(p, frame)?;
         }
-        // Unclamped, as the web's gain node: the suppressors clamp on their
-        // way in, and the end of the chain clamps for the encoder.
+        // Unclamped, as the web's gain node: the suppressors and the
+        // detector clamp on their way in, and the end of the chain clamps
+        // for the encoder.
         for x in frame.iter_mut() {
             *x *= self.gain;
         }
-        match &mut self.engine {
-            Some(Engine::Speex(s)) => s.process(frame),
-            Some(Engine::Rnnoise(r)) => {
-                for block in frame.as_chunks_mut::<{ Rnnoise::FRAME }>().0 {
-                    r.process(block);
-                }
-            }
-            None => {}
-        }
-        if let Some(p) = &mut self.level
-            && !run(p, frame)
-        {
-            return false;
-        }
+        self.after_front(frame, held);
         for x in frame.iter_mut() {
             *x = x.clamp(-1., 1.);
         }
-        let rms = (frame.iter().map(|x| x * x).sum::<f32>() / N as f32).sqrt();
-        let heard = if rms >= self.threshold {
-            self.hold = 10;
-            true
-        } else if self.hold > 0 {
-            self.hold -= 1;
-            true
-        } else {
-            false
-        };
-        held.unwrap_or(heard)
+        Ok(!self.quanta.detector.gates() || frame.iter().any(|&x| x != 0.))
     }
+    /// What follows the device's own processing, which the web runs on the
+    /// microphone's track.
+    fn after_front(&mut self, frame: &mut [f32; N], held: Option<bool>) {
+        if let Some(r) = &mut self.rnnoise {
+            for block in frame.as_chunks_mut::<{ Rnnoise::FRAME }>().0 {
+                r.process(block);
+            }
+        }
+        self.quanta.detector.hold(held);
+        self.quanta.process(frame);
+    }
+    /// Runs the chain on `frames` of silence, as the web's runs on behind a
+    /// disabled track while the microphone is shut: the gate's lookahead
+    /// then holds nothing from before, and the detector has let go.
+    pub fn idle(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.after_front(&mut [0.; N], None);
+        }
+    }
+}
+
+/// A quiet room, and a voice with a pitch over it from `voice` on.
+#[cfg(test)]
+pub(super) fn room_then_voice(frames: usize, voice: usize) -> Vec<f32> {
+    let mut seed = 11u32;
+    (0..frames * N)
+        .map(|i| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let room = ((seed >> 8) as f32 / (1 << 24) as f32 - 0.5) * 0.002;
+            let t = i as f32 / 48000.;
+            let vowel = 0.1 * (2. * std::f32::consts::PI * 150. * t).sin()
+                + 0.05 * (2. * std::f32::consts::PI * 300. * t).sin();
+            room + if i >= voice * N { vowel } else { 0. }
+        })
+        .collect()
 }
 
 // Transposed direct form II. The five biquads use the Web Audio cookbook
@@ -444,24 +482,58 @@ mod tests {
         );
         assert_eq!((t.input_gain_db, t.vad_sensitivity, t.opus), (0, 60, 0));
     }
+    /// What the gate lets out of each frame of `input`.
+    fn sends(p: &mut Capture, input: &[f32], held: Option<bool>) -> Vec<bool> {
+        input
+            .as_chunks::<N>()
+            .0
+            .iter()
+            .map(|chunk| p.process(&mut chunk.clone(), held).unwrap())
+            .collect()
+    }
     #[test]
-    fn speech_gate_holds_then_closes_and_push_to_talk_holds_it() {
-        let t = Tuning {
+    fn the_webs_gate_opens_on_a_voice_and_push_to_talk_holds_it() {
+        let gated = Tuning {
             input_gate: true,
             ..bare(Noise::Off)
         };
-        let mut p = Capture::new(t);
-        assert!(!p.process(&mut [0.; N], None));
-        assert!(p.process(&mut [0.12; N], None));
-        for _ in 0..10 {
-            assert!(p.process(&mut [0.; N], None));
-        }
-        assert!(!p.process(&mut [0.; N], None));
-        // The key decides, whatever the level.
-        assert!(p.process(&mut [0.; N], Some(true)));
-        assert!(!p.process(&mut [0.12; N], Some(false)));
-        let mut open = Capture::new(bare(Noise::Off));
-        assert!(!open.process(&mut [0.12; N], Some(false)));
+        let mut p = Capture::new(gated, false);
+        // The room alone stays shut; a voice opens the gate once the
+        // detector confirms it, and the room after it shuts it again.
+        let sent = sends(&mut p, &room_then_voice(40, 20), None);
+        assert!(sent[..20].iter().all(|s| !s) && sent[30..].iter().all(|s| *s));
+        assert!(p.speaking());
+        let sent = sends(&mut p, &room_then_voice(120, 120), None);
+        assert!(!sent[119] && !p.speaking());
+        // Push to talk: the key, not the voice, decides.
+        let mut p = Capture::new(gated, true);
+        let sent = sends(&mut p, &room_then_voice(40, 0), Some(false));
+        assert!(sent.iter().all(|s| !s));
+        let sent = sends(&mut p, &room_then_voice(10, 10), Some(true));
+        assert!(sent.iter().all(|s| *s));
+        // Without the gate everything goes out.
+        let mut open = Capture::new(bare(Noise::Off), false);
+        assert!(
+            sends(&mut open, &room_then_voice(5, 5), None)
+                .iter()
+                .all(|s| *s)
+        );
+    }
+    #[test]
+    fn idling_clears_the_lookahead_and_lets_the_voice_go() {
+        let gated = Tuning {
+            input_gate: true,
+            ..bare(Noise::Off)
+        };
+        let mut p = Capture::new(gated, false);
+        sends(&mut p, &room_then_voice(40, 20), None);
+        assert!(p.speaking());
+        // The microphone shut for a second, the chain ran on silence: what
+        // it heard before is gone and the detector has let go.
+        p.idle(50);
+        assert!(!p.speaking());
+        let mut frame = [0.; N];
+        assert!(!p.process(&mut frame, None).unwrap() && frame.iter().all(|x| *x == 0.));
     }
     fn full() -> Tuning {
         let mut t = Tuning {
@@ -474,7 +546,7 @@ mod tests {
     }
     #[test]
     fn full_processing_handles_48k_mono() {
-        let mut p = Capture::new(full());
+        let mut p = Capture::new(full(), false);
         let mut playback = Playback::new(full());
         for _ in 0..5 {
             let mut out = [0.; N];
@@ -482,7 +554,7 @@ mod tests {
             playback.process(&mut out);
             assert!(out[1] != 0.);
             p.reference(&out, 30);
-            assert!(p.process(&mut out, None));
+            assert!(p.process(&mut out, None).unwrap());
             assert!(out.iter().all(|v| v.is_finite()));
         }
     }
@@ -500,48 +572,49 @@ mod tests {
     #[test]
     fn every_mode_cleans_20ms_frames() {
         for noise in Noise::ORDER {
-            let mut p = Capture::new(Tuning { noise, ..full() });
+            let mut p = Capture::new(Tuning { noise, ..full() }, false);
             for chunk in signal(10).as_chunks::<N>().0 {
                 let mut frame = *chunk;
                 p.reference(&frame, 30);
-                assert!(p.process(&mut frame, None), "{noise:?}");
+                assert!(p.process(&mut frame, None).unwrap(), "{noise:?}");
                 assert!(frame.iter().all(|v| v.is_finite() && v.abs() <= 1.));
             }
         }
-        assert!(Capture::new(Tuning::default()).front.is_some());
-        let off = Capture::new(bare(Noise::Off));
-        assert!(off.front.is_none() && off.engine.is_none() && off.level.is_none());
+        let full = Capture::new(Tuning::default(), false);
+        assert!(full.front.is_some() && full.quanta.detector.gates());
+        let off = Capture::new(bare(Noise::Off), false);
+        assert!(off.front.is_none() && off.rnnoise.is_none() && off.quanta.speex.is_none());
+        assert!(!off.quanta.detector.shapes());
         // GTCRN has no engine here: it runs the built-in suppressor.
-        let gtcrn = Capture::new(bare(Noise::Gtcrn));
-        assert!(gtcrn.front.is_some() && gtcrn.engine.is_none());
+        let gtcrn = Capture::new(bare(Noise::Gtcrn), false);
+        assert!(gtcrn.front.is_some() && gtcrn.rnnoise.is_none() && gtcrn.quanta.speex.is_none());
     }
     #[test]
     fn the_engines_put_out_what_they_make_of_the_frames() {
         // With nothing else in the chain, the capture's output is the
-        // engine's own, sample for sample: Speex late by the framing, RNNoise
-        // on time.
+        // engine's own, sample for sample, late by the quanta's framing.
         let input = signal(12);
         let only = bare;
         let mut speex = Speex::new(48000);
-        let mut expected = vec![0.; SPEEX_DELAY];
+        let mut expected = vec![0.; QUANTA_DELAY];
         for chunk in input.as_chunks::<{ Speex::FRAME }>().0 {
             let mut quantum = *chunk;
             speex.process(&mut quantum);
             expected.extend(quantum.map(|v| v.clamp(-1., 1.)));
         }
         let mut rnnoise = Rnnoise::new();
-        let mut cleaned = vec![];
+        let mut cleaned = vec![0.; QUANTA_DELAY];
         for chunk in input.as_chunks::<{ Rnnoise::FRAME }>().0 {
             let mut block = *chunk;
             rnnoise.process(&mut block);
             cleaned.extend(block.map(|v| v.clamp(-1., 1.)));
         }
         for (noise, expected) in [(Noise::Speex, expected), (Noise::Rnnoise, cleaned)] {
-            let mut p = Capture::new(only(noise));
+            let mut p = Capture::new(only(noise), false);
             let mut out = vec![];
             for chunk in input.as_chunks::<N>().0 {
                 let mut frame = *chunk;
-                assert!(p.process(&mut frame, None));
+                assert!(p.process(&mut frame, None).unwrap());
                 out.extend(frame);
             }
             assert!(
@@ -557,7 +630,7 @@ mod tests {
     fn bench_voice_dsp() {
         for noise in Noise::ORDER {
             let tuning = Tuning { noise, ..full() };
-            let mut c = Capture::new(tuning);
+            let mut c = Capture::new(tuning, false);
             let mut eq = Playback::new(tuning);
             let mut pcm = [0.; N];
             let mut seed = 79u32;
@@ -570,7 +643,7 @@ mod tests {
                 let start = std::time::Instant::now();
                 eq.process(&mut pcm);
                 c.reference(&pcm, 30);
-                assert!(c.process(std::hint::black_box(&mut pcm), None));
+                assert!(c.process(std::hint::black_box(&mut pcm), None).unwrap());
                 if i >= 50 {
                     times.push(start.elapsed().as_micros())
                 }
