@@ -237,11 +237,13 @@ jobs:
         run: cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
       # Cameras and screens from FFmpeg's test source through the encoders
       # and their layers, and message clips played from a generated file.
+      # One at a time: each runs FFmpeg in real time and checks its rates,
+      # which a runner's few cores cannot hold for several at once.
       - name: Exercise capture and message clips on generated video
         shell: bash
         timeout-minutes: 15
         run: |
-          cargo test --locked -p stellarr-client --lib -- --ignored --nocapture video::capture:: video::clip::
+          cargo test --locked -p stellarr-client --lib -- --ignored --nocapture --test-threads=1 video::capture:: video::clip::
       # Exercise rendering and caching without timing gates.
       - run: cargo bench --bench engine --bench cache --locked
 
