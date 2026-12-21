@@ -305,3 +305,36 @@ fn cover_crops_about_the_middle_and_rounds_the_corners() {
     assert!(rec.cover(Rect::new(0, 0, 127, 1), 128, 1, &wide, 0));
     assert_eq!(rec.sprites().len(), 128 * 4);
 }
+
+#[test]
+fn shadow_falls_off_softly_and_records_the_same_layers() {
+    let draw = |s: &mut Surface| {
+        s.clear(WHITE);
+        s.shadow(
+            Rect::new(40, 40, 40, 40),
+            10,
+            4,
+            14,
+            Color::rgba(0, 0, 0, 115),
+        );
+    };
+    let mut cpu = Surface::new(120, 120);
+    draw(&mut cpu);
+    // Darkest under the shape, as the full alpha; gone a blur past its edge.
+    let ink = |y: usize| 255 - pixel(&cpu, 60, y)[0] as i32;
+    assert!((ink(60) - 115).abs() <= 5, "{}", ink(60));
+    assert_eq!(ink(40 + 40 + 4 + 15), 0);
+    let mut last = ink(60);
+    for y in 61..100 {
+        assert!(ink(y) <= last, "{y}");
+        last = ink(y);
+    }
+    // Around half way down at the offset edge, as a Gaussian edge is.
+    let edge = ink(40 + 40 + 4);
+    assert!((40..=75).contains(&edge), "{edge}");
+    // Lower on the offset's side than above the shape.
+    assert!(ink(36) < ink(40 + 40 + 4 + 4));
+    let mut gpu = Surface::recorder(120, 120);
+    draw(&mut gpu);
+    assert_eq!(gpu.commands().len(), 1 + 7);
+}

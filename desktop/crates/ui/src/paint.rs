@@ -68,6 +68,10 @@ impl Color {
             ..self
         }
     }
+    /// The palette slot this colour stands for, if it is a role.
+    pub const fn role_slot(self) -> Option<u8> {
+        self.role
+    }
     fn bytes(self) -> [u8; 4] {
         [self.r, self.g, self.b, self.a]
     }
@@ -370,6 +374,44 @@ impl Surface {
             self.fill(rect, color);
         } else {
             self.shape(rect, radius, None, color);
+        }
+    }
+
+    /// A soft drop shadow, as CSS `box-shadow: 0 dy blur color` under an
+    /// opaque shape. Stacked `rounded` layers follow the blurred edge, so a
+    /// recorder draws it with the same commands as the CPU. The colour is a
+    /// literal: a role would replace its alpha.
+    pub fn shadow(&mut self, rect: Rect, radius: u32, dy: i32, blur: u32, color: Color) {
+        if color.a == 0 || blur == 0 {
+            return self.rounded(
+                Rect::new(rect.x, rect.y + dy, rect.width, rect.height),
+                radius,
+                color,
+            );
+        }
+        let layers = (blur / 2).clamp(2, 10);
+        let sigma = blur as f32 / 2.0;
+        let total = f32::from(color.a) / 255.0;
+        let mut drawn = 0.0f32;
+        for j in 1..=layers {
+            // Where the blurred edge's coverage falls to this layer's share,
+            // outermost first; the logistic stands in for the normal curve.
+            let share = (j as f32 - 0.5) / layers as f32;
+            let grow = (sigma * ((1.0 - share) / share).ln() / 1.702).round() as i32;
+            let want = total * j as f32 / layers as f32;
+            let alpha = (want - drawn) / (1.0 - drawn);
+            drawn = want;
+            let (w, h) = (rect.width as i32 + 2 * grow, rect.height as i32 + 2 * grow);
+            if w <= 0 || h <= 0 {
+                continue;
+            }
+            let layer = Rect::new(rect.x - grow, rect.y + dy - grow, w as u32, h as u32);
+            let a = (alpha * 255.0).round() as u8;
+            self.rounded(
+                layer,
+                (radius as i32 + grow).max(0) as u32,
+                Color { a, ..color },
+            );
         }
     }
 
