@@ -8,9 +8,12 @@ use stellarr_client::chat_ops::{
 };
 
 fn scene() -> ChatScene {
+    scene_at(1280, 800)
+}
+fn scene_at(w: u32, h: u32) -> ChatScene {
     let mut scene = ChatScene::connected(
-        1280,
-        800,
+        w,
+        h,
         "Test".into(),
         "Ja".into(),
         vec!["one".into(), "two".into()],
@@ -350,6 +353,48 @@ fn rail_preview_benchmark() {
         "503 sections, controls + drag preview, us p50={} p95={} max={}",
         samples[49], samples[94], samples[99]
     );
+}
+
+fn shot(s: &ChatScene, dir: &std::path::Path, name: &str) {
+    use std::io::Write;
+    let (w, h) = (s.geometry.w, s.geometry.h);
+    let mut surface = Surface::new(w, h);
+    s.draw(&mut surface);
+    let mut file = std::io::BufWriter::new(
+        std::fs::File::create(dir.join(format!("rail-{name}-{w}.ppm"))).unwrap(),
+    );
+    write!(file, "P6\n{w} {h}\n255\n").unwrap();
+    for pixel in surface.pixels().as_chunks::<4>().0 {
+        file.write_all(&pixel[..3]).unwrap()
+    }
+    file.flush().unwrap();
+}
+
+#[test]
+#[ignore = "writes rail previews to STELLARR_PREVIEW_DIR"]
+fn rail_preview() {
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    for (w, h) in [(320, 700), (680, 680), (1280, 800), (1440, 900)] {
+        let mut s = scene_at(w, h);
+        s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
+        s.servers(
+            vec!["Test".into(), "Klub Nocny".into(), "Pracownia".into()],
+            0,
+        );
+        s.unread(vec![0, 3]);
+        if w < 768 {
+            s.activate(Menu);
+        }
+        shot(&s, &dir, "base");
+        let r = s
+            .controls()
+            .into_iter()
+            .find(|(c, _)| *c == Channel(1))
+            .unwrap()
+            .1;
+        s.event(Event::Move(r.x + 20, r.y + 10), 0);
+        shot(&s, &dir, "hover");
+    }
 }
 
 #[test]
