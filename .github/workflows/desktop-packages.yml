@@ -268,13 +268,14 @@ jobs:
         run: |
           root=$PWD/target/verify/squashfs-root
           chmod 755 target/api/stellarr-api
-          # The bridge, sound, keys and composition, downloads and what no
-          # page reaches, against a disposable instance. The hidden frame's
+          # The bridge, sound, keys and composition, downloads, the devices a
+          # page asks for and what no page reaches, against a disposable
+          # instance. The hidden frame's
           # rate is a measurement and stays out.
           if ! STELLARR_API_BIN=$PWD/target/api/stellarr-api \
             STELLARR_ENGINE_HELPER=$root/usr/bin/stellarr-engine-helper STELLARR_ENGINE_DIR=$root/usr/bin/engine \
             STELLARR_ENGINE_SWITCHES='ozone-platform=headless;disable-gpu-compositing;enable-unsafe-swiftshader' \
-            cargo test --locked -p stellarr-engine-helper --test probe --test instance --test input -- \
+            cargo test --locked -p stellarr-engine-helper --test probe --test instance --test input --test media -- \
             --ignored --nocapture --test-threads=1 --skip a_hidden_frame_animates_on_as_on_the_web; then
             for log in "${TMPDIR:-/tmp}"/stellarr-engine-*/helper.log "${TMPDIR:-/tmp}"/stellarr-engine-*/profile/engine.log; do
               [[ -f $log ]] && { echo "== $log"; tail -n 200 "$log"; }
@@ -396,8 +397,8 @@ jobs:
           # The app's own switches.
           $env:STELLARR_ENGINE_SWITCHES = 'disable-gpu-compositing;enable-unsafe-swiftshader'
           # The installed engine also runs activities against a disposable
-          # instance: the bridge, sound, keys and composition, downloads and
-          # what no page reaches.
+          # instance: the bridge, sound, keys and composition, downloads, the
+          # devices a page asks for and what no page reaches.
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\Stellarr Desktop'
           $env:STELLARR_API_BIN = (Resolve-Path target/api/stellarr-api.exe).Path
           foreach ($dir in $installed, $portable) {
@@ -405,7 +406,7 @@ jobs:
             $env:STELLARR_ENGINE_HELPER = Join-Path $dir 'stellarr-engine-helper.exe'
             $env:STELLARR_ENGINE_DIR = Join-Path $dir 'engine'
             $tests = '--test', 'boot', '--test', 'killed_app', '--test', 'sandbox'
-            if ($dir -eq $installed) { $tests += '--test', 'probe', '--test', 'instance', '--test', 'input' }
+            if ($dir -eq $installed) { $tests += '--test', 'probe', '--test', 'instance', '--test', 'input', '--test', 'media' }
             cargo test --locked --no-fail-fast -p stellarr-engine-helper @tests -- --ignored --nocapture --test-threads=1
             $code = $LASTEXITCODE
             if ($code) {
