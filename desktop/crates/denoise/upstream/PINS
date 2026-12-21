@@ -1,1 +1,4 @@
 speexdsp https://github.com/xiph/speexdsp.git 7a158783df74efe7c2d1c6ee8363c1e695c71226
+rnnoise https://github.com/xiph/rnnoise.git 70f1d256acd4b34a572f999a05c87bf00b67730d
+rnnoise model https://media.xiph.org/rnnoise/models/rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz sha256 0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37
+rnnoise/model/weights.bin sha256 1ad07b428be34c74d9678d05b3c387b73ccf0e6203a1a5f9ce58689b30b303c8

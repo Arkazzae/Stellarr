@@ -6,9 +6,15 @@
 
 mod fixtures;
 
-use stellarr_denoise::Speex;
+use stellarr_denoise::{Rnnoise, Speex};
 
 const SPEEX_RECORD: &str = include_str!("../../../../web/bench/voice/records/suppressor/speex.txt");
+const RNNOISE_RECORD: &str =
+    include_str!("../../../../web/bench/voice/records/suppressor/rnnoise.txt");
+
+/// What the web's worklet puts in front of RNNoise's output: the samples it
+/// waits for before the first whole frame (`BUFFERING` in denoiser.ts).
+const RNNOISE_BUFFERING: usize = 448;
 
 /// Each run of a record: the fixture's name and its input and output digests.
 fn runs(record: &str) -> Vec<(String, String, String)> {
@@ -50,6 +56,12 @@ fn fnv(bytes: impl IntoIterator<Item = u8>) -> String {
 
 fn digest_i16(values: impl IntoIterator<Item = i16>) -> String {
     fnv(values.into_iter().flat_map(i16::to_le_bytes))
+}
+
+fn digest_f32(values: &[f32]) -> String {
+    fnv(values
+        .iter()
+        .flat_map(|value| value.to_bits().to_le_bytes()))
 }
 
 /// Checks every run of a record and fails with one line for each that differs.
@@ -94,5 +106,30 @@ fn speex_puts_out_what_the_web_does() {
                 .map(|&y| fixtures::js_round(f64::from(y) * 32767.0) as i16),
         );
         (input, output)
+    });
+}
+
+#[test]
+fn rnnoise_puts_out_what_the_web_does() {
+    check(RNNOISE_RECORD, "rnnoise", |fixture| {
+        let input =
+            digest_i16(fixture.iter().map(|&x| {
+                fixtures::js_round(f64::from(x) * 32768.0).clamp(-32768.0, 32767.0) as i16
+            }));
+        // The web's worklet hands back silence until the first frame is
+        // whole, then the frames as the library returns them.
+        let mut rnnoise = Rnnoise::new();
+        let mut output = vec![0.0f32; fixture.len()];
+        let mut at = RNNOISE_BUFFERING;
+        for chunk in fixture.as_chunks::<{ Rnnoise::FRAME }>().0 {
+            let mut frame = *chunk;
+            rnnoise.process(&mut frame);
+            let end = output.len().min(at + Rnnoise::FRAME);
+            if at < end {
+                output[at..end].copy_from_slice(&frame[..end - at]);
+            }
+            at += Rnnoise::FRAME;
+        }
+        (input, digest_f32(&output))
     });
 }

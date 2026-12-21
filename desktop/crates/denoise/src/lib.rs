@@ -1,16 +1,27 @@
-//! The noise suppressors the web client offers besides the browser's own,
-//! built from the source the web's binaries are built from (see `build.rs`)
-//! and driven the way the web's worklets drive them, so that a frame comes
-//! out as it does on the web. So far SpeexDSP's preprocessor.
+//! The noise suppressors the web client offers besides the browser's own:
+//! SpeexDSP's preprocessor and RNNoise, built from the source the web's
+//! binaries are built from (see `build.rs`) and driven the way the web's
+//! worklets drive them, so that a frame comes out as it does on the web.
 //!
 //! Each takes frames of a fixed size at 48 kHz, floats at full scale 1, and
 //! cleans them in place. Framing the stream is the caller's work.
 
 use std::ffi::{c_int, c_void};
 use std::ptr::NonNull;
+use std::sync::OnceLock;
 
 #[repr(C)]
 struct SpeexPreprocessState {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct DenoiseState {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct RnnModel {
     _private: [u8; 0],
 }
 
@@ -26,6 +37,11 @@ unsafe extern "C" {
         request: c_int,
         value: *mut c_void,
     ) -> c_int;
+
+    fn rnnoise_model_from_buffer(blob: *const c_void, len: c_int) -> *mut RnnModel;
+    fn rnnoise_create(model: *mut RnnModel) -> *mut DenoiseState;
+    fn rnnoise_destroy(state: *mut DenoiseState);
+    fn rnnoise_process_frame(state: *mut DenoiseState, output: *mut f32, input: *const f32) -> f32;
 }
 
 /// From speex/speex_preprocess.h. The value it reads is an int behind a pointer.
@@ -89,5 +105,91 @@ impl Speex {
 impl Drop for Speex {
     fn drop(&mut self) {
         unsafe { speex_preprocess_state_destroy(self.state.as_ptr()) };
+    }
+}
+
+/// RNNoise's weights, as `tools/bake-denoise.mjs` writes them from the
+/// model the web's binary compiles in. The library reads its arrays in place,
+/// as floats and ints, so the blob is kept aligned.
+#[repr(C, align(64))]
+struct Aligned<T: ?Sized>(T);
+
+static WEIGHTS: &Aligned<[u8]> = &Aligned(*include_bytes!("../upstream/rnnoise/model/weights.bin"));
+
+/// The model, made once over the weights and kept for the life of the
+/// program: every state points into the weights, and the library's
+/// `rnnoise_model_free` must not be called on a model made from a buffer.
+struct Model(NonNull<RnnModel>);
+
+// Read only, by `rnnoise_create`, after it is made.
+unsafe impl Send for Model {}
+unsafe impl Sync for Model {}
+
+fn model() -> *mut RnnModel {
+    static MODEL: OnceLock<Model> = OnceLock::new();
+    MODEL
+        .get_or_init(|| {
+            let len = c_int::try_from(WEIGHTS.0.len()).expect("the weights fit an int");
+            let model = unsafe { rnnoise_model_from_buffer(WEIGHTS.0.as_ptr().cast(), len) };
+            Model(NonNull::new(model).expect("the RNNoise model is allocated"))
+        })
+        .0
+        .as_ptr()
+}
+
+/// Xiph's RNNoise over frames of [`Rnnoise::FRAME`] samples: the web's
+/// RNNoise mode, as `capture/rnnoise/denoiser.ts` runs it.
+///
+/// The library gives back the frame it was handed two frames earlier, so
+/// the output is `2 * FRAME` samples late.
+pub struct Rnnoise {
+    state: NonNull<DenoiseState>,
+    frame: [f32; Rnnoise::FRAME],
+}
+
+// The state is plain memory that only this value reaches; the weights it
+// points into are never written.
+unsafe impl Send for Rnnoise {}
+
+impl Rnnoise {
+    /// The library's frame: 10 ms at 48 kHz, the only rate it is built for.
+    pub const FRAME: usize = 480;
+
+    pub fn new() -> Self {
+        let state = NonNull::new(unsafe { rnnoise_create(model()) })
+            .expect("the RNNoise state is made from the weights");
+        Self {
+            state,
+            frame: [0.0; Self::FRAME],
+        }
+    }
+
+    /// Cleans one frame in place and returns the network's voice
+    /// probability for it. The library works in the int16 range: samples go
+    /// in times 32768, clamped to that range as the web's wrapper clamps
+    /// them, and come back divided by 32768.
+    pub fn process(&mut self, frame: &mut [f32; Self::FRAME]) -> f32 {
+        for (to, &from) in self.frame.iter_mut().zip(frame.iter()) {
+            // Exact: a power of two. NaN passes through, as on the web.
+            *to = (from * 32768.0).clamp(-32768.0, 32767.0);
+        }
+        let ptr = self.frame.as_mut_ptr();
+        let probability = unsafe { rnnoise_process_frame(self.state.as_ptr(), ptr, ptr) };
+        for (to, &from) in frame.iter_mut().zip(self.frame.iter()) {
+            *to = from / 32768.0;
+        }
+        probability
+    }
+}
+
+impl Default for Rnnoise {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for Rnnoise {
+    fn drop(&mut self) {
+        unsafe { rnnoise_destroy(self.state.as_ptr()) };
     }
 }
