@@ -8,6 +8,9 @@ pub(in super::super) struct Route {
     pub peer: SocketAddr,
     pub server: SocketAddr,
     pub host: String,
+    /// The instance that named the relay, whose trusted certificate the
+    /// relay may also present.
+    pub origin: String,
     #[cfg(test)]
     pub anchor: Option<tokio_rustls::rustls::pki_types::CertificateDer<'static>>,
     pub mode: Mode,
@@ -64,13 +67,17 @@ pub(in super::super) async fn refresh(
     {
         return None;
     }
-    select(
+    let route = select(
         &data["rtc"],
         user,
         &hosts,
         SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs(),
     )
-    .await
+    .await?;
+    Some(Route {
+        origin: api.origin,
+        ..route
+    })
 }
 
 async fn select(rtc: &Value, user: Uuid, hosts: &[SocketAddr], now: u64) -> Option<Route> {
@@ -136,6 +143,7 @@ async fn select(rtc: &Value, user: Uuid, hosts: &[SocketAddr], now: u64) -> Opti
         peer,
         server: SocketAddr::new(peer.ip(), relay_port),
         host: host.to_owned(),
+        origin: String::new(),
         #[cfg(test)]
         anchor: None,
         mode,

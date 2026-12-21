@@ -11,7 +11,7 @@ use tokio::{
     time::{Duration, Instant, sleep, sleep_until, timeout},
 };
 use tokio_tungstenite::{
-    connect_async_with_config,
+    Connector, connect_async_tls_with_config,
     tungstenite::{Error, Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 
@@ -183,15 +183,18 @@ pub(super) async fn open(api: &Api) -> ResultWire<Hub> {
     let config = WebSocketConfig::default()
         .max_frame_size(Some(MAX_FRAME))
         .max_message_size(Some(MAX_FRAME));
+    let tls = Connector::Rustls(Arc::new(crate::trust::instance(&api.origin)?));
     let (socket, response) = timeout(
         READY,
-        connect_async_with_config(request, Some(config), true),
+        connect_async_tls_with_config(request, Some(config), true, Some(tls)),
     )
     .await
     .map_err(|_| NETWORK)?
     .map_err(|error| match error {
         Error::Http(r) if r.status() == 401 => SESSION,
         Error::Http(r) if r.status() == 403 => ACCESS,
+        // Retrying cannot help; the session ends and names the certificate.
+        _ if crate::trust::refused(&api.origin) => crate::trust::REFUSED,
         _ => NETWORK,
     })?;
     if response

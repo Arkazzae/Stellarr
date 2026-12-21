@@ -7,6 +7,7 @@ use stellarr_client::{
     Access, Enroll, Enrollment, Recovery, Way, WayKind,
     entry::{self, Facts, Plan, Preview},
     social::Secret,
+    trust::Refusal,
 };
 use stellarr_ui::icons;
 mod cells;
@@ -35,6 +36,8 @@ pub enum LoginAction {
     },
     Verify(usize, String),
     SendEmail(usize),
+    /// The person compared the certificate and trusts it for its address.
+    Trust(Refusal),
     Connect {
         access: Access,
         origin: String,
@@ -93,6 +96,7 @@ pub(super) enum Id {
     Download,
     Account,
     Voice,
+    Trust,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -105,6 +109,9 @@ pub(super) enum Page {
     Reset,
     Changed,
     Offline,
+    /// A certificate the person has not trusted, or one that differs from
+    /// the certificate trusted for this address.
+    Certificate,
     Invite,
     Server,
     Founded,
@@ -164,6 +171,7 @@ pub struct Login {
     copied: bool,
     scroll: i32,
     pointer: i32,
+    certificate: Option<Refusal>,
 }
 impl Drop for Login {
     fn drop(&mut self) {
@@ -233,6 +241,7 @@ impl Login {
             copied: false,
             scroll: 0,
             pointer: 0,
+            certificate: None,
         };
         let origin = origin.trim().to_owned();
         login.set(Field::Origin, &origin);
@@ -369,6 +378,22 @@ impl Login {
     }
     fn second_step(&self) -> bool {
         matches!(self.page, Page::Challenge | Page::Enroll)
+    }
+
+    /// Shows the certificate the server presented, to be compared and
+    /// trusted or refused.
+    pub fn certificate(&mut self, refusal: Refusal) {
+        self.certificate = Some(refusal);
+        self.go(Page::Certificate);
+    }
+    /// Once its certificate is trusted, signs in to the server again with the
+    /// session kept for it, or asks what it offers.
+    pub fn trusted(&mut self) -> Option<LoginAction> {
+        self.certificate = None;
+        let origin = self.origin.clone();
+        self.set(Field::Origin, &origin);
+        self.go(Page::Instance);
+        self.probe()
     }
 
     pub fn recovery(&mut self, result: Recovery) {
@@ -964,7 +989,7 @@ impl Login {
                 self.preview = None;
                 self.go(Page::SignIn)
             }
-            Page::Offline => self.go(Page::Instance),
+            Page::Offline | Page::Certificate => self.go(Page::Instance),
             _ => self.go(self.home()),
         }
         None
@@ -1010,6 +1035,7 @@ impl Login {
                 self.voice = !self.voice;
                 None
             }
+            Id::Trust => self.certificate.clone().map(LoginAction::Trust),
             Id::Account => {
                 self.remember_invite();
                 self.go(Page::SignIn);
@@ -1217,6 +1243,8 @@ impl Login {
                 self.probe()
             }
             Page::Offline => self.probe(),
+            // Trust is given only by its own button, never by a stray Enter.
+            Page::Certificate => None,
             Page::SignIn => {
                 let username = self.value(Field::Identifier).trim().to_owned();
                 if username.is_empty() {

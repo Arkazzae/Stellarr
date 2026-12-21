@@ -1061,7 +1061,51 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     let mut checking = Login::new(w, h, origin());
     assert!(checking.start().is_some());
     named.push(("checking", checking));
+    for (name, pinned) in [("certificate", None), ("renewed", Some([0x5c; 32]))] {
+        let mut login = Login::new(w, h, origin());
+        login.certificate(refusal(pinned));
+        named.push((name, login));
+    }
     named
+}
+
+fn refusal(pinned: Option<[u8; 32]>) -> Refusal {
+    Refusal {
+        origin: "https://chat.example.test".into(),
+        host: "chat.example.test".into(),
+        seen: [0xab; 32],
+        pinned,
+    }
+}
+
+#[test]
+fn a_certificate_is_trusted_only_by_its_own_button() {
+    let mut login = Login::new(640, 900, "https://chat.example.test".into());
+    assert!(login.start().is_some());
+    login.certificate(refusal(None));
+    assert!(login.page == Page::Certificate && !login.busy);
+    assert_eq!(ids(&login), [Id::Trust, Id::Change]);
+    // Enter with nothing chosen trusts nothing.
+    assert!(login.event(Event::Key(Key::Enter)).is_none());
+    let Some(LoginAction::Trust(trusted)) = click(&mut login, Id::Trust) else {
+        panic!("trust was not asked for")
+    };
+    assert_eq!(trusted, refusal(None));
+    // Trusted, it signs in with the session kept for the instance, if any.
+    assert!(matches!(
+        login.trusted(),
+        Some(LoginAction::Connect {
+            access: Access::Restore,
+            ..
+        })
+    ));
+    assert!(login.busy && login.probing && login.certificate.is_none());
+    assert_eq!(login.value(Field::Origin), "https://chat.example.test");
+    // A changed certificate offers leaving first and trust after it.
+    login.certificate(refusal(Some([1; 32])));
+    assert_eq!(ids(&login), [Id::Change, Id::Trust]);
+    login.event(Event::Key(Key::Escape));
+    assert_eq!(login.page, Page::Instance);
 }
 
 #[test]

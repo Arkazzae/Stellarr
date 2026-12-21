@@ -36,7 +36,7 @@ pub(in super::super) async fn launch(
         let key = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let cert = key.cert.der().clone();
         let private = PrivatePkcs8KeyDer::from(key.signing_key.serialize_der());
-        let config = ServerConfig::builder_with_provider(wire::provider())
+        let config = ServerConfig::builder_with_provider(crate::trust::provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
@@ -51,6 +51,7 @@ pub(in super::super) async fn launch(
         peer,
         server: listen,
         host: "localhost".into(),
+        origin: format!("https://instance-{}.test", uuid::Uuid::new_v4().simple()),
         mode,
         credentials: TurnCredentials::new(user, &password),
         expires: Instant::now() + Duration::from_secs(30),
@@ -184,6 +185,21 @@ async fn reject_untrusted_and_wrong_name() {
             .unwrap()
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_relay_may_present_the_certificate_trusted_for_its_instance() {
+    let (mut route, task) = launch("127.0.0.1:8000".parse().unwrap(), Mode::Tls).await;
+    let certificate = route.anchor.take().unwrap();
+    crate::trust::fixture::pin(&route.origin, &certificate);
+    let wire = timeout(
+        Duration::from_secs(2),
+        Wire::connect(route.peer.ip(), &route),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(wire, Some((Wire::Tls(_), _, TransportType::Tcp))));
+    task.abort();
 }
 
 #[tokio::test]

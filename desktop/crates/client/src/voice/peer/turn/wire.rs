@@ -3,11 +3,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpSocket, TcpStream},
 };
-use tokio_rustls::{
-    TlsConnector,
-    client::TlsStream,
-    rustls::{ClientConfig, RootCertStore, pki_types::ServerName},
-};
+use tokio_rustls::{TlsConnector, client::TlsStream, rustls::pki_types::ServerName};
 
 pub(super) enum Wire {
     Tcp(TcpStream),
@@ -29,20 +25,17 @@ impl Wire {
         socket.set_nodelay(true).ok()?;
         let addr = socket.local_addr().ok()?;
         let wire = if route.mode == Mode::Tls {
-            let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let roots = crate::trust::roots();
             #[cfg(test)]
-            let roots = {
-                let mut r = roots;
-                if let Some(cert) = &route.anchor {
-                    r.add(cert.clone()).ok()?
+            let roots = match &route.anchor {
+                Some(cert) => {
+                    let mut r = (*roots).clone();
+                    r.add(cert.clone()).ok()?;
+                    Arc::new(r)
                 }
-                r
+                None => roots,
             };
-            let config = ClientConfig::builder_with_provider(provider())
-                .with_safe_default_protocol_versions()
-                .ok()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+            let config = crate::trust::relay(&route.origin, &route.host, roots)?;
             let name = ServerName::try_from(route.host.clone()).ok()?;
             let tls = TlsConnector::from(Arc::new(config))
                 .connect(name, socket)
@@ -87,11 +80,4 @@ impl Wire {
         .await
         .ok()?
     }
-}
-
-// Match the instance HTTP client. Explicit selection avoids relying on the
-// process default if another crate enables a second rustls provider.
-#[allow(deprecated)] // rustls marks ring as lacking post-quantum groups.
-pub(super) fn provider() -> Arc<tokio_rustls::rustls::crypto::CryptoProvider> {
-    Arc::new(tokio_rustls::rustls::crypto::ring::default_provider())
 }

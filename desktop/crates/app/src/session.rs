@@ -1,7 +1,7 @@
 use std::env;
 use stellarr_client::tr;
 use stellarr_client::{
-    Client, Command, Compose, Credentials, Event as Update, HEART, Member, new_message_id,
+    Client, Command, Compose, Credentials, Event as Update, HEART, Member, new_message_id, trust,
 };
 use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
@@ -544,6 +544,19 @@ impl Session {
                     self.login = None;
                     self.chat = Some(ChatScene::new(self.w, self.h, 10_000));
                 }
+                Some(LoginAction::Trust(refusal)) => match trust::trust(&refusal) {
+                    Ok(()) => {
+                        let before = refusal.pinned.as_ref().map_or("none".into(), trust::colon);
+                        crate::journal::note(&format!(
+                            "certificate trusted for {}: {} (before: {before})",
+                            refusal.origin,
+                            trust::colon(&refusal.seen),
+                        ));
+                        let next = login.trusted();
+                        self.login_action(next);
+                    }
+                    Err(error) => login.error(worker_message(error)),
+                },
                 None => {}
             }
         }
@@ -981,6 +994,14 @@ impl Session {
     }
 
     fn end(&mut self, reason: &'static str) {
+        self.drop_session();
+        let login = self.login.get_or_insert_with(|| Self::form(self.w, self.h));
+        // A new form asks its instance again, so it offers every way in.
+        let action = login.restart(worker_message(reason));
+        self.login_action(action);
+    }
+    /// Lets the session go with everything shown from it.
+    fn drop_session(&mut self) {
         self.switching = false;
         self.open_after = None;
         self.created_after = None;
@@ -998,10 +1019,6 @@ impl Session {
         self.ids.clear();
         self.attempts.clear();
         stellarr_demo::language::reset();
-        let login = self.login.get_or_insert_with(|| Self::form(self.w, self.h));
-        // A new form asks its instance again, so it offers every way in.
-        let action = login.restart(worker_message(reason));
-        self.login_action(action);
     }
     /// Stops what the chat's activity runs, waiting up to `patience`: the
     /// app is closing.
@@ -1041,6 +1058,21 @@ impl Session {
                 }
             }
             Update::Ended(msg) => self.end(msg),
+            Update::Certificate(refusal) => {
+                let pinned = refusal.pinned.as_ref().map_or("none".into(), trust::colon);
+                crate::journal::note(&format!(
+                    "certificate refused for {}: {} (trusted: {pinned})",
+                    refusal.origin,
+                    trust::colon(&refusal.seen),
+                ));
+                // The card takes the place of the form's own retry, which
+                // would only meet the same certificate again.
+                self.drop_session();
+                let (w, h, origin) = (self.w, self.h, refusal.origin.clone());
+                self.login
+                    .get_or_insert_with(|| Login::new(w, h, origin))
+                    .certificate(refusal);
+            }
             Update::Browser(url) => {
                 let failed = tr!(
                     "Nie udało się otworzyć przeglądarki.",

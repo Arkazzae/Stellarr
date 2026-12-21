@@ -231,4 +231,6 @@ messages! {
     ("Wylogowano sesję.", "Session signed out.", "Sitzung abgemeldet."),
     ("Wylogowano pozostałe sesje.", "Other sessions signed out.", "Andere Sitzungen abgemeldet."),
     ("Cofnięto zaufanie urządzenia.", "Device no longer trusted.", "Gerät nicht mehr vertrauenswürdig."),
+    ("Serwer przedstawił certyfikat, któremu ten komputer nie ufa.", "The server presented a certificate this computer does not trust.", "Der Server hat ein Zertifikat vorgelegt, dem dieser Computer nicht vertraut."),
+    ("Nie udało się zapamiętać certyfikatu.", "Could not save the certificate.", "Das Zertifikat konnte nicht gespeichert werden."),
 }

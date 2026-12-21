@@ -120,6 +120,7 @@ impl Api {
         headers.insert("x-stellarr-client", KIND.parse().unwrap());
         headers.insert("x-stellarr-client-version", VERSION.parse().unwrap());
         let client = Client::builder()
+            .use_preconfigured_tls(crate::trust::instance(&origin)?)
             .redirect(reqwest::redirect::Policy::none())
             .default_headers(headers)
             .user_agent(agent())

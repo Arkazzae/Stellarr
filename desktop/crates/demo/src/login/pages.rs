@@ -129,7 +129,9 @@ impl Login {
 
     fn scene(&self) -> &'static str {
         match self.page {
-            Page::Instance | Page::SignIn | Page::Offline => "69-late-night-chat",
+            Page::Instance | Page::SignIn | Page::Offline | Page::Certificate => {
+                "69-late-night-chat"
+            }
             Page::Register => "70-launch-party",
             Page::Setup => "65-home-server-workshop",
             Page::Server => "61-launch-mission",
@@ -141,7 +143,7 @@ impl Login {
     }
     fn sticker(&self) -> &'static str {
         match self.page {
-            Page::Instance | Page::SignIn | Page::Offline => "01-welcome",
+            Page::Instance | Page::SignIn | Page::Offline | Page::Certificate => "01-welcome",
             Page::Register => "38-high-five",
             Page::Setup => "25-self-hosting",
             Page::Server => "04-creating-channel",
@@ -157,6 +159,7 @@ impl Login {
         match self.page {
             Page::Changed => Some("30-release"),
             Page::Offline => Some("28-offline"),
+            Page::Certificate => Some("25-self-hosting"),
             Page::Invite if matches!(self.preview, Some(None)) => Some("27-connecting"),
             _ => None,
         }
@@ -421,6 +424,7 @@ impl Login {
                 self.utility(p, false);
             }
             Page::Server => self.server_page(p),
+            Page::Certificate => self.certificate_page(p),
             Page::Founded => self.founded_page(p),
             Page::Invite => self.invite_page(p),
             Page::Offline => {
@@ -801,6 +805,119 @@ impl Login {
     }
 
     /// Setup step three: the first invite to pass on, then the server.
+    /// After a browser's warning page: what is wrong, the fingerprint to
+    /// compare, and trust as a deliberate step. A changed certificate keeps
+    /// leaving as the main action and shows the fingerprint trusted before.
+    fn certificate_page(&self, p: &mut Pen) {
+        let Some(refusal) = &self.certificate else {
+            return;
+        };
+        let host = &refusal.host;
+        let compare = tr!(
+            "Odcisk SHA-256",
+            "SHA-256 fingerprint",
+            "SHA-256-Fingerabdruck"
+        );
+        let change = tr!(
+            "Zmień adres serwera",
+            "Change the server address",
+            "Serveradresse ändern"
+        );
+        match refusal.pinned {
+            None => {
+                let description = tr_fmt!(
+                    "Certyfikatu serwera {} nie wystawił zaufany urząd certyfikacji. Zanim mu zaufasz, porównaj poniższy odcisk z odciskiem od administratora serwera.",
+                    "The certificate of {} was not issued by a trusted authority. Before you trust it, compare the fingerprint below with the one from the server's administrator.",
+                    "Das Zertifikat von {} stammt nicht von einer vertrauenswürdigen Zertifizierungsstelle. Bevor Sie ihm vertrauen, vergleichen Sie den Fingerabdruck unten mit dem des Server-Administrators.",
+                    host
+                );
+                self.header(
+                    p,
+                    tr!(
+                        "Połączenie nie jest prywatne",
+                        "Your connection is not private",
+                        "Dies ist keine sichere Verbindung"
+                    ),
+                    &description,
+                );
+                fingerprint(p, compare, &refusal.seen);
+                self.problem(p);
+                p.button(
+                    Id::Trust,
+                    tr!(
+                        "Zaufaj temu certyfikatowi",
+                        "Trust this certificate",
+                        "Diesem Zertifikat vertrauen"
+                    ),
+                    true,
+                    None,
+                );
+                p.space(21);
+                p.foot();
+                p.line_link(Id::Change, change);
+            }
+            Some(before) => {
+                let description = tr_fmt!(
+                    "{} przedstawił inny certyfikat niż ten, któremu ufa ten komputer. Serwer mógł go odnowić, ale ktoś mógł się też pod niego podszyć.",
+                    "{} presented a different certificate from the one this computer trusts. The server may have renewed it, or someone may be posing as the server.",
+                    "{} hat ein anderes Zertifikat vorgelegt als das, dem dieser Computer vertraut. Der Server hat es vielleicht erneuert, oder jemand gibt sich als der Server aus.",
+                    host
+                );
+                self.header(
+                    p,
+                    tr!(
+                        "Certyfikat serwera się zmienił",
+                        "The server's certificate has changed",
+                        "Das Zertifikat des Servers hat sich geändert"
+                    ),
+                    &description,
+                );
+                fingerprint(
+                    p,
+                    tr!(
+                        "Nowy odcisk SHA-256",
+                        "New SHA-256 fingerprint",
+                        "Neuer SHA-256-Fingerabdruck"
+                    ),
+                    &refusal.seen,
+                );
+                fingerprint(
+                    p,
+                    tr!(
+                        "Zaufany dotąd odcisk",
+                        "Fingerprint trusted until now",
+                        "Bisher vertrauter Fingerabdruck"
+                    ),
+                    &before,
+                );
+                self.problem(p);
+                p.button(Id::Change, change, true, None);
+                p.space(21);
+                p.text(
+                    tr!(
+                        "Zaufaj nowemu tylko wtedy, gdy jego odcisk zgadza się z odciskiem od administratora serwera.",
+                        "Trust the new one only if its fingerprint matches the one from the server's administrator.",
+                        "Vertrauen Sie dem neuen nur, wenn sein Fingerabdruck mit dem des Server-Administrators übereinstimmt."
+                    ),
+                    14,
+                    BODY,
+                    21,
+                );
+                p.space(12);
+                p.button(
+                    Id::Trust,
+                    tr!(
+                        "Zaufaj nowemu certyfikatowi",
+                        "Trust the new certificate",
+                        "Dem neuen Zertifikat vertrauen"
+                    ),
+                    false,
+                    None,
+                );
+            }
+        }
+    }
+
     fn founded_page(&self, p: &mut Pen) {
         self.above(p);
         self.steps(p, 3, web!("auth.setup.stepInvite"));
@@ -1291,4 +1408,20 @@ impl Login {
         p.foot();
         p.line_link(Id::Cancel, tr!("Anuluj", "Cancel", "Abbrechen"));
     }
+}
+
+/// A fingerprint under its label, eight pairs a line, so it fits the column
+/// and can be compared a line at a time.
+fn fingerprint(p: &mut Pen, label: &str, fingerprint: &[u8; 32]) {
+    p.label(label, None, None);
+    let lines: Vec<String> = fingerprint
+        .chunks(8)
+        .map(|chunk| {
+            let pairs: Vec<String> = chunk.iter().map(|b| format!("{b:02X}")).collect();
+            pairs.join(":")
+        })
+        .collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    p.plate(&lines, 13);
+    p.space(16);
 }

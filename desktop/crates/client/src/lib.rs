@@ -19,6 +19,7 @@ pub mod mascot;
 pub mod media;
 pub mod social;
 mod socket;
+pub mod trust;
 pub mod voice;
 mod worker;
 
@@ -212,6 +213,9 @@ pub enum Event {
     Status(&'static str),
     Error(&'static str),
     Ended(&'static str),
+    /// The session ended on a certificate the person has not trusted, or on
+    /// one that differs from the certificate trusted for that address.
+    Certificate(trust::Refusal),
     Sent(String),
     SendFailed(String, &'static str),
 }
@@ -266,6 +270,8 @@ impl Client {
     ) -> Result<Self, &'static str> {
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
+        let origin = http::origin(&credentials.origin).unwrap_or_default();
+        trust::forget(&origin);
         std::thread::Builder::new()
             .name("stellarr-chat".into())
             .spawn(move || {
@@ -287,7 +293,7 @@ impl Client {
                     tokio::select! {
                         _ = out.events.closed() => {},
                         result = worker::run(credentials, access, keep, rx, &out) => if let Err(error) = result {
-                            out.emit(Event::Ended(error)).await;
+                            out.emit(trust::ending(&origin, error)).await;
                         }
                     }
                 });
