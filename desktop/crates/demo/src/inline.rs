@@ -467,10 +467,19 @@ impl Canvas<'_> {
             if self.visible() {
                 let offset = line.as_ptr() as usize - p.text.as_ptr() as usize;
                 let end = offset + line.len();
-                let mut x = self.x;
+                // Each run goes on from the unrounded end of the one before,
+                // as the browser lays out a line, so a space at a style
+                // change keeps its width.
+                let mut pen = i64::from(self.x) << 6;
                 let mut paint = |run: &Run, value: &str| {
-                    let w = width(value, size);
+                    let advance = stellarr_ui::text::run_advance(value, size) as i64;
+                    let x = ((pen + 32) >> 6) as i32;
+                    let w = (((pen + advance + 32) >> 6) as i32 - x) as u32;
                     let r = Rect::new(x, self.y, w, leading);
+                    let (start, y) = (pen, self.y);
+                    let draw = |s: &mut Surface, dx: i64, color| {
+                        stellarr_ui::text::draw_run(s, start + 64 * dx, y, value, size, color)
+                    };
                     let st = run.style;
                     let hidden = st.spoiler.is_some_and(|i| !revealed[i]);
                     if self.on(r) {
@@ -494,14 +503,14 @@ impl Canvas<'_> {
                             } else if st.italic {
                                 for j in 0..4 {
                                     s.with_clip(Rect::new(x - 2, self.y + j * 6, w + 6, 6), |s| {
-                                        draw(s, x + 2 - j, self.y, value, size, color)
+                                        draw(s, 2 - i64::from(j), color)
                                     });
                                 }
                             } else {
-                                draw(s, x, self.y, value, size, color)
+                                draw(s, 0, color)
                             }
                             if st.strong && run.icon.is_none() {
-                                draw(s, x + 1, self.y, value, size, color)
+                                draw(s, 1, color)
                             }
                             if st.strike {
                                 s.fill(Rect::new(x, self.y + 10, w, 1), BODY)
@@ -511,7 +520,7 @@ impl Canvas<'_> {
                             }
                         }
                     }
-                    x += w as i32;
+                    pen += advance;
                 };
                 let mut segment = |range: Range<usize>, rtl: bool| {
                     let first = p.runs.partition_point(|r| r.range.end <= range.start);
@@ -888,6 +897,29 @@ mod tests {
                 .windows(hidden.sprites().len())
                 .any(|w| w == hidden.sprites())
         );
+    }
+
+    #[test]
+    fn a_styled_run_goes_on_from_the_unrounded_pen() {
+        // Glyphs after a style change sit where plain text puts them, so the
+        // space before the change keeps its width.
+        let c = scene(
+            800,
+            600,
+            &[
+                "Połączone 2026-11-01 ~~11:00~~",
+                "Połączone 2026-11-01 11:00",
+            ],
+        );
+        let style = c.appearance.style;
+        let places = |i: usize| {
+            let mut s = Surface::recorder(800, 60);
+            c.room().messages[i].paint_body(&mut s, 0, 0, 800, style);
+            let glyphs = s.commands().iter().filter(|c| c.mask.is_some());
+            glyphs.map(|c| (c.rect.x, c.rect.width)).collect::<Vec<_>>()
+        };
+        assert_eq!(places(0).len(), 24);
+        assert_eq!(places(0), places(1));
     }
 
     #[test]

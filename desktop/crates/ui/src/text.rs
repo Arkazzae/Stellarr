@@ -437,6 +437,33 @@ pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color
         (source(size), atlas(size)),
     )
 }
+/// The unrounded advance of a run in 1/64 pixels. Runs that follow one
+/// another on a line add these and round once, as the browser does, where
+/// adding [width]s would round every run.
+pub fn run_advance(value: &str, size: u32) -> u64 {
+    let atlas = atlas(size);
+    if value.chars().all(bundled) {
+        value.chars().map(|c| advance(atlas, c)).sum()
+    } else if bidi::directional(value) {
+        u64::from(bidi::render(value, size, None)) << 6
+    } else {
+        units(value)
+            .map(|(_, unit)| measure(atlas, size, unit))
+            .sum()
+    }
+}
+/// Draws from a pen position in 1/64 pixels, see [run_advance].
+pub fn draw_run(surface: &mut Surface, x: i64, y: i32, value: &str, size: u32, color: Color) {
+    draw_with_atlas(
+        surface,
+        x,
+        y,
+        value,
+        size,
+        color,
+        (source(size), atlas(size)),
+    )
+}
 /// `x` is in 1/64 pixels. As in the browser, each glyph lands on the
 /// nearest quarter pixel with the mask baked at that phase, so spacing
 /// follows the advances instead of whole-pixel rounding.
@@ -472,7 +499,11 @@ fn draw_with_atlas(
             pen += draw_glyph(surface, pen, c);
         }
     } else if bidi::directional(value) {
-        bidi::render(value, size, Some((surface, (x >> 6) as i32, y, color)));
+        bidi::render(
+            value,
+            size,
+            Some((surface, ((x + 32) >> 6) as i32, y, color)),
+        );
     } else {
         for (_, unit) in units(value) {
             if let Some(c) = baked(unit) {
