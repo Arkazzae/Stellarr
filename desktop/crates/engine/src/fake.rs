@@ -1,8 +1,8 @@
 //! A stand-in for the activity helper that needs no browser engine, for tests
 //! of the app's side. It speaks the same protocol: it paints a test pattern,
 //! marks where the pointer went, asks the app one bridge question after
-//! `Open`, repeats every reply and push it gets as a console line, and plays
-//! one second of a 440 Hz tone. The `stellarr-engine-fake` executable runs it
+//! `Open`, repeats every reply, push, key, wheel, text and focus it gets as
+//! a console line, and plays one second of a 440 Hz tone. The `stellarr-engine-fake` executable runs it
 //! as a process; [`crate::Engine::spawn_fake`] runs it on a thread.
 
 use crate::frames::{Frames, Publisher};
@@ -77,6 +77,15 @@ impl Fake {
             }
         }
         rect
+    }
+}
+
+fn echo(text: String) -> FromHelper {
+    FromHelper::Console {
+        level: 0,
+        source: "fake".into(),
+        line: 0,
+        text,
     }
 }
 
@@ -180,11 +189,19 @@ pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
             ToHelper::Release { slot } => {
                 fake.publisher.release(slot);
             }
+            ToHelper::Key(key) => send(echo(format!(
+                "key {:?} {} {} {}",
+                key.kind, key.code, key.character, key.modifiers
+            )))?,
+            ToHelper::Wheel { x, y, dx, dy, .. } => send(echo(format!("wheel {x} {y} {dx} {dy}")))?,
+            ToHelper::Compose { text, cursor } => send(echo(format!("compose {text} {cursor}")))?,
+            ToHelper::Commit { text } => send(echo(format!("commit {text}")))?,
+            ToHelper::CancelComposition => send(echo("cancel".into()))?,
+            ToHelper::Focus(on) => send(echo(format!("focus {on}")))?,
             ToHelper::Close => {
                 send(FromHelper::Closed)?;
                 break;
             }
-            _ => {}
         }
     }
     Ok(())
