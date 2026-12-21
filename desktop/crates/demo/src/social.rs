@@ -406,12 +406,16 @@ impl ChatScene {
             }
         }
         if !self.social.open
-            && matches!(view, View::List(_) | View::Error(_))
+            && matches!(view, View::List(_) | View::Error(_) | View::Invited(..))
             && self.shell.relation.take().is_some()
         {
             // A friendship change sent from the member menu, panel closed.
             match view {
                 View::List(list) => self.social.list = list,
+                View::Invited(name, answer, list) => {
+                    self.social.list = list;
+                    self.notice(&friends::invite_text(answer, &name));
+                }
                 View::Error(e) => self.notice(language::worker_message(e)),
                 _ => {}
             }

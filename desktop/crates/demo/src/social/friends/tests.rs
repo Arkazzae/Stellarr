@@ -572,3 +572,17 @@ fn preview_friends() {
         }
     }
 }
+
+#[test]
+fn an_invite_from_the_member_menu_answers_quietly() {
+    use stellarr_client::social::Invite;
+    let mut scene = chat();
+    scene.shell.relation = Some(Op::Invite("nowy".into()));
+    scene.social_result(View::Invited("nowy".into(), Invite::AlreadySent, friends()));
+    assert!(!scene.social.open && scene.shell.relation.is_none());
+    assert_eq!(scene.social.list.friends.len(), 7);
+    assert_eq!(
+        scene.live.as_ref().unwrap().notice,
+        invite_text(Invite::AlreadySent, "nowy")
+    );
+}
