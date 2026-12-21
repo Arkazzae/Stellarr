@@ -445,7 +445,7 @@ pub(crate) fn transfer(
             })))
         }
         Op::SaveFile(file) => Ok(Box::pin(vault.guarded(async move {
-            let dir = std::env::home_dir().ok_or(INVALID)?.join("Downloads");
+            let dir = crate::system::downloads().ok_or(INVALID)?;
             crate::chat_ops::download(&api, &file, &dir).await?;
             Ok(None)
         }))),

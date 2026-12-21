@@ -1,7 +1,9 @@
 //! What the operating system knows about the person's computer that the
-//! app follows: where settings live, the language of its interface, and
-//! whether the app already runs.
+//! app follows: where settings and downloads live, the language of its
+//! interface, and whether the app already runs.
 use std::path::PathBuf;
+#[cfg(not(windows))]
+use std::{ffi::OsString, path::Path};
 
 /// This app's folder among the person's settings: the roaming app data on
 /// Windows, the XDG config directory elsewhere.
@@ -17,6 +19,92 @@ pub fn config_dir() -> Option<PathBuf> {
         absolute("XDG_CONFIG_HOME").or_else(|| absolute("HOME").map(|h| h.join(".config")))
     }?;
     Some(base.join("stellarr"))
+}
+
+/// Where saved files go: the Downloads known folder on Windows, wherever
+/// the person moved it; the XDG download directory elsewhere, which a
+/// Polish desktop names `~/Pobrane`; `Downloads` in the home folder when
+/// neither is known.
+#[cfg(windows)]
+pub fn downloads() -> Option<PathBuf> {
+    known_downloads().or_else(|| {
+        let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+        home.is_absolute().then(|| home.join("Downloads"))
+    })
+}
+
+/// Where saved files go: the XDG download directory, which a Polish
+/// desktop names `~/Pobrane`, or `Downloads` in the home folder.
+#[cfg(not(windows))]
+pub fn downloads() -> Option<PathBuf> {
+    xdg_downloads(
+        |name| std::env::var_os(name),
+        |path| std::fs::read_to_string(path).ok(),
+    )
+}
+
+/// The XDG download directory: the variable when set, then the line in
+/// `user-dirs.dirs`, whose value is absolute or starts with `$HOME`.
+#[cfg(not(windows))]
+fn xdg_downloads(
+    var: impl Fn(&str) -> Option<OsString>,
+    read: impl Fn(&Path) -> Option<String>,
+) -> Option<PathBuf> {
+    let absolute = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    if let Some(dir) = absolute("XDG_DOWNLOAD_DIR") {
+        return Some(dir);
+    }
+    let home = absolute("HOME")?;
+    let config = absolute("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+    let named = read(&config.join("user-dirs.dirs")).and_then(|text| {
+        text.lines().find_map(|line| {
+            let value = line
+                .trim()
+                .strip_prefix("XDG_DOWNLOAD_DIR=")?
+                .strip_prefix('"')?
+                .strip_suffix('"')?;
+            match value.strip_prefix("$HOME") {
+                Some("" | "/") => Some(home.clone()),
+                Some(rest) => Some(home.join(rest.strip_prefix('/')?)),
+                None => Some(PathBuf::from(value)).filter(|p| p.is_absolute()),
+            }
+        })
+    });
+    Some(named.unwrap_or_else(|| home.join("Downloads")))
+}
+
+#[cfg(windows)]
+fn known_downloads() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+    };
+    let mut path: *mut u16 = std::ptr::null_mut();
+    // SAFETY: a known folder's id, no token, and a place for the answer.
+    let result = unsafe {
+        SHGetKnownFolderPath(
+            &FOLDERID_Downloads,
+            KF_FLAG_DEFAULT as u32,
+            std::ptr::null_mut(),
+            &mut path,
+        )
+    };
+    let mut found = None;
+    if result == 0 && !path.is_null() {
+        let mut len = 0;
+        // SAFETY: on success the answer is a NUL-terminated wide string.
+        while unsafe { *path.add(len) } != 0 {
+            len += 1;
+        }
+        // SAFETY: the `len` units before the NUL were just read.
+        let wide = unsafe { std::slice::from_raw_parts(path, len) };
+        found = Some(PathBuf::from(std::ffi::OsString::from_wide(wide)));
+    }
+    // SAFETY: the string SHGetKnownFolderPath allocated, freed once, as it
+    // asks whether or not it succeeded; null is allowed.
+    unsafe { CoTaskMemFree(path.cast_const().cast()) };
+    found.filter(|p| p.is_absolute())
 }
 
 /// The language of Windows' own interface, as a LANGID.
@@ -70,4 +158,68 @@ pub fn claim_instance(name: &str, class: &str) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     false
+}
+
+// Unix paths: Windows takes its folder from the system instead.
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+
+    #[test]
+    fn downloads_follow_the_xdg_directory_and_fall_back_to_the_home_folder() {
+        let nothing = |_: &Path| None;
+        let home: &'static [(&str, &str)] = &[("HOME", "/home/ola")];
+        // Set: the variable wins over the file.
+        let dirs = |path: &Path| {
+            (path == Path::new("/home/ola/.config/user-dirs.dirs"))
+                .then(|| "# written by xdg-user-dirs-update\nXDG_DESKTOP_DIR=\"$HOME/Pulpit\"\nXDG_DOWNLOAD_DIR=\"$HOME/Pobrane\"\n".to_owned())
+        };
+        assert_eq!(
+            xdg_downloads(
+                env(&[("HOME", "/home/ola"), ("XDG_DOWNLOAD_DIR", "/data/pobrane")]),
+                dirs
+            ),
+            Some(PathBuf::from("/data/pobrane"))
+        );
+        // Unset: the user-dirs file, as a Polish desktop writes it.
+        assert_eq!(
+            xdg_downloads(env(home), dirs),
+            Some(PathBuf::from("/home/ola/Pobrane"))
+        );
+        // Neither: Downloads in the home folder.
+        assert_eq!(
+            xdg_downloads(env(home), nothing),
+            Some(PathBuf::from("/home/ola/Downloads"))
+        );
+        // The file under XDG_CONFIG_HOME, with an absolute value.
+        let moved = |path: &Path| {
+            (path == Path::new("/cfg/user-dirs.dirs"))
+                .then(|| "XDG_DOWNLOAD_DIR=\"/srv/ola/in\"".to_owned())
+        };
+        assert_eq!(
+            xdg_downloads(
+                env(&[("HOME", "/home/ola"), ("XDG_CONFIG_HOME", "/cfg")]),
+                moved
+            ),
+            Some(PathBuf::from("/srv/ola/in"))
+        );
+        // Relative values count as unset.
+        assert_eq!(
+            xdg_downloads(
+                env(&[("HOME", "/home/ola"), ("XDG_DOWNLOAD_DIR", "pobrane")]),
+                nothing
+            ),
+            Some(PathBuf::from("/home/ola/Downloads"))
+        );
+        assert_eq!(xdg_downloads(env(&[]), nothing), None);
+    }
 }

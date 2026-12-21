@@ -450,7 +450,7 @@ pub(crate) fn transfer(api: &Api, cache: &Cache, op: Op) -> ResultWire<Transfer>
                     let bytes = read_asset(&api, file).await?;
                     return Clip::received(bytes).map(Finished::Memo);
                 }
-                let dir = std::env::home_dir().ok_or(FILE_ERROR)?.join("Downloads");
+                let dir = crate::system::downloads().ok_or(FILE_ERROR)?;
                 download(&api, file, &dir).await.map(Finished::Saved)
             }))
         }
@@ -876,7 +876,7 @@ pub(crate) async fn upload(api: &Api, path: &Path) -> ResultWire<Attachment> {
 
 pub(crate) async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBuf> {
     let bytes = read_asset(api, file).await?;
-    save(dir, file, &bytes).map_err(|_| "Nie udało się zapisać pliku w Downloads.")
+    save(dir, file, &bytes).map_err(|_| "Nie udało się zapisać pliku w folderze Pobrane.")
 }
 async fn read_asset(api: &Api, file: &Attachment) -> ResultWire<Vec<u8>> {
     if !valid_id(&file.id) || file.size > LIMIT {

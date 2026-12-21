@@ -170,6 +170,9 @@ async fn real_api() {
         fs::create_dir(&home).unwrap();
         let outcome = std::process::Command::new(std::env::current_exe().unwrap())
             .env("HOME", &home)
+            // Downloads then fall back to the fresh home's own folder.
+            .env_remove("XDG_DOWNLOAD_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .env("STELLARR_TEST_HOME", &home)
             .args(["--exact", "real_api", "--ignored", "--nocapture"])
             .status();

@@ -60,7 +60,7 @@ messages! {
     ("Wylogowano lokalnie. Serwer nie potwierdził wylogowania.", "Signed out locally. Server did not confirm sign-out.", "Lokal abgemeldet. Server hat Abmeldung nicht bestätigt."),
     ("Sesja może trwać. Lokalna historia pozostała.", "Session may still be active. Local history remains.", "Sitzung evtl. aktiv. Lokaler Verlauf bleibt."),
     ("Nie można otworzyć pliku. Limit wynosi 64 MiB.", "Cannot open file. Limit is 64 MiB.", "Datei nicht lesbar. Maximal 64 MiB."),
-    ("Nie udało się zapisać pliku w Downloads.", "Could not save file to Downloads.", "Datei konnte nicht in Downloads gespeichert werden."),
+    ("Nie udało się zapisać pliku w folderze Pobrane.", "Could not save the file to Downloads.", "Datei konnte nicht im Download-Ordner gespeichert werden."),
     ("Zmiana kluczy. Sprawdź zabezpieczenia rozmowy.", "Keys changed. Check chat security.", "Schlüssel geändert. Chat-Sicherheit prüfen."),
     ("Potrzebna kopia klucza E2EE w wersji 2.", "E2EE key backup version 2 required.", "E2EE-Schlüsselsicherung Version 2 erforderlich."),
     ("Nie można otworzyć kopii. Sprawdź kod odzyskiwania.", "Cannot open backup. Check recovery code.", "Sicherung nicht lesbar. Wiederherstellungscode prüfen."),

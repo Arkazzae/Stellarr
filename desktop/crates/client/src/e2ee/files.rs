@@ -146,7 +146,7 @@ pub(super) async fn upload(api: &Api, path: PathBuf) -> ResultWire<File> {
 }
 
 // A blocking write may finish after the transfer was dropped. Leave the file
-// in Downloads only once the worker has accepted the completed save.
+// in the downloads folder only once the worker has accepted the completed save.
 struct PendingSave(Option<PathBuf>);
 impl Drop for PendingSave {
     fn drop(&mut self) {
@@ -217,7 +217,7 @@ impl Vault {
                     preview_url: None,
                     ..Default::default()
                 };
-                let dir = std::env::home_dir().ok_or(ERROR)?.join("Downloads");
+                let dir = crate::system::downloads().ok_or(ERROR)?;
                 let path = crate::chat_ops::save(&dir, &meta, plain).map_err(|_| ERROR)?;
                 Ok(Opened::Saved(PendingSave(Some(path))))
             })

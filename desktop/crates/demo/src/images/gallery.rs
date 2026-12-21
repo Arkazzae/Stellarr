@@ -227,9 +227,9 @@ impl ChatScene {
             PhotoResult::Loaded(..) => return,
             PhotoResult::Saved if g.saving => {
                 g.note = tr!(
-                    "Zapisano w Downloads",
+                    "Zapisano w folderze Pobrane",
                     "Saved to Downloads",
-                    "In Downloads gespeichert"
+                    "Im Download-Ordner gespeichert"
                 )
             }
             PhotoResult::Saved => return,

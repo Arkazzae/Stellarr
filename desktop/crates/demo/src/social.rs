@@ -789,9 +789,9 @@ impl ChatScene {
             }
             View::Saved => {
                 p.notice = tr!(
-                    "Zapisano plik w Downloads.",
-                    "Saved file to Downloads.",
-                    "Datei in Downloads gespeichert."
+                    "Zapisano plik w folderze Pobrane.",
+                    "Saved the file to Downloads.",
+                    "Datei im Download-Ordner gespeichert."
                 )
             }
             View::Declined(id) => {

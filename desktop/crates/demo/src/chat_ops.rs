@@ -890,9 +890,9 @@ impl ChatScene {
             }
             ResultView::Saved(path) => self.tools.show(
                 tr!(
-                    "Zapisano w Downloads",
+                    "Zapisano w folderze Pobrane",
                     "Saved to Downloads",
-                    "In Downloads gespeichert"
+                    "Im Download-Ordner gespeichert"
                 ),
                 "",
                 vec![(
