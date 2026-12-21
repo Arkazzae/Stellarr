@@ -171,7 +171,7 @@ impl ScrollCurve {
 /// A cubic Bézier timing curve from (0, 0) to (1, 1), as gfx::CubicBezier
 /// keeps it: polynomial coefficients and the slopes past either end.
 #[derive(Clone, Debug)]
-struct Bezier {
+pub(crate) struct Bezier {
     a: [f64; 2],
     b: [f64; 2],
     c: [f64; 2],
@@ -183,7 +183,7 @@ const BEZIER_EPSILON: f64 = 1e-7;
 const MAX_NEWTON_ITERATIONS: usize = 4;
 
 impl Bezier {
-    fn new([x1, y1, x2, y2]: [f64; 4]) -> Self {
+    pub(crate) fn new([x1, y1, x2, y2]: [f64; 4]) -> Self {
         let coefficients = |p1: f64, p2: f64| {
             let c = 3.0 * p1;
             let b = 3.0 * (p2 - p1) - c;
@@ -267,7 +267,7 @@ impl Bezier {
     }
 
     /// Progress at `x`, carried on along the end slopes outside 0 to 1.
-    fn solve(&self, x: f64) -> f64 {
+    pub(crate) fn solve(&self, x: f64) -> f64 {
         if x < 0.0 {
             return self.start_gradient * x;
         }

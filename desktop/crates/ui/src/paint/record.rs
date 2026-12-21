@@ -241,6 +241,7 @@ impl Surface {
             pixels: Vec::new(),
             clip: Rect::new(0, 0, dw, dh),
             palette: None,
+            motion: Default::default(),
             recording: Some(Box::new(Recorder::new(scale, largest))),
         }
     }

@@ -1,0 +1,227 @@
+//! What a window's elements are in the middle of, by name and element.
+use super::{Animate, Curve, Lanes, Next, Reduce, Timing, mix};
+use std::{
+    collections::HashMap,
+    hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher},
+};
+
+/// Keys are hashes already.
+#[derive(Clone, Default)]
+struct Ready(u64);
+impl Hasher for Ready {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("keys are whole numbers")
+    }
+    fn write_u64(&mut self, key: u64) {
+        self.0 = key;
+    }
+}
+
+#[derive(Clone)]
+enum Track {
+    Ease(Ease),
+    /// When the element appeared.
+    Play(u64),
+}
+
+/// One transition, running or at rest at its target.
+#[derive(Clone)]
+struct Ease {
+    /// The target as it was given, to notice a new one.
+    target: Lanes,
+    from: Lanes,
+    to: Lanes,
+    curve: Curve,
+    /// Milliseconds on the host's clock. A shortened reversal's are no
+    /// whole numbers.
+    start: f64,
+    ms: f64,
+    /// CSS's reversing-adjusted start value and shortening factor: going
+    /// back takes as long as was spent coming, not the whole time again.
+    back: Lanes,
+    shortened: f64,
+}
+
+impl Ease {
+    fn settled(target: Lanes, to: Lanes) -> Self {
+        Self {
+            target,
+            from: to,
+            to,
+            curve: Curve::Linear,
+            start: 0.,
+            ms: 0.,
+            back: to,
+            shortened: 1.,
+        }
+    }
+
+    /// Progress at `now`; None once it has ended.
+    fn progress(&self, now: u64) -> Option<f32> {
+        let gone = now as f64 - self.start;
+        (gone < self.ms).then(|| match gone > 0. {
+            true => self.curve.at((gone / self.ms) as f32),
+            false => 0.,
+        })
+    }
+
+    /// Turns to a new target, as CSS Transitions starts one while another
+    /// may be running.
+    fn turn(&mut self, target: Lanes, to: Lanes, timing: Timing, reduce: Reduce, now: u64) {
+        let (ms, delay) = timing.reduced(reduce);
+        let progress = self.progress(now);
+        let current = progress.map_or(self.to, |p| mix(self.from, self.to, p));
+        if i64::from(ms) + i64::from(delay) <= 0 || current == to {
+            *self = Self::settled(target, to);
+            return;
+        }
+        let (back, shortened) = match progress {
+            Some(p) if self.back == to => (
+                self.to,
+                (f64::from(p) * self.shortened + 1. - self.shortened).clamp(0., 1.),
+            ),
+            _ => (current, 1.),
+        };
+        let delay = f64::from(delay);
+        let delay = if delay < 0. { delay * shortened } else { delay };
+        *self = Self {
+            target,
+            from: current,
+            to,
+            curve: timing.curve,
+            start: now as f64 + delay,
+            ms: f64::from(ms) * shortened,
+            back,
+            shortened,
+        };
+    }
+
+    fn next(&self, now: u64) -> Next {
+        let gone = now as f64 - self.start;
+        if gone >= self.ms {
+            Next::Never
+        } else if gone < 0. {
+            Next::In((-gone).ceil() as u64)
+        } else if let Curve::Steps(n) = self.curve {
+            let step = self.ms / f64::from(n.max(1));
+            Next::In(((gone / step).floor() * step + step - gone).ceil() as u64)
+        } else {
+            Next::Frame
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Store {
+    /// The host's clock for this frame; None shows everything at rest.
+    now: Option<u64>,
+    reduce: Reduce,
+    tracks: HashMap<u64, (u64, Track), BuildHasherDefault<Ready>>,
+    /// Counts frames, to tell which elements the last one drew.
+    frame: u64,
+    due: Option<u64>,
+}
+
+fn key(name: &str, id: impl Hash) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (name, id).hash(&mut hash);
+    hash.finish()
+}
+
+impl Store {
+    /// Starts a frame at `now`. What the last one did not draw is gone.
+    pub(crate) fn frame(&mut self, now: u64, reduce: Reduce) {
+        let last = self.frame;
+        self.tracks.retain(|_, (seen, _)| *seen == last);
+        self.frame += 1;
+        self.now = Some(now);
+        self.reduce = reduce;
+        self.due = None;
+    }
+
+    pub(crate) fn now(&self) -> Option<u64> {
+        self.now
+    }
+
+    pub(crate) fn due(&self) -> Option<u64> {
+        self.due
+    }
+
+    /// Asks for a frame at `at` on the host's clock.
+    pub(crate) fn wake(&mut self, at: u64) {
+        self.due = Some(self.due.map_or(at, |due| due.min(at)));
+    }
+
+    fn wake_next(&mut self, now: u64, next: Next) {
+        match next {
+            Next::Never => {}
+            Next::Frame => self.wake(now),
+            Next::In(ms) => self.wake(now + ms),
+        }
+    }
+
+    /// `target`, or the way to it from where the element was. One new to
+    /// the window starts at `from`, or rests where none is given.
+    pub(crate) fn ease<T: Animate>(
+        &mut self,
+        (name, id): (&str, impl Hash),
+        from: Option<T>,
+        target: T,
+        timing: Timing,
+    ) -> T {
+        let Some(now) = self.now else {
+            return target;
+        };
+        let raw = target.raw();
+        let (seen, track) = self.tracks.entry(key(name, id)).or_insert_with(|| {
+            let start = from.unwrap_or(target);
+            (0, Track::Ease(Ease::settled(start.raw(), start.lane())))
+        });
+        *seen = self.frame;
+        let Track::Ease(ease) = track else {
+            debug_assert!(false, "{name:?} is an animation already");
+            return target;
+        };
+        if ease.target != raw {
+            ease.turn(raw, target.lane(), timing, self.reduce, now);
+        } else if self.reduce == Reduce::Setting {
+            ease.ms = 0.;
+        }
+        let Some(p) = ease.progress(now) else {
+            return target;
+        };
+        let value = T::unlane(mix(ease.from, ease.to, p));
+        let next = ease.next(now);
+        self.wake_next(now, next);
+        value
+    }
+
+    /// When the element `id` of `name` appeared: now, if it is new.
+    pub(crate) fn since(&mut self, (name, id): (&str, impl Hash)) -> Option<u64> {
+        let now = self.now?;
+        let (seen, track) = self
+            .tracks
+            .entry(key(name, id))
+            .or_insert((0, Track::Play(now)));
+        *seen = self.frame;
+        match track {
+            Track::Play(since) => Some(*since),
+            Track::Ease(_) => {
+                debug_assert!(false, "{name:?} is a transition already");
+                None
+            }
+        }
+    }
+
+    pub(crate) fn play<T: Animate>(&mut self, since: u64, frames: &super::Keyframes<T>) -> T {
+        let Some(now) = self.now else {
+            return frames.base;
+        };
+        let (value, next) = frames.at(now.saturating_sub(since), self.reduce);
+        self.wake_next(now, next);
+        value
+    }
+}

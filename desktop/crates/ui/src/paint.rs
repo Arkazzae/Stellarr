@@ -102,6 +102,8 @@ pub struct Surface {
     /// In device pixels.
     clip: Rect,
     palette: Option<[Color; 16]>,
+    /// What the elements drawn here are in the middle of.
+    pub(crate) motion: crate::motion::Store,
 }
 
 /// A scale the surface can draw at: positive and finite, else 1.
@@ -164,6 +166,7 @@ impl Surface {
             recording: None,
             palette: None,
             clip: Rect::new(0, 0, dw, dh),
+            motion: Default::default(),
         }
     }
 
