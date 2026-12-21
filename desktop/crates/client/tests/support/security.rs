@@ -81,7 +81,7 @@ async fn exercise(required: bool) {
                 );
                 false
             }
-            Event::Enrollment(Enrollment::Enter(Some(secret))) => {
+            Event::Enrollment(Enrollment::Enter(Some(secret), _)) => {
                 assert!(!format!("{event:?}").contains(secret.reveal()));
                 assert!(
                     r.client

@@ -684,6 +684,8 @@ mod tests {
     fn login_does_not_export_values() {
         let mut login = Login::new(320, 300, "https://CANARY.invalid".into());
         login.event(Event::Text("CANARY".into()));
+        // Past the forgotten-password link, as on the web.
+        login.event(Event::Tab { reverse: false });
         login.event(Event::Tab { reverse: false });
         login.event(Event::Text("CANARY".into()));
         let tree = Snapshot::new(1., Some(&login), None);

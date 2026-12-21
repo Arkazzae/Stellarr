@@ -265,6 +265,8 @@ fn server_ack_only_clears_the_submitted_text() {
 fn login_masks_and_drops_password_on_submission() {
     let mut login = Login::new(320, 300, "https://localhost".into());
     login.event(Event::Text("Lena".into()));
+    // Past the forgotten-password link, as on the web.
+    login.event(Event::Tab { reverse: false });
     login.event(Event::Tab { reverse: false });
     assert!(login.ime_position().is_none());
     login.event(Event::Text("aą".into()));

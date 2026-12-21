@@ -53,8 +53,6 @@ pub(super) struct Pen<'a> {
     pub w: u32,
     pub hits: Vec<Hit>,
     last: String,
-    /// A label-line link waits for its field: Tab reaches it after the box.
-    later: Option<(Id, i32, i32, String)>,
     pub focus: Option<Id>,
     pub hover: Option<Id>,
     pub press: Option<Id>,
@@ -69,7 +67,6 @@ impl<'a> Pen<'a> {
             w,
             hits: Vec::new(),
             last: String::new(),
-            later: None,
             focus: None,
             hover: None,
             press: None,
@@ -147,7 +144,8 @@ impl<'a> Pen<'a> {
         self.text(value, size, INK, size as i32 + 6);
     }
 
-    /// The label line of a field and, at its end, a small link.
+    /// The label line of a field and, at its end, a small link that Tab
+    /// reaches before the box, as on the web.
     pub fn label(&mut self, label: &str, note: Option<&str>, action: Option<(Id, &str)>) {
         let (x, y, w) = (self.x, self.y, self.w);
         label.clone_into(&mut self.last);
@@ -159,7 +157,7 @@ impl<'a> Pen<'a> {
         }
         if let Some((id, text)) = action {
             let tw = width(text, 13);
-            self.later = Some((id, x + w as i32 - tw as i32, y, text.to_owned()));
+            self.link(id, x + w as i32 - tw as i32, y, text, true);
         }
         self.y += 17 + 7;
     }
@@ -230,9 +228,6 @@ impl<'a> Pen<'a> {
             if focus {
                 self.ring(t, 7);
             }
-        }
-        if let Some((id, x, y, text)) = self.later.take() {
-            self.link(id, x, y, &text, true);
         }
         self.y += CONTROL as i32;
         r
@@ -545,10 +540,7 @@ impl<'a> Pen<'a> {
         if let Some(s) = self.paint() {
             s.rounded(r, 10, FIELD);
             s.border(r, 10, 1, LINE);
-            let text = Rect::new(r.x + 14, r.y, (b.x - r.x - 22).max(1) as u32, 48);
-            s.with_clip(text, |s| {
-                draw(s, text.x, r.y + 15, value, 13, INK);
-            });
+            crate::room_header::elide(s, r.x + 14, r.y + 15, b.x - 8, value, 13, INK);
         }
         self.button_at(id, b, label, primary, Some(icon));
         self.y += 48;
@@ -649,6 +641,48 @@ impl<'a> Pen<'a> {
             cells::paint(s, r, value, count, focus, invalid);
         }
         self.y += cells::HEIGHT as i32;
+    }
+
+    /// A QR code on light paper, which a scanner needs whatever the theme,
+    /// 176 px square like the web, with at least four light modules around.
+    pub fn qr(&mut self, qr: &stellarr_client::Qr) {
+        const SIDE: u32 = 176;
+        let r = Rect::new(
+            self.x + (self.w as i32 - SIDE as i32).max(0) / 2,
+            self.y,
+            SIDE,
+            SIDE,
+        );
+        if let Some(s) = self.paint() {
+            s.rounded(r, 8, rgb(255, 255, 255));
+            let n = qr.size();
+            let module = (SIDE / (n as u32 + 8)).max(1);
+            let at = (SIDE - module * n as u32) as i32 / 2;
+            for y in 0..n {
+                let mut x = 0;
+                while x < n {
+                    if !qr.dark(x, y) {
+                        x += 1;
+                        continue;
+                    }
+                    // One rectangle for each run of dark modules in a row.
+                    let start = x;
+                    while x < n && qr.dark(x, y) {
+                        x += 1;
+                    }
+                    s.fill(
+                        Rect::new(
+                            r.x + at + (start as u32 * module) as i32,
+                            r.y + at + (y as u32 * module) as i32,
+                            (x - start) as u32 * module,
+                            module,
+                        ),
+                        rgb(0, 0, 0),
+                    );
+                }
+            }
+        }
+        self.y += SIDE as i32;
     }
 
     /// Lines of a secret in a box, such as a key or recovery codes.

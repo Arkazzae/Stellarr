@@ -24,6 +24,11 @@ pub enum LoginAction {
     Cancel,
     /// Text the person asked to copy: an invite link, a key or recovery codes.
     Copy(Secret),
+    /// Recovery codes the person asked to save, under the web's file name.
+    Download {
+        name: String,
+        text: Secret,
+    },
     Verify(usize, String),
     SendEmail(usize),
     Connect {
@@ -77,6 +82,7 @@ pub(super) enum Id {
     Saved,
     Cancel,
     Copy,
+    Download,
     Account,
     Voice,
 }
@@ -135,6 +141,12 @@ pub struct Login {
     joining: Option<(String, String)>,
     /// The invite form's request is the one running.
     inviting: bool,
+    /// The running request asks the instance what it offers.
+    probing: bool,
+    /// The second step being set up replaces one an operator reset.
+    operator_reset: bool,
+    /// The username the server named with the step, for the codes file.
+    account: String,
     voice: bool,
     link: Option<String>,
     copied: bool,
@@ -163,6 +175,10 @@ impl Field {
             self,
             Self::Password | Self::Token | Self::Pin | Self::Recovery
         )
+    }
+    /// A masked field "Show" can lift, so the person can check what they typed.
+    fn revealable(self) -> bool {
+        matches!(self, Self::Password | Self::Recovery)
     }
 }
 
@@ -195,6 +211,9 @@ impl Login {
             preview: None,
             joining: None,
             inviting: false,
+            probing: false,
+            operator_reset: false,
+            account: String::new(),
             voice: true,
             link: None,
             copied: false,
@@ -211,6 +230,15 @@ impl Login {
             login.focus.focused = Some(Id::Field(Field::Identifier));
         }
         login
+    }
+    /// Asks a given address what it offers before the form is used, as one
+    /// typed in on the first page would be.
+    pub fn start(&mut self) -> Option<LoginAction> {
+        if self.page != Page::SignIn || self.origin.is_empty() || self.busy || self.facts.is_some()
+        {
+            return None;
+        }
+        self.probe()
     }
     pub fn resize(&mut self, w: u32, h: u32) {
         self.w = w;
@@ -278,6 +306,7 @@ impl Login {
         self.busy = false;
         self.browser = false;
         self.inviting = false;
+        self.probing = false;
         self.scroll = 0;
         self.invite_open = false;
         self.copied = false;
@@ -316,9 +345,7 @@ impl Login {
                 self.sent_to = None;
                 self.go(Page::Changed);
             }
-            Recovery::Instance(facts)
-                if self.busy && matches!(self.page, Page::Instance | Page::Offline) =>
-            {
+            Recovery::Instance(facts) if self.busy && self.probing => {
                 let setup = facts.setup;
                 self.facts = Some(facts);
                 self.go(if setup { Page::Setup } else { Page::SignIn });
@@ -347,6 +374,13 @@ impl Login {
             return;
         }
         self.owner_exists();
+        if let Enrollment::Choose {
+            recovery, account, ..
+        } = &state
+        {
+            self.operator_reset = *recovery;
+            account.clone_into(&mut self.account);
+        }
         self.ways.clear();
         self.key_available = false;
         self.code_page = 0;
@@ -420,6 +454,21 @@ impl Login {
             facts.setup = false;
         }
     }
+    /// The codes file was written, or the save failed; a closed dialog
+    /// reports neither.
+    pub fn downloaded(&mut self, done: bool) {
+        if !done {
+            self.problem = Some((
+                None,
+                tr!(
+                    "Nie udało się zapisać pliku.",
+                    "Could not save the file.",
+                    "Datei konnte nicht gespeichert werden."
+                )
+                .into(),
+            ));
+        }
+    }
     pub fn copied(&mut self, done: bool) {
         self.copied = done;
         if !done {
@@ -486,10 +535,7 @@ impl Login {
 
     pub fn error(&mut self, msg: &str) {
         stellarr_ui::text::clear_cache();
-        if self.busy
-            && matches!(self.page, Page::Instance | Page::Offline)
-            && msg == language::worker_message(stellarr_client::NETWORK)
-        {
+        if self.busy && self.probing && msg == language::worker_message(stellarr_client::NETWORK) {
             self.go(Page::Offline);
             return;
         }
@@ -523,6 +569,7 @@ impl Login {
         self.busy = false;
         self.browser = false;
         self.inviting = false;
+        self.probing = false;
         self.notice.clear();
         self.problem = match refusal {
             Some((_, field, text)) => Some((field, text.to_owned())),
@@ -566,7 +613,7 @@ impl Login {
     /// The text shown in a field and the caret's byte index in it.
     fn shown_value(&self, f: Field) -> (String, usize) {
         let d = self.draft(f);
-        if f.secret() && !(f == Field::Password && self.shown) {
+        if f.secret() && !(f.revealable() && self.shown) {
             let n = d.body[..d.caret].chars().count();
             ("•".repeat(d.body.chars().count()), n * '•'.len_utf8())
         } else {
@@ -586,17 +633,26 @@ impl Login {
                 Field::Text => Some("#"),
                 _ => None,
             },
-            toggle: (f == Field::Password).then(|| {
+            toggle: f.revealable().then(|| {
                 if self.shown {
                     web!("auth.password.hideShort")
                 } else {
                     web!("auth.password.showShort")
                 }
             }),
-            reveal: if self.shown {
-                web!("auth.password.hide")
-            } else {
-                web!("auth.password.show")
+            reveal: match (f, self.shown) {
+                (Field::Recovery, true) => tr!(
+                    "Ukryj kod odzyskiwania",
+                    "Hide recovery code",
+                    "Wiederherstellungscode ausblenden"
+                ),
+                (Field::Recovery, false) => tr!(
+                    "Pokaż kod odzyskiwania",
+                    "Show recovery code",
+                    "Wiederherstellungscode anzeigen"
+                ),
+                (_, true) => web!("auth.password.hide"),
+                (_, false) => web!("auth.password.show"),
             },
         }
     }
@@ -635,7 +691,7 @@ impl Login {
             15,
             self.pointer.saturating_sub(origin).max(0) as u32,
         );
-        let masked = f.secret() && !(f == Field::Password && self.shown);
+        let masked = f.secret() && !(f.revealable() && self.shown);
         let d = self.draft_mut(f);
         d.anchor = None;
         d.caret = if masked {
@@ -923,15 +979,22 @@ impl Login {
                         let link = self.link.as_deref()?;
                         check::local_invite(link).unwrap_or_else(|| link.to_owned())
                     }
-                    (_, Some(Enrollment::Save(codes))) => codes
-                        .iter()
-                        .map(|c| c.reveal())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                    (_, Some(Enrollment::Enter(Some(key)))) => key.reveal().to_owned(),
+                    (_, Some(Enrollment::Save(codes))) => {
+                        return Some(LoginAction::Copy(self.codes_text(codes)));
+                    }
+                    (_, Some(Enrollment::Enter(Some(key), _))) => key.reveal().to_owned(),
                     _ => return None,
                 };
                 Some(LoginAction::Copy(Secret::new(text)))
+            }
+            Id::Download => {
+                let Some(Enrollment::Save(codes)) = &self.enrollment else {
+                    return None;
+                };
+                Some(LoginAction::Download {
+                    name: self.codes_file(),
+                    text: self.codes_text(codes),
+                })
             }
             Id::Forgot => {
                 let identifier = self.value(Field::Identifier).trim().to_owned();
@@ -1200,6 +1263,7 @@ impl Login {
 
     fn probe(&mut self) -> Option<LoginAction> {
         self.busy = true;
+        self.probing = true;
         self.problem = None;
         self.facts = None;
         self.focus.focused = None;
@@ -1283,6 +1347,50 @@ impl Login {
         })
     }
 
+    /// The recovery codes as the web copies and saves them: a line naming
+    /// the account, a blank line, then one code to a line.
+    fn codes_text(&self, codes: &[Secret]) -> Secret {
+        let head = if self.account.is_empty() {
+            tr!(
+                "Kody zapasowe Stellarr. Każdy działa jeden raz.",
+                "Stellarr recovery codes. Each one works once.",
+                "Stellarr-Wiederherstellungscodes. Jeder Code kann nur einmal verwendet werden."
+            )
+            .to_owned()
+        } else {
+            tr_fmt!(
+                "Kody zapasowe Stellarr dla konta {}. Każdy działa jeden raz.",
+                "Stellarr recovery codes for {}. Each one works once.",
+                "Stellarr-Wiederherstellungscodes für {}. Jeder Code kann nur einmal verwendet werden.",
+                self.account
+            )
+        };
+        let size = head.len() + 2 + codes.iter().map(|c| c.reveal().len() + 1).sum::<usize>();
+        // Sized once, so growing leaves no copy of a code behind.
+        let mut text = String::with_capacity(size);
+        text.push_str(&head);
+        text.push('\n');
+        for code in codes {
+            text.push('\n');
+            text.push_str(code.reveal());
+        }
+        text.push('\n');
+        Secret::new(text)
+    }
+    /// The web's file name, with only safe characters of the username.
+    fn codes_file(&self) -> String {
+        let name: String = self
+            .account
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            .collect();
+        if name.is_empty() {
+            "stellarr-recovery-codes.txt".into()
+        } else {
+            format!("stellarr-recovery-codes-{name}.txt")
+        }
+    }
+
     /// Lines of the passkey origin a narrow window has not shown yet.
     fn more_origin(&self) -> bool {
         matches!(&self.enrollment, Some(Enrollment::Key(origin))
@@ -1290,7 +1398,7 @@ impl Login {
     }
 
     fn choose(&mut self, i: usize) -> Option<LoginAction> {
-        let Some(Enrollment::Choose { email, passkey }) = self.enrollment else {
+        let Some(Enrollment::Choose { email, passkey, .. }) = self.enrollment else {
             return None;
         };
         let command = match i {
@@ -1311,7 +1419,7 @@ impl Login {
                 return None;
             }
             Enrollment::Key(_) => Enroll::UseKey(Secret::new(self.take(Field::Pin))),
-            Enrollment::Enter(_) => {
+            Enrollment::Enter(..) => {
                 let code = self.value(Field::Code).trim().to_owned();
                 if code.is_empty() {
                     return self.fail(Field::Code, web!("auth.mfa.codeMissing"));

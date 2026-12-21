@@ -42,6 +42,25 @@ fn preview() -> Preview {
         expires: Some("2027-01-31T12:00:00Z".into()),
     }
 }
+fn choose(email: bool, passkey: bool) -> Enrollment {
+    Enrollment::Choose {
+        email,
+        passkey,
+        recovery: false,
+        account: String::new(),
+    }
+}
+const KEY: &str = "DEMOEXAMPLEONLYXDEMOEXAMPLEONLYX";
+/// The key and QR code the server's otpauth address gives.
+fn key() -> Enrollment {
+    let address = format!(
+        "otpauth://totp/Stellarr%3Amaja?secret={KEY}&issuer=Stellarr&algorithm=SHA1&digits=6&period=30"
+    );
+    Enrollment::Enter(
+        Some(Secret::new(KEY.into())),
+        stellarr_client::Qr::otpauth(&address, KEY),
+    )
+}
 fn offline() -> String {
     language::worker_message(stellarr_client::NETWORK).to_owned()
 }
@@ -88,16 +107,13 @@ fn instance_page_leads_to_sign_in_and_back() {
 #[test]
 fn enrollment_requires_explicit_choice_and_backup_acknowledgment() {
     let mut login = Login::new(320, 300, String::new());
-    login.enrollment(Enrollment::Choose {
-        email: true,
-        passkey: true,
-    });
+    login.enrollment(choose(true, true));
     assert_eq!(login.page, Page::Enroll);
     assert!(matches!(
         click(&mut login, Id::Way(2)),
         Some(LoginAction::Enroll(Enroll::Start { email: true }))
     ));
-    login.enrollment(Enrollment::Enter(None));
+    login.enrollment(Enrollment::Enter(None, None));
     assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
     assert!(login.event(Event::Text("12345".into())).is_none());
     assert!(
@@ -205,10 +221,7 @@ fn late_answers_after_going_back_are_ignored() {
         Some(LoginAction::Cancel)
     ));
     login.challenge(vec![way(WayKind::Recovery, "")]);
-    login.enrollment(Enrollment::Choose {
-        email: false,
-        passkey: false,
-    });
+    login.enrollment(choose(false, false));
     login.recovery(Recovery::Reset);
     assert_eq!(login.page, Page::SignIn);
     assert!(login.ways.is_empty() && login.enrollment.is_none());
@@ -228,10 +241,7 @@ fn native_passkey_prompts_are_explicit_and_never_send_passwords() {
     );
     assert!(login.value(Field::Password).is_empty());
     let mut login = Login::new(320, 300, String::new());
-    login.enrollment(Enrollment::Choose {
-        email: false,
-        passkey: true,
-    });
+    login.enrollment(choose(false, true));
     assert!(matches!(
         click(&mut login, Id::Way(1)),
         Some(LoginAction::Enroll(Enroll::Passkey))
@@ -322,9 +332,9 @@ fn keyboard_demo_and_password_visibility() {
         [
             Id::Change,
             Id::Field(Field::Identifier),
+            Id::Forgot,
             Id::Field(Field::Password),
             Id::Show,
-            Id::Forgot,
             Id::Submit
         ]
     );
@@ -510,7 +520,10 @@ fn new_pages_tab_in_reading_order_and_enter_submits() {
     login.go(Page::Offline);
     assert_eq!(ids(&login), [Id::Submit, Id::Change]);
     login.go(Page::Redeem);
-    assert_eq!(ids(&login), [field(Field::Recovery), Id::Submit, Id::Home]);
+    assert_eq!(
+        ids(&login),
+        [field(Field::Recovery), Id::Show, Id::Submit, Id::Home]
+    );
     login.event(Event::Key(Key::Escape));
     assert_eq!(login.page, Page::SignIn);
 }
@@ -546,10 +559,7 @@ fn a_founded_owner_returns_to_sign_in_not_setup() {
     login.event(Event::Key(Key::Enter));
     type_in(&mut login, Field::Server, "Nocna ekipa");
     login.event(Event::Key(Key::Enter));
-    login.enrollment(Enrollment::Choose {
-        email: false,
-        passkey: false,
-    });
+    login.enrollment(choose(false, false));
     assert!(matches!(
         login.event(Event::Key(Key::Escape)),
         Some(LoginAction::Cancel)
@@ -674,6 +684,109 @@ fn operator_recovery_credential_is_masked_and_redeemed() {
 }
 
 #[test]
+fn the_operator_credential_can_be_shown_like_a_password() {
+    let mut login = signing_in(320, 640);
+    login.recovery(Recovery::Redeem);
+    type_in(&mut login, Field::Recovery, "CANARY-CREDENTIAL-0001");
+    assert!(!login.shown_value(Field::Recovery).0.contains("CANARY"));
+    let show = login.layout().0.into_iter().find(|h| h.id == Id::Show);
+    assert_eq!(show.unwrap().label, "Pokaż kod odzyskiwania");
+    click(&mut login, Id::Show);
+    assert_eq!(
+        login.shown_value(Field::Recovery).0,
+        "CANARY-CREDENTIAL-0001"
+    );
+    login.event(Event::Blur);
+    assert!(!login.shown_value(Field::Recovery).0.contains("CANARY"));
+    click(&mut login, Id::Show);
+    click(&mut login, Id::Home);
+    assert!(!login.shown && login.value(Field::Recovery).is_empty());
+}
+
+#[test]
+fn a_given_address_is_asked_what_it_offers_first() {
+    let given = || Login::new(320, 640, "https://example.test".into());
+    let mut login = given();
+    assert!(matches!(
+        login.start(),
+        Some(LoginAction::Connect { access: Access::Probe, origin, .. }) if origin == "https://example.test"
+    ));
+    assert!(!ids(&login).contains(&Id::Field(Field::Identifier)));
+    assert!(login.start().is_none());
+    login.recovery(Recovery::Instance(facts("Nocna ekipa", false, false)));
+    assert_eq!(login.page, Page::SignIn);
+    assert!(!login.probing && !ids(&login).contains(&Id::Passkey));
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Identifier)));
+    assert!(login.start().is_none());
+    // An instance waiting for its owner opens the setup.
+    let mut login = given();
+    login.start();
+    login.recovery(Recovery::Instance(facts("Stellarr", true, true)));
+    assert_eq!(login.page, Page::Setup);
+    // No answer leads to the offline page.
+    let mut login = given();
+    login.start();
+    login.error(&offline());
+    assert_eq!(login.page, Page::Offline);
+    // Escape keeps the plain form and drops a late answer.
+    let mut login = given();
+    login.start();
+    assert!(matches!(
+        login.event(Event::Key(Key::Escape)),
+        Some(LoginAction::Cancel)
+    ));
+    assert!(login.page == Page::SignIn && !login.busy && !login.probing);
+    login.recovery(Recovery::Instance(facts("Late", false, true)));
+    assert!(login.facts.is_none());
+    // A sign-in's answer is never taken for the instance's.
+    let mut login = signing_in(320, 640);
+    assert!(login.start().is_none());
+    login.recovery(Recovery::Instance(facts("Late", true, true)));
+    assert!(login.page == Page::SignIn && login.busy);
+}
+
+#[test]
+fn an_operator_reset_names_the_step_and_the_codes_file() {
+    let mut login = Login::new(320, 640, String::new());
+    login.enrollment(Enrollment::Choose {
+        email: false,
+        passkey: false,
+        recovery: true,
+        account: "maja/../x".into(),
+    });
+    assert_eq!(login.enroll_titles().0, web!("auth.enroll.recoveryTitle"));
+    login.enrollment(key());
+    assert_eq!(login.enroll_titles().0, web!("auth.enroll.recoveryTitle"));
+    // The QR code stands above the key, so the page grows by its square.
+    let with = login.measure().1;
+    login.enrollment(Enrollment::Enter(Some(Secret::new(KEY.into())), None));
+    assert!(with >= login.measure().1 + 176);
+    login.enrollment(Enrollment::Save(vec![
+        Secret::new("AAAA-1111".into()),
+        Secret::new("BBBB-2222".into()),
+    ]));
+    let text = "Kody zapasowe Stellarr dla konta maja/../x. Każdy działa jeden raz.\n\nAAAA-1111\nBBBB-2222\n";
+    assert!(matches!(
+        click(&mut login, Id::Download),
+        Some(LoginAction::Download { name, text: saved }) if name == "stellarr-recovery-codes-maja..x.txt" && saved.reveal() == text
+    ));
+    assert!(matches!(
+        click(&mut login, Id::Copy),
+        Some(LoginAction::Copy(copied)) if copied.reveal() == text
+    ));
+    login.downloaded(false);
+    assert!(matches!(login.problem, Some((None, _))));
+    // A fresh settings overlay knows no account and names none.
+    let mut overlay = Login::new(320, 640, String::new());
+    overlay.enrollment(Enrollment::Save(vec![Secret::new("AAAA-1111".into())]));
+    assert_eq!(overlay.enroll_titles().0, web!("auth.enroll.title"));
+    assert!(matches!(
+        click(&mut overlay, Id::Download),
+        Some(LoginAction::Download { name, text }) if name == "stellarr-recovery-codes.txt" && text.reveal().starts_with("Kody zapasowe Stellarr. ")
+    ));
+}
+
+#[test]
 fn reset_keeps_origin_and_hides_the_link() {
     let mut login = Login::new(320, 640, "https://example.test".into());
     type_in(&mut login, Field::Identifier, "qa@example.test");
@@ -791,12 +904,9 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     ]);
     pages.push(challenge);
     for state in [
-        Enrollment::Choose {
-            email: true,
-            passkey: true,
-        },
+        choose(true, true),
         Enrollment::Key(origin()),
-        Enrollment::Enter(Some(Secret::new("DEMOEXAMPLEONLYX".repeat(2)))),
+        key(),
         Enrollment::Save(vec![
             Secret::new("EXAMPLE-EXAMPLE-EXAMPLE-EXAMPLE".into());
             10
@@ -808,6 +918,17 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     }
     let rest = ["challenge", "choose", "key", "totp", "codes"];
     named.extend(rest.into_iter().zip(pages));
+    let mut reset = Login::new(w, h, String::new());
+    reset.enrollment(Enrollment::Choose {
+        email: false,
+        passkey: false,
+        recovery: true,
+        account: "maja".into(),
+    });
+    named.push(("operator", reset));
+    let mut checking = Login::new(w, h, origin());
+    assert!(checking.start().is_some());
+    named.push(("checking", checking));
     named
 }
 

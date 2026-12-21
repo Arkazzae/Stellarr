@@ -531,6 +531,25 @@ impl Login {
             Some(End::Link(Id::Change, tr!("Zmień", "Change", "Ändern"))),
         );
         p.space(16);
+        // A given address is asked what it offers before the form is shown,
+        // like the web sign-in page while it checks.
+        if self.probing {
+            p.waiting(tr!(
+                "Sprawdzam serwer…",
+                "Checking the server…",
+                "Server wird geprüft…"
+            ));
+            p.space(10);
+            p.button(
+                Id::Cancel,
+                tr!("Anuluj", "Cancel", "Abbrechen"),
+                false,
+                None,
+            );
+            p.space(24);
+            self.utility(p, true);
+            return;
+        }
         self.field(
             p,
             Field::Identifier,
@@ -1020,17 +1039,27 @@ impl Login {
         p.line_link(Id::Cancel, web!("auth.mfa.cancel"));
     }
 
+    /// The web title and description of setting a step up, which name an
+    /// operator's reset when that is why.
+    pub(super) fn enroll_titles(&self) -> (&'static str, &'static str) {
+        if self.operator_reset {
+            (
+                web!("auth.enroll.recoveryTitle"),
+                web!("auth.enroll.recoveryDescription"),
+            )
+        } else {
+            (web!("auth.enroll.title"), web!("auth.enroll.description"))
+        }
+    }
+
     fn enroll_page(&self, p: &mut Pen) {
         let Some(state) = &self.enrollment else {
             return;
         };
+        let (title, description) = self.enroll_titles();
         match state {
-            Enrollment::Choose { email, passkey } => {
-                self.header(
-                    p,
-                    web!("auth.enroll.title"),
-                    web!("auth.enroll.description"),
-                );
+            Enrollment::Choose { email, passkey, .. } => {
+                self.header(p, title, description);
                 p.row(
                     Id::Way(0),
                     "mobile",
@@ -1122,18 +1151,16 @@ impl Login {
                     );
                 }
             }
-            Enrollment::Enter(secret) => {
+            Enrollment::Enter(secret, qr) => {
                 match secret {
                     Some(secret) => {
-                        self.header(
-                            p,
-                            web!("auth.enroll.title"),
-                            tr!(
-                                "Dodaj ten klucz w aplikacji uwierzytelniającej, a potem wpisz kod, który pokaże.",
-                                "Add this key to your authenticator app, then enter the code it shows.",
-                                "Füge diesen Schlüssel in deiner Authenticator-App hinzu und gib dann den angezeigten Code ein."
-                            ),
-                        );
+                        self.header(p, title, description);
+                        if let Some(qr) = qr {
+                            p.text(web!("auth.enroll.scan"), 14, BODY, 21);
+                            p.space(13);
+                            p.qr(qr);
+                            p.space(16);
+                        }
                         p.label(web!("auth.enroll.key"), None, None);
                         let groups: Vec<&str> = secret
                             .reveal()
@@ -1153,11 +1180,7 @@ impl Login {
                         p.button(Id::Copy, copy, false, Some("copy"));
                         p.space(13);
                     }
-                    None => self.header(
-                        p,
-                        web!("auth.enroll.title"),
-                        web!("auth.enroll.emailDescription"),
-                    ),
+                    None => self.header(p, title, web!("auth.enroll.emailDescription")),
                 }
                 self.code(p, web!("auth.mfa.code"));
                 p.hint(web!("auth.enroll.codeHint"), FAINT);
@@ -1186,6 +1209,13 @@ impl Login {
                     web!("auth.codes.copy")
                 };
                 p.button(Id::Copy, copy, false, Some("copy"));
+                p.space(10);
+                p.button(
+                    Id::Download,
+                    web!("auth.codes.download"),
+                    false,
+                    Some("download"),
+                );
                 p.space(13);
                 self.problem(p);
                 p.check(Id::Saved, web!("auth.codes.saved"), self.saved);

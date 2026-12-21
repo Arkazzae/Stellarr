@@ -1,7 +1,9 @@
 //! No cookie jar. A pre-authentication cookie is confined to the challenge
 //! endpoints, and only the final session is handed to the chat worker.
 pub(super) mod passkey;
+mod qr;
 use crate::{Command, Event, INVALID, NETWORK, Output, ResultWire, http, social::Secret};
+pub use qr::Qr;
 use reqwest::{
     Client, Response,
     header::{COOKIE, HeaderValue, SET_COOKIE},
@@ -145,6 +147,16 @@ struct Challenge {
     email_code_available: bool,
     #[serde(default)]
     passkey_available: bool,
+    /// "recovery" after an operator reset the account's security.
+    #[serde(default)]
+    purpose: String,
+    #[serde(default)]
+    account: ChallengeAccount,
+}
+#[derive(Deserialize, Default)]
+struct ChallengeAccount {
+    #[serde(default)]
+    username: String,
 }
 
 pub(super) async fn challenge(
@@ -253,9 +265,17 @@ pub(super) async fn challenge(
 
 #[derive(Debug)]
 pub enum Enrollment {
-    Choose { email: bool, passkey: bool },
+    /// `recovery` after an operator reset; `account` is the username the
+    /// recovery codes are saved under.
+    Choose {
+        email: bool,
+        passkey: bool,
+        recovery: bool,
+        account: String,
+    },
     Key(String),
-    Enter(Option<Secret>),
+    /// The authenticator key and its QR code; neither for an emailed code.
+    Enter(Option<Secret>, Option<Qr>),
     Save(Vec<Secret>),
 }
 pub enum Enroll {
@@ -373,6 +393,8 @@ async fn enroll(
     struct StartedMethod {
         method_id: String,
         secret: String,
+        #[serde(default)]
+        otp_auth_uri: String,
     }
     let post = |kind: &str, step: &str| {
         client
@@ -382,6 +404,8 @@ async fn enroll(
     out.emit(Event::Enrollment(Enrollment::Choose {
         email: challenge.email_code_available,
         passkey: challenge.passkey_available,
+        recovery: challenge.purpose == "recovery",
+        account: challenge.account.username.clone(),
     }))
     .await;
     let email = loop {
@@ -413,21 +437,26 @@ async fn enroll(
     let kind = if email { "email" } else { "totp" };
     let mut body = json!({"challengeId":challenge.challenge_id});
     let start = http::checked(post(kind, "start").json(&body)).await?;
-    let secret = if email {
-        None
+    let (secret, qr) = if email {
+        (None, None)
     } else {
         let started: StartedMethod = http::decode(start).await?;
-        if started.secret.len() != 32
+        let address = Secret::new(started.otp_auth_uri);
+        let secret = Secret::new(started.secret);
+        if secret.reveal().len() != 32
             || data_encoding::BASE32_NOPAD
-                .decode(started.secret.as_bytes())
+                .decode(secret.reveal().as_bytes())
                 .is_err()
         {
             return Err(INVALID);
         }
         body["methodId"] = json!(started.method_id);
-        Some(Secret::new(started.secret))
+        // Without a usable address the key is still typed in by hand.
+        let qr = Qr::otpauth(address.reveal(), secret.reveal());
+        (Some(secret), qr)
     };
-    out.emit(Event::Enrollment(Enrollment::Enter(secret))).await;
+    out.emit(Event::Enrollment(Enrollment::Enter(secret, qr)))
+        .await;
     loop {
         let code = match timeout(Duration::from_secs(300), rx.recv())
             .await

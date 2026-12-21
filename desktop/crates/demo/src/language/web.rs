@@ -91,6 +91,7 @@ macro_rules! web {
     ("auth.codes.copied") => { tr!("Skopiowano", "Copied", "Kopiert") };
     ("auth.codes.copy") => { tr!("Kopiuj wszystkie", "Copy all", "Alle kopieren") };
     ("auth.codes.description") => { tr!("Każdy kod wpuści Cię raz, gdy nie masz pod ręką drugiego kroku. Nie pokażemy ich ponownie.", "Each code lets you in once when your second step isn't at hand. We won't show them again.", "Jeder Code lässt Sie einmal ein, wenn Ihr zweiter Schritt nicht zur Hand ist. Wir zeigen sie ihnen nicht wieder.") };
+    ("auth.codes.download") => { tr!("Pobierz plik", "Download file", "Datei herunterladen") };
     ("auth.codes.saved") => { tr!("Kody są zapisane w bezpiecznym miejscu", "The codes are saved somewhere safe", "Die Codes werden an einem sicheren Ort gespeichert") };
     ("auth.codes.title") => { tr!("Zapisz kody zapasowe", "Save your recovery codes", "Speichern Sie Ihre Wiederherstellungscodes") };
     ("auth.email") => { tr!("E-mail", "Email", "E-Mail-Adresse") };
@@ -104,6 +105,9 @@ macro_rules! web {
     ("auth.enroll.key") => { tr!("Klucz do wpisania ręcznie", "Key to type in by hand", "Schlüssel zum Eingeben von Hand") };
     ("auth.enroll.passkeyName") => { tr!("Klucz dostępu", "Passkey", "Passkey") };
     ("auth.enroll.preparing") => { tr!("Przygotowuję klucz…", "Preparing a key…", "Schlüssel wird vorbereitet…") };
+    ("auth.enroll.recoveryDescription") => { tr!("Administrator zresetował zabezpieczenia konta. Ustaw nową metodę, żeby wrócić do Stellarr.", "An administrator reset this account's security. Set up a new method to get back into Stellarr.", "Ein Administrator setzt die Sicherheit dieses Kontos zurück. Richten Sie eine neue Methode ein, um wieder in Stellarr einzusteigen.") };
+    ("auth.enroll.recoveryTitle") => { tr!("Ustaw nowe zabezpieczenie", "Set up new security", "Neue Sicherheit einrichten") };
+    ("auth.enroll.scan") => { tr!("Zeskanuj kod w aplikacji uwierzytelniającej.", "Scan the code with your authenticator app.", "Scannen Sie den Code mit Ihrer Authenticator-App.") };
     ("auth.enroll.title") => { tr!("Włącz drugi krok logowania", "Turn on a second login step", "Einen zweiten Login-Schritt aktivieren") };
     ("auth.enroll.totpName") => { tr!("Aplikacja uwierzytelniająca", "Authenticator app", "Authenticator-App") };
     ("auth.enroll.wayEmailDetail") => { tr!("Na adres przypisany do konta", "Sent to the address on your account", "An die Adresse in Ihrem Konto gesendet") };

@@ -259,10 +259,17 @@ async fn account_screens_before_a_session() {
         let event = next(&client, &wake).await;
         assert!(!format!("{event:?}").contains(&credential));
         match event {
-            Event::Enrollment(Enrollment::Choose { .. }) => {
+            Event::Enrollment(Enrollment::Choose {
+                recovery, account, ..
+            }) => {
+                // The page says an operator reset the account, and the codes
+                // file is named after it.
+                assert!(recovery);
+                assert_eq!(account, "maya");
                 assert!(client.command(Command::Enroll(Enroll::Start { email: false })))
             }
-            Event::Enrollment(Enrollment::Enter(Some(secret))) => {
+            Event::Enrollment(Enrollment::Enter(Some(secret), qr)) => {
+                assert!(qr.is_some_and(|qr| qr.size() >= 41));
                 assert!(client.command(Command::Verify(0, authenticator(secret.reveal(), 0))))
             }
             Event::Enrollment(Enrollment::Save(codes)) => {

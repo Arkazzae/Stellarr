@@ -2,7 +2,7 @@
 //! UI calls never block on a queue, network request or disk operation.
 pub mod attention;
 mod auth;
-pub use auth::{Access, CODE_SENT, Enroll, Enrollment, Recovery, Way, WayKind};
+pub use auth::{Access, CODE_SENT, Enroll, Enrollment, Qr, Recovery, Way, WayKind};
 pub mod chat_ops;
 mod e2ee;
 pub use e2ee::keep_on_device;

@@ -59,6 +59,16 @@ fn busy() -> &'static str {
         "Warteschlange voll. Erneut versuchen."
     )
 }
+/// Writes the recovery codes the person chose to save, readable by them alone
+/// where the system allows it.
+fn save_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(text.as_bytes())
+}
 struct Attempt {
     id: String,
     content: String,
@@ -118,7 +128,7 @@ impl Session {
             .unwrap_or_default();
         stellarr_demo::language::sign_in(locale);
         let (w, h) = (1280, 800);
-        Self {
+        let mut session = Self {
             w,
             h,
             notices: Default::default(),
@@ -146,7 +156,15 @@ impl Session {
             read: vec![],
             open: 0,
             clipboard: None,
-        }
+        };
+        session.start_form();
+        session
+    }
+    /// Asks an address given by STELLARR_URL what it offers, as the first
+    /// page does with a typed one.
+    fn start_form(&mut self) {
+        let action = self.login.as_mut().and_then(Login::start);
+        self.login_action(action);
     }
     fn form(w: u32, h: u32) -> Login {
         stellarr_demo::language::reset();
@@ -238,13 +256,9 @@ impl Session {
         }
     }
 
-    pub fn event(&mut self, event: Event, now: u64) -> bool {
-        if self.signing_out || self.switching {
-            return false;
-        }
+    /// Carries out what the account screens asked for.
+    fn login_action(&mut self, action: Option<LoginAction>) {
         if let Some(login) = &mut self.login {
-            let action = login.event(event);
-
             match action {
                 Some(LoginAction::Enroll(action)) => {
                     if !self
@@ -339,12 +353,32 @@ impl Session {
                         .is_some_and(|c| c.set_text(text.reveal()).is_ok());
                     login.copied(copied);
                 }
+                Some(LoginAction::Download { name, text }) => {
+                    let path = rfd::FileDialog::new()
+                        .set_file_name(&name)
+                        .add_filter(tr!("Tekst", "Text", "Text"), &["txt"])
+                        .save_file();
+                    // A closed dialog saves nothing and says nothing.
+                    if let Some(path) = path {
+                        login.downloaded(save_private(&path, text.reveal()).is_ok());
+                    }
+                }
                 Some(LoginAction::Demo) => {
                     self.login = None;
                     self.chat = Some(ChatScene::new(self.w, self.h, 10_000));
                 }
                 None => {}
             }
+        }
+    }
+
+    pub fn event(&mut self, event: Event, now: u64) -> bool {
+        if self.signing_out || self.switching {
+            return false;
+        }
+        if let Some(login) = &mut self.login {
+            let action = login.event(event);
+            self.login_action(action);
             return true;
         }
         if self.client.is_none()
@@ -353,6 +387,7 @@ impl Session {
         {
             self.chat = None;
             self.login = Some(Self::form(self.w, self.h));
+            self.start_form();
             return true;
         }
         let Some(chat) = &mut self.chat else {
