@@ -60,7 +60,9 @@ fn chromium_stage() {
         .unwrap();
     let mut seq = 0;
     let mut decoders = Vec::<Remote>::new();
-    let frame = video::keyframe(Codec::Vp8);
+    // As calls without encryption send them: cameras in VP8, screens in VP9.
+    let camera = video::keyframe(Codec::Vp8);
+    let screen = video::keyframe(Codec::Vp9);
     let mut sent = 0;
     let mut chromium = HashSet::new();
     let mut decoded = [false; 2];
@@ -146,9 +148,10 @@ fn chromium_stage() {
             core.handle_datagram(now, addr, &buf[..n]);
         }
         if peer.rtc.is_connected() && ms > sent + 100 {
-            let packet = || video::Encoded::main(Codec::Vp8, frame.clone(), ms);
-            peer.video(Source::Camera, packet(), now).unwrap();
-            peer.video(Source::Screen, packet(), now).unwrap();
+            let packet = video::Encoded::main(Codec::Vp8, camera.clone(), ms);
+            peer.video(Source::Camera, packet, now).unwrap();
+            let packet = video::Encoded::main(Codec::Vp9, screen.clone(), ms);
+            peer.video(Source::Screen, packet, now).unwrap();
             sent = ms;
         }
         loop {
