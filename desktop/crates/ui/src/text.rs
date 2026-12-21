@@ -537,6 +537,90 @@ mod tests {
         assert!(lines.eq(["Ż"]));
     }
 
+    /// Baked strings only: fallback widths depend on the system's fonts.
+    const PINNED: [&str; 14] = [
+        "Zażółć gęślą jaźń",
+        "ZAŻÓŁĆ GĘŚLĄ JAŹŃ",
+        "Połączone 2026-11-01 11:00",
+        "Dodana 2026-12-01 11:00",
+        "Größenänderung übermäßig für Ärzte",
+        "ÄÖÜ äöü ß",
+        "0123456789 21.12.2026, 23:59:07",
+        "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
+        "„Cytat” — ‘tak’ – “nie” … • ·",
+        "The quick brown fox jumps over the lazy dog",
+        "WWWWW iiiii lllll",
+        "  spacje  na  brzegach  ",
+        "Wiadomość nr 32 · abc — „tekst”",
+        CHARACTERS,
+    ];
+
+    #[test]
+    fn widths_and_line_breaks_stay_pinned() {
+        // Every cut in source order: the regular sizes, the author cut, the
+        // heavy ones and the other weights.
+        let widths = |t: &str| {
+            let mut w: Vec<_> = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
+                .map(|n| width(t, n))
+                .into();
+            w.push(author_width(t));
+            w.extend([11, 13, 14].map(|n| heavy_width(t, n)));
+            let other = [
+                (10, 700),
+                (11, 500),
+                (13, 550),
+                (14, 500),
+                (14, 600),
+                (16, 550),
+            ];
+            w.extend(other.map(|(n, weight)| weighted_width(t, n, weight)));
+            w
+        };
+        let table: Vec<_> = PINNED.iter().map(|t| widths(t)).collect();
+        // Line breaks, line counts and carets at every limit up to the
+        // full width, folded into one FNV-1a digest.
+        let mut digest = 0xcbf29ce484222325_u64;
+        let mut fold = |v: usize| {
+            for b in (v as u64).to_le_bytes() {
+                digest = (digest ^ u64::from(b)).wrapping_mul(0x100000001b3);
+            }
+        };
+        for t in PINNED {
+            for size in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28] {
+                for limit in 0..=width(t, size) + 1 {
+                    wrap(t, size, limit).for_each(|line| {
+                        fold(line.as_ptr() as usize - t.as_ptr() as usize + line.len() * 4096)
+                    });
+                    fold(line_count(t, size, limit) as usize);
+                    fold(caret_at(t, size, limit));
+                }
+            }
+        }
+        assert_eq!(
+            (table, digest),
+            (PINNED_WIDTHS.map(Vec::from).into(), PINNED_BREAKS),
+            "widths or line breaks moved"
+        );
+    }
+    #[rustfmt::skip]
+    const PINNED_WIDTHS: [[u32; 20]; 14] = [
+        [92, 99, 107, 115, 124, 140, 148, 155, 194, 217, 116, 85, 101, 110, 79, 84, 100, 107, 109, 123],
+        [121, 131, 141, 151, 163, 183, 193, 204, 254, 285, 153, 112, 132, 144, 103, 111, 131, 141, 142, 162],
+        [148, 161, 173, 185, 201, 226, 238, 251, 313, 351, 188, 138, 163, 178, 127, 136, 162, 173, 175, 199],
+        [137, 148, 160, 171, 185, 208, 220, 231, 289, 324, 173, 127, 150, 164, 117, 126, 149, 160, 162, 184],
+        [204, 221, 238, 255, 277, 312, 329, 346, 433, 485, 260, 191, 225, 246, 176, 188, 223, 239, 242, 275],
+        [58, 63, 68, 72, 78, 88, 93, 97, 122, 136, 73, 54, 63, 69, 49, 53, 63, 68, 68, 78],
+        [176, 191, 206, 220, 238, 268, 283, 298, 372, 417, 223, 164, 194, 212, 151, 162, 192, 206, 209, 237],
+        [165, 178, 192, 205, 223, 251, 265, 279, 349, 391, 209, 154, 182, 198, 142, 151, 180, 193, 195, 222],
+        [140, 152, 163, 174, 191, 215, 227, 239, 299, 335, 179, 132, 155, 170, 122, 129, 154, 164, 167, 190],
+        [235, 255, 274, 294, 319, 358, 378, 398, 498, 557, 299, 219, 259, 283, 202, 216, 257, 274, 279, 316],
+        [91, 99, 106, 113, 125, 141, 149, 156, 195, 219, 117, 86, 102, 112, 80, 84, 100, 107, 110, 124],
+        [117, 127, 137, 147, 158, 178, 187, 197, 247, 276, 148, 109, 128, 139, 100, 107, 128, 137, 138, 157],
+        [172, 186, 201, 214, 233, 262, 277, 292, 364, 408, 219, 160, 189, 207, 148, 158, 188, 201, 204, 231],
+        [827, 896, 964, 1031, 1123, 1263, 1333, 1404, 1755, 1965, 1053, 772, 913, 998, 713, 760, 905, 967, 983, 1114],
+    ];
+    const PINNED_BREAKS: u64 = 0x89c5794a9d6c5814;
+
     #[test]
     fn every_glyph_keeps_its_cache_slot() {
         // A second pass finds every mask in its own slot, so hits follow
