@@ -676,6 +676,31 @@ mod tests {
         assert!(!scene.shell.media_open);
     }
     #[test]
+    #[ignore = "records CPU command costs of a connected call outside the stage"]
+    fn voice_call_frame_cost() {
+        use std::time::Instant;
+        for (w, h) in [(1280, 800), (680, 680), (320, 700)] {
+            let mut scene = call(w, h);
+            scene.voice.as_mut().unwrap().mute();
+            scene.voice_update(Update::Speakers(1, vec!["Mira Lis".into()]));
+            let mut rec = Surface::recorder(w, h);
+            let mut times = vec![];
+            for n in 0..1010 {
+                rec.reset();
+                let t = Instant::now();
+                scene.draw(&mut rec);
+                if n >= 10 {
+                    times.push(t.elapsed())
+                }
+            }
+            times.sort();
+            println!(
+                "call-frame {w}x{h} p50={:?} p95={:?}",
+                times[499], times[949]
+            );
+        }
+    }
+    #[test]
     #[ignore = "writes synthetic voice previews to STELLARR_PREVIEW_DIR"]
     fn voice_preview() {
         use std::io::Write;
