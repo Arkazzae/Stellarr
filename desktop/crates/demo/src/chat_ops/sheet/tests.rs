@@ -2944,6 +2944,19 @@ fn a_server_is_named_given_channels_and_access_then_made() {
     // share a name.
     typed(&mut s, Hit::Field(making::VOICE), "Ogólny");
     assert!(shown(&s).contains(web!("shell.starterChannelsClash")));
+    // The refusal keeps the rows' inset, under the row it refuses.
+    let f = s.sheet_frame();
+    let alert = f.paint.iter().find_map(|p| match p {
+        frame::Paint::Text(r, t, ..) if t == web!("shell.starterChannelsClash") => Some(*r),
+        _ => None,
+    });
+    let row = f.paint.iter().find_map(|p| match p {
+        frame::Paint::Copy(r, t, _) if t == web!("shell.createServerVoiceChannelName") => Some(*r),
+        _ => None,
+    });
+    let (alert, row) = (alert.unwrap(), row.unwrap());
+    assert_eq!(alert.x, row.x);
+    assert!(alert.y > row.y + row.height as i32);
     assert!(!s.making_footer().ready);
     click(&mut s, Hit::Save);
     assert_eq!(s.sheet.making.step, 2);
@@ -3089,7 +3102,7 @@ fn preview_create() {
     use std::io::Write;
     let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
     for (w, h) in [(320, 680), (680, 760), (1280, 800)] {
-        for name in ["name", "channels", "access", "done"] {
+        for name in ["name", "refused", "channels", "access", "done"] {
             let mut s = if name == "done" {
                 let mut s = scene(w, h, ADMIN, "me");
                 s.open_created_server("Klub Planszówek".into(), String::new());
@@ -3110,6 +3123,9 @@ fn preview_create() {
                     caret: 0,
                     anchor: None,
                 };
+            }
+            if name == "refused" {
+                s.sheet.making.refused = Some(web!("shell.serverCreateFailed"));
             }
             if name == "channels" {
                 s.making_submit();

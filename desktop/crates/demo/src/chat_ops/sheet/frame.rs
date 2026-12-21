@@ -690,6 +690,15 @@ impl ChatScene {
                     f.targets.push((r, Hit::Query, true));
                     y += 56;
                 }
+                Block::Alert(text) if card.is_some() => {
+                    // Inside a card it keeps the rows' inset and sits under
+                    // the row it refuses, as the web's line under a field.
+                    let pad = if rows_in_card == 0 { 14 } else { 0 };
+                    let h = text_height(&text, 13, iw, 19);
+                    f.paint
+                        .push(Paint::Text(Rect::new(ix, y + pad, iw, h), text, 13, RED));
+                    y += pad + h as i32 + 14;
+                }
                 Block::Alert(text) => {
                     let h = text_height(&text, 13, w, 19);
                     f.paint
