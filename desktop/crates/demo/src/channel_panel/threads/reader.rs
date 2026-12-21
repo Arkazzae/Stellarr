@@ -49,6 +49,14 @@ impl ChatScene {
         let t = self.panel.reader.as_ref()?;
         self.threads.drafts.get(&t.target)
     }
+    /// What stands under the thread's field.
+    pub(super) fn thread_told(&self) -> &str {
+        let refusal = self.panel.reader.as_ref().and_then(|t| t.error.as_deref());
+        let refusal = refusal.unwrap_or_default();
+        let files = self.thread_place().is_some_and(|p| self.chips.any(p));
+        self.thread_draft()
+            .map_or(refusal, |d| d.told(refusal, files))
+    }
     pub(crate) fn thread_box(&self, r: Rect) -> ThreadBox {
         use Control::*;
         let draft = self.thread_draft();
@@ -83,8 +91,7 @@ impl ChatScene {
         };
         let fit = self.fit();
         let limit = (self.geometry.h / 4).max(50);
-        let told = self.panel.reader.as_ref().and_then(|t| t.error.as_deref());
-        let told = composer::refusal_height(told.unwrap_or_default(), width);
+        let told = composer::refusal_height(self.thread_told(), width);
         let bottom = r.y + r.height as i32 - 16 - told as i32;
         // A recording takes the whole box, and its buttons are its own.
         if self.taping_thread()
@@ -581,7 +588,6 @@ impl ChatScene {
         let end = x + r.width as i32;
         let y = r.y;
         let laid = self.thread_box(r);
-        let top = self.thread_field_top(&laid);
         let b = self.thread_body_over(r, &laid);
         s.with_clip(r, |s| {
             if self.geometry.w >= 1280 {
@@ -686,9 +692,7 @@ impl ChatScene {
                 self.paint_thread_poll_tip(s, b, t);
                 self.paint_thread_bars(s, b, t);
             });
-            if let Some(why) = &t.error {
-                self.paint_refusal(s, laid.frame, why)
-            }
+            self.paint_refusal(s, laid.frame, self.thread_told());
             self.paint_thread_box(s, &laid, t);
             self.paint_thread_stop(s, r, &laid);
         })

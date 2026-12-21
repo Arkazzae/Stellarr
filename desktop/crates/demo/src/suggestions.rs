@@ -278,6 +278,7 @@ impl ChatScene {
             body: String::new(),
             caret: 0,
             anchor: None,
+            unsaved: false,
         };
         if self.social.open {
             self.talk_desk().map(|_| self.talk_draft())

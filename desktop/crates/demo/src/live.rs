@@ -229,7 +229,8 @@ impl Draft {
         *self = Draft {
             caret: self.caret.saturating_sub(used),
             body: rest,
-            anchor: None,
+            unsaved: self.unsaved,
+            ..Draft::default()
         };
     }
 }

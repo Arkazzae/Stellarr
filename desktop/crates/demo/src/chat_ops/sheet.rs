@@ -281,15 +281,7 @@ impl Form {
         form
     }
     fn reset(&mut self) {
-        self.fields = self
-            .base
-            .iter()
-            .map(|v| Draft {
-                caret: v.len(),
-                body: v.clone(),
-                anchor: None,
-            })
-            .collect();
+        self.fields = self.base.iter().map(|v| Draft::kept(v)).collect();
         self.perms.clone_from(&self.base_perms);
         self.color.clone_from(&self.base_color);
         self.numbers.clone_from(&self.base_numbers);

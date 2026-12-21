@@ -67,11 +67,7 @@ pub(crate) fn read_time(value: &str) -> Option<(i8, i8)> {
     (h < 24 && m < 60).then_some((h, m))
 }
 pub(crate) fn draft(body: String) -> Draft {
-    Draft {
-        caret: body.len(),
-        body,
-        anchor: None,
-    }
+    Draft::kept(&body)
 }
 pub(crate) fn weekday_short(i: usize) -> &'static str {
     [

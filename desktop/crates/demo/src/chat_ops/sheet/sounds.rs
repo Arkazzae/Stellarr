@@ -724,7 +724,7 @@ impl Draft {
         Self {
             body: body.into(),
             caret: body.len(),
-            anchor: None,
+            ..Self::default()
         }
     }
 }

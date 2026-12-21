@@ -207,6 +207,7 @@ mod tests {
                         body: body.into(),
                         caret,
                         anchor: Some(0),
+                        ..Draft::default()
                     };
                     let t = typed(&draft, wrap);
                     let whole: String = t.runs.iter().map(|r| r.node.value().unwrap()).collect();

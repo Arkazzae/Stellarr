@@ -65,11 +65,7 @@ pub(super) struct Footer {
 }
 
 fn draft(body: &str) -> Draft {
-    Draft {
-        caret: body.len(),
-        body: body.into(),
-        anchor: None,
-    }
+    Draft::kept(body)
 }
 
 impl ChatScene {

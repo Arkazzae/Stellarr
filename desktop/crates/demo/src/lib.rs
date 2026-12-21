@@ -262,6 +262,8 @@ struct Draft {
     body: String,
     caret: usize,
     anchor: Option<usize>,
+    /// This device could not keep the words or the files with them.
+    unsaved: bool,
 }
 impl Draft {
     /// Words brought back, to write on at their end.
@@ -269,7 +271,17 @@ impl Draft {
         Self {
             body: text.into(),
             caret: text.len(),
-            anchor: None,
+            ..Self::default()
+        }
+    }
+    /// What stands under a field with this draft: why its last message did
+    /// not go, `refusal`, or that its words, or the `files` with them, are
+    /// not kept here.
+    fn told<'a>(&self, refusal: &'a str, files: bool) -> &'a str {
+        if refusal.is_empty() && self.unsaved && (files || !self.body.is_empty()) {
+            web!("pwa.draftFailed")
+        } else {
+            refusal
         }
     }
 }
@@ -280,8 +292,8 @@ struct Room {
     timeline: Timeline,
     draft: Draft,
     mode: Option<Mode>,
-    /// Why the last message did not go, under the field until the next one
-    /// is written.
+    /// Why the last message did not go, until the next one is written. See
+    /// [Draft::told] for what stands under the field.
     refusal: String,
     /// When the draft goes out; without one it goes at once.
     send_at: Option<stellarr_client::chat_ops::agenda::clock::Timestamp>,

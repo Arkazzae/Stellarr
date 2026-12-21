@@ -20,7 +20,8 @@ pub(crate) enum Line {
     ActivityRefused,
     Notice,
     Edit,
-    /// Why the last message did not go, under the channel's field.
+    /// What the channel's field says under itself: why the last message did
+    /// not go, or that the words are not kept here.
     Refusal,
     /// What the recording in the box is doing, and why it failed.
     Tape,
@@ -162,9 +163,9 @@ impl ChatScene {
         if let Some(words) = self.edit_refused() {
             tree.live(Line::Edit, words, Live::Assertive);
         }
-        let refusal = &self.room().refusal;
+        let refusal = self.field_told();
         if !refusal.is_empty() {
-            tree.live(Line::Refusal, refusal.as_str(), Live::Assertive);
+            tree.live(Line::Refusal, refusal, Live::Assertive);
         }
         self.accessible_tape(tree);
         let (uploading, failed) = self.uploads_told();

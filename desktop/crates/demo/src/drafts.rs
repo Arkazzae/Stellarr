@@ -117,25 +117,20 @@ impl ChatScene {
     }
     /// Says under the field that this device could not keep its words.
     pub fn draft_unsaved(&mut self, spot: Spot) {
-        let failed = web!("pwa.draftFailed");
         match spot {
             Spot::Room(room) => {
-                // What a send was refused for says more.
-                if self.rooms.get(room).is_some_and(|r| r.refusal.is_empty()) {
-                    self.refuse(room, failed)
+                if let Some(at) = self.rooms.get_mut(room) {
+                    at.draft.unsaved = true
+                }
+                if room == self.active {
+                    self.relayout()
                 }
             }
             Spot::Thread(room, root) => {
-                let open = self.panel.thread_place() == Some((room, root));
-                if open {
-                    let place = Place {
-                        room,
-                        thread: Some(root.to_owned()),
-                    };
-                    self.field_notice(&place, failed)
-                }
+                self.threads.draft_mut(room, root).unsaved = true;
+                self.fit_thread()
             }
-            Spot::Direct(id) => self.social.draft_notice(id, failed),
+            Spot::Direct(id) => self.social.draft_notice(id, web!("pwa.draftFailed")),
         }
     }
     /// Whether a message waits for the server's answer.

@@ -85,11 +85,7 @@ impl Editing {
     /// selected.
     pub(crate) fn new(text: String, across: u32, touch: bool) -> Self {
         Self {
-            draft: Draft {
-                caret: text.len(),
-                body: text.clone(),
-                anchor: None,
-            },
+            draft: Draft::kept(&text),
             original: text,
             saving: false,
             error: None,

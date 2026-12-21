@@ -1147,6 +1147,7 @@ impl ChatScene {
                     body: entry.body.clone(),
                     caret: entry.caret,
                     anchor: (!entry.picked.is_empty()).then_some(entry.picked.start),
+                    ..Draft::default()
                 };
                 let area = role == Role::MultilineTextInput;
                 tree.typed(&whole, if area { Wrap::Paragraphs } else { Wrap::One });

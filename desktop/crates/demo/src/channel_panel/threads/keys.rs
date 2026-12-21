@@ -272,8 +272,9 @@ impl ChatScene {
                 tree.leads(picked);
             }
         }
-        if let Some(refused) = &reader.error {
-            tree.live(Line::Thread, refused.as_str(), accesskit::Live::Assertive);
+        let told = self.thread_told();
+        if !told.is_empty() {
+            tree.live(Line::Thread, told, accesskit::Live::Assertive);
         }
     }
 }

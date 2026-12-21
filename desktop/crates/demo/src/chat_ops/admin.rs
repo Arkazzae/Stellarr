@@ -209,11 +209,7 @@ impl Tools {
         self.show(title, "", choices);
         self.form.fields = fields
             .into_iter()
-            .map(|(_, body)| Draft {
-                caret: body.len(),
-                body,
-                anchor: None,
-            })
+            .map(|(_, body)| Draft::kept(&body))
             .collect();
     }
     pub(super) fn request(&self, edit: &Edit) -> Result<Request, &'static str> {

@@ -52,7 +52,7 @@ impl Base {
         Draft {
             body: self.text.clone(),
             caret: self.caret,
-            anchor: None,
+            ..Draft::default()
         }
     }
 }

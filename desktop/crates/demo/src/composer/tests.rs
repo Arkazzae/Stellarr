@@ -774,6 +774,41 @@ fn a_refused_reply_says_why_under_the_threads_box() {
 }
 
 #[test]
+fn words_not_kept_here_say_so_while_there_are_any() {
+    use crate::drafts::Spot;
+    let mut c = channel(1280, 800);
+    let field = c.geometry.field;
+    c.event(Event::Text("Hej".into()), 0);
+    c.draft_unsaved(Spot::Room(0));
+    assert_eq!(c.field_told(), web!("pwa.draftFailed"));
+    let lifted = c.geometry.field;
+    assert!(lifted.y < field.y);
+    // Writing on moves nothing; what a send was refused for says more.
+    c.event(Event::Text("!".into()), 0);
+    assert_eq!(c.geometry.field, lifted);
+    c.refuse(0, web!("composer.sendFailed"));
+    assert_eq!(c.field_told(), web!("composer.sendFailed"));
+    c.event(Event::Key(Key::SelectAll), 0);
+    c.event(Event::Key(Key::Backspace), 0);
+    assert_eq!((c.field_told(), c.geometry.field), ("", field));
+    // Files alone are a draft too.
+    c.event(Event::Drop("a.png".into()), 0);
+    c.draft_unsaved(Spot::Room(0));
+    assert_eq!(c.field_told(), web!("pwa.draftFailed"));
+
+    let mut c = thread(1280, 800);
+    let frame = |c: &ChatScene| c.thread_box(c.panel_rect()).frame;
+    let before = frame(&c);
+    c.event(Event::Text("Hej".into()), 0);
+    let root = c.panel.thread_place().unwrap().1.to_owned();
+    c.draft_unsaved(Spot::Thread(0, &root));
+    let lifted = frame(&c);
+    assert!(lifted.y < before.y);
+    c.event(Event::Text("!".into()), 0);
+    assert_eq!(frame(&c), lifted);
+}
+
+#[test]
 fn the_send_button_grows_in_and_pushes_the_actions_aside() {
     use stellarr_ui::motion::Reduce;
     let mut c = channel(1280, 800);

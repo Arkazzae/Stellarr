@@ -516,6 +516,12 @@ impl ChatScene {
         let into = if self.geometry.w < 768 { 2 } else { 0 };
         (self.geometry.end() - 20, self.over_bar() + into)
     }
+    /// What stands under the channel's field.
+    pub(crate) fn field_told(&self) -> &str {
+        let room = self.room();
+        let files = self.chips.any(self.active);
+        room.draft.told(&room.refusal, files)
+    }
     /// Why the last message did not go, under the channel's field until
     /// the next is written.
     pub(crate) fn refuse(&mut self, room: usize, why: &str) {
@@ -564,7 +570,7 @@ impl ChatScene {
         let lead = self.live.is_some() && !code;
         let slots = self.composer_slots(g);
         let send = self.show_send();
-        let told = refusal_height(&self.room().refusal, g.field.width);
+        let told = refusal_height(self.field_told(), g.field.width);
         g.viewport.height = g.viewport.height.saturating_sub(told);
         // A finger's taller box stands in the middle of the same band.
         let low = if fit.coarse && g.w >= 768 { 3 } else { 0 };
@@ -782,11 +788,11 @@ impl ChatScene {
         if self.taping() {
             let within = matches!(self.focus.focused, Some(Tape(_)));
             self.paint_tape(s, g.field, within, |knob, _| self.look(Tape(knob)));
-            return self.paint_refusal(s, g.field, &self.room().refusal);
+            return self.paint_refusal(s, g.field, self.field_told());
         }
         self.paint_waiting(s, list);
         self.paint_box(s, g.field, Site::Channel, self.composer_focused());
-        self.paint_refusal(s, g.field, &self.room().refusal);
+        self.paint_refusal(s, g.field, self.field_told());
         if self.commanding() {
             self.paint_channel_time(s, None, false);
             if let Some(r) = control(Attach) {
