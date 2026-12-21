@@ -1,6 +1,7 @@
 mod gallery;
 use super::*;
 use std::collections::{HashMap, VecDeque};
+use stellarr_ui::paint::Picture;
 
 #[derive(Default)]
 pub(super) struct Images {
@@ -9,7 +10,17 @@ pub(super) struct Images {
     pub(super) reduce: bool,
     pub(super) gallery: Option<gallery::Gallery>,
     avatars: HashMap<String, String>,
-    entries: VecDeque<(String, u32, u32, Vec<u8>)>,
+    /// By path or URL: the size, the pixels and the serial they came with.
+    entries: VecDeque<(String, u32, u32, Vec<u8>, u64)>,
+    serial: u64,
+}
+
+/// A picture's id on the GPU: what it is, and the path or URL it came from.
+pub(super) fn picture_id(kind: &str, key: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    (kind, key).hash(&mut hash);
+    hash.finish()
 }
 
 impl ChatScene {
@@ -25,9 +36,10 @@ impl ChatScene {
         if w == 0 || h == 0 || w > 2048 || h > 2048 || rgba.len() != (w * h * 4) as usize {
             return;
         }
+        self.images.serial += 1;
         let entries = &mut self.images.entries;
         entries.retain(|(key, ..)| *key != url);
-        entries.push_back((url, w, h, rgba));
+        entries.push_back((url, w, h, rgba, self.images.serial));
         let mut total: usize = entries.iter().map(|e| e.3.len()).sum();
         while entries.len() > 512 || total > 32 * 1024 * 1024 {
             total -= entries.pop_front().unwrap().3.len();
@@ -35,7 +47,9 @@ impl ChatScene {
     }
 
     pub(super) fn draw_server_icon(&self, s: &mut Surface, path: &str, r: Rect) -> bool {
-        let Some((_, 64, 64, data)) = self.images.entries.iter().rev().find(|e| e.0 == path) else {
+        let Some((_, 64, 64, data, serial)) =
+            self.images.entries.iter().rev().find(|e| e.0 == path)
+        else {
             return false;
         };
         // Preserve the shared source pixels. The server tile has a 16 px
@@ -56,7 +70,14 @@ impl ChatScene {
                 }
             }
         }
-        s.bitmap(r, 64, 64, &tile, false)
+        let picture = Picture {
+            id: picture_id("server icon", path),
+            version: *serial,
+            width: 64,
+            height: 64,
+            rgba: &tile,
+        };
+        s.kept_bitmap(r, picture, false)
     }
 
     pub(super) fn draw_avatar(&self, s: &mut Surface, id: &str, r: Rect) -> bool {
@@ -67,27 +88,37 @@ impl ChatScene {
     }
     /// A cached picture's size and pixels.
     pub(super) fn cached_picture(&self, url: &str) -> Option<(u32, u32, &[u8])> {
-        let (_, w, h, data) = self.images.entries.iter().rev().find(|e| e.0 == url)?;
+        let (_, w, h, data, _) = self.images.entries.iter().rev().find(|e| e.0 == url)?;
         Some((*w, *h, data))
     }
+    /// A cached picture, as the GPU keeps it between frames.
+    pub(super) fn kept_picture(&self, url: &str) -> Option<Picture<'_>> {
+        let (_, w, h, data, serial) = self.images.entries.iter().rev().find(|e| e.0 == url)?;
+        Some(Picture {
+            id: picture_id("image", url),
+            version: *serial,
+            width: *w,
+            height: *h,
+            rgba: data,
+        })
+    }
     pub(super) fn draw_image(&self, s: &mut Surface, url: &str, r: Rect, round: bool) -> bool {
-        let Some((_, w, h, data)) = self.images.entries.iter().rev().find(|e| e.0 == url) else {
-            return false;
-        };
-        s.bitmap(r, *w, *h, data, round)
+        self.kept_picture(url)
+            .is_some_and(|picture| s.kept_bitmap(r, picture, round))
     }
 }
 
 impl ChatScene {
     pub(super) fn draw_preview_image(&self, s: &mut Surface, path: &str, r: Rect, contain: bool) {
-        let Some((_, w, h, data)) = self.images.entries.iter().rev().find(|e| e.0 == path) else {
+        let Some(picture) = self.kept_picture(path) else {
             return;
         };
-        let (sx, sy) = (r.width as f64 / *w as f64, r.height as f64 / *h as f64);
+        let (w, h) = (picture.width, picture.height);
+        let (sx, sy) = (r.width as f64 / w as f64, r.height as f64 / h as f64);
         let scale = if contain { sx.min(sy) } else { sx.max(sy) };
         let (width, height) = (
-            (*w as f64 * scale).round().max(1.) as u32,
-            (*h as f64 * scale).round().max(1.) as u32,
+            (w as f64 * scale).round().max(1.) as u32,
+            (h as f64 * scale).round().max(1.) as u32,
         );
         let dest = Rect::new(
             r.x + (r.width as i32 - width as i32) / 2,
@@ -96,7 +127,7 @@ impl ChatScene {
             height,
         );
         s.with_clip(r, |s| {
-            s.bitmap(dest, *w, *h, data, false);
+            s.kept_bitmap(dest, picture, false);
         });
     }
 }
