@@ -109,6 +109,23 @@ fn usable(scale: f32) -> f32 {
     }
 }
 
+/// Where a logical rectangle lands on a display of `scale` device pixels
+/// to a logical one. Each edge goes to the nearest device pixel, as the
+/// browser snaps a box, so boxes that touch still touch and never overlap.
+pub fn device_rect(r: Rect, scale: f32) -> Rect {
+    let scale = usable(scale);
+    if scale == 1. {
+        return r;
+    }
+    let scale = f64::from(scale);
+    let edge =
+        |v: i64| ((v as f64 * scale + 0.5).floor() as i64).clamp(i32::MIN.into(), i32::MAX.into());
+    let (x, y) = (edge(r.x.into()), edge(r.y.into()));
+    let right = edge(i64::from(r.x) + i64::from(r.width));
+    let bottom = edge(i64::from(r.y) + i64::from(r.height));
+    Rect::new(x as i32, y as i32, (right - x) as u32, (bottom - y) as u32)
+}
+
 /// A logical length in whole device pixels, the nearest.
 fn device_length(length: u32, scale: f32) -> u32 {
     if scale == 1. {
@@ -161,21 +178,10 @@ impl Surface {
         self.height
     }
 
-    /// Where a logical rectangle lands in device pixels. Each edge goes to
-    /// the nearest device pixel, as the browser snaps a box, so boxes that
-    /// touch still touch and never overlap.
+    /// Where a logical rectangle lands in device pixels: [device_rect] at
+    /// this surface's scale.
     pub fn device(&self, r: Rect) -> Rect {
-        if self.scale == 1. {
-            return r;
-        }
-        let scale = f64::from(self.scale);
-        let edge = |v: i64| {
-            ((v as f64 * scale + 0.5).floor() as i64).clamp(i32::MIN.into(), i32::MAX.into())
-        };
-        let (x, y) = (edge(r.x.into()), edge(r.y.into()));
-        let right = edge(i64::from(r.x) + i64::from(r.width));
-        let bottom = edge(i64::from(r.y) + i64::from(r.height));
-        Rect::new(x as i32, y as i32, (right - x) as u32, (bottom - y) as u32)
+        device_rect(r, self.scale)
     }
 
     /// A logical length, such as a radius or a blur, in device pixels.

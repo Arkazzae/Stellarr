@@ -88,6 +88,20 @@ pub(super) fn picture_size(width: u32, height: u32, scale: f32) -> Size {
     (pw, ph, k as f32)
 }
 
+/// The picture for a box placed at `area`. Within the budget it is the
+/// size the box's edges snap to on the display, a pixel more than
+/// [picture_size] gives at some places, so the picture lands one to one
+/// on the display's pixels rather than stretched by a column or a row.
+pub(super) fn placed_size(area: Rect, scale: f32) -> Size {
+    let device = stellarr_ui::paint::device_rect(area, scale);
+    let (dw, dh) = (device.width.max(1), device.height.max(1));
+    let fits = dw <= setup::MOST && dh <= setup::MOST && f64::from(dw) * f64::from(dh) <= AREA;
+    if !fits || area.width == 0 || area.height == 0 {
+        return picture_size(area.width, area.height, scale);
+    }
+    (dw, dh, dw as f32 / area.width as f32)
+}
+
 /// Why a page does not run in this app.
 fn unavailable() -> &'static str {
     language::worker_message(Support::Page.reason())
@@ -396,7 +410,7 @@ impl Body for PageBody {
         BACKDROP
     }
     fn resize(&mut self, area: Rect, scale: f32) {
-        self.size = picture_size(area.width, area.height, scale);
+        self.size = placed_size(area, scale);
         if let Some(run) = &self.run {
             run.resize(self.size)
         }

@@ -217,6 +217,28 @@ fn a_box_past_the_budget_gets_a_smaller_picture_at_the_same_page_size() {
 }
 
 #[test]
+fn a_placed_page_lands_one_to_one_on_the_display_pixels() {
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        for (x, width) in [(0, 800), (1, 801), (3, 333), (7, 641), (290, 990)] {
+            let area = Rect::new(x, x / 2 + 1, width, 451);
+            let device = stellarr_ui::paint::device_rect(area, scale);
+            let (w, h, k) = placed_size(area, scale);
+            assert_eq!((w, h), (device.width, device.height), "{area:?} at {scale}");
+            // The page's own box stays what the app gave it.
+            assert!(
+                (w as f32 / k - width as f32).abs() < 1e-3,
+                "{area:?} at {scale}"
+            );
+            assert!((h as f32 / k - 451.).abs() <= 1.0, "{area:?} at {scale}");
+        }
+    }
+    // Past the budget the picture is the smaller one.
+    let area = Rect::new(5, 0, 1920, 1080);
+    assert_eq!(placed_size(area, 2.0), picture_size(1920, 1080, 2.0));
+    assert_eq!(placed_size(Rect::new(0, 0, 0, 0), 1.5), (1, 1, 1.0));
+}
+
+#[test]
 fn the_engine_is_found_beside_the_app_with_its_pack() {
     let dir = folder("find");
     let exe = dir.join("app");
