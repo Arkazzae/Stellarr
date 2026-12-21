@@ -331,7 +331,11 @@ impl Op {
                         Self::Upload(..)
                             | Self::Voice(..)
                             | Self::Poll { .. }
-                            | Self::Agenda(agenda::Request::Upload(..) | agenda::Request::Save(..))
+                            | Self::Agenda(
+                                agenda::Request::Upload(..)
+                                    | agenda::Request::Attached(..)
+                                    | agenda::Request::Save(..)
+                            )
                     ) =>
             {
                 Ok((*op, Some(root)))
@@ -350,6 +354,16 @@ fn thread_destination_rejects_missing_roots_and_non_post_actions() {
         Op::ThreadPost(String::new(), Box::new(schedule))
             .destination()
             .is_err()
+    );
+    // A thread's files are scheduled into it, as its words are.
+    let files = Op::Agenda(agenda::Request::Attached(
+        vec![root.into()],
+        String::new(),
+        agenda::utc_after(30),
+    ));
+    assert_eq!(
+        Op::ThreadPost(root.into(), Box::new(files.clone())).destination(),
+        Ok((files, Some(root.into())))
     );
     for op in [
         Op::Pins,
