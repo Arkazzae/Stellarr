@@ -645,9 +645,21 @@ impl Body for PageBody {
             return;
         };
         let picture = run.shared.picture.lock().unwrap_or_else(|e| e.into_inner());
+        let (w, h, rgba) = (picture.width, picture.height, &picture.rgba);
+        if w == 0 {
+            return;
+        }
+        // Made at the display's pixels, the picture lands one to one; the
+        // engine rounds its size up, so it may be a pixel larger than the
+        // box. A smaller one, past the budget, is stretched over the box.
+        let device = s.device(area);
+        let drawn = if w.abs_diff(device.width) <= 1 && h.abs_diff(device.height) <= 1 {
+            s.bitmap_at_pixels(area, w, h, rgba)
+        } else {
+            s.bitmap(area, w, h, rgba, false)
+        };
         // A picture past the frame's budget is left out; the backdrop shows.
-        if picture.width > 0 && !s.bitmap(area, picture.width, picture.height, &picture.rgba, false)
-        {
+        if !drawn {
             s.fill(area, BACKDROP)
         }
     }

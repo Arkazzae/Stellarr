@@ -228,6 +228,16 @@ impl Surface {
         self.device_bitmap(r, w, h, rgba, round)
     }
 
+    /// [Surface::bitmap] for a picture made at the display's pixels: drawn
+    /// one to one from the top left of where `r` lands and cut to it, so a
+    /// picture a pixel larger than the box keeps every pixel in place rather
+    /// than losing a row or a column to a squeeze.
+    pub fn bitmap_at_pixels(&mut self, r: Rect, w: u32, h: u32, rgba: &[u8]) -> bool {
+        let at = self.device(r);
+        let at = Rect::new(at.x, at.y, w, h);
+        self.with_clip(r, |s| s.device_bitmap(at, w, h, rgba, false))
+    }
+
     /// [Surface::bitmap] at a rectangle already in device pixels.
     pub(crate) fn device_bitmap(
         &mut self,

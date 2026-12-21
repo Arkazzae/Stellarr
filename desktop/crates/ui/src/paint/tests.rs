@@ -410,3 +410,44 @@ fn shadow_falls_off_softly_and_records_the_same_layers() {
     draw(&mut gpu);
     assert_eq!(gpu.commands().len(), 1 + 7);
 }
+
+#[test]
+fn a_picture_at_the_display_pixels_lands_one_to_one_and_is_cut_to_its_box() {
+    // At 150 % a box of 3 logical pixels at x = 1 lands on 4 device ones
+    // (2 to 6); a picture made for it at 5 × 5 is one larger each way.
+    let rgba: Vec<u8> = (0..25u8)
+        .flat_map(|i| [i * 10, 255 - i * 10, i, 255])
+        .collect();
+    let back = Color::rgb(1, 2, 3);
+    let draw = |s: &mut Surface| {
+        s.clear(back);
+        assert!(s.bitmap_at_pixels(Rect::new(1, 1, 3, 3), 5, 5, &rgba));
+    };
+    let mut cpu = Surface::scaled(8, 8, 1.5);
+    draw(&mut cpu);
+    let width = cpu.device_width() as usize;
+    for y in 0..width {
+        for x in 0..width {
+            let inside = (2..6).contains(&x) && (2..6).contains(&y);
+            let want = if inside {
+                let i = 4 * ((y - 2) * 5 + x - 2);
+                [rgba[i], rgba[i + 1], rgba[i + 2], 255]
+            } else {
+                [1, 2, 3, 255]
+            };
+            assert_eq!(
+                cpu.pixels().as_chunks::<4>().0[y * width + x],
+                want,
+                "({x}, {y})"
+            );
+        }
+    }
+    // Recorded, it samples the same pixels one to one inside the same cut.
+    let mut rec = Surface::scaled_recorder(8, 8, 1.5, 4096);
+    draw(&mut rec);
+    let image = rec.commands().iter().find(|c| c.picture.is_some()).unwrap();
+    assert_eq!(image.rect, Rect::new(2, 2, 5, 5));
+    assert_eq!(image.clip, Rect::new(2, 2, 4, 4));
+    let source = image.picture.unwrap();
+    assert_eq!((source.width, source.height), (5, 5));
+}
