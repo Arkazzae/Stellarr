@@ -28,7 +28,153 @@ pub(crate) struct Editing {
     saving: bool,
     error: Option<&'static str>,
 }
+/// A part of an editor: its field, Cancel or Save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditPart {
+    Field,
+    Cancel,
+    Save,
+}
+impl EditPart {
+    /// The channel's control for this part on row `i`.
+    fn on_row(self, i: usize) -> Control {
+        match self {
+            EditPart::Field => Control::EditField(i),
+            EditPart::Cancel => Control::EditCancel(i),
+            EditPart::Save => Control::EditSave(i),
+        }
+    }
+}
+/// What a key or words did to an editor.
+pub(crate) enum EditInput {
+    /// Not the editor's: it goes on.
+    Ignored,
+    /// Taken, the field as tall as it was.
+    Kept,
+    /// Taken; the field may have grown or shrunk.
+    Changed,
+    Close,
+    Save,
+}
+/// What Save does with the field's words.
+pub(crate) enum EditSave {
+    /// Nothing: it is saving already, or emptied, and emptying a message
+    /// is deleting it, which has its own button.
+    Wait,
+    /// The words are unchanged: the editor just closes.
+    Close,
+    Send(String),
+}
 impl Editing {
+    /// An editor on `text`, the caret at its end and nothing selected.
+    pub(crate) fn new(text: String) -> Self {
+        Self {
+            draft: Draft {
+                caret: text.len(),
+                body: text.clone(),
+                anchor: None,
+            },
+            original: text,
+            saving: false,
+            error: None,
+        }
+    }
+    /// The field, Cancel and Save of the editor over words that would
+    /// start at `(x, y)` in `column`.
+    pub(crate) fn rects(&self, x: i32, y: i32, column: u32) -> [(EditPart, Rect); 3] {
+        let field = self.field(x, y, column);
+        let foot = field.y + field.height as i32 + FOOT;
+        let end = x + column as i32 - INSIDE_X;
+        let save = button_width(web!("common.save"));
+        let cancel = button_width(web!("common.cancel"));
+        let s = Rect::new(end - save as i32, foot, save, BUTTON);
+        let c = Rect::new(s.x - 8 - cancel as i32, foot, cancel, BUTTON);
+        [
+            (EditPart::Field, field),
+            (EditPart::Cancel, c),
+            (EditPart::Save, s),
+        ]
+    }
+    pub(crate) fn saving(&self) -> bool {
+        self.saving
+    }
+    pub(crate) fn save(&self) -> EditSave {
+        if self.saving || self.empty() {
+            return EditSave::Wait;
+        }
+        let text = self.draft.body.trim().to_owned();
+        if text == self.original.trim() {
+            EditSave::Close
+        } else {
+            EditSave::Send(text)
+        }
+    }
+    /// The words went out; the editor waits for the answer.
+    pub(crate) fn sent(&mut self) {
+        self.saving = true;
+        self.error = None;
+    }
+    /// The server refused: the editor stays with the words and says so.
+    pub(crate) fn refused(&mut self) {
+        self.saving = false;
+        self.error = Some(web!("message.edit.failed"));
+    }
+    /// A key or words for the field at `field`, and what a copy took. The
+    /// keys are the composer's: Enter saves, Shift+Enter breaks a line,
+    /// Escape gives up; while it saves only copying is left.
+    pub(crate) fn input(
+        &mut self,
+        e: &Event,
+        field: Rect,
+        preedit: &mut String,
+    ) -> (EditInput, Option<String>) {
+        let saving = self.saving;
+        let mut copy = None;
+        let done = match e {
+            Event::Key(Key::Escape) => EditInput::Close,
+            Event::Key(Key::Enter) if preedit.is_empty() => EditInput::Save,
+            Event::Preedit(value) => {
+                preedit.clone_from(value);
+                EditInput::Kept
+            }
+            Event::Text(value) if !saving => {
+                preedit.clear();
+                let mut value = value.replace("\r\n", "\n").replace(['\r', '\t'], " ");
+                value.retain(|c| !c.is_control() || c == '\n');
+                self.draft.insert_limited(&value, 32768);
+                self.error = None;
+                EditInput::Changed
+            }
+            Event::Key(
+                key @ (Key::Backspace
+                | Key::Delete
+                | Key::Left
+                | Key::Right
+                | Key::Up
+                | Key::Down
+                | Key::Home
+                | Key::End
+                | Key::SelectAll
+                | Key::Cut
+                | Key::Copy),
+            ) if !saving || matches!(key, Key::Copy) => {
+                copy = self.draft.key_at(field, true, false, *key, false);
+                if matches!(key, Key::Backspace | Key::Delete | Key::Cut) {
+                    EditInput::Changed
+                } else {
+                    EditInput::Kept
+                }
+            }
+            Event::Extend(key) => {
+                copy = self.draft.key_at(field, true, false, *key, true);
+                EditInput::Kept
+            }
+            Event::Key(Key::Submit) => EditInput::Save,
+            Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code) => EditInput::Kept,
+            _ => EditInput::Ignored,
+        };
+        (done, copy)
+    }
     fn field(&self, x: i32, y: i32, column: u32) -> Rect {
         let w = column.saturating_sub(2 * INSIDE_X as u32).max(1);
         let probe = Rect::new(x, y, w, ROW);
@@ -66,20 +212,11 @@ impl ChatScene {
         let Some(edit) = self.room().messages.get(i).and_then(|r| r.edit.as_ref()) else {
             return vec![];
         };
-        let column = self.geometry.column();
         let (x, y) = self.edit_origin(i);
-        let field = edit.field(x, y, column);
-        let foot = field.y + field.height as i32 + FOOT;
-        let end = x + column as i32 - INSIDE_X;
-        let save = button_width(web!("common.save"));
-        let cancel = button_width(web!("common.cancel"));
-        let s = Rect::new(end - save as i32, foot, save, BUTTON);
-        let c = Rect::new(s.x - 8 - cancel as i32, foot, cancel, BUTTON);
-        vec![
-            (Control::EditField(i), field),
-            (Control::EditCancel(i), c),
-            (Control::EditSave(i), s),
-        ]
+        edit.rects(x, y, self.geometry.column())
+            .into_iter()
+            .map(|(part, r)| (part.on_row(i), r))
+            .collect()
     }
     fn refit_row(&mut self, i: usize) {
         let (col, style) = (self.geometry.column(), self.appearance.style);
@@ -101,22 +238,15 @@ impl ChatScene {
         let text = row
             .wire()
             .map_or_else(|| row.body.clone(), |m| m.content.clone());
+        // One message is rewritten at a time, here or in the thread.
+        self.close_thread_edit();
         for j in 0..self.room().messages.len() {
             if j != i && self.room().messages[j].edit.is_some() {
                 self.rooms[self.active].messages[j].edit = None;
                 self.refit_row(j);
             }
         }
-        self.rooms[self.active].messages[i].edit = Some(Box::new(Editing {
-            draft: Draft {
-                caret: text.len(),
-                body: text.clone(),
-                anchor: None,
-            },
-            original: text,
-            saving: false,
-            error: None,
-        }));
+        self.rooms[self.active].messages[i].edit = Some(Box::new(Editing::new(text)));
         self.refit_row(i);
         self.focus.focused = Some(Control::EditField(i));
         self.reveal_inline_edit(i);
@@ -152,14 +282,11 @@ impl ChatScene {
         let Some(edit) = self.rooms[a].messages.get(i).and_then(|r| r.edit.as_ref()) else {
             return;
         };
-        if edit.saving || edit.empty() {
-            return;
-        }
-        let text = edit.draft.body.trim().to_owned();
-        if text == edit.original.trim() {
-            self.close_inline_edit(i);
-            return;
-        }
+        let text = match edit.save() {
+            EditSave::Wait => return,
+            EditSave::Close => return self.close_inline_edit(i),
+            EditSave::Send(text) => text,
+        };
         let id = self.rooms[a].messages[i].id(i);
         let Some(l) = &mut self.live else {
             let row = &mut self.rooms[a].messages[i];
@@ -173,28 +300,33 @@ impl ChatScene {
             return;
         }
         l.pending[a] = Some(text.clone());
+        l.edits[a] = true;
         if let Some(edit) = &mut self.rooms[a].messages[i].edit {
-            edit.saving = true;
-            edit.error = None;
+            edit.sent();
         }
         self.refit_row(i);
         self.action = Some(Action::Edit(a, id, text));
     }
-    /// The answer to a saved edit. A refusal leaves the editor open with
-    /// the text and says it failed.
-    pub(crate) fn finish_inline_edit(&mut self, index: usize, error: Option<&str>) -> bool {
+    /// The answer to a saved edit, in the channel or its thread. A refusal
+    /// leaves the editor open with the text and says it failed; one for an
+    /// editor closed while it saved goes to the notice line.
+    pub(crate) fn finish_inline_edit(&mut self, index: usize, error: Option<&str>) {
         let Some(i) = self.rooms[index]
             .messages
             .iter()
             .position(|r| r.edit.as_ref().is_some_and(|e| e.saving))
         else {
-            return false;
+            if !self.finish_thread_edit(index, error.is_some())
+                && let (Some(msg), Some(l)) = (error, self.live.as_mut())
+            {
+                l.notice = msg.into();
+            }
+            return;
         };
         let row = &mut self.rooms[index].messages[i];
         if error.is_some() {
             if let Some(edit) = &mut row.edit {
-                edit.saving = false;
-                edit.error = Some(web!("message.edit.failed"));
+                edit.refused();
             }
         } else {
             row.edit = None;
@@ -205,86 +337,34 @@ impl ChatScene {
                 self.focus.focused = Some(Control::Input);
             }
         }
-        true
     }
     /// While the field has focus it takes the keys and the text.
     pub(crate) fn inline_edit_event(&mut self, e: &Event) -> bool {
         let Some(Control::EditField(i)) = self.focus.focused else {
             return false;
         };
-        let Some(edit) = self.room().messages.get(i).and_then(|r| r.edit.as_ref()) else {
+        if self.room().messages.get(i).is_none_or(|r| r.edit.is_none()) {
             self.focus.focused = None;
             return false;
-        };
-        let saving = edit.saving;
+        }
         let field = self
             .inline_edit_controls(i)
             .first()
             .map_or(Rect::new(0, 0, 1, ROW), |(_, r)| *r);
-        let mut copy = None;
-        let changed = match e {
-            Event::Key(Key::Escape) => {
-                self.close_inline_edit(i);
-                return true;
-            }
-            Event::Key(Key::Enter) if self.preedit.is_empty() => {
-                self.save_inline_edit(i);
-                return true;
-            }
-            Event::Preedit(value) => {
-                self.preedit = value.clone();
-                return true;
-            }
-            Event::Text(value) if !saving => {
-                self.preedit.clear();
-                let mut value = value.replace("\r\n", "\n").replace(['\r', '\t'], " ");
-                value.retain(|c| !c.is_control() || c == '\n');
-                let row = &mut self.rooms[self.active].messages[i];
-                if let Some(edit) = &mut row.edit {
-                    edit.draft.insert_limited(&value, 32768);
-                    edit.error = None;
-                }
-                true
-            }
-            Event::Key(
-                key @ (Key::Backspace
-                | Key::Delete
-                | Key::Left
-                | Key::Right
-                | Key::Up
-                | Key::Down
-                | Key::Home
-                | Key::End
-                | Key::SelectAll
-                | Key::Cut
-                | Key::Copy),
-            ) if !saving || matches!(key, Key::Copy) => {
-                let row = &mut self.rooms[self.active].messages[i];
-                if let Some(edit) = &mut row.edit {
-                    copy = edit.draft.key_at(field, true, false, *key, false);
-                }
-                matches!(key, Key::Backspace | Key::Delete | Key::Cut)
-            }
-            Event::Extend(key) => {
-                let row = &mut self.rooms[self.active].messages[i];
-                if let Some(edit) = &mut row.edit {
-                    copy = edit.draft.key_at(field, true, false, *key, true);
-                }
-                false
-            }
-            Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code | Key::Submit) => {
-                if matches!(e, Event::Key(Key::Submit)) {
-                    self.save_inline_edit(i);
-                }
-                return true;
-            }
-            _ => return false,
+        let row = &mut self.rooms[self.active].messages[i];
+        let Some(edit) = row.edit.as_mut() else {
+            return false;
         };
+        let (done, copy) = edit.input(e, field, &mut self.preedit);
         if let Some(data) = copy {
             self.action = Some(Action::Copy(data));
         }
-        if changed {
-            self.refit_row(i);
+        match done {
+            EditInput::Ignored => return false,
+            EditInput::Kept => {}
+            EditInput::Changed => self.refit_row(i),
+            EditInput::Close => self.close_inline_edit(i),
+            EditInput::Save => self.save_inline_edit(i),
         }
         true
     }
@@ -300,18 +380,30 @@ impl ChatScene {
             edit.draft.point_draft(field, x, y);
         }
     }
-    /// `.msg-edit`: the field's surface with its line, the keys in the
-    /// quietest voice, Cancel as a word and Save on the accent.
+    /// Row `i`'s editor in the channel.
     pub(crate) fn paint_inline_edit(&self, s: &mut Surface, i: usize) {
         let Some(edit) = self.room().messages.get(i).and_then(|r| r.edit.as_ref()) else {
             return;
         };
-        let controls = self.inline_edit_controls(i);
-        let [(_, field), (cancel_c, cancel), (save_c, save)] = controls[..] else {
-            return;
+        let look = |part: EditPart| {
+            let c = part.on_row(i);
+            (self.focus.hovered == Some(c), self.focus.focused == Some(c))
         };
         let column = self.geometry.column();
-        let (x, y) = self.edit_origin(i);
+        self.paint_editor(s, edit, self.edit_origin(i), column, &look);
+    }
+    /// `.msg-edit`: the field's surface with its line, the keys in the
+    /// quietest voice, Cancel as a word and Save on the accent. `look`
+    /// says whether the pointer and the keyboard are on each part.
+    pub(crate) fn paint_editor(
+        &self,
+        s: &mut Surface,
+        edit: &Editing,
+        (x, y): (i32, i32),
+        column: u32,
+        look: &dyn Fn(EditPart) -> (bool, bool),
+    ) {
+        let [(_, field), (_, cancel), (_, save)] = edit.rects(x, y, column);
         let foot = save.y;
         let frame = Rect::new(
             x,
@@ -319,33 +411,33 @@ impl ChatScene {
             column,
             (foot + BUTTON as i32 + 9 - (y + 2)) as u32,
         );
-        let focused = self.focus.focused == Some(Control::EditField(i));
+        let focused = look(EditPart::Field).1;
         s.rounded(frame, 10, FIELD);
         s.border(frame, 10, 1, LINE);
         self.paint_draft(s, field, &edit.draft, "", focused && !edit.saving, None);
         let hint = web!("message.edit.hint");
         view::label(s, field.x, foot + 6, cancel.x - 8, hint, 12, DIM);
-        let hot = |c| self.focus.hovered == Some(c);
-        if hot(cancel_c) {
+        let hot = |part| look(part).0;
+        if hot(EditPart::Cancel) {
             s.rounded(cancel, BUTTON / 2, OVER);
         }
         let off = edit.saving || edit.empty();
         s.rounded(save, BUTTON / 2, if off { OVER } else { BRAND });
-        for (c, r, label, ink) in [
+        for (part, r, label, ink) in [
             (
-                cancel_c,
+                EditPart::Cancel,
                 cancel,
                 web!("common.cancel"),
-                if hot(cancel_c) { INK } else { DIM },
+                if hot(EditPart::Cancel) { INK } else { DIM },
             ),
             (
-                save_c,
+                EditPart::Save,
                 save,
                 web!("common.save"),
                 if off { DIM } else { ON_BRAND },
             ),
         ] {
-            if self.focus.focused == Some(c) {
+            if look(part).1 {
                 self.rail_focus_ring(s, r, BUTTON / 2, 0, false);
             }
             let w = weighted_width(label, 13, 600) as i32;

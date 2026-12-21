@@ -82,16 +82,14 @@ impl ChatScene {
             .map_or_else(Vec::new, |row| self.entries_for(row, Source::Channel))
     }
     /// The entries for `row` of `source`. A thread's message is already in
-    /// the thread the entry would open, and it is not rewritten in place
-    /// there.
+    /// the thread the entry would open.
     fn entries_for(&self, row: &Row, source: Source) -> Vec<Option<Item>> {
         let v = self.viewer_of(row);
-        let channel = source == Source::Channel;
         let mut actions = vec![Item::Reply];
-        if row.wire().is_some() && channel {
+        if row.wire().is_some() && source == Source::Channel {
             actions.push(Item::Thread);
         }
-        if v.edit() && channel {
+        if v.edit() {
             actions.push(Item::Edit);
         }
         if v.pin() {
@@ -445,11 +443,12 @@ impl ChatScene {
         };
         match item {
             Item::Reply => self.reply_in_thread(),
+            Item::Edit => self.open_thread_edit(&id),
             Item::Pin(_) => self.toggle_thread_pin(&id),
             Item::CopyText => self.action = body.map(Action::Copy),
             Item::CopyId => self.action = Some(Action::Copy(id)),
             Item::Delete => self.ask_thread_delete(&id),
-            Item::Thread | Item::Edit | Item::Download => {}
+            Item::Thread | Item::Download => {}
         }
     }
     /// Runs entry `k` of a conversation's menu if it is still offered.

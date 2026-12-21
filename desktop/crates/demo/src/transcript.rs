@@ -19,7 +19,7 @@ mod tests;
 mod toolbar;
 
 pub(crate) use confirm::Deleting;
-pub(crate) use edit::Editing;
+pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
 #[cfg(test)]
 pub(crate) use menu::Item as MenuEntry;
 pub(crate) use menu::{DmTarget, MessageMenu};

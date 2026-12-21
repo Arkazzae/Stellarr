@@ -1677,7 +1677,8 @@ fn a_thread_message_opens_the_channels_message_menu() {
         Some(Action::Copy("Ja! Spotkajmy się o 20:30.".into()))
     );
     assert!(c.message_menu_nodes().is_none());
-    // Your own reply is yours to delete, after the same question.
+    // Your own reply is yours to rewrite, and to delete after the same
+    // question.
     let (x, y) = words(&c, 3);
     c.event(Event::Move(x, y), 0);
     c.event(Event::Secondary, 0);
@@ -1685,6 +1686,7 @@ fn a_thread_message_opens_the_channels_message_menu() {
         menu_names(&c).0,
         [
             web!("message.action.reply"),
+            web!("message.action.edit"),
             web!("message.action.copyText"),
             web!("message.action.deleteMessage")
         ]
@@ -1756,13 +1758,15 @@ fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
             Button::Reply
         ]
     );
-    // Your own adds deleting. Neither opens the thread it is in, and the
-    // thread has no editor.
+    // Your own adds rewriting and deleting. Neither opens the thread it
+    // is in.
     let (x, y) = words(&c, 3);
     c.event(Event::Move(x, y), 0);
     assert_eq!(c.thread_toolbar_row(), Some(3));
-    assert_eq!(kinds(&c, 3).last(), Some(&Button::Delete));
-    assert!(!kinds(&c, 3).contains(&Button::Edit) && !kinds(&c, 3).contains(&Button::Thread));
+    assert_eq!(
+        kinds(&c, 3)[4..],
+        [Button::Reply, Button::Edit, Button::Delete]
+    );
     // The pointer keeps it on its way up to the pill over the name line.
     let (_, own) = c.thread_bar(b, 3).unwrap();
     let thumbs = own[0].1;
@@ -1800,11 +1804,17 @@ fn a_phones_dots_open_the_channels_action_sheet_on_a_thread_message() {
         let r = c.panel.reader.as_ref().unwrap().more(c.thread_body(), n);
         (r.x + 20, r.y + 16)
     };
-    // Your own reply: a reaction, an answer, or deleting it.
+    // Your own reply: a reaction, an answer, rewriting or deleting it.
     let (x, y) = dots(&c, 3);
     click(&mut c, x, y);
     assert!(c.tools.is_open());
     select(&mut c, 2);
+    assert!(!c.tools.is_open());
+    assert!(c.panel.reader.as_ref().unwrap().rows[3].edit.is_some());
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.panel.reader.as_ref().unwrap().rows[3].edit.is_none());
+    click(&mut c, x, y);
+    select(&mut c, 3);
     assert!(!c.tools.is_open() && c.delete_question_open());
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.delete_question_open());
@@ -1818,4 +1828,138 @@ fn a_phones_dots_open_the_channels_action_sheet_on_a_thread_message() {
     c.panel.focused = false;
     select(&mut c, 1);
     assert!(c.panel.focused && !c.tools.is_open());
+}
+
+#[test]
+fn a_thread_message_is_rewritten_in_place_with_the_channels_editor() {
+    use crate::transcript::Button;
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 4);
+    let b = c.thread_body();
+    let reader = |c: &ChatScene| -> (bool, bool, bool) {
+        let t = c.panel.reader.as_ref().unwrap();
+        let edit = t.rows[3].edit.as_ref();
+        (
+            edit.is_some(),
+            edit.is_some_and(|e| e.saving()),
+            t.edit_keys,
+        )
+    };
+    // Your own reply's toolbar opens the editor in its words' place, and
+    // the editor takes the keys.
+    let (x, y) = words(&c, 3);
+    c.event(Event::Move(x, y), 0);
+    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let pen = own.iter().find(|(k, _)| *k == Button::Edit).unwrap().1;
+    let before = c.panel.reader.as_ref().unwrap().timeline.height(3);
+    click(&mut c, pen.x + 14, pen.y + 14);
+    assert_eq!(reader(&c), (true, false, true));
+    assert!(c.panel.reader.as_ref().unwrap().timeline.height(3) > before);
+    // The keys write in the editor: the field keeps no caret, and words
+    // being composed stand over the editor.
+    let [(_, area), ..] = c.panel.reader.as_ref().unwrap().edit_rects(b, 3).unwrap();
+    let (r, words_there) = c.thread_editor().unwrap();
+    assert_eq!(r, area);
+    assert_eq!(words_there.unwrap().body, "Kto idzie dziś na nocny spacer?");
+    assert!(!c.thread_field_keys());
+    let (_, ime) = c.ime_position().unwrap();
+    assert!((area.y..=area.y + area.height as i32 + 22).contains(&ime));
+    c.event(Event::Key(Key::End), 0);
+    c.event(Event::Text(" Jasne!".into()), 0);
+    assert_eq!(c.thread_caption(), "");
+    // A refresh keeps it open; Enter saves.
+    c.thread_result(ResultView::Thread("0".into(), rows(4)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Edit(
+            0,
+            "3".into(),
+            "Kto idzie dziś na nocny spacer? Jasne!".into()
+        ))
+    );
+    assert_eq!(reader(&c), (true, true, true));
+    // A refusal keeps the words; the next answer closes it and the thread
+    // reads its messages again.
+    c.finish_send(0, Some("Spróbuj ponownie."));
+    assert_eq!(reader(&c), (true, false, true));
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(c.take_action(), Some(Action::Edit(0, ..))));
+    c.panel.reader.as_mut().unwrap().dirty = false;
+    c.finish_send(0, None);
+    assert_eq!(reader(&c), (false, false, false));
+    assert!(c.panel.reader.as_ref().unwrap().dirty);
+    c.event(Event::Text("ok".into()), 0);
+    assert_eq!(c.thread_caption(), "ok");
+    // A press in the field takes the keys back from an open editor, and
+    // Escape in the editor gives up.
+    c.event(Event::Move(x, y), 0);
+    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let pen = own.iter().find(|(k, _)| *k == Button::Edit).unwrap().1;
+    click(&mut c, pen.x + 14, pen.y + 14);
+    let field = c.thread_box(c.panel_rect()).text;
+    click(&mut c, field.x + 4, field.y + 4);
+    c.event(Event::Key(Key::End), 0);
+    c.event(Event::Text("!".into()), 0);
+    assert_eq!(c.thread_caption(), "ok!");
+    assert_eq!(reader(&c), (true, false, false));
+    assert_eq!(c.thread_editor().unwrap().0, field);
+    assert!(c.thread_field_keys());
+    let t = c.panel.reader.as_ref().unwrap();
+    let [(_, area), ..] = t.edit_rects(c.thread_body(), 3).unwrap();
+    click(&mut c, area.x + 4, area.y + 4);
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(reader(&c), (false, false, false));
+    // Escape while it saves lets the editor go, and the answer is still
+    // the edit's: the channel keeps the reply it was writing.
+    c.rooms[0].mode = Some(crate::shell::Mode::Reply("1".into(), "Ja!".into()));
+    c.event(Event::Move(x, y), 0);
+    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let pen = own.iter().find(|(k, _)| *k == Button::Edit).unwrap().1;
+    click(&mut c, pen.x + 14, pen.y + 14);
+    c.event(Event::Text("?".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(c.take_action(), Some(Action::Edit(0, ..))));
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(reader(&c), (false, false, false));
+    c.finish_send(0, None);
+    assert!(c.rooms[0].mode.is_some());
+    assert_eq!(c.thread_caption(), "ok!");
+}
+
+#[test]
+#[ignore = "writes thread entry previews to STELLARR_PREVIEW_DIR"]
+fn preview_thread_entries() {
+    use crate::transcript::Button;
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let shot = |c: &ChatScene, name: &str| {
+        let g = &c.geometry;
+        let mut surface = Surface::new(g.w, g.h);
+        c.draw(&mut surface);
+        crate::room_header::preview(&surface, name);
+    };
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 6);
+    c.thread_result(ResultView::Thread("0".into(), rich_rows(6)));
+    let b = c.thread_body();
+    let (x, y) = words(&c, 4);
+    c.event(Event::Move(x, y), 0);
+    shot(&c, "thread-entry-toolbar");
+    let (x, y) = words(&c, 3);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Secondary, 0);
+    shot(&c, "thread-entry-menu");
+    // A poll is never rewritten: the editor opens on a plain reply.
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 6);
+    let (x, y) = words(&c, 3);
+    c.event(Event::Move(x, y), 0);
+    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let pen = own.iter().find(|(k, _)| *k == Button::Edit).unwrap().1;
+    click(&mut c, pen.x + 14, pen.y + 14);
+    shot(&c, "thread-entry-editor");
+    let mut c = scene(680, 900);
+    load(&mut c, true, 6);
+    c.thread_result(ResultView::Thread("0".into(), rich_rows(6)));
+    shot(&c, "thread-entry-phone");
 }

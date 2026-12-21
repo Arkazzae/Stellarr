@@ -192,11 +192,22 @@ impl ChatScene {
             self.panel.focused = true;
         }
     }
+    /// Where the keys write in the thread: the editor over a message while
+    /// it has them, else the field.
     pub(crate) fn thread_editor(&self) -> Option<(Rect, Option<&Draft>)> {
-        self.panel.reader.as_ref()?;
-        self.panel
-            .focused
-            .then(|| (self.thread_box(self.panel_rect()).text, self.thread_draft()))
+        let t = self.panel.reader.as_ref()?;
+        if !self.panel.focused {
+            None
+        } else if t.edit_keys {
+            self.thread_edit_keys()
+        } else {
+            Some((self.thread_box(self.panel_rect()).text, self.thread_draft()))
+        }
+    }
+    /// Whether the keys are in the thread's field, not an editor over one
+    /// of its messages.
+    pub(crate) fn thread_field_keys(&self) -> bool {
+        self.panel.focused && self.panel.reader.as_ref().is_some_and(|t| !t.edit_keys)
     }
     pub(crate) fn insert_thread_emoji(&mut self, text: &str) -> bool {
         let Some(t) = &self.panel.reader else {
@@ -211,6 +222,10 @@ impl ChatScene {
         true
     }
     pub(in crate::channel_panel) fn thread_event(&mut self, e: &Event, r: Rect) -> bool {
+        if self.thread_edit_event(e) {
+            self.fit_thread();
+            return true;
+        }
         if let Some(spent) = self.thread_keys(e, r) {
             return spent;
         }
@@ -231,6 +246,7 @@ impl ChatScene {
             Event::Move(x, y) => self.thread_hover(b, *x, *y),
             _ => None,
         };
+        let on_editor = matches!(&row_hit, Some((_, RowTarget::Entry(Part::Edit(_)))));
         let bar = if self.panel.reader.as_ref().is_some_and(|t| t.format) {
             self.thread_format(&laid)
         } else {
@@ -311,6 +327,8 @@ impl ChatScene {
                 p.focused = true;
                 p.pressed = hit;
                 current.selected = None;
+                // A press elsewhere gives the keys back to the field.
+                current.edit_keys &= on_editor;
                 current.down = if hit.is_none() && !on_bar {
                     row_hit
                 } else {
@@ -624,10 +642,14 @@ impl ChatScene {
                         }
                         icon(s, "dots", end - 33, top + 2, 18, DIM);
                     }
-                    let baseline =
-                        row.paint_body(s, left, top + 23, column(b), self.appearance.style);
-                    if row.edited {
-                        draw(s, left, baseline, web!("message.edited"), 12, DIM)
+                    if row.edit.is_some() {
+                        self.paint_thread_edit(s, b, t, n);
+                    } else {
+                        let style = self.appearance.style;
+                        let baseline = row.paint_body(s, left, top + 23, column(b), style);
+                        if row.edited {
+                            draw(s, left, baseline, web!("message.edited"), 12, DIM)
+                        }
                     }
                     self.draw_row_extra(s, row, None, t.extra(b, n));
                     self.paint_thread_chips(s, b, t, n);
@@ -654,6 +676,8 @@ impl ChatScene {
         let empty = Draft::default();
         let draft = self.thread_draft().unwrap_or(&empty);
         let focused = self.panel.focused;
+        // The editor over a message has the keys, not the field.
+        let typing = focused && !t.edit_keys;
         let pending = self
             .live
             .as_ref()
@@ -674,7 +698,7 @@ impl ChatScene {
             let ring = focused && self.panel.stop == Some(Hit::ShowScheduled);
             self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
         }
-        self.paint_box(s, laid.frame, focused);
+        self.paint_box(s, laid.frame, typing);
         self.paint_lead(s, laid.lead, look(laid.lead), focused);
         for &(c, r) in &laid.slots {
             let l = look(r);
@@ -739,7 +763,7 @@ impl ChatScene {
             laid.text,
             draft,
             web!("room.threadPlaceholder"),
-            focused,
+            typing,
             None,
         );
         self.paint_thread_time(s, laid, busy);

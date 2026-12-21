@@ -3,20 +3,22 @@
 //! toolbar over the message the pointer or the keyboard is on, the wash
 //! under it, and the reaction picker it raises.
 use super::*;
-use crate::transcript::{BarKey, Button, Source, bar_layout};
+use crate::transcript::{BarKey, Button, EditPart, Source, bar_layout};
 
 /// What of a message's entry the pointer is on: one of its toolbar's
-/// buttons, the toolbar between them, or one of its reaction chips.
+/// buttons, the toolbar between them, one of its reaction chips, or a part
+/// of the editor rewriting it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     Button(Button),
     Bar,
     Chip(u8),
+    Edit(EditPart),
 }
 
 impl Reader {
     /// Message `n`'s ID.
-    fn id(&self, n: usize) -> Option<&str> {
+    pub(super) fn id(&self, n: usize) -> Option<&str> {
         self.rows.get(n)?.wire().map(|m| m.id.as_str())
     }
     /// Message `n`'s chips where they are drawn: at the foot of what is
@@ -34,7 +36,7 @@ impl Reader {
             .collect()
     }
     /// The row of message `id`.
-    fn position(&self, id: &str) -> Option<usize> {
+    pub(super) fn position(&self, id: &str) -> Option<usize> {
         self.rows
             .iter()
             .position(|row| row.wire().is_some_and(|m| m.id == id))
@@ -115,6 +117,9 @@ impl ChatScene {
         if let Some(k) = t.chips(b, n).iter().position(|r| r.contains(x, y)) {
             return Some((n, Some(Part::Chip(k as u8))));
         }
+        if let Some(part) = t.edit_part(b, n, x, y) {
+            return Some((n, Some(Part::Edit(part))));
+        }
         t.entry(b, n).contains(x, y).then_some((n, None))
     }
     /// Whether the smiley on the toolbar over message `id` is under
@@ -163,10 +168,11 @@ impl ChatScene {
                 }
             }
             Button::Reply => self.reply_in_thread(),
+            Button::Edit => self.open_thread_edit(&id),
             Button::Pin => self.toggle_thread_pin(&id),
             Button::Delete => self.ask_thread_delete(&id),
             // Not offered in the thread.
-            Button::Thread | Button::Edit => {}
+            Button::Thread => {}
         }
     }
     /// The wash under the message the pointer or the keyboard is on.

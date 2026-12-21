@@ -28,11 +28,12 @@ impl Row {
     }
     pub(super) fn thread_height(&self, b: Rect, style: Type) -> u32 {
         let w = column(b);
-        self.divider_inset()
-            + 50
-            + self.body_height(w, style)
-            + self.thread_extra(w)
-            + 18 * u32::from(self.edited)
+        // An editor takes the place of the words and the edited mark.
+        let words = match &self.edit {
+            Some(edit) => edit.height(w),
+            None => self.body_height(w, style) + 18 * u32::from(self.edited),
+        };
+        self.divider_inset() + 50 + words + self.thread_extra(w)
     }
 }
 impl Reader {
@@ -164,6 +165,9 @@ impl ChatScene {
         if let Some(k) = t.chips(b, n).iter().position(|r| r.contains(x, y)) {
             return Some((n, Target::Entry(Part::Chip(k as u8))));
         }
+        if let Some(part) = t.edit_part(b, n, x, y) {
+            return Some((n, Target::Entry(Part::Edit(part))));
+        }
         let row = &t.rows[n];
         let m = row.wire()?;
         let top = t.at(b, n) + row.divider_inset() as i32 + 10;
@@ -282,6 +286,7 @@ impl ChatScene {
                 }
             }
             Target::Entry(Part::Bar) => {}
+            Target::Entry(Part::Edit(part)) => self.press_thread_edit(n, part, b),
             Target::More => self.open_thread_more(&m.id),
             Target::CardAction(cards::Hit::Image(i)) => {
                 let file = &m.attachments[i];

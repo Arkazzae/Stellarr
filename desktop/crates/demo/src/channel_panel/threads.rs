@@ -2,6 +2,7 @@
 //! separate lookup tokens so a background refresh cannot complete a jump.
 //! Room indices are stable during a session. Only drafts cross a same-user,
 //! same-server rebuild and they are remapped by channel ID.
+mod edit;
 mod entries;
 mod keys;
 mod later;
@@ -35,6 +36,8 @@ pub(super) struct Reader {
     selected: Option<usize>,
     /// The message under the pointer, and the part of its entry there.
     hover: Option<(usize, Option<Part>)>,
+    /// The editor over one of the messages takes the keys, not the field.
+    edit_keys: bool,
     expanded: bool,
     format: bool,
     confirming: bool,
@@ -231,6 +234,7 @@ impl ChatScene {
             down: None,
             selected: None,
             hover: None,
+            edit_keys: false,
             target: (i, id.clone()),
             expanded,
             format: false,
@@ -357,7 +361,15 @@ impl ChatScene {
         let selection = r.selected.take().map(|n| r.rows[n].id(n));
         r.down = None;
         r.hover = None;
-        let previous = std::mem::take(&mut r.rows);
+        let mut previous = std::mem::take(&mut r.rows);
+        // An editor open on a message stays open over its new copy.
+        let mut edits: HashMap<String, Box<crate::transcript::Editing>> = previous
+            .iter_mut()
+            .filter_map(|row| {
+                let id = row.wire()?.id.clone();
+                Some((id, row.edit.take()?))
+            })
+            .collect();
         match result {
             ResultView::Thread(id, rows) if id == r.target.1 => {
                 let revealed: HashMap<_, _> = previous
@@ -393,6 +405,7 @@ impl ChatScene {
                     if let Some(old) = revealed.get(row.wire().unwrap().id.as_str()) {
                         row.keep_revealed(old);
                     }
+                    row.edit = edits.remove(row.wire().unwrap().id.as_str());
                     let date = row.time.get(..10);
                     row.remote.as_mut().unwrap().day_start = date != day;
                     day = date;
@@ -412,6 +425,7 @@ impl ChatScene {
                 .iter()
                 .position(|row| row.wire().is_some_and(|m| m.id == id))
         });
+        r.edit_keys &= r.rows.iter().any(|row| row.edit.is_some());
         r.timeline = Timeline::new(&[], 0);
         self.retain_gallery();
         self.reflow_thread();

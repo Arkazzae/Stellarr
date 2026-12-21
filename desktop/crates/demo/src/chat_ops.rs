@@ -428,8 +428,7 @@ impl ChatScene {
         self.tools.show(web!("message.actions"), "", items);
     }
     /// The phone's action sheet for message `id` of the open thread: its
-    /// toolbar's actions with their names. It is already in its thread,
-    /// and the thread has no editor.
+    /// toolbar's actions with their names. It is already in its thread.
     pub(crate) fn open_thread_more(&mut self, id: &str) {
         use crate::transcript::Button;
         let Some(row) = self.thread_message(id) else {
@@ -445,6 +444,9 @@ impl ChatScene {
             ),
             (web!("message.action.reply").into(), action(Button::Reply)),
         ];
+        if v.edit() {
+            items.push((web!("message.action.edit").into(), action(Button::Edit)));
+        }
         if v.pin() {
             let label = if pinned {
                 web!("message.action.unpin")

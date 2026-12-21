@@ -186,11 +186,11 @@ impl ChatScene {
     }
     /// The toolbar's buttons for `row` of `source` in order; `None` is the
     /// rule between the reactions and the actions. Refused actions are
-    /// left out, and so are opening the thread a thread's message is
-    /// already in and rewriting it, which the thread has no editor for.
+    /// left out, and so is opening the thread a thread's message is
+    /// already in.
     pub(crate) fn toolbar_slots_for(&self, row: &Row, source: Source) -> Vec<Option<Button>> {
         let v = self.viewer_of(row);
-        let channel = source == Source::Channel;
+        let threads = source == Source::Channel && row.wire().is_some();
         let mut out = vec![];
         if v.react {
             let n = self.quick_reactions().len();
@@ -199,8 +199,8 @@ impl ChatScene {
         out.extend([Some(Button::Pick), None, Some(Button::Reply)]);
         out.extend(
             [
-                (channel && row.wire().is_some()).then_some(Button::Thread),
-                (channel && v.edit()).then_some(Button::Edit),
+                threads.then_some(Button::Thread),
+                v.edit().then_some(Button::Edit),
                 v.pin().then_some(Button::Pin),
                 v.delete().then_some(Button::Delete),
             ]

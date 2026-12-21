@@ -209,6 +209,9 @@ pub(super) struct Session {
 
     pub older: bool,
     pub pending: Vec<Option<String>>,
+    /// Whether the words pending in a channel are an edit, so its answer
+    /// goes to the editor even after the editor closed.
+    pub edits: Vec<bool>,
     pub reading: reading::Reading,
 }
 impl ChatScene {
@@ -239,6 +242,7 @@ impl ChatScene {
             status: "Łączenie…".into(),
             notice: String::new(),
             pending: vec![None; count],
+            edits: vec![false; count],
             reading: Default::default(),
         });
         scene.focus.focused = (!scene.no_text()).then_some(Control::Input);
@@ -298,6 +302,7 @@ impl ChatScene {
             });
             l.names.push(name);
             l.pending.push(None);
+            l.edits.push(false);
             self.shell.channels.push((topic, String::new()));
             self.shell.unread.push(0);
         } else if let Some(label) = l.names.get_mut(index) {
@@ -338,8 +343,8 @@ impl ChatScene {
         let Some(content) = l.pending[index].take() else {
             return;
         };
-        if self.finish_inline_edit(index, error) {
-            return;
+        if std::mem::take(&mut l.edits[index]) {
+            return self.finish_inline_edit(index, error);
         }
         // Only a confirmed send uses up its files, in the channel's field or
         // a thread's; after a refusal they wait.

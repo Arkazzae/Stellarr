@@ -45,7 +45,7 @@ impl ChatScene {
             return self.dm_pastes();
         }
         if self.panel.reading() {
-            return self.thread_editor().is_some()
+            return self.thread_field_keys()
                 && self.chip_place().is_some()
                 && !self.tools.is_open();
         }
