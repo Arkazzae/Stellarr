@@ -481,9 +481,14 @@ mod tests {
                 let composer = || composer_lines(text, width);
                 let (_, composer_first) = time(&composer);
                 let composer_repeat = again(&composer);
+                // One more letter typed at the end: new text, as after a
+                // keystroke in the composer.
+                let typed = format!("{text}ש");
+                let (_, keystroke) = time(&|| composer_lines(&typed, width));
                 println!(
                     "{name} at {width} px, {lines} lines: chat wrap first {first:.2?}, again \
-                     {repeat:.2?}; composer first {composer_first:.2?}, again {composer_repeat:.2?}"
+                     {repeat:.2?}; composer first {composer_first:.2?}, again {composer_repeat:.2?}, \
+                     after a keystroke {keystroke:.2?}"
                 );
             }
         }
