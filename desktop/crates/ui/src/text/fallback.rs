@@ -53,16 +53,29 @@ static OUTFIT: [&[u8]; 2] = [
 /// config, so a system without /etc/fonts/fonts.conf finds none even with
 /// fonts installed; the folders fontconfig reads by default are read then.
 fn system_fonts() -> FontSystem {
-    let mut system = FontSystem::new();
-    if system.db().faces().next().is_none() {
-        let home = std::env::var_os("HOME");
-        let data = std::env::var_os("XDG_DATA_HOME");
-        let db = system.db_mut();
+    let system = FontSystem::new();
+    if system.db().faces().next().is_some() {
+        return system;
+    }
+    let home = std::env::var_os("HOME");
+    let data = std::env::var_os("XDG_DATA_HOME");
+    with_faces(system, |db| {
         for folder in font_folders(home.as_deref(), data.as_deref()) {
             db.load_fonts_dir(folder);
         }
-    }
-    system
+    })
+}
+
+/// Adds faces to a font system. It sorts out the monospaced faces, and
+/// those of each script, only when made, so it is made again over the
+/// larger database; added in place, code would find no monospaced face.
+fn with_faces(
+    system: FontSystem,
+    add: impl FnOnce(&mut cosmic_text::fontdb::Database),
+) -> FontSystem {
+    let (locale, mut db) = system.into_locale_and_db();
+    add(&mut db);
+    FontSystem::new_with_locale_and_db(locale, db)
 }
 
 /// The font folders fontconfig's own config names, where there is one.
@@ -94,10 +107,11 @@ impl Fonts {
         // survive. The bundled Outfit stands in, and what it lacks draws
         // as its missing-glyph box.
         if system.db().faces().next().is_none() {
-            let db = system.db_mut();
-            for face in OUTFIT {
-                db.load_font_data(face.to_vec());
-            }
+            system = with_faces(system, |db| {
+                for face in OUTFIT {
+                    db.load_font_data(face.to_vec());
+                }
+            });
         }
         Self {
             system,
