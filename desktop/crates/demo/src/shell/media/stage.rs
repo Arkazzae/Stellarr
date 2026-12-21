@@ -79,7 +79,9 @@ impl ChatScene {
             return buttons;
         }
         let r = self.stage_rect();
-        buttons.extend(self.call_bar(v, r).0);
+        let (panel, bar) = self.call_bar(v, r);
+        buttons.splice(0..0, panel);
+        buttons.extend(bar);
         let mut end = r.x + r.width as i32 - 8;
         let mut header = |c, title, w: u32| {
             end -= w as i32;

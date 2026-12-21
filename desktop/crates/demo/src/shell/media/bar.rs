@@ -185,13 +185,10 @@ impl ChatScene {
         }
         (list, pills, size)
     }
-    /// The open panel's rows first, so they take the pointer before tiles and
-    /// the bar, then the bar.
-    pub(super) fn call_bar(&self, v: &Controller, r: Rect) -> (Vec<Button>, u32) {
-        let mut list = self.pop_buttons();
-        let (bar, _, size) = self.bar_layout(v, r);
-        list.extend(bar);
-        (list, size)
+    /// The open panel's rows, which go before the stage's tiles so they take
+    /// the pointer first, and the bar's controls.
+    pub(super) fn call_bar(&self, v: &Controller, r: Rect) -> (Vec<Button>, Vec<Button>) {
+        (self.pop_buttons(), self.bar_layout(v, r).0)
     }
     pub(super) fn paint_call_bar(&self, s: &mut Surface, v: &Controller) {
         let (bar, pills, _) = self.bar_layout(v, self.stage_rect());

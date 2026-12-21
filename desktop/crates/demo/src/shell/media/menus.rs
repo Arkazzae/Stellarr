@@ -411,8 +411,10 @@ impl ChatScene {
             .is_some_and(|l| l.panel.contains(x, y) || l.anchor.contains(x, y))
     }
     pub(crate) fn pop_covers_pointer(&self) -> bool {
-        self.pointer
-            .is_some_and(|(x, y)| self.pop_layout().is_some_and(|l| l.panel.contains(x, y)))
+        self.pointer.is_some_and(|(x, y)| self.pop_covers(x, y))
+    }
+    pub(crate) fn pop_covers(&self, x: i32, y: i32) -> bool {
+        self.pop_layout().is_some_and(|l| l.panel.contains(x, y))
     }
     pub(crate) fn pop_scroll(&mut self, delta: i64) -> bool {
         let Some(l) = self.pop_layout() else {

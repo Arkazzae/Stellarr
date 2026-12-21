@@ -865,6 +865,18 @@ impl ChatScene {
         if !self.stage_panel() {
             return false;
         }
+        // An open call panel keeps the keyboard, and the pointer over it.
+        if self.shell.pop.menu.is_some() {
+            let at = match event {
+                Event::Move(x, y) => Some((*x, *y)),
+                _ => self.pointer,
+            };
+            if matches!(event, Event::Tab { .. } | Event::Key(Key::Escape))
+                || at.is_some_and(|(x, y)| self.pop_covers(x, y))
+            {
+                return false;
+            }
+        }
         let Some(v) = self.voice.as_ref() else {
             return false;
         };
