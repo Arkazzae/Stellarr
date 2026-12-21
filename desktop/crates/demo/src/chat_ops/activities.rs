@@ -23,7 +23,8 @@ pub(super) const PERSONAL: &str = "personal";
 /// The live read nonce that belongs to the picker.
 pub(super) const WATCH: &str = "activities";
 const NOTICE_MS: u64 = 5000;
-/// How long the app waits for an activity to load before it says so.
+/// How long the app waits for an activity to load before it says so. The
+/// web client has no such limit: its frame shows what the page draws.
 const LOAD_MS: u64 = 20_000;
 
 #[derive(Clone)]
