@@ -1,6 +1,6 @@
 //! Every person and every shared screen has a tile. The layout reports which
 //! tiles are on screen, and only those, capped at `STREAMS`, receive pictures.
-//! Screens are opt in: only the watched one is received and may carry sound.
+//! Screens are opt in: only the watched one is received, with its sound.
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -41,8 +41,8 @@ impl Controller {
             self.stage.hidden = hidden;
             if hidden {
                 self.preview = None;
-                self.routes.listen = false;
             }
+            self.routes.listen = !hidden && self.watching.is_some();
             self.send_stage()
         }
     }
@@ -95,6 +95,15 @@ impl Controller {
         }
         tiles
     }
+    /// The media server holds the tile's picture back for this side's link.
+    pub fn held(&self, tile: &Tile) -> bool {
+        self.track(tile)
+            .is_some_and(|t| self.streams.held.contains(t))
+    }
+    /// A remote screen that carries sound, which plays while it is watched.
+    pub fn sounding(&self, tile: &Tile) -> bool {
+        tile.screen && tile.user != self.stage.me && self.streams.sounding.contains(&tile.user)
+    }
     pub fn ended(&self, tile: &Tile) -> bool {
         tile.screen && self.stage.ended.iter().any(|(user, _)| *user == tile.user)
     }
@@ -125,7 +134,7 @@ impl Controller {
             let track = self.track(&tile).cloned();
             if track != self.watching {
                 self.watching = track;
-                self.routes.listen = false;
+                self.routes.listen = self.watching.is_some() && !self.stage.hidden;
             }
         }
         self.stage.focus = Some(tile);
@@ -394,8 +403,25 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
     assert_eq!(c.wanted(), tracks[3..9]);
     c.focus_tile(0);
     assert_eq!(c.watching(), Some(&tracks[9]));
-    c.toggle_screen_sound();
+    // Its sound comes with it, as on the web.
     assert!(c.listening());
+    c.stage_hidden(true);
+    assert!(!c.listening());
+    c.stage_hidden(false);
+    assert!(c.listening());
+    let screen_of_1 = Tile {
+        user: "1".into(),
+        screen: true,
+    };
+    assert!(!c.held(&screen_of_1) && !c.sounding(&screen_of_1));
+    c.update(Update::Streams(
+        1,
+        Streams {
+            held: vec![tracks[9].clone()],
+            sounding: vec!["1".into()],
+        },
+    ));
+    assert!(c.held(&screen_of_1) && c.sounding(&screen_of_1));
     assert_eq!(c.wanted()[0], tracks[9]);
     assert_eq!(c.wanted().len(), STREAMS);
     c.focus_tile(0);
@@ -467,7 +493,21 @@ impl Controller {
                 },
             })
             .collect();
+        self.fixture_sources(tracks);
+    }
+    /// The tracks, every shared screen with its sound.
+    fn fixture_sources(&mut self, tracks: Vec<Track>) {
+        let sounding = tracks
+            .iter()
+            .filter(|t| t.source == Source::Screen)
+            .map(|t| t.user.clone())
+            .collect();
         self.update(Update::Sources(self.generation, tracks));
+        let streams = Streams {
+            held: vec![],
+            sounding,
+        };
+        self.update(Update::Streams(self.generation, streams));
     }
     /// Seat `people` synthetic members in the joined room. The first
     /// `cameras` publish a camera and the first person also shares a screen.
@@ -500,6 +540,6 @@ impl Controller {
             })
         }
         self.members.insert(self.rooms[i].id.clone(), members);
-        self.update(Update::Sources(self.generation, tracks));
+        self.fixture_sources(tracks);
     }
 }

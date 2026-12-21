@@ -200,7 +200,6 @@ impl ChatScene {
             Tile(i) => v.focus_tile(i),
             StopCamera => v.stop(Source::Camera),
             StopScreen => v.stop(Source::Screen),
-            ListenShare if self.shell.media_open => v.toggle_screen_sound(),
             MicToggle => v.mute(),
             SoundToggle => v.deafen(),
             _ => {}

@@ -52,7 +52,7 @@ pub(super) enum Control {
     FullStage,
     StopCamera,
     StopScreen,
-    ListenShare,
+    ShareVolume,
     MicToggle,
     SoundToggle,
     Call(Call),
@@ -925,7 +925,7 @@ impl ChatScene {
             Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
             | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
             | ShareAudio | ConfirmShare | Tile(_) | Slot | Grid | FullStage | Strip | Unwatch
-            | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle => {
+            | ScreenFull | StopCamera | StopScreen | ShareVolume | MicToggle | SoundToggle => {
                 self.media_action(c)
             }
             Call(c) => self.call_action(c),
@@ -1484,7 +1484,7 @@ impl ChatScene {
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
                 | ShareAudio | ConfirmShare | Tile(_) | Slot | Grid | FullStage | Strip
-                | Unwatch | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle
+                | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume | MicToggle
                 | SoundToggle | Call(_) => self.media_action(action),
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),

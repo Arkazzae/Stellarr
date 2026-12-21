@@ -292,7 +292,7 @@ mod tests {
             let mut scene = stage(w, h);
             for c in [
                 Tile(0),
-                ListenShare,
+                ShareVolume,
                 FullStage,
                 Grid,
                 Camera,
@@ -319,7 +319,7 @@ mod tests {
                 scene.media_action(c);
                 let v = scene.voice.as_ref().unwrap();
                 match c {
-                    ListenShare => assert!(v.listening()),
+                    ShareVolume => assert!(v.listening()),
                     FullStage => assert!(scene.stage_fullscreen()),
                     Grid => {
                         assert!(v.listening() && v.watching().is_some() && v.focused().is_none())

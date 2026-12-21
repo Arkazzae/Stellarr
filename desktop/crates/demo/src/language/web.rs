@@ -921,6 +921,7 @@ macro_rules! web {
     ("share.connecting") => { tr!("Łączę z ekranem", "Connecting to the screen", "Verbinden mit dem Bildschirm") };
     ("share.ended") => { tr!("Udostępnianie zakończone", "Screen share ended", "Bildschirmfreigabe beendet") };
     ("share.live") => { tr!("Na żywo", "Live", "Live") };
+    ("share.noAudio") => { tr!("Bez dźwięku", "No sound", "Kein Sound") };
     ("share.previewHidden") => { tr!("Podgląd ukryty. Inni nadal widzą Twój ekran.", "Preview hidden. Others still see your screen.", "Vorschau ausgeblendet. Die anderen sehen Ihren Bildschirm weiterhin.") };
     ("share.stopWatching") => { tr!("Przestań oglądać", "Stop watching", "Wiedergabe beenden") };
     ("share.watch") => { tr!("Oglądaj", "Watch", "Ansehen") };

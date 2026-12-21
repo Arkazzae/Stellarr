@@ -331,6 +331,7 @@ pub(super) async fn run(
     let mut published = [false; 2];
     let mut decoders: Vec<Remote> = vec![];
     let mut sources = vec![];
+    let mut streams = Streams::default();
     let mut last_preview = Instant::now();
     let mut active_voices = HashMap::<String, Instant>::new();
     let mut last_voices = vec![];
@@ -456,6 +457,15 @@ pub(super) async fn run(
             if let Some(sound) = chimes.shares(fx::shares(&sources, shared)) {
                 sounds.play(sound)
             }
+        }
+        let now_streams = link.directory.streams(&peer.entries, &peer.sources);
+        if now_streams != streams {
+            streams = now_streams;
+            out.emit(Event::Voice(Update::Streams(
+                target.generation,
+                streams.clone(),
+            )))
+            .await;
         }
         if active && !target.direct && link.directory.activity != activity {
             activity.clone_from(&link.directory.activity);

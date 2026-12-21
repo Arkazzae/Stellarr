@@ -79,6 +79,7 @@ pub enum Update {
     BoardError(u64),
     Devices(u64, devices::Choices),
     Sources(u64, Vec<Track>),
+    Streams(u64, Streams),
     Picture(u64, Track, Vec<u8>),
     Preview(u64, u64, Vec<u8>),
     VideoError(u64, u64, Source),
@@ -88,6 +89,14 @@ pub enum Update {
     Roster(Roster),
     Connected(u64),
     Failed(u64, &'static str),
+}
+/// What the media server says about the pictures this side receives.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Streams {
+    /// Pictures it holds back while this side's downlink has no room.
+    pub held: Vec<Track>,
+    /// People whose shared screen carries sound.
+    pub sounding: Vec<String>,
 }
 #[derive(Clone, Debug)]
 pub(super) struct Target {
@@ -140,6 +149,7 @@ pub struct Controller {
     screens: Vec<video::Screen>,
     share_audio: bool,
     pub sources: Vec<Track>,
+    streams: Streams,
     stage: stage::Stage,
     /// The strip of people under a focus is hidden, on this device.
     strip_hidden: bool,
@@ -211,6 +221,7 @@ fn fresh_controller(
             encrypted: false,
             peer_id: String::new(),
             sources: vec![],
+            streams: Default::default(),
             capture: None,
             watching: None,
             stage: Default::default(),
@@ -341,18 +352,9 @@ impl Controller {
         self.cancel_share();
         self.send_stage();
     }
+    /// The watched screen's sound plays, as it does while it is watched.
     pub fn listening(&self) -> bool {
         self.routes.listen
-    }
-    pub fn toggle_screen_sound(&mut self) {
-        if self
-            .watching
-            .as_ref()
-            .is_some_and(|t| t.source == Source::Screen)
-        {
-            self.routes.listen = !self.routes.listen;
-            self.send();
-        }
     }
     pub fn direct(&self) -> Option<&str> {
         self.direct.then(|| self.rooms.last().unwrap().id.as_str())
@@ -401,6 +403,7 @@ impl Controller {
         self.routes.monitor = false;
         self.routes.listen = false;
         self.sources.clear();
+        self.streams = Default::default();
         self.share_audio = false;
         self.screens.clear();
         self.routes.screen = Default::default();
@@ -614,6 +617,7 @@ impl Controller {
                 let before = std::mem::replace(&mut self.sources, sources);
                 self.sources_changed(&before);
             }
+            Update::Streams(g, streams) if g == self.generation => self.streams = streams,
             Update::Preview(g, epoch, p)
                 if g == self.generation
                     && epoch == self.video_epoch

@@ -19,6 +19,8 @@ pub(crate) struct StageNode {
     pub description: Option<String>,
     /// Which tile it is, so a reader keeps its place when tiles move.
     pub identity: Option<String>,
+    /// A slider's level, 0 to 200 in steps of 5; none for anything else.
+    pub value: Option<u8>,
 }
 
 fn focus_of(name: &str) -> String {
@@ -147,14 +149,14 @@ impl ChatScene {
             return;
         };
         let next = match pressed {
-            Strip | ScreenFull | ListenShare => self
+            Strip | ScreenFull | ShareVolume => self
                 .media_buttons()
                 .iter()
                 .any(|b| b.0 == pressed)
                 .then_some(pressed),
             Tile(_) if v.focused().is_some() && v.focused() != had.as_ref() => {
                 let present = self.media_buttons();
-                [Grid, Unwatch, ListenShare, ScreenFull, Strip]
+                [Grid, Unwatch, ShareVolume, ScreenFull, Strip]
                     .into_iter()
                     .find(|c| present.iter().any(|b| b.0 == *c))
             }
@@ -266,6 +268,7 @@ impl ChatScene {
                 label: clean(name),
                 description: (!about.is_empty()).then(|| about.join(" · ")),
                 identity: Some("who".into()),
+                value: None,
             });
         }
         for &(i, r) in &layout.tiles {
@@ -288,8 +291,26 @@ impl ChatScene {
                 label,
                 description: None,
                 identity: Some(identity(t)),
+                value: None,
             });
         }
+        // A watched screen that came without sound says so where its
+        // volume would be.
+        let middle = layout.focused.and_then(|i| tiles.get(i));
+        if let (Some(f), Some(t)) = (layout.focus, middle) {
+            let watched = v.watching().is_some_and(|w| t.screen && w.user == t.user);
+            if watched && &t.user != me && !v.ended(t) && !v.sounding(t) {
+                out.push(StageNode {
+                    control: None,
+                    rect: super::tiles::silent_chip(f).0,
+                    label: web!("share.noAudio").to_owned(),
+                    description: None,
+                    identity: Some("silent".into()),
+                    value: None,
+                });
+            }
+        }
+        let owner = v.watching().map(|w| w.user.clone());
         for (c, rect, title) in self.media_buttons() {
             let (label, identity) = match c {
                 Tile(i) => match tiles.get(i) {
@@ -328,15 +349,27 @@ impl ChatScene {
                         Some("slot".into()),
                     )
                 }
+                ShareVolume => {
+                    let name = owner.as_deref().map_or(String::new(), |id| {
+                        let t = tiles.iter().find(|t| t.user == id && t.screen);
+                        clean(t.map_or("", |t| self.tile_name(v, t)))
+                    });
+                    let label = tr_fmt!("Głośność: {}", "Volume: {}", "Lautstärke: {}", name);
+                    (label, Some("volume".into()))
+                }
                 _ if title.is_empty() => continue,
                 _ => (title.to_owned(), None),
             };
+            let value = (c == ShareVolume)
+                .then(|| owner.as_deref().map(|id| v.level(id)))
+                .flatten();
             out.push(StageNode {
                 control: Some(c),
                 rect,
                 label,
                 description: None,
                 identity,
+                value,
             });
         }
         out
@@ -347,7 +380,7 @@ impl ChatScene {
 mod tests {
     use super::*;
     use crate::accessibility::Snapshot;
-    use stellarr_client::voice::{Member, Roster, Update, fixture};
+    use stellarr_client::voice::{Member, Roster, Streams, Update, fixture};
 
     fn crowd(w: u32, h: u32, people: usize, cameras: usize) -> ChatScene {
         let mut scene = ChatScene::new(w, h, 12);
@@ -538,6 +571,39 @@ mod tests {
         // Closing the stage hands the reader back to the room.
         scene.media_action(Media);
         assert!(!labels(&scene).iter().any(|l| l == web!("stage.grid")));
+    }
+
+    /// The watched screen's volume reads as the web's range, named after
+    /// the sharer, and the keys step it once the reader puts focus there. A
+    /// screen without sound reads "no sound" in its place.
+    #[test]
+    fn voice_stage_reads_the_screen_volume_as_a_slider() {
+        let mut scene = crowd(1280, 800, 3, 0);
+        let screen = index(&scene, "Osoba 0", true);
+        scene.media_action(Tile(screen));
+        let name = "Głośność: Osoba 1";
+        let slider = |tree: &Snapshot| {
+            let item = tree.items.iter().find(|i| i.node.label() == Some(name));
+            let item = item.unwrap();
+            assert_eq!(item.node.role(), accesskit::Role::Slider);
+            assert_eq!(item.node.max_numeric_value(), Some(200.));
+            assert_eq!(item.node.numeric_value_step(), Some(5.));
+            (item.node.numeric_value(), item.focused)
+        };
+        let tree = Snapshot::new(1., None, Some(&scene));
+        assert_eq!(slider(&tree), (Some(100.), false));
+        let item = tree.items.iter().find(|i| i.node.label() == Some(name));
+        assert!(item.unwrap().focus(None, Some(&mut scene)));
+        assert_eq!(scene.shell.media_focus, Some(ShareVolume));
+        scene.event(Event::Key(Key::Right), 0);
+        let tree = Snapshot::new(1., None, Some(&scene));
+        assert_eq!(slider(&tree), (Some(105.), true));
+        scene.shell.media_focus = None;
+        tab_to(&mut scene, ShareVolume, false);
+        scene.voice_update(Update::Streams(1, Streams::default()));
+        let all = labels(&scene);
+        assert!(all.iter().any(|l| l == web!("share.noAudio")), "{all:?}");
+        assert!(!all.iter().any(|l| l.starts_with("Głośność:")), "{all:?}");
     }
 
     /// The member menu finds the person behind a tile, under the pointer or

@@ -26,6 +26,8 @@ const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
 const ON_VEIL: Color = rgb(244, 244, 245);
 const ON_VEIL_DIM: Color = rgb(161, 161, 170);
 const LIVE: Color = rgb(214, 48, 64);
+/// The volume over a watched screen: its mark, a 96 px track, the level.
+const VOLUME_W: u32 = 10 + 15 + 7 + 96 + 7 + 36 + 10;
 const BRAND_EDGE: Color = rgb(76, 67, 160);
 
 /// The activity you are inside, as the stage places it. The activities view
@@ -57,6 +59,8 @@ pub(crate) struct StageView {
     pub(super) keyed: Option<(usize, Seat)>,
     /// The activity's pointer and keyboard, and the window's scale.
     pub slot: super::activity_slot::SlotState,
+    /// The pointer drags the watched screen's volume.
+    pub(super) sliding: bool,
 }
 
 /// `tileGrid.ts`: the column count that gives the largest tile of `ratio`.
@@ -132,12 +136,40 @@ pub(super) enum Look {
     Frame,
 }
 
+/// Where the volume's knob runs inside its chip.
+fn volume_track(b: Rect) -> Rect {
+    Rect::new(b.x + 32, b.y + 6, 96, 20)
+}
+
+/// The level a press at `x` on the volume's chip asks for, in steps of 5.
+fn slide_level(b: Rect, x: i32) -> i32 {
+    let t = volume_track(b);
+    let span = t.width.saturating_sub(14).max(1) as i32;
+    let value = ((x - t.x - 7) * 200 + span / 2) / span;
+    (value + 2).div_euclid(5) * 5
+}
+
+/// Where a watched screen that came without sound says so, in its volume's
+/// place over the picture `r`, and whether the words fit beside the icon.
+pub(super) fn silent_chip(r: Rect) -> (Rect, bool) {
+    let words = r.width > WORDS;
+    let w = if words {
+        chip(web!("share.noAudio"))
+    } else {
+        32
+    };
+    (
+        Rect::new(r.x + 12, r.y + r.height as i32 - 44, w, 32),
+        words,
+    )
+}
+
 /// The controls the tiles draw over themselves, rather than the bar or
 /// the header.
 pub(super) fn on_tiles(c: Control) -> bool {
     matches!(
         c,
-        Tile(_) | Slot | Grid | Unwatch | ListenShare | ScreenFull | Strip
+        Tile(_) | Slot | Grid | Unwatch | ShareVolume | ScreenFull | Strip
     )
 }
 
@@ -328,13 +360,8 @@ impl ChatScene {
                     web!("stage.hidePeople")
                 }
             });
-            let left = (!ended && &t.user != me && watched(t)).then(|| {
-                if v.listening() {
-                    tr!("Wycisz ekran", "Mute screen", "Bildschirm stumm")
-                } else {
-                    tr!("Dźwięk ekranu", "Screen audio", "Bildschirmton")
-                }
-            });
+            // The sharer's volume, while their screen plays with sound.
+            let volume = !ended && &t.user != me && watched(t) && v.sounding(t);
             let faces = if v.strip_hidden() {
                 faces(v).len() as u32
             } else {
@@ -344,7 +371,6 @@ impl ChatScene {
             let measured: Vec<(&str, u32)> = row
                 .iter()
                 .map(|r| r.1)
-                .chain(left)
                 .chain(handle)
                 .map(|t| (t, chip(t)))
                 .collect();
@@ -360,9 +386,9 @@ impl ChatScene {
                     out.push((c, Rect::new(right, bottom - 32, size(title), 32), title));
                     right -= 6;
                 }
-                if let Some(title) = left {
-                    let b = Rect::new(f.x + 12, bottom - 32, size(title), 32);
-                    out.push((ListenShare, b, title));
+                if volume {
+                    let b = Rect::new(f.x + 12, bottom - 32, VOLUME_W, 32);
+                    out.push((ShareVolume, b, web!("voice.volume")));
                 }
                 if let Some(title) = handle {
                     let w = handle_w(title);
@@ -371,18 +397,26 @@ impl ChatScene {
                 }
                 out
             };
-            let words = chrome(false);
-            let apart = words.iter().enumerate().all(|(i, (_, a, _))| {
-                words[..i].iter().all(|(_, b, _)| {
-                    let wider = Rect::new(b.x - 6, b.y, b.width + 12, b.height);
-                    wider.intersection(*a).is_none()
+            let apart = |list: &[Button]| {
+                list.iter().enumerate().all(|(i, (_, a, _))| {
+                    list[..i].iter().all(|(_, b, _)| {
+                        let wider = Rect::new(b.x - 6, b.y, b.width + 12, b.height);
+                        wider.intersection(*a).is_none()
+                    })
                 })
-            });
-            out.extend(if f.width > WORDS && apart {
+            };
+            let words = chrome(false);
+            let mut chosen = if f.width > WORDS && apart(&words) {
                 words
             } else {
                 chrome(true)
-            });
+            };
+            // Too narrow even for icons: the volume gives way, and the
+            // person's menu still sets it.
+            if !apart(&chosen) {
+                chosen.retain(|b| b.0 != ShareVolume);
+            }
+            out.extend(chosen);
             if t.screen && !ended && v.frame(t).is_some() {
                 let b = Rect::new(f.x + f.width as i32 - 44, f.y + 12, 32, 32);
                 let title = if full {
@@ -490,7 +524,7 @@ impl ChatScene {
         // focused picture's, while it moves over the picture.
         let stage_awake = (inside(layout.area) && !st.idle) || keyboard(&[Grid, Strip]);
         let screen_awake = layout.focus.is_some_and(|f| inside(f) && !st.idle)
-            || keyboard(&[Grid, Unwatch, ListenShare, ScreenFull]);
+            || keyboard(&[Grid, Unwatch, ShareVolume, ScreenFull]);
         let strip = layout.focused.is_some() || layout.activity.is_some();
         let full = self.screen_full();
         s.with_clip(layout.area, |s| {
@@ -543,6 +577,10 @@ impl ChatScene {
             if !shown {
                 continue;
             }
+            if c == ShareVolume {
+                self.paint_share_volume(s, v, b, inside(b));
+                continue;
+            }
             let radius = if c == Strip { 15 } else { 8 };
             s.rounded(b, radius, if inside(b) { VEIL_HOT } else { VEIL });
             if self.shell.media_focus == Some(c) {
@@ -551,8 +589,6 @@ impl ChatScene {
             let glyph = match c {
                 Grid => "apps",
                 Unwatch => "x",
-                ListenShare if v.listening() => "volumeCross",
-                ListenShare => "speaker",
                 ScreenFull if full => "collapse",
                 ScreenFull => "expand",
                 Strip if v.strip_hidden() => "caretUp",
@@ -588,6 +624,107 @@ impl ChatScene {
                 }
             }
         }
+    }
+
+    /// The sharer's volume over their screen: a track from 0 to 200 % and
+    /// the level, as the web's range input.
+    fn paint_share_volume(&self, s: &mut Surface, v: &Controller, b: Rect, hot: bool) {
+        let Some(owner) = v.watching().map(|w| w.user.as_str()) else {
+            return;
+        };
+        s.rounded(b, 8, if hot { VEIL_HOT } else { VEIL });
+        icon(s, "speaker", b.x + 10, b.y + 9, 14, ON_VEIL_DIM);
+        let level = v.level(owner);
+        let t = volume_track(b);
+        let mid = t.y + t.height as i32 / 2;
+        let span = t.width.saturating_sub(14);
+        let knob = t.x + 7 + (span * u32::from(level) / 200) as i32;
+        let bar = Rect::new(t.x + 7, mid - 2, span, 4);
+        s.rounded(bar, 2, ON_VEIL_DIM);
+        s.rounded(Rect::new(bar.x, bar.y, (knob - bar.x) as u32, 4), 2, BRAND);
+        s.rounded(Rect::new(knob - 7, mid - 7, 14, 14), 7, ON_VEIL);
+        let text = format!("{level}%");
+        let end = b.x + b.width as i32 - 10;
+        label(
+            s,
+            end - width(&text, 11) as i32,
+            b.y + 9,
+            end,
+            &text,
+            11,
+            ON_VEIL,
+        );
+        if self.shell.media_focus == Some(ShareVolume) {
+            s.border(b, 8, 2, LILAC);
+        }
+    }
+
+    fn share_volume_rect(&self) -> Option<Rect> {
+        self.media_buttons()
+            .into_iter()
+            .find(|b| b.0 == ShareVolume)
+            .map(|b| b.1)
+    }
+
+    /// The watched screen's volume: pressed or dragged along its track, or
+    /// stepped by the keys while it has the keyboard. True when spent.
+    fn share_volume_event(&mut self, event: &Event) -> bool {
+        let Some(owner) = self
+            .voice
+            .as_ref()
+            .and_then(|v| v.watching())
+            .map(|w| w.user.clone())
+        else {
+            self.shell.stage.sliding = false;
+            return false;
+        };
+        let level = self
+            .voice
+            .as_ref()
+            .map_or(100, |v| i32::from(v.level(&owner)));
+        let to = match event {
+            Event::Down => {
+                let Some(((x, _), b)) = self
+                    .pointer
+                    .zip(self.share_volume_rect())
+                    .filter(|((x, y), b)| b.contains(*x, *y))
+                else {
+                    return false;
+                };
+                self.shell.stage.sliding = true;
+                slide_level(b, x)
+            }
+            Event::Move(x, y) if self.shell.stage.sliding => {
+                self.pointer = Some((*x, *y));
+                let Some(b) = self.share_volume_rect() else {
+                    return true;
+                };
+                slide_level(b, *x)
+            }
+            Event::Up if self.shell.stage.sliding => {
+                self.shell.stage.sliding = false;
+                return true;
+            }
+            // Focus or the pointer gone mid-drag: the next move is no drag.
+            Event::Blur | Event::Leave => {
+                self.shell.stage.sliding = false;
+                return false;
+            }
+            Event::Key(k) if self.shell.media_focus == Some(ShareVolume) => match k {
+                Key::Left | Key::Down => level - 5,
+                Key::Right | Key::Up => level + 5,
+                Key::PageDown => level - 20,
+                Key::PageUp => level + 20,
+                Key::Home => 0,
+                Key::End => 200,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        if let Some(v) = self.voice.as_mut() {
+            v.set_level(&owner, to.clamp(0, 200) as u8);
+        }
+        true
     }
 
     /// While a screen has the stage, the activity waits as a tile: its mark
@@ -847,6 +984,25 @@ impl ChatScene {
                 12,
                 WHITE,
             );
+            if watched && !me && !v.sounding(t) {
+                // Where the volume would be: this screen comes without sound.
+                let (c, words) = silent_chip(r);
+                s.rounded(c, 8, VEIL);
+                let ix = if words { c.x + 10 } else { c.x + 9 };
+                icon(s, "volumeCross", ix, c.y + 9, 14, ON_VEIL_DIM);
+                if words {
+                    let end = c.x + c.width as i32 - 8;
+                    label(
+                        s,
+                        c.x + 32,
+                        c.y + 8,
+                        end,
+                        web!("share.noAudio"),
+                        12,
+                        ON_VEIL,
+                    );
+                }
+            }
         }
         if !full {
             s.border(r, radius, 1, LINE);
@@ -892,6 +1048,9 @@ impl ChatScene {
         // A direct call has no grid to go back to.
         let focus = self.stage_focus(v).is_some() && v.direct().is_none();
         if self.shell.stage.activity.is_some() && self.slot_event(event, layout.activity) {
+            return true;
+        }
+        if self.share_volume_event(event) {
             return true;
         }
         match event {
@@ -1016,7 +1175,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_client::voice::{Roster, Track, Update, fixture};
+    use stellarr_client::voice::{Roster, Streams, Track, Update, fixture};
 
     const SIZES: [(u32, u32); 4] = [(320, 600), (680, 680), (1280, 800), (1920, 1080)];
 
@@ -1204,10 +1363,9 @@ mod tests {
             let v = scene.voice.as_ref().unwrap();
             assert!(v.watching().is_some() && v.focused().is_some_and(|t| t.screen));
             assert!(!has(&scene, Tile(screen)));
-            for c in [Grid, Unwatch, ListenShare, ScreenFull] {
+            for c in [Grid, Unwatch, ShareVolume, ScreenFull] {
                 assert!(has(&scene, c), "{w} {c:?}");
             }
-            scene.media_action(ListenShare);
             scene.media_action(Grid);
             let v = scene.voice.as_ref().unwrap();
             assert!(v.focused().is_none() && v.watching().is_some() && v.listening());
@@ -1218,6 +1376,64 @@ mod tests {
             let v = scene.voice.as_ref().unwrap();
             assert!(v.focused().is_none() && v.watching().is_none() && !v.listening());
         }
+    }
+
+    /// A watched screen plays its sound with the sharer's volume over the
+    /// picture, as the web's range: pressed or dragged along its track and
+    /// stepped by the keys, 0 to 200 in fives. A screen that came without
+    /// sound shows no volume.
+    #[test]
+    fn voice_screen_volume_slides_and_steps_like_web() {
+        let mut scene = crowd(1280, 800, 3, 0);
+        let screen = index(&scene, "Osoba 0", true);
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        assert!(scene.voice.as_ref().unwrap().listening());
+        let level = |scene: &ChatScene| scene.voice.as_ref().unwrap().level("Osoba 0");
+        let b = scene
+            .media_buttons()
+            .into_iter()
+            .find(|b| b.0 == ShareVolume);
+        let t = volume_track(b.unwrap().1);
+        let (left, mid) = (t.x + 7, t.y + t.height as i32 / 2);
+        scene.event(Event::Move(left, mid), 0);
+        scene.event(Event::Down, 0);
+        assert_eq!(level(&scene), 0);
+        scene.event(Event::Move(t.x + t.width as i32 + 40, mid), 0);
+        assert_eq!(level(&scene), 200);
+        scene.event(Event::Move(t.x + t.width as i32 / 2, mid), 0);
+        assert_eq!(level(&scene), 100);
+        scene.event(Event::Up, 0);
+        scene.event(Event::Move(left, mid), 0);
+        assert_eq!(level(&scene), 100);
+        // A drag cut short by the window losing focus ends there.
+        scene.event(Event::Down, 0);
+        scene.event(Event::Blur, 0);
+        scene.event(Event::Move(t.x + t.width as i32, mid), 0);
+        assert_eq!(level(&scene), 0);
+        scene.event(Event::Move(t.x + t.width as i32 / 2, mid), 0);
+        scene.event(Event::Down, 0);
+        scene.event(Event::Up, 0);
+        assert_eq!(level(&scene), 100);
+        scene.shell.media_focus = Some(ShareVolume);
+        for (key, to) in [
+            (Key::Left, 95),
+            (Key::Up, 100),
+            (Key::PageUp, 120),
+            (Key::End, 200),
+            (Key::Right, 200),
+            (Key::PageDown, 180),
+            (Key::Home, 0),
+            (Key::Down, 0),
+        ] {
+            scene.event(Event::Key(key), 0);
+            assert_eq!(level(&scene), to, "{key:?}");
+        }
+        assert!(scene.voice.as_ref().unwrap().watching().is_some());
+        scene.voice_update(Update::Streams(1, Streams::default()));
+        assert!(!has(&scene, ShareVolume) && has(&scene, Unwatch));
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
     }
 
     /// A picture that stalls, or whose decoder restarts with an empty
@@ -1316,7 +1532,7 @@ mod tests {
         assert!(
             buttons
                 .iter()
-                .all(|b| matches!(b.0, Grid | Unwatch | ListenShare | ScreenFull))
+                .all(|b| matches!(b.0, Grid | Unwatch | ShareVolume | ScreenFull))
         );
         assert_eq!(layout(&scene).area, Rect::new(0, 0, 1280, 800));
         let mut gone = sources(&scene);

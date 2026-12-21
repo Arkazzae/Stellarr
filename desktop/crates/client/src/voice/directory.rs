@@ -131,6 +131,28 @@ impl Directory {
             })
             .collect()
     }
+    /// What the media server says of the pictures in `sources`.
+    pub fn streams(&self, tracks: &[Value], sources: &[Track]) -> Streams {
+        let entry = |t: &Track, kind: &str| {
+            tracks.iter().find(|v| {
+                v["kind"] == kind
+                    && v["userId"].as_str() == Some(t.user.as_str())
+                    && v["streamId"].as_str() == Some(t.stream.as_str())
+            })
+        };
+        Streams {
+            held: sources
+                .iter()
+                .filter(|t| entry(t, "video").is_some_and(|v| v["heldBack"] == true))
+                .cloned()
+                .collect(),
+            sounding: sources
+                .iter()
+                .filter(|t| t.source == Source::Screen && entry(t, "audio").is_some())
+                .map(|t| t.user.clone())
+                .collect(),
+        }
+    }
     pub fn playback(
         &self,
         tracks: &[Value],

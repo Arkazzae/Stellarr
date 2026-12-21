@@ -342,7 +342,7 @@ mod tests {
         assert!(has(&scene, Tile(screen)) && !has(&scene, Unwatch));
         scene.media_action(Tile(screen));
         feed(&mut scene);
-        for c in [Unwatch, ListenShare, ScreenFull] {
+        for c in [Unwatch, ShareVolume, ScreenFull] {
             assert!(has(&scene, c), "{c:?}");
         }
         assert!(!has(&scene, Grid) && !has(&scene, Strip) && !has(&scene, Tile(screen)));

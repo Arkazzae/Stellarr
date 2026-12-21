@@ -292,7 +292,19 @@ impl ChatScene {
             let node = match item.control {
                 Some(c) => {
                     let focused = self.shell.media_focus == Some(c);
-                    tree.control(Target::Shell(c), r, Role::Button, &item.label, focused)
+                    let role = if item.value.is_some() {
+                        Role::Slider
+                    } else {
+                        Role::Button
+                    };
+                    let node = tree.control(Target::Shell(c), r, role, &item.label, focused);
+                    if let Some(level) = item.value {
+                        node.set_numeric_value(f64::from(level));
+                        node.set_min_numeric_value(0.);
+                        node.set_max_numeric_value(200.);
+                        node.set_numeric_value_step(5.);
+                    }
+                    node
                 }
                 None => {
                     let mut node = Node::new(Role::Label);
