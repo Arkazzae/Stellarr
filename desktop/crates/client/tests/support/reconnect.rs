@@ -221,13 +221,10 @@ fn a_refused_connection_ends_nothing() {
 
 #[test]
 fn only_a_refusal_ends_the_session_and_takes_the_history() {
-    for (status, reason) in [
-        ("401 Unauthorized", "Sesja wygasła. Zaloguj się ponownie."),
-        (
-            "403 Forbidden",
-            "Zmienił się dostęp do kanału. Zaloguj się ponownie.",
-        ),
-    ] {
+    use stellarr_client::Stop;
+    // Without its session the app is over. Without access it stops on the
+    // card that says so, and can be tried again there.
+    for (status, over) in [("401 Unauthorized", true), ("403 Forbidden", false)] {
         let mut live = Live::new();
         live.reconnect();
         live.lose();
@@ -236,11 +233,16 @@ fn only_a_refusal_ends_the_session_and_takes_the_history() {
         live.refuse(status);
         let event = live.next();
         assert!(
-            matches!(event, Event::Ended(why) if why == reason),
+            match event {
+                Event::Ended("Sesja wygasła. Zaloguj się ponownie, aby kontynuować.") => over,
+                Event::Stopped(Stop::Broken) => !over,
+                _ => false,
+            },
             "{status}: {event:?}"
         );
         assert!(!live.kept("general") && !live.kept(OTHER));
-        assert!(!live.client.command(Command::Older("general".into())));
+        let asks = live.client.command(Command::Older("general".into()));
+        assert_eq!(asks, !over);
     }
 }
 

@@ -1,4 +1,5 @@
 mod catchup;
+mod gate;
 mod navigation;
 mod presence;
 mod previews;
@@ -6,8 +7,8 @@ mod recheck;
 mod typing;
 mod unread;
 use crate::{
-    ACCESS, Command, Compose, Credentials, Event, INVALID, Message, NETWORK, Output, ResultWire,
-    SESSION,
+    ACCESS, BANNED, Command, Compose, Credentials, Event, INVALID, KICKED, Message, NETWORK,
+    Output, ResultWire, SESSION,
     http::Api,
     socket::{self, Update},
 };
@@ -25,6 +26,7 @@ use tokio::{
 
 const CAPACITY: usize = 1000;
 const DISK_ERROR: &str = "Błąd lokalnej pamięci wiadomości.";
+const HISTORY_LEFT: &str = "Koniec sesji. Nie usunięto lokalnej historii.";
 
 pub async fn run(
     mut credentials: Credentials,
@@ -39,35 +41,25 @@ pub async fn run(
     // A restored session was kept by choice. The operator's credential signs
     // in only to set up a new second step, as on the web.
     let keep = restoring || (keep && !matches!(access, crate::Access::Redeem { .. }));
-    let Some(mut api) = Api::login(credentials, access, keep, &mut rx, out).await? else {
+    let Some(api) = Api::login(credentials, access, keep, &mut rx, out).await? else {
         return Ok(());
     };
-    let mut data = match api.bootstrap().await {
-        // The server no longer takes the kept session, or will not open with
-        // it: ask again, with every way in shown. One it refused is deleted.
-        Err(error) if restoring && error != NETWORK => {
-            if error == SESSION {
-                crate::kept::forget(&api.origin).await;
-                crate::drafts::forget(&api.origin).await;
-            }
-            let facts = crate::entry::facts(&api.client, &api.origin).await?;
-            out.emit(Event::Recovery(crate::Recovery::Instance(facts)))
-                .await;
-            return Ok(());
-        }
-        data => data?,
-    };
-    // A restored session is kept already; a sign-in keeps or forgets its own.
-    if restoring {
-        crate::kept::opened(&api.origin);
-    } else {
-        crate::kept::signed_in(&api, keep).await;
-    }
-    crate::drafts::open(&api.origin, &data.user.id, keep);
+    gate::run(api, restoring, keep, dir, rx, out).await
+}
+
+/// The app from its first read to its end. `api` stays the session's, with
+/// the cookie a security change may have replaced.
+async fn session(
+    api: &mut Api,
+    mut data: crate::http::Bootstrap,
+    own: &mut presence::Own,
+    keep: bool,
+    dir: Option<&Path>,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<()> {
     let mut kept = api.cookie.clone();
     let mut selected = None;
-    // The availability is the account's, whichever server is open.
-    let mut own = presence::Own::default();
     let mut wall = crate::images::wallpaper::Told::default();
     // Calls run on a thread of their own, so the chat never holds up a frame.
     let voice_thread = crate::voice::VoiceThread::start();
@@ -128,7 +120,7 @@ pub async fn run(
             channel_id: ids.first().cloned().unwrap_or_default(),
         };
         crate::drafts::enter(&api.origin, &api.server);
-        let pruned = retain(dir.as_deref(), &scope, &ids);
+        let pruned = retain(dir, &scope, &ids);
         if ids.is_empty() && pruned.is_err() {
             return Err(DISK_ERROR);
         }
@@ -182,10 +174,10 @@ pub async fn run(
             catchup: catchup::Catchup::default(),
             vault: crate::e2ee::Vault::new(locker),
             images,
-            api: Arc::new(api),
-            cache: load(dir.as_deref(), scope),
+            api: Arc::new(api.clone()),
+            cache: load(dir, scope),
             recent: VecDeque::new(),
-            dir: dir.clone(),
+            dir: dir.map(Path::to_path_buf),
             servers,
             out,
             ids,
@@ -219,7 +211,7 @@ pub async fn run(
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
-            result=chat.listen(&mut rx,emoji,&mut key_inbox,&mut own,&mut saves)=>result,
+            result=chat.listen(rx,emoji,&mut key_inbox,own,&mut saves)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,&mut wall,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,gallery_shelf,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
@@ -233,22 +225,25 @@ pub async fn run(
             crate::kept::forget(&chat.api.origin).await;
             crate::drafts::forget(&chat.api.origin).await;
         }
-        if matches!(result, Err(ACCESS | SESSION))
+        // Losing the server takes what was kept of it. A sign-in that went
+        // with it says when that failed; signing out tries again otherwise.
+        if matches!(result, Err(ACCESS | KICKED | BANNED | SESSION))
             && retain(chat.dir.as_deref(), chat.cache.scope(), &[]).is_err()
+            && matches!(result, Err(SESSION))
         {
-            return Err("Koniec sesji. Nie usunięto lokalnej historii.");
+            return Err(HISTORY_LEFT);
         }
+        api.clone_from(&chat.api);
         match result? {
             Some(next) => {
                 if next.server.id == chat.api.server {
                     selected = Some(chat.channel().to_owned());
                 }
-                api = (*chat.api).clone();
                 api.server.clone_from(&next.server.id);
                 data = next;
                 // A security change signs in again: keep the new session.
                 if keep && api.cookie != kept {
-                    crate::kept::signed_in(&api, keep).await;
+                    crate::kept::signed_in(api, keep).await;
                     kept = api.cookie.clone();
                 }
             }
@@ -616,8 +611,9 @@ impl Chat<'_> {
         }
         match name {
             "SessionEnded" => Err(SESSION),
-            "ServerAccessRevoked" => Err(ACCESS),
-            "ServerMemberRemoved" if data["userId"] == self.cache.scope().user_id => Err(ACCESS),
+            // The reader's own removal is told twice; only this one says why.
+            "ServerAccessRevoked" if data["kind"] == "banned" => Err(BANNED),
+            "ServerAccessRevoked" => Err(KICKED),
             _ if self.channel().is_empty() || data["channelId"] != self.channel() => Ok(false),
             "MessageEmbedsUpdated" => {
                 let Some(slot) = data["messageId"].as_str().and_then(|id| self.cache.get(id))
@@ -1589,11 +1585,13 @@ impl Chat<'_> {
                             }
                         };
                         self.out.emit(Event::Chat(id, view)).await;
+                        // The new session is the one to go on with, also when
+                        // the app cannot be read again right away.
+                        self.api = Arc::new(api.clone());
                         let data = api.bootstrap().await?;
                         if data.user.id != self.cache.scope().user_id {
                             return Err(ACCESS);
                         }
-                        self.api = Arc::new(api);
                         return Ok(Some(data));
                     }
                     match outcome.result {
@@ -1964,12 +1962,7 @@ impl Chat<'_> {
                     // outcomes there, even when local cleanup failed first.
                     let cleared = retain(self.dir.as_deref(), self.cache.scope(), &[]).is_ok();
                     let signed_out = matches!(self.api.logout().await, Ok(()) | Err(SESSION));
-                    return Err(match (signed_out, cleared) {
-                        (true, true) => "Wylogowano.",
-                        (true, false) => "Wylogowano. Nie usunięto lokalnej historii.",
-                        (false, true) => "Wylogowano lokalnie. Serwer nie potwierdził wylogowania.",
-                        (false, false) => "Sesja może trwać. Lokalna historia pozostała.",
-                    });
+                    return Err(gate::left(signed_out, cleared));
                 }
                 Some(Command::Select(id)) if self.ids.contains(&id) => {
                     transfer = None;

@@ -13,7 +13,7 @@ macro_rules! messages {
     }
 }
 messages! {
-    ("Sesja wygasła. Zaloguj się ponownie.", "Session expired. Sign in again.", "Sitzung abgelaufen. Erneut anmelden."),
+    ("Sesja wygasła. Zaloguj się ponownie, aby kontynuować.", "Your session expired. Sign in again to continue.", "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an, um weiterzumachen."),
     ("Zmienił się dostęp do kanału. Zaloguj się ponownie.", "Channel access changed. Sign in again.", "Kanalzugriff geändert. Erneut anmelden."),
     ("Brak połączenia z serwerem.", "Cannot connect to server.", "Keine Verbindung zum Server."),
     ("Nieprawidłowa odpowiedź serwera.", "Invalid server response.", "Ungültige Serverantwort."),

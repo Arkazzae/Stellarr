@@ -4,15 +4,19 @@
 //! same pass measures it for hit tests and paints it.
 use super::*;
 use stellarr_client::{
-    Access, Enroll, Enrollment, Recovery, Way, WayKind,
+    Access, Enroll, Enrollment, Recovery, Stop, Way, WayKind,
     entry::{self, Facts, Plan, Preview},
     social::Secret,
     trust::Refusal,
 };
-use stellarr_ui::icons;
+use stellarr_ui::{
+    icons,
+    text::{Face, centred},
+};
 mod cells;
 pub(crate) mod check;
 pub(crate) use check::local_invite;
+mod instead;
 pub(crate) use pen::art as sticker;
 mod pages;
 mod pen;
@@ -47,6 +51,10 @@ pub enum LoginAction {
         username: String,
         password: String,
     },
+    /// Opens the app again, after it stopped.
+    Reload,
+    /// Signs out of an app that is not on screen.
+    Logout,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,10 +112,17 @@ pub(super) enum Id {
     Account,
     Voice,
     Trust,
+    /// Opens the app again, and signs out of it, from the card in its place.
+    Again,
+    Leave,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Page {
+    /// The app's outline while it opens, and the card that says why it did
+    /// not; both stand for the app itself.
+    Loading,
+    Stopped(Stop),
     Instance,
     SignIn,
     Register,
@@ -188,6 +203,8 @@ pub struct Login {
     scroll: i32,
     pointer: i32,
     certificate: Option<Refusal>,
+    /// Whether this device keeps a session for an address.
+    kept: fn(&str) -> bool,
 }
 impl Drop for Login {
     fn drop(&mut self) {
@@ -265,6 +282,7 @@ impl Login {
             scroll: 0,
             pointer: 0,
             certificate: None,
+            kept: stellarr_client::keeps_session,
         };
         let origin = origin.trim().to_owned();
         login.set(Field::Origin, &origin);
@@ -277,8 +295,9 @@ impl Login {
         }
         login
     }
-    /// Asks a given address what it offers before the form is used, as one
-    /// typed in on the first page would be.
+    /// Opens the app when this device keeps a session for the given address.
+    /// Otherwise asks the address what it offers before the form is used, as
+    /// one typed in on the first page would be.
     pub fn start(&mut self) -> Option<LoginAction> {
         if self.page != Page::SignIn || self.origin.is_empty() || self.busy || self.facts.is_some()
         {
@@ -289,6 +308,9 @@ impl Login {
     /// The form after a session ended for `msg`: a given address is asked
     /// again what it offers, and `msg` is said with its answer.
     pub fn restart(&mut self, msg: &str) -> Option<LoginAction> {
+        if self.instead() {
+            self.go(self.home());
+        }
         if self.page != Page::SignIn || self.origin.is_empty() || self.busy || self.facts.is_some()
         {
             self.error(msg);
@@ -402,6 +424,14 @@ impl Login {
             Some(facts) if facts.setup => Page::Setup,
             _ => Page::SignIn,
         }
+    }
+    /// Whether the instance is asked, or the app opens, in the sign-in page.
+    fn checking(&self) -> bool {
+        self.busy && self.probing && self.page == Page::SignIn
+    }
+    /// Whether a control works while a request runs.
+    fn answers(&self, id: Id) -> bool {
+        id == Id::Cancel || (self.checking() && matches!(id, Id::Change | Id::Language))
     }
     fn second_step(&self) -> bool {
         matches!(self.page, Page::Challenge | Page::Enroll)
@@ -647,10 +677,23 @@ impl Login {
 
     pub fn error(&mut self, msg: &str) {
         stellarr_ui::text::clear_cache();
+        if self.busy && self.probing {
+            use stellarr_client::{BAD_ORIGIN, NETWORK, OUTDATED};
+            let is = |raw: &'static str| msg == language::worker_message(raw);
+            if is(BAD_ORIGIN) || is(OUTDATED) {
+                // Only another address or app helps: said beside the address.
+                self.go(Page::Instance);
+            } else if self.page != Page::Instance || is(NETWORK) {
+                // Nothing can be offered until the instance has answered.
+                let pending = self.pending.take();
+                self.go(Page::Offline);
+                self.pending = pending;
+                return;
+            }
+        }
         self.pending = None;
-        if self.busy && self.probing && msg == language::worker_message(stellarr_client::NETWORK) {
-            self.go(Page::Offline);
-            return;
+        if self.instead() {
+            self.go(self.home());
         }
         let refusal = Self::refusal(msg);
         let owner = matches!(
@@ -997,6 +1040,9 @@ impl Login {
     }
 
     fn escape(&mut self) -> Option<LoginAction> {
+        if self.instead() {
+            return None;
+        }
         // Saved codes and a founded server have no way back.
         if (matches!(self.enrollment, Some(Enrollment::Save(_))) && self.page == Page::Enroll)
             || self.page == Page::Founded
@@ -1043,7 +1089,7 @@ impl Login {
     }
 
     fn activate(&mut self, id: Id) -> Option<LoginAction> {
-        if self.busy && id != Id::Cancel {
+        if self.busy && !self.answers(id) {
             return None;
         }
         self.focus.focused = Some(id);
@@ -1071,13 +1117,20 @@ impl Login {
             }
             Id::Cancel => self.escape(),
             Id::Change => {
+                // Nothing at this address is waited for any longer.
+                let waited = self.busy || self.instead();
                 let origin = self.origin.clone();
                 self.set(Field::Origin, &origin);
                 self.facts = None;
                 self.preview = None;
                 self.joining = None;
                 self.go(Page::Instance);
-                None
+                waited.then_some(LoginAction::Cancel)
+            }
+            Id::Again => self.again(),
+            Id::Leave => {
+                self.busy = true;
+                Some(LoginAction::Logout)
             }
             Id::Voice => {
                 self.voice = !self.voice;
@@ -1302,8 +1355,9 @@ impl Login {
                 self.probe()
             }
             Page::Offline | Page::Failed => self.probe(),
-            // Trust is given only by its own button, never by a stray Enter.
-            Page::Certificate => None,
+            // Trust is given only by its own button, never by a stray Enter,
+            // and nor is an app that stopped left by one.
+            Page::Certificate | Page::Loading | Page::Stopped(_) => None,
             Page::SignIn => {
                 let username = self.value(Field::Identifier).trim().to_owned();
                 if username.is_empty() {
@@ -1419,9 +1473,12 @@ impl Login {
         }
     }
 
-    /// Signs in with the session this device kept for the instance, or asks
-    /// what the instance offers when none is kept.
+    /// Opens the app with the session this device kept for the instance, or
+    /// asks what the instance offers when none is kept.
     fn probe(&mut self) -> Option<LoginAction> {
+        if (self.kept)(&self.origin) {
+            self.go(Page::Loading);
+        }
         self.ask(Access::Restore)
     }
     fn ask(&mut self, access: Access) -> Option<LoginAction> {
@@ -1610,6 +1667,7 @@ impl Login {
     pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
         use accessibility::live::Kind;
         use accesskit::{Action, Live, Role, Toggled};
+        self.accessible_instead(tree);
         let (hits, said) = self.reading();
         let speak = |tree: &mut accessibility::Snapshot, after: usize| {
             for (n, words) in said.iter().enumerate().filter(|(_, w)| w.after == after) {

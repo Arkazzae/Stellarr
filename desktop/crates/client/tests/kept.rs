@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use stellarr_client::{
-    Access, Client, Command, Credentials, Event, Recovery,
+    Access, Client, Command, Credentials, Event, Recovery, Shut, Stop,
     drafts::{self, Draft, News, Place},
 };
 use tokio_tungstenite::tungstenite::{
@@ -26,6 +26,7 @@ use tokio_tungstenite::tungstenite::{
 
 const LIMIT: Duration = Duration::from_secs(8);
 const SESSION: &str = "stellarr-dev-session=secret";
+const OK: &str = "200 OK";
 
 struct Asked {
     stream: TcpStream,
@@ -195,9 +196,10 @@ struct Served {
     hubs: Vec<WebSocket<TcpStream>>,
 }
 
-/// Serves the stand-in instance until `stop`. Requests a run that ended left
+/// Serves the stand-in instance until `stop`, with `opening` for the status
+/// of the app's first read. Requests a run that ended left
 /// behind are answered alike, or dropped when they never got asked.
-fn serve(stand: &Stand, refuse_bootstrap: bool, stop: &AtomicBool) -> Served {
+fn serve(stand: &Stand, opening: &str, stop: &AtomicBool) -> Served {
     let mut served = Served::default();
     let mut joining = Vec::new();
     while let Some(asked) = stand.next(stop) {
@@ -220,8 +222,8 @@ fn serve(stand: &Stand, refuse_bootstrap: bool, stop: &AtomicBool) -> Served {
             answer(asked.stream, "200 OK", &cookie, &json!({}));
         } else if line == "GET /api/bootstrap" {
             served.bootstrap = Some(asked.cookie);
-            if refuse_bootstrap {
-                answer(asked.stream, "401 Unauthorized", "", &json!({}));
+            if opening != OK {
+                answer(asked.stream, opening, "", &json!({}));
             } else {
                 answer(
                     asked.stream,
@@ -301,14 +303,14 @@ fn until(client: &Client, rx: &mpsc::Receiver<()>, until: impl Fn(&Event) -> boo
 /// Serves `stand` while the run goes on to the event `to`.
 fn served_until(
     stand: &Stand,
-    refuse: bool,
+    opening: &str,
     client: &Client,
     rx: &mpsc::Receiver<()>,
     to: impl Fn(&Event) -> bool,
 ) -> (Event, Served) {
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
-        let server = s.spawn(|| serve(stand, refuse, &stop));
+        let server = s.spawn(|| serve(stand, opening, &stop));
         let event = until(client, rx, to);
         stop.store(true, Ordering::SeqCst);
         (event, server.join().unwrap())
@@ -318,7 +320,7 @@ fn served_until(
 /// A run signed in with the password, live on the hub it returns.
 fn signed_in(stand: &Stand, keep: bool) -> (Client, mpsc::Receiver<()>, Vec<WebSocket<TcpStream>>) {
     let (client, rx) = stand.run(Access::Password, keep);
-    let (_, served) = served_until(stand, false, &client, &rx, |e| {
+    let (_, served) = served_until(stand, OK, &client, &rx, |e| {
         matches!(e, Event::Status("Live"))
     });
     assert_eq!(
@@ -333,7 +335,8 @@ fn signed_in(stand: &Stand, keep: bool) -> (Client, mpsc::Receiver<()>, Vec<WebS
 /// in with the kept session, false when it asks again.
 fn restart(stand: &Stand, refuse: bool) -> bool {
     let (client, rx) = stand.run(Access::Restore, false);
-    let (event, served) = served_until(stand, refuse, &client, &rx, |e| {
+    let opening = if refuse { "401 Unauthorized" } else { OK };
+    let (event, served) = served_until(stand, opening, &client, &rx, |e| {
         matches!(e, Event::Status("Live") | Event::Recovery(_))
     });
     assert!(served.login.is_none());
@@ -382,9 +385,7 @@ fn signing_out_or_the_hub_ending_the_session_deletes_it() {
     let stand = Stand::new();
     let (client, rx, hubs) = signed_in(&stand, true);
     assert!(client.command(Command::Logout));
-    let (event, served) = served_until(&stand, false, &client, &rx, |e| {
-        matches!(e, Event::Ended(_))
-    });
+    let (event, served) = served_until(&stand, OK, &client, &rx, |e| matches!(e, Event::Ended(_)));
     assert!(matches!(event, Event::Ended("Wylogowano.")), "{event:?}");
     assert!(served.logout);
     drop((client, hubs));
@@ -398,15 +399,90 @@ fn signing_out_or_the_hub_ending_the_session_deletes_it() {
         }))
         .unwrap();
     let _ = hubs[0].flush();
-    let (event, _) = served_until(&stand, false, &client, &rx, |e| {
-        matches!(e, Event::Ended(_))
-    });
+    let (event, _) = served_until(&stand, OK, &client, &rx, |e| matches!(e, Event::Ended(_)));
     assert!(
-        matches!(event, Event::Ended("Sesja wygasła. Zaloguj się ponownie.")),
+        matches!(
+            event,
+            Event::Ended("Sesja wygasła. Zaloguj się ponownie, aby kontynuować.")
+        ),
         "{event:?}"
     );
     drop((client, hubs));
     assert!(!restart(&stand, false));
+}
+
+#[test]
+fn an_app_that_does_not_open_keeps_its_session_and_is_tried_again() {
+    let _alone = alone();
+    let stand = Stand::new();
+    drop(signed_in(&stand, true));
+    let (client, rx) = stand.run(Access::Restore, false);
+    let stopped = |e: &Event| matches!(e, Event::Stopped(_));
+    // Not one of these answers says the session is gone.
+    for (status, why) in [
+        ("503 Service Unavailable", Stop::Broken),
+        ("404 Not Found", Stop::Missing),
+        ("429 Too Many Requests", Stop::Limited),
+    ] {
+        let (event, served) = served_until(&stand, status, &client, &rx, stopped);
+        assert!(
+            matches!(event, Event::Stopped(s) if s == why),
+            "{status}: {event:?}"
+        );
+        assert_eq!(served.facts, 0);
+        assert!(client.command(Command::Reload));
+    }
+    let live = |e: &Event| matches!(e, Event::Status("Live"));
+    let (_, served) = served_until(&stand, OK, &client, &rx, live);
+    assert_eq!(served.bootstrap, Some(Some(SESSION.into())));
+    drop((client, served));
+    assert!(restart(&stand, false));
+}
+
+#[test]
+fn an_account_shut_out_is_told_why_and_signs_out() {
+    let _alone = alone();
+    let stand = Stand::new();
+    let signs_out = |client: Client, rx: mpsc::Receiver<()>| {
+        assert!(client.command(Command::Logout));
+        let ended = |e: &Event| matches!(e, Event::Ended(_));
+        let (event, served) = served_until(&stand, OK, &client, &rx, ended);
+        assert!(matches!(event, Event::Ended("Wylogowano.")), "{event:?}");
+        assert!(served.logout);
+        drop(client);
+        assert!(!restart(&stand, false));
+    };
+    let stopped = |e: &Event| matches!(e, Event::Stopped(_) | Event::Ended(_));
+    for (kind, why) in [("kicked", Shut::Kicked), ("banned", Shut::Banned)] {
+        let (client, rx, mut hubs) = signed_in(&stand, true);
+        // The server tells everyone first, the person included, which must
+        // not hide the reason that follows.
+        for (name, data) in [
+            (
+                "ServerMemberRemoved",
+                json!({"serverId":"srv","userId":"user"}),
+            ),
+            ("ServerAccessRevoked", json!({"serverId":"srv","kind":kind})),
+        ] {
+            let event = json!({"type":"event","name":name,"data":data});
+            hubs[0].send(Message::text(event.to_string())).unwrap();
+        }
+        let (event, _) = served_until(&stand, OK, &client, &rx, stopped);
+        assert!(
+            matches!(event, Event::Stopped(Stop::Shut(s)) if s == why),
+            "{event:?}"
+        );
+        signs_out(client, rx);
+    }
+    // The server may say so only when the app opens the next time.
+    drop(signed_in(&stand, true));
+    let (client, rx) = stand.run(Access::Restore, false);
+    let (event, _) = served_until(&stand, "403 Forbidden", &client, &rx, stopped);
+    assert!(
+        matches!(event, Event::Stopped(Stop::Shut(Shut::Access))),
+        "{event:?}"
+    );
+    signs_out(client, rx);
 }
 
 /// The next word of the drafts' keeper.
@@ -485,9 +561,7 @@ fn drafts_last_as_long_as_the_session_they_were_written_in() {
     // So does signing out.
     write(ticket);
     assert!(client.command(Command::Logout));
-    served_until(&stand, false, &client, &rx, |e| {
-        matches!(e, Event::Ended(_))
-    });
+    served_until(&stand, OK, &client, &rx, |e| matches!(e, Event::Ended(_)));
     let (client, rx, mut hubs) = signed_in(&stand, true);
     let (ticket, none) = opened();
     assert!(none.is_empty());
@@ -500,9 +574,7 @@ fn drafts_last_as_long_as_the_session_they_were_written_in() {
         }))
         .unwrap();
     let _ = hubs[0].flush();
-    served_until(&stand, false, &client, &rx, |e| {
-        matches!(e, Event::Ended(_))
-    });
+    served_until(&stand, OK, &client, &rx, |e| matches!(e, Event::Ended(_)));
     let _run = signed_in(&stand, true);
     assert!(opened().1.is_empty());
 }

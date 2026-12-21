@@ -1,4 +1,7 @@
-use crate::{ACCESS, Channel, Credentials, INVALID, Message, NETWORK, ResultWire, SESSION};
+use crate::{
+    ACCESS, BROKEN, Channel, Credentials, INVALID, LIMITED, MISSING, Message, NETWORK, OUTDATED,
+    REJECTED, ResultWire, SESSION,
+};
 use reqwest::{Client, RequestBuilder, Url, header};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -8,7 +11,7 @@ use stellarr_cache::{Author, HistoryPage, SyncPage};
 // This is the server's single built-in desktop kind on all platforms.
 pub const KIND: &str = "desktop-linux";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const BAD_ORIGIN: &str = "Podaj adres HTTPS serwera bez ścieżki.";
+pub const BAD_ORIGIN: &str = "Podaj adres HTTPS serwera bez ścieżki.";
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -71,9 +74,6 @@ pub(crate) fn origin(input: &str) -> ResultWire<String> {
     }
     Ok(url.origin().ascii_serialization())
 }
-
-const OUTDATED: &str = "Wymagana aktualizacja aplikacji.";
-const LIMITED: &str = "Zbyt wiele żądań. Spróbuj ponownie później.";
 
 /// The server's own refusal, which asking again does not change. Everything
 /// else may be the way to it: a lost connection, a proxy, a server starting.
@@ -389,12 +389,14 @@ impl Api {
     pub async fn bootstrap(&mut self) -> ResultWire<Bootstrap> {
         let request = self.session(self.client.get(format!("{}/api/bootstrap", self.origin)));
         let response = request.send().await.map_err(|_| NETWORK)?;
-        // Every instance has this page. A proxy says otherwise while the
-        // server behind it is not up.
-        if response.status() == 404 {
-            return Err(NETWORK);
+        // Why the app does not open is said as the web says it
+        // (lib/api/errors.ts), which tells more apart than `status` does.
+        match response.status().as_u16() {
+            400 | 422 => return Err(REJECTED),
+            404 => return Err(MISSING),
+            500..=599 => return Err(BROKEN),
+            code => status(code)?,
         }
-        status(response.status().as_u16())?;
         let data: Bootstrap = decode(response).await?;
         if !self.server.is_empty() && !self.server.eq_ignore_ascii_case(&data.server.id) {
             return Err(ACCESS);

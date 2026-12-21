@@ -228,6 +228,20 @@ fn aad(what: &str, item: &str) -> String {
     format!("stellarr/{what}|{item}")
 }
 
+/// Whether a session is kept for the instance at `address`, so the app can
+/// open on its outline rather than on the sign-in form. The keystore is not
+/// asked: one that then opens nothing leads to the form after all.
+pub fn keeps_session(address: &str) -> bool {
+    let Ok(origin) = crate::http::origin(address) else {
+        return false;
+    };
+    let name = names(SESSION, &origin).0;
+    shelf().is_some_and(|shelf| match shelf.file(&name) {
+        Some(path) => path.symlink_metadata().is_ok_and(|file| file.is_file()),
+        None => shelf.read(&name).is_some(),
+    })
+}
+
 /// The session this device kept for `origin`, if any still opens.
 pub(crate) async fn take(origin: &str) -> Option<HeaderValue> {
     shelf()?.take(SESSION, origin).await

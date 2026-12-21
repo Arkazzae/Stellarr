@@ -699,6 +699,7 @@ fn authorized_warm_start_renders_before_sync_then_resets_and_purges_on_revocatio
     let (sync, hub) = bootstrap(&server);
     let next = || channel_event(&client, &rx, Instant::now() + LIMIT);
     assert!(matches!(next(), Event::Status("Connecting")));
+    assert!(matches!(next(), Event::Status("Opening")));
     assert!(matches!(next(), Event::Bootstrap { .. }));
     assert!(matches!(next(),Event::Snapshot{messages,..} if messages[0].id=="cached"));
     server.reply(
@@ -737,14 +738,14 @@ fn authorized_warm_start_renders_before_sync_then_resets_and_purges_on_revocatio
         r#"{"type":"event","name":"ServerAccessRevoked","data":{"serverId":"srv"}}"#,
     ))
     .unwrap();
-    assert!(matches!(next(), Event::Ended(_)));
+    assert!(matches!(next(), Event::Stopped(_)));
     assert!(Cache::load(&dir, scope, 1000).unwrap().is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn unavailable_cache_warns_after_bootstrap_and_in_terminal_event() {
-    for revoke in [false, true] {
+    for expired in [false, true] {
         let server = Server::new();
         // A regular file in place of a directory fails consistently even
         // under privileged test runners and on Windows.
@@ -754,6 +755,7 @@ fn unavailable_cache_warns_after_bootstrap_and_in_terminal_event() {
         let (history, hub) = bootstrap(&server);
         let next = || channel_event(&client, &rx, Instant::now() + LIMIT);
         assert!(matches!(next(), Event::Status("Connecting")));
+        assert!(matches!(next(), Event::Status("Opening")));
         assert!(matches!(next(), Event::Bootstrap { .. }));
         assert!(matches!(
             next(),
@@ -773,9 +775,9 @@ fn unavailable_cache_warns_after_bootstrap_and_in_terminal_event() {
         assert!(matches!(next(), Event::Snapshot { .. }));
         assert!(matches!(next(), Event::Error(_))); // Initial cache save.
         assert!(matches!(next(), Event::Status("Live")));
-        if revoke {
+        if expired {
             ws.send(Message::text(
-                r#"{"type":"event","name":"ServerAccessRevoked","data":{"serverId":"srv"}}"#,
+                r#"{"type":"event","name":"SessionEnded","data":{}}"#,
             ))
             .unwrap();
             assert!(matches!(

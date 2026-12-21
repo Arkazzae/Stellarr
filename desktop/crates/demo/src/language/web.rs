@@ -156,6 +156,7 @@ macro_rules! web {
     ("api.unsupportedMedia") => { tr!("Tego formatu nie można wysłać. Wybierz obsługiwany obraz, plik audio lub wideo.", "This format cannot be sent. Choose a supported image, audio or video file.", "Dieses Format kann nicht versendet werden. Wählen Sie eine unterstützte Bild-, Audio- oder Videodatei.") };
     ("app.accessRevoked") => { tr!("Brak dostępu do serwera", "You no longer have access to this server", "Sie haben keinen Zugriff mehr auf diesen Server") };
     ("app.loadFailed") => { tr!("Nie udało się wczytać serwera", "The server could not be loaded", "Der Server konnte nicht geladen werden") };
+    ("app.loading") => { tr!("Wczytywanie serwera…", "Loading server…", "Server wird geladen…") };
     ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
     ("attachment.formatUnsupported") => { tr!("Aplikacja nie obsługuje formatu tego wideo. Pobierz plik, aby obejrzeć je w innym programie.", "The app does not support this video's format. Download the file to watch it in another player.", "Die App unterstützt das Format dieses Videos nicht. Laden Sie die Datei herunter, um es in einem anderen Programm anzusehen.") };
     ("attachment.gifUnavailable") => { tr!("GIF nie jest dostępny w podglądzie.", "GIF is not available in the preview.", "GIF ist in der Vorschau nicht verfügbar.") };
@@ -215,6 +216,7 @@ macro_rules! web {
     ("auth.invite.register") => { tr!("Załóż konto i dołącz", "Create an account and join", "Ein Konto erstellen und beitreten") };
     ("auth.invite.unusable") => { tr!("Link wygasł, wykorzystano już wszystkie jego użycia albo serwer przestał istnieć. Poproś osobę, która Cię zaprosiła, o nowy link.", "The link has expired, reached its limit, or its server is gone. Ask the person who invited you for a new link.", "Der Link ist abgelaufen, hat sein Limit erreicht oder sein Server ist weg. Fragen Sie die Person, die Sie eingeladen hat, nach einem neuen Link.") };
     ("auth.invite.unusableTitle") => { tr!("To zaproszenie nie działa", "This invite does not work", "Diese Einladung funktioniert nicht") };
+    ("auth.login.checking") => { tr!("Sprawdzanie sesji…", "Checking session…", "Sitzung wird geprüft…") };
     ("auth.login.description") => { tr!("Wróć do rozmów.", "Get back to your conversations.", "Zurück zu Ihren Gesprächen.") };
     ("auth.login.forgot") => { tr!("Nie pamiętam hasła", "Forgot password", "Passwort vergessen") };
     ("auth.login.haveInvite") => { tr!("Mam link zaproszenia", "I have an invite link", "Ich habe einen Einladungslink") };
@@ -1131,6 +1133,8 @@ macro_rules! web {
     ("profile.inCall") => { tr!("W rozmowie", "In a call", "In einem Anruf") };
     ("profile.sendTitle") => { tr!("Wyślij", "Send", "Senden") };
     ("pwa.draftFailed") => { tr!("Nie udało się zapisać szkicu na tym urządzeniu.", "This device could not save the draft.", "Dieses Gerät konnte den Entwurf nicht speichern.") };
+    ("pwa.offlineBody") => { tr!("Stellarr otworzy rozmowy po odzyskaniu połączenia.", "Stellarr will open your conversations when the connection returns.", "Stellarr öffnet Ihre Gespräche, wenn die Verbindung zurückkehrt.") };
+    ("pwa.offlineTitle") => { tr!("Jesteś offline", "You’re offline", "Sie sind offline") };
     ("pwa.prepare") => { tr!("Przygotuj plik", "Prepare file", "Datei vorbereiten") };
     ("pwa.shareFull") => { tr!("Jedna wiadomość może zawierać do 10 plików.", "A message can contain up to 10 files.", "Eine Nachricht kann bis zu 10 Dateien enthalten.") };
     ("rail.reorderFailed") => { tr!("Nie udało się zapisać kolejności kanałów.", "The channel order could not be saved.", "Die Kanalreihenfolge konnte nicht gespeichert werden.") };
@@ -1313,8 +1317,11 @@ macro_rules! web {
     ("server.overview") => { tr!("Przegląd", "Overview", "Übersicht") };
     ("server.roles") => { tr!("Role", "Roles", "Rollen") };
     ("server.settings") => { tr!("Ustawienia serwera", "Server settings", "Servereinstellungen") };
+    ("session.accessRevoked") => { tr!("To konto nie ma już dostępu do tego serwera.", "This account no longer has access to this server.", "Dieses Konto hat keinen Zugriff mehr auf diesen Server.") };
+    ("session.banned") => { tr!("Twoje konto zostało zbanowane na tym serwerze.", "Your account was banned from this server.", "Ihr Konto wurde von diesem Server gesperrt.") };
     ("session.forbidden") => { tr!("Nie masz do tego dostępu.", "You do not have access to this.", "Sie haben keinen Zugang dazu.") };
     ("session.invalid") => { tr!("Serwer odrzucił te dane. Popraw je i spróbuj ponownie.", "The server rejected this data. Fix it and try again.", "Der Server hat diese Daten abgelehnt. Reparieren Sie es und versuchen Sie es erneut.") };
+    ("session.kicked") => { tr!("Twoje konto zostało wyrzucone z tego serwera.", "Your account was removed from this server.", "Ihr Konto wurde von diesem Server entfernt.") };
     ("session.loadFailed") => { tr!("Nie udało się wczytać serwera.", "The server could not be loaded.", "Der Server konnte nicht geladen werden.") };
     ("session.malformed") => { tr!("Serwer odesłał odpowiedź, której ten klient nie potrafi odczytać.", "The server returned a response this client could not read.", "Der Server gab eine Antwort zurück, die dieser Client nicht lesen konnte.") };
     ("session.network") => { tr!("Nie można połączyć się z serwerem. Sprawdź połączenie i spróbuj ponownie.", "Could not connect to the server. Check your connection and try again.", "Die Verbindung zum Server konnte nicht möglich. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.") };

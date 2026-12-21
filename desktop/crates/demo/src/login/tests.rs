@@ -984,6 +984,16 @@ fn a_session_that_ended_asks_the_instance_again_and_says_why() {
     // A form that knows the instance says it at once.
     assert!(login.restart("Koniec sesji.").is_none());
     assert_eq!(login.problem, Some((None, "Koniec sesji.".into())));
+    // A server that is away for a while does not make it forgotten.
+    let mut login = Login::new(320, 640, "https://example.test".into());
+    login.restart("Koniec sesji.");
+    for _ in 0..2 {
+        login.error(&offline());
+        assert_eq!(login.page, Page::Offline);
+        assert!(login.event(Event::Key(Key::Enter)).is_some());
+    }
+    login.recovery(Recovery::Instance(facts("Nocna ekipa", false, true)));
+    assert_eq!(login.problem, Some((None, "Koniec sesji.".into())));
     // The person going back drops what was to be said.
     let mut login = Login::new(320, 640, "https://example.test".into());
     login.restart("Wylogowano.");
@@ -1032,6 +1042,126 @@ fn a_given_address_is_asked_what_it_offers_first() {
     assert!(login.start().is_none());
     login.recovery(Recovery::Instance(facts("Late", true, true)));
     assert!(login.page == Page::SignIn && login.busy);
+}
+
+#[test]
+fn a_kept_session_opens_on_the_outline_and_never_on_a_form() {
+    let mut login = Login::new(1280, 800, "https://example.test".into());
+    login.kept = |_| true;
+    assert!(matches!(
+        login.start(),
+        Some(LoginAction::Connect {
+            access: Access::Restore,
+            ..
+        })
+    ));
+    assert_eq!(login.page, Page::Loading);
+    login.opening();
+    // It is not there to be used yet, nor to be left by a stray key.
+    assert!(ids(&login).is_empty() && login.focus.focused.is_none());
+    for event in [
+        Event::Key(Key::Enter),
+        Event::Text(" ".into()),
+        Event::Tab { reverse: false },
+        Event::Key(Key::Escape),
+    ] {
+        assert!(login.event(event).is_none());
+    }
+    assert_eq!(login.page, Page::Loading);
+    // Only a session the server no longer takes leads to the form.
+    login.recovery(Recovery::Instance(facts("Nocna ekipa", false, true)));
+    assert_eq!(login.page, Page::SignIn);
+    assert!(!login.busy && login.problem.is_none());
+    // An address typed in whose session is kept opens the app too.
+    let mut login = Login::new(1280, 800, String::new());
+    login.kept = |origin| origin == "https://chat.example.test";
+    login.event(Event::Text("chat.example.test".into()));
+    login.event(Event::Key(Key::Enter));
+    assert_eq!(login.page, Page::Loading);
+}
+
+#[test]
+fn a_finished_sign_in_says_it_is_checked_until_the_app_opens() {
+    let mut password = signing_in(320, 640);
+    password.opening();
+    let mut code = signing_in(320, 640);
+    code.challenge(vec![way(WayKind::App, "Phone")]);
+    code.opening();
+    for mut login in [password, code] {
+        assert!(login.page == Page::SignIn && login.checking());
+        assert_eq!(ids(&login), [Id::Change, Id::Language]);
+        assert!(matches!(
+            click(&mut login, Id::Change),
+            Some(LoginAction::Cancel)
+        ));
+        assert_eq!(login.page, Page::Instance);
+    }
+    // The form an account is made in stays, and the last step of setting an
+    // instance up leads straight to the app.
+    let mut login = Login::new(320, 640, "https://example.test".into());
+    login.go(Page::Register);
+    login.opening();
+    assert_eq!(login.page, Page::Register);
+    login.go(Page::Founded);
+    login.opening();
+    assert_eq!(login.page, Page::Loading);
+}
+
+#[test]
+fn an_app_that_stopped_is_opened_again_or_left_by_its_own_buttons() {
+    let origin = "https://example.test";
+    let mut login = Login::waiting(1280, 800, origin.into());
+    login.stopped(Stop::Broken);
+    assert_eq!(ids(&login), [Id::Again, Id::Change]);
+    // Enter with nothing chosen does nothing.
+    assert!(login.event(Event::Key(Key::Enter)).is_none());
+    let tried = click(&mut login, Id::Again);
+    assert!(matches!(tried, Some(LoginAction::Reload)));
+    assert_eq!(login.page, Page::Loading);
+    // Without a network the page that says so stays while it is tried.
+    login.stopped(Stop::Offline);
+    for _ in 0..2 {
+        let tried = click(&mut login, Id::Again);
+        assert!(matches!(tried, Some(LoginAction::Reload)));
+        assert_eq!(login.page, Page::Stopped(Stop::Offline));
+        assert!(ids(&login).is_empty());
+        login.stopped(Stop::Offline);
+    }
+    // Another address lets go of the app that is waited for.
+    assert!(matches!(
+        click(&mut login, Id::Change),
+        Some(LoginAction::Cancel)
+    ));
+    assert_eq!(login.page, Page::Instance);
+    assert_eq!(login.value(Field::Origin), origin);
+}
+
+#[test]
+fn someone_shut_out_is_told_why_and_can_only_sign_out() {
+    let mut login = Login::waiting(1280, 800, "https://example.test".into());
+    login.stopped(Stop::Shut(stellarr_client::Shut::Kicked));
+    let tree = accessibility::Snapshot::new(1., Some(&login), None);
+    assert!(
+        tree.items
+            .iter()
+            .any(|i| i.node.label().unwrap().contains(web!("session.kicked")))
+    );
+    assert_eq!(ids(&login), [Id::Leave]);
+    assert!(matches!(
+        click(&mut login, Id::Leave),
+        Some(LoginAction::Logout)
+    ));
+    assert!(ids(&login).is_empty(), "asked once");
+    // Signed out, the form is back and says nothing.
+    assert!(matches!(
+        login.restart(""),
+        Some(LoginAction::Connect {
+            access: Access::Probe,
+            ..
+        })
+    ));
+    login.recovery(Recovery::Instance(facts("Nocna ekipa", false, false)));
+    assert!(login.page == Page::SignIn && login.problem.is_none());
 }
 
 #[test]
@@ -1118,7 +1248,11 @@ fn every_page_fits_at_web_widths_in_three_languages() {
                     .iter()
                     .filter(|c| c.picture.is_some())
                     .count();
-                assert!(w < 960 || pictures > 0, "{:?} has no scene", login.page);
+                assert!(
+                    w < 960 || pictures > 0 || login.instead(),
+                    "{:?} has no scene",
+                    login.page
+                );
                 let mut login = login;
                 for id in ids(&login) {
                     login.reveal(id);
@@ -1241,6 +1375,17 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     let mut checking = Login::new(w, h, origin());
     assert!(checking.start().is_some());
     named.push(("checking", checking));
+    named.push(("loading", Login::waiting(w, h, origin())));
+    for (name, stop) in [
+        ("stopped", Stop::Unreachable),
+        ("offline-app", Stop::Offline),
+        ("unreadable", Stop::Unreadable),
+        ("banned", Stop::Shut(stellarr_client::Shut::Banned)),
+    ] {
+        let mut login = Login::waiting(w, h, origin());
+        login.stopped(stop);
+        named.push((name, login));
+    }
     for (name, pinned) in [("certificate", None), ("renewed", Some([0x5c; 32]))] {
         let mut login = Login::new(w, h, origin());
         login.certificate(refusal(pinned));

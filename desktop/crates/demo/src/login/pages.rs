@@ -99,12 +99,15 @@ impl Login {
         (pen.hits, pen.y)
     }
     /// Hit rectangles on screen in tab order, and the content height. While a
-    /// request runs only its Cancel answers.
+    /// request runs little more than its Cancel answers.
     pub(super) fn layout(&self) -> (Vec<Hit>, i32) {
         let (mut hits, content) = self.measure();
-        let dy = self.top(content) - self.scroll;
+        let mut dy = self.top(content) - self.scroll;
+        if self.instead() {
+            (hits, dy) = (self.instead_hits(), 0);
+        }
         if self.busy {
-            hits.retain(|h| h.id == Id::Cancel);
+            hits.retain(|h| self.answers(h.id));
         }
         for hit in &mut hits {
             hit.rect.y += dy;
@@ -123,13 +126,16 @@ impl Login {
             // Only the hits that are left count.
             for words in &mut said {
                 let before = &pen.hits[..words.after];
-                words.after = before.iter().filter(|h| h.id == Id::Cancel).count();
+                words.after = before.iter().filter(|h| self.answers(h.id)).count();
             }
         }
         (hits, said)
     }
 
     pub fn draw(&self, s: &mut Surface) {
+        if self.instead() {
+            return self.draw_instead(s);
+        }
         s.clear(CANVAS);
         let g = self.geometry();
         if let Some(scene) = g.scene {
@@ -139,17 +145,21 @@ impl Login {
         let top = self.top(content) - self.scroll;
         let mut pen = self.pen(Some(s), top);
         if self.busy {
-            pen.hover = pen.hover.filter(|&id| id == Id::Cancel);
-            pen.focus = pen.focus.filter(|&id| id == Id::Cancel);
+            pen.hover = pen.hover.filter(|&id| self.answers(id));
+            pen.focus = pen.focus.filter(|&id| self.answers(id));
         }
         self.compose(&mut pen);
     }
 
     fn scene(&self) -> &'static str {
         match self.page {
-            Page::Instance | Page::SignIn | Page::Offline | Page::Failed | Page::Certificate => {
-                "69-late-night-chat"
-            }
+            Page::Loading
+            | Page::Stopped(_)
+            | Page::Instance
+            | Page::SignIn
+            | Page::Offline
+            | Page::Failed
+            | Page::Certificate => "69-late-night-chat",
             Page::Register => "70-launch-party",
             Page::Setup => "65-home-server-workshop",
             Page::Server => "61-launch-mission",
@@ -161,9 +171,13 @@ impl Login {
     }
     fn sticker(&self) -> &'static str {
         match self.page {
-            Page::Instance | Page::SignIn | Page::Offline | Page::Failed | Page::Certificate => {
-                "01-welcome"
-            }
+            Page::Loading
+            | Page::Stopped(_)
+            | Page::Instance
+            | Page::SignIn
+            | Page::Offline
+            | Page::Failed
+            | Page::Certificate => "01-welcome",
             Page::Register => "38-high-five",
             Page::Setup => "25-self-hosting",
             Page::Server => "04-creating-channel",
@@ -383,6 +397,8 @@ impl Login {
 
     pub(super) fn compose(&self, p: &mut Pen) {
         match self.page {
+            // Drawn whole by draw_instead.
+            Page::Loading | Page::Stopped(_) => {}
             Page::Instance => self.instance(p),
             Page::SignIn => self.sign_in(p),
             Page::Register => {
@@ -612,23 +628,11 @@ impl Login {
             Some(End::Link(Id::Change, tr!("Zmień", "Change", "Ändern"))),
         );
         p.space(16);
-        // A given address is asked what it offers before the form is shown,
-        // like the web sign-in page while it checks.
-        if self.probing {
-            p.waiting(tr!(
-                "Sprawdzam serwer…",
-                "Checking the server…",
-                "Server wird geprüft…"
-            ));
-            p.space(10);
-            p.button(
-                Id::Cancel,
-                tr!("Anuluj", "Cancel", "Abbrechen"),
-                false,
-                None,
-            );
-            p.space(24);
-            self.utility(p, true);
+        // The form waits for what the instance offers, and after a sign-in
+        // for the app, as the web's does.
+        if self.checking() {
+            p.text(web!("auth.login.checking"), 14, FAINT, 21);
+            self.utility(p, false);
             return;
         }
         self.field(

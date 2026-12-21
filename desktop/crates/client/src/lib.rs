@@ -12,9 +12,10 @@ pub mod encryption;
 pub mod entry;
 pub mod gifs;
 mod http;
+pub use http::BAD_ORIGIN;
 pub mod images;
 mod kept;
-pub use kept::last_instance;
+pub use kept::{keeps_session, last_instance};
 pub mod language;
 pub mod layout;
 pub mod live;
@@ -156,7 +157,37 @@ pub enum Command {
         content: String,
         client_message_id: String,
     },
+    /// Opens the app again after `Event::Stopped`.
+    Reload,
     Logout,
+}
+
+/// Why a signed-in app is not on screen, as the web's gate tells it apart
+/// (state/SessionProvider.tsx, pages/HomePage.tsx).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// This computer has no network. The app opens by itself once it has.
+    Offline,
+    /// The server gave no answer.
+    Unreachable,
+    /// The server answered that it could not.
+    Broken,
+    Missing,
+    Rejected,
+    Limited,
+    Unreadable,
+    /// Something of the app's own, in the worker's words.
+    Failed(&'static str),
+    /// The account is shut out of the server: all that is left is signing out.
+    Shut(Shut),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shut {
+    /// The server says so when the app opens.
+    Access,
+    Kicked,
+    Banned,
 }
 
 #[derive(Debug)]
@@ -278,9 +309,14 @@ pub enum Event {
         /// goes at or after it.
         unread_from: Option<String>,
     },
+    /// How the connection goes. "Opening" when the app is about to be read
+    /// from its start, before the `Bootstrap` or `Stopped` it leads to.
     Status(&'static str),
     Error(&'static str),
     Ended(&'static str),
+    /// The app cannot be shown, though its session lasts. The worker waits
+    /// for `Command::Reload` or `Command::Logout`.
+    Stopped(Stop),
     /// The session ended on a certificate the person has not trusted, or on
     /// one that differs from the certificate trusted for that address.
     Certificate(trust::Refusal),
@@ -428,14 +464,29 @@ impl Client {
 }
 
 type ResultWire<T> = Result<T, &'static str>;
-const SESSION: &str = "Sesja wygasła. Zaloguj się ponownie.";
+const SESSION: &str = "Sesja wygasła. Zaloguj się ponownie, aby kontynuować.";
 const ACCESS: &str = "Zmienił się dostęp do kanału. Zaloguj się ponownie.";
 /// No answer from the server: the account screens offer to try again.
 pub const NETWORK: &str = "Brak połączenia z serwerem.";
 /// The worker stopped on an error in the app itself, and the session with
 /// it: the account screens offer to connect again.
 pub const FAILED: &str = "Połączenie przerwał błąd aplikacji.";
+/// The instance talks only to a newer app.
+pub const OUTDATED: &str = "Wymagana aktualizacja aplikacji.";
 const INVALID: &str = "Nieprawidłowa odpowiedź serwera.";
+/// The server took this account out while the app was open.
+const KICKED: &str = "Konto wyrzucono z serwera.";
+const BANNED: &str = "Konto zbanowano na serwerze.";
+/// What only the reading of the app from its start tells apart.
+const BROKEN: &str = "Serwer nie wykonał żądania.";
+const MISSING: &str = "Serwer nie ma tego, o co proszono.";
+const REJECTED: &str = "Serwer odrzucił dane.";
+const LIMITED: &str = "Zbyt wiele żądań. Spróbuj ponownie później.";
+/// How signing out went. These end the session and are said on the form.
+pub const SIGNED_OUT: &str = "Wylogowano.";
+const SIGNED_OUT_KEPT: &str = "Wylogowano. Nie usunięto lokalnej historii.";
+const SIGNED_OUT_HERE: &str = "Wylogowano lokalnie. Serwer nie potwierdził wylogowania.";
+const SIGN_OUT_FAILED: &str = "Sesja może trwać. Lokalna historia pozostała.";
 
 /// A transient channel notice. Expiry is monotonic once received.
 #[derive(Debug)]

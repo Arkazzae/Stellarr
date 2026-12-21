@@ -181,7 +181,7 @@ async fn a_kept_session_signs_the_next_run_in_until_it_ends() {
     revoke().await;
     assert_eq!(
         ended(&client, &wake).await,
-        "Sesja wygasła. Zaloguj się ponownie."
+        "Sesja wygasła. Zaloguj się ponownie, aby kontynuować."
     );
     drop(client);
     assert!(!restart(origin).await);

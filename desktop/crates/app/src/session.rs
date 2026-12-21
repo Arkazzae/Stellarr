@@ -130,6 +130,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Removed(_)
         | Update::Status(_)
         | Update::Ended(_)
+        | Update::Stopped(_)
         | Update::Certificate(_) => Cause::Update,
     })
 }
@@ -817,6 +818,16 @@ impl Session {
                         login.downloaded(save_private(&path, text.reveal()).is_ok());
                     }
                 }
+                Some(action @ (LoginAction::Reload | LoginAction::Logout)) => {
+                    let command = if matches!(action, LoginAction::Reload) {
+                        Command::Reload
+                    } else {
+                        Command::Logout
+                    };
+                    if !self.client.as_ref().is_some_and(|c| c.command(command)) {
+                        self.end(busy())
+                    }
+                }
                 Some(LoginAction::Language(locale)) => stellarr_client::language::remember(locale),
                 Some(LoginAction::Demo) => {
                     self.login = None;
@@ -1458,8 +1469,14 @@ impl Session {
             return;
         }
         let login = self.login.get_or_insert_with(|| Self::form(self.w, self.h));
+        // Signing out as asked needs no word.
+        let said = if reason == stellarr_client::SIGNED_OUT {
+            ""
+        } else {
+            worker_message(reason)
+        };
         // A new form asks its instance again, so it offers every way in.
-        let action = login.restart(worker_message(reason));
+        let action = login.restart(said);
         self.login_action(action);
     }
     /// Has what changed in the fields since the last look kept.
@@ -1695,6 +1712,10 @@ impl Session {
             }
             Update::Recovery(result) => {
                 self.client = None;
+                // An app read anew whose session the server no longer takes.
+                if self.chat.is_some() {
+                    self.drop_session()
+                }
                 if let Some(login) = &mut self.login {
                     login.recovery(result)
                 }
@@ -1777,6 +1798,26 @@ impl Session {
                 }
             }
             _ if self.signing_out => {}
+            // The app is read from its start, or again once access to it
+            // changed: its outline stands for it until the new scene, which
+            // takes the drafts of the one behind.
+            Update::Status("Opening") => match &mut self.login {
+                Some(login) => login.opening(),
+                None => self.login = Some(Login::waiting(self.w, self.h, self.origin.clone())),
+            },
+            Update::Stopped(stop) => {
+                if self.chat.is_some() {
+                    // The worker waits for what the person does about it.
+                    let client = self.client.take();
+                    self.drop_session();
+                    self.client = client;
+                    self.login = None;
+                }
+                let (w, h, origin) = (self.w, self.h, self.origin.clone());
+                self.login
+                    .get_or_insert_with(|| Login::new(w, h, origin))
+                    .stopped(stop);
+            }
             Update::Voice(update) => {
                 if let Some(chat) = &mut self.chat
                     && !chat.voice_update(update)
