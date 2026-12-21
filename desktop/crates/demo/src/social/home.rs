@@ -486,6 +486,7 @@ impl ChatScene {
         let floating = self.floating();
         let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
         let most = self.rail_max_scroll();
+        let composing = self.dm_composing();
         let p = &mut self.social;
         match event {
             Event::Move(x, _) => {
@@ -497,6 +498,11 @@ impl ChatScene {
                 // which is no stop for the keyboard.
                 let pop = Button::Footer(Control::Call(crate::shell::Call::Pop));
                 let stops: Vec<_> = controls.iter().filter(|(b, ..)| *b != pop).collect();
+                let buttons: Vec<_> = stops.iter().map(|(b, ..)| b).collect();
+                let stops: Vec<_> = super::keys::field_order(&buttons, composing)
+                    .into_iter()
+                    .map(|i| stops[i])
+                    .collect();
                 let i = stops
                     .iter()
                     .position(|(b, ..)| Some(b) == p.home.focus.as_ref());

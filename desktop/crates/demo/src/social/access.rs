@@ -68,7 +68,9 @@ impl ChatScene {
             }
         }
         let controls = self.social_buttons();
-        for (i, (b, r, label)) in controls.iter().enumerate() {
+        let buttons: Vec<_> = controls.iter().map(|(b, ..)| b).collect();
+        for i in super::keys::field_order(&buttons, self.dm_composing()) {
+            let (b, r, label) = &controls[i];
             let Some(r) = r.intersection(window) else {
                 continue;
             };
@@ -88,7 +90,7 @@ impl ChatScene {
             };
             // Typing goes to the field while nothing else holds the focus.
             let focused = match b {
-                Button::Input => p.home.focus.is_none() && !p.home.find,
+                Button::Input => matches!(p.home.focus, None | Some(Button::Input)) && !p.home.find,
                 Button::Find => {
                     p.home.find && p.home.focus.as_ref().is_none_or(|f| *f == Button::Find)
                 }
@@ -214,9 +216,17 @@ impl ChatScene {
                 web!("friends.username").into()
             }
             Button::Input if p.conversation.is_none() => web!("friends.searchFriends").into(),
-            Button::Input => tr!("Wiadomość", "Message", "Nachricht").into(),
+            // Web: the field is named by its placeholder.
+            Button::Input => {
+                let name = peer();
+                tr_fmt!(
+                    "Napisz do @{name}",
+                    "Message @{name}",
+                    "Nachricht an @{name}"
+                )
+            }
             Button::Submit => web!("composer.send").into(),
-            Button::Emoji => "Emoji".into(),
+            Button::Emoji => web!("emoji.open").into(),
             Button::Queue => web!("composer.schedule.menu").into(),
             Button::ShowScheduled => web!("scheduled.bar.show").into(),
             Button::Browse => web!("composer.addAttachment").into(),

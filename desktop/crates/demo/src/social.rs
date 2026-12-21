@@ -7,6 +7,7 @@ mod field;
 mod friends;
 mod home;
 mod incoming;
+mod keys;
 mod notices;
 mod panel;
 mod profile;

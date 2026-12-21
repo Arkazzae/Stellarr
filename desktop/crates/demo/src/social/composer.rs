@@ -496,7 +496,7 @@ fn dm_press(scene: &mut ChatScene, b: Button) {
 }
 /// A plain conversation, open.
 #[cfg(test)]
-fn dm_plain(w: u32, h: u32) -> ChatScene {
+pub(super) fn dm_plain(w: u32, h: u32) -> ChatScene {
     use super::tests::{chat, page, state};
     use stellarr_client::social::Encryption;
     let mut scene = chat();

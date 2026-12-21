@@ -1,0 +1,56 @@
+//! The conversation field's keyboard, as the web's composer has it: Tab
+//! goes from the plus to the field and on to the field's buttons and Send.
+use super::*;
+
+/// The places of `buttons` in the web's order for the conversation field:
+/// the field comes right after the plus. The hit list keeps the field last
+/// so the buttons drawn over it win a press; only the keyboard's order
+/// moves it.
+pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..buttons.len()).collect();
+    if composing
+        && let Some(field) = buttons.iter().position(|b| **b == Button::Input)
+        && let Some(plus) = buttons.iter().position(|b| **b == Button::Browse)
+        && plus < field
+    {
+        order.remove(field);
+        order.insert(plus + 1, field);
+    }
+    order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accessibility::{Snapshot, Target};
+
+    #[test]
+    fn tab_goes_from_the_plus_to_the_field_and_names_follow_the_web() {
+        let mut scene = super::super::composer::dm_plain(960, 640);
+        scene.social.home.focus = Some(Button::Browse);
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert!(scene.social.home.focus == Some(Button::Input));
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert!(scene.social.home.focus == Some(Button::Emoji));
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let label = |b: Button| {
+            let i = scene
+                .social_buttons()
+                .iter()
+                .position(|c| c.0 == b)
+                .unwrap();
+            let at = tree
+                .items
+                .iter()
+                .position(|item| *item.target() == Target::Social(i))
+                .unwrap();
+            (at, tree.items[at].node.label().unwrap().to_owned())
+        };
+        let (plus, _) = label(Button::Browse);
+        let (field, name) = label(Button::Input);
+        let (emoji, emoji_name) = label(Button::Emoji);
+        assert!(plus < field && field < emoji);
+        assert!(name.starts_with("Napisz do @"), "{name}");
+        assert_eq!(emoji_name, web!("emoji.open"));
+    }
+}
