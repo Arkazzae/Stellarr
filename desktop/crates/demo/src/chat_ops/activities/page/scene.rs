@@ -62,6 +62,10 @@ impl ChatScene {
     /// The page gave its focus away past its edge: the app's next or
     /// previous stop takes it, never the page again.
     fn focus_left(&mut self, next: bool) -> bool {
+        // On the call's stage the stage keeps the order and the keyboard.
+        if self.on_stage() {
+            return self.slot_left(next);
+        }
         let Some(parts) = self.session_parts() else {
             return false;
         };

@@ -489,6 +489,58 @@ fn keys_reach_a_page_only_while_it_has_the_focus() {
 }
 
 #[test]
+fn a_page_on_the_stage_takes_its_keyboard_and_gives_it_back() {
+    let dir = folder("stage");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    in_call(&mut c);
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(&mut c, View::Playing(CALL.into(), handle, playing(page(0))));
+    assert_eq!(c.activity_mode(), Some(Mode::Stage));
+    loaded(&mut c);
+    let watch = setup(&c).watch.clone();
+    let typed = |w: &setup::Watch| w.lines(1).iter().filter(|l| l.starts_with("key ")).count();
+    // The page fills the stage's part for it, at scale 1.
+    let slot = c.activity_slot().unwrap();
+    let area = content(&c);
+    assert_eq!(area, Rect::new(slot.x, slot.y, slot.width, slot.height));
+    until(&mut c, "a picture of the slot", |_| {
+        *watch.size.lock().unwrap() == (area.width, area.height)
+    });
+    // The pointer over the slot reaches the page at its place there.
+    c.event(Event::Move(area.x + 30, area.y + 40), 0);
+    until(&mut c, "the mark", |c| picture(c, (30, 40)) == WHITE);
+    let s = shot(&c, "page-stage");
+    assert_eq!(pixel(&s, 1280, (area.x + 30, area.y + 40)), WHITE);
+    // The stage's keyboard is not the page's until a press gives it.
+    c.event(Event::Text("a".into()), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    assert!(c.shell.stage.slot.keys);
+    until(&mut c, "the focus", |_| watch.said(1, "focus true"));
+    assert_eq!(typed(&watch), 0);
+    c.event(Event::Text("a".into()), 0);
+    until(&mut c, "the key", |_| watch.said(1, "key Up 65 97 0"));
+    // Tab moves within the page; where its focus goes comes later.
+    c.event(Event::Tab { reverse: false }, 0);
+    assert!(c.shell.stage.slot.keys);
+    until(&mut c, "the Tab", |_| watch.said(1, "key Up 9 0 0"));
+    // Past its last stop the stage takes the keyboard back and moves on.
+    shared(&c).note(Note::Left(true));
+    assert!(c.receive_activity(0));
+    assert!(!c.shell.stage.slot.keys);
+    assert!(!matches!(c.shell.media_focus, None | Some(Control::Slot)));
+    assert!(!session(&c).body.focused());
+    until(&mut c, "the blur", |_| watch.said(1, "focus false"));
+    let before = typed(&watch);
+    c.event(Event::Text("b".into()), 0);
+    std::thread::sleep(Duration::from_millis(100));
+    c.receive_activity(0);
+    assert_eq!(typed(&watch), before);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_hidden_page_keeps_its_picture_and_wakes_the_app_only_to_load() {
     let dir = folder("hidden");
     let (mut c, woken) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));

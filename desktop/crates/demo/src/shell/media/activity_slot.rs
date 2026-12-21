@@ -304,6 +304,18 @@ impl ChatScene {
             None => self.slot_stand_in(input),
         }
     }
+    /// The activity let the keyboard go past its last (or first) stop
+    /// later than its Tab answer, as a page in the engine does: the stage
+    /// moves on as it does for a false answer. False when it had no keys.
+    pub(crate) fn slot_left(&mut self, next: bool) -> bool {
+        if !self.shell.stage.slot.keys {
+            return false;
+        }
+        self.shell.stage.slot.keys = false;
+        self.shell.media_focus = Some(Slot);
+        self.stage_tab(!next);
+        true
+    }
     #[cfg(not(test))]
     fn slot_stand_in(&mut self, _input: SlotInput) -> bool {
         false
