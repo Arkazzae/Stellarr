@@ -188,7 +188,9 @@ Write-Host '== Uninstall with /REMOVEDATA, beside a portable copy'
 Install
 $portable = '"C:\Portable\stellarr-desktop.exe"'
 New-ItemProperty $runKey -Name StellarrDesktop -Value $portable -Force | Out-Null
-Uninstall @('/S', '/REMOVEDATA') { -not (Test-Path $keys) }
+New-Item -Force (Join-Path $settings 'voice-participants') -ItemType Directory | Out-Null
+Set-Content (Join-Path $settings 'voice-participants\x.json') '{}'
+Uninstall @('/S', '/REMOVEDATA') { -not (Test-Path $settings) -and -not (Test-Path $keys) }
 Check ((Get-Value $runKey 'StellarrDesktop') -eq $portable) "the portable copy's start with Windows stays"
 Remove-ItemProperty $runKey -Name StellarrDesktop
 Check (-not (Test-Path $settings)) 'the settings are gone'

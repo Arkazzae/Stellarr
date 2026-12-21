@@ -160,11 +160,27 @@ Section "-un.${APP}"
     DeleteRegKey HKCU "${AUMIDKEY}"
 SectionEnd
 
-; Voice and activity settings, and the keys sealed to this Windows account.
+; Removes the app's own stellarr folder under BASE, with everything in it.
+; BASE must be a full path, C:\... or \\server\..., and not a drive root, so
+; an unknown folder never turns this into \stellarr or C:\stellarr.
+!macro RemoveOwnFolder BASE
+    StrCpy $0 "${BASE}"
+    StrLen $1 $0
+    StrCpy $2 $0 2 1
+    StrCpy $3 $0 2
+    ${If} $1 > 3
+        ${If} $2 == ":\"
+        ${OrIf} $3 == "\\"
+            RMDir /r "$0\stellarr"
+        ${EndIf}
+    ${EndIf}
+!macroend
+
+; Voice and activity settings, each person's call settings, and the keys
+; sealed to this Windows account.
 Section /o "un.$(Data)" SEC_DATA
-    Delete "$APPDATA\stellarr\*.json"
-    RMDir "$APPDATA\stellarr"
-    RMDir /r "$LOCALAPPDATA\stellarr"
+    !insertmacro RemoveOwnFolder "$APPDATA"
+    !insertmacro RemoveOwnFolder "$LOCALAPPDATA"
 SectionEnd
 
 ; /REMOVEDATA ticks the box, for a silent run.
