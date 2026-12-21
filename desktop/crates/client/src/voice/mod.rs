@@ -19,6 +19,7 @@ pub use audio::memo;
 pub use audio::player;
 pub use video::clip;
 mod directory;
+mod media;
 mod peer;
 pub(crate) mod sframe;
 #[cfg(test)]
