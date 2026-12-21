@@ -136,6 +136,7 @@ impl ChatScene {
             .chain(self.activity_deadline())
             .chain(self.stage_deadline())
             .chain(self.clip_deadline())
+            .chain(self.invite_deadline())
             .min()
     }
     pub(crate) fn animate_gallery(&mut self, now: u64) {

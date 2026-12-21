@@ -1516,11 +1516,17 @@ fn the_link_is_copied_and_a_local_one_gives_its_code() {
     press(&mut s, |a| matches!(a, Act::Copy(_)));
     assert_eq!(s.take_action(), Some(Action::Copy("abc".into())));
     assert!(button_labels(&s).contains(&web!("invite.copied").to_owned()));
-    s.sheet.inviting.copied =
-        std::time::Instant::now().checked_sub(std::time::Duration::from_secs(2));
-    assert!(s.invite_tick());
+    // The next frame starts the label's wait and the window sleeps
+    // until it ends, as the web's timer does.
+    assert_eq!(s.invite_deadline(), Some(0));
+    s.invite_tick(5_000);
+    assert_eq!(s.invite_deadline(), Some(6_400));
+    assert!(s.next_frame().is_some_and(|t| t <= 6_400));
+    s.invite_tick(6_399);
+    assert!(button_labels(&s).contains(&web!("invite.copied").to_owned()));
+    s.invite_tick(6_400);
     assert!(button_labels(&s).contains(&web!("invite.copy").to_owned()));
-    assert!(!s.invite_tick());
+    assert_eq!(s.invite_deadline(), None);
 }
 
 #[test]

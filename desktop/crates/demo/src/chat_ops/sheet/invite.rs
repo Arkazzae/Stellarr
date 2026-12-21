@@ -7,8 +7,8 @@ use super::*;
 use stellarr_client::chat_ops::servers::{Expiry, invite_expiry};
 use stellarr_client::social::User;
 
-/// How long "Copied" stays on the copy button.
-const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1400);
+/// How long "Copied" stays on the copy button, in milliseconds.
+const COPIED_FOR: u64 = 1400;
 
 /// What the invite dialog keeps while it is open. Closing forgets it.
 #[derive(Default)]
@@ -19,8 +19,9 @@ pub(super) struct Inviting {
     sending: Option<String>,
     /// Making the link failed.
     failed: bool,
-    /// When the link was copied.
-    pub(super) copied: Option<std::time::Instant>,
+    /// When "Copied" turns back to "Copy" once the link was copied, in
+    /// scene time: zero until the scene next moves on and names it.
+    pub(super) copied: Option<u64>,
     /// When the dialog opened; the link's lifetime counts from then.
     opened: Option<std::time::SystemTime>,
 }
@@ -306,7 +307,7 @@ impl ChatScene {
                 self.sheet_send(Wait::Mint, Op::Moderate(Task::CreateInvite));
             }
             Act::Copy(text) => {
-                self.sheet.inviting.copied = Some(std::time::Instant::now());
+                self.sheet.inviting.copied = Some(0);
                 self.action = Some(Action::Copy(text));
             }
             _ => {}
@@ -337,14 +338,19 @@ impl ChatScene {
             _ => {}
         }
     }
-    /// Puts the copy button's label back once "Copied" has been seen. True
-    /// while the label waits, so the frame that changes it is drawn.
-    pub(crate) fn invite_tick(&mut self) -> bool {
+    /// Puts the copy button's label back once "Copied" has been seen. The
+    /// frame that first shows it starts the wait, see [Self::invite_deadline].
+    pub(crate) fn invite_tick(&mut self, now: u64) {
         let v = &mut self.sheet.inviting;
-        let Some(at) = v.copied else { return false };
-        if at.elapsed() >= COPIED_FOR {
-            v.copied = None;
+        match v.copied {
+            Some(0) => v.copied = Some(now + COPIED_FOR),
+            Some(until) if now >= until => v.copied = None,
+            _ => {}
         }
-        true
+    }
+    /// When the copy button's label next changes, so an idle window wakes
+    /// for that frame alone.
+    pub(crate) fn invite_deadline(&self) -> Option<u64> {
+        self.sheet.inviting.copied
     }
 }
