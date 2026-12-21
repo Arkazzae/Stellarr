@@ -291,13 +291,13 @@ fn older_history_is_asked_for_near_the_top_once_per_oldest_message() {
     assert_eq!(c.room().timeline.row_y(first + 30), y);
     c.lookup_result(0, page, ResultView::Done);
     assert!(c.next_history_page().is_none());
-    // The button asks without waiting for the margin.
-    let older = c
-        .controls()
-        .into_iter()
-        .find(|p| p.0 == Control::Older)
-        .unwrap()
-        .1;
+    // At the top the margin asks; once that page failed, the button over
+    // the first message asks again without leaving the top first.
+    c.scroll_by(i64::MIN);
+    let (_, page) = c.next_history_page().unwrap();
+    c.lookup_result(0, page, ResultView::Error("Brak starszych wiadomości."));
+    assert!(c.next_history_page().is_none());
+    let older = c.older_rect().unwrap();
     click(&mut c, older.x + 5, older.y + 5);
     let (_, page) = c.next_history_page().unwrap();
     c.snapshot(0, h.rows(0..120), false);

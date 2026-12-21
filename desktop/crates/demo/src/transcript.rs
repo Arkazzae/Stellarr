@@ -449,7 +449,10 @@ impl ChatScene {
     /// the older-history button, the hanging toolbar, the editor and the
     /// chips.
     pub(crate) fn entry_hit(&self, x: i32, y: i32) -> Option<Control> {
-        if !self.geometry.viewport.contains(x, y) || !self.entries_open() {
+        if !self.geometry.viewport.contains(x, y)
+            || !self.entries_open()
+            || self.format_pop().is_some_and(|r| r.contains(x, y))
+        {
             return None;
         }
         if self.older_rect().is_some_and(|r| r.contains(x, y)) {

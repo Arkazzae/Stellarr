@@ -469,7 +469,15 @@ mod tests {
         c.event(Event::Up, 0);
         assert!(!c.tools.is_open());
         sync(&mut c, &[linked(0)]);
-        assert_eq!(c.next(None, true), Some(key));
+        // The preview is a stop of its message, before the composer's.
+        let mut at = None;
+        for _ in 0..40 {
+            at = c.next(at, true);
+            if at == Some(key) {
+                break;
+            }
+        }
+        assert_eq!(at, Some(key));
         c.focus.focused = Some(key);
         c.event(Event::Key(Key::Enter), 0);
         assert!(c.tools.is_open());

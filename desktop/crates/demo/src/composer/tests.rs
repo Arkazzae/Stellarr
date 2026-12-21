@@ -302,9 +302,11 @@ fn channel_row_keeps_web_order_sizes_and_send_rule() {
             assert!(c.geometry.text.width < empty);
         }
         check(&c);
+        // A message is edited where it is; the composer keeps its buttons.
+        let before = slots(&c);
         c.activate(Edit(2));
-        assert!(!slots(&c).contains(&CodeMode) && !slots(&c).contains(&Gif));
-        assert!(!slots(&c).contains(&Record));
+        assert!(c.room().messages[2].edit.is_some());
+        assert_eq!(slots(&c), before);
     }
 }
 

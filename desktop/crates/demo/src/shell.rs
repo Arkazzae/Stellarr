@@ -748,10 +748,12 @@ impl ChatScene {
         if self.latest_rect().is_some_and(|r| r.contains(x, y)) {
             return Some(Latest);
         }
+        // The older-history band and a toolbar hanging over the row above
+        // lie outside any row's own message.
+        if let Some(c) = self.entry_hit(x, y) {
+            return Some(c);
+        }
         if let Some(i) = self.hover_row() {
-            if let Some(c) = self.entry_hit(x, y) {
-                return Some(c);
-            }
             if self.more_rect(i).is_some_and(|r| r.contains(x, y)) {
                 return Some(More(i));
             }
@@ -793,7 +795,15 @@ impl ChatScene {
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
         list.retain(|(c, _)| *c != Call(media::Call::Pop));
-        self.entry_stops(&mut list);
+        // The messages come before the pill under them and the composer, as
+        // the transcript does in the web's page.
+        let mut stops = vec![];
+        self.entry_stops(&mut stops);
+        let at = list
+            .iter()
+            .position(|&(c, _)| c == Latest || self.tab_rank(c) != usize::MAX)
+            .unwrap_or(list.len());
+        list.splice(at..at, stops);
         // The composer keeps its place in the page; only its own controls
         // follow the web order among themselves.
         let at: Vec<usize> = (0..list.len())

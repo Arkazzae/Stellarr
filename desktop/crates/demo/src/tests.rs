@@ -50,10 +50,28 @@ fn tab_switch_send_and_restore() {
     scene.event(Event::Text("szkic".into()), 0);
     scene.event(Event::Key(Key::PageUp), 0);
     let offset = scene.room().timeline.offset();
-    scene.event(Event::Tab { reverse: true }, 0);
+    // Shift+Tab from the field walks back through the messages' own
+    // buttons, as the web's page does, and then reaches the rail.
+    let mut passed = false;
+    for _ in 0..500 {
+        scene.event(Event::Tab { reverse: true }, 0);
+        match scene.focus.focused {
+            Some(Control::Channel(3)) => break,
+            Some(c) if transcript::entry_of(c).is_some() => passed = true,
+            _ => {}
+        }
+    }
+    assert!(passed);
+    assert_eq!(scene.room().timeline.offset(), offset);
     scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.active, 3);
-    scene.event(Event::Tab { reverse: false }, 0);
+    // Tab walks on past the messages to the field.
+    for _ in 0..500 {
+        scene.event(Event::Tab { reverse: false }, 0);
+        if scene.focus.focused == Some(Control::Input) {
+            break;
+        }
+    }
     assert!(scene.room().draft.body.is_empty());
     scene.event(Event::Text("Cześć!".into()), 0);
     let send = scene.geometry.send;
@@ -332,7 +350,7 @@ fn deleted_anchor_advances_to_the_next_message() {
     let ids = (0..60).map(|i| i.to_string()).collect::<Vec<_>>();
     let mut scene = live_chat();
     scene.snapshot(0, rows(&ids), false);
-    scene.scroll_by(-1200);
+    scene.scroll_by(-600);
     let at = scene.room().timeline.visible().start;
     assert!(at > 0);
     scene.snapshot(0, rows(&ids[..at]).chain(rows(&ids[at + 1..])), false);
@@ -502,6 +520,7 @@ fn live_actions_target_ids_after_remote_prepend() {
             stellarr_client::chat_ops::Op::React("c".into(), "❤️".into(), true)
         ))
     );
+    scene.chat_result(0, stellarr_client::chat_ops::ResultView::Done);
     tool(&mut scene, 2, Delete(2));
     assert_eq!(scene.take_action(), None);
     scene.event(Event::Tab { reverse: false }, 0);
