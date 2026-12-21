@@ -61,6 +61,8 @@ pub async fn run(
     }
     let mut kept = api.cookie.clone();
     let mut selected = None;
+    // Calls run on a thread of their own, so the chat never holds up a frame.
+    let voice_thread = crate::voice::VoiceThread::start();
     loop {
         let layout = crate::chat_ops::admin::order::navigation(&data);
         // Keep the worker's initial subscription at index zero. The rail
@@ -194,7 +196,7 @@ pub async fn run(
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
-            _=crate::voice::serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
+            _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
             result=chat.listen(&mut rx,emoji,&mut key_inbox)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),

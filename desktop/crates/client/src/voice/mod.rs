@@ -20,10 +20,12 @@ pub use audio::player;
 pub use video::clip;
 mod directory;
 mod media;
+mod outbox;
 mod peer;
 pub(crate) mod sframe;
 #[cfg(test)]
 mod tests;
+mod thread;
 use super::{
     Channel, Event, INVALID, NETWORK, Output, ResultWire,
     http::Api,
@@ -38,6 +40,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub use thread::VoiceThread;
 use tokio::{sync::watch, time::timeout};
 use tokio_tungstenite::tungstenite::Message;
 const DEVICE: &str = "Urządzenie audio jest niedostępne. Sprawdź uprawnienia i ustawienia systemu.";
@@ -806,20 +809,6 @@ impl Controller {
 // Announced when this device's keys go: an encrypted call ends.
 type Ends = watch::Receiver<()>;
 type KeyRequests = tokio::sync::mpsc::Sender<crate::e2ee::CallKeys>;
-pub(super) async fn serve(
-    api: Arc<Api>,
-    rx: Receiver,
-    out: &Output,
-    keys: Ends,
-    requests: KeyRequests,
-) {
-    let prefs = async {
-        let account = board::Account::load(&api).await;
-        out.emit(Event::Voice(Update::Account(Box::new(account))))
-            .await;
-    };
-    tokio::join!(prefs, run_calls(api.clone(), rx, out, keys, requests));
-}
 // The epoch an encrypted direct call starts with, decided by the chat task
 // as for the next message.
 async fn call_keys(requests: &KeyRequests, target: &Target) -> ResultWire<Arc<crate::e2ee::Epoch>> {
@@ -841,7 +830,7 @@ async fn plain(requests: &KeyRequests, target: &Target) -> ResultWire<()> {
 async fn run_calls(
     api: Arc<Api>,
     mut rx: Receiver,
-    out: &Output,
+    out: &outbox::Outbox,
     mut keys: Ends,
     requests: KeyRequests,
 ) {
@@ -1070,7 +1059,7 @@ async fn join(
     api: &Api,
     target: &Target,
     settings: &mut Receiver,
-    out: &Output,
+    out: &outbox::Outbox,
     requests: &KeyRequests,
 ) -> ResultWire<()> {
     let (mut link, crypto) = timeout(Duration::from_secs(20), async {

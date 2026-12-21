@@ -272,6 +272,7 @@ async fn exercise(end: End) {
         events,
         wake: Box::new(|| {}),
     };
+    let mail = outbox::Outbox::default();
     if matches!(
         end,
         End::Locked | End::Keyed | End::Ended | End::AccountChanged
@@ -558,7 +559,8 @@ async fn exercise(end: End) {
         assert!(ui.current.is_none() && ui.muted);
     };
     tokio::select! {
-        _=run_calls(Arc::new(api),rx,&output,keys,requests)=>panic!(),
+        _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
+        _=mail.forward(&output)=>unreachable!(),
         _=answer=>panic!(),
         _=hub=>{},
         _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
