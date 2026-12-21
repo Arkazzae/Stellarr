@@ -936,12 +936,13 @@ impl State {
         }
     }
 
-    /// Redraws the windows whose next change is due: the main one while it
-    /// has the focus, the stage's own while it shows.
+    /// Redraws the windows whose next change is due while they show, with
+    /// the focus or without: a browser tab in a window behind another one
+    /// keeps its clock and its typing line moving.
     fn schedule(&mut self, events: &ActiveEventLoop) {
         events.set_control_flow(ControlFlow::Wait);
         let main = &self.main;
-        let main_due = (main.drawable && !main.hidden && main.window.has_focus())
+        let main_due = (main.drawable && !main.hidden)
             .then(|| self.scene.next_frame())
             .flatten();
         let popout_due = match (&self.popout, self.scene.shortcut_scene()) {
