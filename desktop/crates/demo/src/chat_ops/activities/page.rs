@@ -7,14 +7,21 @@
 //! a page says it cannot run here.
 use super::body::{Ask, Body, Dock, Tab};
 use super::*;
+use devices::Devices;
 use pump::{Failure, Note, Run, Size, Waker};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use stellarr_client::chat_ops::activities::{Caller, DockState, Page, dock_push, volume_push};
+use stellarr_client::chat_ops::activities::{
+    Caller, Device, DockState, Page, dock_push, volume_push,
+};
+use stellarr_client::voice::level::Meter;
 use stellarr_engine::wire::{Button, Pointer, modifiers};
 use stellarr_engine::{Open, ToHelper};
 use stellarr_ui::input::RawKey;
 
+#[cfg(test)]
+mod device_tests;
+mod devices;
 mod keys;
 mod pump;
 #[cfg(all(test, target_os = "linux"))]
@@ -152,6 +159,9 @@ pub(super) struct PageBody {
     /// When the person last pressed, scrolled or typed in the page.
     used: Option<Instant>,
     asks: Vec<Ask>,
+    devices: Devices,
+    /// The meter whose level the page hears.
+    meter: Option<Arc<Meter>>,
 }
 
 impl PageBody {
@@ -185,6 +195,8 @@ impl PageBody {
             made_full: false,
             used: None,
             asks: vec![],
+            devices: Devices::default(),
+            meter: None,
         }
     }
 
@@ -194,6 +206,7 @@ impl PageBody {
             return;
         };
         self.run = None;
+        self.let_devices_go();
         self.waiting = false;
         self.loaded = false;
         self.pushed = None;
@@ -338,6 +351,40 @@ impl PageBody {
         }
     }
 
+    fn push(&self, body: Option<String>) {
+        if let Some(body) = body {
+            self.send(ToHelper::Push { body })
+        }
+    }
+
+    /// Whether the page's package declares a device this app has.
+    fn may_use(&self, device: Device) -> bool {
+        let declared = |p: &String| p == device.permission();
+        device == Device::MicrophoneLevel && self.page.permissions.iter().any(declared)
+    }
+
+    /// The page's run ended: it has no device and no question open.
+    fn let_devices_go(&mut self) {
+        self.devices.reset();
+        self.hear(None);
+    }
+
+    /// The page hears this meter from now on, or none.
+    fn hear(&mut self, meter: Option<Arc<Meter>>) {
+        let same = match (&self.meter, &meter) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.meter = meter.clone();
+        if let Some(run) = &self.run {
+            run.meter(meter)
+        }
+    }
+
     /// Every key still down comes up and a held pointer goes, before the
     /// page loses the keyboard.
     fn let_go(&mut self) {
@@ -450,6 +497,7 @@ impl Body for PageBody {
         // starts with it.
         if self.pages.setup.is_some() {
             self.run = None;
+            self.let_devices_go();
             self.waiting = true;
         }
     }
@@ -686,10 +734,11 @@ impl Body for PageBody {
         let Some(run) = &self.run else {
             return asks;
         };
-        let (notes, changed, ready) = {
+        let (notes, changed, ready, failed) = {
             let mut status = run.shared.status();
             let notes = std::mem::take(&mut status.notes);
-            (notes, std::mem::take(&mut status.changed), status.ready)
+            let changed = std::mem::take(&mut status.changed);
+            (notes, changed, status.ready, status.failure.is_some())
         };
         let fresh = run.shared.fresh.swap(false, Ordering::AcqRel);
         if ready && !self.loaded {
@@ -747,6 +796,18 @@ impl Body for PageBody {
                         asks.push(Ask::Full(false));
                     }
                 }
+                // The question or the stop is drawn whether the page shows.
+                Note::Device(ask, device, id) => {
+                    let may = self.may_use(device);
+                    let word = self.devices.heard(ask, device, id, may);
+                    self.push(word);
+                    asks.push(Ask::Redraw);
+                }
+                Note::Level(opened) => {
+                    let word = self.devices.came(Device::MicrophoneLevel, opened);
+                    self.push(word);
+                    asks.push(Ask::Redraw);
+                }
                 Note::Copied(text) => {
                     let used = self.used.is_some_and(|t| t.elapsed() < COPY_AFTER_INPUT);
                     if self.focused && used {
@@ -754,6 +815,9 @@ impl Body for PageBody {
                     }
                 }
             }
+        }
+        if failed {
+            self.let_devices_go();
         }
         // The page's hold may have changed.
         self.push_dock();
@@ -800,7 +864,44 @@ impl Body for PageBody {
     fn giphy(&self) -> bool {
         self.page.giphy
     }
+    fn devices(&self) -> Vec<(Device, bool)> {
+        Device::ALL
+            .into_iter()
+            .filter(|d| self.may_use(*d))
+            .map(|d| (d, self.devices.used(d)))
+            .collect()
+    }
+    fn question(&self) -> Option<(Device, u32)> {
+        self.devices.question()
+    }
+    fn answer(&mut self, device: Device, yes: bool) {
+        let word = self.devices.answer(device, yes);
+        self.push(word)
+    }
+    fn stop_device(&mut self, device: Device) {
+        let word = self.devices.stop(device);
+        // Closed first, then the page hears of it.
+        if !self.measures() {
+            self.hear(None);
+        }
+        self.push(word)
+    }
+    fn measures(&self) -> bool {
+        self.devices.wants(Device::MicrophoneLevel)
+    }
+    fn meter(&mut self, meter: Option<Arc<Meter>>) {
+        if meter.is_none() && self.measures() {
+            let word = self.devices.came(Device::MicrophoneLevel, false);
+            self.push(word);
+        }
+        self.hear(meter)
+    }
+    fn call_camera(&mut self, on: bool) {
+        let word = self.devices.call_camera(on);
+        self.push(word)
+    }
     fn stop(&mut self, patience: Duration) {
+        self.let_devices_go();
         if let Some(run) = self.run.take() {
             run.stop(patience)
         }

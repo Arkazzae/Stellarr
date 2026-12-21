@@ -61,6 +61,18 @@ macro_rules! web {
     ("activities.change") => { tr!("Zmień aktywność", "Change activity", "Aktivität ändern") };
     ("activities.clearSearch") => { tr!("Wyczyść wyszukiwanie", "Clear search", "Suche zurücksetzen") };
     ("activities.close") => { tr!("Zamknij", "Close", "Schließen") };
+    ("activities.consent.cameraAllow") => { tr!("Pokaż kamerę", "Show camera", "Kamera anzeigen") };
+    ("activities.consent.cameraDeny") => { tr!("Nie pokazuj", "Don't show", "Nicht zeigen") };
+    ("activities.consent.cameraDetail") => { tr!("Zobaczą ją tylko osoby w tej aktywności. Zatrzymasz ją w każdej chwili nad aktywnością.", "Only people in this activity will see it. You can stop it any time above the activity.", "Nur die Leute in dieser Aktivität werden es sehen. Sie können es jederzeit über der Aktivität stoppen.") };
+    ("activities.consent.cameraSubject") => { tr!("Twoja kamera na kafelku w grze", "Your camera on a tile in the game", "Ihre Kamera auf einer Kachel im Spiel") };
+    ("activities.consent.levelAllow") => { tr!("Udostępnij", "Share", "Teilen") };
+    ("activities.consent.levelDeny") => { tr!("Nie udostępniaj", "Don't share", "Nicht teilen") };
+    ("activities.consent.levelDetail") => { tr!("Aktywność dostaje tylko głośność, nie dźwięk.", "The activity gets only the loudness, not the sound.", "Die Aktivität bekommt nur die Lautheit, nicht den Klang.") };
+    ("activities.consent.levelSubject") => { tr!("Głośność Twojego mikrofonu", "Your microphone's loudness", "Die Lautstärke Ihres Mikrofons") };
+    ("activities.device.cameraTile") => { tr!("Kafel kamery", "Camera tile", "Kamerakachel") };
+    ("activities.device.microphoneLevel") => { tr!("Poziom mikrofonu", "Microphone level", "Mikrofonpegel") };
+    ("activities.deviceIdle") => { tr!("Nie używa", "Not in use", "Nicht in Gebrauch") };
+    ("activities.devicesUsed") => { tr!("Gra może korzystać z", "The game may use", "Das Spiel darf nutzen") };
     ("activities.dock.background") => { tr!("W tle", "In the background", "Im Hintergrund") };
     ("activities.dock.enlarged") => { tr!("Powiększona", "Enlarged", "Vergrößert") };
     ("activities.dock.window") => { tr!("W oknie", "In a window", "Im Fenster") };
@@ -102,6 +114,8 @@ macro_rules! web {
     ("activities.settingsDetail") => { tr!("Tylko u Ciebie, inni mają swoje", "Only for you; everyone keeps their own", "Nur für dich, alle anderen behalten ihre eigenen") };
     ("activities.solo") => { tr!("Aktywności solo", "Solo activities", "Solo-Aktivitäten") };
     ("activities.soloPill") => { tr!("Solo", "Solo", "Solo") };
+    ("activities.stopCamera") => { tr!("Zatrzymaj kamerę", "Stop camera", "Kamera ausschalten") };
+    ("activities.stopMicrophoneLevel") => { tr!("Wyłącz poziom mikrofonu", "Stop microphone level", "Mikrofonpegel nicht mehr teilen") };
     ("activities.swap") => { tr!("Zamień", "Swap", "Tauschen") };
     ("activities.title") => { tr!("Aktywności", "Activities", "Aktivitäten") };
     ("activities.unsupported.desktop") => { tr!("Nie działa na komputerze", "Does not work on a computer", "Funktioniert nicht auf einem Computer") };

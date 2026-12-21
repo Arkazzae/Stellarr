@@ -2,8 +2,9 @@
 //! the bar with its tools, settings and the host's menu, and every line
 //! about the connection, loading or a failure. What runs inside is a
 //! `Body`; this module only gives it a box and the input that is its own.
+use super::consent::{device_icon, device_name, device_stop};
 use super::*;
-use stellarr_client::chat_ops::activities::dock;
+use stellarr_client::chat_ops::activities::{Device, dock};
 use stellarr_client::voice::Controller;
 use stellarr_ui::text::{Face, centred, line_count};
 
@@ -13,6 +14,15 @@ const BAR: u32 = 40;
 const FOOT: u32 = 80;
 const DANGER_SOFT: Color = rgb(64, 40, 46);
 const DANGER_LIT: Color = rgb(84, 46, 53);
+/// `--palette-danger`: the dot on the Stop of a device in use.
+const IN_USE: Color = rgb(242, 85, 90);
+/// The places of the full-screen dock: 40 px each, 2 px apart.
+const DOCK: i32 = 42;
+/// `.act-rule` over a group of the settings, and the group's `.qm-caption`.
+const RULE: i32 = 9;
+const CAPTION: i32 = 30;
+/// A line of a device's name in the settings: 13 px at the body's 1.6.
+const NAME: u32 = 21;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Target {
@@ -54,10 +64,14 @@ pub(super) enum Target {
     /// Over content that failed: load it again, or leave.
     Retry,
     Quit,
+    /// Stops a device the activity uses: beside the tools, and in the
+    /// settings.
+    Stop(Device),
+    StopListed(Device),
 }
 impl Target {
     pub(super) fn docked(self) -> bool {
-        matches!(self, Self::Exit | Self::Leave)
+        matches!(self, Self::Exit | Self::Leave | Self::Stop(_))
     }
     pub(super) fn slider(self) -> bool {
         matches!(self, Self::Volume | Self::CallVolume)
@@ -66,7 +80,12 @@ impl Target {
     fn setting(self) -> bool {
         matches!(
             self,
-            Self::Settings | Self::Volume | Self::Mute | Self::CallVolume | Self::DockAlways
+            Self::Settings
+                | Self::Volume
+                | Self::Mute
+                | Self::CallVolume
+                | Self::DockAlways
+                | Self::StopListed(_)
         )
     }
 }
@@ -82,6 +101,9 @@ pub(super) struct Parts {
     pub(super) menu: Option<Rect>,
     /// The settings, over the bar.
     pub(super) settings: Option<Rect>,
+    /// In the settings: the devices the activity may ask for, and whether
+    /// each is in use.
+    pub(super) devices: Vec<(Device, bool, Rect)>,
     /// The card over content that is loading or failed, with its lines.
     pub(super) card: Option<(Rect, Vec<String>)>,
     pub(super) targets: Vec<(Target, Rect)>,
@@ -147,14 +169,14 @@ impl ChatScene {
                 let frame = fit_box(s.frame, self.window_area());
                 let bar = Rect::new(frame.x, frame.y, frame.width, BAR);
                 let mut x = frame.x + frame.width as i32 - 6;
-                for t in [
+                let buttons = [
                     Target::Close,
                     Target::Maximize,
                     Target::Minimize,
                     Target::Full,
-                    Target::Settings,
-                    Target::Sound,
-                ] {
+                ];
+                let tools = tools(s, true);
+                for t in buttons.into_iter().chain(tools.into_iter().rev()) {
                     x -= 30;
                     targets.push((t, Rect::new(x, frame.y + 5, 30, 30)));
                     x -= 2;
@@ -186,6 +208,7 @@ impl ChatScene {
                     identity: None,
                     menu: None,
                     settings: None,
+                    devices: vec![],
                     card: None,
                     targets,
                 }
@@ -226,11 +249,7 @@ impl ChatScene {
                 }
                 // The tools stand right after the name, as on the web; a
                 // narrow bar keeps only the settings, which hold the mute.
-                let tools: &[Target] = if narrow {
-                    &[Target::Settings]
-                } else {
-                    &[Target::Sound, Target::Settings]
-                };
+                let tools = tools(s, !narrow);
                 let tools_w = tools.len() as i32 * 44;
                 let left = foot.x + pad;
                 let line = Self::identity_line(s);
@@ -243,7 +262,7 @@ impl ChatScene {
                 let identity = Rect::new(left, foot.y + 12, id_w, 50);
                 let mut x = left + if id_w >= 50 { id_w as i32 + 8 } else { 0 };
                 for t in tools {
-                    targets.push((*t, Rect::new(x, foot.y + 17, 40, 40)));
+                    targets.push((t, Rect::new(x, foot.y + 17, 40, 40)));
                     x += 44;
                 }
                 let menu = (s.menu && host).then(|| {
@@ -275,6 +294,7 @@ impl ChatScene {
                     identity: Some(identity),
                     menu,
                     settings: None,
+                    devices: vec![],
                     card: None,
                     targets,
                 }
@@ -296,6 +316,7 @@ impl ChatScene {
                     identity: None,
                     menu: None,
                     settings: None,
+                    devices: vec![],
                     card: None,
                     targets,
                 }
@@ -305,14 +326,26 @@ impl ChatScene {
         self.settings_box(s, &mut parts);
         Some(parts)
     }
-    /// The dock at the bottom of full screen, with its way back and out,
-    /// where it shows when it shows.
-    pub(super) fn dock_box(&self) -> (Rect, [(Target, Rect); 2]) {
+    /// The dock at the bottom of full screen, where it shows when it shows:
+    /// the Stop of each device in use, then the way back and out.
+    pub(super) fn dock_box(&self) -> (Rect, Vec<(Target, Rect)>) {
         let g = &self.geometry;
-        let r = Rect::new(g.w as i32 / 2 - 46, g.h as i32 - 14 - 50, 92, 50);
-        let exit = Rect::new(r.x + 5, r.y + 5, 40, 40);
-        let leave = Rect::new(r.x + 47, r.y + 5, 40, 40);
-        (r, [(Target::Exit, exit), (Target::Leave, leave)])
+        let stops = self.activity.session.as_deref().map(stops);
+        let stops = stops.unwrap_or_default();
+        // A line of 9 px with its space parts them.
+        let line = if stops.is_empty() { 0 } else { 9 };
+        let w = 8 + line + (stops.len() as i32 + 2) * DOCK;
+        let r = Rect::new((g.w as i32 - w) / 2, g.h as i32 - 14 - 50, w as u32, 50);
+        let mut x = r.x + 5;
+        let mut buttons = vec![];
+        for t in stops.into_iter().chain([Target::Exit, Target::Leave]) {
+            if t == Target::Exit {
+                x += line;
+            }
+            buttons.push((t, Rect::new(x, r.y + 5, 40, 40)));
+            x += DOCK;
+        }
+        (r, buttons)
     }
     /// The card over content that is loading or failed. A failure offers a
     /// reload and the way out.
@@ -384,6 +417,23 @@ impl ChatScene {
             rows.push((Target::CallVolume, track));
             y += 56;
         }
+        // A caption, then a row for each device it may ask for.
+        let mut devices = vec![];
+        let listed = s.body.devices();
+        if !listed.is_empty() {
+            y += RULE + CAPTION;
+            for (device, used) in listed {
+                let (lines, end) = device_words(device, used, row);
+                let h = 36.max(lines.len() as u32 * NAME + 4);
+                if used {
+                    let button =
+                        Rect::new(6 + end, y + (h as i32 - 28) / 2, row - 8 - end as u32, 28);
+                    rows.push((Target::StopListed(device), button));
+                }
+                devices.push((device, used, Rect::new(6, y, row, h)));
+                y += h as i32;
+            }
+        }
         let dock = 8 + 18 + dock_detail(w).len() as u32 * 16 + 8;
         rows.push((Target::DockAlways, Rect::new(6, y + 7, row, dock)));
         y += 7 + dock as i32;
@@ -405,10 +455,14 @@ impl ChatScene {
         };
         let bottom = self.geometry.h as i32 - 8 - h as i32;
         let r = Rect::new(x, y.clamp(8, bottom.max(8)), w, h);
-        for (t, at) in rows {
-            let at = Rect::new(r.x + at.x, r.y + at.y, at.width, at.height);
-            parts.targets.push((t, at));
-        }
+        let placed = |at: Rect| Rect::new(r.x + at.x, r.y + at.y, at.width, at.height);
+        parts
+            .targets
+            .extend(rows.into_iter().map(|(t, at)| (t, placed(at))));
+        parts.devices = devices
+            .into_iter()
+            .map(|(device, used, at)| (device, used, placed(at)))
+            .collect();
         parts.settings = Some(r);
     }
     /// What happens to the hosting when you leave.
@@ -980,6 +1034,13 @@ impl ChatScene {
             Target::Close | Target::Leave | Target::Quit => self.leave_activity(),
             Target::More => s.menu = !s.menu,
             Target::Settings => s.settings = !s.settings,
+            Target::Stop(device) | Target::StopListed(device) => {
+                s.body.stop_device(device);
+                // Its button goes with it.
+                if s.focus == Some(t) {
+                    s.focus = Some(Target::Settings);
+                }
+            }
             Target::DockAlways => {
                 // A refused write keeps the answer until the app closes.
                 let always = !always;
@@ -1112,6 +1173,10 @@ impl ChatScene {
             );
             s.rounded(d, 18, OVER);
             s.border(d, 18, 1, LINE);
+            let exit = parts.targets.iter().find(|(t, _)| *t == Target::Exit);
+            if let Some((_, r)) = exit.filter(|(_, r)| r.x > d.x + 5) {
+                s.fill(Rect::new(r.x - 6, d.y + 14, 1, 22), LINE);
+            }
         }
         self.paint_tools(s, &parts, session, &lit, &focus);
         if let Some(foot) = parts.foot {
@@ -1156,6 +1221,11 @@ impl ChatScene {
                 Target::Settings => "sliders",
                 Target::Sound if session.muted => "volumeCross",
                 Target::Sound => "sound",
+                Target::Stop(device) => {
+                    self.paint_stop(s, *device, *r, radius, lit(*t));
+                    focus(s, *t, *r, radius);
+                    continue;
+                }
                 _ => continue,
             };
             let on = *t == Target::Settings && session.settings;
@@ -1180,6 +1250,18 @@ impl ChatScene {
             );
             focus(s, *t, *r, radius);
         }
+    }
+    /// The Stop of a device in use, lit with a dot, as `.vc-btn.on.act-rec`.
+    fn paint_stop(&self, s: &mut Surface, device: Device, r: Rect, radius: u32, hover: bool) {
+        s.rounded(r, radius, if hover { OVER } else { BRAND });
+        let size = if r.width >= 40 { 18 } else { 16 };
+        let inset = (r.width as i32 - size as i32) / 2;
+        let ink = if hover { INK } else { ON_BRAND };
+        icon(s, device_icon(device), r.x + inset, r.y + inset, size, ink);
+        let (right, top) = if r.width >= 40 { (8, 7) } else { (4, 4) };
+        let dot = Rect::new(r.x + r.width as i32 - right - 7, r.y + top, 7, 7);
+        s.rounded(Rect::new(dot.x - 2, dot.y - 2, 11, 11), 6, OVER);
+        s.rounded(dot, 4, IN_USE);
     }
     /// What fills the content: the body, or the card over loading or a
     /// failure, and the line about the room over either. The window, the
@@ -1347,6 +1429,37 @@ impl ChatScene {
                 level,
             );
         }
+        if let Some((_, _, first)) = parts.devices.first() {
+            let top = first.y - CAPTION;
+            rule(s, top - 5);
+            // `.qm-caption`: 11 px at 600, its line box 8 px from the top.
+            let caption = web!("activities.devicesUsed");
+            let y = top + 8 + centred(11, 18);
+            Face::new(11, 600).draw(s, r.x + 14, y, caption, DIM);
+        }
+        for (device, used, row) in &parts.devices {
+            let middle = row.y + row.height as i32 / 2;
+            icon(s, device_icon(*device), row.x + 8, middle - 8, 16, BODY);
+            let (lines, end) = device_words(*device, *used, row.width);
+            let rest = NAME * (lines.len() as u32).saturating_sub(1);
+            let mut y = row.y + centred(13, row.height - rest);
+            for line in lines {
+                draw(s, row.x + 34, y, &line, 13, BODY);
+                y += NAME as i32;
+            }
+            let t = Target::StopListed(*device);
+            let Some(b) = at(t).filter(|_| *used) else {
+                let idle = web!("activities.deviceIdle");
+                let y = row.y + centred(12, row.height);
+                Face::new(12, 400).draw(s, row.x + end, y, idle, DIM);
+                continue;
+            };
+            s.rounded(b, 8, if lit(t) { OVER } else { SOFT });
+            let label = Face::new(12, 600);
+            let y = b.y + centred(12, b.height);
+            label.draw(s, b.x + 10, y, device_stop(*device), INK);
+            focus(s, t, b, 8);
+        }
         if let Some(row) = at(Target::DockAlways) {
             rule(s, row.y - 4);
             let name = web!("activities.dockAlways");
@@ -1391,7 +1504,8 @@ impl ChatScene {
             let rs = parts.targets.iter().filter(|(t, _)| ts.contains(t));
             rs.map(|(_, r)| *r).collect()
         };
-        let tools = of(&[Target::Sound, Target::Settings]);
+        // The settings end the tools.
+        let tools = of(&[Target::Settings]);
         let buttons = of(&[Target::Full, Target::Restore, Target::Hide]);
         if session.body.giphy()
             && let Some(from) = tools.iter().map(|r| r.x + r.width as i32).max()
@@ -1569,6 +1683,35 @@ impl ChatScene {
             }
         }
     }
+}
+/// A device's row in the settings, `row` wide: its name in the lines it
+/// takes, and where its Stop or the word that it is not in use begins.
+fn device_words(device: Device, used: bool, row: u32) -> (Vec<String>, i32) {
+    let right = if used {
+        Face::new(12, 600).width(device_stop(device)) + 20
+    } else {
+        Face::new(12, 400).width(web!("activities.deviceIdle"))
+    };
+    let end = row.saturating_sub(8 + right);
+    let lines = Face::regular(13).wrap(device_name(device), end.saturating_sub(34 + 10));
+    let lines = lines.filter(|l| !l.is_empty()).map(str::to_owned);
+    (lines.collect(), end as i32)
+}
+/// The Stop of each device the activity uses.
+fn stops(s: &Session) -> Vec<Target> {
+    let used = s.body.devices().into_iter().filter(|(_, used)| *used);
+    used.map(|(device, _)| Target::Stop(device)).collect()
+}
+/// The tools of a bar, in the web's order; one short of space leaves out the
+/// sound switch, which the settings hold too, but never a Stop.
+pub(super) fn tools(s: &Session, sound: bool) -> Vec<Target> {
+    let mut tools = vec![];
+    if sound {
+        tools.push(Target::Sound);
+    }
+    tools.extend(stops(s));
+    tools.push(Target::Settings);
+    tools
 }
 /// Tab through the app's stops, into the body and out of it again.
 fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {

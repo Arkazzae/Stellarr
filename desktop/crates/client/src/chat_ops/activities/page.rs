@@ -10,7 +10,9 @@ use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
+mod devices;
 mod gif;
+pub use devices::{Device, DeviceAsk, DeviceWord, device_push, level_push, stop_push};
 
 pub(super) const DOMAIN: &str =
     "Ta aktywność wymaga domeny aktywności, której aplikacja na komputer jeszcze nie obsługuje.";
@@ -220,6 +222,8 @@ impl Calls {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Local {
     Dock(DockAsk),
+    /// A device, by the number the host page gave its question.
+    Device(DeviceAsk, Device, u32),
 }
 /// What a page asks of the call dock over it (`session.shell.dock`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,15 +232,18 @@ pub enum DockAsk {
     Release,
     Peek,
 }
-/// `{"kind":"shell","dock":"hold"|"release"|"peek"}` → Some(Local::Dock(..)); anything else None.
+/// `{"kind":"shell","dock":"hold"|"release"|"peek"}` → Some(Local::Dock(..)), and the
+/// devices' requests; anything else None.
 pub fn local(body: &str) -> Option<Local> {
     // Every bridge request comes here first; a file's bytes are never parsed for it.
     if body.len() > 256 {
         return None;
     }
     let asked: Value = serde_json::from_str(body).ok()?;
-    if asked["kind"] != "shell" {
-        return None;
+    match asked["kind"].as_str()? {
+        "shell" => {}
+        "device" => return devices::asked(&asked),
+        _ => return None,
     }
     Some(Local::Dock(match asked["dock"].as_str()? {
         "hold" => DockAsk::Hold,

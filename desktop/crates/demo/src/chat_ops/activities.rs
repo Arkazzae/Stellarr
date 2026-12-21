@@ -10,8 +10,10 @@ use stellarr_ui::icons::draw as icon;
 
 mod access;
 mod body;
+mod consent;
 mod page;
 mod picker;
+mod question;
 mod quiz;
 mod rail;
 mod stage;
@@ -146,6 +148,8 @@ pub(super) struct Session {
     pub(super) menu: bool,
     pub(super) confirm: bool,
     pub(super) ending: bool,
+    /// It asks for a device and waits for the person's word.
+    consent: Option<consent::Consent>,
     /// Keys go to the activity.
     pub(super) focused: bool,
     focus: Option<window::Target>,
@@ -534,6 +538,7 @@ impl ChatScene {
             menu: false,
             confirm: false,
             ending: false,
+            consent: None,
             focused: true,
             focus: None,
             pressed: None,
@@ -702,6 +707,7 @@ impl ChatScene {
     /// stage says all three, and which activity it holds is kept here.
     pub(super) fn sync_body(&mut self) {
         self.sync_stage_activity();
+        self.sync_devices();
         self.follow_stage_keys();
         self.follow_rail_row();
         if self.activity.session.is_none() {
@@ -792,6 +798,10 @@ impl ChatScene {
             || self.card_rect().is_some_and(over)
     }
     pub(crate) fn activity_cursor(&self) -> Option<Cursor> {
+        // The question about a device lies over everything but a call coming in.
+        if self.consent_open() {
+            return self.consent_cursor();
+        }
         // The member menu is drawn over everything and takes input first.
         if self.shell.menu.is_some() || self.under_banner(self.pointer) {
             return None;

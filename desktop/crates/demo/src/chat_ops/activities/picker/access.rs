@@ -173,7 +173,7 @@ impl ChatScene {
             web!("activities.launchSolo").to_owned()
         }
     }
-    fn accessible_swap(&self, tree: &mut Snapshot, card: swap::Card) {
+    fn accessible_swap(&self, tree: &mut Snapshot, card: question::Card) {
         let p = self.activity.picker.as_ref().unwrap();
         let Some(swap) = &p.swap else { return };
         let others = self.others_inside(p);
@@ -183,22 +183,23 @@ impl ChatScene {
             .as_ref()
             .map_or("", |s| s.channel.as_str());
         let mut names = vec![
-            card.name.as_str(),
+            card.words.name.as_str(),
             swap.entry.name.as_str(),
             p.channel.as_str(),
             channel,
         ];
         names.extend(others.iter().map(String::as_str));
         let title = masked(card.title.join(" "), &names);
-        let about = masked(format!("{} {}", card.detail.join(" "), card.inside), &names);
+        let about = masked(
+            format!("{} {}", card.detail.join(" "), card.words.line),
+            &names,
+        );
         let question = holder(tree, At::Question, card.rect, Role::AlertDialog, &title);
         question.set_description(about);
         question.set_modal();
-        for (c, r, label) in [
-            (swap::Choice::Cancel, card.cancel, web!("common.cancel")),
-            (swap::Choice::Confirm, card.confirm, web!("activities.swap")),
-        ] {
-            stop(tree, At::Swap(c), r, Role::Button, label, swap.focus == c);
+        for (c, r, label) in card.answers() {
+            let focused = swap.answer.focus == c;
+            stop(tree, At::Swap(c), r, Role::Button, label, focused);
         }
     }
     /// Moves the keyboard to a target of the picker and scrolls it in.

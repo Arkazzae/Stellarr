@@ -7,10 +7,13 @@ use super::setup::Setup;
 use sound::Sound;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use stellarr_client::chat_ops::activities::{Caller, DockAsk, Local, local, volume_pushed};
+use stellarr_client::chat_ops::activities::{
+    Caller, Device, DeviceAsk, DockAsk, Local, level_push, local, volume_pushed,
+};
+use stellarr_client::voice::level::{Meter, Reading};
 use stellarr_client::voice::tap::{Kind, Tap};
 use stellarr_engine::{Engine, FromHelper, Open, Picture, ToHelper};
 
@@ -21,6 +24,8 @@ pub(super) const ON_DROP: Duration = Duration::from_secs(5);
 /// The same when the body went with a panic: the app is about to say it
 /// failed, and a page must not play on behind that.
 pub(super) const ON_PANIC: Duration = Duration::from_millis(300);
+/// How often a page hears the microphone's level, as on the web.
+const LEVEL: Duration = Duration::from_millis(50);
 
 /// Pump threads that have not ended yet, each with its helper.
 static PUMPS: AtomicUsize = AtomicUsize::new(0);
@@ -67,6 +72,8 @@ pub(super) enum Msg {
     Heard,
     Resize(Size),
     Send(ToHelper),
+    /// The page hears this meter's level from now on, or none.
+    Meter(Option<Arc<Meter>>),
     /// Close the helper, waiting this long for it.
     Stop(Duration),
 }
@@ -95,6 +102,11 @@ pub(super) enum Note {
     Fullscreen(bool),
     /// The page copied this text.
     Copied(String),
+    /// What the page wants of a device, by its question's number.
+    Device(DeviceAsk, Device, u32),
+    /// The microphone whose level the page hears opened (true), or did not
+    /// open or went.
+    Level(bool),
 }
 
 /// The page's state as the pump last heard it.
@@ -124,6 +136,9 @@ pub(super) struct Shared {
     /// The taps the page's sound went to, which a test takes from itself.
     #[cfg(test)]
     pub sounds: Mutex<Vec<Tap>>,
+    /// The pump's own queue, for a test to speak to the helper.
+    #[cfg(test)]
+    pub tx: Sender<Msg>,
 }
 
 impl Shared {
@@ -197,6 +212,7 @@ impl Run {
         caller: Option<Caller>,
         wake: Option<Waker>,
     ) -> Run {
+        let (tx, rx) = channel();
         let shared = Arc::new(Shared {
             picture: Mutex::new(Picture::default()),
             status: Mutex::new(Status::default()),
@@ -205,8 +221,9 @@ impl Run {
             wake,
             #[cfg(test)]
             sounds: Mutex::default(),
+            #[cfg(test)]
+            tx: tx.clone(),
         });
-        let (tx, rx) = channel();
         let (finished, done) = channel();
         let pump = Pump {
             setup,
@@ -216,6 +233,7 @@ impl Run {
             size: None,
             stopping: false,
             sound: Sound::new(open.volume),
+            meter: None,
         };
         let counted = Counted::new();
         let started = std::thread::Builder::new()
@@ -234,6 +252,9 @@ impl Run {
     }
     pub(super) fn resize(&self, size: Size) {
         let _ = self.tx.send(Msg::Resize(size));
+    }
+    pub(super) fn meter(&self, meter: Option<Arc<Meter>>) {
+        let _ = self.tx.send(Msg::Meter(meter));
     }
     pub(super) fn show(&self, shown: bool) {
         self.shared.shown.store(shown, Ordering::Relaxed);
@@ -270,6 +291,9 @@ struct Pump {
     /// The close is ours: the helper going away is no failure.
     stopping: bool,
     sound: Sound,
+    /// The microphone's level the page hears: whether it opened yet, and
+    /// when the page is told next.
+    meter: Option<(Arc<Meter>, bool, Instant)>,
 }
 
 impl Pump {
@@ -319,10 +343,11 @@ impl Pump {
         let _ = engine.send(&ToHelper::Open(Open { downloads, ..open }));
         self.drain(&engine, &events);
         let mut patience = ON_DROP;
-        for msg in &rx {
+        while let Some(msg) = self.next(&rx, &engine) {
             match msg {
                 Msg::Heard => self.drain(&engine, &events),
                 Msg::Resize(size) => self.resize(&engine, size),
+                Msg::Meter(meter) => self.meter = meter.map(|m| (m, false, Instant::now())),
                 Msg::Send(message) => {
                     if let ToHelper::Push { body } = &message
                         && let Some(level) = volume_pushed(body)
@@ -344,6 +369,48 @@ impl Pump {
         drop(engine);
         finish(profile);
         let _ = finished.send(());
+    }
+
+    /// The next message, with the microphone's level told in time meanwhile.
+    fn next(&mut self, rx: &Receiver<Msg>, engine: &Engine) -> Option<Msg> {
+        loop {
+            let Some((_, _, due)) = &self.meter else {
+                return rx.recv().ok();
+            };
+            let wait = due.saturating_duration_since(Instant::now());
+            // A busy queue holds no level up for longer than one message.
+            if wait.is_zero() {
+                self.measure(engine);
+                continue;
+            }
+            match rx.recv_timeout(wait) {
+                Ok(msg) => return Some(msg),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
+
+    /// Tells the page the microphone's level now.
+    fn measure(&mut self, engine: &Engine) {
+        let Some((meter, opened, due)) = &mut self.meter else {
+            return;
+        };
+        *due = Instant::now() + LEVEL;
+        match meter.read() {
+            Reading::Waiting => {}
+            Reading::Level(level) => {
+                if !std::mem::replace(opened, true) {
+                    self.shared.note(Note::Level(true));
+                }
+                let body = level_push(level);
+                let _ = engine.send(&ToHelper::Push { body });
+            }
+            Reading::Lost => {
+                self.meter = None;
+                self.shared.note(Note::Level(false));
+            }
+        }
     }
 
     fn resize(&mut self, engine: &Engine, size: Size) {
@@ -455,18 +522,20 @@ impl Pump {
             .get_or_insert_with(std::time::Instant::now);
     }
 
-    /// The dock is the app's and answered at once; every other request goes
-    /// to the room task, whose answer comes back through this queue.
+    /// The dock and the devices are the app's and answered at once; every
+    /// other request goes to the room task, whose answer comes back through
+    /// this queue. What the person says of a device follows as a push.
     fn bridge(&self, engine: &Engine, id: u64, body: String) {
-        if let Some(Local::Dock(ask)) = local(&body) {
-            match ask {
-                DockAsk::Hold => self
+        if let Some(asked) = local(&body) {
+            match asked {
+                Local::Dock(DockAsk::Hold) => self
                     .shared
                     .change(|s| !std::mem::replace(&mut s.held, true)),
-                DockAsk::Release => self
+                Local::Dock(DockAsk::Release) => self
                     .shared
                     .change(|s| std::mem::replace(&mut s.held, false)),
-                DockAsk::Peek => self.shared.note(Note::Peek),
+                Local::Dock(DockAsk::Peek) => self.shared.note(Note::Peek),
+                Local::Device(ask, device, id) => self.shared.note(Note::Device(ask, device, id)),
             }
             let body = "{}".into();
             let _ = engine.send(&ToHelper::Reply { id, ok: true, body });

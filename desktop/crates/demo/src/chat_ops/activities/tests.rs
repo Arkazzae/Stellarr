@@ -692,7 +692,7 @@ fn the_host_swaps_the_activity_after_a_question() {
     let card = c.swap_card().unwrap();
     assert!(card.title.join(" ").contains("Orbita"));
     assert!(card.detail.join(" ").contains("Kometa"));
-    assert!(card.inside.contains("Iga"));
+    assert!(card.words.line.contains("Iga"));
     shot(&c, "swap-1280");
     click(&mut c, card.cancel);
     assert!(c.swap_card().is_none());

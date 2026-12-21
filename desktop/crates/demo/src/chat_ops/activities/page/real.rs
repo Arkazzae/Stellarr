@@ -1,9 +1,9 @@
 //! The real engine behind a page, through the app's own session code:
 //! Orbita on a call's stage, in the room column and in full screen, a
-//! reload, and what the picture path costs. Needs the helper built in the
-//! target folder (or `STELLARR_ENGINE_HELPER`), the engine pack in
-//! `STELLARR_ENGINE_DIR`, `STELLARR_API_BIN` and `sqlite3`; Linux only,
-//! since it reads `/proc`.
+//! reload, the microphone's level a page asks for, and what the picture
+//! path costs. Needs the helper built in the target folder (or
+//! `STELLARR_ENGINE_HELPER`), the engine pack in `STELLARR_ENGINE_DIR`,
+//! `STELLARR_API_BIN` and `sqlite3`; Linux only, since it reads `/proc`.
 //! Shots go to `STELLARR_ACTIVITY_PPM`; numbers go to stderr as `REPORT`.
 #[path = "../../../../../engine-helper/tests/support/instance.rs"]
 mod instance;
@@ -317,6 +317,107 @@ fn a_self_signed_instance_shows_its_page_only_with_the_key_of_its_pin() {
         switches.iter().map(accepts).collect::<Vec<_>>(),
         [false, true]
     );
+    drop(c);
+    let end = Instant::now() + Duration::from_secs(10);
+    while profiles(&dir) > 0 {
+        assert!(Instant::now() < end, "profiles left behind");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "needs the helper, the engine pack and STELLARR_API_BIN"]
+fn the_microphones_level_reaches_a_page_the_person_lets_hear_it() {
+    let instance = Instance::start();
+    let dir = folder("media");
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine-helper/tests/media");
+    let install = instance.install_with(&package, "media", &instance::sdk());
+    let launch = instance.launch(&install);
+    let (mut c, _) = scene(1280, 760, Some(engine(&dir, &instance)));
+    let watch = setup(&c).watch.clone();
+    in_call(&mut c);
+    let (handle, _rx, mut calls) = Handle::page_fixture("room-1", &install, "Media");
+    let page = View::Playing(CALL.into(), handle, playing(page_of(&launch, 0)));
+    deliver(&mut c, page);
+    // The page's own words, each once in the order it says them.
+    let mut read = 0;
+    let mut hears = |c: &mut ChatScene, line: &str| {
+        until_for(c, line, START, |_| {
+            answer(&instance, &launch, &mut calls);
+            let lines = watch.lines(1);
+            let Some(at) = lines[read..].iter().position(|l| l == line) else {
+                return false;
+            };
+            read += at + 1;
+            true
+        })
+    };
+    hears(&mut c, r#"media ready ["cameraTile","microphoneLevel"]"#);
+    let area = content(&c);
+    let button = |x: i32| Rect::new(area.x + x, area.y + 40, 1, 1);
+    let asks = |c: &mut ChatScene| {
+        click(c, button(70));
+        until_for(c, "the question", START, |c| c.consent_open());
+    };
+    // Enter keeps to the harmless answer.
+    asks(&mut c);
+    shot(&c, "media-consent");
+    c.event(Event::Key(Key::Enter), 0);
+    hears(
+        &mut c,
+        r#"media refused ["microphoneLevel","Permission denied."]"#,
+    );
+    asks(&mut c);
+    let allow = c.consent_card().unwrap().confirm;
+    click(&mut c, allow);
+    hears(&mut c, r#"media open "microphoneLevel""#);
+    // What the call's microphone hears, and nothing of it while muted.
+    let meter = c.voice.as_mut().unwrap().activity_level(true).unwrap();
+    let speak = |c: &mut ChatScene, muted: bool| {
+        let v = c.voice.as_mut().unwrap();
+        if v.muted != muted {
+            v.mute();
+        }
+    };
+    speak(&mut c, false);
+    let on = Arc::new(AtomicBool::new(true));
+    let voice = std::thread::spawn({
+        let on = on.clone();
+        move || {
+            while on.load(Ordering::SeqCst) {
+                meter.hear(0.5);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    });
+    hears(&mut c, "media level 0.5");
+    speak(&mut c, true);
+    hears(&mut c, "media level 0");
+    speak(&mut c, false);
+    hears(&mut c, "media level 0.5");
+    shot(&c, "media-level");
+    // Stopped with the button beside the activity's tools.
+    let stop = window::Target::Stop(Device::MicrophoneLevel);
+    let at = target(&c, stop).expect("its Stop");
+    click(&mut c, at);
+    hears(&mut c, r#"media ended ["microphoneLevel","stopped"]"#);
+    assert!(target(&c, stop).is_none());
+    on.store(false, Ordering::SeqCst);
+    voice.join().unwrap();
+    // Neither device itself is ever the page's. A computer without one says
+    // so instead; the engine's own test has devices to refuse.
+    click(&mut c, button(550));
+    let raw = || {
+        let mut lines = watch.lines(1);
+        lines.retain(|l| l.starts_with("media raw "));
+        lines
+    };
+    until_for(&mut c, "both devices", START, |_| {
+        answer(&instance, &launch, &mut calls);
+        raw().len() == 2
+    });
+    assert!(!raw().iter().any(|l| l.contains("granted")), "{:?}", raw());
     drop(c);
     let end = Instant::now() + Duration::from_secs(10);
     while profiles(&dir) > 0 {

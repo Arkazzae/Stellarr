@@ -6,8 +6,9 @@
 //! body the input the stage passes on, at the same place in the window.
 //! Off the call's view the activity runs on out of sight. Leaving the call
 //! leaves its activity, as the web's `ActivitiesProvider` does.
+use super::consent::device_stop;
 use super::window::{
-    Parts, Target, id_face, keep_call_volume, leave_face, leave_label, slide, volume_at,
+    Parts, Target, id_face, keep_call_volume, leave_face, leave_label, slide, tools, volume_at,
 };
 use super::*;
 use crate::shell::{ActivityBar, SlotInput, SlotKey, StageActivity};
@@ -37,6 +38,7 @@ fn title(s: &Session, t: Target) -> &'static str {
         Target::More => web!("activities.more"),
         Target::Change => web!("activities.change"),
         Target::End => web!("activities.endForAll"),
+        Target::Stop(device) | Target::StopListed(device) => device_stop(device),
         _ => "",
     }
 }
@@ -146,6 +148,7 @@ impl ChatScene {
             identity: None,
             menu: None,
             settings: None,
+            devices: vec![],
             card: None,
             targets: vec![],
         };
@@ -173,10 +176,11 @@ impl ChatScene {
         let left = row.x;
         let limit = bar.call.map_or(leave_x, |(l, _)| l) - 12;
         let room = (limit - left).max(0) as u32;
-        let tools: &[Target] = if room >= 50 + 8 + 84 {
-            &[Target::Sound, Target::Settings]
+        let all = tools(s, true);
+        let tools = if room >= 50 + 8 + all.len() as u32 * 44 - 4 {
+            all
         } else {
-            &[Target::Settings]
+            tools(s, false)
         };
         let tools_w = tools.len() as u32 * 44 - 4;
         let text = if bar.width <= 400 {
@@ -200,7 +204,7 @@ impl ChatScene {
             x += id_w as i32 + 8;
         }
         for t in tools {
-            targets.push((*t, Rect::new(x, mid - 20, 40, 40)));
+            targets.push((t, Rect::new(x, mid - 20, 40, 40)));
             x += 44;
         }
         parts.menu = (s.menu && host).then(|| {
@@ -531,7 +535,7 @@ impl ChatScene {
             .activity
             .session
             .as_mut()
-            .filter(|s| s.voice() && !s.confirm)
+            .filter(|s| s.voice() && !s.confirm && s.consent.is_none())
         else {
             return;
         };

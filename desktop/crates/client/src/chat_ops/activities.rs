@@ -13,7 +13,8 @@ mod stream;
 #[cfg(any(test, feature = "fixtures"))]
 pub use page::Calls;
 pub use page::{
-    Caller, DockAsk, DockState, Local, Page, Reply, dock_push, local, volume_push, volume_pushed,
+    Caller, Device, DeviceAsk, DeviceWord, DockAsk, DockState, Local, Page, Reply, device_push,
+    dock_push, level_push, local, stop_push, volume_push, volume_pushed,
 };
 pub use quiz::{Board, Move};
 

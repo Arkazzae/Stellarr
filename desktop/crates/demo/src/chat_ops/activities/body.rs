@@ -20,6 +20,9 @@
 //! - `asks` is what the frame tells the host after the fact: a new picture,
 //!   the focus leaving it at an edge, `shell.dock.peek()`, a download saved,
 //!   the page's own full screen and what it copied;
+//! - `question`, `answer`, `devices` and `stop_device` are the frame's
+//!   `ask` and `onDevices`: a device it asks for, the person's word on it,
+//!   and the ones in use with their stop;
 //! - `pointer_lock` is the browser holding the pointer for the frame's
 //!   `requestPointerLock`, which the app does with the system's pointer.
 //!
@@ -30,6 +33,8 @@
 //! and coming up before what a press means, but never Esc, Tab, a paste or
 //! the call's shortcuts.
 use super::*;
+use stellarr_client::chat_ops::activities::Device;
+use stellarr_client::voice::level::Meter;
 
 /// Where the focus went after a Tab inside a body.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -165,6 +170,28 @@ pub(crate) trait Body: Send {
     fn giphy(&self) -> bool {
         false
     }
+    /// The devices it may ask for, in the web's order, and whether each is in
+    /// use now.
+    fn devices(&self) -> Vec<(Device, bool)> {
+        vec![]
+    }
+    /// The device it asks the person for, with the question's number.
+    fn question(&self) -> Option<(Device, u32)> {
+        None
+    }
+    /// The person's answer to that question.
+    fn answer(&mut self, _device: Device, _yes: bool) {}
+    /// The person stopped a device it uses.
+    fn stop_device(&mut self, _device: Device) {}
+    /// It hears the microphone's level, or waits to.
+    fn measures(&self) -> bool {
+        false
+    }
+    /// The meter it hears while it `measures`; none where there is no
+    /// microphone to hear.
+    fn meter(&mut self, _meter: Option<Arc<Meter>>) {}
+    /// Whether the call's own camera is on.
+    fn call_camera(&mut self, _on: bool) {}
     /// Stops what runs for it, waiting up to `patience`: for the app's exit.
     /// Dropping a body stops it without waiting.
     fn stop(&mut self, _patience: std::time::Duration) {}

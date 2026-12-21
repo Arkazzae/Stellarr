@@ -438,6 +438,10 @@ impl ChatScene {
 
     fn accessible_chat(&self, tree: &mut Snapshot) {
         use Control::*;
+        // A question about an activity's device lies over everything.
+        if self.consent_open() && !self.in_popout() {
+            return self.accessible_activity(tree);
+        }
         if self.menu_here() {
             return self.accessible_menu(tree);
         }

@@ -140,6 +140,7 @@ impl ChatScene {
         };
         let order = self.session_order(&parts);
         let full = self.activity_mode() == Some(Mode::Full);
+        let first = self.dock_box().1[0].0;
         let s = self.activity.session.as_mut().unwrap();
         if s.focus != Some(Target::Body) {
             return false;
@@ -147,7 +148,7 @@ impl ChatScene {
         if full && !s.dock {
             // Full screen's own stops are on the dock, which comes up.
             s.dock = true;
-            s.focus = Some(if next { Target::Exit } else { Target::Leave });
+            s.focus = Some(if next { first } else { Target::Leave });
             return true;
         }
         let n = order.len();

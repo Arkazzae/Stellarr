@@ -4,6 +4,7 @@
 //! own activity's row in the rail is read with the rail (`rail.rs`).
 //! Labels are the web client's. Names from packages and people pass the
 //! filter channel rows pass.
+use super::consent::{device_name, device_stop};
 use super::window::{Parts, Target as Bar};
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access, public_text};
@@ -28,7 +29,8 @@ pub(super) enum At {
     /// Words that are read, by their place among them.
     Text(usize),
     Picker(picker::Target),
-    Swap(swap::Choice),
+    Swap(question::Choice),
+    Consent(question::Choice),
     Bar(Bar),
     /// A stop inside the body, by its place in its Tab order.
     Inside(usize),
@@ -115,6 +117,10 @@ pub(super) fn stop<'a>(
 
 impl ChatScene {
     pub(crate) fn activity_layer(&self) -> Layer {
+        // The question about a device lies over all of it.
+        if self.consent_open() {
+            return Layer::Alone;
+        }
         // Drawn over the activity, and over the rest too.
         if self.appearance.open
             || self.tools.is_open()
@@ -148,6 +154,9 @@ impl ChatScene {
         (self.activity_mode() == Some(Mode::Room)).then(|| self.room_column())
     }
     pub(crate) fn accessible_activity(&self, tree: &mut Snapshot) {
+        if self.consent_open() {
+            return self.accessible_consent(tree);
+        }
         if self.picker_shown() {
             return self.accessible_picker(tree);
         }
@@ -168,11 +177,20 @@ impl ChatScene {
             return false;
         }
         let shown = self.picker_shown();
+        let consent = self.activity.session.as_mut();
+        let consent = consent.and_then(|s| s.consent.as_mut());
+        if let Some(open) = consent {
+            let At::Consent(c) = at else {
+                return false;
+            };
+            open.answer.focus = c;
+            return true;
+        }
         let moved = match at {
             At::Picker(t) => self.focus_picker(t),
             At::Swap(c) => match self.activity.picker.as_mut().and_then(|p| p.swap.as_mut()) {
                 Some(swap) if shown => {
-                    swap.focus = c;
+                    swap.answer.focus = c;
                     true
                 }
                 _ => false,
@@ -294,6 +312,11 @@ impl ChatScene {
                 }
             }
         }
+        for (device, _, row) in parts.devices.iter().filter(|(_, used, _)| !used) {
+            let idle = web!("activities.deviceIdle");
+            let words = format!("{}: {idle}", device_name(*device));
+            lines.say(tree, *row, &words);
+        }
         let focus = s.focus.filter(|_| s.focused || mode == Mode::Full);
         let mut targets = parts.targets.clone();
         if mode == Mode::Full && parts.dock.is_none() {
@@ -349,6 +372,24 @@ impl ChatScene {
                 let names = [s.presence.successor.as_str(), s.handle.title.as_str()];
                 lines.say(tree, note, &masked(self.handover(), &names));
             }
+        }
+    }
+
+    fn accessible_consent(&self, tree: &mut Snapshot) {
+        let session = self.activity.session.as_ref();
+        let consent = session.and_then(|s| s.consent.as_ref());
+        let (Some(card), Some(consent)) = (self.consent_card(), consent) else {
+            return;
+        };
+        let names = [card.words.name.as_str()];
+        let title = masked(card.title.join(" "), &names);
+        let about = format!("{} {}", card.detail.join(" "), card.words.line);
+        let question = holder(tree, At::Question, card.rect, Role::AlertDialog, &title);
+        question.set_description(about);
+        question.set_modal();
+        for (c, r, label) in card.answers() {
+            let focused = consent.answer.focus == c;
+            stop(tree, At::Consent(c), r, Role::Button, label, focused);
         }
     }
 
@@ -419,5 +460,6 @@ fn bar_label(s: &Session, t: Bar, title: &str) -> Option<(Role, String)> {
         Bar::DockAlways => Some((Role::CheckBox, web!("activities.dockAlways").to_owned())),
         Bar::Reload | Bar::Retry => button(web!("activities.reload")),
         Bar::VoiceSettings => button(web!("activities.voiceSettings")),
+        Bar::Stop(device) | Bar::StopListed(device) => button(device_stop(device)),
     }
 }

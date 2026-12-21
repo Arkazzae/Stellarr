@@ -1,0 +1,172 @@
+//! The person's say over the devices an activity asks for, as the web's
+//! `ActivityHost` gives it: a question with the app's own card before one
+//! opens, over everything and in full screen too, and what the voice side
+//! gives or takes away meanwhile. The Stop beside the activity's tools and
+//! the list in its settings are the bar's (`window.rs`).
+use super::question::{Answering, Card, Choice, Words};
+use super::*;
+use stellarr_client::chat_ops::activities::Device;
+
+/// The question open now, by its device and the page's number for it.
+pub(super) struct Consent {
+    device: Device,
+    id: u32,
+    pub(super) answer: Answering,
+    /// The activity had the keyboard, which it gets back after.
+    keys: bool,
+}
+
+/// A device's name, its icon and the words of its Stop.
+pub(super) fn device_name(device: Device) -> &'static str {
+    match device {
+        Device::CameraTile => web!("activities.device.cameraTile"),
+        Device::MicrophoneLevel => web!("activities.device.microphoneLevel"),
+    }
+}
+pub(super) fn device_icon(device: Device) -> &'static str {
+    match device {
+        Device::CameraTile => "camera",
+        Device::MicrophoneLevel => "wave",
+    }
+}
+pub(super) fn device_stop(device: Device) -> &'static str {
+    match device {
+        Device::CameraTile => web!("activities.stopCamera"),
+        Device::MicrophoneLevel => web!("activities.stopMicrophoneLevel"),
+    }
+}
+
+impl ChatScene {
+    /// Keeps the activity's devices and the voice side in step: the level it
+    /// hears, the call's camera, and the question it has open. An activity
+    /// that went leaves none of them behind.
+    pub(super) fn sync_devices(&mut self) {
+        let session = self.activity.session.as_mut();
+        let measures = session.as_ref().is_some_and(|s| s.body.measures());
+        let mut camera = false;
+        let mut meter = None;
+        if let Some(v) = self.voice.as_mut() {
+            meter = v.activity_level(measures);
+            camera = v.current.is_some() && v.camera() && !v.preview_only();
+        }
+        let Some(s) = session else {
+            return;
+        };
+        s.body.meter(meter);
+        s.body.call_camera(camera);
+        let asked = s.body.question();
+        if asked == s.consent.as_ref().map(|c| (c.device, c.id)) {
+            return;
+        }
+        let kept = s.consent.take().is_some_and(|c| c.keys);
+        match asked {
+            Some((device, id)) => {
+                let keys = kept || s.body.focused();
+                // The question has the keyboard, and the pointer if the
+                // activity held it.
+                s.body.blur();
+                s.consent = Some(Consent {
+                    device,
+                    id,
+                    answer: Answering::new(),
+                    keys,
+                })
+            }
+            None if kept => s.body.take_keys(),
+            None => {}
+        }
+    }
+    /// The question about a device is open, over everything of the window.
+    pub(crate) fn consent_open(&self) -> bool {
+        let session = self.activity.session.as_ref();
+        session.is_some_and(|s| s.consent.is_some())
+    }
+    /// Over an incoming call, the one thing drawn over the question.
+    fn over_incoming(&self, at: Option<(i32, i32)>) -> bool {
+        at.is_some_and(|(x, y)| self.banner().is_some_and(|(r, ..)| r.contains(x, y)))
+    }
+    /// The pointer's shape while the question is open.
+    pub(super) fn consent_cursor(&self) -> Option<Cursor> {
+        let card = self.consent_card()?;
+        (!self.over_incoming(self.pointer)).then(|| card.cursor(self.pointer))
+    }
+    pub(super) fn consent_card(&self) -> Option<Card> {
+        let s = self.activity.session.as_ref()?;
+        let consent = s.consent.as_ref()?;
+        let name = &s.handle.title;
+        let (title, detail, line, confirm, cancel) = match consent.device {
+            Device::CameraTile => (
+                tr_fmt!(
+                    "Pokazać kamerę w {}?",
+                    "Show your camera in {}?",
+                    "Zeigen Sie Ihre Kamera in {}",
+                    name
+                ),
+                web!("activities.consent.cameraDetail"),
+                web!("activities.consent.cameraSubject"),
+                web!("activities.consent.cameraAllow"),
+                web!("activities.consent.cameraDeny"),
+            ),
+            Device::MicrophoneLevel => (
+                tr_fmt!(
+                    "Udostępnić poziom mikrofonu w {}?",
+                    "Share your microphone level with {}?",
+                    "Mikrofonpegel für {} freigeben?",
+                    name
+                ),
+                web!("activities.consent.levelDetail"),
+                web!("activities.consent.levelSubject"),
+                web!("activities.consent.levelAllow"),
+                web!("activities.consent.levelDeny"),
+            ),
+        };
+        let words = Words {
+            title,
+            detail: detail.into(),
+            install: s.handle.install.clone(),
+            name: name.clone(),
+            line: line.into(),
+            cancel,
+            confirm,
+        };
+        Some(Card::new(words, (self.geometry.w, self.geometry.h)))
+    }
+    /// The question takes every event while it is open, but for the pointer
+    /// over an incoming call, which is drawn over it.
+    pub(crate) fn consent_event(&mut self, event: &Event) -> bool {
+        let Some(card) = self.consent_card() else {
+            return false;
+        };
+        let at = match event {
+            Event::Move(x, y) => Some((*x, *y)),
+            Event::Leave => None,
+            _ => self.pointer,
+        };
+        let pointed = matches!(event, Event::Move(..) | Event::Down | Event::Up);
+        if pointed && self.over_incoming(at) {
+            return false;
+        }
+        self.pointer = at;
+        let hit = at.and_then(|xy| card.hit(xy));
+        let Some(s) = self.activity.session.as_mut() else {
+            return false;
+        };
+        let Some(consent) = s.consent.as_mut() else {
+            return false;
+        };
+        let device = consent.device;
+        if let Some(choice) = consent.answer.event(event, hit) {
+            s.body.answer(device, choice == Choice::Confirm);
+            self.sync_body();
+        }
+        // The window losing the keyboard concerns the rest of it too.
+        !matches!(event, Event::Blur)
+    }
+    pub(crate) fn paint_consent(&self, s: &mut Surface) {
+        if let Some(card) = self.consent_card() {
+            let session = self.activity.session.as_ref();
+            let consent = session.and_then(|s| s.consent.as_ref());
+            self.paint_question(s, &card, consent.map(|c| c.answer.focus));
+        }
+    }
+}
