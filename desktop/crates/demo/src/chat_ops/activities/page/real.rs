@@ -414,7 +414,16 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
         "REPORT motion first picture {} ms after the body was made",
         first.as_millis()
     );
-    assert!(received > 0 && helper > 0);
+    // A page that repaints every frame and is heard at less than half the
+    // engine's rate stalled somewhere: say where it was.
+    if received as f64 / seconds < 30.0 {
+        let console = watch.console.lock().unwrap().clone();
+        panic!(
+            "the page stalled at {received} frames in {seconds:.1} s\nconsole: {console:?}\nhelper:\n{}",
+            helper_log(&dir)
+        );
+    }
+    assert!(helper > 0);
     drop(c);
     // The helper closes on its own thread; its profile goes last.
     let end = Instant::now() + Duration::from_secs(10);
