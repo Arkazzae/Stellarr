@@ -1,149 +1,15 @@
 use super::*;
-use stellarr_client::chat_ops::{
-    admin::Role,
-    moderation::{Member, Task, View},
-};
-#[derive(Clone)]
-pub(super) struct Target {
-    member: Member,
-    roles: Arc<Vec<Role>>,
-    assign: bool,
-    kick: bool,
-    ban: bool,
-}
-pub(super) fn task(name: impl Into<String>, value: Task) -> Choice {
-    run(name, Op::Moderate(value))
-}
+use stellarr_client::chat_ops::moderation::{Task, View};
 pub(super) fn confirm(name: impl Into<String>, value: Task) -> Choice {
     let title = name.into();
     (title.clone(), Pick::Confirm(title, value))
 }
 impl Tools {
-    pub(super) fn moderation(&mut self, view: View, me: &str) {
+    pub(super) fn moderation(&mut self, view: View) {
         match view {
-            View::Members(members, roles, permissions) => {
-                let can = |key: &str| permissions.iter().any(|k| k == key || k == "administrator");
-                let roles = Arc::new(roles);
-                let choices: Vec<_> = members
-                    .into_iter()
-                    .filter(|m| m.user.id != me)
-                    .filter_map(|member| {
-                        let role = roles.iter().find(|r| r.id == member.role_id)?;
-                        if role.is_owner {
-                            return None;
-                        }
-                        Some((
-                            format!("{}   ·   {}", member.user.display_name, role.name),
-                            Pick::Member(Box::new(Target {
-                                member,
-                                roles: roles.clone(),
-                                assign: can("manageMembers"),
-                                kick: can("moderateMembers"),
-                                ban: can("manageBans"),
-                            })),
-                        ))
-                    })
-                    .collect();
-                self.show(
-                    if choices.is_empty() {
-                        tr!(
-                            "Brak innych członków",
-                            "No other members",
-                            "Keine weiteren Mitglieder"
-                        )
-                    } else {
-                        web!("srv.audit.kind.members")
-                    },
-                    "",
-                    choices,
-                )
-            }
-            View::Invites(invites) => {
-                let mut choices = vec![];
-                for item in invites {
-                    let tag: String = item.id.chars().take(8).collect();
-                    choices.push((
-                        tr_fmt!(
-                            "Kopiuj · {tag} · {} · użycia {}",
-                            "Copy · {tag} · {} · uses {}",
-                            "Kopieren · {tag} · {} · genutzt {}",
-                            item.created_by_name,
-                            item.uses
-                        ),
-                        Pick::Copy(item.url.clone()),
-                    ));
-                    choices.push(confirm(
-                        tr_fmt!(
-                            "Unieważnij · {tag} · {} · użycia {}",
-                            "Revoke · {tag} · {} · uses {}",
-                            "Widerrufen · {tag} · {} · genutzt {}",
-                            item.created_by_name,
-                            item.uses
-                        ),
-                        Task::Revoke(item.id),
-                    ));
-                }
-                self.show(
-                    if choices.is_empty() {
-                        tr!(
-                            "Brak aktywnych zaproszeń",
-                            "No active invites",
-                            "Keine aktiven Einladungen"
-                        )
-                    } else {
-                        web!("srv.audit.kind.invites")
-                    },
-                    "",
-                    choices,
-                )
-            }
-            View::Created(invite) => self.show(
-                tr!(
-                    "Utworzono zaproszenie",
-                    "Invite created",
-                    "Einladung erstellt"
-                ),
-                "",
-                vec![(
-                    tr!(
-                        "Kopiuj link do zaproszenia",
-                        "Copy invite link",
-                        "Einladungslink kopieren"
-                    )
-                    .into(),
-                    Pick::Copy(invite.url),
-                )],
-            ),
-            View::Bans(bans) => {
-                let choices: Vec<_> = bans
-                    .into_iter()
-                    .map(|b| {
-                        confirm(
-                            tr_fmt!(
-                                "Odblokuj {}   ·   {}",
-                                "Unban {}   ·   {}",
-                                "{} entsperren   ·   {}",
-                                b.display_name,
-                                b.reason
-                            ),
-                            Task::Unban(b.user_id),
-                        )
-                    })
-                    .collect();
-                self.show(
-                    if choices.is_empty() {
-                        tr!("Brak blokad", "No bans", "Keine Sperren")
-                    } else {
-                        tr!(
-                            "Zablokowani członkowie",
-                            "Banned members",
-                            "Gesperrte Mitglieder"
-                        )
-                    },
-                    "",
-                    choices,
-                )
-            }
+            // Only the server settings sheet reads these lists, and it takes
+            // its own answers first.
+            View::Members(..) | View::Invites(_) | View::Created(_) | View::Bans(_) => {}
             // A confirmed kick, ban or invite closes its card, as on the web.
             View::Done => *self = Self::default(),
             View::ChannelDeleted => self.show(
@@ -152,51 +18,6 @@ impl Tools {
                 vec![],
             ),
         }
-    }
-    pub(super) fn member(&mut self, t: Target) {
-        let user = t.member.user;
-        let mut choices = vec![];
-        if t.assign {
-            for role in t
-                .roles
-                .iter()
-                .filter(|r| !r.is_owner && r.id != t.member.role_id)
-            {
-                choices.push(confirm(
-                    tr_fmt!(
-                        "Zastąp role: {} → {}",
-                        "Replace roles: {} → {}",
-                        "Rollen ersetzen: {} → {}",
-                        user.display_name,
-                        role.name
-                    ),
-                    Task::Assign(user.id.clone(), role.id.clone()),
-                ));
-            }
-        }
-        if t.kick {
-            choices.push(confirm(
-                tr_fmt!(
-                    "Usuń z serwera · {}",
-                    "Kick from server · {}",
-                    "Vom Server entfernen · {}",
-                    user.display_name
-                ),
-                Task::Kick(user.id.clone()),
-            ))
-        }
-        if t.ban {
-            choices.push(confirm(
-                tr_fmt!(
-                    "Zablokuj · {}",
-                    "Ban · {}",
-                    "Sperren · {}",
-                    user.display_name
-                ),
-                Task::Ban(user.id, String::new()),
-            ))
-        }
-        self.show(user.display_name, "", choices)
     }
     pub(super) fn confirmation(&mut self, title: String, task: Task, width: u32) {
         if matches!(task, Task::SendInvite(..)) {

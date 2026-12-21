@@ -110,8 +110,8 @@ pub(super) async fn exercise(reader: &mut Reader, channel: String, role: String)
         .await;
     reader
         .operation(
-            Op::Admin(Request::Menu),
-            |v| matches!(v,ResultView::Admin(Panel::Menu(m)) if !m.sections.contains(&other)),
+            Op::Admin(Request::Sheet),
+            |v| matches!(v,ResultView::Admin(Panel::Sheet(c)) if !c.menu.sections.contains(&other)),
         )
         .await;
     reader

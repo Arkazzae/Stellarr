@@ -1110,18 +1110,9 @@ macro_rules! web {
     ("sounds.inCall") => { tr!("W rozmowie", "In a call", "In einem Anruf") };
     ("sounds.soundboardVolumeDetail") => { tr!("Jak głośno grają klipy z soundboardu, Twoje i cudze. Głośności rozmowy nie zmienia.", "How loud soundboard clips play, yours and others'. The call volume stays as it is.", "Wie laute Tantantantrinschen spielen, Ihre und andere. Das Anrufvolumen bleibt so, wie es ist.") };
     ("srv.audit.empty") => { tr!("Nic jeszcze nie zapisano.", "Nothing has been recorded yet.", "Bisher wurde noch nichts aufgezeichnet.") };
-    ("srv.audit.f.channels") => { tr!("Kanały", "Channels", "Kanäle") };
-    ("srv.audit.f.color") => { tr!("Kolor", "Color", "Farbe") };
-    ("srv.audit.f.description") => { tr!("Opis", "Description", "Beschreibung") };
     ("srv.audit.f.name") => { tr!("Nazwa", "Name", "Name") };
-    ("srv.audit.f.section") => { tr!("Sekcja", "Section", "Bereich") };
-    ("srv.audit.f.topic") => { tr!("Temat", "Topic", "Thema") };
-    ("srv.audit.kind.invites") => { tr!("Zaproszenia", "Invites", "Einladungen") };
-    ("srv.audit.kind.members") => { tr!("Członkowie", "Members", "Mitglieder") };
-    ("srv.audit.kind.roles") => { tr!("Role", "Roles", "Rollen") };
     ("srv.audit.kind.server") => { tr!("Serwer", "Server", "Server") };
     ("srv.audit.older") => { tr!("Wczytaj starsze", "Load older", "Ältere Einträge laden") };
-    ("srv.audit.v.noSection") => { tr!("Bez sekcji", "Not in a section", "Nicht in einem Abschnitt") };
     ("srv.bans.empty") => { tr!("Nikt nie jest zbanowany. Możesz zbanować kogoś w zakładce Członkowie, menu obok imienia.", "Nobody is banned. You can ban someone from Members, with the menu beside their name.", "Niemand ist gesperrt. Unter „Mitglieder“ können Sie eine Person über das Menü neben ihrem Namen sperren.") };
     ("srv.bans.title") => { tr!("Zbanowani", "Banned", "Gesperrt") };
     ("srv.bans.unban") => { tr!("Odbanuj", "Unban", "Sperre aufheben") };
@@ -1334,7 +1325,6 @@ macro_rules! web {
     ("voice.eq.compression") => { tr!("Kompresja", "Compression", "Kompression") };
     ("voice.inputMode") => { tr!("Tryb mikrofonu", "Input mode", "Eingabemodus") };
     ("voice.manageSounds") => { tr!("Zarządzaj dźwiękami", "Manage sounds", "Sounds verwalten") };
-    ("voice.mediaSessionChannel") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
     ("voice.microphone") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
     ("voice.noise.activeBrowser") => { tr!("redukcja przeglądarki", "browser noise reduction", "Browser-Rauschunterdrückung") };
     ("voice.noise.browser") => { tr!("Przeglądarki", "Browser", "Browser") };

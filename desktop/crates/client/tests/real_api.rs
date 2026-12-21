@@ -1123,7 +1123,7 @@ async fn native_settings() {
             |r| matches!(r,ResultView::Theme(Some(theme)) if *theme==custom),
         )
         .await;
-    reader.operation(Op::Admin(Request::Menu),|r|matches!(r,ResultView::Admin(Panel::Menu(m)) if m.permissions.iter().any(|k|k=="manageChannels"))).await;
+    reader.operation(Op::Admin(Request::Sheet),|r|matches!(r,ResultView::Admin(Panel::Sheet(c)) if c.menu.permissions.iter().any(|k|k=="manageChannels"))).await;
     reader
         .operation(
             Op::Admin(Request::Account),

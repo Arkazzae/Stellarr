@@ -27,7 +27,6 @@ pub enum Request {
     Webhooks(webhooks::Action),
     Bots(bots::Action),
     Access(access::Action),
-    Menu,
     Sheet,
     Visibility(bool),
     Account,
@@ -67,7 +66,6 @@ pub enum Panel {
     Webhooks(webhooks::View),
     Bots(std::sync::Arc<bots::Catalogue>),
     Access(access::View),
-    Menu(Menu),
     Sheet(Box<Context>),
     Account(Account),
     Roles(Vec<Role>),
@@ -451,11 +449,6 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         Webhooks(action)=>Panel::Webhooks(webhooks::execute(api,scope,action).await?),
         Bots(action)=>Panel::Bots(bots::execute(api,scope,action).await?),
         Access(action)=>Panel::Access(access::execute(api,scope,action).await?),
-        Menu=>{
-            let m:self::Menu=read(get("bootstrap")).await?;
-            if m.server.id!=api.server || m.user.id!=scope.user_id || m.channels.iter().any(|c|!valid_id(&c.id)){return Err(INVALID)}
-            Panel::Menu(m)
-        }
         Sheet=>{
             use super::moderation::{Task,View as Moderated};
             let raw:Value=read(get("bootstrap")).await?;

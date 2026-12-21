@@ -18,7 +18,6 @@ mod memo;
 mod moderation;
 pub(crate) mod person;
 mod rail;
-mod security;
 mod servers;
 mod settings;
 pub(crate) mod sheet;
@@ -92,25 +91,17 @@ enum Pick {
     OpenWeb(String),
     Memo(memo::Step),
     Board(Box<board::Step>),
-    AccountSecurity,
-    Ownership(Box<admin::ownership::Step>),
     Asset(Box<admin::assets::Step>),
-    VoiceMember(Box<admin::voice_members::Step>),
-    Order(Box<admin::order::Step>),
-    Webhook(Box<admin::webhooks::Step>),
     Info,
-    Bots(Box<admin::bots::Step>),
     Servers(servers::Step),
     Import(servers::import::Step),
     Activity(Box<activities::Step>),
     Agenda(Box<agenda::Step>),
-    Member(Box<moderation::Target>),
     Confirm(String, Task),
     Apply(Task),
     Browse,
     Edit(Box<admin::Edit>),
     Submit(Box<admin::Edit>),
-    Permission(&'static str, &'static str),
     Run(Op),
     Poll,
     Field(usize),
@@ -169,7 +160,6 @@ pub(super) struct Tools {
     agenda: Option<Box<agenda::Sheet>>,
     memo: memo::Memo,
     board: board::State,
-    permissions: Vec<String>,
     files: Vec<PathBuf>,
     upload_target: Option<usize>,
     thread: Option<(usize, String)>,
@@ -837,7 +827,7 @@ impl ChatScene {
                     "Dateiübertragung abgebrochen."
                 ))
             }
-            ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
+            ResultView::Moderated(view) => self.tools.moderation(view),
             ResultView::Servers(view) => servers::show(&mut self.tools, view),
             ResultView::Security(_) => {}
             ResultView::Activity(_) => unreachable!(),
@@ -1129,41 +1119,12 @@ impl ChatScene {
                 self.tools = Tools::default();
                 return;
             }
-            Pick::VoiceMember(step) => {
-                admin::voice_members::choose(&mut self.tools, *step, self.geometry.w);
-                return;
-            }
             Pick::Asset(step) => {
                 self.tools.selected = i;
                 self.choose_asset(*step);
                 return;
             }
-            Pick::Ownership(step) => {
-                admin::ownership::choose(&mut self.tools, *step, self.geometry.w);
-                return;
-            }
-            Pick::Order(step) => {
-                admin::order::show(&mut self.tools, *step, self.geometry.w);
-                return;
-            }
-            Pick::Webhook(step) => {
-                if let Some(value) = admin::webhooks::choose(
-                    &mut self.tools,
-                    *step,
-                    self.geometry.w,
-                    self.voice.as_ref().is_some_and(|v| {
-                        v.source() == Some(stellarr_client::voice::Source::Screen)
-                    }),
-                ) {
-                    self.action = Some(Action::Copy(value));
-                }
-                return;
-            }
             Pick::Info => return,
-            Pick::Bots(step) => {
-                admin::bots::choose(&mut self.tools, *step, self.geometry.w);
-                return;
-            }
             Pick::Activity(step) => {
                 self.activity_step(*step);
                 return;
@@ -1249,10 +1210,6 @@ impl ChatScene {
                         self.open_server_create();
                     }
                 }
-                return;
-            }
-            Pick::AccountSecurity => {
-                self.open_security(crate::settings_security::Page::Login);
                 return;
             }
             Pick::Run(op @ (Op::Pins | Op::Threads)) => {
@@ -1353,10 +1310,6 @@ impl ChatScene {
                 self.tools.editor_form(edit);
                 return;
             }
-            Pick::Permission(key, label) => {
-                self.tools.permission(i, key, label);
-                return;
-            }
             Pick::Submit(edit) => match self.tools.request(&edit) {
                 Ok(r) => Op::Admin(r),
                 Err(e) => {
@@ -1364,10 +1317,6 @@ impl ChatScene {
                     return;
                 }
             },
-            Pick::Member(t) => {
-                self.tools.member(*t);
-                return;
-            }
             Pick::Confirm(title, task) => {
                 self.tools.confirmation(title, task, self.geometry.w);
                 return;
