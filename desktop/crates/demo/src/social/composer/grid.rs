@@ -3,7 +3,7 @@ use stellarr_client::images::emoji::Catalog;
 use stellarr_ui::icons::draw as icon;
 type Control = (Button, Rect, &'static str);
 
-fn headings() -> [&'static str; 11] {
+fn headings() -> [&'static str; 12] {
     [
         web!("emoji.server"),
         tr!(
@@ -20,6 +20,7 @@ fn headings() -> [&'static str; 11] {
         tr!("Symbole", "Symbols", "Symbole"),
         tr!("Flagi", "Flags", "Flaggen"),
         tr!("Wyniki", "Results", "Ergebnisse"),
+        web!("emoji.recent"),
     ]
 }
 
@@ -33,6 +34,10 @@ pub(super) struct Grid {
     step: i32,
     cells: Vec<(usize, i32)>,
     sections: Vec<(usize, i32)>,
+    /// The recents' cells stand after every other, each for the table's
+    /// or the server's cell it repeats, so a cell is never in two places.
+    first_recent: usize,
+    recent: Vec<usize>,
     pub(super) buttons: Vec<Control>,
     offset: i32,
     max: i32,
@@ -78,7 +83,15 @@ impl Grid {
             }
             pos += items.len().div_ceil(cols) as i32 * step + 8;
         };
+        let first_recent = EMOJI.len() + t.emoji.len();
+        let mut recent = vec![];
         if t.text.body.trim().is_empty() {
+            // A recent the server since deleted drops out; two full rows at
+            // most, never a ragged third.
+            recent = t.recent.iter().filter_map(|v| t.cell_of(v)).collect();
+            recent.truncate(cols * 2);
+            let ids: Vec<usize> = (first_recent..first_recent + recent.len()).collect();
+            section(RECENT, &ids);
             let mut ids = Vec::with_capacity(t.emoji.len() + 100);
             ids.extend(EMOJI.len()..EMOJI.len() + t.emoji.len());
             section(0, &ids);
@@ -112,14 +125,23 @@ impl Grid {
                 ),
             );
         }
-        let rail_step = (body.height / GROUPS.len() as u32).clamp(1, 32);
-        for (g, &glyph) in GROUPS.iter().enumerate() {
-            if g == 0 && t.emoji.is_empty() {
-                continue;
-            }
+        // The rail lists the sections there are, from the top.
+        let rail: Vec<(usize, &'static str)> = (!recent.is_empty())
+            .then_some((RECENT, RECENT_MARK))
+            .into_iter()
+            .chain(
+                GROUPS
+                    .iter()
+                    .enumerate()
+                    .filter(|&(g, _)| g != 0 || !t.emoji.is_empty())
+                    .map(|(g, &glyph)| (g, glyph)),
+            )
+            .collect();
+        let rail_step = (body.height / rail.len() as u32).clamp(1, 32);
+        for (k, &(g, glyph)) in rail.iter().enumerate() {
             buttons.push((
                 Button::Category(g),
-                Rect::new(x + 4, body.y + g as i32 * rail_step as i32, 32, rail_step),
+                Rect::new(x + 4, body.y + k as i32 * rail_step as i32, 32, rail_step),
                 glyph,
             ));
         }
@@ -158,8 +180,12 @@ impl Grid {
                     }
                 })
             });
+        let shown = |i: usize| match i.checked_sub(first_recent) {
+            Some(k) => recent.get(k).copied().unwrap_or(i),
+            None => i,
+        };
         if let Some(i) = active
-            && let Some(code) = t.emoji.get(i.wrapping_sub(EMOJI.len()))
+            && let Some(code) = t.emoji.get(shown(i).wrapping_sub(EMOJI.len()))
         {
             buttons.push((Button::Preview(code.clone()), foot, "image"));
         }
@@ -173,10 +199,19 @@ impl Grid {
             step,
             cells,
             sections,
+            first_recent,
+            recent,
             buttons,
             offset,
             max,
             active,
+        }
+    }
+    /// The table's or the server's cell that cell `i` shows.
+    pub(super) fn cell(&self, i: usize) -> usize {
+        match i.checked_sub(self.first_recent) {
+            Some(k) => self.recent.get(k).copied().unwrap_or(i),
+            None => i,
         }
     }
     fn scroll(&self, p: &mut Panel, pos: i32) {
@@ -322,6 +357,7 @@ impl Grid {
         }
         let body = self.body;
         let glyph = |s: &mut Surface, i: usize, x: i32, y: i32| {
+            let i = self.cell(i);
             if let Some(row) = EMOJI.get(i) {
                 draw(s, x - width(row.0, 20) as i32 / 2, y - 13, row.0, 20, INK);
             } else if let Some(name) = t.emoji.get(i - EMOJI.len())
@@ -406,6 +442,7 @@ impl Grid {
         s.fill(Rect::new(r.x, y, r.width, 1), LINE);
         if let Some(i) = self.active {
             glyph(s, i, r.x + 24, y + 21);
+            let i = self.cell(i);
             let code = EMOJI
                 .get(i)
                 .map(|row| format!(":{}:", row.1))
@@ -473,6 +510,68 @@ fn emoji_anchoring_search_scroll_and_keyboard() {
         picker.event(&Event::Up, r);
         assert!(!picker.is_open());
     }
+}
+
+#[test]
+fn recents_come_first_in_two_rows_and_lead_to_their_own_emoji() {
+    let r = Rect::new(66, 52, 820, 648);
+    let mut picker = EmojiPicker::default();
+    picker.server(vec![":sun:".into()]);
+    // A server emoji since deleted drops out; a heart without the emoji
+    // presentation mark is still the table's heart.
+    let list: Vec<String> = [":sun:", "😀", ":gone:", "❤"].map(String::from).into();
+    picker.recent(&list);
+    picker.open();
+    let grid = Grid::new(&picker.panel, r);
+    assert_eq!(grid.sections[0], (RECENT, 0));
+    let heart = EMOJI.iter().position(|e| e.0 == "❤️").unwrap();
+    let shown: Vec<usize> = grid.cells[..3].iter().map(|&(i, _)| grid.cell(i)).collect();
+    assert_eq!(shown, [EMOJI.len(), 0, heart]);
+    // The section after it starts the server's own, so nothing repeats
+    // inside one section, and each cell is one place.
+    assert_eq!(grid.sections[1].0, 0);
+    let mut ids: Vec<usize> = grid.cells.iter().map(|c| c.0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), grid.cells.len());
+    // The rail leads with its mark.
+    let rail: Vec<_> = grid
+        .buttons
+        .iter()
+        .filter(|(b, ..)| matches!(b, Button::Category(_)))
+        .collect();
+    assert!(rail[0].0 == Button::Category(RECENT) && rail[0].2 == RECENT_MARK);
+    assert!(rail[1].0 == Button::Category(0));
+    // Enter takes the first recent, the server's sun.
+    assert_eq!(
+        picker.event(&Event::Key(Key::Enter), r).as_deref(),
+        Some(":sun:")
+    );
+    // Two full rows at most.
+    let many: Vec<String> = EMOJI.iter().take(40).map(|e| e.0.to_owned()).collect();
+    picker.recent(&many);
+    picker.open();
+    let grid = Grid::new(&picker.panel, r);
+    let first_server = grid
+        .cells
+        .iter()
+        .position(|&(i, _)| i == EMOJI.len())
+        .unwrap();
+    assert_eq!(first_server, grid.cols * 2);
+    // A search shows only its results, and no recents.
+    picker.event(&Event::Text("sun".into()), r);
+    let grid = Grid::new(&picker.panel, r);
+    assert!(grid.sections.iter().all(|(g, _)| *g != RECENT));
+    // None yet: no section and no mark.
+    let mut picker = EmojiPicker::default();
+    picker.open();
+    let grid = Grid::new(&picker.panel, r);
+    assert_ne!(grid.sections[0].0, RECENT);
+    assert!(
+        grid.buttons
+            .iter()
+            .all(|(b, ..)| *b != Button::Category(RECENT))
+    );
 }
 
 #[test]

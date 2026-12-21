@@ -569,6 +569,7 @@ macro_rules! web {
     ("e2ee.unlock.title") => { tr!("Odblokuj szyfrowane rozmowy", "Unlock encrypted conversations", "Verschlüsselte Unterhaltungen entsperren") };
     ("e2ee.unlock.working") => { tr!("Sprawdzam…", "Checking…", "Wird geprüft…") };
     ("emoji.open") => { tr!("Emoji", "Emoji", "Emoji") };
+    ("emoji.recent") => { tr!("Często używane", "Frequently used", "Häufig verwendet") };
     ("emoji.search") => { tr!("Szukaj emoji", "Search emoji", "Suche Emoji") };
     ("emoji.server") => { tr!("Emoji serwera", "Server emoji", "Server-Emoji") };
     ("event.cancel") => { tr!("Odwołaj wydarzenie", "Cancel the event", "Veranstaltung absagen") };

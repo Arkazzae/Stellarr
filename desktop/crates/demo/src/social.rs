@@ -811,6 +811,7 @@ impl ChatScene {
             View::Emoji(values) => {
                 if p.current().is_some_and(|c| p.can_call(c)) && p.security.is_none() {
                     p.extra.emoji(values);
+                    p.extra.recent(&self.entries.recent);
                 }
             }
             View::Preview(room, file, picture) => {

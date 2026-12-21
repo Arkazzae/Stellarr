@@ -48,8 +48,9 @@ struct Picking {
 
 #[derive(Default)]
 pub(crate) struct Entries {
-    /// Reactions this device added, newest first.
-    recent: Vec<String>,
+    /// Emoji this device reacted with or picked, newest first: the quick
+    /// row's and every picker's recents.
+    pub(crate) recent: Vec<String>,
     /// Where they are kept between runs; tests keep them in memory.
     recent_file: Option<std::path::PathBuf>,
     /// The quick row as the toolbars last drew it (`keepPlaces`).
@@ -358,7 +359,7 @@ impl ChatScene {
         let mine = row.reactions().any(|(e, _, mine)| e == emoji && mine);
         let id = row.id(i);
         if !mine {
-            self.remember_reaction(emoji);
+            self.remember_emoji(emoji);
         }
         if self.live.is_none() {
             // The demo keeps its hearts on the row.

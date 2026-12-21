@@ -469,6 +469,7 @@ impl ChatScene {
             return false;
         };
         if let Some(value) = self.emoji.event(e, area) {
+            self.remember_emoji(&value);
             self.insert_bio(&value)
         }
         if let Some(source) = self.emoji.take_preview() {

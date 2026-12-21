@@ -72,23 +72,31 @@ impl ChatScene {
         });
         keep_places(next, &self.entries.quick)
     }
-    pub(crate) fn remember_reaction(&mut self, emoji: &str) {
+    /// Counts `emoji` as just used, from a reaction or from any picker, as
+    /// the web's `pushRecentEmoji` does.
+    pub(crate) fn remember_emoji(&mut self, emoji: &str) {
         let recent = &mut self.entries.recent;
         recent.retain(|e| e != emoji);
         recent.insert(0, emoji.to_owned());
         recent.truncate(RECENT);
-        self.entries.quick = self.quick_reactions();
+        self.share_recents();
         if let Some(file) = &self.entries.recent_file {
             // One that cannot be written still holds until the app quits.
             let _ = stellarr_client::recent_reactions::keep(file, &self.entries.recent);
         }
+    }
+    /// The quick row and the pickers' next openings follow the recents.
+    fn share_recents(&mut self) {
+        self.entries.quick = self.quick_reactions();
+        self.entries.picker.recent(&self.entries.recent);
+        self.emoji.recent(&self.entries.recent);
     }
     /// Keeps the recent reactions in `file` from now on, starting from
     /// the list it holds, as the web keeps them in the browser.
     pub fn recent_reactions(&mut self, file: Option<std::path::PathBuf>) {
         if let Some(path) = &file {
             self.entries.recent = stellarr_client::recent_reactions::read(path);
-            self.entries.quick = self.quick_reactions();
+            self.share_recents();
         }
         self.entries.recent_file = file;
     }

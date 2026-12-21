@@ -3,6 +3,10 @@ use super::emoji::EMOJI;
 use super::*;
 use grid::Grid;
 const GROUPS: [&str; 10] = ["🧩", "😀", "👋", "🐾", "🍔", "⚽", "✈️", "💡", "💠", "🏳️"];
+/// The section of what this device picked last, before the server's own.
+const RECENT: usize = 11;
+/// Its mark on the rail.
+const RECENT_MARK: &str = "🕘";
 fn fold(s: &str) -> String {
     s.trim()
         .trim_matches(':')
@@ -27,6 +31,8 @@ pub(super) struct Composer {
     mode: Mode,
 
     emoji: Vec<String>,
+    /// What this device picked last, newest first (`readRecentEmoji`).
+    recent: Vec<String>,
     scroll: usize,
     text: Draft,
 }
@@ -48,6 +54,23 @@ impl Composer {
         self.nonce = stellarr_client::new_message_id();
         self.mode = Mode::Emoji;
         self.scroll = 0;
+    }
+    /// The grid shows `list` as its recents from now on.
+    pub(super) fn recent(&mut self, list: &[String]) {
+        self.recent = list.to_vec();
+    }
+    /// The cell of emoji `value`: the server's own by its code, or the
+    /// table's by its glyph, with or without the emoji presentation mark.
+    fn cell_of(&self, value: &str) -> Option<usize> {
+        let plain = |s: &str| s.replace('\u{fe0f}', "");
+        self.emoji
+            .iter()
+            .position(|n| n == value)
+            .map(|k| EMOJI.len() + k)
+            .or_else(|| {
+                let v = plain(value);
+                EMOJI.iter().position(|r| r.0 == value || plain(r.0) == v)
+            })
     }
     fn items(&self) -> Vec<(usize, String)> {
         match self.mode {
@@ -119,6 +142,7 @@ impl ChatScene {
                 self.social.hover = None;
                 self.social.home.focus = None;
             }
+            Some(Button::Item(i)) => self.composer_action(Button::Item(grid.cell(i))),
             Some(b) => self.composer_action(b),
             _ => {}
         }
@@ -153,15 +177,17 @@ impl ChatScene {
                 return;
             }
             Button::Item(i) if matches!(tool.mode, Mode::Emoji) && allowed => {
-                if let Some(v) = EMOJI.get(i).map(|p| p.0).or_else(|| {
-                    tool.emoji
-                        .get(i.saturating_sub(EMOJI.len()))
-                        .map(String::as_str)
-                }) {
-                    p.field.insert(v);
-                    p.retry = None;
-                    *tool = Composer::default()
-                }
+                let Some(v) = EMOJI
+                    .get(i)
+                    .map(|p| p.0.to_owned())
+                    .or_else(|| tool.emoji.get(i.saturating_sub(EMOJI.len())).cloned())
+                else {
+                    return;
+                };
+                p.field.insert(&v);
+                p.retry = None;
+                p.extra = Composer::default();
+                self.remember_emoji(&v);
                 return;
             }
             _ => return,
@@ -340,6 +366,9 @@ fn preview_direct_message_bar() {
 pub(crate) struct EmojiPicker {
     panel: Box<Panel>,
     server: Vec<String>,
+    /// The recents the next opening shows; an open grid keeps its own so
+    /// nothing moves under the pointer.
+    recent: Vec<String>,
     preview: Option<String>,
 }
 impl EmojiPicker {
@@ -350,6 +379,11 @@ impl EmojiPicker {
         self.preview = None;
         *self.panel = Default::default();
         self.panel.extra.emoji(self.server.clone());
+        self.panel.extra.recent(&self.recent);
+    }
+    /// What this device picked last, for the next opening.
+    pub(crate) fn recent(&mut self, list: &[String]) {
+        self.recent = list.to_vec();
     }
     pub fn is_open(&self) -> bool {
         self.panel.extra.open()
@@ -399,6 +433,7 @@ impl EmojiPicker {
             }
             Button::Category(g) => grid.category(p, g),
             Button::Item(i) => {
+                let i = grid.cell(i);
                 let value = EMOJI
                     .get(i)
                     .map(|p| p.0.to_owned())

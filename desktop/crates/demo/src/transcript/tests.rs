@@ -259,6 +259,27 @@ fn recent_reactions_outlive_the_app_in_their_file() {
 }
 
 #[test]
+fn a_composer_pick_is_a_recent_the_reaction_picker_offers_first() {
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", "emil", "Hej")]);
+    c.event(Event::Text("Hej ".into()), 0);
+    c.emoji.open();
+    c.event(Event::Text("uśmiech".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.room().draft.body.ends_with("😀"));
+    assert_eq!(c.entries.recent, ["😀"]);
+    assert_eq!(c.quick_reactions()[0], "😀");
+    // The reaction picker opens with it first: Enter reacts with it.
+    c.take_action();
+    c.open_reaction_picker(0, None);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(_, Op::React(id, e, true))) if id == "a" && e == "😀"
+    ));
+}
+
+#[test]
 fn reduced_motion_shows_and_hides_the_toolbar_at_once() {
     let mut c = scene(1280, 800);
     c.images.reduce = true;

@@ -510,6 +510,7 @@ impl ChatScene {
         }
         if self.emoji.is_open() {
             if let Some(value) = self.emoji.event(&event, self.picker_area()) {
+                self.remember_emoji(&value);
                 if self.insert_thread_emoji(&value) {
                     return true;
                 }

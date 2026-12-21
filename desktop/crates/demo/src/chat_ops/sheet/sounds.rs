@@ -665,7 +665,8 @@ impl ChatScene {
         {
             // Server emoji are pictures; a sound's symbol is a character.
             if !value.starts_with(':') && units(&value) <= GLYPH_LIMIT {
-                d.glyph = value;
+                d.glyph = value.clone();
+                self.remember_emoji(&value);
             }
         }
         if let Some(source) = self.emoji.take_preview() {
