@@ -258,8 +258,8 @@ impl Decoder {
             &format!("scale={width}:{height}"),
             "-pix_fmt",
             "yuv420p",
-            "-fps_mode",
-            "passthrough",
+            // No -fps_mode, which FFmpeg before 5.1 refuses: the frames'
+            // times go up by one each, so none is repeated or dropped.
             // The raw writer's frame threads keep each picture until the
             // next frame comes, so a still screen would show the one
             // before.
