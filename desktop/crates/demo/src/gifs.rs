@@ -27,8 +27,18 @@ struct Clip {
     picture: Option<Picture>,
     index: usize,
     next: Option<u64>,
+    /// Unique to this clip's pictures, so the GPU keeps each frame once.
+    serial: u64,
 }
+static CLIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 impl Clip {
+    fn new(picture: Option<Picture>) -> Self {
+        Self {
+            picture,
+            serial: CLIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            ..Default::default()
+        }
+    }
     fn draw(&self, s: &mut Surface, r: Rect, crop: bool) {
         let Some(f) = self.picture.as_ref().and_then(|p| p.frames.get(self.index)) else {
             return;
@@ -44,8 +54,15 @@ impl Clip {
             w,
             h,
         );
+        let picture = stellarr_ui::paint::Picture {
+            id: self.serial.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ self.index as u64,
+            version: self.serial,
+            width: f.width,
+            height: f.height,
+            rgba: &f.rgba,
+        };
         s.with_clip(r, |s| {
-            s.bitmap(dst, f.width, f.height, &f.rgba, false);
+            s.kept_bitmap(dst, picture, false);
         });
     }
     fn size(&self) -> usize {
@@ -247,13 +264,7 @@ impl ChatScene {
                         }
                     }
                     let picture = picture.filter(|p| !p.frames.is_empty());
-                    b.visible.insert(
-                        key,
-                        Clip {
-                            picture,
-                            ..Default::default()
-                        },
-                    );
+                    b.visible.insert(key, Clip::new(picture));
                 }
             }
             _ => {}
@@ -435,18 +446,15 @@ impl ChatScene {
         for item in &self.gifs.picker.as_ref().unwrap().items {
             self.gifs.visible.insert(
                 item.id.clone(),
-                Clip {
-                    picture: Some(Picture {
-                        frames: vec![stellarr_client::images::Frame {
-                            width: 280,
-                            height: 168,
-                            rgba: rgba.clone(),
-                            delay_ms: 0,
-                        }],
-                        poster_only: false,
-                    }),
-                    ..Default::default()
-                },
+                Clip::new(Some(Picture {
+                    frames: vec![stellarr_client::images::Frame {
+                        width: 280,
+                        height: 168,
+                        rgba: rgba.clone(),
+                        delay_ms: 0,
+                    }],
+                    poster_only: false,
+                })),
             );
         }
         self.tick_gifs(1)
