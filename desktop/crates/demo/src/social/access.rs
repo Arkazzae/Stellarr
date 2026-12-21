@@ -279,7 +279,7 @@ impl ChatScene {
                 tr_fmt!(
                     "Odrzuć zaproszenie od {name}",
                     "Decline invite from {name}",
-                    "Ablehnen der {name}"
+                    "Einladung von {name} ablehnen"
                 )
             }
             Button::Run(Op::Decline(_)) => web!("dm.decline").into(),

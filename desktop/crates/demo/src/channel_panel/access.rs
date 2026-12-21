@@ -102,7 +102,7 @@ impl ChatScene {
                     let label = tr_fmt!(
                         "Odepnij wiadomość od {}",
                         "Unpin message from {}",
-                        "Entpin Nachricht von {}",
+                        "Anheftung der Nachricht von {} lösen",
                         name
                     );
                     (Role::Button, label)
