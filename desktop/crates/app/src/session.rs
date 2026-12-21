@@ -69,6 +69,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::SendFailed(..)
         | Update::Lookup(..)
         | Update::ThreadMetadata(..)
+        | Update::Threads(..)
         | Update::ThreadChanged(..)
         | Update::Scheduled(_)
         | Update::Post(_)
@@ -1713,6 +1714,13 @@ impl Session {
                     && let Some(chat) = &mut self.chat
                 {
                     chat.thread_metadata(i, &message)
+                }
+            }
+            Update::Threads(channel, threads) => {
+                if let Some(i) = self.ids.iter().position(|id| id == &channel)
+                    && let Some(chat) = &mut self.chat
+                {
+                    chat.channel_threads(i, threads)
                 }
             }
             Update::ThreadChanged(channel, removed) => {

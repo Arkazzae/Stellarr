@@ -194,6 +194,13 @@ impl ChatScene {
         }
         self.refresh();
     }
+    /// The threads of a channel as the worker read them on its own. The rail's
+    /// own request, if one is on its way, was sent later and answers for more.
+    pub fn channel_threads(&mut self, i: usize, threads: Vec<stellarr_client::chat_ops::Thread>) {
+        if self.threads.rail == Some(i) && !self.threads.busy {
+            self.rail_result(ResultView::Threads(threads))
+        }
+    }
     pub(super) fn rail_result(&mut self, result: ResultView) {
         let t = &mut self.threads;
         t.busy = false;

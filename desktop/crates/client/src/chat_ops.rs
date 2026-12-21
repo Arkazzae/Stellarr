@@ -202,7 +202,7 @@ fn verify(channel: &str, rows: &[Message]) -> ResultWire<()> {
     }
 }
 
-pub(crate) async fn catalogue(api: &Api, channel: &str) -> ResultWire<ResultView> {
+pub(crate) async fn catalogue(api: &Api, channel: &str) -> ResultWire<Vec<Thread>> {
     if !valid_id(channel) {
         return Err(INVALID);
     }
@@ -214,7 +214,7 @@ pub(crate) async fn catalogue(api: &Api, channel: &str) -> ResultWire<ResultView
     )
     .await?;
     order_threads(channel, &mut threads)?;
-    Ok(ResultView::Threads(threads))
+    Ok(threads)
 }
 
 fn order_threads(channel: &str, threads: &mut [Thread]) -> ResultWire<()> {
@@ -676,7 +676,7 @@ pub(crate) async fn run(
             verify(channel, &rows.messages)?;
             return Ok(ResultView::Rows(rows.messages, None));
         }
-        Op::Threads => return catalogue(api, channel).await,
+        Op::Threads => return catalogue(api, channel).await.map(ResultView::Threads),
         Op::Thread(id) => {
             return Ok(ResultView::Thread(
                 id.clone(),

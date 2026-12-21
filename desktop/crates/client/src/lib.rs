@@ -203,6 +203,9 @@ pub enum Event {
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
     Lookup(String, u64, chat_ops::ResultView),
+    /// The threads of a channel, whole and in the rail's order. Every channel
+    /// sends its own once a session starts, and again when some were missed.
+    Threads(String, Vec<chat_ops::Thread>),
     ThreadChanged(String, Option<String>),
     ThreadMetadata(String, String),
     Voice(voice::Update),

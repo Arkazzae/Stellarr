@@ -162,6 +162,8 @@ struct Rail {
     /// Channels with unread messages, the open one left out as the app does.
     counts: BTreeMap<String, u32>,
     open: String,
+    /// The lists of threads it was handed, in order, by their channel.
+    threads: Vec<(String, Vec<String>)>,
     direct: u64,
     inbox: Option<u64>,
     live: bool,
@@ -183,6 +185,7 @@ impl Rail {
             wake,
             counts: BTreeMap::new(),
             open: String::new(),
+            threads: vec![],
             direct: 0,
             inbox: None,
             live: false,
@@ -202,6 +205,10 @@ impl Rail {
                 }
                 Event::Unread(id, n) => {
                     self.counts.insert(id, n);
+                }
+                Event::Threads(id, list) => {
+                    self.threads
+                        .push((id, list.into_iter().map(|t| t.root.id).collect()));
                 }
                 Event::Social(Direct::Sync(list)) => {
                     self.direct = list.conversations.iter().map(|c| c.unread).sum();
@@ -431,4 +438,63 @@ async fn unread_counts_follow_other_sessions_and_a_lost_connection() {
     let left = times[1..].iter().filter(|at| moment(at) > mark).count() as u32;
     let counts = [(a, 1), (b, 1), (c, 1), (d, 60), (e, left)];
     rail.shows("read while messages come", &counts).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "uses a disposable loopback API"]
+async fn threads_are_listed_at_the_start_and_again_where_a_gap_hid_a_change() {
+    let world = world().await;
+    let (host, home, first) = (&world.host, &world.home, &world.first);
+    let mut channels = vec![];
+    for name in ["a", "b", "c"] {
+        channels.push(host.channel(home, name).await);
+    }
+    let [a, b, c] = &channels[..] else {
+        unreachable!()
+    };
+    let start = async |channel: &str| {
+        let root = host.post(home, channel, "root").await["id"].take();
+        let reply =
+            json!({"content":"reply","replyToMessageId":root,"clientMessageId":new_message_id()});
+        let path = format!("/api/channels/{channel}/messages");
+        host.call("POST", &path, home, reply).await;
+        root.as_str().unwrap().to_owned()
+    };
+    world.reader.marks(home).await;
+    let (in_a, in_b) = (start(a).await, start(b).await);
+    host.post(home, c, "alone").await;
+    let line = Line::to(&world.server).await;
+    let mut rail = Rail::start(&line.origin, &world.password);
+    let listed = |rail: &Rail, channel: &str| {
+        let of = rail.threads.iter().filter(|(id, _)| id == channel);
+        of.map(|(_, list)| list.clone()).collect::<Vec<_>>()
+    };
+
+    // Every channel is listed once, whether or not anyone opens it.
+    rail.until("the threads", |rail| rail.threads.len() >= 4)
+        .await;
+    rail.shows("the counts", &[(a, 2), (b, 2), (c, 1)]).await;
+    assert_eq!(listed(&rail, first), [Vec::<String>::new()]);
+    assert_eq!(listed(&rail, a), [[in_a]]);
+    assert_eq!(listed(&rail, b), [[in_b.clone()]]);
+    assert_eq!(listed(&rail, c), [Vec::<String>::new()]);
+
+    // A second thread is made while the client is away. Of the channels that
+    // are not open, only that one is read again.
+    rail.threads.clear();
+    line.up.send_replace(false);
+    rail.until("the lost connection", |rail| rail.lost).await;
+    let second = start(b).await;
+    line.up.send_replace(true);
+    rail.shows("after the gap", &[(a, 2), (b, 4), (c, 1)]).await;
+    rail.until("the new thread", |rail| rail.threads.len() >= 2)
+        .await;
+    let mut again = listed(&rail, b);
+    assert_eq!(again.len(), 1);
+    again[0].sort();
+    let mut both = [in_b, second];
+    both.sort();
+    assert_eq!(again[0], both);
+    assert_eq!(listed(&rail, first).len(), 1);
+    assert_eq!(rail.threads.len(), 2, "{:?}", rail.threads);
 }

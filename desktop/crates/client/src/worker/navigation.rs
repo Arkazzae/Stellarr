@@ -164,7 +164,8 @@ impl Chat<'_> {
             self.marks.retain(&ids);
         }
         for id in ids.iter().filter(|id| !self.ids.contains(id)) {
-            self.catchup.add(id);
+            self.catchup.add(catchup::Ask::Count(id.clone()));
+            self.catchup.add(catchup::Ask::Threads(id.clone()));
         }
         self.ids = ids;
         self.layout = order::navigation(data);

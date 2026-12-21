@@ -718,6 +718,9 @@ impl Chat<'_> {
             } else {
                 None
             };
+            if self.catchup.reading_threads(channel) {
+                self.catchup.add(catchup::Ask::Threads(channel.into()));
+            }
             self.out
                 .emit(Event::ThreadChanged(channel.into(), removed))
                 .await;
@@ -972,7 +975,7 @@ impl Chat<'_> {
         let mut rehydrate = !self.cache.is_empty();
         let mut disconnected = false;
         let mut joined = false;
-        // The channels that are not open are counted once a connection.
+        // What every channel is read for starts once a connection.
         let mut counted = false;
         let period = Duration::from_secs(30);
         let mut repair = interval_at(Instant::now() + period, period);
@@ -1051,9 +1054,7 @@ impl Chat<'_> {
                             }
                             if !counted {
                                 counted = true;
-                                for id in self.ids.iter().filter(|id| **id != channel) {
-                                    self.catchup.add(id);
-                                }
+                                self.catchup.start(&self.ids, &channel);
                             }
                             joined = true;
                             social_dirty=true;
@@ -1426,7 +1427,9 @@ impl Chat<'_> {
                         && matches!(op, Some(Op::Threads))
                         && self.ids.contains(&id)
                     {
-                        chat_ops::catalogue(&self.api, &id).await
+                        chat_ops::catalogue(&self.api, &id)
+                            .await
+                            .map(ResultView::Threads)
                     } else if self.authorized && id == self.channel() && !id.is_empty() {
                         match op {
                             None => {
@@ -1790,7 +1793,9 @@ impl Chat<'_> {
                             let id = &left.scope().channel_id;
                             match left.sync_cursor() {
                                 Some(cursor) => self.marks.seek(id, cursor),
-                                None if counted => self.catchup.add(id),
+                                None if counted => {
+                                    self.catchup.add(catchup::Ask::Count(id.clone()));
+                                }
                                 None => {}
                             }
                             self.recent.push_front(left);
