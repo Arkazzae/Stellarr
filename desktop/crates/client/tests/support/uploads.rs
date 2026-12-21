@@ -159,6 +159,24 @@ async fn composer_chips_upload_and_send() {
             |r| matches!(r, ResultView::Agenda(View::Changed(..))),
         )
         .await;
+    // Or as a reply: the saved message answers the same root, or the
+    // worker refuses it.
+    assert!(reader.client.command(Command::Chat(
+        channel.clone(),
+        Op::Attach(8, Source::Path(path.clone()))
+    )));
+    let (answer, _) = uploaded(&mut reader, 8).await;
+    let files = Request::Attached(
+        vec![answer.id.clone()],
+        "a reply with a file".into(),
+        utc_after(95),
+    );
+    reader
+        .operation(
+            Op::ThreadPost(root.clone(), Box::new(Op::Agenda(files))),
+            |r| matches!(r, ResultView::Agenda(View::Changed(..))),
+        )
+        .await;
     // A removed chip's upload ends with nothing reported for it, and the
     // next chip still uploads.
     assert!(reader.client.command(Command::Chat(

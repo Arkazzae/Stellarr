@@ -105,6 +105,12 @@ pub(super) enum Control {
     ShowScheduled,
     /// A button of a file's chip over the field, by the chip's place.
     Chip(usize, crate::composer::chips::Part),
+    /// The × on the draft's time: it goes out at once again.
+    DropTime,
+    /// A control of the schedule popover over the field.
+    TimeSpot(crate::chat_ops::agenda::when::Spot),
+    /// A row of the send button's **Wyślij później** menu.
+    LaterRow(u8),
     RowAt(usize),
     Preview(usize, usize),
     /// A part of the player of a row's attachment.
@@ -687,6 +693,7 @@ impl ChatScene {
             if self.live.is_some() {
                 list.push((Attach, g.lead));
             }
+            self.channel_time_controls(&mut list);
             list.extend(g.slots.iter().copied());
             if self.room().language().is_some() {
                 list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
@@ -1148,6 +1155,7 @@ impl ChatScene {
             RailActivityClose => self.rail_activity_close(),
             Latest => self.catch_up(),
             ShowScheduled => self.open_scheduled(),
+            DropTime => self.drop_channel_time(),
             Chip(n, part) => {
                 self.press_chip(n, part);
             }

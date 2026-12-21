@@ -224,6 +224,7 @@ impl ChatScene {
                 timeline: Timeline::new(&[], 0),
                 draft: Draft::default(),
                 mode: None,
+                send_at: None,
             })
             .collect();
         scene.active = 0;
@@ -293,6 +294,7 @@ impl ChatScene {
                 timeline: Timeline::new(&[], self.geometry.viewport.height),
                 draft: Draft::default(),
                 mode: None,
+                send_at: None,
             });
             l.names.push(name);
             l.pending.push(None);
@@ -542,6 +544,12 @@ impl ChatScene {
     }
 
     pub(super) fn activate_live(&mut self) {
+        // A draft with a time goes out later, as the web's composer sends it.
+        if matches!(self.focus.focused, Some(Control::Input | Control::Send))
+            && self.channel_later_at().is_some()
+        {
+            return self.schedule_channel_draft();
+        }
         let l = self.live.as_mut().unwrap();
         let room = &mut self.rooms[self.active];
         let height = self.geometry.viewport.height;

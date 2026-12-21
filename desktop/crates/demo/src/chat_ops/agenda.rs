@@ -312,22 +312,31 @@ impl ChatScene {
         if let Some((place, words)) = self.chips.scheduled(saved) {
             match place.thread {
                 Some(root) => self.thread_sent((place.room, root), &words),
-                None => self.rooms[place.room].draft.consume(&words),
+                None => {
+                    let r = &mut self.rooms[place.room];
+                    r.draft.consume(&words);
+                    // The time and the reply go with the message they were for.
+                    r.send_at = None;
+                    if matches!(r.mode, Some(Mode::Reply(..))) {
+                        r.cancel();
+                    }
+                }
             }
             self.chips_moved();
         }
     }
-    /// The same answer once its sheet is gone: nothing shows it, so the
-    /// notice says how it went.
+    /// The same answer with no sheet waiting for it, as for a draft sent
+    /// with its time: the bar over the field shows a saved message, as on
+    /// the web, and the notice says why one was refused.
     pub(super) fn chips_scheduled_away(&mut self, result: &ResultView) {
-        let said = match result {
-            ResultView::Agenda(View::Changed(label, _)) => *label,
-            ResultView::Error(e) => *e,
+        let refused = match result {
+            ResultView::Agenda(View::Changed(..)) => None,
+            ResultView::Error(e) => Some(*e),
             _ => return,
         };
         let place = self.chips.scheduling_place().cloned();
         self.chips_scheduled(result);
-        let said = language::worker_message(said);
+        let said = refused.map_or("", language::worker_message);
         match place {
             Some(place) => self.field_notice(&place, said),
             None => self.notice(said),
@@ -534,7 +543,7 @@ fn a_late_schedule_answer_still_settles_the_chips() {
     );
     assert!(!scene.chips.any(0));
     assert!(scene.rooms[0].draft.body.is_empty());
-    assert_eq!(scene.live.as_ref().unwrap().notice, "Zaplanowano");
+    assert_eq!(scene.live.as_ref().unwrap().notice, "");
 }
 
 #[test]

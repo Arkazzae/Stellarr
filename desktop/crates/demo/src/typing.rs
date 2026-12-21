@@ -33,6 +33,8 @@ impl ChatScene {
             || self.no_text()
             || self.room().draft.body.trim_start().starts_with('/')
             || self.room().draft.body.trim().is_empty()
+            // A draft with a time is not being written for now, as on the web.
+            || self.room().send_at.is_some()
             || self
                 .typing
                 .last

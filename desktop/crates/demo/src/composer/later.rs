@@ -1,0 +1,762 @@
+//! A time for the channel's draft, as the web's composer keeps one: the
+//! schedule popover over the field picks it, from **/schedule** or from the
+//! send button's **Wyślij później** menu; the chip shows it in the row where
+//! the field has room and over the box where it does not; the box takes the
+//! accent edge and the send button says **Zaplanuj**. Sending then schedules
+//! the words, the files and the reply instead of posting them, and only a
+//! saved message takes them and the time from the field.
+use super::*;
+use crate::accessibility::{Snapshot, Target};
+use crate::chat_ops::agenda::picker;
+use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
+use crate::chat_ops::agenda::when::{self, Card, Outcome, Spot, When};
+use accesskit::{Node, Role};
+use stellarr_client::chat_ops::Op;
+use stellarr_client::chat_ops::agenda::Request;
+use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
+
+/// The channel composer's popover and menu; the time itself is the room's.
+#[derive(Default)]
+pub(crate) struct Timing {
+    when: Option<Box<When>>,
+    menu: Option<Box<SendMenu>>,
+}
+
+impl ChatScene {
+    /// Whether the channel's draft can take a time: a channel to write in
+    /// and its field on screen.
+    pub(crate) fn channel_schedules(&self) -> bool {
+        self.live.is_some() && !self.no_text() && !self.panel.reading()
+    }
+    /// The channel draft's time, while its field can schedule.
+    pub(crate) fn channel_later_at(&self) -> Option<Timestamp> {
+        self.room().send_at.filter(|_| self.channel_schedules())
+    }
+    fn channel_time_label(&self) -> Option<String> {
+        let at = self.channel_later_at()?;
+        Some(picker::when_label(at, Timestamp::now(), &clock::zone()))
+    }
+    /// The chip's strip over a box `field`, while the field is too narrow to
+    /// hold the time beside the words.
+    pub(crate) fn channel_time_strip_at(&self, field: Rect) -> u32 {
+        if self.channel_later_at().is_some() && field.width < when::ROOM_FOR_TIME {
+            when::STRIP as u32
+        } else {
+            0
+        }
+    }
+    /// The box as what stands over it sees it: lifted by the chip's strip.
+    pub(crate) fn channel_base(&self) -> Rect {
+        let f = self.geometry.field;
+        let strip = self.channel_time_strip_at(f) as i32;
+        Rect::new(f.x, f.y - strip, f.width, f.height)
+    }
+    /// What a time takes from the words: the chip's room before them when
+    /// it stands in the row, and the wider send button.
+    pub(crate) fn channel_time_room(&self, field: Rect, send: Option<u32>) -> (u32, u32) {
+        let Some(label) = self.channel_time_label() else {
+            return (0, 0);
+        };
+        let shift = if field.width >= when::ROOM_FOR_TIME {
+            when::chip_width(&label) + 8
+        } else {
+            0
+        };
+        let grow = send.map_or(0, |w| when::later_width().saturating_sub(w));
+        (shift, grow)
+    }
+    /// The chip and its ×: before the words in the row, or over the box.
+    pub(crate) fn channel_time_chip(&self) -> Option<(Rect, Rect)> {
+        let label = self.channel_time_label()?;
+        let g = &self.geometry;
+        if g.field.width < when::ROOM_FOR_TIME {
+            return Some(when::chip_rects(g.field, g.field.x, &label));
+        }
+        let tray = if self.room().language().is_some() {
+            32
+        } else {
+            0
+        };
+        let inner = Rect::new(
+            g.field.x,
+            g.field.y + tray,
+            g.field.width,
+            g.field.height.saturating_sub(tray as u32),
+        );
+        let words = g.text.x - when::chip_width(&label) as i32 - 8;
+        Some(when::chip_rects(inner, words, &label))
+    }
+    /// The chip's ×, after the plus and before the field.
+    pub(crate) fn channel_time_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        if let Some((_, remove)) = self.channel_time_chip() {
+            list.push((Control::DropTime, remove));
+        }
+    }
+    /// The × drops the time: the draft goes out at once again.
+    pub(crate) fn drop_channel_time(&mut self) {
+        self.rooms[self.active].send_at = None;
+        if let Some(l) = &mut self.live {
+            l.notice.clear();
+        }
+        self.focus.focused = Some(Control::Input);
+        self.relayout();
+    }
+    /// **/schedule** and **Wybierz termin…** open the popover on the draft's
+    /// time, or tomorrow at 9:00.
+    pub(crate) fn open_channel_when(&mut self) {
+        if !self.channel_schedules() {
+            return;
+        }
+        let at = self.room().send_at;
+        self.timing = Timing {
+            when: Some(Box::new(When::new(at))),
+            menu: None,
+        };
+        self.focus.hovered = None;
+        self.focus.pressed = None;
+    }
+    pub(crate) fn channel_when(&self) -> Option<&When> {
+        self.timing
+            .when
+            .as_deref()
+            .filter(|_| self.channel_schedules())
+    }
+    /// Right-aligned with the box, over the bar, the files and what else
+    /// stands on it, as the web's popover stands over its form.
+    pub(crate) fn channel_when_card(&self) -> Option<Card> {
+        let when = self.channel_when()?;
+        let over = self.over_chips() - if self.room().mode.is_some() { 42 } else { 0 };
+        Some(when.card(self.geometry.field, over, self.geometry.w))
+    }
+    fn later_menu(&self) -> Option<&SendMenu> {
+        self.timing
+            .menu
+            .as_deref()
+            .filter(|_| self.channel_schedules())
+    }
+    pub(crate) fn later_menu_layout(&self) -> Option<send_menu::Layout> {
+        let menu = self.later_menu()?;
+        let g = &self.geometry;
+        Some(menu.layout((g.w, g.h), self.shell.coarse))
+    }
+    /// Whether the send button offers **Wyślij później**: there is
+    /// something to send and nothing is on its way.
+    fn later_menu_offered(&self) -> bool {
+        let room = self.active;
+        self.channel_schedules()
+            && self.show_send()
+            && (!self.room().draft.body.trim().is_empty() || self.chips_go())
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|l| l.pending[room].is_none())
+            && !self.chips.scheduling()
+            && !self.tools.is_open()
+    }
+    fn close_channel_timing(&mut self) {
+        self.timing = Timing::default();
+        self.focus.hovered = None;
+        self.focus.pressed = None;
+        self.focus.focused = Some(Control::Input);
+    }
+    fn choose_channel_time(&mut self, at: Timestamp) {
+        self.rooms[self.active].send_at = Some(at);
+        if let Some(l) = &mut self.live {
+            l.notice.clear();
+        }
+        self.close_channel_timing();
+        self.relayout();
+    }
+    /// The popover and the menu take every event while open. Closed, a
+    /// right click on the send button or the menu key on it opens the menu.
+    pub(crate) fn channel_timing_event(&mut self, e: &Event) -> bool {
+        if self.timing.when.is_some() {
+            let Some(card) = self.channel_when_card() else {
+                self.timing = Timing::default();
+                return false;
+            };
+            if let Event::Move(x, y) = e {
+                self.pointer = Some((*x, *y));
+            }
+            let pointer = self.pointer;
+            let Some(when) = self.timing.when.as_deref_mut() else {
+                return false;
+            };
+            match when.event(e, &card, pointer) {
+                Outcome::Open => {}
+                Outcome::Cancelled => self.close_channel_timing(),
+                Outcome::Chosen(at) => self.choose_channel_time(at),
+            }
+            return true;
+        }
+        if self.timing.menu.is_some() {
+            let Some(layout) = self.later_menu_layout() else {
+                self.timing = Timing::default();
+                return false;
+            };
+            if let Event::Move(x, y) = e {
+                self.pointer = Some((*x, *y));
+            }
+            let pointer = self.pointer;
+            let Some(menu) = self.timing.menu.as_deref_mut() else {
+                return false;
+            };
+            match menu.event(e, &layout, pointer) {
+                send_menu::Outcome::Open => {}
+                send_menu::Outcome::Closed => self.close_channel_timing(),
+                send_menu::Outcome::Chosen(Item::At(at)) => self.choose_channel_time(at),
+                send_menu::Outcome::Chosen(Item::Pick) => {
+                    self.timing.menu = None;
+                    self.open_channel_when();
+                }
+            }
+            return true;
+        }
+        let open = match e {
+            Event::Secondary => self.hit() == Some(Control::Send),
+            Event::Key(Key::Menu) => self.focus.focused == Some(Control::Send),
+            _ => false,
+        };
+        if !open || !self.later_menu_offered() {
+            return false;
+        }
+        let menu = SendMenu::new(self.geometry.send, Timestamp::now(), &clock::zone());
+        self.timing.menu = Some(Box::new(menu));
+        self.focus.hovered = None;
+        self.focus.pressed = None;
+        true
+    }
+    /// Sends the draft for later: its words, the files once all are up, and
+    /// the reply, at its time. Refused under the field when that time has
+    /// passed or lies too far, with everything kept. The words, the files
+    /// and the time leave the field only once the server keeps the message.
+    pub(crate) fn schedule_channel_draft(&mut self) {
+        let Some(at) = self.channel_later_at() else {
+            return;
+        };
+        let room = self.active;
+        if self.live.as_ref().is_none_or(|l| l.pending[room].is_some())
+            || self.chips.scheduling()
+            || !self.preedit.is_empty()
+        {
+            return;
+        }
+        let words = self.room().draft.body.clone();
+        let files = if self.chips_go() {
+            match self.chips.ready(room) {
+                Some(ready) => ready,
+                None => return self.notice(web!("composer.waitForAttachments")),
+            }
+        } else {
+            vec![]
+        };
+        if words.trim().is_empty() && files.is_empty() {
+            return;
+        }
+        let content = if words.trim().is_empty() {
+            String::new()
+        } else {
+            self.room().content()
+        };
+        if self.room().language().is_some() && content.encode_utf16().count() > 100_000 {
+            return self.notice(tr!(
+                "Kod przekracza limit 100 000 znaków.",
+                "Code exceeds 100,000 characters.",
+                "Code überschreitet 100.000 Zeichen."
+            ));
+        }
+        if let Some(problem) = clock::problem(at, Timestamp::now()) {
+            return self.notice(if matches!(problem, clock::Problem::TooFar) {
+                web!("composer.schedule.tooFar")
+            } else {
+                web!("composer.schedule.passed")
+            });
+        }
+        let (chips, ids): (Vec<u64>, Vec<String>) = files.into_iter().unzip();
+        let minute = clock::utc_minute(at);
+        let request = if ids.is_empty() {
+            Request::Save(content, minute)
+        } else {
+            Request::Attached(ids, content, minute)
+        };
+        let op = match &self.room().mode {
+            Some(Mode::Reply(id, _)) => Op::ThreadPost(id.clone(), Box::new(Op::Agenda(request))),
+            _ => Op::Agenda(request),
+        };
+        self.chips.schedule(room.into(), chips, words);
+        self.notice("");
+        self.action = Some(Action::Chat(room, op));
+        self.focus.focused = Some(Control::Input);
+    }
+    /// An assistive tool's focus on a control of the popover or the menu.
+    pub(crate) fn channel_timing_focus(&mut self, c: Control) -> bool {
+        match c {
+            Control::TimeSpot(spot) => {
+                if let Some(when) = self.timing.when.as_deref_mut() {
+                    when.focus = spot;
+                }
+                true
+            }
+            Control::LaterRow(i) => {
+                if let Some(menu) = self.timing.menu.as_deref_mut() {
+                    menu.cursor = usize::from(i);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    /// The popover as a modal dialog named by its month, or the menu named
+    /// as the web's, with their controls. False while neither is open.
+    pub(crate) fn accessible_channel_timing(&self, tree: &mut Snapshot) -> bool {
+        if let (Some(when), Some(card)) = (self.channel_when(), self.channel_when_card()) {
+            let mut node = Node::new(Role::Dialog);
+            node.set_label(when.picker.month());
+            node.set_modal();
+            tree.plain(Target::Read, card.frame, node);
+            for (spot, r, label) in when.controls(&card) {
+                let (role, name) = match spot {
+                    Spot::Pick(picker::Part::Grid) => (Role::Button, when.day_name()),
+                    Spot::Pick(picker::Part::Time) => (Role::TextInput, label.to_owned()),
+                    _ => (Role::Button, label.to_owned()),
+                };
+                let focused = when.focus == spot;
+                tree.control(
+                    Target::Shell(Control::TimeSpot(spot)),
+                    r,
+                    role,
+                    &name,
+                    focused,
+                );
+            }
+            return true;
+        }
+        let (Some(menu), Some(layout)) = (self.later_menu(), self.later_menu_layout()) else {
+            return false;
+        };
+        let mut node = Node::new(Role::Menu);
+        node.set_label(web!("composer.schedule.menu"));
+        tree.plain(Target::Read, layout.card, node);
+        for &(r, i) in &layout.rows {
+            let (Some(i), Some(name)) = (i, i.and_then(|i| menu.name(i))) else {
+                continue;
+            };
+            let focused = menu.cursor == i;
+            let target = Target::Shell(Control::LaterRow(i as u8));
+            tree.control(target, r, Role::MenuItem, &name, focused);
+        }
+        true
+    }
+    pub(crate) fn paint_channel_timing(&self, s: &mut Surface) {
+        if let (Some(when), Some(card)) = (self.channel_when(), self.channel_when_card()) {
+            when.paint(s, &card);
+        }
+        if let (Some(menu), Some(layout)) = (self.later_menu(), self.later_menu_layout()) {
+            self.paint_send_menu(s, menu, &layout);
+        }
+    }
+    /// The chip, the accent edge and **Zaplanuj** on the send button.
+    pub(crate) fn paint_channel_time(&self, s: &mut Surface, send: Option<Rect>, busy: bool) {
+        let Some(at) = self.channel_later_at() else {
+            return;
+        };
+        when::paint_scheduled_edge(s, self.geometry.field);
+        if let Some(chip) = self.channel_time_chip() {
+            self.paint_time_chip(s, chip, at, self.look(Control::DropTime));
+        }
+        if let Some(r) = send {
+            self.paint_later_send(s, r, self.look(Control::Send), busy);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat_ops::agenda::send_menu::presets;
+    use stellarr_client::chat_ops::ResultView;
+    use stellarr_client::chat_ops::agenda::View;
+
+    /// A channel with "Lunch" in its field.
+    fn scene(w: u32) -> ChatScene {
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let mut scene = ChatScene::connected(
+            w,
+            800,
+            "S".into(),
+            "Me".into(),
+            vec!["general".into(), "other".into()],
+        );
+        scene.focus.focused = Some(Control::Input);
+        scene.event(Event::Text("Lunch".into()), 0);
+        scene
+    }
+    fn key(scene: &mut ChatScene, k: Key) {
+        scene.event(Event::Key(k), 0);
+    }
+    fn tomorrow_at_nine() -> Timestamp {
+        let zone = clock::zone();
+        let today = clock::wall(Timestamp::now(), &zone).date;
+        clock::instant_at(clock::add_days(today, 1), 9, 0, &zone).unwrap()
+    }
+    fn named(scene: &ChatScene, c: Control) -> Option<String> {
+        let tree = Snapshot::new(1., None, Some(scene));
+        let item = tree
+            .items
+            .iter()
+            .find(|i| *i.target() == Target::Shell(c))?;
+        item.node.label().map(str::to_owned)
+    }
+    fn saved(scene: &mut ChatScene) {
+        let view = View::Changed("Zapisano wiadomość", Request::AccountQueue);
+        scene.chat_result(0, ResultView::Agenda(view));
+    }
+    fn notice(scene: &ChatScene) -> &str {
+        &scene.live.as_ref().unwrap().notice
+    }
+
+    #[test]
+    fn slash_schedule_gives_the_draft_a_time_that_its_send_schedules() {
+        let mut inline = [false; 2];
+        for w in [1280, 560] {
+            let mut scene = scene(w);
+            scene.slash_form(crate::suggestions::Command::Schedule);
+            let card = scene.channel_when_card().expect("the popover");
+            let field = scene.geometry.field;
+            // Over the field, right-aligned with it or as wide on a phone.
+            assert!(card.frame.y + card.frame.height as i32 <= field.y - 12);
+            let right = field.x + field.width as i32 + if w < 768 { 4 } else { 0 };
+            assert_eq!(card.frame.x + card.frame.width as i32, right);
+            // A modal dialog named by its month, the chosen day focused and
+            // the page under it out of reach.
+            let popover = scene.channel_when().unwrap();
+            assert_eq!(popover.focus, Spot::Pick(picker::Part::Grid));
+            let month = popover.picker.month();
+            let tree = Snapshot::new(1., None, Some(&scene));
+            let dialog = tree.items.iter().find(|i| i.node.label() == Some(&month));
+            assert_eq!(dialog.expect("the dialog").node.role(), Role::Dialog);
+            assert!(
+                tree.items
+                    .iter()
+                    .all(|i| *i.target() != Target::Shell(Control::Input))
+            );
+            // Tab to Zaplanuj and press it: the draft has its time, nothing
+            // goes and the words stay.
+            for _ in 0..8 {
+                if scene.channel_when().unwrap().focus == Spot::Confirm {
+                    break;
+                }
+                scene.event(Event::Tab { reverse: false }, 0);
+            }
+            key(&mut scene, Key::Enter);
+            assert!(scene.channel_when().is_none());
+            assert!(scene.take_action().is_none());
+            assert_eq!(scene.room().send_at, Some(tomorrow_at_nine()));
+            assert_eq!(scene.room().draft.body, "Lunch");
+            assert_eq!(scene.focus.focused, Some(Control::Input));
+            // The chip in the row where the field has room, over the box
+            // where it does not; the send button says Zaplanuj.
+            let g = &scene.geometry;
+            let (chip, remove) = scene.channel_time_chip().expect("the chip");
+            assert!(chip.contains(remove.x, remove.y));
+            let wide = g.field.width >= when::ROOM_FOR_TIME;
+            inline[usize::from(wide)] = true;
+            if wide {
+                assert!(g.field.contains(chip.x, chip.y) && chip.x < g.text.x);
+                assert_eq!(scene.over_field(), g.field.y);
+            } else {
+                assert_eq!(chip.y, g.field.y - when::STRIP);
+                assert_eq!(scene.over_field(), g.field.y - when::STRIP);
+            }
+            assert_eq!(g.send.width, when::later_width());
+            assert!(
+                g.slots
+                    .iter()
+                    .all(|(_, s)| s.x + (s.width as i32) <= g.send.x)
+            );
+            assert!(g.text.x + g.text.width as i32 <= g.send.x);
+            assert_eq!(
+                named(&scene, Control::Send).as_deref(),
+                Some(web!("composer.schedule.send"))
+            );
+            assert_eq!(
+                named(&scene, Control::DropTime).as_deref(),
+                Some(web!("composer.schedule.remove"))
+            );
+            scene.draw(&mut Surface::new(w, 800));
+            // Enter schedules the words at the time; only a saved message
+            // takes the words and the time from the field.
+            key(&mut scene, Key::Enter);
+            let minute = clock::utc_minute(tomorrow_at_nine());
+            assert!(matches!(
+                scene.take_action(),
+                Some(Action::Chat(0, Op::Agenda(Request::Save(text, at))))
+                    if text == "Lunch" && at == minute
+            ));
+            key(&mut scene, Key::Enter);
+            assert!(scene.take_action().is_none(), "one at a time");
+            assert_eq!(scene.room().draft.body, "Lunch");
+            saved(&mut scene);
+            assert!(scene.room().draft.body.is_empty());
+            assert_eq!(scene.room().send_at, None);
+            assert_eq!(notice(&scene), "");
+            assert!(scene.channel_time_chip().is_none());
+        }
+        assert_eq!(inline, [true, true], "both places of the chip");
+    }
+
+    #[test]
+    fn a_refused_or_late_time_keeps_the_words_the_reply_and_the_time() {
+        let mut scene = scene(1280);
+        // Passed already: refused under the field, nothing sent.
+        let now = Timestamp::now().as_millisecond();
+        scene.rooms[0].send_at = Some(Timestamp::from_millisecond(now - 60_000).unwrap());
+        scene.relayout();
+        key(&mut scene, Key::Enter);
+        assert!(scene.take_action().is_none());
+        assert_eq!(notice(&scene), web!("composer.schedule.passed"));
+        // A reply goes for later as a reply.
+        let at = tomorrow_at_nine();
+        scene.rooms[0].send_at = Some(at);
+        scene.rooms[0].mode = Some(Mode::Reply("m1".into(), "Ola · hej".into()));
+        scene.relayout();
+        key(&mut scene, Key::Enter);
+        let sent = scene.take_action();
+        assert!(
+            matches!(&sent, Some(Action::Chat(0, Op::ThreadPost(root, op)))
+                if root == "m1"
+                    && matches!(&**op, Op::Agenda(Request::Save(text, _)) if text == "Lunch")),
+            "{sent:?}"
+        );
+        // Refused: everything stays, and the notice says why.
+        scene.chat_result(0, ResultView::Error("offline"));
+        assert_eq!(scene.room().draft.body, "Lunch");
+        assert_eq!(scene.room().send_at, Some(at));
+        assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
+        assert_eq!(notice(&scene), crate::language::worker_message("offline"));
+        // Saved: the reply is settled with the words and the time.
+        key(&mut scene, Key::Enter);
+        assert!(scene.take_action().is_some());
+        saved(&mut scene);
+        assert!(scene.room().mode.is_none());
+        assert_eq!(scene.room().send_at, None);
+        assert!(scene.room().draft.body.is_empty());
+        // The chip's × drops a time; the next Enter posts at once.
+        scene.event(Event::Text("Teraz".into()), 0);
+        scene.rooms[0].send_at = Some(at);
+        scene.relayout();
+        scene.activate(Control::DropTime);
+        assert_eq!(scene.room().send_at, None);
+        key(&mut scene, Key::Enter);
+        assert!(matches!(scene.take_action(), Some(Action::Send(0, text)) if text == "Teraz"));
+    }
+
+    #[test]
+    fn the_send_button_offers_the_webs_presets_and_the_picker() {
+        let mut scene = scene(1280);
+        let send = scene.geometry.send;
+        scene.event(Event::Move(send.x + 4, send.y + 4), 0);
+        scene.event(Event::Secondary, 0);
+        // Up and to the left of the button's top right corner.
+        let layout = scene.later_menu_layout().expect("the menu");
+        assert_eq!(
+            layout.card.x + layout.card.width as i32,
+            send.x + send.width as i32
+        );
+        assert_eq!(layout.card.y + layout.card.height as i32, send.y);
+        // A screen reader hears a menu named as the web's, its rows inside
+        // and the first lit; the page under it is out of reach.
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let menu = tree
+            .items
+            .iter()
+            .find(|i| i.node.label() == Some(web!("composer.schedule.menu")))
+            .expect("the menu's node");
+        assert_eq!(menu.node.role(), Role::Menu);
+        let rows: Vec<_> = tree
+            .items
+            .iter()
+            .filter(|i| i.node.role() == Role::MenuItem)
+            .collect();
+        let offered = presets(Timestamp::now(), &clock::zone());
+        assert_eq!(rows.len(), offered.len() + 1);
+        assert!(rows[0].focused);
+        assert_eq!(
+            rows.last().unwrap().node.label(),
+            Some(web!("composer.schedule.pick"))
+        );
+        assert!(
+            tree.items
+                .iter()
+                .all(|i| *i.target() != Target::Shell(Control::Input))
+        );
+        // The first preset gives the draft its time; nothing is sent.
+        key(&mut scene, Key::Enter);
+        assert!(scene.later_menu_layout().is_none());
+        assert!(scene.take_action().is_none());
+        assert_eq!(scene.room().send_at, Some(offered[0].1));
+        assert_eq!(scene.room().draft.body, "Lunch");
+        // Writing on with a time set tells nobody, as on the web.
+        assert_eq!(scene.take_typing(), Some(0));
+        scene.event(Event::Text("!".into()), 10_000);
+        assert_eq!(scene.take_typing(), None);
+        // The menu key on the button opens it too; Wybierz termin… opens
+        // the popover on the draft's time, and Escape keeps the time.
+        scene.focus.focused = Some(Control::Send);
+        key(&mut scene, Key::Menu);
+        assert!(scene.later_menu_layout().is_some());
+        key(&mut scene, Key::End);
+        key(&mut scene, Key::Enter);
+        assert!(scene.later_menu_layout().is_none());
+        let picked = scene.channel_when().expect("the popover").picker.at();
+        assert_eq!(picked, Some(offered[0].1));
+        key(&mut scene, Key::Escape);
+        assert!(scene.channel_when().is_none());
+        assert_eq!(scene.room().send_at, Some(offered[0].1));
+        // Escape and a press beside it close it with the time kept.
+        for close in [Event::Key(Key::Escape), Event::Down] {
+            let send = scene.geometry.send;
+            scene.event(Event::Move(send.x + 4, send.y + 4), 0);
+            scene.event(Event::Secondary, 0);
+            assert!(scene.later_menu_layout().is_some());
+            scene.event(Event::Move(2, 2), 0);
+            scene.event(close, 0);
+            assert!(scene.later_menu_layout().is_none());
+            assert_eq!(scene.room().send_at, Some(offered[0].1));
+        }
+        // With nothing to send there is no menu.
+        scene.rooms[0].draft = Draft::default();
+        scene.relayout();
+        scene.focus.focused = Some(Control::Send);
+        key(&mut scene, Key::Menu);
+        assert!(scene.later_menu_layout().is_none());
+    }
+
+    #[test]
+    fn the_chips_cross_drops_the_time_by_pointer_and_keyboard() {
+        for w in [1280, 560] {
+            let mut scene = scene(w);
+            scene.rooms[0].send_at = Some(tomorrow_at_nine());
+            scene.relayout();
+            // Over a narrow box the × comes before the plus, as its strip
+            // does on the web; in the row it comes after.
+            let wide = scene.geometry.field.width >= when::ROOM_FOR_TIME;
+            let (first, then) = if wide {
+                (Control::Attach, Control::DropTime)
+            } else {
+                (Control::DropTime, Control::Attach)
+            };
+            scene.focus.focused = Some(first);
+            scene.event(Event::Tab { reverse: false }, 0);
+            assert_eq!(scene.focus.focused, Some(then));
+            // A press on the × drops the time and goes back to the words.
+            let (_, remove) = scene.channel_time_chip().unwrap();
+            let (x, y) = (
+                remove.x + remove.width as i32 / 2,
+                remove.y + remove.height as i32 / 2,
+            );
+            scene.event(Event::Move(x, y), 0);
+            assert_eq!(scene.hit(), Some(Control::DropTime));
+            scene.event(Event::Down, 0);
+            scene.event(Event::Up, 0);
+            assert_eq!(scene.room().send_at, None);
+            assert_eq!(scene.room().draft.body, "Lunch");
+            assert_eq!(scene.focus.focused, Some(Control::Input));
+        }
+    }
+
+    #[test]
+    fn files_go_for_later_once_up_and_leave_only_when_saved() {
+        use crate::composer::chips::uploaded;
+        let mut scene = scene(1280);
+        scene.event(Event::Drop("a.png".into()), 0);
+        let Some((0, Op::Attach(chip, _))) = scene.take_uploads().pop() else {
+            panic!("the upload")
+        };
+        let at = tomorrow_at_nine();
+        scene.rooms[0].send_at = Some(at);
+        scene.rooms[0].mode = Some(Mode::Reply("m1".into(), "Ola · hej".into()));
+        scene.relayout();
+        // Still uploading: the send waits, as the web's does.
+        key(&mut scene, Key::Enter);
+        assert!(scene.take_action().is_none());
+        assert_eq!(notice(&scene), web!("composer.waitForAttachments"));
+        // Up: the words and the file go for later as the reply.
+        scene.chat_result(0, uploaded(chip, "f1"));
+        key(&mut scene, Key::Enter);
+        let minute = clock::utc_minute(at);
+        let sent = scene.take_action();
+        assert!(
+            matches!(&sent, Some(Action::Chat(0, Op::ThreadPost(root, op)))
+                if root == "m1" && matches!(&**op,
+                    Op::Agenda(Request::Attached(ids, text, when))
+                        if ids == &["f1"] && text == "Lunch" && when == &minute)),
+            "{sent:?}"
+        );
+        // Refused: the file stays with the rest.
+        scene.chat_result(0, ResultView::Error("offline"));
+        assert!(scene.chips.any(0));
+        assert_eq!(scene.room().send_at, Some(at));
+        assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
+        // Saved: the file, the words, the reply and the time leave.
+        key(&mut scene, Key::Enter);
+        assert!(scene.take_action().is_some());
+        saved(&mut scene);
+        assert!(!scene.chips.any(0));
+        assert!(scene.room().draft.body.is_empty());
+        assert!(scene.room().mode.is_none());
+        assert_eq!(scene.room().send_at, None);
+    }
+
+    #[test]
+    #[ignore = "writes channel time previews to STELLARR_PREVIEW_DIR"]
+    fn preview_channel_time() {
+        use crate::composer::chips::uploaded;
+        use stellarr_client::chat_ops::agenda::{Destination, Scheduled};
+        let shot = |scene: &ChatScene, name: &str| {
+            let g = &scene.geometry;
+            let mut surface = Surface::new(g.w, g.h);
+            scene.draw(&mut surface);
+            crate::room_header::preview(&surface, name);
+        };
+        for w in [1280, 560] {
+            let mut scene = scene(w);
+            scene.rooms[0].send_at = Some(tomorrow_at_nine());
+            scene.relayout();
+            shot(&scene, &format!("channel-time-{w}"));
+            // The bar, a file and a reply stacked over the time and the box.
+            scene.take_scheduled(vec![Scheduled {
+                reply_to_message_id: None,
+                attachments: vec![],
+                failure: None,
+                id: "a".into(),
+                content: Some("Words".into()),
+                send_at: tomorrow_at_nine().to_string(),
+                state: "pending".into(),
+                target: Destination {
+                    kind: "channel".into(),
+                    channel_name: Some("general".into()),
+                    server_name: Some("S".into()),
+                    conversation_id: None,
+                    channel_id: Some("c".into()),
+                    server_id: Some("s1".into()),
+                    elsewhere: false,
+                    channel_index: Some(0),
+                },
+            }]);
+            scene.event(Event::Drop("a.png".into()), 0);
+            if let Some((0, Op::Attach(chip, _))) = scene.take_uploads().pop() {
+                scene.chat_result(0, uploaded(chip, "f1"));
+            }
+            scene.rooms[0].mode = Some(Mode::Reply("m1".into(), "Ola · hej".into()));
+            scene.relayout();
+            shot(&scene, &format!("channel-time-stack-{w}"));
+            scene.open_channel_when();
+            shot(&scene, &format!("channel-time-popover-{w}"));
+            key(&mut scene, Key::Escape);
+            scene.focus.focused = Some(Control::Send);
+            key(&mut scene, Key::Menu);
+            shot(&scene, &format!("channel-time-menu-{w}"));
+        }
+    }
+}

@@ -192,6 +192,7 @@ impl ChatScene {
                     timeline: Timeline::new(&[], height),
                     draft: Draft::default(),
                     mode: None,
+                    send_at: None,
                 };
             }
             if let Some(l) = &mut self.live

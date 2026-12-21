@@ -207,6 +207,8 @@ struct Room {
     timeline: Timeline,
     draft: Draft,
     mode: Option<Mode>,
+    /// When the draft goes out; without one it goes at once.
+    send_at: Option<stellarr_client::chat_ops::agenda::clock::Timestamp>,
 }
 
 pub struct ChatScene {
@@ -238,6 +240,8 @@ pub struct ChatScene {
     gifs: gifs::Browser,
     /// The files waiting over the channels' fields.
     chips: composer::chips::Chips,
+    /// The schedule popover and send-later menu over the channel's field.
+    timing: composer::later::Timing,
     images: images::Images,
     /// The videos and sound files that play in messages.
     clips: chat_ops::Clips,
@@ -270,6 +274,7 @@ impl ChatScene {
                     timeline: Timeline::new(&heights, geometry.viewport.height),
                     draft: Draft::default(),
                     mode: None,
+                    send_at: None,
                 }
             })
             .collect();
@@ -296,6 +301,7 @@ impl ChatScene {
             sheet: Default::default(),
             gifs: Default::default(),
             chips: Default::default(),
+            timing: Default::default(),
             images: Default::default(),
             clips: Default::default(),
             rooms,
@@ -352,6 +358,8 @@ impl ChatScene {
         }
         next.viewport.height = next.viewport.height.saturating_sub(self.typing.height());
         next.viewport.height = next.viewport.height.saturating_sub(self.waiting_reserve());
+        let strip = self.channel_time_strip_at(next.field);
+        next.viewport.height = next.viewport.height.saturating_sub(strip);
         let chips = self.chip_strip_at(next.field, height, self.compact_composer(&next));
         next.viewport.height = next.viewport.height.saturating_sub(chips.height);
         for room in &mut self.rooms {
@@ -496,6 +504,9 @@ impl ChatScene {
             if matches!(self.focus.focused, Some(Input | Query)) {
                 self.focus.focused = None;
             }
+        }
+        if self.channel_timing_event(&event) {
+            return true;
         }
         if self.emoji.is_open() {
             if let Some(value) = self.emoji.event(&event, self.picker_area()) {

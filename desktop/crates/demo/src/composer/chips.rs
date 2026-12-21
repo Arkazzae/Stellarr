@@ -591,7 +591,8 @@ impl ChatScene {
         if !self.takes_chips() {
             return Strip::default();
         }
-        let bottom = field.y - self.waiting_reserve() as i32;
+        let bottom =
+            field.y - self.channel_time_strip_at(field) as i32 - self.waiting_reserve() as i32;
         let limit = (h / 4).max(50);
         lay(
             self.chips.list(self.active),

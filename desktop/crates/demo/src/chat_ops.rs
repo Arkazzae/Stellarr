@@ -658,12 +658,10 @@ impl ChatScene {
                 self.tools.poll(0);
                 return;
             }
+            // As on the web: the popover over the field gives the draft a
+            // time, and the files and the reply go with it.
             Schedule => {
-                if self.takes_chips() && self.chips_go() {
-                    self.schedule_chips();
-                } else {
-                    agenda::choose(&mut self.tools, agenda::Step::Message, self.geometry.w);
-                }
+                self.open_channel_when();
                 return;
             }
             Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Compose)),

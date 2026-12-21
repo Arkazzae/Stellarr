@@ -729,6 +729,7 @@ impl ChatScene {
         }
         self.paint_entry_layers(s);
         self.draw_gifs(s);
+        self.paint_channel_timing(s);
         self.paint_activity_overlay(s);
         self.draw_server_sheet(s);
         if !self.shell.media_open {

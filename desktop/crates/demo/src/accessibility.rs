@@ -181,6 +181,13 @@ impl Item {
             {
                 return chat.message_menu_point(*k);
             }
+            (
+                Target::Shell(c @ (Control::TimeSpot(_) | Control::LaterRow(_))),
+                None,
+                Some(chat),
+            ) => {
+                return chat.channel_timing_focus(*c);
+            }
             (Target::Shell(c), None, Some(chat)) if chat.stage_panel() && !chat.menu_here() => {
                 chat.shell.media_focus = Some(*c);
             }
@@ -510,6 +517,10 @@ impl ChatScene {
             }
             return;
         }
+        // The schedule popover and the send-later menu are modal.
+        if self.accessible_channel_timing(tree) {
+            return;
+        }
         // The thread reader is read on its own, its buttons and its field.
         if self.panel.reading() {
             return self.accessible_thread(tree);
@@ -659,7 +670,9 @@ impl ChatScene {
                 Send if self.chips_go() && self.chips.blocked(self.active) => {
                     web!("composer.waitForAttachments")
                 }
+                Send if self.channel_later_at().is_some() => web!("composer.schedule.send"),
                 Send => web!("composer.send"),
+                DropTime => web!("composer.schedule.remove"),
                 Attach => web!("composer.commands.open"),
                 Record => web!("composer.recordVoice"),
                 Emoji => web!("emoji.open"),

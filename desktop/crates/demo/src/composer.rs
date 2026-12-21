@@ -7,6 +7,7 @@ use super::*;
 use stellarr_ui::icons::draw as icon;
 pub(crate) mod chips;
 mod intake;
+pub(crate) mod later;
 
 /// One line of composer text.
 pub(crate) const ROW: u32 = 22;
@@ -350,7 +351,19 @@ impl ChatScene {
         let slots = self.composer_slots(g);
         let send = self.show_send();
         let bottom = g.field.y + g.field.height as i32;
-        let probe = row(g.field, 1, touch, lead, slots.len(), send).text;
+        // A time for the draft takes room from the words: the chip where the
+        // row has room for it, and the wider send button.
+        let size = if touch { 44 } else { 34 };
+        let (shift, grow) = self.channel_time_room(g.field, send.then_some(size));
+        let narrowed = |t: Rect| {
+            Rect::new(
+                t.x + shift as i32,
+                t.y,
+                t.width.saturating_sub(shift + grow),
+                t.height,
+            )
+        };
+        let probe = narrowed(row(g.field, 1, touch, lead, slots.len(), send).text);
         let count = if self.room().draft.body.is_empty() && probe.width > 0 && probe.width < 220 {
             wrap(&self.composer_hint(), 15, probe.width)
                 .take(2)
@@ -373,9 +386,19 @@ impl ChatScene {
             g.field.width,
             height - tray,
         );
-        let r = row(inner, rows, touch, lead, slots.len(), send);
+        let mut r = row(inner, rows, touch, lead, slots.len(), send);
+        // The send button widens to the left to say it schedules.
+        r.send = Rect::new(
+            r.send.x - grow as i32,
+            r.send.y,
+            r.send.width + grow,
+            r.send.height,
+        );
+        for a in &mut r.actions {
+            a.x -= grow as i32;
+        }
         g.lead = r.lead;
-        g.text = r.text;
+        g.text = narrowed(r.text);
         g.send = r.send;
         g.slots = slots.into_iter().zip(r.actions).collect();
     }
@@ -445,15 +468,18 @@ impl ChatScene {
         self.activate(Control::Edit(i));
         true
     }
-    /// Tab order of the composer, as in the web DOM: plus, field, code
-    /// language, actions, send, then the formatting bar.
+    /// Tab order of the composer, as in the web DOM: the time's strip over
+    /// a narrow box, plus, the time in the row, field, code language,
+    /// actions, send, then the formatting bar.
     pub(super) fn tab_rank(&self, c: Control) -> usize {
         use Control::*;
         match c {
-            Attach => 0,
-            Input => 1,
-            Language => 2,
-            Send => 3 + self.geometry.slots.len(),
+            DropTime if self.channel_time_strip_at(self.geometry.field) > 0 => 0,
+            Attach => 1,
+            DropTime => 2,
+            Input => 3,
+            Language => 4,
+            Send => 5 + self.geometry.slots.len(),
             Style(Key::Bold) => 20,
             Style(Key::Italic) => 21,
             Style(Key::Strike) => 22,
@@ -464,14 +490,25 @@ impl ChatScene {
                 .slots
                 .iter()
                 .position(|p| p.0 == c)
-                .map_or(usize::MAX, |i| 3 + i),
+                .map_or(usize::MAX, |i| 5 + i),
         }
     }
     fn composer_focused(&self) -> bool {
         use Control::*;
         matches!(
             self.focus.focused,
-            Some(Input | Attach | Format | CodeMode | Gif | Emoji | Record | Send | Language)
+            Some(
+                Input
+                    | Attach
+                    | Format
+                    | CodeMode
+                    | Gif
+                    | Emoji
+                    | Record
+                    | Send
+                    | Language
+                    | DropTime
+            )
         )
     }
     fn look(&self, c: Control) -> Look {
@@ -512,6 +549,14 @@ impl ChatScene {
             .live
             .as_ref()
             .is_some_and(|l| l.pending[self.active].is_some());
+        // A draft with a time: the accent edge, its chip and Zaplanuj.
+        let timed = self.channel_later_at().is_some();
+        let scheduling = self.chips.scheduling_in(self.active);
+        self.paint_channel_time(
+            s,
+            control(Send),
+            pending || scheduling || self.chips_go() && self.chips.blocked(self.active),
+        );
         for &(c, r) in list {
             let look = self.look(c);
             match c {
@@ -569,6 +614,7 @@ impl ChatScene {
                     },
                 ),
                 Language => self.paint_code_header(s, r),
+                Send if timed => {}
                 Send => self.paint_send(
                     s,
                     r,

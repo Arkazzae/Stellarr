@@ -126,14 +126,15 @@ impl ChatScene {
             0
         }
     }
-    /// The top of what stands on the field: the bar, or the field itself.
+    /// The top of what stands on the field: the bar, the time's strip, or
+    /// the field itself.
     pub(crate) fn over_field(&self) -> i32 {
-        self.geometry.field.y - self.waiting_reserve() as i32
+        self.channel_base().y - self.waiting_reserve() as i32
     }
     /// **Pokaż**, after the reply bar's buttons and before the field's.
     pub(crate) fn waiting_controls(&self, list: &mut Vec<(Control, Rect)>) {
         if self.waiting_here().is_some() {
-            let bar = frame(self.geometry.field);
+            let bar = frame(self.channel_base());
             list.push((Control::ShowScheduled, show_button(bar)));
         }
     }
@@ -153,7 +154,7 @@ impl ChatScene {
         let c = Some(Control::ShowScheduled);
         paint(
             s,
-            frame(self.geometry.field),
+            frame(self.channel_base()),
             show,
             (&count, &rest),
             self.focus.hovered == c,
