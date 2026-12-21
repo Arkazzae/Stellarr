@@ -149,6 +149,8 @@ enum Hit {
     Emoji,
     Style(Key),
     Send,
+    /// Composer actions shared with the channel row.
+    Tool(Control),
 }
 
 #[derive(Default)]

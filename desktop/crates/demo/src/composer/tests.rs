@@ -467,3 +467,86 @@ fn prose_wraps_between_words_and_long_words_still_fit() {
     let code = d.lines(Rect::new(0, 0, 90, 22), true);
     assert!(code.len() > 1, "code keeps breaking between graphemes");
 }
+
+fn thread_slots(c: &ChatScene) -> Vec<Control> {
+    let r = c.panel_rect();
+    c.thread_box(r).slots.iter().map(|p| p.0).collect()
+}
+
+#[test]
+fn thread_composer_shares_the_channel_row_and_grows_over_the_transcript() {
+    use Control::*;
+    for w in [320, 680, 1280] {
+        let mut c = thread(w, 700);
+        let r = c.panel_rect();
+        let touch = w < 768;
+        let laid = c.thread_box(r);
+        assert_eq!(laid.frame.x, r.x + 16);
+        assert_eq!(
+            laid.frame.y + laid.frame.height as i32,
+            r.y + r.height as i32 - 16
+        );
+        assert_eq!(laid.frame.height, composer::box_height(1, touch));
+        assert!(laid.send.is_none());
+        if touch {
+            assert_eq!(thread_slots(&c), [Emoji, Record]);
+        } else {
+            assert_eq!(thread_slots(&c), [Format, CodeMode, Gif, Emoji, Record]);
+        }
+        let body = c.thread_body();
+        assert_eq!(body.y + body.height as i32, laid.frame.y - 8);
+        c.event(Event::Text("Jeden\nDwa\nTrzy".into()), 0);
+        let grown = c.thread_box(r);
+        assert_eq!(grown.frame.height, composer::box_height(3, touch));
+        assert_eq!(c.thread_body().height, body.height - 2 * composer::ROW);
+        assert!(grown.send.is_some());
+        if touch {
+            assert_eq!(thread_slots(&c), [Emoji], "{w}");
+        }
+        let centre = grown.frame.y + grown.frame.height as i32 / 2;
+        let side = if touch { 44 } else { 34 };
+        let mut row: Vec<Rect> = grown.slots.iter().map(|p| p.1).collect();
+        row.push(grown.send.unwrap());
+        for b in row {
+            assert_eq!((b.width, b.height), (side, side));
+            assert!((b.y + b.height as i32 / 2 - centre).abs() <= 1);
+            assert_eq!(b.intersection(grown.frame), Some(b));
+            assert!(b.intersection(grown.text).is_none());
+        }
+        assert_eq!(c.thread_editor().unwrap().0, grown.text);
+    }
+}
+
+#[test]
+fn thread_actions_open_code_gifs_and_wrap_spoilers() {
+    use Control::*;
+    let mut c = thread(1280, 800);
+    let r = c.panel_rect();
+    let at = |c: &ChatScene, key| {
+        let b = c.thread_box(r);
+        b.slots.iter().find(|p| p.0 == key).unwrap().1
+    };
+    let code = at(&c, CodeMode);
+    press(&mut c, code);
+    assert!(
+        c.choice_labels()
+            .iter()
+            .any(|l| l.contains("Python") || l.contains("python"))
+    );
+    c.event(Event::Key(Key::Escape), 0);
+    let gif = at(&c, Gif);
+    press(&mut c, gif);
+    assert!(c.gifs.open());
+    c.event(Event::Key(Key::Escape), 0);
+    c.event(Event::Text("sekret".into()), 0);
+    c.event(Event::Key(Key::SelectAll), 0);
+    let format = at(&c, Format);
+    press(&mut c, format);
+    let bar = c.thread_format(&c.thread_box(r));
+    assert!(
+        composer::bar_area(&bar).y + composer::bar_area(&bar).height as i32
+            <= c.thread_box(r).frame.y
+    );
+    press(&mut c, bar[3].1);
+    assert_eq!(c.thread_draft().unwrap().body, "||sekret||");
+}

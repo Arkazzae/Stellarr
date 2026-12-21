@@ -74,6 +74,22 @@ impl Draft {
         let pos = range.start + l.caret(&self.body[range.clone()], 15, (x - r.x).max(0) as u32);
         self.jump(pos, false);
     }
+    /// Wraps the selection in spoiler bars, or leaves the caret between an
+    /// empty pair.
+    pub(crate) fn spoiler(&mut self) {
+        let selection = self.selection();
+        if self.body.len() + 4 > 32768 {
+            return;
+        }
+        let start = selection.start;
+        let empty = selection.is_empty();
+        let text = format!("||{}||", &self.body[selection]);
+        self.insert(&text);
+        self.caret -= 2;
+        if !empty {
+            self.anchor = Some(start + 2)
+        }
+    }
     pub(super) fn lines(&self, r: Rect, code: bool) -> Vec<Range<usize>> {
         let width = if code { mono::width } else { width };
         let mut lines = Vec::new();
@@ -489,19 +505,7 @@ fn emoji_uses_caret_and_does_not_send_or_hide_the_input() {
 impl ChatScene {
     pub(super) fn insert_spoiler(&mut self) {
         self.focus.focused = Some(Control::Input);
-        let d = self.editor_mut();
-        let selection = d.selection();
-        if d.body.len() + 4 > 32768 {
-            return;
-        }
-        let start = selection.start;
-        let empty = selection.is_empty();
-        let text = format!("||{}||", &d.body[selection]);
-        d.insert(&text);
-        d.caret -= 2;
-        if !empty {
-            d.anchor = Some(start + 2)
-        }
+        self.editor_mut().spoiler();
         self.relayout();
     }
 }

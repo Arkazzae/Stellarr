@@ -65,6 +65,40 @@ pub(crate) fn row(
     }
 }
 
+/// Web `.fmt-pop`: bold, italic, strike, spoiler and inline code in a
+/// small bar right-aligned to `field`, ending 6 px above `top`.
+pub(crate) fn format_bar(field: Rect, top: i32, touch: bool) -> Vec<(Control, Rect)> {
+    use Control::*;
+    let b = if touch { 44 } else { 32 };
+    let w = 5 * b + 4 * 2 + 8;
+    let x = field.x + field.width as i32 - w as i32;
+    let y = top - 6 - (b + 8) as i32;
+    [
+        Style(Key::Bold),
+        Style(Key::Italic),
+        Style(Key::Strike),
+        Spoiler,
+        Style(Key::Code),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, c)| (c, Rect::new(x + 4 + i as i32 * (b as i32 + 2), y + 4, b, b)))
+    .collect()
+}
+
+/// The formatting bar around its buttons.
+pub(crate) fn bar_area(rects: &[(Control, Rect)]) -> Rect {
+    let (Some(first), Some(last)) = (rects.first(), rects.last()) else {
+        return Rect::default();
+    };
+    Rect::new(
+        first.1.x - 4,
+        first.1.y - 4,
+        (last.1.x + last.1.width as i32 + 8 - first.1.x) as u32,
+        first.1.height + 8,
+    )
+}
+
 /// State of one round composer control.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Look {
@@ -91,6 +125,15 @@ impl ChatScene {
         let c = self.appearance.colors[role];
         Color::rgba(c.r, c.g, c.b, alpha)
     }
+    /// Hover surfaces fade in with the main pointer. Panels that track their
+    /// own pointer show them at once.
+    fn hover_alpha(&self) -> u8 {
+        if self.focus.hovered.is_some() {
+            (255. * self.fade.value()) as u8
+        } else {
+            255
+        }
+    }
     /// The field: `line-subtle` at rest, `line` and the hover surface while
     /// anything inside it has focus. There is no separate ring.
     pub(crate) fn paint_box(&self, s: &mut Surface, r: Rect, focused: bool) {
@@ -113,11 +156,7 @@ impl ChatScene {
         if look.active {
             s.rounded(c, c.width / 2, OVER)
         } else if look.hover && !look.disabled {
-            s.rounded(
-                c,
-                c.width / 2,
-                self.role_tint(10, (255. * self.fade.value()) as u8),
-            )
+            s.rounded(c, c.width / 2, self.role_tint(10, self.hover_alpha()))
         }
         if look.focus {
             Self::ring(s, r)
@@ -192,6 +231,26 @@ impl ChatScene {
             view::label(s, x, r.y + 9, end, text, 13, color);
             x += width(text, 13) as i32 + 5;
         }
+    }
+    /// Web `.comp-lead`: the plus, faint at rest and muted while the field
+    /// has focus.
+    pub(crate) fn paint_lead(&self, s: &mut Surface, r: Rect, look: Look, within: bool) {
+        let c = circle(r);
+        if look.hover {
+            s.rounded(c, c.width / 2, self.role_tint(10, self.hover_alpha()))
+        }
+        if look.focus {
+            Self::ring(s, r)
+        }
+        let rest = if within { BODY } else { DIM };
+        icon(
+            s,
+            "plus",
+            c.x + (c.width as i32 - 18) / 2,
+            c.y + (c.height as i32 - 18) / 2,
+            18,
+            if look.hover { INK } else { rest },
+        )
     }
     pub(crate) fn paint_close(&self, s: &mut Surface, r: Rect, look: Look) {
         let c = Rect::new(
@@ -297,42 +356,20 @@ impl ChatScene {
     /// Web `.fmt-pop`: bold, italic, strike, spoiler and inline code in a
     /// small bar right-aligned over the composer.
     pub(super) fn format_rects(&self) -> Vec<(Control, Rect)> {
-        use Control::*;
         let g = &self.geometry;
-        let b = if self.compact_composer(g) { 44 } else { 32 };
-        let w = 5 * b + 4 * 2 + 8;
         let top = if self.room().mode.is_some() {
             g.field.y - 42
         } else {
             g.field.y
         };
-        let x = g.field.x + g.field.width as i32 - w as i32;
-        let y = top - 6 - (b + 8) as i32;
-        [
-            Style(Key::Bold),
-            Style(Key::Italic),
-            Style(Key::Strike),
-            Spoiler,
-            Style(Key::Code),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, c)| (c, Rect::new(x + 4 + i as i32 * (b as i32 + 2), y + 4, b, b)))
-        .collect()
+        format_bar(g.field, top, self.compact_composer(g))
     }
     /// The open formatting bar, padding included.
     pub(super) fn format_pop(&self) -> Option<Rect> {
         if !self.shell.format || self.room().language().is_some() {
             return None;
         }
-        let rects = self.format_rects();
-        let (first, last) = (rects.first()?.1, rects.last()?.1);
-        Some(Rect::new(
-            first.x - 4,
-            first.y - 4,
-            (last.x + last.width as i32 + 8 - first.x) as u32,
-            first.height + 8,
-        ))
+        Some(bar_area(&self.format_rects()))
     }
     /// Cancel and, while deleting, confirm, inside the bar over the field.
     pub(super) fn bar_controls(&self, list: &mut Vec<(Control, Rect)>) {
@@ -451,28 +488,7 @@ impl ChatScene {
         for &(c, r) in list {
             let look = self.look(c);
             match c {
-                Attach => {
-                    let rest = if self.composer_focused() { BODY } else { DIM };
-                    let circle = circle(r);
-                    if look.hover {
-                        s.rounded(
-                            circle,
-                            circle.width / 2,
-                            self.role_tint(10, (255. * self.fade.value()) as u8),
-                        )
-                    }
-                    if look.focus {
-                        Self::ring(s, r)
-                    }
-                    icon(
-                        s,
-                        "plus",
-                        circle.x + (circle.width as i32 - 18) / 2,
-                        circle.y + (circle.height as i32 - 18) / 2,
-                        18,
-                        if look.hover { INK } else { rest },
-                    )
-                }
+                Attach => self.paint_lead(s, r, look, self.composer_focused()),
                 Format => self.paint_round(
                     s,
                     r,
@@ -543,33 +559,48 @@ impl ChatScene {
                 _ => {}
             }
         }
-        if let Some(pop) = self.format_pop() {
-            s.rounded(pop, 10, PANEL);
-            s.border(pop, 10, 1, LINE);
-            for (c, r) in self.format_rects() {
-                let look = self.look(c);
-                if look.hover {
-                    s.rounded(r, 7, OVER)
-                }
-                if look.focus {
-                    s.border(r, 7, 2, LILAC)
-                }
-                let name = match c {
-                    Style(Key::Bold) => "bold",
-                    Style(Key::Italic) => "italic",
-                    Style(Key::Strike) => "strike",
-                    Spoiler => "spoiler",
-                    _ => "inlineCode",
-                };
-                icon(
-                    s,
-                    name,
-                    r.x + (r.width as i32 - 18) / 2,
-                    r.y + (r.height as i32 - 18) / 2,
-                    18,
-                    if look.hover { INK } else { BODY },
-                )
+        if self.format_pop().is_some() {
+            let hovered = self.focus.hovered;
+            let focused = self.focus.focused;
+            self.paint_format_bar(s, &self.format_rects(), |c| {
+                (hovered == Some(c), focused == Some(c))
+            });
+        }
+    }
+    /// The formatting bar with its five buttons; `state` gives hover and focus.
+    pub(crate) fn paint_format_bar(
+        &self,
+        s: &mut Surface,
+        rects: &[(Control, Rect)],
+        state: impl Fn(Control) -> (bool, bool),
+    ) {
+        use Control::*;
+        let pop = bar_area(rects);
+        s.rounded(pop, 10, PANEL);
+        s.border(pop, 10, 1, LINE);
+        for &(c, r) in rects {
+            let (hover, focus) = state(c);
+            if hover {
+                s.rounded(r, 7, OVER)
             }
+            if focus {
+                s.border(r, 7, 2, LILAC)
+            }
+            let name = match c {
+                Style(Key::Bold) => "bold",
+                Style(Key::Italic) => "italic",
+                Style(Key::Strike) => "strike",
+                Spoiler => "spoiler",
+                _ => "inlineCode",
+            };
+            icon(
+                s,
+                name,
+                r.x + (r.width as i32 - 18) / 2,
+                r.y + (r.height as i32 - 18) / 2,
+                18,
+                if hover { INK } else { BODY },
+            )
         }
     }
 }

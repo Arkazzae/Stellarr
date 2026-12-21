@@ -6,7 +6,7 @@ mod reader;
 mod transcript;
 use super::*;
 use Control::*;
-use reader::{body, column};
+use reader::column;
 use std::collections::HashMap;
 use stellarr_client::{Client, Command};
 pub(crate) use transcript::Target as RowTarget;
@@ -277,7 +277,7 @@ impl ChatScene {
                     let top = reader.timeline.visible().start;
                     let anchor = reader.timeline.row_y(top);
                     let following = reader.timeline.row_y(reader.rows.len())
-                        <= body(self.panel_rect()).height as i64;
+                        <= self.thread_body().height as i64;
                     let reader = self.panel.reader.as_mut().unwrap();
                     reader.rows.remove(at);
                     reader.selected = reader
@@ -329,7 +329,7 @@ impl ChatScene {
         }
     }
     pub(super) fn thread_result(&mut self, result: ResultView) {
-        let body = body(self.panel_rect());
+        let body = self.thread_body();
         let r = self.panel.reader.as_mut().unwrap();
         let anchor = r
             .timeline
@@ -437,7 +437,7 @@ impl ChatScene {
         if self.panel.reader.is_none() {
             return;
         }
-        let b = body(self.panel_rect());
+        let b = self.thread_body();
         let r = self.panel.reader.as_mut().unwrap();
         let heights: Vec<_> = r
             .rows
@@ -478,6 +478,7 @@ impl ChatScene {
         if range.is_empty() {
             d.caret = block.find('\n').unwrap() + 1;
         }
+        self.fit_thread();
     }
     pub(crate) fn confirm_thread_post(&mut self, key: (usize, String), sent: Option<&str>) {
         if sent.is_some_and(|text| {
@@ -487,6 +488,7 @@ impl ChatScene {
                 .is_some_and(|d| d.body.trim() == text)
         }) {
             self.threads.drafts.remove(&key);
+            self.fit_thread();
         }
         self.invalidate_threads(Some(key.0), None)
     }

@@ -74,6 +74,7 @@ enum Pick {
     Deed(Box<person::Deed>),
     FormatTray,
     CodeMode,
+    ThreadFormat,
     ThreadVoice,
     ThreadGif,
     ThreadCode(Option<usize>),
@@ -121,6 +122,21 @@ enum Pick {
     Close,
 }
 type Choice = (String, Pick);
+
+fn code_languages() -> Vec<Choice> {
+    code::LANGUAGES
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let label = if name.is_empty() {
+                tr!("Bez języka", "Plain text", "Klartext")
+            } else {
+                name
+            };
+            (label.into(), Pick::ThreadCode(Some(i)))
+        })
+        .collect()
+}
 fn run(name: impl Into<String>, op: Op) -> Choice {
     (name.into(), Pick::Run(op))
 }
@@ -495,7 +511,11 @@ impl ChatScene {
         let Some(key) = self.panel.reply_target() else {
             return;
         };
-        let mut choices = vec![
+        let mut choices = Vec::new();
+        if self.compact_composer(&self.geometry) {
+            choices.push((web!("composer.format").into(), Pick::ThreadFormat));
+        }
+        choices.extend([
             (
                 tr!("Wybierz pliki", "Choose files", "Dateien wählen").into(),
                 Pick::Browse,
@@ -512,7 +532,7 @@ impl ChatScene {
                 tr!("Blok kodu", "Code block", "Codeblock").into(),
                 Pick::ThreadCode(None),
             ),
-        ];
+        ]);
         if self.gif_offered() {
             choices.push(("GIF".into(), Pick::ThreadGif))
         }
@@ -525,6 +545,19 @@ impl ChatScene {
         self.tools.thread = Some(key);
         self.tools
             .show(format!("#{}", self.channel(self.active)), "", choices)
+    }
+    /// The code button in the thread composer: pick a language, then the
+    /// draft or selection becomes a fenced block.
+    pub(crate) fn thread_code_menu(&mut self) {
+        let Some(key) = self.panel.reply_target() else {
+            return;
+        };
+        self.tools.thread = Some(key);
+        self.tools.show(
+            tr!("Język kodu", "Language", "Sprache"),
+            "",
+            code_languages(),
+        )
     }
     pub(super) fn open_attach(&mut self) {
         // The touch row keeps only emoji and the microphone, so formatting,
@@ -983,20 +1016,16 @@ impl ChatScene {
                 return;
             }
             Pick::ThreadCode(None) => {
-                let choices = code::LANGUAGES
-                    .iter()
-                    .enumerate()
-                    .map(|(i, name)| {
-                        let label = if name.is_empty() {
-                            tr!("Bez języka", "Plain text", "Klartext")
-                        } else {
-                            name
-                        };
-                        (label.into(), Pick::ThreadCode(Some(i)))
-                    })
-                    .collect();
-                self.tools
-                    .show(tr!("Język kodu", "Language", "Sprache"), "", choices);
+                self.tools.show(
+                    tr!("Język kodu", "Language", "Sprache"),
+                    "",
+                    code_languages(),
+                );
+                return;
+            }
+            Pick::ThreadFormat => {
+                self.tools = Tools::default();
+                self.open_thread_format();
                 return;
             }
             Pick::ThreadGif => {

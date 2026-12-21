@@ -386,6 +386,7 @@ macro_rules! web {
     ("room.tabPinned") => { tr!("Przypięte", "Pinned", "Angeheftet") };
     ("room.tabSearch") => { tr!("Szukaj", "Search", "Suchen") };
     ("room.thread") => { tr!("Wątek", "Thread", "Thread") };
+    ("room.threadPlaceholder") => { tr!("Napisz we wątku", "Message thread", "Nachrichten-Thread") };
     ("room.unpin") => { tr!("Odepnij", "Unpin", "Anheftung lösen") };
     ("roster.empty") => { tr!("Nikogo tu nie ma.", "Nobody is here.", "Niemand ist hier.") };
     ("roster.people") => { tr!("Osoby", "People", "Personen") };

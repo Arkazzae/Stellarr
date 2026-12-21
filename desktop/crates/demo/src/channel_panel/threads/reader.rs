@@ -1,33 +1,109 @@
 use super::*;
-const STYLES: [(Key, &str); 4] = [
-    (Key::Bold, "bold"),
-    (Key::Italic, "italic"),
-    (Key::Strike, "strike"),
-    (Key::Code, "inlineCode"),
-];
-pub(super) fn body(r: Rect) -> Rect {
-    Rect::new(r.x, r.y + 52, r.width, r.height.saturating_sub(142))
-}
+use crate::composer::{self, Look, ROW};
+
 pub(super) fn column(b: Rect) -> u32 {
     b.width.saturating_sub(84).max(1)
 }
-pub(super) fn field(r: Rect) -> Rect {
-    Rect::new(
-        r.x + 58,
-        r.y + r.height as i32 - 64,
-        r.width.saturating_sub(208),
-        44,
-    )
+
+/// The reply composer at the foot of the thread, laid out like the channel
+/// composer with web's 8 16 16 padding.
+pub(crate) struct ThreadBox {
+    pub frame: Rect,
+    pub lead: Rect,
+    pub text: Rect,
+    pub slots: Vec<(Control, Rect)>,
+    pub send: Option<Rect>,
+    pub touch: bool,
 }
+
 impl ChatScene {
+    pub(crate) fn thread_draft(&self) -> Option<&Draft> {
+        let t = self.panel.reader.as_ref()?;
+        self.threads.drafts.get(&t.target)
+    }
+    pub(crate) fn thread_box(&self, r: Rect) -> ThreadBox {
+        use Control::*;
+        let draft = self.thread_draft();
+        let payload = draft.is_some_and(|d| !d.body.trim().is_empty());
+        let touch = self.compact_composer(&self.geometry);
+        let slots: Vec<_> = if touch {
+            [Some(Emoji), (!payload).then_some(Record)]
+                .into_iter()
+                .flatten()
+                .collect()
+        } else {
+            [
+                Some(Format),
+                Some(CodeMode),
+                self.gif_offered().then_some(Gif),
+                Some(Emoji),
+                Some(Record),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        };
+        let x = r.x + 16;
+        let width = r.width.saturating_sub(32);
+        let probe = composer::row(
+            Rect::new(x, 0, width, 54),
+            1,
+            touch,
+            true,
+            slots.len(),
+            payload,
+        );
+        let count = draft.map_or(1, |d| d.lines(probe.text, false).len() as u32);
+        let room = r.height.saturating_sub(52 + 24 + 88);
+        let rows = count
+            .min(composer::max_rows(self.geometry.h))
+            .min(room / ROW + 1)
+            .max(1);
+        let height = composer::box_height(rows, touch);
+        let frame = Rect::new(x, r.y + r.height as i32 - 16 - height as i32, width, height);
+        let row = composer::row(frame, rows, touch, true, slots.len(), payload);
+        ThreadBox {
+            frame,
+            lead: row.lead,
+            text: row.text,
+            slots: slots.into_iter().zip(row.actions).collect(),
+            send: payload.then_some(row.send),
+            touch,
+        }
+    }
+    /// The thread transcript between the header and the composer.
+    pub(super) fn thread_body_in(&self, r: Rect) -> Rect {
+        let bottom = self.thread_box(r).frame.y - 8;
+        Rect::new(r.x, r.y + 52, r.width, (bottom - r.y - 52).max(0) as u32)
+    }
+    pub(crate) fn thread_body(&self) -> Rect {
+        self.thread_body_in(self.panel_rect())
+    }
+    /// Keeps the transcript above a composer that grew or shrank.
+    pub(super) fn fit_thread(&mut self) {
+        if self.panel.reader.is_none() {
+            return;
+        }
+        let height = self.thread_body().height;
+        if let Some(t) = self.panel.reader.as_mut() {
+            t.timeline.set_viewport_height(height)
+        }
+    }
+    pub(crate) fn thread_format(&self, b: &ThreadBox) -> Vec<(Control, Rect)> {
+        composer::format_bar(b.frame, b.frame.y, b.touch)
+    }
+    /// Opens the formatting bar from the touch plus menu.
+    pub(crate) fn open_thread_format(&mut self) {
+        if let Some(t) = self.panel.reader.as_mut() {
+            t.format = true;
+            self.panel.focused = true;
+        }
+    }
     pub(crate) fn thread_editor(&self) -> Option<(Rect, Option<&Draft>)> {
-        let reader = self.panel.reader.as_ref()?;
-        self.panel.focused.then(|| {
-            (
-                field(self.panel_rect()),
-                self.threads.drafts.get(&reader.target),
-            )
-        })
+        self.panel.reader.as_ref()?;
+        self.panel
+            .focused
+            .then(|| (self.thread_box(self.panel_rect()).text, self.thread_draft()))
     }
     pub(crate) fn insert_thread_emoji(&mut self, text: &str) -> bool {
         let Some(t) = &self.panel.reader else {
@@ -38,15 +114,28 @@ impl ChatScene {
             .entry(t.target.clone())
             .or_default()
             .insert(text);
+        self.fit_thread();
         true
     }
     pub(in crate::channel_panel) fn thread_event(&mut self, e: &Event, r: Rect) -> bool {
+        let laid = self.thread_box(r);
+        let b = Rect::new(
+            r.x,
+            r.y + 52,
+            r.width,
+            (laid.frame.y - 8 - r.y - 52).max(0) as u32,
+        );
         let row_hit = if matches!(e, Event::Down | Event::Up) {
             self.panel
                 .pointer
-                .and_then(|(x, y)| self.transcript_hit(body(r), x, y))
+                .and_then(|(x, y)| self.transcript_hit(b, x, y))
         } else {
             None
+        };
+        let bar = if self.panel.reader.as_ref().is_some_and(|t| t.format) {
+            self.thread_format(&laid)
+        } else {
+            Vec::new()
         };
         let p = &mut self.panel;
         if let Event::Move(x, y) = e {
@@ -57,6 +146,7 @@ impl ChatScene {
         let key = &current.target;
         let (x, y) = p.pointer.unwrap_or_default();
         let end = r.x + r.width as i32;
+        let on_bar = !bar.is_empty() && composer::bar_area(&bar).contains(x, y);
         let hit = if !inside {
             None
         } else if y < r.y + 52 {
@@ -76,24 +166,26 @@ impl ChatScene {
             && (r.y + 92..r.y + 132).contains(&y)
         {
             Some(Hit::Discard)
-        } else if current.format && y >= field(r).y - 50 && y < field(r).y - 10 {
-            STYLES
-                .get(((x - r.x).saturating_sub(16).max(0) / 42) as usize)
-                .map(|(key, _)| Hit::Style(*key))
-        } else if y >= field(r).y - 8 {
-            if x >= end - 60 {
-                Some(Hit::Send)
-            } else if x >= end - 102 {
-                Some(Hit::Emoji)
-            } else if x >= end - 144 {
-                Some(Hit::Format)
-            } else if x < r.x + 56 {
-                Some(Hit::Extras)
-            } else {
-                None
-            }
+        } else if on_bar {
+            bar.iter()
+                .find(|(_, b)| b.contains(x, y))
+                .map(|&(c, _)| match c {
+                    Control::Style(k) => Hit::Style(k),
+                    other => Hit::Tool(other),
+                })
+        } else if laid.lead.contains(x, y) {
+            Some(Hit::Extras)
+        } else if laid.send.is_some_and(|s| s.contains(x, y)) {
+            Some(Hit::Send)
         } else {
-            None
+            laid.slots
+                .iter()
+                .find(|(_, b)| b.contains(x, y))
+                .map(|&(c, _)| match c {
+                    Control::Format => Hit::Format,
+                    Control::Emoji => Hit::Emoji,
+                    other => Hit::Tool(other),
+                })
         };
         match e {
             Event::Leave | Event::Blur => {
@@ -112,13 +204,17 @@ impl ChatScene {
                 p.focused = true;
                 p.pressed = hit;
                 current.selected = None;
-                current.down = if hit.is_none() { row_hit } else { None };
-                if field(r).contains(x, y) {
+                current.down = if hit.is_none() && !on_bar {
+                    row_hit
+                } else {
+                    None
+                };
+                if hit.is_none() && laid.frame.contains(x, y) {
                     self.threads
                         .drafts
                         .entry(key.clone())
                         .or_default()
-                        .point_draft(field(r), x, y)
+                        .point_draft(laid.text, x, y)
                 }
             }
             Event::Down => {
@@ -130,7 +226,7 @@ impl ChatScene {
             Event::Up if p.pressed.is_some() || current.down.is_some() || inside => {
                 if let Some(down) = current.down.take() {
                     if hit.is_none() && row_hit.as_ref() == Some(&down) {
-                        self.activate_thread_row(down.0, down.1, body(r))
+                        self.activate_thread_row(down.0, down.1, b)
                     }
                     return true;
                 }
@@ -161,13 +257,30 @@ impl ChatScene {
                         }
                         Some(Hit::Style(k)) => {
                             current.format = false;
-                            self.threads.drafts.entry(key.clone()).or_default().key_at(
-                                field(r),
-                                true,
-                                false,
-                                k,
-                                false,
-                            );
+                            self.threads
+                                .drafts
+                                .entry(key.clone())
+                                .or_default()
+                                .key_at(laid.text, true, false, k, false);
+                        }
+                        Some(Hit::Tool(Control::Spoiler)) => {
+                            current.format = false;
+                            self.threads
+                                .drafts
+                                .entry(key.clone())
+                                .or_default()
+                                .spoiler();
+                        }
+                        Some(Hit::Tool(Control::Gif)) => {
+                            current.format = false;
+                            self.open_gifs()
+                        }
+                        Some(Hit::Tool(Control::CodeMode)) => {
+                            current.format = false;
+                            self.thread_code_menu()
+                        }
+                        Some(Hit::Tool(Control::Record)) if laid.send.is_none() => {
+                            self.open_recorder()
                         }
                         Some(Hit::Send) => self.send_thread(),
                         _ => {}
@@ -199,7 +312,7 @@ impl ChatScene {
                 current.selected = (n < current.rows.len()).then_some(n);
                 if n < current.rows.len() {
                     let top = current.timeline.row_y(n);
-                    let bottom = current.timeline.row_y(n + 1) - body(r).height as i64;
+                    let bottom = current.timeline.row_y(n + 1) - b.height as i64;
                     current
                         .timeline
                         .scroll_by(if top < 0 { top } else { bottom.max(0).min(top) });
@@ -207,10 +320,10 @@ impl ChatScene {
             }
             Event::Key(Key::Enter) if current.selected.is_some() => {
                 let n = current.selected.unwrap();
-                self.activate_thread_row(n, RowTarget::Menu, body(r))
+                self.activate_thread_row(n, RowTarget::Menu, b)
             }
-            Event::Key(Key::PageDown) => current.timeline.scroll_by(body(r).height as i64),
-            Event::Key(Key::PageUp) => current.timeline.scroll_by(-(body(r).height as i64)),
+            Event::Key(Key::PageDown) => current.timeline.scroll_by(b.height as i64),
+            Event::Key(Key::PageUp) => current.timeline.scroll_by(-(b.height as i64)),
             Event::Tab { .. } if self.geometry.w >= 1280 => {
                 current.expanded = !current.expanded;
                 self.relayout()
@@ -225,7 +338,7 @@ impl ChatScene {
                 match e {
                     Event::Key(k) | Event::Extend(k) => {
                         if let Some(data) =
-                            d.key_at(field(r), true, false, *k, matches!(e, Event::Extend(_)))
+                            d.key_at(laid.text, true, false, *k, matches!(e, Event::Extend(_)))
                         {
                             self.action = Some(Action::Copy(data))
                         }
@@ -249,14 +362,16 @@ impl ChatScene {
                 }
             }
         }
+        self.fit_thread();
         true
     }
     pub(in crate::channel_panel) fn paint_thread(&self, s: &mut Surface, r: Rect, t: &Reader) {
         let x = r.x;
         let end = x + r.width as i32;
         let y = r.y;
-        let b = body(r);
-        let f = field(r);
+        let laid = self.thread_box(r);
+        let f = laid.frame;
+        let b = Rect::new(r.x, r.y + 52, r.width, (f.y - 8 - y - 52).max(0) as u32);
         s.with_clip(r, |s| {
             s.fill(r, PANEL);
             s.fill(Rect::new(x, y, 1, r.height), LINE);
@@ -358,67 +473,106 @@ impl ChatScene {
                     self.draw_row_extra(s, row, None, t.extra(b, n));
                 }
             });
-            if t.format {
-                s.rounded(Rect::new(x + 16, f.y - 50, 168, 40), 10, OVER);
-                for (n, (_, name)) in STYLES.iter().enumerate() {
-                    icon(s, name, x + 28 + 42 * n as i32, f.y - 39, 18, BODY)
-                }
-            } else if let Some(msg) = &t.error {
-                label(s, x + 16, f.y - 27, end - 16, msg, 13, RED)
+            if let Some(msg) = &t.error
+                && !t.format
+            {
+                s.fill(Rect::new(x + 1, f.y - 30, r.width - 1, 24), PANEL);
+                label(s, x + 16, f.y - 26, end - 16, msg, 13, RED)
             }
-            s.rounded(
-                Rect::new(x + 10, f.y - 9, r.width.saturating_sub(20), 62),
-                13,
-                FIELD,
-            );
-            icon(s, "plus", x + 26, f.y + 12, 20, BODY);
-            icon(
-                s,
-                "textFormat",
-                end - 132,
-                f.y + 12,
-                20,
-                if t.format { LILAC } else { BODY },
-            );
-            icon(s, "smiley", end - 90, f.y + 12, 20, BODY);
-            let empty = Draft::default();
-            let draft = self.threads.drafts.get(&t.target).unwrap_or(&empty);
-            self.paint_draft(
-                s,
-                if draft.body.is_empty() && self.preedit.is_empty() {
-                    Rect::new(f.x, f.y + 11, f.width, 22)
-                } else {
-                    f
-                },
-                draft,
-                if f.width < 150 {
-                    tr!("Odpowiedz", "Reply", "Antwort")
-                } else {
-                    tr!("Napisz w wątku", "Reply in thread", "Im Thread antworten")
-                },
-                self.panel.focused,
-                None,
-            );
-            let enabled = !draft.body.trim().is_empty()
-                && !t.rows.is_empty()
-                && self
-                    .live
-                    .as_ref()
-                    .is_some_and(|l| l.pending[self.active].is_none());
-            s.rounded(
-                Rect::new(end - 57, f.y + 3, 38, 38),
-                12,
-                if enabled { BRAND } else { LINE },
-            );
-            icon(
-                s,
-                "send",
-                end - 48,
-                f.y + 12,
-                20,
-                if enabled { ON_BRAND } else { DIM },
-            );
+            self.paint_thread_box(s, &laid, t);
         })
+    }
+    fn paint_thread_box(&self, s: &mut Surface, laid: &ThreadBox, t: &Reader) {
+        use Control::*;
+        let pointer = self.panel.pointer;
+        let look = |r: Rect| Look {
+            hover: pointer.is_some_and(|(x, y)| r.contains(x, y)),
+            ..Look::default()
+        };
+        let empty = Draft::default();
+        let draft = self.thread_draft().unwrap_or(&empty);
+        let focused = self.panel.focused;
+        let pending = self
+            .live
+            .as_ref()
+            .is_some_and(|l| l.pending[self.active].is_some());
+        self.paint_box(s, laid.frame, focused);
+        self.paint_lead(s, laid.lead, look(laid.lead), focused);
+        for &(c, r) in &laid.slots {
+            let l = look(r);
+            match c {
+                Format => self.paint_round(
+                    s,
+                    r,
+                    "textFormat",
+                    Look {
+                        active: t.format,
+                        ..l
+                    },
+                ),
+                CodeMode => self.paint_round(s, r, "code", l),
+                Gif => self.paint_round(
+                    s,
+                    r,
+                    "GIF",
+                    Look {
+                        active: self.gifs.open(),
+                        ..l
+                    },
+                ),
+                Emoji => self.paint_round(
+                    s,
+                    r,
+                    "smiley",
+                    Look {
+                        active: self.emoji.is_open(),
+                        ..l
+                    },
+                ),
+                Record => self.paint_round(
+                    s,
+                    r,
+                    "mic",
+                    Look {
+                        disabled: pending || laid.send.is_some() || !self.recorder_available(),
+                        ..l
+                    },
+                ),
+                _ => {}
+            }
+        }
+        if let Some(r) = laid.send {
+            let ready = !t.rows.is_empty() && !pending;
+            self.paint_send(
+                s,
+                r,
+                "send",
+                Look {
+                    disabled: t.rows.is_empty(),
+                    ..look(r)
+                },
+                !ready && !t.rows.is_empty(),
+            );
+        }
+        self.paint_draft(
+            s,
+            laid.text,
+            draft,
+            web!("room.threadPlaceholder"),
+            focused,
+            None,
+        );
+        if t.format {
+            let bar = self.thread_format(laid);
+            self.paint_format_bar(s, &bar, |c| {
+                let r = bar
+                    .iter()
+                    .find(|p| p.0 == c)
+                    .map(|p| p.1)
+                    .unwrap_or_default();
+                (look(r).hover, false)
+            });
+        }
     }
     pub(crate) fn paint_thread_row(&self, s: &mut Surface, r: Rect, i: usize, n: usize) {
         let end = r.x + r.width as i32 - 8;

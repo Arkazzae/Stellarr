@@ -1,4 +1,4 @@
-use super::reader::field;
+use super::reader::ThreadBox;
 use super::*;
 fn scene(w: u32, h: u32) -> ChatScene {
     let mut c = ChatScene::connected(
@@ -277,21 +277,34 @@ fn picker_and_formatting_route_only_to_the_reader() {
         c.rooms[0].draft.insert("channel");
         load(&mut c, false, 3);
         let r = c.panel_rect();
-        let f = field(r);
+        let tap = |c: &mut ChatScene, b: Rect| {
+            click(c, b.x + b.width as i32 / 2, b.y + b.height as i32 / 2)
+        };
+        let slot = |laid: &ThreadBox, key| laid.slots.iter().find(|p| p.0 == key).map(|p| p.1);
         c.event(Event::Text("text".into()), 0);
         c.event(Event::Key(Key::SelectAll), 0);
-        click(&mut c, r.x + r.width as i32 - 122, f.y + 20);
-        click(&mut c, r.x + 35, f.y - 26);
+        let laid = c.thread_box(r);
+        if let Some(format) = slot(&laid, Control::Format) {
+            tap(&mut c, format);
+        } else {
+            // Touch keeps formatting in the plus menu, first entry.
+            tap(&mut c, laid.lead);
+            c.event(Event::Key(Key::Enter), 0);
+        }
+        let bold = c.thread_format(&c.thread_box(r))[0].1;
+        tap(&mut c, bold);
         assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**text**");
         c.event(Event::Key(Key::End), 0);
-        click(&mut c, r.x + r.width as i32 - 80, f.y + 20);
+        let emoji = slot(&c.thread_box(r), Control::Emoji).unwrap();
+        tap(&mut c, emoji);
         assert!(c.emoji.is_open());
         c.channel_emoji(&[":wave:".into()]);
         c.event(Event::Key(Key::Enter), 0);
         assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**text**:wave:");
         assert_eq!(c.room().draft.body, "channel");
         assert!(c.ime_position().is_some_and(|(x, y)| r.contains(x, y)));
-        click(&mut c, r.x + r.width as i32 - 30, f.y + 20);
+        let send = c.thread_box(r).send.unwrap();
+        tap(&mut c, send);
         assert_eq!(
             c.take_action(),
             Some(Action::Reply(0, "0".into(), "**text**:wave:".into()))
@@ -360,7 +373,8 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     load(&mut c, true, 3);
     c.event(Event::Text("sample".into()), 0);
     click(&mut c, 36, 655);
-    select(&mut c, 0);
+    // Touch starts the plus menu with formatting.
+    select(&mut c, 1);
     assert_eq!(c.take_action(), Some(Action::Browse));
     for name in ["one.png", "two.png"] {
         c.event(Event::Drop(name.into()), 0);
@@ -375,7 +389,7 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     assert_eq!(c.thread_caption(), "sample");
     c.event(Event::Key(Key::Escape), 0);
     click(&mut c, 36, 655);
-    select(&mut c, 2);
+    select(&mut c, 3);
     select(&mut c, 2);
     let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
         panic!()
@@ -385,7 +399,7 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     c.chat_result(0, ResultView::Error("offline"));
     c.event(Event::Key(Key::Escape), 0);
     click(&mut c, 36, 655);
-    select(&mut c, 3);
+    select(&mut c, 4);
     select(&mut c, 1);
     assert_eq!(c.thread_caption(), code::fenced("rust", "sample"));
     c.event(Event::Drop("file.png".into()), 0);
@@ -403,7 +417,7 @@ fn poll_form_and_scheduled_upload_keep_root() {
     load(&mut c, true, 3);
     c.event(Event::Text("caption".into()), 0);
     c.thread_menu();
-    select(&mut c, 1);
+    select(&mut c, 2);
     for value in ["Question", "A", "B"] {
         c.event(Event::Text(value.into()), 0);
         c.event(Event::Key(Key::Enter), 0);
@@ -557,7 +571,7 @@ fn clicking_the_root_shows_it_in_the_channel() {
             false,
         );
         load(&mut c, false, 3);
-        let b = body(c.panel_rect());
+        let b = c.thread_body();
         let t = c.panel.reader.as_ref().unwrap();
         let top = t.at(b, 0) + t.rows[0].day_inset() as i32 + 10;
         let reply = t.at(b, 1) + t.rows[1].day_inset() as i32 + 10;
@@ -578,7 +592,7 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         let mut c = scene(w, 900);
         load(&mut c, false, 3);
         c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
-        let b = body(c.panel_rect());
+        let b = c.thread_body();
         let t = c.panel.reader.as_ref().unwrap();
         let poll = t.extra(b, 0);
         let file = t.extra(b, 1);
@@ -630,7 +644,7 @@ fn changes_cancel_row_clicks_and_stale_dialogs() {
     let mut c = scene(680, 900);
     load(&mut c, true, 3);
     c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
-    let b = body(c.panel_rect());
+    let b = c.thread_body();
     let t = c.panel.reader.as_ref().unwrap();
     let a = t.extra(b, 1);
     c.event(Event::Move(a.x + 2, a.y + 76), 0);
@@ -654,7 +668,7 @@ fn spoiler_and_link_share_text_layout_across_refresh() {
     let mut list = rows(1);
     list[0].content = "||https://mapy.example/noc||".into();
     c.thread_result(ResultView::Thread("0".into(), list.clone()));
-    let b = body(c.panel_rect());
+    let b = c.thread_body();
     let t = c.panel.reader.as_ref().unwrap();
     let x = b.x + 72;
     let y = t.at(b, 0) + t.rows[0].day_inset() as i32 + 40;
@@ -704,12 +718,7 @@ fn only_open_thread_metadata_invalidates_and_deletion_closes_detached_image() {
         c.thread_metadata(0, "1")
     }
     assert!(c.panel.reader.as_ref().unwrap().dirty && !c.threads.dirty);
-    let a = c
-        .panel
-        .reader
-        .as_ref()
-        .unwrap()
-        .extra(body(c.panel_rect()), 1);
+    let a = c.panel.reader.as_ref().unwrap().extra(c.thread_body(), 1);
     click(&mut c, a.x + 5, a.y + 20);
     assert!(c.gallery_open() && matches!(c.take_action(), Some(Action::Photo(_))));
     c.invalidate_threads(Some(0), Some("1"));
@@ -770,7 +779,7 @@ fn thread_voice_playback_and_ended_poll_are_scoped() {
     file.content_type = "audio/ogg".into();
     c.thread_result(ResultView::Thread("0".into(), list));
     let t = c.panel.reader.as_ref().unwrap();
-    let b = body(c.panel_rect());
+    let b = c.thread_body();
     let poll = t.extra(b, 0);
     let audio = t.extra(b, 1);
     click(&mut c, poll.x + 16, poll.y + 75);
@@ -786,12 +795,7 @@ fn poll_end_requires_the_author_and_confirmation() {
     load(&mut c, true, 1);
     let mut list = rich_rows(1);
     c.thread_result(ResultView::Thread("0".into(), list.clone()));
-    let a = c
-        .panel
-        .reader
-        .as_ref()
-        .unwrap()
-        .extra(body(c.panel_rect()), 0);
+    let a = c.panel.reader.as_ref().unwrap().extra(c.thread_body(), 0);
     let (x, y) = (a.x + a.width as i32 - 25, a.y + 190);
     click(&mut c, x, y);
     assert!(c.tools.is_open() && c.take_action().is_none());

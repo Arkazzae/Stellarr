@@ -22,6 +22,8 @@ W pustym edytorze naciśnij ↑, aby zaznaczyć ostatni widoczny wpis. Strzałki
 
 ## Pliki i pozostałe narzędzia
 
+Edytor wątku ma te same przyciski co edytor kanału: formatowanie, kod, GIF (gdy dostawca jest włączony), emoji i mikrofon. Przycisk wysyłania pojawia się, gdy jest co wysłać, a pole rośnie do ośmiu wierszy. W oknie węższym niż 768 px i przy dotyku zostają emoji i mikrofon, a formatowanie otwiera pierwsza pozycja menu **+**. Przycisk kodu pyta o język i zamienia szkic albo zaznaczenie w blok kodu.
+
 Wybierz **+** w edytorze wątku. Możesz dołączyć do dziesięciu plików, utworzyć ankietę, zaplanować wiadomość lub wstawić blok kodu. GIF wymaga włączonego dostawcy. Nagranie głosowe jest dostępne poza rozmową głosową. Kod ma postać zwykłego bloku Markdown. Shift+Enter wstawia nową linię. Menu plików pozwala zaplanować wysyłkę wraz z załącznikami.
 
 Potwierdzenie plików i formularz terminu pobierają kopię szkicu. Jeśli treść zmienisz tylko w formularzu, oryginał pozostanie w edytorze. Wybór GIF-a, nagrania lub ankiety zachowuje szkic. Wysyłka i ręczne ponowienie zapamiętują identyfikator początku wątku. Usunięcie go nie powinno spowodować wysłania odpowiedzi jako niezależnej wiadomości. W razie braku potwierdzenia najpierw sprawdź, czy wpis pojawił się w rozmowie.
