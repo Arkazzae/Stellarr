@@ -11,6 +11,8 @@ pub(crate) enum Target {
     Reaction(usize),
     /// The root's own text, which shows the root in the channel.
     Root,
+    /// The toolbar hanging over the message.
+    Entry(Part),
 }
 
 impl Row {
@@ -37,7 +39,7 @@ impl Reader {
         b.y + (inset + self.timeline.row_y(n)) as i32
     }
     /// The row under `y`.
-    fn row_at(&self, b: Rect, y: i32) -> Option<usize> {
+    pub(super) fn row_at(&self, b: Rect, y: i32) -> Option<usize> {
         self.timeline
             .visible()
             .find(|&n| (self.at(b, n)..self.at(b, n) + self.timeline.height(n) as i32).contains(&y))
@@ -146,6 +148,9 @@ impl ChatScene {
         if !b.contains(x, y) {
             return None;
         }
+        if let Some((n, part)) = self.thread_bar_hit(b, x, y) {
+            return Some((n, Target::Entry(part)));
+        }
         let t = self.panel.reader.as_ref()?;
         let n = t.row_at(b, y)?;
         let row = &t.rows[n];
@@ -164,7 +169,10 @@ impl ChatScene {
         {
             return hit(Target::Profile);
         }
-        if Rect::new(b.x + b.width as i32 - 44, top - 6, 40, 32).contains(x, y) {
+        // A phone keeps the dots in the toolbar's place.
+        if self.geometry.compact_actions
+            && Rect::new(b.x + b.width as i32 - 44, top - 6, 40, 32).contains(x, y)
+        {
             return hit(Target::Menu);
         }
         let mut area = t.extra(b, n);
@@ -256,6 +264,8 @@ impl ChatScene {
             Target::CardAction(cards::Hit::Clip(i, part, along)) => {
                 self.clip_use(&m, i, part, Some(along))
             }
+            Target::Entry(Part::Button(button)) => self.press_thread_button(n, button, b),
+            Target::Entry(Part::Bar) => {}
             Target::CardAction(cards::Hit::Image(i)) => {
                 let file = &m.attachments[i];
                 let path = format!("/assets/{}", file.id);

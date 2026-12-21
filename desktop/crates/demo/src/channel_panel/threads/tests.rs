@@ -1739,3 +1739,61 @@ fn a_thread_message_opens_the_channels_message_menu() {
     c.event(Event::Text("ok".into()), 0);
     assert_eq!(c.thread_caption(), "ok");
 }
+
+#[test]
+fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
+    use crate::transcript::{Button, Source};
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 4);
+    let b = c.thread_body();
+    let (x, y) = words(&c, 1);
+    c.event(Event::Move(x, y), 0);
+    assert_eq!(c.thread_toolbar_row(), Some(1));
+    let kinds = |c: &ChatScene, n: usize| -> Vec<Button> {
+        let (_, buttons) = c.thread_bar(b, n).unwrap();
+        buttons.into_iter().map(|(k, _)| k).collect()
+    };
+    assert_eq!(
+        kinds(&c, 1),
+        [
+            Button::Quick(0),
+            Button::Quick(1),
+            Button::Quick(2),
+            Button::Pick,
+            Button::Reply
+        ]
+    );
+    // Your own adds deleting. Neither opens the thread it is in, and the
+    // thread has no editor.
+    let (x, y) = words(&c, 3);
+    c.event(Event::Move(x, y), 0);
+    assert_eq!(c.thread_toolbar_row(), Some(3));
+    assert_eq!(kinds(&c, 3).last(), Some(&Button::Delete));
+    assert!(!kinds(&c, 3).contains(&Button::Edit) && !kinds(&c, 3).contains(&Button::Thread));
+    // The pointer keeps it on its way up to the pill over the name line.
+    let (_, own) = c.thread_bar(b, 3).unwrap();
+    let thumbs = own[0].1;
+    click(&mut c, thumbs.x + 14, thumbs.y + 14);
+    assert!(
+        matches!(c.take_action(), Some(Action::Chat(0, Op::React(id, e, true))) if id == "3" && e == "👍")
+    );
+    c.panel.reader.as_mut().unwrap().dirty = false;
+    c.chat_result(0, ResultView::Done);
+    assert!(c.panel.reader.as_ref().unwrap().dirty);
+    // The smiley opens the picker for that message and closes it again.
+    let pick = own[3].1;
+    click(&mut c, pick.x + 14, pick.y + 14);
+    assert_eq!(c.engaged(), Some((Source::Thread, "3")));
+    assert_eq!(c.thread_toolbar_row(), Some(3));
+    click(&mut c, pick.x + 14, pick.y + 14);
+    assert!(c.engaged().is_none());
+    // Off the messages it goes.
+    c.event(Event::Move(b.x + 4, b.y + b.height as i32 + 30), 0);
+    assert_eq!(c.thread_toolbar_row(), None);
+    // A phone keeps the dots instead.
+    let mut c = scene(680, 900);
+    load(&mut c, true, 4);
+    let (x, y) = words(&c, 1);
+    c.event(Event::Move(x, y), 0);
+    assert_eq!(c.thread_toolbar_row(), None);
+}

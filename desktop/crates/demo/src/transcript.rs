@@ -24,6 +24,7 @@ pub(crate) use edit::Editing;
 pub(crate) use menu::Item as MenuEntry;
 pub(crate) use menu::{DmTarget, MessageMenu};
 pub(crate) use older::OLDER_BAND;
+pub(crate) use toolbar::{BarKey, Button, bar_layout};
 
 /// Thumbs up, heart and tears of joy: what a toolbar offers before this
 /// device has reacted with anything (`DEFAULT_QUICK_REACTIONS`).
@@ -74,8 +75,10 @@ pub(crate) struct Entries {
     quiet: VecDeque<(usize, Quiet, Option<String>)>,
     pub(crate) menu: Option<MessageMenu>,
     pub(crate) deleting: Option<Deleting>,
-    /// The toolbar coming in over one message and going out over the last.
+    /// The toolbar coming in over one message and going out over the last,
+    /// in the channel and in the open thread.
     bar: toolbar::ToolbarFade,
+    thread_bar: toolbar::ToolbarFade,
 }
 
 /// Who may do what to one message (`Viewer` in `MessageToolbar.tsx`).
@@ -424,6 +427,18 @@ impl ChatScene {
         };
         let op = Op::Pin(m.id.clone(), m.pinned_at.is_none());
         self.send_quiet(Quiet::Pin, op, None);
+    }
+    /// Toggles reaction `emoji` on message `id` of the open thread.
+    pub(crate) fn toggle_thread_reaction(&mut self, id: &str, emoji: &str) {
+        let Some(row) = self.thread_message(id) else {
+            return;
+        };
+        let mine = row.reactions().any(|(e, _, mine)| e == emoji && mine);
+        if !mine {
+            self.remember_emoji(emoji);
+        }
+        let op = Op::React(id.to_owned(), emoji.into(), !mine);
+        self.send_quiet(Quiet::React, op, Some(id.to_owned()));
     }
     /// Pins or unpins message `id` of the open thread.
     pub(crate) fn toggle_thread_pin(&mut self, id: &str) {

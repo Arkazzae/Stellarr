@@ -201,6 +201,10 @@ impl ChannelPanel {
     pub(crate) fn reading(&self) -> bool {
         self.reader.is_some()
     }
+    /// Follows the pointer while a layer over the panel takes its moves.
+    pub(crate) fn point(&mut self, x: i32, y: i32) {
+        self.pointer = Some((x, y));
+    }
     fn dock_width(&self) -> u32 {
         if self.reading() {
             THREAD_WIDTH

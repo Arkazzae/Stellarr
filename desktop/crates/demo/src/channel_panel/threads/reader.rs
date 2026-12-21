@@ -227,6 +227,10 @@ impl ChatScene {
         } else {
             None
         };
+        let hover = match e {
+            Event::Move(x, y) => self.thread_hover(b, *x, *y),
+            _ => None,
+        };
         let bar = if self.panel.reader.as_ref().is_some_and(|t| t.format) {
             self.thread_format(&laid)
         } else {
@@ -291,6 +295,7 @@ impl ChatScene {
         match e {
             Event::Leave | Event::Blur => {
                 current.down = None;
+                current.hover = None;
                 p.pointer = None;
                 p.pressed = None;
                 self.preedit.clear();
@@ -298,7 +303,8 @@ impl ChatScene {
             }
             Event::Move(..) if inside => {
                 self.pointer = None;
-                self.focus.hovered = None
+                self.focus.hovered = None;
+                current.hover = hover;
             }
             Event::Down if inside => {
                 self.focus = Focus::default();
@@ -417,7 +423,11 @@ impl ChatScene {
             Event::Key(Key::Escape) if current.selected.take().is_some() => {}
             Event::Key(Key::Escape) if current.format => current.format = false,
             Event::Key(Key::Escape) => self.close_channel_panel(),
-            Event::Move(..) | Event::Up | Event::Scroll(_) => return false,
+            Event::Move(..) => {
+                current.hover = None;
+                return false;
+            }
+            Event::Up | Event::Scroll(_) => return false,
             _ if !p.focused => return false,
             Event::Key(_) if !self.preedit.is_empty() => return false,
             Event::Key(Key::Up | Key::Down)
@@ -579,6 +589,7 @@ impl ChatScene {
                     let row = &t.rows[n];
                     let at = t.at(b, n);
                     view::day_divider(s, row, b, at, 16);
+                    self.paint_thread_wash(s, b, t, n);
                     let top = at + row.divider_inset() as i32 + 10;
                     let id = &row.remote.as_ref().unwrap().author_id;
                     view::avatar(self, s, x + 16, top, 40, id, None);
@@ -606,10 +617,13 @@ impl ChatScene {
                         12,
                         DIM,
                     );
-                    if t.selected == Some(n) {
-                        s.border(Rect::new(end - 40, top - 5, 32, 32), 7, 2, LILAC)
+                    // A phone keeps the dots in the toolbar's place.
+                    if self.geometry.compact_actions {
+                        if t.selected == Some(n) {
+                            s.border(Rect::new(end - 40, top - 5, 32, 32), 7, 2, LILAC)
+                        }
+                        icon(s, "dots", end - 33, top + 2, 18, DIM);
                     }
-                    icon(s, "dots", end - 33, top + 2, 18, DIM);
                     let baseline =
                         row.paint_body(s, left, top + 23, column(b), self.appearance.style);
                     if row.edited {
@@ -617,6 +631,7 @@ impl ChatScene {
                     }
                     self.draw_row_extra(s, row, None, t.extra(b, n));
                 }
+                self.paint_thread_bars(s, b, t);
             });
             if let Some(msg) = &t.error
                 && !t.format

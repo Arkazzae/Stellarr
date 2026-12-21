@@ -2,12 +2,14 @@
 //! separate lookup tokens so a background refresh cannot complete a jump.
 //! Room indices are stable during a session. Only drafts cross a same-user,
 //! same-server rebuild and they are remapped by channel ID.
+mod entries;
 mod keys;
 mod later;
 mod reader;
 mod transcript;
 use super::*;
 use Control::*;
+use entries::Part;
 use reader::column;
 use std::collections::HashMap;
 use stellarr_client::{Client, Command};
@@ -31,6 +33,8 @@ pub(super) struct Reader {
     target: Target,
     down: Option<(usize, RowTarget)>,
     selected: Option<usize>,
+    /// The message under the pointer, and the part of its entry there.
+    hover: Option<(usize, Option<Part>)>,
     expanded: bool,
     format: bool,
     confirming: bool,
@@ -226,6 +230,7 @@ impl ChatScene {
         self.panel.reader = Some(Reader {
             down: None,
             selected: None,
+            hover: None,
             target: (i, id.clone()),
             expanded,
             format: false,
@@ -280,6 +285,7 @@ impl ChatScene {
             if let Some(id) = removed {
                 self.panel.busy = false;
                 reader.down = None;
+                reader.hover = None;
                 if let Some(at) = reader
                     .rows
                     .iter()
@@ -350,6 +356,7 @@ impl ChatScene {
             .map(|n| (r.rows[n].id(n), r.timeline.row_y(n)));
         let selection = r.selected.take().map(|n| r.rows[n].id(n));
         r.down = None;
+        r.hover = None;
         let previous = std::mem::take(&mut r.rows);
         match result {
             ResultView::Thread(id, rows) if id == r.target.1 => {
