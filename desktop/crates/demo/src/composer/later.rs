@@ -227,10 +227,9 @@ impl ChatScene {
     /// answer: the field sends nothing more until it comes.
     pub(crate) fn sending_later(&self, place: &Place) -> bool {
         self.timing.out.as_ref().is_some_and(|o| o.place == *place)
-            || self.chips.scheduling_place() == Some(place)
     }
     pub(crate) fn channel_sending_later(&self, room: usize) -> bool {
-        self.sending_later(&room.into()) || self.chips.scheduling_in(room)
+        self.sending_later(&room.into())
     }
     /// Back to the field, where typing goes on.
     fn close_later(&mut self) {
@@ -332,7 +331,6 @@ impl ChatScene {
         let room = self.active;
         if self.live.as_ref().is_none_or(|l| l.pending[room].is_some())
             || self.timing.out.is_some()
-            || self.chips.scheduling_in(room)
             || !self.preedit.is_empty()
         {
             return;
@@ -388,7 +386,6 @@ impl ChatScene {
         };
         if self.live.as_ref().is_none_or(|l| l.pending[room].is_some())
             || self.timing.out.is_some()
-            || self.chips.scheduling()
             || !self.preedit.is_empty()
         {
             return;

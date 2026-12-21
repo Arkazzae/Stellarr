@@ -147,8 +147,6 @@ pub(crate) struct Chips {
     /// The chips a send in flight carries, by the room that sends: a
     /// channel sends one message at a time, in its field or a thread's.
     sending: HashMap<usize, (Place, Vec<u64>)>,
-    /// The chips a scheduled message in flight carries, with its words.
-    scheduling: Option<(Place, Vec<u64>, String)>,
     /// Files are held over the window.
     pub(crate) hover: bool,
     carry: Option<Carry>,
@@ -316,34 +314,6 @@ impl Chips {
         {
             list.retain(|c| !sent.contains(&c.id));
         }
-    }
-    pub(crate) fn schedule(&mut self, place: Place, chips: Vec<u64>, words: String) {
-        self.scheduling = Some((place, chips, words));
-    }
-    /// A scheduled message with the files was saved, or refused: the field
-    /// and words it took when saved.
-    pub(crate) fn scheduled(&mut self, saved: bool) -> Option<(Place, String)> {
-        let (place, sent, words) = self.scheduling.take()?;
-        if !saved {
-            return None;
-        }
-        if let Some(list) = self.rooms.get_mut(&place) {
-            list.retain(|c| !sent.contains(&c.id));
-        }
-        Some((place, words))
-    }
-    pub(crate) fn scheduling(&self) -> bool {
-        self.scheduling.is_some()
-    }
-    /// The field whose chips a scheduled message in flight carries.
-    pub(crate) fn scheduling_place(&self) -> Option<&Place> {
-        self.scheduling.as_ref().map(|(place, ..)| place)
-    }
-    /// Whether a scheduled message with chips of `room` waits for its answer.
-    pub(crate) fn scheduling_in(&self, room: usize) -> bool {
-        self.scheduling
-            .as_ref()
-            .is_some_and(|(p, ..)| p.room == room)
     }
 }
 

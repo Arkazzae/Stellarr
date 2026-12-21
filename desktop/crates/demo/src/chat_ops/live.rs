@@ -288,7 +288,7 @@ fn refresh_without_replaying_writes_or_replacing_drafts() {
     assert!(c.tools.busy);
     assert!(c.take_action().is_none());
     c.tools = Default::default();
-    agenda::choose(&mut c.tools, agenda::Step::Message, 980);
+    agenda::choose(&mut c.tools, agenda::Step::Delete("n1".into()), 980);
     c.tools.edit.body = "draft".into();
     c.refreshed(&channels, menu, Ok(Page::Agenda(page(0))));
     assert_eq!(c.tools.edit.body, "draft");

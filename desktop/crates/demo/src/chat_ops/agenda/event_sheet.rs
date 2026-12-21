@@ -1472,7 +1472,7 @@ mod tests {
         let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
         let now = Some(at("2026-11-26T15:30:00Z"));
         for (w, h) in [(320, 640), (680, 800), (1280, 800)] {
-            for kind in ["schedule", "event", "event-open"] {
+            for kind in ["event", "event-open"] {
                 let mut c = ChatScene::connected(
                     w,
                     h,
@@ -1480,22 +1480,15 @@ mod tests {
                     "Me".into(),
                     vec!["general".into()],
                 );
-                if kind == "schedule" {
-                    super::super::choose(&mut c.tools, super::super::Step::Message, w);
-                    c.event(Event::Text("Przegląd nieba o zmierzchu".into()), 0);
-                    c.tools.agenda.as_deref_mut().unwrap().picker =
-                        Some(Picker::schedule(warsaw(), now, None));
-                } else {
-                    super::super::events::editor_at(&mut c.tools, editor(None), warsaw(), now);
-                    c.event(Event::Text("Nocny spacer".into()), 0);
-                    if kind == "event-open" {
-                        let form = c.tools.agenda.as_deref_mut().unwrap();
-                        let form = form.event.as_deref_mut().unwrap();
-                        form.voice = false;
-                        form.limited = true;
-                        form.end = picker::draft("01:00".into());
-                        form.press(Field::Day);
-                    }
+                super::super::events::editor_at(&mut c.tools, editor(None), warsaw(), now);
+                c.event(Event::Text("Nocny spacer".into()), 0);
+                if kind == "event-open" {
+                    let form = c.tools.agenda.as_deref_mut().unwrap();
+                    let form = form.event.as_deref_mut().unwrap();
+                    form.voice = false;
+                    form.limited = true;
+                    form.end = picker::draft("01:00".into());
+                    form.press(Field::Day);
                 }
                 let mut surface = Surface::new(w, h);
                 c.draw(&mut surface);

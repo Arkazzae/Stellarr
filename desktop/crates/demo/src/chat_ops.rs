@@ -82,6 +82,8 @@ enum Pick {
     FormatTray,
     CodeMode,
     ThreadFormat,
+    /// The thread's **Zaplanuj wiadomość**: the popover over its field.
+    ThreadLater,
     ThreadVoice,
     ThreadGif,
     ThreadCode(Option<usize>),
@@ -532,7 +534,7 @@ impl ChatScene {
             ),
             (
                 tr!("Zaplanuj wiadomość", "Schedule message", "Nachricht planen").into(),
-                Pick::Agenda(Box::new(agenda::Step::Message)),
+                Pick::ThreadLater,
             ),
             (
                 tr!("Blok kodu", "Code block", "Codeblock").into(),
@@ -741,11 +743,6 @@ impl ChatScene {
             return;
         }
         if !self.matches_import(&result) || self.active != i || !self.tools.busy {
-            // Files scheduled before the sheet closed or the channel changed
-            // still leave the composer once saved, and a refusal is told.
-            if self.chips.scheduling_in(i) {
-                self.chips_scheduled_away(&result);
-            }
             return;
         }
         // A delayed appearance acknowledgement must not dismiss a different dialog.
@@ -765,9 +762,6 @@ impl ChatScene {
             return;
         }
         self.tools.transferring = false;
-        if self.chips.scheduling() {
-            self.chips_scheduled(&result);
-        }
         if matches!(result, ResultView::Posting) {
             self.tools.title = tr!(
                 "Potwierdzanie wiadomości…",
@@ -1067,6 +1061,13 @@ impl ChatScene {
                 self.open_thread_format();
                 return;
             }
+            // The thread's field takes a time as the channel's does, from
+            // the popover over it.
+            Pick::ThreadLater => {
+                self.tools = Tools::default();
+                self.open_later_when();
+                return;
+            }
             Pick::ThreadGif => {
                 self.tools = Tools::default();
                 self.open_gifs();
@@ -1143,55 +1144,10 @@ impl ChatScene {
                 }
                 return;
             }
-            // The thread's field takes a time as the channel's does, from
-            // the popover over it.
-            Pick::Agenda(step)
-                if matches!(*step, agenda::Step::Message) && self.tools.in_thread() =>
-            {
-                self.tools = Tools::default();
-                self.open_later_when();
-                return;
-            }
-            Pick::Agenda(step)
-                if matches!(*step, agenda::Step::Message) && self.schedule_takes_chips() =>
-            {
-                self.schedule_chips();
-                return;
-            }
             Pick::Agenda(step) => {
-                if let agenda::Step::Attached(place, ..) = &*step
-                    && place.room != self.active
-                {
-                    self.tools.error = tr!(
-                        "Zmieniono kanał. Wybierz pliki ponownie.",
-                        "Channel changed. Select files again.",
-                        "Kanal gewechselt. Dateien neu wählen."
-                    )
-                    .into();
-                    return;
-                }
-                let new_thread_schedule =
-                    self.tools.thread.is_some() && matches!(*step, agenda::Step::Message);
-                let chips = match &*step {
-                    agenda::Step::Attached(place, chips, _) => Some((place.clone(), chips.clone())),
-                    _ => None,
-                };
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
-                    if new_thread_schedule {
-                        let text = self.thread_caption().to_owned();
-                        if let Some(d) = self.tools.agenda.as_mut().and_then(|s| s.text.as_mut()) {
-                            d.insert(&text)
-                        }
-                    }
                     return;
                 };
-                // The chips stay until the server keeps the message.
-                if let (Some((place, chips)), Op::Agenda(agenda_request)) = (chips, &op)
-                    && let stellarr_client::chat_ops::agenda::Request::Attached(_, text, _) =
-                        agenda_request
-                {
-                    self.chips.schedule(place, chips, text.clone());
-                }
                 op
             }
             Pick::Import(step) => {

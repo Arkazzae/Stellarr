@@ -461,6 +461,8 @@ impl ChatScene {
             r.timeline = Timeline::new(&heights, b.height)
         }
     }
+    /// The open thread's words, as tests read them.
+    #[cfg(test)]
     pub(crate) fn thread_caption(&self) -> &str {
         self.panel
             .reader
