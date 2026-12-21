@@ -1,5 +1,5 @@
 use super::*;
-pub use stellarr_cache::Integration;
+pub use stellarr_cache::{Integration, Marker};
 
 #[derive(Debug, Deserialize)]
 pub struct Card {
@@ -21,7 +21,7 @@ fn source<'a>(cache: &'a Cache, id: &str) -> ResultWire<(&'a str, Integration)> 
     if m.channel_id != cache.scope().channel_id || !valid_id(&m.author.id) {
         return Err(INVALID);
     }
-    Ok((&m.author.id, m.integration.ok_or(INVALID)?))
+    Ok((&m.author.id, m.integration.as_ref().ok_or(INVALID)?.kind))
 }
 
 pub(super) async fn load(api: &Api, cache: &Cache, id: &str) -> ResultWire<ResultView> {
@@ -64,7 +64,11 @@ fn card_lookup_requires_a_marked_message_in_the_selected_channel() {
     cache.upsert(post.clone());
     assert!(source(&cache, "post").is_err());
     post.id = "bot".into();
-    post.integration = Some(Integration::Bot);
+    post.integration = Some(Marker {
+        kind: Integration::Bot,
+        invoker: None,
+        command: None,
+    });
     cache.upsert(post.clone());
     assert_eq!(source(&cache, "bot"), Ok(("author", Integration::Bot)));
     post.id = "malformed".into();

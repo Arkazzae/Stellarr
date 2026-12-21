@@ -280,3 +280,37 @@ fn media_measurements_arrive_whole_or_fractional_and_old_history_reads() {
     };
     assert_eq!((zero.ratio(), zero.duration()), (None, None));
 }
+
+#[test]
+fn integration_marker_keeps_the_invoker_and_command() {
+    let mut wire = serde_json::to_value(message("bot")).unwrap();
+    wire["integration"] = serde_json::json!({
+        "kind": "bot",
+        "invoker": {"id": "ilya", "displayName": "Ilya"},
+        "command": "rzut",
+    });
+    let m: Message = serde_json::from_value(wire.clone()).unwrap();
+    let marker = m.integration.clone().unwrap();
+    assert_eq!(marker.kind, Integration::Bot);
+    assert_eq!(marker.invoker.as_ref().unwrap().display_name, "Ilya");
+    assert_eq!(marker.command.as_deref(), Some("rzut"));
+    // What the disk store writes reads back the same.
+    let again: Message = serde_json::from_value(serde_json::to_value(&m).unwrap()).unwrap();
+    assert_eq!(again.integration, m.integration);
+
+    wire["integration"] = serde_json::json!({"kind":"webhook","invoker":null,"command":null});
+    let hook: Message = serde_json::from_value(wire.clone()).unwrap();
+    let marker = hook.integration.unwrap();
+    assert_eq!(
+        (marker.kind, marker.invoker, marker.command),
+        (Integration::Webhook, None, None)
+    );
+    wire["integration"] = serde_json::json!({"kind":"plugin"});
+    let unknown: Message = serde_json::from_value(wire).unwrap();
+    assert!(unknown.integration.is_none());
+
+    let mut c = Cache::new(scope(), 10);
+    let mut long = m;
+    long.integration.as_mut().unwrap().command = Some("x".repeat(65));
+    assert!(!c.upsert(long));
+}

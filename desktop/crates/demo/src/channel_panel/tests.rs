@@ -759,7 +759,11 @@ fn preview_panel() {
                     ..Default::default()
                 },
             ];
-            rows[1].integration = Some(stellarr_client::chat_ops::integration::Integration::Bot);
+            rows[1].integration = Some(stellarr_client::chat_ops::integration::Marker {
+                kind: stellarr_client::chat_ops::integration::Integration::Bot,
+                invoker: None,
+                command: None,
+            });
             let next = (tab != 1).then(|| Op::Index {
                 query: String::new(),
                 kind: "all",

@@ -69,7 +69,7 @@ impl Card {
             preview,
             highlight,
             detail,
-            tag: m.integration.map(|kind| match kind {
+            tag: m.integration.as_ref().map(|i| match i.kind {
                 stellarr_client::chat_ops::integration::Integration::Bot => {
                     web!("integration.tag.bot")
                 }

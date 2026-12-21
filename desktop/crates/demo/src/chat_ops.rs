@@ -418,7 +418,7 @@ impl ChatScene {
                     ),
                 );
             }
-            if let Some(kind) = m.integration {
+            if let Some(kind) = m.integration.as_ref().map(|i| i.kind) {
                 self.tools.choices.insert(
                     0,
                     run(

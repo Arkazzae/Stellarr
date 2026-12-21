@@ -11,17 +11,48 @@ pub enum Integration {
     Webhook,
 }
 
-// Older servers omit this field. Unknown markers cannot grant a card lookup.
-fn marker<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Integration>, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(match value.get("kind").and_then(|v| v.as_str()) {
-        Some("bot") => Some(Integration::Bot),
-        Some("webhook") => Some(Integration::Webhook),
-        _ => None,
-    })
+/// What marks a message no member wrote: a webhook's post or a bot's reply.
+/// A bot's reply names the member who gave the command and the command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marker {
+    pub kind: Integration,
+    /// Who invoked the command; none for a webhook or an account that is gone.
+    pub invoker: Option<Author>,
+    /// The command a bot replied to, without the slash.
+    pub command: Option<String>,
 }
-fn write_marker<S: serde::Serializer>(kind: &Option<Integration>, s: S) -> Result<S::Ok, S::Error> {
-    serde_json::json!({"kind":kind}).serialize(s)
+
+// Older servers omit this field. Unknown markers cannot grant a card lookup.
+fn marker<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Marker>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let kind = match value.get("kind").and_then(|v| v.as_str()) {
+        Some("bot") => Integration::Bot,
+        Some("webhook") => Integration::Webhook,
+        _ => return Ok(None),
+    };
+    let invoker = value
+        .get("invoker")
+        .and_then(|v| Author::deserialize(v).ok())
+        .filter(|a| !a.id.is_empty());
+    let command = value
+        .get("command")
+        .and_then(|v| v.as_str())
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned);
+    Ok(Some(Marker {
+        kind,
+        invoker,
+        command,
+    }))
+}
+fn write_marker<S: serde::Serializer>(marker: &Option<Marker>, s: S) -> Result<S::Ok, S::Error> {
+    let m = marker.as_ref();
+    serde_json::json!({
+        "kind": m.map(|m| m.kind),
+        "invoker": m.and_then(|m| m.invoker.as_ref()),
+        "command": m.and_then(|m| m.command.as_ref()),
+    })
+    .serialize(s)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +71,7 @@ pub struct Message {
         skip_serializing_if = "Option::is_none",
         serialize_with = "write_marker"
     )]
-    pub integration: Option<Integration>,
+    pub integration: Option<Marker>,
     pub id: String,
     pub channel_id: String,
     pub author: Author,
@@ -338,6 +369,12 @@ impl Cache {
             && !m.author.id.is_empty()
             && m.author.id.len() <= 128
             && m.author.display_name.len() <= 1024
+            && m.integration.as_ref().is_none_or(|i| {
+                i.invoker
+                    .as_ref()
+                    .is_none_or(|a| a.id.len() <= 128 && a.display_name.len() <= 1024)
+                    && i.command.as_ref().is_none_or(|c| c.len() <= 64)
+            })
             && m.reply_to.as_ref().is_none_or(|q| {
                 q.id.len() <= 128 && q.author_name.len() <= 1024 && q.preview.len() <= 1024
             })

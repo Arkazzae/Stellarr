@@ -9,7 +9,7 @@ pub(super) fn tag(kind: Integration) -> &'static str {
 }
 impl Row {
     pub(crate) fn tag(&self) -> Option<&'static str> {
-        self.wire()?.integration.map(tag)
+        self.wire()?.integration.as_ref().map(|i| tag(i.kind))
     }
 }
 impl ChatScene {
@@ -67,13 +67,11 @@ impl ChatScene {
         else {
             return;
         };
-        if !self
-            .room()
-            .messages
-            .iter()
-            .filter_map(Row::wire)
-            .any(|m| m.id == *id && m.author.id == card.id && m.integration == Some(card.kind))
-        {
+        if !self.room().messages.iter().filter_map(Row::wire).any(|m| {
+            m.id == *id
+                && m.author.id == card.id
+                && m.integration.as_ref().map(|i| i.kind) == Some(card.kind)
+        }) {
             self.tools.error = tr!(
                 "Wiadomość jest już niedostępna.",
                 "Message no longer available.",
