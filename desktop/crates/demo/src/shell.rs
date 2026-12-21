@@ -1322,6 +1322,9 @@ impl ChatScene {
                 self.shell.devices_open = false;
                 self.shell.media_focus = None;
                 self.voice_press = None;
+                if let Some(p) = self.shell.popout.as_mut() {
+                    p.shut()
+                }
             }
             // The dock tells why the call stopped; a toast only where it is hidden.
             if let Some(msg) = error
@@ -1425,7 +1428,14 @@ impl ChatScene {
                                 && !self.shell.share_warning
                                 && !self.shell.devices_open =>
                             {
-                                if self.shell.media_open {
+                                if self.parked() {
+                                    // Only over the stage there; a panel in front waits.
+                                    self.in_stage_window(|chat| {
+                                        if chat.stage_panel() {
+                                            chat.media_action(Camera)
+                                        }
+                                    });
+                                } else if self.shell.media_open {
                                     self.media_action(Camera)
                                 } else {
                                     self.media_action(Media)

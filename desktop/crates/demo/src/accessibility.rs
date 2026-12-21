@@ -322,9 +322,13 @@ impl ChatScene {
         if self.menu_here() {
             return self.accessible_menu(tree);
         }
-        // The stage's own window holds the stage alone.
+        // The stage's own window holds the stage alone. The call's panels
+        // over it are not described yet, as in the main window.
         if self.in_popout() {
-            return self.accessible_stage(tree);
+            if self.stage_panel() {
+                self.accessible_stage(tree);
+            }
+            return;
         }
         // The picker, a question or full screen is all there is; a window, the
         // pill or an activity in the room column is read before the chat.

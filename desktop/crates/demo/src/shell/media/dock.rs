@@ -292,6 +292,14 @@ impl ChatScene {
             // Capture keeps its consent: a private preview first, a confirmed share.
             Call::Camera if v.camera() => v.stop(Source::Camera),
             Call::Screen if v.sharing() => v.stop(Source::Screen),
+            // Only over the stage there; a panel in front waits.
+            Call::Camera | Call::Screen if self.parked() => {
+                self.in_stage_window(|chat| {
+                    if chat.stage_panel() {
+                        chat.call_action(c)
+                    }
+                });
+            }
             Call::Camera | Call::Screen => {
                 if !self.shell.media_open {
                     self.media_action(Media);

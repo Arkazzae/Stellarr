@@ -448,6 +448,9 @@ impl ChatScene {
     /// The full voice settings on a tab. They wait while video runs, so the
     /// call's device list opens then, or its own pages during a share.
     pub(crate) fn more_settings(&mut self, tab: u8) {
+        if self.in_stage_window(|chat| chat.more_settings(tab)) {
+            return;
+        }
         if let Some(sharing) = self
             .live_call()
             .filter(|v| v.source().is_some())

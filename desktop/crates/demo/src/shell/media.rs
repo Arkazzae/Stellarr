@@ -140,7 +140,8 @@ impl ChatScene {
             }
             Media if self.shell.sound_page.is_some_and(|p| p >= 6) => {
                 self.shell.sound_page = None;
-                self.shell.media_open = false;
+                // The stage's own window goes back to the stage.
+                self.shell.media_open = self.shell.popout.as_ref().is_some_and(|p| p.active);
                 return;
             }
             Media if self.shell.sound_page.take().is_some() && v.connected => return,
