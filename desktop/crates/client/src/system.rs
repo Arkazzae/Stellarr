@@ -39,12 +39,18 @@ pub fn downloads() -> Option<PathBuf> {
 pub fn downloads() -> Option<PathBuf> {
     xdg_downloads(
         |name| std::env::var_os(name),
-        |path| std::fs::read_to_string(path).ok(),
+        |path| {
+            std::fs::metadata(path)
+                .ok()
+                .filter(|file| file.len() <= 64 * 1024)
+                .and_then(|_| std::fs::read_to_string(path).ok())
+        },
     )
 }
 
 /// The XDG download directory: the variable when set, then the line in
-/// `user-dirs.dirs`, whose value is absolute or starts with `$HOME`.
+/// `user-dirs.dirs`, whose value is absolute or starts with `$HOME`. The
+/// home folder itself there means none, as browsers read it.
 #[cfg(not(windows))]
 fn xdg_downloads(
     var: impl Fn(&str) -> Option<OsString>,
@@ -61,13 +67,15 @@ fn xdg_downloads(
             let value = line
                 .trim()
                 .strip_prefix("XDG_DOWNLOAD_DIR=")?
+                .trim()
                 .strip_prefix('"')?
                 .strip_suffix('"')?;
-            match value.strip_prefix("$HOME") {
-                Some("" | "/") => Some(home.clone()),
-                Some(rest) => Some(home.join(rest.strip_prefix('/')?)),
-                None => Some(PathBuf::from(value)).filter(|p| p.is_absolute()),
-            }
+            let path = match value.strip_prefix("$HOME") {
+                Some("") => home.clone(),
+                Some(rest) => home.join(rest.strip_prefix('/')?),
+                None => PathBuf::from(value),
+            };
+            Some(path).filter(|p| p.is_absolute() && *p != home)
         })
     });
     Some(named.unwrap_or_else(|| home.join("Downloads")))
@@ -236,6 +244,29 @@ mod tests {
                 nothing
             ),
             Some(PathBuf::from("/home/ola/Downloads"))
+        );
+        // The home folder itself, a relative value or no line at all name
+        // none, so Downloads in the home folder stays.
+        for text in [
+            "XDG_DOWNLOAD_DIR=\"$HOME\"",
+            "XDG_DOWNLOAD_DIR=\"$HOME/\"",
+            "XDG_DOWNLOAD_DIR=\"/home/ola\"",
+            "XDG_DOWNLOAD_DIR=\"$HOMEPOBRANE\"",
+            "XDG_DOWNLOAD_DIR=\"pobrane\"",
+            "XDG_MUSIC_DIR=\"$HOME/Muzyka\"",
+        ] {
+            let said = |_: &Path| Some(text.to_owned());
+            assert_eq!(
+                xdg_downloads(env(home), said),
+                Some(PathBuf::from("/home/ola/Downloads")),
+                "{text}"
+            );
+        }
+        // Spaces around the value, as a hand edit leaves them.
+        let spaced = |_: &Path| Some("  XDG_DOWNLOAD_DIR= \"$HOME/Pobrane\"  ".to_owned());
+        assert_eq!(
+            xdg_downloads(env(home), spaced),
+            Some(PathBuf::from("/home/ola/Pobrane"))
         );
         assert_eq!(xdg_downloads(env(&[]), nothing), None);
     }

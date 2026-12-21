@@ -63,15 +63,14 @@ struct Runtime {
 }
 
 /// What `find` reads from the process: the app's folder and the variables
-/// that matter, each an absolute path.
+/// that matter, each an absolute path, and the downloads folder.
 #[derive(Default)]
 pub(super) struct Lookup {
     pub exe: Option<PathBuf>,
     pub helper: Option<PathBuf>,
     pub engine: Option<PathBuf>,
     pub runtime: Option<PathBuf>,
-    pub home: Option<PathBuf>,
-    pub config: Option<PathBuf>,
+    pub downloads: Option<PathBuf>,
 }
 
 impl Setup {
@@ -91,8 +90,8 @@ impl Setup {
             helper: var("STELLARR_ENGINE_HELPER"),
             engine: var("STELLARR_ENGINE_DIR"),
             runtime: var("XDG_RUNTIME_DIR"),
-            home: var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }),
-            config: var("XDG_CONFIG_HOME"),
+            // The app's own: a page saves where the message menu does.
+            downloads: stellarr_client::system::downloads(),
         })
     }
 
@@ -106,16 +105,12 @@ impl Setup {
         if !helper.is_file() || !engine.join(LIBRARY).is_file() {
             return None;
         }
-        let downloads = lookup
-            .home
-            .as_deref()
-            .map(|home| downloads(home, lookup.config.as_deref()));
         Some(Setup {
             helper,
             engine,
             base: lookup.runtime.map(|r| r.join("stellarr")),
             runtime: OnceLock::new(),
-            downloads,
+            downloads: lookup.downloads,
             sandbox: sandbox(),
             switches: vec![],
             patience: PATIENCE,
@@ -238,40 +233,6 @@ fn private(path: &Path, fresh: bool) -> io::Result<()> {
         }
         other => other,
     }
-}
-
-/// The user's downloads folder: on Linux the one `user-dirs.dirs` names, if
-/// it names one, else `Downloads` in the home folder.
-fn downloads(home: &Path, config: Option<&Path>) -> PathBuf {
-    let named = if cfg!(target_os = "linux") {
-        let config = config.map_or_else(|| home.join(".config"), Path::to_path_buf);
-        user_dirs(&config.join("user-dirs.dirs"), home)
-    } else {
-        None
-    };
-    named.unwrap_or_else(|| home.join("Downloads"))
-}
-
-/// `XDG_DOWNLOAD_DIR` from a `user-dirs.dirs` file: `"$HOME/…"` or an
-/// absolute path; the home folder itself means none.
-pub(super) fn user_dirs(file: &Path, home: &Path) -> Option<PathBuf> {
-    if std::fs::metadata(file).ok()?.len() > 64 * 1024 {
-        return None;
-    }
-    let text = std::fs::read_to_string(file).ok()?;
-    text.lines().find_map(|line| {
-        let value = line
-            .trim()
-            .strip_prefix("XDG_DOWNLOAD_DIR=")?
-            .trim()
-            .strip_prefix('"')?
-            .strip_suffix('"')?;
-        let path = match value.strip_prefix("$HOME") {
-            Some(rest) => home.join(rest.trim_start_matches('/')),
-            None => PathBuf::from(value),
-        };
-        (path.is_absolute() && path != home).then_some(path)
-    })
 }
 
 /// A random number from the standard library's hasher seed, for names that

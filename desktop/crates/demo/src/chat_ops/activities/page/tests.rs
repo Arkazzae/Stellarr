@@ -210,7 +210,7 @@ fn the_engine_is_found_beside_the_app_with_its_pack() {
     std::fs::create_dir_all(exe.join("engine")).unwrap();
     let lookup = || setup::Lookup {
         exe: Some(exe.clone()),
-        home: Some(dir.join("home")),
+        downloads: Some(dir.join("home").join("Downloads")),
         ..Default::default()
     };
     assert!(Setup::at(lookup()).is_none());
@@ -239,33 +239,6 @@ fn the_engine_is_found_beside_the_app_with_its_pack() {
         ..lookup()
     };
     assert!(Setup::at(named).is_none());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_downloads_folder_is_the_one_the_user_named() {
-    let dir = folder("dirs");
-    let home = dir.join("home");
-    let file = dir.join("user-dirs.dirs");
-    let say = |text: &str| std::fs::write(&file, text).unwrap();
-    say(
-        "# made by xdg-user-dirs\nXDG_DESKTOP_DIR=\"$HOME/Pulpit\"\nXDG_DOWNLOAD_DIR=\"$HOME/Pobrane\"\n",
-    );
-    assert_eq!(setup::user_dirs(&file, &home), Some(home.join("Pobrane")));
-    say("XDG_DOWNLOAD_DIR=\"/data/in\"\n");
-    assert_eq!(
-        setup::user_dirs(&file, &home),
-        Some(PathBuf::from("/data/in"))
-    );
-    // The home folder itself, a relative path or no line at all mean none.
-    for text in [
-        "XDG_DOWNLOAD_DIR=\"$HOME/\"\n",
-        "XDG_DOWNLOAD_DIR=\"in\"\n",
-        "XDG_MUSIC_DIR=\"$HOME/Muzyka\"\n",
-    ] {
-        say(text);
-        assert_eq!(setup::user_dirs(&file, &home), None, "{text}");
-    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
