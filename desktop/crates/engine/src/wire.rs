@@ -1,0 +1,931 @@
+//! Messages between the app and the activity helper. Each one travels as a
+//! little-endian `u32` length followed by that many bytes: a tag byte, then
+//! the fields in order. Integers and floats are little-endian; strings,
+//! lists and sample buffers carry a `u32` count first.
+
+use std::io::{self, Read, Write};
+
+/// Bumped whenever a message changes shape; the helper says which it speaks.
+pub const PROTOCOL: u32 = 1;
+/// The longest message either side accepts.
+pub const MAX_MESSAGE: usize = 8 << 20;
+
+/// A rectangle in physical pixels of the frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Rect {
+    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+    pub fn is_empty(self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+    /// The smallest rectangle holding both.
+    pub fn union(self, other: Rect) -> Rect {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        let right = (self.x + self.width).max(other.x + other.width);
+        let bottom = (self.y + self.height).max(other.y + other.height);
+        Rect::new(x, y, right - x, bottom - y)
+    }
+    /// The part inside a picture of the given size.
+    pub fn clamp(self, width: u32, height: u32) -> Rect {
+        let x = self.x.min(width);
+        let y = self.y.min(height);
+        let right = self.x.saturating_add(self.width).min(width);
+        let bottom = self.y.saturating_add(self.height).min(height);
+        Rect::new(x, y, right - x, bottom - y)
+    }
+}
+
+/// Modifier bits as CEF's `cef_event_flags_t` numbers them.
+pub mod modifiers {
+    pub const SHIFT: u32 = 1 << 1;
+    pub const CONTROL: u32 = 1 << 2;
+    pub const ALT: u32 = 1 << 3;
+    pub const LEFT_BUTTON: u32 = 1 << 4;
+    pub const MIDDLE_BUTTON: u32 = 1 << 5;
+    pub const RIGHT_BUTTON: u32 = 1 << 6;
+    pub const COMMAND: u32 = 1 << 7;
+    pub const ALT_GR: u32 = 1 << 12;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+/// What the pointer did at a point of the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointer {
+    Move,
+    Leave,
+    /// A press with its click count (2 for a double click).
+    Down(Button, u32),
+    Up(Button, u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+    /// A key went down; `code` is its Windows virtual key code.
+    Down,
+    Up,
+    /// The text a key produced; `character` is one UTF-16 unit of it.
+    Char,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub kind: KeyKind,
+    pub code: i32,
+    pub native: i32,
+    pub character: u16,
+    pub unmodified: u16,
+    pub modifiers: u32,
+}
+
+/// What the helper shows: the host page at the instance's own address, which
+/// frames the activity at `src`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Open {
+    /// The instance origin, `https://host[:port]`, the host page's own.
+    pub origin: String,
+    /// The frame's address from the launch, under the same origin.
+    pub src: String,
+    pub title: String,
+    /// The release's permissions, which add to the frame's sandbox and allow.
+    pub permissions: Vec<String>,
+    pub locale: String,
+    /// Game audio for this listener, 0–1, as the activity is told it.
+    pub volume: f32,
+}
+
+/// What the app asks of the helper.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToHelper {
+    Open(Open),
+    /// The view in physical pixels and the device scale factor.
+    Resize {
+        width: u32,
+        height: u32,
+        scale: f32,
+    },
+    /// In physical pixels of the view.
+    Pointer {
+        x: i32,
+        y: i32,
+        event: Pointer,
+        modifiers: u32,
+    },
+    Wheel {
+        x: i32,
+        y: i32,
+        dx: i32,
+        dy: i32,
+        modifiers: u32,
+    },
+    Key(Key),
+    /// Text being composed by an input method, with the caret in UTF-16 units.
+    Compose {
+        text: String,
+        cursor: u32,
+    },
+    Commit {
+        text: String,
+    },
+    CancelComposition,
+    Focus(bool),
+    /// The answer to a `Bridge` request: a JSON value, or on `ok == false`
+    /// a JSON `{ message, status, code? }`.
+    Reply {
+        id: u64,
+        ok: bool,
+        body: String,
+    },
+    /// A JSON message for the host page (room updates, volume).
+    Push {
+        body: String,
+    },
+    /// The app is done reading a frame slot.
+    Release {
+        slot: u32,
+    },
+    Close,
+}
+
+/// What the helper tells the app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FromHelper {
+    Hello {
+        protocol: u32,
+        engine: String,
+        sandbox: bool,
+    },
+    /// A new picture in `slot`; `dirty` changed since the last one sent.
+    Frame {
+        slot: u32,
+        width: u32,
+        height: u32,
+        dirty: Rect,
+    },
+    /// CEF's `cef_cursor_type_t`.
+    Cursor(u32),
+    /// A request the host page relays for the activity, in JSON.
+    Bridge {
+        id: u64,
+        body: String,
+    },
+    Loaded {
+        url: String,
+        status: i32,
+        main: bool,
+    },
+    Failed {
+        url: String,
+        code: i32,
+        text: String,
+    },
+    /// The status and headers a document of the page arrived with.
+    Response {
+        url: String,
+        status: i32,
+        headers: Vec<(String, String)>,
+    },
+    Console {
+        level: i32,
+        source: String,
+        line: i32,
+        text: String,
+    },
+    AudioStart {
+        rate: u32,
+        channels: u32,
+    },
+    /// Interleaved samples, `channels` per frame.
+    Audio {
+        pts: i64,
+        channels: u32,
+        samples: Vec<f32>,
+    },
+    AudioStop,
+    /// A download the page started; the helper refused it.
+    Download {
+        url: String,
+        name: String,
+        mime: String,
+    },
+    Fullscreen(bool),
+    /// A permission the page asked for; the helper denied it.
+    Denied {
+        what: String,
+        origin: String,
+    },
+    /// A popup or a navigation of the top page the helper refused.
+    Refused {
+        what: String,
+        url: String,
+    },
+    Crashed {
+        status: i32,
+    },
+    Closed,
+}
+
+#[derive(Default)]
+struct Out(Vec<u8>);
+
+impl Out {
+    fn u8(&mut self, v: u8) -> &mut Self {
+        self.0.push(v);
+        self
+    }
+    fn u32(&mut self, v: u32) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    fn i32(&mut self, v: i32) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    fn u64(&mut self, v: u64) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    fn i64(&mut self, v: i64) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    fn f32(&mut self, v: f32) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    fn bool(&mut self, v: bool) -> &mut Self {
+        self.u8(v as u8)
+    }
+    fn str(&mut self, v: &str) -> &mut Self {
+        self.u32(v.len() as u32);
+        self.0.extend_from_slice(v.as_bytes());
+        self
+    }
+    fn rect(&mut self, r: Rect) -> &mut Self {
+        self.u32(r.x).u32(r.y).u32(r.width).u32(r.height)
+    }
+}
+
+struct In<'a>(&'a [u8]);
+
+fn invalid(what: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("engine message: {what}"),
+    )
+}
+
+impl In<'_> {
+    fn take<const N: usize>(&mut self) -> io::Result<[u8; N]> {
+        let (head, rest) = self
+            .0
+            .split_first_chunk::<N>()
+            .ok_or_else(|| invalid("short"))?;
+        self.0 = rest;
+        Ok(*head)
+    }
+    fn u8(&mut self) -> io::Result<u8> {
+        Ok(self.take::<1>()?[0])
+    }
+    fn u32(&mut self) -> io::Result<u32> {
+        Ok(u32::from_le_bytes(self.take()?))
+    }
+    fn i32(&mut self) -> io::Result<i32> {
+        Ok(i32::from_le_bytes(self.take()?))
+    }
+    fn u64(&mut self) -> io::Result<u64> {
+        Ok(u64::from_le_bytes(self.take()?))
+    }
+    fn i64(&mut self) -> io::Result<i64> {
+        Ok(i64::from_le_bytes(self.take()?))
+    }
+    fn f32(&mut self) -> io::Result<f32> {
+        Ok(f32::from_le_bytes(self.take()?))
+    }
+    fn bool(&mut self) -> io::Result<bool> {
+        Ok(self.u8()? != 0)
+    }
+    fn bytes(&mut self, len: usize) -> io::Result<&[u8]> {
+        if self.0.len() < len {
+            return Err(invalid("short"));
+        }
+        let (head, rest) = self.0.split_at(len);
+        self.0 = rest;
+        Ok(head)
+    }
+    fn str(&mut self) -> io::Result<String> {
+        let len = self.u32()? as usize;
+        String::from_utf8(self.bytes(len)?.to_vec()).map_err(|_| invalid("text"))
+    }
+    fn rect(&mut self) -> io::Result<Rect> {
+        Ok(Rect::new(
+            self.u32()?,
+            self.u32()?,
+            self.u32()?,
+            self.u32()?,
+        ))
+    }
+    fn end(self) -> io::Result<()> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid("trailing bytes"))
+        }
+    }
+}
+
+fn button(b: Button) -> u8 {
+    match b {
+        Button::Left => 0,
+        Button::Middle => 1,
+        Button::Right => 2,
+    }
+}
+
+fn read_button(v: u8) -> io::Result<Button> {
+    Ok(match v {
+        0 => Button::Left,
+        1 => Button::Middle,
+        2 => Button::Right,
+        _ => return Err(invalid("button")),
+    })
+}
+
+/// A message either side sends.
+pub trait Message: Sized {
+    fn encode(&self) -> Vec<u8>;
+    fn decode(bytes: &[u8]) -> io::Result<Self>;
+}
+
+impl Message for ToHelper {
+    fn encode(&self) -> Vec<u8> {
+        let mut o = Out::default();
+        match self {
+            ToHelper::Open(open) => {
+                o.u8(1)
+                    .str(&open.origin)
+                    .str(&open.src)
+                    .str(&open.title)
+                    .u32(open.permissions.len() as u32);
+                for p in &open.permissions {
+                    o.str(p);
+                }
+                o.str(&open.locale).f32(open.volume);
+            }
+            ToHelper::Resize {
+                width,
+                height,
+                scale,
+            } => {
+                o.u8(2).u32(*width).u32(*height).f32(*scale);
+            }
+            ToHelper::Pointer {
+                x,
+                y,
+                event,
+                modifiers,
+            } => {
+                o.u8(3).i32(*x).i32(*y).u32(*modifiers);
+                match event {
+                    Pointer::Move => o.u8(0),
+                    Pointer::Leave => o.u8(1),
+                    Pointer::Down(b, n) => o.u8(2).u8(button(*b)).u32(*n),
+                    Pointer::Up(b, n) => o.u8(3).u8(button(*b)).u32(*n),
+                };
+            }
+            ToHelper::Wheel {
+                x,
+                y,
+                dx,
+                dy,
+                modifiers,
+            } => {
+                o.u8(4).i32(*x).i32(*y).i32(*dx).i32(*dy).u32(*modifiers);
+            }
+            ToHelper::Key(k) => {
+                let kind = match k.kind {
+                    KeyKind::Down => 0,
+                    KeyKind::Up => 1,
+                    KeyKind::Char => 2,
+                };
+                o.u8(5)
+                    .u8(kind)
+                    .i32(k.code)
+                    .i32(k.native)
+                    .u32(k.character.into())
+                    .u32(k.unmodified.into())
+                    .u32(k.modifiers);
+            }
+            ToHelper::Compose { text, cursor } => {
+                o.u8(6).str(text).u32(*cursor);
+            }
+            ToHelper::Commit { text } => {
+                o.u8(7).str(text);
+            }
+            ToHelper::CancelComposition => {
+                o.u8(8);
+            }
+            ToHelper::Focus(on) => {
+                o.u8(9).bool(*on);
+            }
+            ToHelper::Reply { id, ok, body } => {
+                o.u8(10).u64(*id).bool(*ok).str(body);
+            }
+            ToHelper::Push { body } => {
+                o.u8(11).str(body);
+            }
+            ToHelper::Release { slot } => {
+                o.u8(12).u32(*slot);
+            }
+            ToHelper::Close => {
+                o.u8(13);
+            }
+        }
+        o.0
+    }
+
+    fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let mut i = In(bytes);
+        let message = match i.u8()? {
+            1 => {
+                let origin = i.str()?;
+                let src = i.str()?;
+                let title = i.str()?;
+                let count = i.u32()?;
+                if count > 64 {
+                    return Err(invalid("permissions"));
+                }
+                let permissions = (0..count).map(|_| i.str()).collect::<io::Result<_>>()?;
+                ToHelper::Open(Open {
+                    origin,
+                    src,
+                    title,
+                    permissions,
+                    locale: i.str()?,
+                    volume: i.f32()?,
+                })
+            }
+            2 => ToHelper::Resize {
+                width: i.u32()?,
+                height: i.u32()?,
+                scale: i.f32()?,
+            },
+            3 => {
+                let (x, y, modifiers) = (i.i32()?, i.i32()?, i.u32()?);
+                let event = match i.u8()? {
+                    0 => Pointer::Move,
+                    1 => Pointer::Leave,
+                    2 => Pointer::Down(read_button(i.u8()?)?, i.u32()?),
+                    3 => Pointer::Up(read_button(i.u8()?)?, i.u32()?),
+                    _ => return Err(invalid("pointer")),
+                };
+                ToHelper::Pointer {
+                    x,
+                    y,
+                    event,
+                    modifiers,
+                }
+            }
+            4 => ToHelper::Wheel {
+                x: i.i32()?,
+                y: i.i32()?,
+                dx: i.i32()?,
+                dy: i.i32()?,
+                modifiers: i.u32()?,
+            },
+            5 => {
+                let kind = match i.u8()? {
+                    0 => KeyKind::Down,
+                    1 => KeyKind::Up,
+                    2 => KeyKind::Char,
+                    _ => return Err(invalid("key")),
+                };
+                ToHelper::Key(Key {
+                    kind,
+                    code: i.i32()?,
+                    native: i.i32()?,
+                    character: i.u32()? as u16,
+                    unmodified: i.u32()? as u16,
+                    modifiers: i.u32()?,
+                })
+            }
+            6 => ToHelper::Compose {
+                text: i.str()?,
+                cursor: i.u32()?,
+            },
+            7 => ToHelper::Commit { text: i.str()? },
+            8 => ToHelper::CancelComposition,
+            9 => ToHelper::Focus(i.bool()?),
+            10 => ToHelper::Reply {
+                id: i.u64()?,
+                ok: i.bool()?,
+                body: i.str()?,
+            },
+            11 => ToHelper::Push { body: i.str()? },
+            12 => ToHelper::Release { slot: i.u32()? },
+            13 => ToHelper::Close,
+            _ => return Err(invalid("tag")),
+        };
+        i.end()?;
+        Ok(message)
+    }
+}
+
+impl Message for FromHelper {
+    fn encode(&self) -> Vec<u8> {
+        let mut o = Out::default();
+        match self {
+            FromHelper::Hello {
+                protocol,
+                engine,
+                sandbox,
+            } => {
+                o.u8(1).u32(*protocol).str(engine).bool(*sandbox);
+            }
+            FromHelper::Frame {
+                slot,
+                width,
+                height,
+                dirty,
+            } => {
+                o.u8(2).u32(*slot).u32(*width).u32(*height).rect(*dirty);
+            }
+            FromHelper::Cursor(kind) => {
+                o.u8(3).u32(*kind);
+            }
+            FromHelper::Bridge { id, body } => {
+                o.u8(4).u64(*id).str(body);
+            }
+            FromHelper::Loaded { url, status, main } => {
+                o.u8(5).str(url).i32(*status).bool(*main);
+            }
+            FromHelper::Failed { url, code, text } => {
+                o.u8(6).str(url).i32(*code).str(text);
+            }
+            FromHelper::Response {
+                url,
+                status,
+                headers,
+            } => {
+                o.u8(7).str(url).i32(*status).u32(headers.len() as u32);
+                for (name, value) in headers {
+                    o.str(name).str(value);
+                }
+            }
+            FromHelper::Console {
+                level,
+                source,
+                line,
+                text,
+            } => {
+                o.u8(8).i32(*level).str(source).i32(*line).str(text);
+            }
+            FromHelper::AudioStart { rate, channels } => {
+                o.u8(9).u32(*rate).u32(*channels);
+            }
+            FromHelper::Audio {
+                pts,
+                channels,
+                samples,
+            } => {
+                o.u8(10).i64(*pts).u32(*channels).u32(samples.len() as u32);
+                for s in samples {
+                    o.f32(*s);
+                }
+            }
+            FromHelper::AudioStop => {
+                o.u8(11);
+            }
+            FromHelper::Download { url, name, mime } => {
+                o.u8(12).str(url).str(name).str(mime);
+            }
+            FromHelper::Fullscreen(on) => {
+                o.u8(13).bool(*on);
+            }
+            FromHelper::Denied { what, origin } => {
+                o.u8(14).str(what).str(origin);
+            }
+            FromHelper::Refused { what, url } => {
+                o.u8(15).str(what).str(url);
+            }
+            FromHelper::Crashed { status } => {
+                o.u8(16).i32(*status);
+            }
+            FromHelper::Closed => {
+                o.u8(17);
+            }
+        }
+        o.0
+    }
+
+    fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let mut i = In(bytes);
+        let message = match i.u8()? {
+            1 => FromHelper::Hello {
+                protocol: i.u32()?,
+                engine: i.str()?,
+                sandbox: i.bool()?,
+            },
+            2 => FromHelper::Frame {
+                slot: i.u32()?,
+                width: i.u32()?,
+                height: i.u32()?,
+                dirty: i.rect()?,
+            },
+            3 => FromHelper::Cursor(i.u32()?),
+            4 => FromHelper::Bridge {
+                id: i.u64()?,
+                body: i.str()?,
+            },
+            5 => FromHelper::Loaded {
+                url: i.str()?,
+                status: i.i32()?,
+                main: i.bool()?,
+            },
+            6 => FromHelper::Failed {
+                url: i.str()?,
+                code: i.i32()?,
+                text: i.str()?,
+            },
+            7 => {
+                let url = i.str()?;
+                let status = i.i32()?;
+                let count = i.u32()?;
+                if count > 512 {
+                    return Err(invalid("headers"));
+                }
+                let headers = (0..count)
+                    .map(|_| Ok((i.str()?, i.str()?)))
+                    .collect::<io::Result<_>>()?;
+                FromHelper::Response {
+                    url,
+                    status,
+                    headers,
+                }
+            }
+            8 => FromHelper::Console {
+                level: i.i32()?,
+                source: i.str()?,
+                line: i.i32()?,
+                text: i.str()?,
+            },
+            9 => FromHelper::AudioStart {
+                rate: i.u32()?,
+                channels: i.u32()?,
+            },
+            10 => {
+                let pts = i.i64()?;
+                let channels = i.u32()?;
+                let count = i.u32()? as usize;
+                let raw = i.bytes(count.checked_mul(4).ok_or_else(|| invalid("samples"))?)?;
+                let samples = raw
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| f32::from_le_bytes(*c))
+                    .collect();
+                FromHelper::Audio {
+                    pts,
+                    channels,
+                    samples,
+                }
+            }
+            11 => FromHelper::AudioStop,
+            12 => FromHelper::Download {
+                url: i.str()?,
+                name: i.str()?,
+                mime: i.str()?,
+            },
+            13 => FromHelper::Fullscreen(i.bool()?),
+            14 => FromHelper::Denied {
+                what: i.str()?,
+                origin: i.str()?,
+            },
+            15 => FromHelper::Refused {
+                what: i.str()?,
+                url: i.str()?,
+            },
+            16 => FromHelper::Crashed { status: i.i32()? },
+            17 => FromHelper::Closed,
+            _ => return Err(invalid("tag")),
+        };
+        i.end()?;
+        Ok(message)
+    }
+}
+
+/// Writes one message with its length.
+pub fn send(out: &mut impl Write, message: &impl Message) -> io::Result<()> {
+    let body = message.encode();
+    if body.len() > MAX_MESSAGE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "engine message too long",
+        ));
+    }
+    let mut framed = Vec::with_capacity(4 + body.len());
+    framed.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    framed.extend_from_slice(&body);
+    out.write_all(&framed)?;
+    out.flush()
+}
+
+/// Reads one message; `None` when the other side closed between messages.
+pub fn receive<M: Message>(input: &mut impl Read) -> io::Result<Option<M>> {
+    let mut len = [0; 4];
+    match input.read_exact(&mut len) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_le_bytes(len) as usize;
+    if len == 0 || len > MAX_MESSAGE {
+        return Err(invalid("length"));
+    }
+    let mut body = vec![0; len];
+    input.read_exact(&mut body)?;
+    M::decode(&body).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn round<M: Message + PartialEq + std::fmt::Debug>(m: M) {
+        let mut buf = Vec::new();
+        send(&mut buf, &m).unwrap();
+        let mut input = &buf[..];
+        assert_eq!(receive::<M>(&mut input).unwrap(), Some(m));
+        assert_eq!(receive::<M>(&mut input).unwrap(), None);
+    }
+
+    #[test]
+    fn every_message_survives_the_wire() {
+        round(ToHelper::Open(Open {
+            origin: "https://chat.test".into(),
+            src: "https://chat.test/_activity/k/index.html".into(),
+            title: "Orbita ą".into(),
+            permissions: vec!["input.pointerLock".into()],
+            locale: "pl".into(),
+            volume: 0.5,
+        }));
+        round(ToHelper::Resize {
+            width: 1280,
+            height: 720,
+            scale: 1.5,
+        });
+        for event in [
+            Pointer::Move,
+            Pointer::Leave,
+            Pointer::Down(Button::Right, 2),
+            Pointer::Up(Button::Left, 1),
+        ] {
+            round(ToHelper::Pointer {
+                x: -3,
+                y: 9,
+                event,
+                modifiers: modifiers::SHIFT,
+            });
+        }
+        round(ToHelper::Wheel {
+            x: 1,
+            y: 2,
+            dx: 0,
+            dy: -120,
+            modifiers: 0,
+        });
+        round(ToHelper::Key(Key {
+            kind: KeyKind::Char,
+            code: 0x41,
+            native: 38,
+            character: 'ą' as u16,
+            unmodified: 'a' as u16,
+            modifiers: modifiers::ALT_GR,
+        }));
+        round(ToHelper::Compose {
+            text: "にほ".into(),
+            cursor: 2,
+        });
+        round(ToHelper::Commit {
+            text: "日本".into(),
+        });
+        round(ToHelper::CancelComposition);
+        round(ToHelper::Focus(true));
+        round(ToHelper::Reply {
+            id: 7,
+            ok: false,
+            body: "{}".into(),
+        });
+        round(ToHelper::Push {
+            body: "{\"update\":{}}".into(),
+        });
+        round(ToHelper::Release { slot: 2 });
+        round(ToHelper::Close);
+        round(FromHelper::Hello {
+            protocol: PROTOCOL,
+            engine: "158".into(),
+            sandbox: true,
+        });
+        round(FromHelper::Frame {
+            slot: 1,
+            width: 4,
+            height: 3,
+            dirty: Rect::new(0, 1, 2, 2),
+        });
+        round(FromHelper::Cursor(2));
+        round(FromHelper::Bridge {
+            id: 9,
+            body: "{\"kind\":\"call\"}".into(),
+        });
+        round(FromHelper::Loaded {
+            url: "u".into(),
+            status: 200,
+            main: true,
+        });
+        round(FromHelper::Failed {
+            url: "u".into(),
+            code: -3,
+            text: "aborted".into(),
+        });
+        round(FromHelper::Response {
+            url: "u".into(),
+            status: 200,
+            headers: vec![("content-security-policy".into(), "frame-ancestors x".into())],
+        });
+        round(FromHelper::Console {
+            level: 2,
+            source: "s".into(),
+            line: 3,
+            text: "t".into(),
+        });
+        round(FromHelper::AudioStart {
+            rate: 48000,
+            channels: 2,
+        });
+        round(FromHelper::Audio {
+            pts: 5,
+            channels: 2,
+            samples: vec![0.25, -0.5],
+        });
+        round(FromHelper::AudioStop);
+        round(FromHelper::Download {
+            url: "blob:null/x".into(),
+            name: "a.txt".into(),
+            mime: "text/plain".into(),
+        });
+        round(FromHelper::Fullscreen(true));
+        round(FromHelper::Denied {
+            what: "camera".into(),
+            origin: "null".into(),
+        });
+        round(FromHelper::Refused {
+            what: "popup".into(),
+            url: "https://x".into(),
+        });
+        round(FromHelper::Crashed { status: 1 });
+        round(FromHelper::Closed);
+    }
+
+    #[test]
+    fn broken_messages_are_refused() {
+        let mut input: &[u8] = &[2, 0, 0, 0, 99, 0];
+        assert!(receive::<ToHelper>(&mut input).is_err());
+        let mut short: &[u8] = &[5, 0, 0, 0, 2, 0];
+        assert!(receive::<ToHelper>(&mut short).is_err());
+        let mut long: &[u8] = &[0xff, 0xff, 0xff, 0x7f];
+        assert!(receive::<FromHelper>(&mut long).is_err());
+    }
+
+    #[test]
+    fn rectangles_join_and_clamp() {
+        let a = Rect::new(1, 1, 2, 2);
+        assert_eq!(a.union(Rect::default()), a);
+        assert_eq!(a.union(Rect::new(5, 0, 1, 1)), Rect::new(1, 0, 5, 3));
+        assert_eq!(Rect::new(3, 3, 10, 10).clamp(5, 4), Rect::new(3, 3, 2, 1));
+    }
+}

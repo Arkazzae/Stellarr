@@ -1,0 +1,286 @@
+//! The app's side against the fake helper: no browser engine needed.
+
+#[path = "common/scene.rs"]
+mod scene;
+
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+use stellarr_engine::wire::{Button, Pointer};
+use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Rect, ToHelper};
+use stellarr_ui::paint::Surface;
+
+fn workdir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("stellarr-engine-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn start(dir: &std::path::Path) -> (Engine, Receiver<FromHelper>) {
+    let config = Config {
+        helper: env!("CARGO_BIN_EXE_stellarr-engine-fake").into(),
+        engine: dir.join("no-engine"),
+        profile: dir.join("profile"),
+        runtime: dir.to_path_buf(),
+        max_width: 640,
+        max_height: 480,
+        sandbox: false,
+        switches: vec!["host-resolver-rules=MAP chat.test 127.0.0.1:1".into()],
+        log: None,
+    };
+    Engine::spawn(&config, None).unwrap()
+}
+
+fn next(events: &Receiver<FromHelper>, mut wanted: impl FnMut(&FromHelper) -> bool) -> FromHelper {
+    loop {
+        let event = events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("helper went quiet");
+        if wanted(&event) {
+            return event;
+        }
+    }
+}
+
+fn frame(events: &Receiver<FromHelper>) -> (u32, u32, u32, Rect) {
+    match next(events, |e| matches!(e, FromHelper::Frame { .. })) {
+        FromHelper::Frame {
+            slot,
+            width,
+            height,
+            dirty,
+        } => (slot, width, height, dirty),
+        _ => unreachable!(),
+    }
+}
+
+fn open() -> ToHelper {
+    ToHelper::Open(Open {
+        origin: "https://chat.test".into(),
+        src: "https://chat.test/_activity/key/index.html".into(),
+        title: "Orbita".into(),
+        permissions: vec![],
+        locale: "pl".into(),
+        volume: 1.0,
+    })
+}
+
+#[test]
+fn frames_bridge_audio_and_input_cross_between_the_app_and_a_helper() {
+    let dir = workdir("fake");
+    let (engine, events) = start(&dir);
+    assert!(matches!(events.recv().unwrap(), FromHelper::Hello { .. }));
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        0,
+        "the picture file has no name once both sides map it"
+    );
+    engine.send(&open()).unwrap();
+
+    let mut picture = Picture::default();
+    let (slot, w, h, dirty) = frame(&events);
+    assert_eq!((w, h, dirty), (64, 48, Rect::new(0, 0, 64, 48)));
+    picture.take(&engine, slot, w, h, dirty).unwrap();
+    // The first band is blue in BGRA, so the app sees it blue in RGBA.
+    assert_eq!(&picture.rgba[..4], &[0, 0, 200, 255]);
+
+    let FromHelper::Bridge { id, body } = next(&events, |e| matches!(e, FromHelper::Bridge { .. }))
+    else {
+        unreachable!()
+    };
+    assert!(body.contains(r#""op":"open""#), "{body}");
+    engine
+        .send(&ToHelper::Reply {
+            id,
+            ok: true,
+            body: r#"{"me":{"id":"a"}}"#.into(),
+        })
+        .unwrap();
+
+    // One second of a 440 Hz tone at 48 kHz: loud, and crossing zero 880 times.
+    let mut samples = Vec::new();
+    let mut rate = 0;
+    loop {
+        match next(&events, |e| {
+            matches!(
+                e,
+                FromHelper::AudioStart { .. } | FromHelper::Audio { .. } | FromHelper::AudioStop
+            )
+        }) {
+            FromHelper::AudioStart { rate: r, channels } => {
+                rate = r;
+                assert_eq!(channels, 2);
+            }
+            FromHelper::Audio { samples: s, .. } => {
+                samples.extend(s.as_chunks::<2>().0.iter().map(|p| p[0]))
+            }
+            _ => break,
+        }
+    }
+    assert_eq!((rate, samples.len()), (48000, 48000));
+    let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+    let crossings = samples
+        .windows(2)
+        .filter(|p| (p[0] < 0.0) != (p[1] < 0.0))
+        .count();
+    assert!(rms > 0.3, "{rms}");
+    assert!((870..=890).contains(&crossings), "{crossings}");
+
+    let reply = next(&events, |e| matches!(e, FromHelper::Console { .. }));
+    assert!(
+        matches!(reply, FromHelper::Console { text, .. } if text == r#"reply true {"me":{"id":"a"}}"#)
+    );
+
+    engine
+        .send(&ToHelper::Resize {
+            width: 320,
+            height: 200,
+            scale: 2.0,
+        })
+        .unwrap();
+    let (slot, w, h, dirty) = frame(&events);
+    assert_eq!((w, h, dirty), (320, 200, Rect::new(0, 0, 320, 200)));
+    picture.take(&engine, slot, w, h, dirty).unwrap();
+
+    engine
+        .send(&ToHelper::Pointer {
+            x: 300,
+            y: 10,
+            event: Pointer::Move,
+            modifiers: 0,
+        })
+        .unwrap();
+    assert_eq!(
+        next(&events, |e| matches!(e, FromHelper::Cursor(_))),
+        FromHelper::Cursor(2)
+    );
+    let (slot, w, h, dirty) = frame(&events);
+    assert_eq!(
+        dirty,
+        Rect::new(296, 6, 8, 8),
+        "only the mark is sent again"
+    );
+    picture.take(&engine, slot, w, h, dirty).unwrap();
+    let at = ((10 * 320 + 300) * 4) as usize;
+    assert_eq!(&picture.rgba[at..at + 4], &[255, 255, 255, 255]);
+    // Elsewhere the pattern is as it was.
+    assert_eq!(&picture.rgba[..4], &[0, 0, 200, 255]);
+
+    // A press the app does not release a slot for still arrives later.
+    for x in [20, 40, 60, 80] {
+        engine
+            .send(&ToHelper::Pointer {
+                x,
+                y: 100,
+                event: Pointer::Down(Button::Left, 1),
+                modifiers: 0,
+            })
+            .unwrap();
+    }
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        let (slot, w, h, dirty) = frame(&events);
+        picture.apply(engine.frames(), slot, w, h, dirty).unwrap();
+        held.push(slot);
+    }
+    assert!(
+        events.recv_timeout(Duration::from_millis(300)).is_err(),
+        "every slot is held"
+    );
+    for slot in held {
+        engine.send(&ToHelper::Release { slot }).unwrap();
+    }
+    engine
+        .send(&ToHelper::Pointer {
+            x: 120,
+            y: 100,
+            event: Pointer::Up(Button::Left, 1),
+            modifiers: 0,
+        })
+        .unwrap();
+    let (slot, w, h, dirty) = frame(&events);
+    assert_eq!(
+        dirty,
+        Rect::new(76, 96, 48, 8),
+        "the skipped mark comes with the next"
+    );
+    picture.take(&engine, slot, w, h, dirty).unwrap();
+    for x in [20, 40, 60, 80, 120] {
+        let at = ((100 * 320 + x) * 4) as usize;
+        assert_eq!(
+            &picture.rgba[at..at + 4],
+            &[255, 255, 255, 255],
+            "mark at {x}"
+        );
+    }
+
+    engine
+        .send(&ToHelper::Push {
+            body: r#"{"volume":0.5}"#.into(),
+        })
+        .unwrap();
+    assert!(matches!(
+        next(&events, |e| matches!(e, FromHelper::Console { .. })),
+        FromHelper::Console { text, .. } if text == r#"push {"volume":0.5}"#
+    ));
+    let status = engine.close(Duration::from_secs(5)).unwrap();
+    assert!(status.success());
+    assert_eq!(
+        next(&events, |e| matches!(e, FromHelper::Closed)),
+        FromHelper::Closed
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_stage_draws_the_picture_with_rounded_corners_and_native_controls_over_it() {
+    let dir = workdir("stage");
+    let (engine, events) = start(&dir);
+    engine.send(&open()).unwrap();
+    let mut picture = Picture::default();
+    for (scale, width, height) in [(1.0, 480, 270), (2.0, 640, 360)] {
+        engine
+            .send(&ToHelper::Resize {
+                width,
+                height,
+                scale,
+            })
+            .unwrap();
+        let (slot, w, h, dirty) = loop {
+            let f = frame(&events);
+            if (f.1, f.2) == (width, height) {
+                break f;
+            }
+            engine.send(&ToHelper::Release { slot: f.0 }).unwrap();
+        };
+        picture.take(&engine, slot, w, h, dirty).unwrap();
+        let margin = (24.0 * scale) as u32;
+        let mut surface = Surface::new(width + 2 * margin, height + 2 * margin);
+        let rect = stellarr_ui::paint::Rect::new(margin as i32, margin as i32, width, height);
+        scene::stage(&mut surface, rect, scale, &picture, "Orbita");
+        let px = |x: u32, y: u32| {
+            let at = ((y * surface.width() + x) * 4) as usize;
+            surface.pixels()[at..at + 4].to_vec()
+        };
+        let bg = scene::BACKGROUND;
+        // The outermost corner pixel of the frame is the stage, not the picture.
+        assert_eq!(px(margin, margin), vec![bg.r, bg.g, bg.b, 255]);
+        // Inside, away from the controls, the picture shows: pattern pixel (40, 120).
+        let (fx, fy) = (40u32, 120u32);
+        let source = ((fy * width + fx) * 4) as usize;
+        assert_eq!(
+            px(margin + fx, margin + fy),
+            picture.rgba[source..source + 4].to_vec()
+        );
+        // The bar over the bottom edge is drawn over the picture.
+        let bar = px(margin + width / 2, margin + height - (30.0 * scale) as u32);
+        assert_ne!(bar, picture.rgba[..4].to_vec());
+        if let Some(out) = std::env::var_os("STELLARR_ENGINE_SHOTS") {
+            let path = PathBuf::from(out).join(format!("fake-stage-{scale}x.ppm"));
+            scene::save(&surface, &path);
+        }
+    }
+    drop(engine);
+    std::fs::remove_dir_all(dir).unwrap();
+}

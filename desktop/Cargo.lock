@@ -4507,6 +4507,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stellarr-engine"
+version = "0.3.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "stellarr-ui",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "stellarr-media"
 version = "0.1.0"
 dependencies = [
