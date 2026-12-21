@@ -51,6 +51,19 @@ jobs:
             status=1
           fi
           exit "$status"
+      # Before the packages are built. This job's token sees published releases
+      # only; the draft job looks for a draft as well.
+      - name: Stop if the version is already published
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .html_url")
+          if [[ -n $existing ]]; then
+            echo "::error::$TAG already has a release: $existing. Its files stay as they are; raise the versions and push a new tag."
+            exit 1
+          fi
 
   # Built afresh: the packages take it, and fail without it. The sources it
   # was built from go into the release.
@@ -84,6 +97,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Stop if the tag already has a release or a draft
+        run: |
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .html_url")
+          if [[ -n $existing ]]; then
+            echo "::error::$TAG already has a release: $existing. Its files stay as they are; raise the versions and push a new tag."
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: Stellarr-*-x64
@@ -161,12 +182,6 @@ jobs:
       - name: Open the draft release
         run: |
           version=${TAG#desktop-v}
-          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-            --jq ".[] | select(.tag_name == \"$TAG\") | .html_url")
-          if [[ -n $existing ]]; then
-            echo "::error::$TAG already has a release: $existing. Its files stay as they are; raise the versions and push a new tag."
-            exit 1
-          fi
           # The server releases keep the Latest label; publishing the draft
           # can move it.
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false \
