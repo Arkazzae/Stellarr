@@ -663,6 +663,43 @@ impl ChatScene {
         }
         height as i32
     }
+    /// The server tiles and what stands over and under the rail's list.
+    pub(super) fn frame_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        let g = &self.geometry;
+        let tile = (g.servers.width as i32 - 46) / 2;
+        if self.live.is_some() {
+            list.push((Social, Rect::new(tile, 12, 46, 46)));
+        }
+        let shift = self.servers_shift();
+        for i in 0..self.shell.servers.len() {
+            let r = Rect::new(
+                tile - shift,
+                79 + i as i32 * 56 - self.shell.server_y,
+                46,
+                46,
+            );
+            if r.intersection(self.server_clip()).is_some() {
+                list.push((Server(i), r))
+            }
+        }
+        if self.live.is_some() {
+            let bottom = g.rail.y + g.rail.height as i32 + 78 + self.footer_height() as i32;
+            let launcher = Rect::new(tile, bottom - 62, 46, 46);
+            list.push((Directory, launcher));
+            self.launcher_controls(launcher, |c, r| list.push((c, r)));
+            // As on the web: the pencil for anyone with a settings pane,
+            // the plus for channel managers when sections fill the rail.
+            if self.can_open_server_settings() {
+                list.push((Manage, self.header_button(1)));
+            }
+            if self.create_in_header() {
+                list.push((RailSettings(None), self.header_button(2)));
+            }
+            if self.suggestions.allowed("manageServer") {
+                list.push((Invite, self.header_button(0)));
+            }
+        }
+    }
     pub(super) fn controls(&self) -> Vec<(Control, Rect)> {
         let g = &self.geometry;
         let v = g.viewport;
@@ -693,39 +730,7 @@ impl ChatScene {
             });
         }
         if !self.overlay() && (self.shell.drawer || v.x > 0) {
-            let tile = (g.servers.width as i32 - 46) / 2;
-            if self.live.is_some() {
-                list.push((Social, Rect::new(tile, 12, 46, 46)));
-            }
-            let shift = self.servers_shift();
-            for i in 0..self.shell.servers.len() {
-                let r = Rect::new(
-                    tile - shift,
-                    79 + i as i32 * 56 - self.shell.server_y,
-                    46,
-                    46,
-                );
-                if r.intersection(self.server_clip()).is_some() {
-                    list.push((Server(i), r))
-                }
-            }
-            if self.live.is_some() {
-                let bottom = g.rail.y + g.rail.height as i32 + 78 + self.footer_height() as i32;
-                let launcher = Rect::new(tile, bottom - 62, 46, 46);
-                list.push((Directory, launcher));
-                self.launcher_controls(launcher, |c, r| list.push((c, r)));
-                // As on the web: the pencil for anyone with a settings pane,
-                // the plus for channel managers when sections fill the rail.
-                if self.can_open_server_settings() {
-                    list.push((Manage, self.header_button(1)));
-                }
-                if self.create_in_header() {
-                    list.push((RailSettings(None), self.header_button(2)));
-                }
-                if self.suggestions.allowed("manageServer") {
-                    list.push((Invite, self.header_button(0)));
-                }
-            }
+            self.frame_controls(&mut list);
             self.rail_activity_controls(&mut list);
             self.dock_controls(&mut list);
             if self.live.is_some() {

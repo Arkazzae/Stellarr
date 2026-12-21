@@ -1,7 +1,16 @@
 use super::*;
 use Control::*;
 use stellarr_ui::icons::{self, draw as icon};
+use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
 use stellarr_ui::text::{Face, LineBox, centred};
+
+/// `viewIn`: how the room comes in after a call or the private messages.
+const VIEW_IN: Keyframes<Pose> = Keyframes::new(
+    SLOW.ms,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
+);
 
 // identity.ts uses twelve hue stops from 277°, with OKLCH (0.58, 0.17)
 // for faces and (0.79, 0.14) for names. Store the converted sRGB pairs.
@@ -417,7 +426,9 @@ impl ChatScene {
     pub(super) fn drawer_shadow(&self, s: &mut Surface, r: Rect) {
         s.shadow(r, 0, 8, 24, self.appearance.tones.elev_drawer);
     }
-    fn paint_rail(&self, s: &mut Surface, list: &[(Control, Rect)]) {
+    fn paint_rail(&self, s: &mut Surface) {
+        let mut list = vec![];
+        self.frame_controls(&mut list);
         let g = &self.geometry;
         let rail = g.rail;
         let x = rail.x;
@@ -448,7 +459,7 @@ impl ChatScene {
         s.fill(Rect::new(x, 51, inside, 1), rule);
         self.paint_account(s);
         self.paint_rail_list(s);
-        for &(c, r) in list {
+        for &(c, r) in &list {
             match c {
                 Server(i) => self.paint_server(s, c, r, i),
                 RailSettings(None) | Manage | Invite => self.paint_header_button(s, c, r),
@@ -459,9 +470,32 @@ impl ChatScene {
         }
         self.paint_rail_activity(s);
         self.paint_dock(s);
-        self.paint_column_tip(s, list);
+        self.paint_column_tip(s, &list);
         self.paint_rail_drag(s);
         self.paint_channel_menu(s);
+    }
+    /// Both columns in one drawer under 768 px. The rail comes out from
+    /// under the servers, so the two travel different ways in the same time.
+    fn paint_rail_drawer(&self, s: &mut Surface) {
+        let away = s.ease(
+            "rail.away",
+            (),
+            if self.shell.drawer { 0. } else { 1. },
+            BASE,
+        );
+        if away >= 1. {
+            return;
+        }
+        if away <= 0. {
+            return self.paint_rail(s);
+        }
+        let g = &self.geometry;
+        let (x, h) = (g.rail.x as u32, g.h);
+        let rail = Rect::new(g.rail.x, 0, g.w - x, h);
+        for (part, by) in [(rail, x + g.rail.width), (Rect::new(0, 0, x, h), x)] {
+            let pose = Pose::REST.moved(-away * by as f32, 0.);
+            s.group(pose, part, |s| s.with_clip(part, |s| self.paint_rail(s)));
+        }
     }
     pub fn draw(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| {
@@ -472,51 +506,12 @@ impl ChatScene {
             self.draw_incoming(s)
         })
     }
-    fn paint_scene(&self, s: &mut Surface) {
-        // Reserve the transient sprite atlas for live video. A gallery or
-        // attachment behind the call must not displace a visible participant.
-        if self.stage_panel() {
-            s.clear(CANVAS);
-            self.paint_media(s);
-            self.paint_activity_overlay(s);
-            return;
-        }
-        if self.paint_gallery(s) {
-            self.paint_voice_overlay(s);
-            return;
-        }
-        if self.paint_clip_viewer(s) {
-            self.paint_voice_overlay(s);
-            return;
-        }
-        if self.social.open {
-            self.draw_social(s);
-            // The dock in the messages rail opens its panel and the
-            // soundboard as the server rail's does.
-            if !self.shell.media_open {
-                self.paint_pop(s);
-            }
-            self.paint_account_panel(s);
-            if self.conversation_list_open() || self.dock_board_open() {
-                self.draw_tools(s);
-            }
-            self.paint_dm_menu(s);
-            if self.appearance.open {
-                self.draw_appearance(s);
-                self.paint_security_step(s);
-                self.draw_tools(s);
-            }
-            self.paint_voice_overlay(s);
-            self.paint_card(s);
-            return;
-        }
+    /// What the room shows under its header: the conversation and its field.
+    fn paint_room_view(&self, s: &mut Surface, list: &[(Control, Rect)]) {
         let g = &self.geometry;
         let v = g.viewport;
         let end = g.end();
         let compact = v.x == 0;
-        let list = self.controls();
-        s.clear(ROOM);
-        self.paint_header(s, &list);
         if self.shell.search {
             s.fill(Rect::new(v.x, 52, v.width, 42), PANEL);
             self.paint_edit(
@@ -598,9 +593,9 @@ impl ChatScene {
                 );
             }
         } else {
-            self.paint_composer(s, &list);
+            self.paint_composer(s, list);
         }
-        for &(c, r) in &list {
+        for &(c, r) in list {
             match c {
                 Welcome(settings) => {
                     let label = if settings {
@@ -627,17 +622,73 @@ impl ChatScene {
                 _ => {}
             }
         }
+    }
+    fn paint_scene(&self, s: &mut Surface) {
+        // Reserve the transient sprite atlas for live video. A gallery or
+        // attachment behind the call must not displace a visible participant.
+        if self.stage_panel() {
+            s.clear(CANVAS);
+            self.paint_media(s);
+            self.paint_activity_overlay(s);
+            return;
+        }
+        // A room that comes back from a call or the private messages comes in
+        // anew; one behind a picture only waits.
+        let entrance = if self.social.open || self.shell.media_open {
+            Pose::REST
+        } else {
+            s.play("room.view", (), &VIEW_IN)
+        };
+        if self.paint_gallery(s) {
+            self.paint_voice_overlay(s);
+            return;
+        }
+        if self.paint_clip_viewer(s) {
+            self.paint_voice_overlay(s);
+            return;
+        }
+        if self.social.open {
+            self.draw_social(s);
+            // The dock in the messages rail opens its panel and the
+            // soundboard as the server rail's does.
+            if !self.shell.media_open {
+                self.paint_pop(s);
+            }
+            self.paint_account_panel(s);
+            if self.conversation_list_open() || self.dock_board_open() {
+                self.draw_tools(s);
+            }
+            self.paint_dm_menu(s);
+            if self.appearance.open {
+                self.draw_appearance(s);
+                self.paint_security_step(s);
+                self.draw_tools(s);
+            }
+            self.paint_voice_overlay(s);
+            self.paint_card(s);
+            return;
+        }
+        let g = &self.geometry;
+        let compact = g.viewport.x == 0;
+        let list = self.controls();
+        s.clear(ROOM);
+        self.paint_header(s, &list);
+        s.group(entrance, g.view, |s| self.paint_room_view(s, &list));
         self.paint_activity_room(s);
         // The room's own panel, so the drawers and their dimmer go over it.
         self.paint_channel_panel(s);
         if !compact {
-            self.paint_rail(s, &list)
+            self.paint_rail(s)
         }
-        if self.overlay() || self.shell.drawer {
-            s.fill(Rect::new(0, 0, g.w, g.h), self.appearance.tones.scrim);
+        let covered = self.overlay() || self.shell.drawer;
+        let dim = s.ease("room.dim", (), if covered { 1. } else { 0. }, BASE);
+        if dim > 0. {
+            let all = Rect::new(0, 0, g.w, g.h);
+            let scrim = self.appearance.tones.scrim;
+            s.group(Pose::faded(dim), all, |s| s.fill(all, scrim));
         }
-        if self.shell.drawer {
-            self.paint_rail(s, &list)
+        if compact {
+            self.paint_rail_drawer(s)
         }
         if g.roster.width > 0 {
             self.paint_roster(s)

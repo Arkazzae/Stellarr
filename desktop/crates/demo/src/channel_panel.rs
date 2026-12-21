@@ -282,12 +282,20 @@ impl ChannelPanel {
     pub(crate) fn last_tab(&self) -> usize {
         self.last.unwrap_or(1)
     }
-    /// Closing keeps the chosen tab and the search text, as on the web.
+    /// Closing keeps the chosen tab and the search text, as on the web, and
+    /// what the drawer shows while it slides away.
     fn clear(&mut self) {
+        let old = std::mem::take(self);
         *self = Self {
-            token: self.token,
-            last: self.last,
-            query: std::mem::take(&mut self.query),
+            token: old.token,
+            last: old.last,
+            query: old.query,
+            tab: old.tab,
+            channel: old.channel,
+            rows: old.rows,
+            items: old.items,
+            layout: old.layout,
+            scroll: old.scroll,
             ..Self::default()
         };
     }

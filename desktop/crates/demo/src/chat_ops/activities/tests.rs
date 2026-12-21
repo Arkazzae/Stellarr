@@ -527,7 +527,7 @@ fn the_end_question_leaves_even_after_the_activity_is_gone() {
         c.draw(&mut window);
         (window.layers().len(), window.next_frame())
     };
-    // The column of faces comes in with the room.
+    // The room and the column of faces come in first.
     frame(&c, 500);
     assert_eq!(frame(&c, 1000), (0, None));
     c.session_fire(window::Target::End, 1000);

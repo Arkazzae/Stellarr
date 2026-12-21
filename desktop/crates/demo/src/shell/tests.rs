@@ -114,3 +114,31 @@ fn the_members_choice_outlives_the_app() {
     assert_eq!(start().geometry.roster.width, 264);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn drawers_and_the_room_come_and_go_as_long_as_the_web_has_them() {
+    use stellarr_ui::motion::Reduce;
+    let mut c = ChatScene::connected(600, 800, "Test".into(), "Ja".into(), vec!["a".into()]);
+    let mut s = Surface::new(600, 800);
+    let mut shot = |c: &ChatScene, now| {
+        s.frame(now, Reduce::Off);
+        c.draw(&mut s);
+        (s.pixels().to_vec(), s.next_frame().is_some())
+    };
+    // The room fades up when it is first there.
+    let (first, moving) = shot(&c, 1000);
+    assert!(moving);
+    let (shut, moving) = shot(&c, 1200);
+    assert!(first != shut && !moving);
+
+    c.shell.drawer = true;
+    assert!(shot(&c, 2000).0 == shut);
+    let (half, moving) = shot(&c, 2070);
+    assert!(half != shut && moving);
+    let (open, moving) = shot(&c, 2140);
+    assert!(open != half && !moving);
+    c.shell.drawer = false;
+    assert!(shot(&c, 3000).0 == open, "it leaves from where it stands");
+    assert!(shot(&c, 3070).1);
+    assert!(shot(&c, 3140) == (shut, false));
+}

@@ -314,6 +314,7 @@ impl ChatScene {
         let (name, hint, id) = match c {
             Server(i) => (self.shell.servers[i].as_str(), None, i),
             Social => (web!("shell.friendsAndMessages"), None, usize::MAX),
+            Directory if self.launcher_open() => return,
             Directory => (web!("shell.addServerMore"), None, usize::MAX - 1),
             Launch(k) => {
                 let (_, name, hint) = Self::launch_item(k);

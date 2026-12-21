@@ -4,6 +4,7 @@
 use super::*;
 use materials::Item;
 use std::ops::Range;
+use stellarr_ui::motion::{BASE, Pose};
 
 pub(super) const HEAD: i32 = 52;
 const SEARCH_DELAY: u64 = 250;
@@ -1038,10 +1039,24 @@ fn query_shift(q: &Draft, field: Rect) -> i32 {
 }
 
 impl ChatScene {
+    /// The panel beside the room, or under 1280 px over it: there the list
+    /// slides in and out, while a thread is there and gone at once.
     pub(crate) fn paint_channel_panel(&self, s: &mut Surface) {
-        if !self.panel.open {
+        let p = &self.panel;
+        if p.reading() || self.geometry.w >= 1280 {
+            if p.open {
+                self.paint_panel(s)
+            }
             return;
         }
+        let away = s.ease("panel.away", (), if p.open { 0. } else { 1. }, BASE);
+        if away < 1. {
+            let r = self.panel_rect();
+            let pose = Pose::REST.moved(away * r.width as f32, 0.);
+            s.group(pose, r, |s| self.paint_panel(s));
+        }
+    }
+    fn paint_panel(&self, s: &mut Surface) {
         let p = &self.panel;
         let r = self.panel_rect();
         let docked = p.docked(self.geometry.w);
