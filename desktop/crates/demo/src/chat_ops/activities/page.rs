@@ -371,6 +371,11 @@ impl Body for PageBody {
     fn focused(&self) -> bool {
         self.focused
     }
+    fn take_keys(&mut self) {
+        if self.live().is_some() {
+            self.focus()
+        }
+    }
     fn input(
         &mut self,
         area: Rect,

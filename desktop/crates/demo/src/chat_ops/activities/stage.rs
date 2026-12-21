@@ -533,6 +533,10 @@ impl ChatScene {
         if keys {
             s.focused = true;
             s.focus = Some(Target::Body);
+            // Enter on the slot's stop gives the keyboard without a press.
+            if !s.body.focused() {
+                s.body.take_keys();
+            }
         } else if let Some(t) = keyed {
             if s.focus == Some(Target::Body) {
                 s.body.blur();

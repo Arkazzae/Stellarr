@@ -536,6 +536,23 @@ fn a_page_on_the_stage_takes_its_keyboard_and_gives_it_back() {
     std::thread::sleep(Duration::from_millis(100));
     c.receive_activity(0);
     assert_eq!(typed(&watch), before);
+    // Enter on the slot's stop gives the keyboard back without a press:
+    // the page takes the focus at once and hears the next key.
+    let focused = |w: &setup::Watch| w.lines(1).iter().filter(|l| *l == "focus true").count();
+    let once = focused(&watch);
+    c.shell.media_focus = Some(Control::Slot);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.shell.stage.slot.keys);
+    assert!(session(&c).body.focused());
+    until(&mut c, "the focus after Enter", |_| focused(&watch) > once);
+    c.event(Event::Text("c".into()), 0);
+    until(&mut c, "a key after Enter", |_| {
+        watch.said(1, "key Up 67 99 0")
+    });
+    // Escape gives the keyboard back to the stage and the page lets go.
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.shell.stage.slot.keys);
+    assert!(!session(&c).body.focused());
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);
 }

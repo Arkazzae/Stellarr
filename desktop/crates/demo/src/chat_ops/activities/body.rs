@@ -92,6 +92,10 @@ pub(crate) trait Body: Send {
     fn blur(&mut self);
     /// Whether one of its stops has the focus.
     fn focused(&self) -> bool;
+    /// The app gave the activity its keyboard without a press or a Tab, as
+    /// Enter on the stage's stop does. A body that hears keys only while it
+    /// has the focus takes it here. Called again while the keyboard stays.
+    fn take_keys(&mut self) {}
     /// An event over it, or while the activity has the keyboard; never Esc
     /// or Tab. Moves go to the room through `handle`. True when used.
     fn input(
