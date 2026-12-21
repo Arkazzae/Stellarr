@@ -2,9 +2,17 @@
 
 ## Install a release
 
-There is no release yet. The first will be `desktop-v0.1.0` on the [Releases page](https://github.com/Arkazzae/Stellarr/releases), with a Linux AppImage, a Windows per-user installer, a Windows portable ZIP and `SHA256SUMS`. All three packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/README.md) covers sign-in, controls and optional plaintext storage.
+There is no release yet. The first will be `desktop-v0.1.0` on the [Releases page](https://github.com/Arkazzae/Stellarr/releases), with a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP and `SHA256SUMS`. All five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/README.md) covers sign-in, controls and optional plaintext storage.
 
-The downloads are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
+The AppImage and the Windows packages are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
+
+A release made with the Stellarr packages key also carries `stellarr-packages.asc`, the public key, and `SHA256SUMS.asc`, a signature of `SHA256SUMS`, and its rpm is signed. Import the key, check that its fingerprint matches the key committed as `desktop/packaging/linux/stellarr-packages.asc` in this repository, and check the signature before the digests:
+
+```sh
+gpg --show-keys stellarr-packages.asc
+gpg --import stellarr-packages.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+```
 
 ### Servers the client accepts
 
@@ -32,6 +40,23 @@ chmod +x Stellarr-x86_64.AppImage
 ```
 
 If FUSE is unavailable, run `./Stellarr-x86_64.AppImage --appimage-extract-and-run`.
+
+### Debian, Ubuntu, Fedora and openSUSE
+
+The deb and the rpm install Stellarr Desktop for every user of the computer, with a menu entry and the `stellarr-desktop` command. CI installs, starts and removes them on Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora 44 and 45, and openSUSE Tumbleweed and Leap 16.0. Check the file against `SHA256SUMS` as above, then install it with the package manager, which brings the libraries it needs:
+
+```sh
+sudo apt install ./stellarr-desktop_0.1.0_amd64.deb        # Debian, Ubuntu
+sudo rpm --import stellarr-packages.asc                     # Fedora, openSUSE, once
+sudo dnf install ./stellarr-desktop-0.1.0-1.x86_64.rpm      # Fedora
+sudo zypper install ./stellarr-desktop-0.1.0-1.x86_64.rpm   # openSUSE
+```
+
+A release without `stellarr-packages.asc` has an unsigned rpm. Once its digest matches, install it with `sudo dnf install --nogpgcheck ./…` or `sudo zypper install --allow-unsigned-rpm ./…`.
+
+A newer version installs the same way over the old one. `sudo apt purge stellarr-desktop`, `sudo dnf remove stellarr-desktop` or `sudo zypper remove stellarr-desktop` removes it; your settings and keys in your home folder stay.
+
+The app lives in `/usr/lib/stellarr`, with the browser engine for activities and FFmpeg for video beside it. Activities run the engine in its own sandbox, which needs user namespaces. Ubuntu 24.04 and later restrict those with AppArmor, so the package installs a profile, `/etc/apparmor.d/stellarr-engine-helper`, that lets only the engine's helper create them. Older AppArmor, as on Ubuntu 22.04 and Debian 12, cannot read that profile and does not restrict user namespaces, so the package leaves it out there; an upgrade to a newer AppArmor installs it then. The package carries no setuid sandbox helper: where an administrator has turned user namespaces off, activities do not start.
 
 ### Windows
 
@@ -106,6 +131,14 @@ The script includes the Linux `stellarr-monitor` helper when present next to the
 
 Launch without `--smoke-test` to sign in. When FUSE is unavailable, pass `--appimage-extract-and-run` before any application arguments. The AppImage uses the host's glibc, X11 or Wayland libraries, keyboard support and graphics driver. Build on the oldest distribution you intend to support. CI runs the packaged smoke test under Xvfb with Mesa.
 
+The deb and the rpm come from the same files with [`linux/packages.sh`](linux/packages.sh), which drives `dpkg-deb` and `rpmbuild` (on Ubuntu, `sudo apt-get install rpm`). It takes `stellarr-desktop` and `stellarr-monitor` from `target/ship/` and, beside them, `stellarr-engine-helper`, the engine pack in `engine/`, `ffmpeg` and the generated licence texts in `licences/`, and installs them all to `/usr/lib/stellarr`. A missing helper, engine or FFmpeg is a warning, or an error with `STELLARR_PACKAGES_COMPLETE=1`, as for a release. It refuses a `chrome-sandbox`, any setuid file and any file with debug information.
+
+```sh
+bash packaging/linux/packages.sh
+```
+
+The script reads what each file links with `readelf` and turns it into the deb's `Depends` through [`linux/needed.txt`](linux/needed.txt), and into the rpm's library requirements directly; a library missing from that table fails the build. [`linux/relations.txt`](linux/relations.txt) adds what the app opens at run time and what it uses when present. The rpm claims none of the libraries it carries. The AppArmor profile and the scripts that install it only where it parses are in [`linux/apparmor/`](linux/apparmor/). In CI, [`linux/install-test.sh`](linux/install-test.sh) installs the packages on each system above, checks the files, the profile and every linked library, runs the smoke test as an ordinary user and removes them again.
+
 ### Windows
 
 Install the Visual Studio C++ build tools, Windows SDK, CMake and NSIS 3. Use the x64 MSVC Rust toolchain. The Windows build compiles the bundled Opus sources. With CMake 4 or later set the policy minimum shown below before building. Run in PowerShell.
@@ -138,12 +171,36 @@ A release goes out under a new `desktop-vX.Y.Z` tag. The first is `desktop-v0.1.
    git push origin desktop-vX.Y.Z
    ```
 
-The tag starts [`desktop-release.yml`](../../.github/workflows/desktop-release.yml). It checks that every crate and the notes match the tag, builds and tests the packages from scratch as CI does, writes `SHA256SUMS`, records where each package was built, and opens a **draft** release with the three packages and `SHA256SUMS`. Nothing is public until you read the draft and publish it on the Releases page. The draft is not marked as the latest release, so the server release keeps that label unless you choose otherwise when publishing.
+The tag starts [`desktop-release.yml`](../../.github/workflows/desktop-release.yml). It checks that every crate and the notes match the tag, builds and tests the packages from scratch as CI does, signs the rpm when the signing key is set, writes and signs `SHA256SUMS`, records where each package was built, and opens a **draft** release with the five packages, `SHA256SUMS` and, when signed, `SHA256SUMS.asc` and `stellarr-packages.asc`. Nothing is public until you read the draft and publish it on the Releases page. The draft is not marked as the latest release, so the server release keeps that label unless you choose otherwise when publishing.
 
 If the tag already has a release, a draft included, the workflow stops without touching it. To redo a draft that was never published, delete the draft, which leaves the tag, and re-run the tag's workflow run from the Actions tab. A published release stays as it is: raise the versions and tag again.
 
-To check the files of a downloaded release by hand, put the three packages and `SHA256SUMS` in one directory and run the following command.
+To check the files of a downloaded release by hand, put the five packages and `SHA256SUMS` in one directory and run the following command.
 
 ```sh
 sha256sum --check SHA256SUMS
+```
+
+### The signing key
+
+The rpm and `SHA256SUMS` are signed with one OpenPGP key, RSA 4096, which the owner makes and keeps. Without it, releases go out unsigned with a warning; with it, a signing failure fails the release. Make it once, on your own computer with GnuPG:
+
+```sh
+gpg --quick-generate-key 'Stellarr packages <packages@stellarr.online>' rsa4096 sign 2y
+fingerprint=$(gpg --list-secret-keys --with-colons packages@stellarr.online | awk -F: '/^fpr/ { print $10; exit }')
+gpg --armor --export "$fingerprint" > desktop/packaging/linux/stellarr-packages.asc
+gpg --armor --export-secret-keys "$fingerprint" | gh secret set STELLARR_PACKAGE_SIGNING_KEY --repo Arkazzae/Stellarr
+gh secret set STELLARR_PACKAGE_SIGNING_PASSPHRASE --repo Arkazzae/Stellarr
+```
+
+GnuPG asks for a passphrase when it makes the key and again when it exports it; the last command asks for the same passphrase to store. Commit `stellarr-packages.asc`: the release workflow then refuses a secret key that is not this one. Publish the fingerprint on stellarr.online too, so users can compare it with a second source.
+
+GnuPG also writes a revocation certificate, `~/.gnupg/openpgp-revocs.d/<fingerprint>.rev`. Keep it, and a copy of the secret key (`gpg --armor --export-secret-keys "$fingerprint"`), offline and apart from each other, for example on a USB stick in a drawer and in a password manager. With the certificate you can withdraw the key if it leaks; without the secret key you cannot sign again.
+
+The key expires after two years. Before then, extend it and update the copies:
+
+```sh
+gpg --quick-set-expire "$fingerprint" 2y
+gpg --armor --export "$fingerprint" > desktop/packaging/linux/stellarr-packages.asc
+gpg --armor --export-secret-keys "$fingerprint" | gh secret set STELLARR_PACKAGE_SIGNING_KEY --repo Arkazzae/Stellarr
 ```
