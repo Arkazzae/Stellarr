@@ -120,7 +120,7 @@ pub(crate) fn clock(seconds: u64) -> String {
 }
 
 impl ChatScene {
-    pub(super) fn in_call(&self) -> Option<&Controller> {
+    pub(super) fn live_call(&self) -> Option<&Controller> {
         self.voice.as_ref().filter(|v| v.current.is_some())
     }
     /// The dock's height at a window width, while the rail is on screen:
@@ -128,7 +128,7 @@ impl ChatScene {
     pub(crate) fn dock_height_at(&self, w: u32) -> u32 {
         if w < 768 && !self.shell.drawer {
             0
-        } else if self.in_call().is_none() {
+        } else if self.live_call().is_none() {
             self.problem_height()
         } else if self.shell.coarse {
             DOCK_COARSE + self.problem_height()
@@ -166,7 +166,7 @@ impl ChatScene {
     /// targets take a line each.
     pub(super) fn dock_layout(&self) -> (Vec<(Call, Rect)>, Vec<Rect>) {
         let (mut list, mut pills) = (vec![], vec![]);
-        let Some(v) = self.in_call() else {
+        let Some(v) = self.live_call() else {
             return (list, pills);
         };
         let mut d = self.dock_rect();
@@ -446,7 +446,7 @@ impl ChatScene {
         {
             self.paint_problem(s, p, &n);
         }
-        let Some(v) = self.in_call() else { return };
+        let Some(v) = self.live_call() else { return };
         let (list, pills) = self.dock_layout();
         for pill in pills {
             s.rounded(pill, 12, FIELD);
@@ -642,7 +642,7 @@ pub(super) mod tests {
         let lost = "Połączenie głosowe zostało zakończone.";
         let mut scene = call(1280, 800);
         scene.voice_update(Update::Failed(1, lost));
-        assert!(scene.in_call().is_none() && scene.dock_height() > 0);
+        assert!(scene.live_call().is_none() && scene.dock_height() > 0);
         assert!(scene.live.as_ref().is_none_or(|l| l.notice.is_empty()));
         press(&mut scene, Call::Fix(Fix::Reconnect));
         let v = scene.voice.as_ref().unwrap();

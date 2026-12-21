@@ -293,7 +293,7 @@ impl ChatScene {
     /// Where the open panel's trigger is: the bar's while the call's view is
     /// up, else the dock's.
     fn pop_anchor(&self, menu: Menu) -> Option<(Rect, bool)> {
-        let v = self.in_call()?;
+        let v = self.live_call()?;
         let trigger = Control::Call(Call::Menu(menu));
         if self.stage_panel() {
             let (bar, _, _) = self.bar_layout(v, self.stage_rect());
@@ -313,7 +313,7 @@ impl ChatScene {
     }
     fn pop_layout(&self) -> Option<Laid> {
         let menu = self.shell.pop.menu?;
-        let v = self.in_call()?;
+        let v = self.live_call()?;
         let (anchor, dock) = self.pop_anchor(menu)?;
         let g = &self.geometry;
         let coarse = self.shell.coarse;
@@ -442,7 +442,7 @@ impl ChatScene {
     /// call's device list opens then, or its own pages during a share.
     pub(super) fn more_settings(&mut self, tab: u8) {
         if let Some(sharing) = self
-            .in_call()
+            .live_call()
             .filter(|v| v.source().is_some())
             .map(|v| v.sharing())
         {
