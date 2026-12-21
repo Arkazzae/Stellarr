@@ -61,29 +61,41 @@ async fn panel_index_lists() {
                     == ["route http://example.net/b", "route https://example.org/a"])
         })
         .await;
-    // A page of one carries a cursor; the next page keeps the size and query.
-    let next = std::cell::RefCell::new(None);
-    reader
-        .operation(index("all", "route", 1), |r| match r {
-            ResultView::Rows(rows, Some(op))
-                if rows.len() == 1 && rows[0].content == "route http://example.net/b" =>
-            {
-                *next.borrow_mut() = Some(op.clone());
-                true
-            }
-            _ => false,
-        })
-        .await;
-    let next = next.into_inner().unwrap();
-    assert!(
-        matches!(&next, Op::Index { query, kind: "all", limit: 1, cursor: Some(_) } if query == "route")
+    // Pages of one carry a cursor that keeps the size and query, until every
+    // match has been seen once. The server ranks matches, so order is free.
+    let mut seen = vec![];
+    let mut op = Some(index("all", "route", 1));
+    while let Some(page) = op.take() {
+        let next = std::cell::RefCell::new(None);
+        let rows = std::cell::RefCell::new(vec![]);
+        reader
+            .operation(page, |r| match r {
+                ResultView::Rows(found, more) if found.len() <= 1 => {
+                    *rows.borrow_mut() = found.iter().map(|m| m.content.clone()).collect();
+                    *next.borrow_mut() = more.clone();
+                    true
+                }
+                _ => false,
+            })
+            .await;
+        seen.extend(rows.into_inner());
+        if let Some(more) = next.into_inner() {
+            assert!(
+                matches!(&more, Op::Index { query, kind: "all", limit: 1, cursor: Some(_) } if query == "route")
+            );
+            op = Some(more);
+        }
+        assert!(seen.len() <= 3, "{seen:?}");
+    }
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            "plain route words",
+            "route http://example.net/b",
+            "route https://example.org/a"
+        ]
     );
-    reader
-        .operation(next, |r| {
-            matches!(r, ResultView::Rows(rows, Some(_))
-                if rows.len() == 1 && rows[0].content == "plain route words")
-        })
-        .await;
     // The panel's lists are reads of the current channel only.
     assert!(reader.client.command(Command::Lookup(
         "another-channel".into(),
