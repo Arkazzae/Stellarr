@@ -117,6 +117,8 @@ pub enum View {
 }
 #[derive(Debug)]
 pub struct Account {
+    /// The account's own id, so the call's sounds know your arrival from others'.
+    pub me: String,
     pub keys: keys::Bindings,
     pub volume: u8,
     pub arrivals: bool,
@@ -125,13 +127,19 @@ impl Account {
     pub(super) async fn load(api: &Api) -> Self {
         let (me, settings) = tokio::join!(get(api, "/api/me"), get(api, "/api/me/settings"));
         let settings = settings.unwrap_or_default();
+        let me = me.unwrap_or_default();
         Self {
+            me: me["id"]
+                .as_str()
+                .filter(|id| valid_id(id))
+                .unwrap_or_default()
+                .into(),
             keys: keys::Bindings::parse(&settings["keybinds"]),
             volume: settings["voice"]["soundboardVolume"]
                 .as_u64()
                 .unwrap_or(100)
                 .min(100) as u8,
-            arrivals: me.unwrap_or_default()["preferences"]["joinLeaveSound"]
+            arrivals: me["preferences"]["joinLeaveSound"]
                 .as_bool()
                 .unwrap_or(false),
         }

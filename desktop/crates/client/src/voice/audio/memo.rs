@@ -280,6 +280,7 @@ pub(in crate::voice) fn decode(
         }
     }
 }
+#[derive(Debug)]
 pub struct Playback {
     stop: Flag,
     job: Option<JoinHandle<ResultWire<()>>>,
@@ -328,9 +329,23 @@ impl Controller {
     ) -> ResultWire<Playback> {
         self.local_audio(level, move |feed| feed(&pcm.0))
     }
+    /// A call sound outside a call, at its own level like the web's clips.
+    pub(in crate::voice) fn play_fx(&self, fx: crate::voice::Fx) -> ResultWire<Playback> {
+        self.local_stream(1., move |feed| feed(fx.samples()))
+    }
     fn local_audio(
         &self,
         level: u8,
+        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
+        + Send
+        + 'static,
+    ) -> ResultWire<Playback> {
+        let gain = self.routes.tuning.output_volume as f32 * level as f32 / 10000.;
+        self.local_stream(gain, produce)
+    }
+    fn local_stream(
+        &self,
+        gain: f32,
         produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
         + Send
         + 'static,
@@ -362,7 +377,6 @@ impl Controller {
                         thread::sleep(Duration::from_millis(5));
                     }
                 };
-                let gain = routes.tuning.output_volume as f32 * level as f32 / 10000.;
                 produce(&mut |pcm| {
                     for block in pcm.chunks(N) {
                         wait(N * 4)?;

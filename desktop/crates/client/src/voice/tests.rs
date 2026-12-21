@@ -47,6 +47,31 @@ fn joins_muted_deaf_stays_muted_stale_events_cannot_enable_capture() {
     assert!(rx.has_changed().is_err());
 }
 
+#[test]
+fn toggles_hand_the_call_their_sounds_once_each() {
+    let (mut ui, rx) = controls();
+    let sounds = |rx: &Receiver| rx.borrow().as_ref().unwrap().fx.clone();
+    ui.select(Some(0));
+    ui.mute();
+    assert!(sounds(&rx).is_empty());
+    ui.update(Update::Connected(1));
+    ui.mute();
+    ui.deafen();
+    ui.deafen();
+    assert_eq!(
+        sounds(&rx),
+        [(1, Fx::Unmute), (2, Fx::Mute), (3, Fx::Unmute)]
+    );
+    // Only the latest few travel; the call plays each number once.
+    ui.mute();
+    ui.mute();
+    assert_eq!(sounds(&rx).len(), 4);
+    assert_eq!(sounds(&rx)[0].0, 2);
+    // A new seat starts without the old seat's sounds.
+    ui.select(Some(1));
+    assert!(sounds(&rx).is_empty());
+}
+
 #[derive(Clone, Copy)]
 enum End {
     Denied,

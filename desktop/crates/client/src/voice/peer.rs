@@ -337,7 +337,14 @@ pub(super) async fn run(
     let mut voice_tick = Instant::now();
     let mut roster_seq = None;
     let mut activity = None;
+    let mut sounds = fx::Player::default();
+    let mut chimes = fx::Watch::new(&target.me);
+    let mut sounds_seen = target.fx.iter().map(|(n, _)| *n).max().unwrap_or(0);
+    let mut shared = false;
     loop {
+        for user in link.announced.drain(..) {
+            chimes.announce(user, Instant::now(), current.board.arrivals);
+        }
         let deadline = loop {
             match peer.rtc.poll_output().map_err(|_| LOST)? {
                 RtcOutput::Timeout(t) => break t,
@@ -366,7 +373,13 @@ pub(super) async fn run(
                         .await;
                 }
                 RtcOutput::Event(RtcEvent::Connected) => {
-                    devices.update(muted, deaf)?;
+                    if !active
+                        && let Some(sound) =
+                            chimes.connected(Instant::now(), current.board.arrivals)
+                    {
+                        sounds.play(sound)
+                    }
+                    devices.update(muted, deaf, sounds.active())?;
                     active = true;
                     relay.connected();
                     out.emit(Event::Voice(Update::Connected(target.generation)))
@@ -428,13 +441,21 @@ pub(super) async fn run(
                 _ => {}
             }
         };
+        let mut screens = shared != published[1];
         if peer.sources != sources {
             sources.clone_from(&peer.sources);
+            screens = true;
             out.emit(Event::Voice(Update::Sources(
                 target.generation,
                 sources.clone(),
             )))
             .await;
+        }
+        if screens {
+            shared = published[1];
+            if let Some(sound) = chimes.shares(fx::shares(&sources, shared)) {
+                sounds.play(sound)
+            }
         }
         if active && !target.direct && link.directory.activity != activity {
             activity.clone_from(&link.directory.activity);
@@ -449,6 +470,10 @@ pub(super) async fn run(
             && roster_seq != Some(roster.sequence)
         {
             roster_seq = Some(roster.sequence);
+            let ids = roster.participants.iter().map(|m| m.user_id.as_str());
+            if let Some(sound) = chimes.roster(ids, Instant::now(), current.board.arrivals) {
+                sounds.play(sound)
+            }
             out.emit(Event::Voice(Update::Roster(roster.clone()))).await;
         }
         decoders.retain(|r| peer.wanted.contains(&r.track));
@@ -501,7 +526,10 @@ pub(super) async fn run(
                    link.call("PlaySoundboard",json!([link.channel,id])).await?;
                    link.board.request(link.id);
                 }
-                if active {devices.update(muted || (target.direct && !link.directory.ready()),deaf)?;}
+                for (n,sound) in &current.fx{
+                    if *n>sounds_seen{sounds_seen= *n;sounds.play(*sound);}
+                }
+                if active {devices.update(muted || (target.direct && !link.directory.ready()),deaf,sounds.active())?;}
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
@@ -554,9 +582,10 @@ pub(super) async fn run(
                     continue;
                 }
                 if active{
-                    devices.update(muted,deaf)?;
-                    if !deaf {
-                        peer.mixer.room_audio(&devices.playback,&mut link.board);
+                    if let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
+                    devices.update(muted,deaf,sounds.active())?;
+                    if !deaf || sounds.active() {
+                        peer.mixer.room_audio(&devices.playback,&mut link.board,&mut sounds);
                         for (id,start,len) in link.board.started.drain(..){
                             if out.events.capacity()>=8{out.emit(Event::Voice(Update::RoomClip(target.generation,id,start,len))).await;}
                         }

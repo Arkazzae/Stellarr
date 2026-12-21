@@ -2,11 +2,13 @@
 //! future closes that seat, RTP transport, and both devices together.
 pub mod board;
 mod devices;
+mod fx;
 pub mod keys;
 mod preferences;
 mod stage;
 mod video;
 pub use devices::DeviceKind;
+pub use fx::Fx;
 pub use stage::Tile;
 pub use video::Source;
 mod audio;
@@ -84,6 +86,11 @@ pub enum Update {
 }
 #[derive(Clone, Debug)]
 pub(super) struct Target {
+    /// The account's id, so the call's sounds tell your arrival from others'.
+    me: String,
+    /// The latest sounds asked for, each with its number; the call plays
+    /// those it has not played yet.
+    fx: Vec<(u64, Fx)>,
     wanted: Vec<Track>,
     large: bool,
     board: board::Controls,
@@ -108,6 +115,11 @@ type Receiver = watch::Receiver<Option<Target>>;
 pub struct Controller {
     pub activity: Option<Activity>,
     pub keys: keys::Bindings,
+    me: String,
+    fx: std::collections::VecDeque<(u64, Fx)>,
+    fx_seq: u64,
+    /// Your own leave, on a local stream once the call is gone.
+    chime: Option<audio::memo::Playback>,
     /// Smoothed round trip (ms) and loss of the current seat's media link.
     link: Option<(f32, f32)>,
     opened_mic: bool,
@@ -161,6 +173,10 @@ fn fresh_controller(
     (
         Controller {
             keys: Default::default(),
+            me: String::new(),
+            fx: Default::default(),
+            fx_seq: 0,
+            chime: None,
             link: None,
             opened_mic: false,
             activity: None,
@@ -330,7 +346,8 @@ impl Controller {
         self.direct.then_some(self.peer_id.as_str())
     }
     pub fn call(&mut self, channel_id: &str, name: &str, peer_id: &str, encrypted: bool) {
-        self.select(None);
+        // From one call straight into another: no leave sound, as on the web.
+        self.reset(None);
         self.current = Some(self.rooms.len());
         self.rooms.push(Channel {
             id: channel_id.into(),
@@ -341,7 +358,16 @@ impl Controller {
         self.encrypted = encrypted;
         self.send();
     }
+    /// Joins a room, or with nothing leaves the call. Leaving sounds once
+    /// the call is gone, through a short local stream.
     pub fn select(&mut self, room: Option<usize>) {
+        let leaving = self.current.is_some() && room.is_none();
+        self.reset(room);
+        if leaving && self.board.arrivals {
+            self.chime = self.play_fx(Fx::Leave).ok();
+        }
+    }
+    fn reset(&mut self, room: Option<usize>) {
         self.stop_probe();
         for permit in [self.capture.take(), self.sharing.take()]
             .into_iter()
@@ -369,6 +395,7 @@ impl Controller {
         self.link = None;
         self.activity = None;
         self.playing.clear();
+        self.fx.clear();
         self.opened_mic = false;
         self.board = board::Controls::fresh(self.board.volume, self.board.arrivals);
         self.current = room.filter(|i| *i < self.rooms.len());
@@ -402,6 +429,7 @@ impl Controller {
             self.routes.input_epoch += 1;
             self.muted = !self.muted;
             self.opened_mic |= !self.muted;
+            self.sound(if self.muted { Fx::Mute } else { Fx::Unmute });
             self.send();
         }
     }
@@ -410,8 +438,18 @@ impl Controller {
             self.deaf = !self.deaf;
             self.playing.clear();
             self.muted = true;
+            self.sound(if self.deaf { Fx::Mute } else { Fx::Unmute });
             self.send();
         }
+    }
+    /// A toggle's sound for the call to play; the next `send` carries it.
+    /// Push to talk changes the microphone without one, as on the web.
+    fn sound(&mut self, fx: Fx) {
+        self.fx_seq += 1;
+        if self.fx.len() == 4 {
+            self.fx.pop_front();
+        }
+        self.fx.push_back((self.fx_seq, fx));
     }
     /// Classified like the web client's link quality, from readings every two seconds.
     pub fn link_quality(&self) -> Quality {
@@ -462,6 +500,8 @@ impl Controller {
     }
     fn send(&self) {
         let _ = self.tx.send(self.current.map(|i| Target {
+            me: self.me.clone(),
+            fx: self.fx.iter().copied().collect(),
             board: self.board.clone(),
             generation: self.generation,
             id: self.rooms[i].id.clone(),
@@ -499,6 +539,7 @@ impl Controller {
             }
             Update::Account(account) => {
                 self.talk(false);
+                self.me = account.me;
                 self.keys = account.keys;
                 self.board_settings(account.volume, account.arrivals)
             }
@@ -637,6 +678,9 @@ struct Link {
     channel: String,
     session: String,
     id: u64,
+    /// Members whose own join sound the server announced; the call's
+    /// generic join sound skips them, as the web does.
+    announced: Vec<String>,
 }
 impl Link {
     async fn call(&mut self, method: &str, args: Value) -> ResultWire<()> {
@@ -712,6 +756,15 @@ impl Link {
                         {
                             return Err("Zmiana szyfrowania zakończyła rozmowę.");
                         }
+                    }
+                    if !self.direct
+                        && v["type"] == "event"
+                        && v["name"] == "JoinSoundPlayed"
+                        && v["data"]["channelId"] == self.channel
+                        && let Some(user) = v["data"]["triggeredByUserId"].as_str()
+                        && self.announced.len() < 64
+                    {
+                        self.announced.push(user.to_owned());
                     }
                     if !self.direct
                         && !self.deaf
@@ -804,6 +857,7 @@ async fn join(
             channel: target.id.clone(),
             session: String::new(),
             id: 0,
+            announced: Vec::new(),
         };
         if link.read().await?["type"] != "ready" {
             return Err(INVALID);

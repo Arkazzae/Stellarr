@@ -62,7 +62,10 @@ impl Devices {
             self.routes[1].clone_from(&routes.selected[1]);
         }
     }
-    pub fn update(&mut self, muted: bool, deaf: bool) -> ResultWire<()> {
+    /// Opens and closes the devices for the seat's state. A deafened seat
+    /// keeps the speaker only while a call sound plays, as the web's sounds
+    /// ignore deafening.
+    pub fn update(&mut self, muted: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
         if self.failed.load(Ordering::Relaxed) {
             return Err(DEVICE);
         }
@@ -70,7 +73,7 @@ impl Devices {
             self.microphone = None;
             self.capture.lock().unwrap().clear();
         }
-        if deaf {
+        if deaf && !sounding {
             self.speaker = None;
             self.playback.lock().unwrap().clear();
         } else if self.speaker.is_none() {
@@ -282,18 +285,27 @@ impl Mixer {
     }
     #[cfg(test)]
     pub fn play(&mut self, output: &Samples) {
-        self.room_audio(output, &mut Default::default())
+        self.room_audio(output, &mut Default::default(), &mut Default::default())
     }
-    pub fn room_audio(&mut self, output: &Samples, board: &mut super::board::Stage) {
+    /// The next 20 ms for the speaker: voices and soundboard at the output
+    /// level, then the call's own sounds at theirs.
+    pub fn room_audio(
+        &mut self,
+        output: &Samples,
+        board: &mut super::board::Stage,
+        sounds: &mut super::fx::Player,
+    ) {
         let mut sum = [0f32; N];
-        let silent = !board.mix(&mut sum, std::time::Instant::now())
+        let mut silent = !board.mix(&mut sum, std::time::Instant::now())
             && self.peers.values().all(|t| t.samples.is_empty());
         for TrackAudio { samples: q, .. } in self.peers.values_mut() {
             for (p, s) in sum.iter_mut().zip(q.drain(..N.min(q.len()))) {
                 *p += s;
             }
         }
-        let out = sum.map(|x| (x * self.tuning.output_volume as f32 / 100.).clamp(-1., 1.));
+        let mut out = sum.map(|x| x * self.tuning.output_volume as f32 / 100.);
+        silent &= !sounds.mix(&mut out);
+        let out = out.map(|x| x.clamp(-1., 1.));
         let mut q = output.lock().unwrap();
         let delay = 20 + (q.len() / 48) as i32;
         let sent = !silent && q.len() <= N * 4;
