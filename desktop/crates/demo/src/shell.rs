@@ -631,10 +631,21 @@ impl ChatScene {
             }
             self.dock_controls(&mut list);
             let dragging = self.dragging_rail();
+            // Only a hovered or focused row can show a cog, so most frames
+            // skip the per-row check entirely.
+            let cogs = self.suggestions.allowed("manageChannels")
+                && [self.focus.hovered, self.focus.focused].iter().any(|c| {
+                    matches!(
+                        c,
+                        Some(Channel(_) | ThreadList(_) | ChannelCog(_) | Voice(_) | VoiceCog(_))
+                    )
+                });
             self.nav(|c, r| {
                 if dragging || r.intersection(g.rail).is_some() {
                     list.push((c, r));
-                    list.extend(self.row_cog(c, r));
+                    if cogs && let Some(cog) = self.row_cog(c, r) {
+                        list.push(cog);
+                    }
                     if let Group(i) = c
                         && self.shell.navigation.is_some()
                         && self.suggestions.allowed("manageChannels")

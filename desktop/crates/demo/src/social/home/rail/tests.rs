@@ -278,7 +278,7 @@ fn rows_paint_unread_pill_lock_and_call() {
 fn dm_rail_preview() {
     use std::io::Write;
     let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
-    for (w, h) in [(320, 720), (680, 720), (1280, 800), (1440, 900)] {
+    for (w, h) in [(320, 720), (680, 720), (770, 720), (1280, 800), (1440, 900)] {
         for name in ["home", "hover", "open", "empty"] {
             let mut s = scene(w, h);
             s.social

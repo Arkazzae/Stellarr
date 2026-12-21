@@ -48,7 +48,8 @@ impl ChatScene {
     /// just before a text channel's thread toggle. The toggle keeps its place
     /// so nothing moves under a pointer that lands on it.
     pub(super) fn row_cog(&self, c: Control, r: Rect) -> Option<(Control, Rect)> {
-        if !self.suggestions.allowed("manageChannels") || !self.rail_row_hot(c) {
+        // The cheap test first: controls() asks this for every rail row.
+        if !self.rail_row_hot(c) || !self.suggestions.allowed("manageChannels") {
             return None;
         }
         let (cog, end) = match c {
