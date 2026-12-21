@@ -173,6 +173,11 @@ impl Session {
     /// Where the content stands now: what the room task says, the body's own
     /// load, and the app's patience with it. A failure carries its words.
     pub(super) fn state(&self, now: u64) -> Option<Result<(), String>> {
+        if !matches!(self.phase, Phase::Failed(_))
+            && let Some(trouble) = self.body.trouble()
+        {
+            return Some(Err(trouble));
+        }
         match self.phase {
             Phase::Failed(reason) => Some(Err(language::worker_message(reason).into())),
             _ if self.loading.is_some_and(|t| now >= t + LOAD_MS) => Some(Err(tr!(
@@ -763,6 +768,7 @@ impl ChatScene {
         let shown = mode.is_some_and(|m| m != Mode::Hidden) && !slot.is_some_and(|k| k.hidden);
         let scale = slot.map_or(self.activity.scale.unwrap_or(1.0), |k| k.scale);
         let now = self.activity.clock;
+        let dock_height = (self.geometry.h as i32 - self.dock_box().0.y).max(0) as u32;
         let always = self.activity.dock_always;
         let Some(s) = self.activity.session.as_mut() else {
             return;
@@ -788,6 +794,12 @@ impl ChatScene {
         // A hidden body keeps the box it last had.
         let kept = before.map_or(area, |(r, _, _)| r);
         s.placed = Some((if shown { area } else { kept }, scale, shown));
+        s.body.dock(body::Dock {
+            full,
+            visible: s.dock,
+            height: dock_height,
+            always,
+        });
         let loading = s.phase == Phase::Loading || !s.body.ready();
         if loading != s.loading.is_some() {
             s.loading = loading.then_some(now);

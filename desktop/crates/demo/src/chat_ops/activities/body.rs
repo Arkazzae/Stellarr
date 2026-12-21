@@ -14,7 +14,11 @@
 //! - `reload` is "Wczytaj grę ponownie", a fresh frame;
 //! - `presence` is the room's people and host, pushed on every change;
 //! - `holds_edge` is `shell.dock.hold()`: the activity keeps full screen's
-//!   bottom edge, unless the player wants the dock there always.
+//!   bottom edge, unless the player wants the dock there always;
+//! - `dock` is the dock state the host pushes to `session.shell.dock`;
+//! - `trouble` is the frame's own error, which offers the same reload;
+//! - `asks` is what the frame tells the host after the fact: a new picture,
+//!   the focus leaving it at an edge, `shell.dock.peek()`, a download saved.
 //!
 //! Leaving, ending and the lease stay with the app and the room task. The
 //! keyboard rule is fixed: Esc is always the app's, and a body sees Tab only
@@ -28,6 +32,32 @@ pub(crate) enum Tab {
     Took,
     /// Past its edge: the app's bar takes it.
     Left,
+}
+
+/// What a body tells the app after the fact, which the app takes in when a
+/// body wakes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Ask {
+    /// Draw it again.
+    Redraw,
+    /// After a `tab` it took, the focus went on past its last stop (`next`)
+    /// or its first: the app's bar takes it from there.
+    Left { next: bool },
+    /// Show the full-screen dock a moment.
+    Peek,
+    /// A line for the app's notice.
+    Notice(String),
+}
+
+/// The full-screen dock as the app shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Dock {
+    pub full: bool,
+    pub visible: bool,
+    /// The logical pixels it takes from the bottom while it shows.
+    pub height: u32,
+    /// The player wants it at the edge always: no activity keeps the edge.
+    pub always: bool,
 }
 
 pub(crate) trait Body: Send {
@@ -91,6 +121,23 @@ pub(crate) trait Body: Send {
     /// Draws into `area`, already clipped. `pointer` is set only while the
     /// pointer is over the body and nothing of the app covers it.
     fn paint(&self, s: &mut Surface, area: Rect, pointer: Option<(i32, i32)>, focused: bool);
+    /// Why it cannot run now, in words; the app offers a reload.
+    fn trouble(&self) -> Option<String> {
+        None
+    }
+    /// What it raised since the app last asked, in order.
+    fn asks(&mut self) -> Vec<Ask> {
+        vec![]
+    }
+    /// The full-screen dock changed, or may have.
+    fn dock(&mut self, _dock: Dock) {}
+    /// It showed something from GIPHY, whose mark the app then shows.
+    fn giphy(&self) -> bool {
+        false
+    }
+    /// Stops what runs for it, waiting up to `patience`: for the app's exit.
+    /// Dropping a body stops it without waiting.
+    fn stop(&mut self, _patience: std::time::Duration) {}
 }
 
 /// The body for what the room task runs.
