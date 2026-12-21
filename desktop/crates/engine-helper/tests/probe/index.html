@@ -111,6 +111,13 @@
     catch (e) { log("nav", "error " + e.name + ": " + e.message); }
   };
   el("pick").addEventListener("change", () => log("pick", el("pick").value));
+  fetch("file:///etc/hostname").then(() => log("file", "read"), e => log("file", "refused " + e.name));
+  const local = document.createElement("iframe");
+  local.hidden = true;
+  local.src = "file:///etc/hostname";
+  document.body.append(local);
+  Promise.resolve().then(() => navigator.mediaDevices.getUserMedia({ audio: true }))
+    .then(() => log("microphone", "granted"), e => log("microphone", "denied " + e.name));
 
   // A new device scale: report it and log the next moves again.
   const watchScale = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => {

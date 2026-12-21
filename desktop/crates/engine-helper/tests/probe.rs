@@ -132,7 +132,10 @@ fn what_reaches_an_activity_through_the_engine() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probe");
     let install = instance.install(&package, "probe");
     let launch = instance.launch(&install);
-    let mut run = Run::start("probe", Sandbox::Off, &instance.switches()).unwrap();
+    // A microphone that is there, so that only a refusal keeps it out.
+    let mut switches = instance.switches();
+    switches.push("use-fake-device-for-media-stream".into());
+    let mut run = Run::start("probe", Sandbox::Off, &switches).unwrap();
     // The app's part of the session: calls go to the instance; the dock,
     // shared files and GIFs are answered here as the app would, and every
     // request is noted with the frame it came for.
@@ -487,9 +490,38 @@ fn what_reaches_an_activity_through_the_engine() {
     run.idle(Duration::from_millis(500));
     run.click(710, 100);
     run.idle(Duration::from_secs(1));
-    for what in ["download", "clipboard", "open", "nav"] {
+    for what in ["download", "clipboard", "open", "nav", "file", "microphone"] {
         note(what, finding(&run, what).unwrap_or_default());
     }
+    // What no page reaches, whatever the sandbox: a popup, the top window
+    // and a file of this computer. Findings are JSON strings.
+    let text = |what: &str| finding(&run, what).map(|v| v.trim_matches('"').to_owned());
+    assert_eq!(text("open").as_deref(), Some("null"));
+    assert!(
+        !run.said.iter().any(|e| matches!(e,
+            FromHelper::Loaded { main: true, url, .. } if url.starts_with("https://example.com"))),
+        "the top window left the host page"
+    );
+    assert!(
+        text("file").is_some_and(|v| v.starts_with("refused")),
+        "{:?}",
+        text("file")
+    );
+    assert!(
+        !run.said.iter().any(|e| matches!(e,
+            FromHelper::Loaded { url, .. } if url.starts_with("file:"))),
+        "a frame loaded a file of this computer"
+    );
+    // A permission the frame's `allow` does not give, as on the web: the
+    // microphone is there, and the page is refused it.
+    let microphone = text("microphone").unwrap_or_default();
+    assert!(
+        matches!(
+            microphone.as_str(),
+            "denied NotAllowedError" | "denied SecurityError"
+        ),
+        "{microphone}"
+    );
     let engine: Vec<String> = run
         .said
         .iter()
