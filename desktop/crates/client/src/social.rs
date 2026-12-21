@@ -166,7 +166,6 @@ pub enum Op {
     Review(String, String, Option<String>),
     History(String, String, Secret),
     Safety(String),
-    Rotate(String, String, Secret),
     Unlock(String, String, Secret),
     Sealed {
         paths: Vec<std::path::PathBuf>,
@@ -570,7 +569,6 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
     let client = &api.client;
     use crate::e2ee::Purpose;
     let purpose = match op {
-        Op::Rotate(..) => Purpose::Rotate,
         Op::History(..) => Purpose::Read,
         _ => Purpose::Active,
     };
@@ -730,7 +728,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
                 .await?;
             return Ok(View::Reviewed(pin, confirmed.is_some()));
         }
-        Op::Unlock(id, peer, code) | Op::Rotate(id, peer, code) | Op::History(id, peer, code) => {
+        Op::Unlock(id, peer, code) | Op::History(id, peer, code) => {
             // A changed or differing code opens an encrypted conversation
             // read only, like history.
             let sending = vault.unlock(api, me, &id, &peer, &code.0, purpose).await?;

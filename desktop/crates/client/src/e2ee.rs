@@ -532,7 +532,6 @@ async fn unlock_backup(api: &Api, code: &str, version: u8) -> ResultWire<(Bytes,
 pub(crate) enum Purpose {
     Read,
     Active,
-    Rotate,
 }
 /// A request for the epoch an encrypted call starts with: the conversation,
 /// the person and where the answer goes.
@@ -890,9 +889,9 @@ impl Vault {
         Ok(pin)
     }
     /// Opens a conversation: for reading, and for sending when its code is
-    /// confirmed. No epoch is made here unless `Purpose::Rotate` asks for
-    /// one: the next send or call decides, as on the web. Someone else's key
-    /// arriving meanwhile makes it read the keys again rather than refuse.
+    /// confirmed. No epoch is made here: the next send or call decides, as
+    /// on the web. Someone else's key arriving meanwhile makes it read the
+    /// keys again rather than refuse.
     pub async fn unlock(
         &mut self,
         api: &Api,
@@ -950,9 +949,6 @@ impl Vault {
         // As the web: sending, a new epoch and calls need the confirmed
         // code. Reading checks each epoch against the codes confirmed here.
         let confirmed = !self.locker.trust.changed(peer, &pin);
-        if *purpose == Purpose::Rotate && !confirmed {
-            return Err(CHANGED);
-        }
         let account = Self::account(api).await?;
         if account["accountKey"] != keys["self"]["accountKey"]
             || account["device"]["id"] != keys["currentDeviceKeyId"]
@@ -997,15 +993,7 @@ impl Vault {
         }
         // The current epoch sends when it was made for exactly today's keys
         // and opens here. The code was confirmed above.
-        let active = if *purpose == Purpose::Rotate {
-            Some(Epoch::load(
-                &private.active,
-                setup::rotate(api, &keys).await?,
-                me,
-                peer,
-                id,
-            )?)
-        } else if keys["encryption"]["currentEpochId"].is_null() {
+        let active = if keys["encryption"]["currentEpochId"].is_null() {
             None
         } else {
             Epoch::load(&private.active, keys.clone(), me, peer, id).ok()

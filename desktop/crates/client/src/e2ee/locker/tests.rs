@@ -470,18 +470,13 @@ async fn an_empty_code_without_a_kept_key_says_so_and_spends_no_attempt() {
     let dir = Dir::new();
     let store = Arc::new(Memory::default());
     let mut vault = Vault::new(Locker::with(store, dir.path(), ORIGIN, &me).await);
-    let empty = || Secret::new(String::new());
-    for op in [
-        Op::Unlock(id.clone(), peer.clone(), empty()),
-        Op::Rotate(id.clone(), peer.clone(), empty()),
-    ] {
-        let answer = run(&api, op, &mut vault, &me).await;
-        assert!(
-            matches!(answer, Err(crate::encryption::NO_KEPT_KEY)),
-            "{answer:?}"
-        );
-        assert!(vault.active.is_none());
-    }
+    let op = Op::Unlock(id.clone(), peer.clone(), Secret::new(String::new()));
+    let answer = run(&api, op, &mut vault, &me).await;
+    assert!(
+        matches!(answer, Err(crate::encryption::NO_KEPT_KEY)),
+        "{answer:?}"
+    );
+    assert!(vault.active.is_none());
     assert!(!seen.lock().unwrap().iter().any(|p| p.contains("/backup")));
 }
 
@@ -624,7 +619,7 @@ async fn a_confirmed_code_that_no_longer_matches_warns_instead_of_trusting() {
         earlier.trust.verify(&peer, &code('9'));
     }
     let mut vault = Vault::new(Locker::with(store.clone(), dir.path(), ORIGIN, &me).await);
-    for purpose in [Purpose::Active, Purpose::Read, Purpose::Rotate] {
+    for purpose in [Purpose::Active, Purpose::Read] {
         let result = vault.unlock(&api, &me, &id, &peer, "", purpose).await;
         assert!(matches!(result, Err(CHANGED) | Err(LOCKED)), "{result:?}");
         assert!(vault.active.is_none() && vault.reading.is_none());
@@ -769,13 +764,6 @@ async fn past_messages_stay_readable_after_the_codes_differ_and_a_restart() {
         assert!(vault.ready(&id, &peer).is_err());
         assert!(vault.calls.borrow().is_none());
         assert!(!vault.plain(&id));
-        // A new conversation key waits too.
-        assert_eq!(
-            vault
-                .unlock(&api, &me, &id, &peer, "", Purpose::Rotate)
-                .await,
-            Err(CHANGED)
-        );
         // Confirming the code again opens the conversation for sending.
         vault
             .review(&api, &me, &id, &peer, Some(&pin))

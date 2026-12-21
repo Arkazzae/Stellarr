@@ -278,9 +278,20 @@ async fn exercise(encrypted: bool) {
         let View::Safety(safety) = submit(Op::Safety(id.clone())).await else {
             panic!("safety")
         };
-        let rotated = submit(Op::Rotate(id.clone(), peer.clone(), code.clone())).await;
-        let View::Unlocked(_, older) = rotated else {
-            panic!("rotation {rotated:?}")
+        // Another device of the other person: the epoch the web made no
+        // longer covers the keys, still reads, and the next send makes a
+        // new one, as on the web.
+        owner
+            .post(format!("{origin}/api/me/encryption/devices"))
+            .json(&json!({"algorithm":"x25519","publicKey":data_encoding::BASE64.encode(&[8; 32]),"label":"Another browser"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let reopened = submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await;
+        let View::Unlocked(_, older) = reopened else {
+            panic!("reopening {reopened:?}")
         };
         assert!(
             older
@@ -745,11 +756,16 @@ async fn exercise(encrypted: bool) {
         assert_ne!(epoch_now().await, covered);
         let read = |text: &'static str| move |e: &Event| matches!(e, Event::Direct(m) if m.decrypted && m.content == text);
         heard(&other, &signal, &id, read("after a new device")).await;
-        // The owner's own new epoch reads on the guest's side as well.
-        assert!(matches!(
-            owner_call(Op::Rotate(id.clone(), guest_id.clone(), owner_code)).await,
-            View::Unlocked(..)
-        ));
+        // The owner's own new epoch, made by the next send after another
+        // device, reads on the guest's side as well.
+        owner
+            .post(format!("{origin}/api/me/encryption/devices"))
+            .json(&json!({"algorithm":"x25519","publicKey":data_encoding::BASE64.encode(&[10; 32]),"label":"Third browser"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
         assert!(matches!(
             owner_call(Op::Sealed {
                 conversation: id.clone(),
