@@ -4,6 +4,7 @@ use super::*;
 pub mod clip;
 #[cfg(target_os = "linux")]
 mod portal;
+pub mod profile;
 mod screen;
 pub(super) use screen::Screen;
 use std::{

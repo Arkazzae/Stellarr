@@ -17,7 +17,7 @@ pub use video::Source;
 mod audio;
 pub use audio::memo;
 pub use audio::player;
-pub use video::clip;
+pub use video::{clip, profile};
 mod directory;
 mod media;
 mod outbox;
