@@ -297,7 +297,7 @@ fn what_reaches_an_activity_through_the_engine() {
             left.extend(samples.iter().copied().step_by((*channels).max(1) as usize));
         }
     }
-    let stopped = run.said.iter().any(|e| *e == FromHelper::AudioStop);
+    let stopped = run.said.contains(&FromHelper::AudioStop);
     let rms = (left.iter().map(|s| s * s).sum::<f32>() / left.len().max(1) as f32).sqrt();
     // Frequency over the part that sounds, without the silence after it.
     let first = left.iter().position(|s| s.abs() > 0.05).unwrap_or(0);
