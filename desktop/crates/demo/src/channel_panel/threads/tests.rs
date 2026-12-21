@@ -171,7 +171,6 @@ fn inactive_catalogue_selects_before_loading_and_revocation_discards_results() {
     c.choose_thread(1, 0);
     assert!(matches!(c.take_action(), Some(Action::Select(1))));
     assert_eq!(c.active, 1);
-    assert_eq!(c.read_channel(), None);
     assert!(c.panel.reader.as_ref().unwrap().dirty);
     c.event(Event::Text("private".into()), 0);
     c.shell.order = vec![0];
@@ -331,19 +330,16 @@ fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
     assert!(!c.has_drafts() && !c.panel.open);
 }
 #[test]
-fn reading_obscures_channel_even_at_bottom() {
+fn invalidated_threads_mark_reader_and_rail_dirty() {
     let mut c = scene(1440, 900);
     c.rooms[0].messages = fixture::messages(42, 1);
     c.rooms[0].messages.truncate(1);
     c.rooms[0].timeline = Timeline::new(&[70], 600);
-    assert_eq!(c.read_channel(), Some(0));
     for expanded in [false, true] {
         load(&mut c, expanded, 3);
-        assert_eq!(c.read_channel(), None);
         c.invalidate_threads(None, None);
         assert!(c.panel.reader.as_ref().unwrap().dirty && c.threads.dirty);
         c.close_channel_panel();
-        assert_eq!(c.read_channel(), Some(0));
     }
 }
 
@@ -586,7 +582,7 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
             .unwrap();
         click(&mut c, second.x + 5, second.y + 4);
         assert!(c.tools.is_open());
-        assert!(c.take_action().is_none() && c.read_channel().is_none());
+        assert!(c.take_action().is_none());
     }
 }
 

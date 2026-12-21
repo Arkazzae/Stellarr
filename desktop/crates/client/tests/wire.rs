@@ -197,18 +197,26 @@ fn message(id: &str) -> Value {
         "author":{"id":"user","displayName":"Test"}})
 }
 fn reply_bootstrap(server: &Server) {
+    reply_bootstrap_reads(server, json!({}));
+}
+fn reply_bootstrap_reads(server: &Server, reads: Value) {
     server.reply(server.accept(),"GET /api/bootstrap",json!({
         "user":{"id":"user","displayName":"Test"},"server":{"id":"srv","name":"Server"},
-        "channels":[{"kind":"voice","id":"v","name":"Call"},{"kind":"text","id":"general","name":"General"}]
+        "channels":[{"kind":"voice","id":"v","name":"Call"},{"kind":"text","id":"general","name":"General"}],
+        "channelReads":reads
     }));
 }
 fn bootstrap(server: &Server) -> (TcpStream, TcpStream) {
+    bootstrap_reads(server, json!({}))
+}
+/// Signs in with these channel read marks. Returns the history and hub sockets.
+fn bootstrap_reads(server: &Server, reads: Value) -> (TcpStream, TcpStream) {
     let login = server.reply(server.accept(), "POST /api/auth/login", json!({}));
     assert_eq!(
         login,
         json!({"username":"test","password":"dummy","keepSignedIn":false})
     );
-    reply_bootstrap(server);
+    reply_bootstrap_reads(server, reads);
     let (a, b) = (server.accept(), server.accept());
     let mut start = [0; 9];
     let deadline = Instant::now() + LIMIT;
@@ -386,6 +394,85 @@ fn reconnect_replays_journal_without_duplicating_post_or_advancing_on_prepend() 
     assert_eq!(thread_changes, [None, Some("1".into())]);
     assert_eq!(permutations, 2);
     assert_eq!(lives, 2);
+    handle.join().unwrap();
+}
+
+#[test]
+fn unread_boundary_follows_the_read_mark_and_leaving_marks_at_once() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let handle = std::thread::spawn(move || {
+        let (history, hub) = bootstrap_reads(&server, json!({"general":"2025-01-01T10:00:30Z"}));
+        let other = |id: &str, at: &str| {
+            let mut m = message(id);
+            m["createdAt"] = json!(at);
+            m["author"]["id"] = json!("other");
+            m
+        };
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[message("1"),other("2","2025-01-01T10:01:00Z"),other("3","2025-01-01T10:02:00Z")],
+                "syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
+        );
+        let read = |ws: &mut WebSocket<TcpStream>, at: &str| {
+            ws.send(Message::text(
+                json!({"type":"event","name":"ChannelReadChanged",
+                    "data":{"channelId":"general","lastReadAt":at}})
+                .to_string(),
+            ))
+            .unwrap()
+        };
+        // Another session reads the first unread message.
+        read(&mut ws, "2025-01-01T10:01:00Z");
+        // Leaving sends one receipt, after the local mark already moved.
+        server.reply(
+            server.accept(),
+            "PUT /api/channels/general/read",
+            json!({"channelId":"general","lastReadAt":"2025-01-01T10:02:00Z"}),
+        );
+        read(&mut ws, "2025-01-01T10:03:00Z");
+        server.reply(server.accept(), "POST /api/auth/logout", json!({}));
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut lines = Vec::new();
+    let mut counts = Vec::new();
+    loop {
+        match channel_event(&client, &rx, deadline) {
+            Event::Snapshot {
+                messages,
+                unread_from,
+                ..
+            } if messages.len() == 3 => {
+                if lines.last() != Some(&unread_from) {
+                    lines.push(unread_from.clone());
+                }
+                match unread_from.as_deref() {
+                    Some("3") => assert!(client.command(Command::Read("general".into()))),
+                    None => assert!(client.command(Command::Logout)),
+                    _ => {}
+                }
+            }
+            Event::Unread(id, n) => {
+                assert_eq!(id, "general");
+                counts.push(n);
+            }
+            Event::Ended("Wylogowano.") => break,
+            Event::Bootstrap { .. }
+            | Event::Status(_)
+            | Event::Snapshot { .. }
+            | Event::Read(_) => {}
+            other => panic!("Unexpected event {other:?}"),
+        }
+    }
+    assert_eq!(lines, [Some("2".into()), Some("3".into()), None]);
+    assert!(counts.ends_with(&[1, 0, 0]), "{counts:?}");
     handle.join().unwrap();
 }
 

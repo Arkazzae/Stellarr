@@ -12,6 +12,7 @@ pub(super) enum Control {
     VoiceGroup,
     Server(usize),
     Older,
+    Latest,
     Social,
     AccountMenu,
     Menu,
@@ -307,24 +308,6 @@ impl ChatScene {
                 !room.draft.body.is_empty()
                     || matches!(&room.mode,Some(Mode::Edit(_,saved)) if !saved.body.is_empty())
             })
-    }
-    pub fn read_channel(&self) -> Option<usize> {
-        let t = &self.room().timeline;
-        (!self.no_text()
-            && !self.panel.open
-            && !self.gallery_open()
-            && !self.emoji.is_open()
-            && !self.suggesting()
-            && !self.social.open
-            && !self.shell.media_open
-            && !self.appearance.open
-            && !self.tools.is_open()
-            && !self.overlay()
-            && !self.shell.drawer
-            && !self.shell.search
-            && !t.is_empty()
-            && t.row_y(t.len()) <= i64::from(self.geometry.viewport.height))
-        .then_some(self.active)
     }
     pub(super) fn channel(&self, i: usize) -> &str {
         self.live
@@ -672,6 +655,9 @@ impl ChatScene {
                 }
             });
         }
+        if let Some(r) = self.latest_rect() {
+            list.push((Latest, r));
+        }
         if !self.panel.reading() && !self.shell.drawer && !self.overlay() {
             list.push((Input, g.field));
             let step = self.button_step(g);
@@ -742,6 +728,9 @@ impl ChatScene {
     pub(super) fn hit(&self) -> Option<Control> {
         let (x, y) = self.pointer?;
         let g = &self.geometry;
+        if self.latest_rect().is_some_and(|r| r.contains(x, y)) {
+            return Some(Latest);
+        }
         if let Some(i) = self.hover_row() {
             if let Some(r) = self.more_rect(i) {
                 if r.contains(x, y) {
@@ -1093,7 +1082,10 @@ impl ChatScene {
                 self.shell.drawer = false;
                 self.open_account_menu();
             }
-            Older => self.activate_live(),
+            Older => {
+                self.ask_older(true);
+            }
+            Latest => self.catch_up(),
             Cancel if !pending => {
                 room.cancel();
                 self.focus.focused = Some(Input)
@@ -1130,7 +1122,8 @@ impl ChatScene {
                 }
             }
             RowAt(i) => {
-                if !self.author_card(i)
+                if !self.follow_reply(i)
+                    && !self.author_card(i)
                     && !self.activate_text(i)
                     && !self.activate_channel_card(i)
                     && !self.play_row_memo(i)

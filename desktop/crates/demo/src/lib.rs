@@ -52,6 +52,7 @@ mod social;
 mod suggestions;
 use shell::*;
 mod live;
+mod reading;
 mod typing;
 mod view;
 pub use live::{Action, Message};
@@ -77,12 +78,11 @@ struct Row {
 }
 
 impl Row {
+    /// Room above the message for its day heading and the unread line.
     fn day_inset(&self) -> u32 {
-        if self.remote.as_ref().is_some_and(|meta| meta.day_start) {
-            40
-        } else {
-            0
-        }
+        self.remote.as_ref().map_or(0, |meta| {
+            40 * u32::from(meta.day_start) + reading::UNREAD_LINE * u32::from(meta.unread)
+        })
     }
     fn head(&self) -> u32 {
         self.day_inset()
@@ -269,7 +269,8 @@ impl ChatScene {
     }
 
     pub fn scroll_by(&mut self, delta: i64) {
-        self.rooms[self.active].timeline.scroll_by(delta)
+        self.rooms[self.active].timeline.scroll_by(delta);
+        self.scrolled();
     }
 
     fn voice_inset(&self) -> u32 {
@@ -564,6 +565,7 @@ impl ChatScene {
         self.rail_tick(now_ms)
             | self.board_tick(now_ms)
             | self.memo_tick()
+            | self.tick_reading(now_ms)
             | self.fade.tick(now_ms)
             | self.settings_tick(now_ms)
             || busy

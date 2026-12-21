@@ -25,6 +25,8 @@ impl Message<'_> {
 }
 pub(super) struct Meta {
     pub day_start: bool,
+    /// The unread line is drawn above this block.
+    pub unread: bool,
     wire_text: bool,
     pub stamp: std::cell::OnceCell<String>,
     pub raw: Option<std::sync::Arc<stellarr_client::Message>>,
@@ -112,6 +114,7 @@ impl Row {
         Self {
             remote: Some(Box::new(Meta {
                 day_start: false,
+                unread: false,
                 wire_text: m.wire_text(),
                 stamp: Default::default(),
                 raw: m.raw.cloned(),
@@ -144,7 +147,6 @@ pub enum Action {
     Chat(usize, stellarr_client::chat_ops::Op),
     Lookup(usize, u64, Option<stellarr_client::chat_ops::Op>),
     Select(usize),
-    Older(usize),
     Logout,
     Copy(String),
     OpenWeb(String),
@@ -159,6 +161,8 @@ struct Anchor {
     id: String,
     clip: u64,
     next: Option<String>,
+    /// History below the viewport, kept when both rows above are gone.
+    below: u64,
 }
 pub(super) struct Session {
     pub server: String,
@@ -169,8 +173,7 @@ pub(super) struct Session {
 
     pub older: bool,
     pub pending: Vec<Option<String>>,
-
-    anchors: Vec<Option<Anchor>>,
+    pub reading: reading::Reading,
 }
 impl ChatScene {
     /// A server with no readable text channel has one inert viewport for
@@ -199,8 +202,7 @@ impl ChatScene {
             status: "Łączenie…".into(),
             notice: String::new(),
             pending: vec![None; count],
-
-            anchors: (0..count).map(|_| None).collect(),
+            reading: Default::default(),
         });
         scene.focus.focused = (!scene.no_text()).then_some(Control::Input);
         scene.resize(w, h);
@@ -211,8 +213,8 @@ impl ChatScene {
         self.live.as_ref().is_some_and(|l| l.names.is_empty())
     }
 
-    /// Keep stable room indices (including drafts, anchors and in-flight
-    /// sends) when server order changes. Only the rail follows this order.
+    /// Keep stable room indices (including drafts and in-flight sends) when
+    /// server order changes. Only the rail follows this order.
     pub fn channel_order(
         &mut self,
         order: Vec<(usize, String)>,
@@ -258,7 +260,6 @@ impl ChatScene {
             });
             l.names.push(name);
             l.pending.push(None);
-            l.anchors.push(None);
             self.shell.channels.push((topic, String::new()));
             self.shell.unread.push(0);
         } else if let Some(label) = l.names.get_mut(index) {
@@ -312,6 +313,7 @@ impl ChatScene {
                 self.focus.focused = Some(Control::Input)
             }
             self.relayout();
+            self.scrolled();
         }
     }
     fn anchor(room: &Room, viewport: u32) -> Option<Anchor> {
@@ -325,10 +327,12 @@ impl ChatScene {
             id: id(first)?,
             clip: t.row_y(first).unsigned_abs(),
             next: id(first + 1),
+            below: (t.row_y(t.len()) - i64::from(viewport)).max(0) as u64,
         })
     }
-    /// Inactive histories live only in the worker cache. Retain their draft and
-    /// scroll anchor without duplicating all channels' message bodies here.
+    /// Inactive histories live only in the worker cache. Retain their draft
+    /// without duplicating all channels' message bodies here. A channel
+    /// always opens at its newest message, as on the web.
     pub fn snapshot<'a>(
         &mut self,
         index: usize,
@@ -369,7 +373,9 @@ impl ChatScene {
             .and_then(|i| self.rooms[index].messages.get(i))
             .and_then(|row| row.remote.as_ref())
             .map(|m| m.id.clone());
+        let (last, near) = (self.last_id(), self.at_bottom());
         self.merge_rows(index, rows);
+        self.settle_reading(last, near);
         self.retain_gallery();
         self.shell.found = found.and_then(|id| {
             self.rooms[index]
@@ -380,7 +386,6 @@ impl ChatScene {
         self.refresh();
     }
     fn merge_rows<'a>(&mut self, index: usize, rows: impl IntoIterator<Item = Message<'a>>) {
-        let l = self.live.as_mut().unwrap();
         let column = self.geometry.column();
         let style = self.appearance.style;
         let viewport = self.geometry.viewport.height;
@@ -404,7 +409,6 @@ impl ChatScene {
             }
             i += 1;
         }
-        let anchor = l.anchors[index].take();
         if i == room.messages.len() {
             // Leave a little room after initial load so the next live
             // message does not immediately relocate the entire history.
@@ -418,9 +422,6 @@ impl ChatScene {
                 row.group(room.messages.last());
                 room.timeline.append(&[row.height(column, style)]);
                 room.messages.push(row);
-            }
-            if anchor.is_none() {
-                return;
             }
         } else {
             // Prepend, eviction or deletion. Reuse measured heights by ID.
@@ -460,9 +461,7 @@ impl ChatScene {
             }
             room.timeline = Timeline::new(&heights, viewport);
             Self::restore_anchor(room, keep);
-            return;
         }
-        Self::restore_anchor(room, anchor);
     }
     fn restore_anchor(room: &mut Room, anchor: Option<Anchor>) {
         let Some(anchor) = anchor else { return };
@@ -472,11 +471,12 @@ impl ChatScene {
                 .position(|row| row.remote.as_ref().unwrap().id == id)
         };
         let t = &mut room.timeline;
-        // If a remote deletion removed the top row, align the next one.
+        // If a remote deletion removed the top row, align the next one. With
+        // both gone, keep the distance from the end of the fresh timeline.
         let row = index(&anchor.id)
             .map(|i| (i, anchor.clip))
             .or_else(|| Some((index(anchor.next.as_deref()?)?, 0)));
-        let y = row.map_or(0, |(i, clip)| {
+        let y = row.map_or(t.offset().saturating_sub(anchor.below), |(i, clip)| {
             t.offset().saturating_add_signed(t.row_y(i)) + clip.min(u64::from(t.height(i) - 1))
         });
         t.scroll_to(y);
@@ -488,7 +488,7 @@ impl ChatScene {
         let height = self.geometry.viewport.height;
         match self.focus.focused {
             Some(Control::Channel(i)) if i != self.active => {
-                l.anchors[self.active] = Self::anchor(room, height);
+                l.reading.leave();
                 room.messages = Vec::new();
                 room.timeline = Timeline::new(&[], height);
                 self.typing.clear();
@@ -500,7 +500,6 @@ impl ChatScene {
                 self.action = Some(Action::Select(i));
                 self.focus.focused = Some(Control::Input);
             }
-            Some(Control::Older) if l.older => self.action = Some(Action::Older(self.active)),
             Some(Control::Input | Control::Send)
                 if l.pending[self.active].is_none() && !room.draft.body.trim().is_empty() =>
             {

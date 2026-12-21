@@ -17,7 +17,7 @@ W pustym edytorze naciśnij ↑, aby zaznaczyć ostatni widoczny wpis. Strzałki
 ## Wysyłka i prywatność
 
 - Enter wysyła odpowiedź. Po potwierdzeniu następna odpowiedź nadal wskazuje tę samą wiadomość początkową. Formatowanie, emoji, schowek i IME korzystają z osobnego szkicu. Szkic kanałowy pozostaje poza czytnikiem.
-- Klient pobiera cały wątek osobno, również poza oknem historii. Otwarcie czytnika wstrzymuje automatyczne potwierdzanie odczytu kanału. Odpowiedzi HTTP są przypisane do kanału i konkretnego otwarcia. Zdarzenie usunięcia zamyka wątek, jeśli zniknął jego początek. Po powrocie połączenia klient odświeża otwarte widoki.
+- Klient pobiera cały wątek osobno, również poza oknem historii. Czytnik nie wpływa na odczyt kanału, który zostaje oznaczony jako przeczytany dopiero po jego opuszczeniu. Odpowiedzi HTTP są przypisane do kanału i konkretnego otwarcia. Zdarzenie usunięcia zamyka wątek, jeśli zniknął jego początek. Po powrocie połączenia klient odświeża otwarte widoki.
 - Szkice są przechowywane w pamięci, oddzielnie dla kanału i początku wątku. Gdy wątek nie ma jeszcze odpowiedzi albo zniknął, lista pozwala wrócić do **Niewysłanej odpowiedzi**. W razie błędu pobierania można skopiować tekst albo dwukrotnie potwierdzić usunięcie szkicu. Po utracie dostępu do kanału jego szkice są usuwane.
 
 ## Pliki i pozostałe narzędzia

@@ -27,7 +27,7 @@ pub(super) fn identity(id: &str) -> (Color, Color) {
 pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
-    if msg.day_inset() > 0
+    if msg.remote.as_ref().is_some_and(|m| m.day_start)
         && let Some(day) = msg.time.get(..10).and_then(|iso| {
             stellarr_client::chat_ops::agenda::clock::day_heading(iso, language::current())
         })
@@ -143,9 +143,12 @@ impl ChatScene {
                 let active = hovered == Some(i);
                 let inset = msg.day_inset();
                 day_divider(s, msg, v, y, g.padding());
+                reading::unread_line(s, msg, v, y, g.padding());
                 let row_top = y + inset as i32;
                 let h = h.saturating_sub(inset);
-                if self.shell.found == Some(i) {
+                if let Some(wash) = self.flash(i) {
+                    s.fill(Rect::new(v.x, row_top, v.width, h), wash)
+                } else if self.shell.found == Some(i) {
                     s.fill(Rect::new(v.x, row_top, v.width, h), SOFT)
                 } else if active {
                     s.rounded(
@@ -772,6 +775,7 @@ impl ChatScene {
             );
         }
         self.draw_messages(s);
+        self.paint_latest(s);
         self.draw_typing(s);
         if !self.panel.reading()
             && let Some(mode) = &self.room().mode

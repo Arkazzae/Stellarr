@@ -142,7 +142,7 @@ fn rows(ids: &[String]) -> impl Iterator<Item = Message<'_>> {
 }
 
 #[test]
-fn live_snapshots_reuse_heights_and_anchor_across_pages_edits_and_switches() {
+fn live_snapshots_reuse_heights_and_anchor_across_pages_and_edits() {
     let ids = (0..100).map(|i| i.to_string()).collect::<Vec<_>>();
     let mut scene = live_chat();
     scene.snapshot(0, rows(&ids[20..90]), true);
@@ -169,13 +169,14 @@ fn live_snapshots_reuse_heights_and_anchor_across_pages_edits_and_switches() {
     assert!(scene.room().timeline.height(2) > 72);
     scene.snapshot(0, rows(&ids[1..]), false);
     assert_eq!(scene.room().timeline.row_y(at + 19), y);
+    // Another channel, and this one again, open at the newest message.
     for i in [1, 0] {
         let r = control(&scene, Control::Channel(i));
         click(&mut scene, r);
         assert!(scene.room().messages.is_empty());
         scene.snapshot(i, rows(&ids[1..]), false);
+        assert!(scene.at_bottom() && scene.latest_rect().is_none());
     }
-    assert_eq!(scene.room().timeline.row_y(at + 19), y);
 }
 
 #[test]
@@ -221,7 +222,7 @@ fn live_more_than_four_channels_after_resize() {
         );
         let older = control(&scene, Control::Older);
         click(&mut scene, older);
-        assert_eq!(scene.take_action(), Some(Action::Older(i)));
+        assert!(matches!(scene.take_action(), Some(Action::Lookup(n, _, None)) if n == i));
         for (w, h) in [(320, 300), (420, 580), (720, 410), (1280, 800)] {
             scene.resize(w, h);
             scene.draw(&mut Surface::new(w, h));
@@ -333,9 +334,7 @@ fn desktop_drawer_search_and_independent_rail_scroll() {
     assert!(!scene.shell.drawer);
     let ids = (0..60).map(|i| i.to_string()).collect::<Vec<_>>();
     scene.snapshot(79, rows(&ids), false);
-    assert_eq!(scene.read_channel(), Some(79));
     press(&mut scene, Roster);
-    assert_eq!(scene.read_channel(), None);
     press(&mut scene, Roster);
     scene.event(Event::Key(Key::Find), 0);
     scene.event(Event::Text("WITAJ".into()), 0);
@@ -344,7 +343,6 @@ fn desktop_drawer_search_and_independent_rail_scroll() {
     assert_eq!(scene.shell.found, Some(58));
     press(&mut scene, Next);
     assert_eq!(scene.shell.found, Some(59));
-    assert_eq!(scene.read_channel(), None);
     scene.event(Event::Key(Key::Escape), 0);
     assert!(!scene.dismissible());
 }
@@ -492,23 +490,6 @@ fn voice_pointer_controls_and_compact_drawer() {
 }
 
 #[test]
-fn covered_transcripts_wait_for_visibility_before_read_receipts() {
-    let mut scene =
-        ChatScene::connected(840, 600, "Home".into(), "Me".into(), vec!["general".into()]);
-    let ids = vec!["1".to_string()];
-    scene.snapshot(0, rows(&ids), false);
-    assert_eq!(scene.read_channel(), Some(0));
-    scene.open_attach();
-    assert_eq!(scene.read_channel(), None);
-    scene.event(Event::Key(Key::Escape), 0);
-    assert_eq!(scene.read_channel(), Some(0));
-    scene.shell.media_open = true;
-    assert_eq!(scene.read_channel(), None);
-    scene.shell.media_open = false;
-    assert_eq!(scene.read_channel(), Some(0));
-}
-
-#[test]
 fn voice_only_server_has_no_transcript_composer_or_unread_receipts() {
     for (w, h) in [(320, 300), (1280, 800)] {
         let mut c = ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec![]);
@@ -521,7 +502,7 @@ fn voice_only_server_has_no_transcript_composer_or_unread_receipts() {
         ] {
             c.event(event, 0);
         }
-        assert!(c.take_action().is_none() && !c.has_drafts() && c.read_channel().is_none());
+        assert!(c.take_action().is_none() && !c.has_drafts());
         assert!(!c.controls().iter().any(|(target, _)| matches!(
             target,
             Control::Input | Control::Attach | Control::Send | Control::Channel(_)

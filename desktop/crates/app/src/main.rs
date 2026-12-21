@@ -268,9 +268,6 @@ impl State {
         }
         match mode {
             Mode::Interactive => {
-                if self.window.has_focus() {
-                    self.scene.mark_visible();
-                }
                 let caret = self.scene.ime_position();
                 if self.ime_allowed != caret.is_some() {
                     self.ime_allowed = caret.is_some();

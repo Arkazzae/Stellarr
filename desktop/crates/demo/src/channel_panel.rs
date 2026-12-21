@@ -143,7 +143,6 @@ pub(super) struct ChannelPanel {
     rows: Vec<Card>,
     reader: Option<threads::Reader>,
     next: Option<Op>,
-    jump: Option<(String, u8)>,
     error: Option<&'static str>,
     selected: Option<usize>,
     first: usize,
@@ -182,7 +181,6 @@ impl ChannelPanel {
         self.tab = tab;
         self.first = 0;
         self.selected = None;
-        self.jump = None;
         self.rows.clear();
         self.next = None;
         self.reader = None;
@@ -319,42 +317,35 @@ impl ChatScene {
         self.panel.clear();
         self.relayout()
     }
-    fn jump_to(&mut self, id: String, remaining: u8) {
-        if self
-            .room()
-            .messages
-            .iter()
-            .any(|r| r.remote.as_ref().is_some_and(|m| m.id == id))
-        {
-            self.close_channel_panel();
-            let index = self
-                .room()
-                .messages
-                .iter()
-                .position(|r| r.remote.as_ref().is_some_and(|m| m.id == id))
-                .unwrap();
-            self.shell.found = Some(index);
-            let room = &mut self.rooms[self.active];
-            room.timeline
-                .scroll_by(room.timeline.row_y(index) - self.geometry.viewport.height as i64 / 3);
-            self.refresh();
-        } else if remaining > 0 && self.live.as_ref().is_some_and(|l| l.older) {
-            self.panel.jump = Some((id, remaining - 1));
-            self.action = Some(self.panel.request(self.active, None));
+    /// Shows message `id` of text channel `channel` in the transcript, as the
+    /// web's `useJumpTo` does: the channel opens first when another is on
+    /// screen, then the message's block is centred and washed in the accent
+    /// for 1.2 s. A message older than the loaded history loads up to five
+    /// older pages first. Opening another channel drops the jump.
+    pub fn jump_to(&mut self, channel: usize, id: String) {
+        if self.no_text() || self.live.is_none() || channel >= self.rooms.len() {
+            return;
+        }
+        self.panel.error = None;
+        if channel != self.active {
+            self.focus.focused = Some(Control::Channel(channel));
+            self.activate(Control::Channel(channel));
+            if let Some(l) = &mut self.live
+                && self.active == channel
+            {
+                l.reading.jump = Some((id, reading::JUMP_PAGES));
+            }
+        } else if !self.reveal(&id) {
+            self.seek(id);
+        }
+    }
+    /// A jump that cannot land says why, in the panel it came from or under
+    /// the composer.
+    pub(super) fn jump_failed(&mut self, message: &'static str) {
+        if self.panel.open && !self.panel.reading() {
+            self.panel.error = Some(message);
         } else {
-            self.panel.error = Some(if remaining == 0 {
-                tr!(
-                    "Wczytano 5 stron. Wybierz wpis ponownie.",
-                    "5 pages loaded. Select the post again.",
-                    "5 Seiten geladen. Beitrag erneut wählen."
-                )
-            } else {
-                tr!(
-                    "Wiadomość poza dostępną historią.",
-                    "Message outside available history.",
-                    "Nachricht außerhalb des Verlaufs."
-                )
-            });
+            self.notice(message);
         }
     }
     pub fn next_history_page(&mut self) -> Option<(usize, u64)> {
@@ -367,6 +358,10 @@ impl ChatScene {
         }
     }
     pub fn lookup_result(&mut self, i: usize, token: u64, result: ResultView) {
+        if self.older_token(i, token) {
+            self.older_result(result);
+            return;
+        }
         if self.threads.rail_token(i, token) {
             self.rail_result(result);
             return;
@@ -401,11 +396,7 @@ impl ChatScene {
                 p.selected = None;
             }
             ResultView::Error(message) => p.error = Some(language::worker_message(message)),
-            ResultView::Done => {
-                if let Some((id, left)) = p.jump.take() {
-                    self.jump_to(id, left)
-                }
-            }
+            ResultView::Done => {}
             _ => {
                 p.error = Some(tr!(
                     "Nieprawidłowa odpowiedź serwera.",
@@ -450,7 +441,7 @@ impl ChatScene {
                     self.open_thread(self.active, id, true);
                     return;
                 }
-                self.jump_to(id, 5)
+                self.jump_to(self.active, id)
             }
         }
     }
@@ -846,8 +837,9 @@ mod tests {
             false,
         );
         c.lookup_result(0, n, ResultView::Done);
-        assert_eq!(c.shell.found, Some(0));
-        assert!(!c.panel.open);
+        // The docked panel stays beside the transcript, which washes the hit.
+        assert!(c.flash(0).is_some() && c.shell.found.is_none());
+        assert!(c.panel.open && c.panel.error.is_none());
         c.open_channel_panel(0);
         let old = token(&mut c);
         c.activate(Control::Channel(1));

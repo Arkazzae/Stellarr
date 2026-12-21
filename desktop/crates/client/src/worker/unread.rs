@@ -1,7 +1,7 @@
 //! Bound unread history to the client window. Keep message IDs for replay
 //! deduplication and timestamps for read receipts arriving out of order.
 use super::{CAPACITY, Message};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Default)]
@@ -35,6 +35,19 @@ impl Marks {
         channel.through = Some(at);
         channel.pending.retain(|_, t| *t > at);
         Some(channel.pending.len() as u32)
+    }
+    /// The first of the time-ordered rows created after the room's mark. A
+    /// room never read counts from the start of this session, as the web does.
+    pub fn first_after<'a>(&self, room: &str, rows: &'a [Arc<Message>]) -> Option<&'a str> {
+        let since = self
+            .rooms
+            .get(room)
+            .and_then(|c| c.through)
+            .unwrap_or(self.opened);
+        let read = |m: &Arc<Message>| {
+            OffsetDateTime::parse(&m.created_at, &Rfc3339).is_ok_and(|at| at <= since)
+        };
+        rows.get(rows.partition_point(read)).map(|m| m.id.as_str())
     }
     pub fn loaded(&mut self, msg: &Message) -> Option<u32> {
         self.message(&msg.channel_id, &msg.id, &msg.author.id, &msg.created_at)
@@ -89,4 +102,33 @@ fn markers_advance_and_history_fills_gaps_without_replay() {
     assert_eq!(m.read("c", start), None);
     assert_eq!(m.loaded(&msg), None);
     assert_eq!(m.delete("c", "3"), Some(0));
+}
+
+#[test]
+fn unread_line_starts_after_the_mark_in_any_offset() {
+    let row = |id: &str, at: &str| {
+        Arc::new(Message {
+            channel_id: "c".into(),
+            id: id.into(),
+            created_at: at.into(),
+            ..Default::default()
+        })
+    };
+    let rows = [
+        row("a", "2026-03-01T10:00:00Z"),
+        row("b", "2026-03-01T10:00:00.5Z"),
+        row("c", "2026-03-01T11:30:00+01:00"),
+    ];
+    let mut m = Marks::new(
+        "me",
+        HashMap::from([("c".into(), "2026-03-01T10:00:00Z".into())]),
+    );
+    assert_eq!(m.first_after("c", &rows), Some("b"));
+    assert_eq!(m.first_after("c", &rows[..1]), None);
+    m.read("c", "2026-03-01T10:15:00Z");
+    assert_eq!(m.first_after("c", &rows), Some("c"));
+    m.read("c", "2026-03-01T10:30:00Z");
+    assert_eq!(m.first_after("c", &rows), None);
+    // Never read: only what arrives after this session started.
+    assert_eq!(m.first_after("new", &rows), None);
 }

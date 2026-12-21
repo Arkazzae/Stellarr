@@ -1,0 +1,373 @@
+use super::*;
+
+fn scene() -> ChatScene {
+    let mut c = ChatScene::connected(
+        1280,
+        800,
+        "Klub".into(),
+        "Ja".into(),
+        vec!["ogólny".into(), "wypady".into()],
+    );
+    c.status("Połączono");
+    c
+}
+
+/// One message a minute. Neighbours by different people are separate blocks.
+struct History {
+    ids: Vec<String>,
+    at: Vec<String>,
+    by: Vec<String>,
+}
+impl History {
+    fn new(n: usize) -> Self {
+        Self::by(&(0..n).map(|i| ["u0", "u1"][i % 2]).collect::<Vec<_>>())
+    }
+    fn by(authors: &[&str]) -> Self {
+        Self {
+            ids: (0..authors.len()).map(|i| i.to_string()).collect(),
+            at: (0..authors.len())
+                .map(|i| format!("2026-07-14T{:02}:{:02}:00Z", 6 + i / 60, i % 60))
+                .collect(),
+            by: authors.iter().map(|a| a.to_string()).collect(),
+        }
+    }
+    fn message(&self, i: usize) -> Message<'_> {
+        Message {
+            raw: None,
+            id: &self.ids[i],
+            name: &self.by[i],
+            author_id: &self.by[i],
+            created_at: &self.at[i],
+            content: "Cześć",
+            edited: false,
+            own: self.by[i] == "ja",
+            reply: None,
+            likes: 0,
+            liked: false,
+        }
+    }
+    fn rows(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = Message<'_>> {
+        range.map(|i| self.message(i))
+    }
+}
+
+fn line(c: &ChatScene) -> Option<&str> {
+    c.room()
+        .messages
+        .iter()
+        .filter_map(|row| row.remote.as_ref())
+        .find(|m| m.unread)
+        .map(|m| m.id.as_str())
+}
+fn heights(c: &ChatScene) -> Vec<u32> {
+    let t = &c.room().timeline;
+    (0..t.len()).map(|i| t.height(i)).collect()
+}
+fn click(c: &mut ChatScene, x: i32, y: i32) {
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+}
+
+#[test]
+fn unread_line_goes_above_the_first_block_after_the_mark() {
+    let mut c = scene();
+    let h = History::by(&["u0", "u1", "u1", "ja", "u2", "u2", "system", "u3"]);
+    c.snapshot(0, h.rows(0..8), false);
+    let plain = heights(&c);
+    assert!(c.room().messages[2].grouped && c.room().messages[5].grouped);
+    // The mark falls inside a block: the line waits for the next one. The
+    // reader's own block clears it, the next block by someone else takes it.
+    c.unread_from(0, Some("2".into()));
+    c.snapshot(0, h.rows(0..8), false);
+    assert_eq!(line(&c), Some("4"));
+    assert_eq!(heights(&c)[4], plain[4] + UNREAD_LINE);
+    assert_eq!(c.room().messages[4].day_inset() % 40, UNREAD_LINE);
+    // Server notices do not count.
+    c.unread_from(0, Some("5".into()));
+    c.snapshot(0, h.rows(0..8), false);
+    assert_eq!(line(&c), Some("7"));
+    assert_eq!(heights(&c)[4], plain[4]);
+    c.snapshot(0, h.rows(0..7), false);
+    assert_eq!(line(&c), None);
+    // The first unread message is deleted: the worker moves the boundary
+    // and the block that is left takes the line.
+    c.unread_from(0, Some("4".into()));
+    c.snapshot(0, h.rows(0..8), false);
+    assert_eq!(line(&c), Some("4"));
+    c.unread_from(0, Some("5".into()));
+    c.snapshot(0, h.rows(0..4).chain(h.rows(5..8)), false);
+    assert_eq!(line(&c), Some("5"));
+    assert!(!c.room().messages[4].grouped);
+    // A reply of the reader's own after it reads everything above.
+    let reply = History::by(&["u0", "u1", "u1", "ja", "u2", "u2", "system", "u3", "ja"]);
+    c.snapshot(0, reply.rows(0..9), false);
+    assert_eq!(line(&c), None);
+    assert_eq!(&heights(&c)[..8], &plain[..]);
+    // Nothing after the mark.
+    c.unread_from(0, None);
+    c.snapshot(0, h.rows(0..8), false);
+    assert_eq!(line(&c), None);
+}
+
+#[test]
+fn unread_line_stays_on_its_message_while_the_window_slides() {
+    let mut c = scene();
+    let h = History::new(1001);
+    c.unread_from(0, Some("990".into()));
+    c.snapshot(0, h.rows(0..1000), false);
+    assert_eq!(line(&c), Some("990"));
+    c.scroll_by(-900);
+    let first = c.room().timeline.visible().start;
+    let y = c.room().timeline.row_y(first);
+    // The oldest message leaves the 1000-message window as one arrives.
+    c.snapshot(0, h.rows(1..1001), false);
+    assert_eq!(line(&c), Some("990"));
+    assert!(c.room().messages[989].remote.as_ref().unwrap().unread);
+    assert_eq!(c.room().timeline.row_y(first - 1), y);
+    assert!(c.missed());
+    // The boundary itself left the window: the worker names the first
+    // loaded message and the line goes above the first block.
+    c.unread_from(0, Some("1".into()));
+    c.snapshot(0, h.rows(1..1001), false);
+    assert_eq!(line(&c), Some("1"));
+}
+
+#[test]
+fn arrivals_below_name_the_way_back_until_the_end_is_reached() {
+    let mut c = scene();
+    let h = History::new(80);
+    c.snapshot(0, h.rows(0..60), false);
+    assert!(c.at_bottom() && c.latest_rect().is_none() && !c.missed());
+    c.scroll_by(-1000);
+    let bare = c.latest_rect().unwrap();
+    assert_eq!((bare.width, bare.height), (34, 34));
+    let v = c.geometry.viewport;
+    assert_eq!(bare.y + 34 + 10, v.y + v.height as i32);
+    let first = c.room().timeline.visible().start;
+    let y = c.room().timeline.row_y(first);
+    c.snapshot(0, h.rows(0..61), false);
+    assert!(c.missed());
+    assert_eq!(c.room().timeline.row_y(first), y);
+    let pill = c.latest_rect().unwrap();
+    assert_eq!(pill.height, 30);
+    assert_eq!(pill.width, width(web!("message.unread"), 13) + 42);
+    c.draw(&mut Surface::new(1280, 800));
+    click(&mut c, pill.x + 20, pill.y + 15);
+    assert!(c.at_bottom() && !c.missed() && c.latest_rect().is_none());
+    // Within reach of the end a new message is followed.
+    c.scroll_by(-40);
+    assert!(c.latest_rect().is_none());
+    c.snapshot(0, h.rows(0..62), false);
+    let t = &c.room().timeline;
+    assert_eq!(t.row_y(t.len()), i64::from(c.geometry.viewport.height));
+    assert!(!c.missed());
+    // Scrolling down by hand clears it as well.
+    c.scroll_by(-1000);
+    c.snapshot(0, h.rows(0..63), false);
+    assert!(c.missed());
+    c.scroll_by(i64::MAX);
+    assert!(!c.missed());
+    // An older page or a deleted newest message is not an arrival.
+    c.scroll_by(-1000);
+    c.snapshot(0, h.rows(0..62), false);
+    c.snapshot(0, h.rows(0..62), true);
+    assert!(!c.missed());
+    // Another channel opens at its end, which is not an arrival either.
+    c.focus.focused = Some(Control::Channel(1));
+    c.activate(Control::Channel(1));
+    c.snapshot(1, h.rows(0..80), false);
+    assert!(c.at_bottom() && !c.missed());
+}
+
+#[test]
+fn the_way_back_is_a_control_named_for_what_it_does() {
+    let mut c = scene();
+    let h = History::new(60);
+    c.snapshot(0, h.rows(0..60), false);
+    c.scroll_by(-1000);
+    let r = c.latest_rect().unwrap();
+    assert!(c.controls().contains(&(Control::Latest, r)));
+    c.event(Event::Move(r.x + 5, r.y + 5), 0);
+    assert_eq!(c.focus.hovered, Some(Control::Latest));
+    c.focus.focused = Some(Control::Latest);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.at_bottom());
+    assert_eq!(c.focus.focused, Some(Control::Input));
+}
+
+#[test]
+fn jumps_centre_the_block_and_wash_it_until_it_fades() {
+    let mut c = scene();
+    let mut people = (0..60).map(|i| ["u0", "u1"][i % 2]).collect::<Vec<_>>();
+    (people[21], people[22]) = ("u0", "u2");
+    let h = History::by(&people);
+    c.snapshot(0, h.rows(0..60), false);
+    assert!(c.room().messages[21].grouped);
+    c.jump_to(0, "21".into());
+    let t = &c.room().timeline;
+    let top = t.row_y(20) + i64::from(c.room().messages[20].day_inset());
+    let height = t.row_y(22) - top;
+    let view = i64::from(c.geometry.viewport.height);
+    assert!((top - (view - height) / 2).abs() <= 1);
+    assert!(c.flash(20).is_some() && c.flash(21).is_some());
+    assert!(c.flash(19).is_none() && c.flash(22).is_none());
+    assert!(c.tick(1000));
+    let full = c.flash(20).unwrap().a;
+    assert!(full > 0);
+    assert!(c.tick(1840));
+    assert_eq!(c.flash(20).unwrap().a, full);
+    assert!(c.tick(2100));
+    assert!(c.flash(20).unwrap().a < full);
+    c.tick(2200);
+    assert!(c.flash(20).is_none());
+    // Reduced motion: the jump lands without the wash.
+    c.images.reduce = true;
+    c.jump_to(0, "5".into());
+    assert!(c.flash(5).is_none());
+    assert!(c.room().timeline.visible().contains(&5));
+    // Nothing older to load.
+    c.jump_to(0, "missing".into());
+    assert_eq!(c.live.as_ref().unwrap().notice, outside());
+}
+
+#[test]
+fn jumps_load_older_pages_and_are_dropped_when_the_channel_changes() {
+    let mut c = scene();
+    let h = History::new(80);
+    c.snapshot(0, h.rows(40..80), true);
+    assert!(c.next_history_page().is_none());
+    c.jump_to(0, "10".into());
+    let (_, first) = c.next_history_page().unwrap();
+    assert_ne!(first & PAGE_TOKEN, 0);
+    c.snapshot(0, h.rows(20..80), true);
+    c.lookup_result(0, first, ResultView::Done);
+    let (_, second) = c.next_history_page().unwrap();
+    c.snapshot(0, h.rows(0..80), false);
+    assert!(c.flash(10).is_some());
+    c.lookup_result(0, second, ResultView::Done);
+    assert!(c.next_history_page().is_none());
+    assert!(c.live.as_ref().unwrap().notice.is_empty());
+
+    let mut c = scene();
+    c.snapshot(0, h.rows(40..80), true);
+    c.jump_to(0, "10".into());
+    let (_, stale) = c.next_history_page().unwrap();
+    c.focus.focused = Some(Control::Channel(1));
+    c.activate(Control::Channel(1));
+    assert_eq!(c.take_action(), Some(Action::Select(1)));
+    c.lookup_result(0, stale, ResultView::Done);
+    c.snapshot(1, h.rows(0..80), false);
+    assert!(c.flash(10).is_none() && c.at_bottom());
+    assert!(c.live.as_ref().unwrap().notice.is_empty());
+    // A jump into another channel waits for its history.
+    c.jump_to(0, "50".into());
+    assert_eq!(c.take_action(), Some(Action::Select(0)));
+    c.snapshot(0, h.rows(40..80), false);
+    assert!(c.flash(10).is_some());
+}
+
+#[test]
+fn older_history_is_asked_for_near_the_top_once_per_oldest_message() {
+    let mut c = scene();
+    let h = History::new(120);
+    c.snapshot(0, h.rows(60..120), true);
+    assert!(c.next_history_page().is_none());
+    c.scroll_by(i64::MIN);
+    let (_, page) = c.next_history_page().unwrap();
+    assert!(c.loading_older());
+    c.scroll_by(10);
+    assert!(c.next_history_page().is_none());
+    c.lookup_result(0, page, ResultView::Error("Brak starszych wiadomości."));
+    assert!(!c.loading_older() && c.next_history_page().is_none());
+    // Coming back into the margin asks again.
+    c.scroll_by(i64::MAX);
+    c.scroll_by(i64::MIN);
+    let (_, page) = c.next_history_page().unwrap();
+    // The page lands above without moving what the reader sees.
+    let first = c.room().timeline.visible().start;
+    let y = c.room().timeline.row_y(first);
+    c.snapshot(0, h.rows(30..120), true);
+    assert_eq!(c.room().timeline.row_y(first + 30), y);
+    c.lookup_result(0, page, ResultView::Done);
+    assert!(c.next_history_page().is_none());
+    // The button asks without waiting for the margin.
+    let older = c
+        .controls()
+        .into_iter()
+        .find(|p| p.0 == Control::Older)
+        .unwrap()
+        .1;
+    click(&mut c, older.x + 5, older.y + 5);
+    let (_, page) = c.next_history_page().unwrap();
+    c.snapshot(0, h.rows(0..120), false);
+    c.lookup_result(0, page, ResultView::Done);
+    // The start of the channel: nothing more is asked for and the button goes.
+    c.scroll_by(i64::MAX);
+    c.scroll_by(i64::MIN);
+    assert!(c.next_history_page().is_none());
+    assert!(!c.controls().iter().any(|p| p.0 == Control::Older));
+}
+
+#[test]
+fn reply_line_goes_to_the_message_it_answers() {
+    let mut c = scene();
+    let h = History::new(34);
+    let wire = std::sync::Arc::new(stellarr_client::Message {
+        id: "33".into(),
+        content: "Odpowiedź".into(),
+        reply_to: Some(stellarr_client::Quote {
+            id: "5".into(),
+            author_name: "u1".into(),
+            preview: "Cześć".into(),
+        }),
+        ..Default::default()
+    });
+    c.snapshot(
+        0,
+        h.rows(0..33).chain([Message {
+            raw: Some(&wire),
+            content: "Odpowiedź",
+            reply: Some("Cześć"),
+            ..h.message(33)
+        }]),
+        false,
+    );
+    let row = &c.room().messages[33];
+    let y = c.row_y(33) + row.day_inset() as i32 + 12;
+    let x = c.geometry.viewport.x + c.geometry.padding() + 70;
+    click(&mut c, x, y);
+    assert!(c.flash(5).is_some());
+    assert!(c.room().timeline.visible().contains(&5));
+}
+
+#[test]
+#[ignore = "writes synthetic reading previews to STELLARR_PREVIEW_DIR"]
+fn preview_reading() {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    let h = History::new(61);
+    for (w, ht) in [(420, 720), (1280, 800)] {
+        let mut c = scene();
+        c.resize(w, ht);
+        c.unread_from(0, Some("52".into()));
+        c.snapshot(0, h.rows(0..60), false);
+        c.scroll_by(-260);
+        c.snapshot(0, h.rows(0..61), false);
+        let mut shots = vec![("unread", Surface::new(w, ht))];
+        c.draw(&mut shots[0].1);
+        c.jump_to(0, "40".into());
+        c.tick(0);
+        shots.push(("jump", Surface::new(w, ht)));
+        c.draw(&mut shots[1].1);
+        for (name, surface) in shots {
+            let mut out = std::io::BufWriter::new(
+                std::fs::File::create(dir.join(format!("reading-{name}-{w}.ppm"))).unwrap(),
+            );
+            write!(out, "P6\n{w} {ht}\n255\n").unwrap();
+            for p in surface.pixels().as_chunks::<4>().0 {
+                out.write_all(&p[..3]).unwrap()
+            }
+        }
+    }
+}

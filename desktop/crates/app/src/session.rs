@@ -9,6 +9,39 @@ use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction};
 use stellarr_ui::paint::Surface;
 use winit::event_loop::EventLoopProxy;
 
+/// Leaving a channel marks it read, as the web does. Arriving does not: that
+/// would erase the unread line before the reader saw it.
+fn leave(
+    client: &Client,
+    ids: &[String],
+    latest: &[Option<String>],
+    read: &mut [Option<String>],
+    i: usize,
+) {
+    if latest.get(i).is_some_and(Option::is_some)
+        && latest[i] != read[i]
+        && client.command(Command::Read(ids[i].clone()))
+    {
+        read[i].clone_from(&latest[i]);
+    }
+}
+
+/// Sends the older page the transcript asked for, or tells it the queue is full.
+fn older_page(chat: &mut ChatScene, client: Option<&Client>, ids: &[String]) {
+    if let Some((i, token)) = chat.next_history_page()
+        && !client.is_some_and(|client| {
+            ids.get(i)
+                .is_some_and(|id| client.command(Command::Lookup(id.clone(), token, None)))
+        })
+    {
+        chat.lookup_result(
+            i,
+            token,
+            stellarr_client::chat_ops::ResultView::Error(busy()),
+        );
+    }
+}
+
 fn busy() -> &'static str {
     tr!(
         "Kolejka jest pełna. Spróbuj ponownie.",
@@ -44,6 +77,8 @@ pub struct Session {
     // Last rendered message id vs last submitted receipt, per channel.
     latest: Vec<Option<String>>,
     read: Vec<Option<String>>,
+    // The channel on screen, which is marked read when it is left.
+    open: usize,
     clipboard: Option<arboard::Clipboard>,
 }
 
@@ -99,6 +134,7 @@ impl Session {
             unread: vec![],
             latest: vec![],
             read: vec![],
+            open: 0,
             clipboard: None,
         }
     }
@@ -489,12 +525,15 @@ impl Session {
                         "Send or discard drafts before switching servers.",
                         "Vor Serverwechsel Entwürfe senden oder verwerfen."
                     ));
-                } else if client.command(Command::Server(self.servers[i].clone())) {
-                    chat.leave_voice();
-                    self.switching = true;
-                    chat.status("Łączenie…");
                 } else {
-                    chat.notice(busy())
+                    leave(client, &self.ids, &self.latest, &mut self.read, self.open);
+                    if client.command(Command::Server(self.servers[i].clone())) {
+                        chat.leave_voice();
+                        self.switching = true;
+                        chat.status("Łączenie…");
+                    } else {
+                        chat.notice(busy())
+                    }
                 }
             }
             Action::Delete(i, id) => {
@@ -512,6 +551,8 @@ impl Session {
             Action::Reply(i, target, content) => self.compose(i, content, Compose::Reply(target)),
             Action::Select(i) => {
                 self.live = false;
+                leave(client, &self.ids, &self.latest, &mut self.read, self.open);
+                self.open = i;
                 if !client.command(Command::Select(self.ids[i].clone())) {
                     // Never let the displayed room and the worker's subscription diverge.
                     self.end(tr!(
@@ -519,11 +560,6 @@ impl Session {
                         "Cannot change channel. Sign in again.",
                         "Kanalwechsel fehlgeschlagen. Erneut anmelden."
                     ));
-                }
-            }
-            Action::Older(i) => {
-                if !client.command(Command::Older(self.ids[i].clone())) {
-                    chat.notice(busy());
                 }
             }
             Action::Logout => {
@@ -600,6 +636,8 @@ impl Session {
         match chat.follow_alert(index) {
             Some(Action::Select(i)) => {
                 self.live = false;
+                leave(client, &self.ids, &self.latest, &mut self.read, self.open);
+                self.open = i;
                 if !client.command(Command::Select(self.ids[i].clone())) {
                     self.end(busy())
                 }
@@ -610,21 +648,6 @@ impl Session {
                 }
             }
             _ => {}
-        }
-    }
-
-    pub fn mark_visible(&mut self) {
-        if self.switching || !self.live {
-            return;
-        }
-        if let (Some(client), Some(i)) = (
-            &self.client,
-            self.chat.as_ref().and_then(ChatScene::read_channel),
-        ) && self.latest[i].is_some()
-            && self.latest[i] != self.read[i]
-            && client.command(Command::Read(self.ids[i].clone()))
-        {
-            self.read[i].clone_from(&self.latest[i]);
         }
     }
 
@@ -652,6 +675,7 @@ impl Session {
         self.unread.clear();
         self.latest.clear();
         self.read.clear();
+        self.open = 0;
         self.signing_out = false;
         self.chat = None;
         self.client = None;
@@ -763,6 +787,8 @@ impl Session {
                 self.unread = vec![0; channels.len()];
                 self.latest = vec![None; channels.len()];
                 self.read = vec![None; channels.len()];
+                // The worker keeps its subscription at index zero.
+                self.open = 0;
                 let (ids, names) = channels.into_iter().map(|c| (c.id, c.name)).unzip();
                 self.ids = ids;
                 self.attempts = (0..self.ids.len()).map(|_| None).collect();
@@ -884,18 +910,7 @@ impl Session {
                     && let Some(chat) = &mut self.chat
                 {
                     chat.lookup_result(i, token, result);
-                    if let Some((index, next)) = chat.next_history_page()
-                        && index == i
-                        && !self.client.as_ref().is_some_and(|client| {
-                            client.command(Command::Lookup(channel, next, None))
-                        })
-                    {
-                        chat.lookup_result(
-                            i,
-                            next,
-                            stellarr_client::chat_ops::ResultView::Error(busy()),
-                        );
-                    }
+                    older_page(chat, self.client.as_ref(), &self.ids);
                 }
             }
             Update::Chat(channel, mut result) => {
@@ -1047,11 +1062,13 @@ impl Session {
                 channel_id,
                 messages,
                 has_older,
+                unread_from,
             } => {
                 if let Some(chat) = &mut self.chat
                     && let Some(i) = self.ids.iter().position(|id| id == &channel_id)
                 {
                     self.latest[i] = messages.last().map(|m| m.id.clone());
+                    chat.unread_from(i, unread_from);
                     chat.snapshot(
                         i,
                         messages.iter().map(|m| {
@@ -1071,7 +1088,8 @@ impl Session {
                             }
                         }),
                         has_older,
-                    )
+                    );
+                    older_page(chat, self.client.as_ref(), &self.ids);
                 }
             }
             Update::Error(msg) => {

@@ -262,11 +262,16 @@ impl Chat<'_> {
         }
         let messages = self.cache.snapshot();
         self.queue_media(messages.iter().map(AsRef::as_ref));
+        let unread_from = self
+            .marks
+            .first_after(self.channel(), &messages)
+            .map(str::to_owned);
         self.out
             .emit(Event::Snapshot {
                 channel_id: self.channel().into(),
                 messages,
                 has_older: self.cache.older_cursor().is_some(),
+                unread_from,
             })
             .await;
     }
@@ -697,11 +702,18 @@ impl Chat<'_> {
                             )
                         })(),
                     };
+                    // Another session moved the open channel's mark, so the
+                    // unread line moves with it, as the web's does.
+                    let moved =
+                        name == "ChannelReadChanged" && count.is_some() && id == self.channel();
                     if let Some(n) = count {
                         self.out.emit(Event::Unread(id.into(), n)).await;
                     }
                     if name == "ChannelReadChanged" {
                         self.out.emit(Event::Read(id.into())).await;
+                    }
+                    if moved {
+                        self.publish().await;
                     }
                 }
             }
@@ -796,6 +808,8 @@ impl Chat<'_> {
         let mut notify_at = None;
         let mut reads = VecDeque::<crate::live::Read>::new();
         let mut reading = None;
+        let mut receipts = VecDeque::<String>::new();
+        let mut receipt = None;
         let mut social_dirty = true;
         let social_api = self.api.clone();
         let mut snapshot = None;
@@ -830,6 +844,15 @@ impl Chat<'_> {
                 reading = Some(Box::pin(async move {
                     let result = read.fetch(&api, &scope).await;
                     (read, result)
+                }));
+            }
+            if receipt.is_none()
+                && let Some(id) = receipts.pop_front()
+            {
+                let api = self.api.clone();
+                receipt = Some(Box::pin(async move {
+                    let result = api.mark_read(&id).await;
+                    (id, result)
                 }));
             }
             let save_at = self.save_at;
@@ -915,6 +938,19 @@ impl Chat<'_> {
                     }
                     continue;
                 }
+                (id,result)=async {receipt.as_mut().unwrap().await}, if receipt.is_some()=>{
+                    receipt=None;
+                    match result {
+                        Ok(at)=>if let Some(n)=self.marks.read(&id,&at) {
+                            self.out.emit(Event::Unread(id,n)).await;
+                        },
+                        Err(SESSION)=>return Err(SESSION),
+                        // The local mark stays, as on the web. The next
+                        // receipt or bootstrap reconciles it.
+                        Err(_)=>{}
+                    }
+                    continue;
+                }
                 result=async {snapshot.as_mut().unwrap().await}, if snapshot.is_some()=>{
                     snapshot=None;
                     match result{
@@ -979,6 +1015,14 @@ impl Chat<'_> {
             match command {
                 None => return Ok(None),
                 Some(Command::Server(id)) if self.servers.contains(&id) => {
+                    // A switch with the session alive is a leave like any
+                    // other, so its receipt goes out before the old session.
+                    if let Some(pending) = receipt.take() {
+                        let _ = pending.await;
+                    }
+                    for channel in receipts.drain(..) {
+                        let _ = self.api.mark_read(&channel).await;
+                    }
                     transfer = None;
                     if direct.take().is_some() {
                         self.out
@@ -1339,14 +1383,18 @@ impl Chat<'_> {
                 Some(Command::Read(id))
                     if self.authorized && !id.is_empty() && id == self.channel() =>
                 {
-                    match self.api.mark_read(&id).await {
-                        Ok(at) => {
-                            if let Some(n) = self.marks.read(&id, &at) {
-                                self.out.emit(Event::Unread(id, n)).await;
-                            }
-                        }
-                        Err(e) => self.aux(Err(e)).await?,
+                    // The reader is leaving. Mark through the newest loaded
+                    // message at once, as the web marks optimistically, and
+                    // send the receipt without delaying the next channel.
+                    if let Some(n) = self
+                        .cache
+                        .snapshot()
+                        .last()
+                        .and_then(|m| self.marks.read(&id, &m.created_at))
+                    {
+                        self.out.emit(Event::Unread(id.clone(), n)).await;
                     }
+                    receipts.push_back(id);
                 }
                 Some(Command::Delete(channel, id)) if self.own(&channel, &id) => {
                     let result = self.api.delete(&id).await.map(|_| self.cache.delete(&id));

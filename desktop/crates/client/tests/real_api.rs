@@ -111,6 +111,7 @@ impl Reader {
                             channel_id,
                             messages,
                             has_older,
+                            ..
                         } => {
                             assert_eq!(*channel_id, self.channel);
                             self.rows.clone_from(messages);

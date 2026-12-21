@@ -174,6 +174,10 @@ pub enum Event {
         channel_id: String,
         messages: Vec<Arc<Message>>,
         has_older: bool,
+        /// The first loaded message after the channel's read mark, or after
+        /// the session started for a channel never read. The unread line
+        /// goes at or after it.
+        unread_from: Option<String>,
     },
     Status(&'static str),
     Error(&'static str),

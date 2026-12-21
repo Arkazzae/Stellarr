@@ -177,6 +177,8 @@ macro_rules! web {
     ("message.action.pin") => { tr!("Przypnij", "Pin", "Anheften") };
     ("message.action.thread") => { tr!("Otwórz wątek", "Open thread", "Thread öffnen") };
     ("message.edited") => { tr!("(edytowano)", "(edited)", "(bearbeitet)") };
+    ("message.goLatest") => { tr!("Przejdź do najnowszych wiadomości", "Go to the latest messages", "Gehen Sie zu den neuesten Nachrichten") };
+    ("message.unread") => { tr!("Nowe wiadomości", "New messages", "Neue Nachrichten") };
     ("notifications.allRead") => { tr!("Wszystko przeczytane", "All read", "Alle gelesen") };
     ("notifications.emptyBody") => { tr!("Tutaj znajdziesz trwałą historię zaproszeń i zdarzeń przekazanych przez rozszerzenia.", "Invitations and durable extension events will remain available here.", "Einladungen und dauerhafte Erweiterungsveranstaltungen bleiben hier verfügbar.") };
     ("notifications.emptyTitle") => { tr!("Nie masz powiadomień", "You have no notifications", "Sie haben keine Benachrichtigungen") };

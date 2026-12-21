@@ -315,6 +315,10 @@ impl ChatScene {
                 Close if r.height == 30 => tr!("Zamknij", "Close", "Schließen"),
                 Roster => tr!("Osoby", "Members", "Mitglieder"),
                 Older => tr!("Starsze", "Older", "Ältere"),
+                Latest if self.live.as_ref().is_some_and(|l| l.reading.missed()) => {
+                    web!("message.unread")
+                }
+                Latest => web!("message.goLatest"),
                 Input => {
                     r = g.text;
                     tr!("Wiadomość", "Message", "Nachricht")
