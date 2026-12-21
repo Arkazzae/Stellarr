@@ -176,7 +176,7 @@ impl Session {
             && !self.signing_out
             && self.login.is_none()
             && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
-            && let Some((i, op)) = chat.poll_import(now)
+            && let Some((i, op)) = chat.poll_import(now).or_else(|| chat.poll_activity(now))
             && !client.command(Command::Chat(
                 self.ids.get(i).cloned().unwrap_or_default(),
                 op,

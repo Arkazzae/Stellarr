@@ -1,507 +1,606 @@
+//! Activities as the web client shows them: the picker, the running
+//! activity in its window, the room or the whole screen, and its bar. Only
+//! declared native kinds run here; every other package says why not.
 use super::*;
-use stellarr_client::chat_ops::activities::{Board, Entry, Handle, Input, Library, Request, View};
+use stellarr_client::chat_ops::activities::{
+    Content, Entry, Handle, Input, Library, Presence, Request, State, Support, View,
+};
+use stellarr_client::live::Target;
+use stellarr_ui::icons::draw as icon;
 
-pub(super) struct Game {
-    place: String,
-    handle: Handle,
-    board: Board,
-}
+mod picker;
+#[cfg(test)]
+mod tests;
+mod window;
+
+pub(super) const PERSONAL: &str = "personal";
+/// The live read nonce that belongs to the picker.
+pub(super) const WATCH: &str = "activities";
+const NOTICE_MS: u64 = 5000;
+
 #[derive(Clone)]
 pub(super) enum Step {
-    Detail(String, Box<Entry>, bool),
-    Answer(u64, usize),
-    Restart(u64),
-    Leave,
-    Confirm,
-    End,
-    Back,
-    Label,
+    /// Open the picker for a place: `personal` or a voice channel ID, and
+    /// the channel's name.
+    Open(String, String),
 }
-fn local(label: impl Into<String>, step: Step) -> Choice {
-    (label.into(), Pick::Activity(Box::new(step)))
+
+#[derive(Default)]
+pub(crate) struct Activities {
+    picker: Option<Box<picker::Picker>>,
+    session: Option<Box<Session>>,
+    /// A launch the worker has not answered yet: place and install.
+    launching: Option<(String, String)>,
+    /// Sessions left on purpose; their outcome is shown once.
+    leaving: Vec<String>,
+    notice: Option<Notice>,
+    /// Where the personal window stood last.
+    frame: Option<Rect>,
+    /// The last time a tick or an event saw.
+    clock: u64,
 }
-fn list(label: impl Into<String>, place: String) -> Choice {
-    run(label, Op::Activity(Request::List(place)))
+struct Notice {
+    text: String,
+    until: Option<u64>,
 }
+impl Activities {
+    fn say(&mut self, text: &str) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            until: None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Mode {
+    /// Your own activity in a window over the app.
+    Window,
+    /// The activity takes the room column, its bar under it.
+    Room,
+    /// The whole window, with a small dock.
+    Full,
+    /// Running in the background, a pill to bring it back.
+    Hidden,
+}
+
+pub(super) struct Session {
+    pub(super) place: String,
+    pub(super) channel: String,
+    pub(super) handle: Handle,
+    /// Who is inside and who hosts; the bar and the host rule read only this.
+    pub(super) presence: Presence,
+    /// What the activity itself shows.
+    pub(super) content: Content,
+    pub(super) mode: Mode,
+    /// The mode full screen returns to.
+    before: Mode,
+    /// The window's own box.
+    pub(super) frame: Rect,
+    pub(super) menu: bool,
+    pub(super) confirm: bool,
+    pub(super) ending: bool,
+    /// Keys go to the activity.
+    pub(super) focused: bool,
+    focus: Option<window::Target>,
+    pressed: Option<window::Target>,
+    /// What the pointer carries, the window or its corner, and from where.
+    drag: Option<(window::Target, (i32, i32), Rect)>,
+    /// The choice pressed and not yet answered by the room.
+    pub(super) sent: Option<usize>,
+    pub(super) scroll: u32,
+    /// The full-screen dock is up, and until when it stays without the pointer.
+    dock: bool,
+    dock_until: u64,
+    /// The pointer is at the bottom edge in full screen.
+    near: bool,
+}
+impl Session {
+    pub(super) fn voice(&self) -> bool {
+        self.place != PERSONAL
+    }
+}
+
+fn open(label: String, place: String, channel: String) -> Choice {
+    (label, Pick::Activity(Box::new(Step::Open(place, channel))))
+}
+/// The composer menu's entries; each opens the picker for its place.
 pub(super) fn menu(scene: &ChatScene) -> Vec<Choice> {
-    let mut rows = vec![list(
+    let mut rows = vec![open(
         tr!(
             "Aktywności   ·   dla mnie",
             "Activities   ·   for me",
             "Aktivitäten   ·   für mich"
-        ),
-        "personal".into(),
+        )
+        .into(),
+        PERSONAL.into(),
+        String::new(),
     )];
-    if let Some(v) = &scene.voice
-        && v.connected
-        && v.direct().is_none()
-        && let Some(room) = v.current.and_then(|i| v.rooms.get(i))
-    {
-        rows.push(list(
+    if let Some((id, name)) = scene.voice_place() {
+        rows.push(open(
             tr_fmt!(
                 "Aktywności   ·   {}",
                 "Activities   ·   {}",
                 "Aktivitäten   ·   {}",
-                room.name
+                name
             ),
-            room.id.clone(),
+            id,
+            name,
         ));
     }
     rows
-}
-fn text(body: &str, width: u32) -> Vec<Choice> {
-    wrap(body, 15, width.saturating_sub(84).clamp(96, 472))
-        .filter(|s| !s.is_empty())
-        .map(|s| local(s, Step::Label))
-        .collect()
-}
-fn category(key: &str) -> &str {
-    match key {
-        "games" => web!("activities.category.games"),
-        "party" => tr!("Towarzyskie", "Party", "Gesellschaft"),
-        "drawing" => web!("activities.category.drawing"),
-        "quiz" => web!("activities.category.quiz"),
-        "tools" => web!("activities.category.tools"),
-        "media" => web!("room.tabMedia"),
-        _ => tr!("Pozostałe", "Other", "Sonstige"),
-    }
-}
-pub(super) fn catalogue(t: &mut Tools, place: String, mut l: Library, width: u32) {
-    let mut rows = vec![];
-    if let Some(live) = &l.live {
-        rows.extend(text(
-            &tr_fmt!(
-                "Trwa gra   ·   {} os.",
-                "Playing now   ·   {}",
-                "Im Spiel   ·   {}",
-                live.participants.len()
-            ),
-            width,
-        ));
-    }
-    l.activities
-        .sort_by_key(|a| (!a.running, !a.native(), a.name.clone()));
-    for entry in l.activities {
-        let status = if !entry.native() {
-            tr!("brak obsługi", "unsupported", "nicht unterstützt")
-        } else if entry.running {
-            tr!("trwa", "in progress", "läuft")
-        } else {
-            tr!("graj", "play", "spielen")
-        };
-        let group = category(
-            entry
-                .categories
-                .as_ref()
-                .and_then(|c| c.first())
-                .map_or("", String::as_str),
-        );
-        let available = l
-            .live
-            .as_ref()
-            .is_none_or(|live| live.install == entry.install);
-        rows.push(local(
-            format!("{group}   ·   {}   ·   {status}", entry.name),
-            Step::Detail(place.clone(), Box::new(entry), available),
-        ));
-    }
-    if rows.is_empty() {
-        rows.extend(text(
-            tr!(
-                "Brak zainstalowanych aktywności w tym trybie.",
-                "No activities installed for this mode.",
-                "Für diesen Modus sind keine Aktivitäten installiert."
-            ),
-            width,
-        ))
-    }
-    for name in l.voice_only {
-        rows.extend(text(
-            &tr_fmt!(
-                "{name}   ·   tylko na kanale głosowym",
-                "{name}   ·   voice channel only",
-                "{name}   ·   nur im Sprachkanal"
-            ),
-            width,
-        ))
-    }
-    if let Some(owner) = l.owner {
-        rows.extend(text(
-            &tr_fmt!(
-                "Aktywności instaluje {}",
-                "Activities installed by {}",
-                "Aktivitäten installiert von {}",
-                owner.name
-            ),
-            width,
-        ))
-    }
-    let title = if place == "personal" {
-        tr!("Dla mnie", "For me", "Für mich")
-    } else {
-        tr!("Na kanale głosowym", "In voice channel", "Im Sprachkanal")
-    };
-    rows.push(list(refresh_label(), place.clone()));
-    t.show(title, "", rows);
-    if place != "personal" {
-        t.watch = Some(stellarr_client::live::Target::Activities(place));
-    }
-}
-fn detail(t: &mut Tools, place: String, entry: Entry, available: bool, width: u32) {
-    let mut rows = vec![];
-    if entry.native() && available {
-        let label = if entry.running {
-            tr!(
-                "Dołącz ponownie lub przejmij własne miejsce",
-                "Rejoin or reclaim your seat",
-                "Erneut beitreten oder Platz übernehmen"
-            )
-        } else {
-            tr!("Rozpocznij quiz", "Start quiz", "Quiz starten")
-        };
-        rows.push(run(
-            label,
-            Op::Activity(Request::Launch(place.clone(), Box::new(entry.clone()))),
-        ));
-    } else {
-        rows.extend(text(
-            if !entry.supported {
-                tr!(
-                    "Ta gra nie obsługuje komputerów.",
-                    "This game does not support desktop.",
-                    "Dieses Spiel unterstützt keine Computer."
-                )
-            } else if !entry.native() {
-                tr!(
-                    "Brak zgodnej wersji natywnej.",
-                    "No compatible native version.",
-                    "Keine kompatible native Version."
-                )
-            } else {
-                tr!(
-                    "Na kanale trwa inna aktywność.",
-                    "Another activity is running in this channel.",
-                    "Im Kanal läuft eine andere Aktivität."
-                )
-            },
-            width,
-        ));
-    }
-    rows.extend(text(
-        entry.description.trim_start_matches("[native:quiz-v1] "),
-        width,
-    ));
-    let count = entry
-        .seats
-        .map_or(tr!("bez limitu", "unlimited", "unbegrenzt").into(), |s| {
-            s.to_string()
-        });
-    rows.extend(text(
-        &tr_fmt!(
-            "Od {} os.   ·   miejsc {}   ·   {}",
-            "Minimum {}   ·   seats {}   ·   {}",
-            "Ab {}   ·   Plätze {}   ·   {}",
-            entry.min_players.unwrap_or(1),
-            count,
-            if entry.solo {
-                tr!("solo i głos", "solo and voice", "allein und im Sprachkanal")
-            } else {
-                tr!("głos", "voice", "Sprachkanal")
-            }
-        ),
-        width,
-    ));
-    if let Some(categories) = entry.categories {
-        rows.extend(text(
-            &categories
-                .iter()
-                .map(|c| category(c))
-                .collect::<Vec<_>>()
-                .join("   ·   "),
-            width,
-        ))
-    }
-    if let Some(a) = entry.author {
-        rows.extend(text(
-            &tr_fmt!(
-                "Autor   ·   {}",
-                "Author   ·   {}",
-                "Autor   ·   {}",
-                a.name
-            ),
-            width,
-        ))
-    }
-    if let Some(devices) = entry.devices {
-        rows.extend(text(
-            &tr_fmt!(
-                "Urządzenia   ·   {}",
-                "Devices   ·   {}",
-                "Geräte   ·   {}",
-                devices.join(", ")
-            ),
-            width,
-        ))
-    }
-    if !entry.permissions.is_empty() {
-        rows.extend(text(
-            &tr_fmt!(
-                "Uprawnienia   ·   {}",
-                "Permissions   ·   {}",
-                "Rechte   ·   {}",
-                entry.permissions.join(", ")
-            ),
-            width,
-        ))
-    }
-    rows.push(list(
-        tr!(
-            "Wróć do katalogu",
-            "Back to directory",
-            "Zurück zum Katalog"
-        ),
-        place,
-    ));
-    t.show(format!("{}   ·   {}", entry.name, entry.version), "", rows)
-}
-fn board_rows(b: &Board, width: u32) -> Vec<Choice> {
-    let mut rows = vec![];
-    if b.finished() {
-        rows.extend(text(
-            &tr_fmt!(
-                "Koniec rundy   ·   wynik {}/{}",
-                "Round over   ·   score {}/{}",
-                "Runde vorbei   ·   Punkte {}/{}",
-                b.score,
-                b.total
-            ),
-            width,
-        ));
-        rows.push(local(
-            tr!("Zagraj ponownie", "Play again", "Noch einmal"),
-            Step::Restart(b.revision),
-        ));
-    } else {
-        rows.extend(text(&b.prompt, width));
-        for (index, answer) in b.choices.iter().enumerate() {
-            let label = format!("{}     {answer}", (b'A' + index as u8) as char);
-            for line in wrap(&label, 15, width.saturating_sub(88).clamp(90, 470)) {
-                rows.push(local(line, Step::Answer(b.revision, index)));
-            }
-        }
-    }
-    rows.extend(text(
-        &tr_fmt!(
-            "Punkty   {}     ·     Mój rekord   {}",
-            "Score   {}     ·     Best   {}",
-            "Punkte   {}     ·     Rekord   {}",
-            b.score,
-            b.best
-        ),
-        width,
-    ));
-    rows.extend(text(
-        &tr_fmt!(
-            "Grają   ·   {}",
-            "Players   ·   {}",
-            "Spieler   ·   {}",
-            b.players.join(", ")
-        ),
-        width,
-    ));
-    rows.push(local(
-        tr!("Opuść aktywność", "Leave activity", "Aktivität verlassen"),
-        Step::Leave,
-    ));
-    if b.host {
-        rows.push(local(
-            tr!(
-                "Zakończ dla wszystkich…",
-                "End for everyone…",
-                "Für alle beenden…"
-            ),
-            Step::Confirm,
-        ))
-    }
-    rows
-}
-fn show_board(t: &mut Tools, place: &str, b: &Board, width: u32) {
-    let title = format!(
-        "{}   /   {}       {}",
-        (b.answers.len() + 1).min(b.total),
-        b.total,
-        if place == "personal" {
-            tr!("Quiz solo", "Solo quiz", "Soloquiz")
-        } else {
-            tr!("Quiz drużynowy", "Team quiz", "Teamquiz")
-        }
-    );
-    let rows = board_rows(b, width);
-    let first = rows.iter().position(|(_,p)| {
-        matches!(p, Pick::Activity(step) if matches!(**step, Step::Answer(..) | Step::Restart(_)))
-    }).unwrap_or(0);
-    t.show(title, "", rows);
-    t.choices.pop();
-    t.selected = first;
-    t.error = language::worker_message(b.warning.unwrap_or_default()).into();
-}
-fn play(t: &mut Tools, g: Game, width: u32) {
-    show_board(t, &g.place, &g.board, width);
-    t.game = Some(g)
-}
-pub(super) fn receive(t: &mut Tools, v: View, width: u32) {
-    match v {
-        View::Catalogue(place, l) if t.busy => catalogue(t, place, l, width),
-        View::Playing(place, handle, board) if t.busy => play(
-            t,
-            Game {
-                place,
-                handle,
-                board,
-            },
-            width,
-        ),
-        View::Update(id, board) if t.game.as_ref().is_some_and(|g| g.handle.id == id) => {
-            let mut game = t.game.take().unwrap();
-            game.board = board;
-            play(t, game, width)
-        }
-        View::Closed(id, reason) if t.game.as_ref().is_some_and(|g| g.handle.id == id) => {
-            let place = t.game.take().unwrap().place;
-            t.show(
-                language::worker_message(reason),
-                "",
-                vec![list(
-                    tr!(
-                        "Wróć do katalogu",
-                        "Back to directory",
-                        "Zurück zum Katalog"
-                    ),
-                    place,
-                )],
-            )
-        }
-        _ => {}
-    }
-}
-pub(super) fn choose(t: &mut Tools, step: Step, width: u32) {
-    let cmd = match step {
-        Step::Detail(place, a, available) => return detail(t, place, *a, available, width),
-        Step::Label => return,
-        Step::Back => {
-            if let Some(g) = t.game.take() {
-                play(t, g, width)
-            }
-            return;
-        }
-        Step::Confirm => {
-            let game = t.game.take();
-            t.show(
-                tr!(
-                    "Zakończyć grę dla wszystkich?",
-                    "End game for everyone?",
-                    "Spiel für alle beenden?"
-                ),
-                "",
-                vec![
-                    local(web!("activities.back"), Step::Back),
-                    local(web!("activities.endForAll"), Step::End),
-                ],
-            );
-            t.game = game;
-            return;
-        }
-        Step::Answer(r, i) => Input::Answer(r, i),
-        Step::Restart(r) => Input::Restart(r),
-        Step::Leave => Input::Leave,
-        Step::End => Input::End,
-    };
-    if let Some(g) = &t.game {
-        if g.handle.submit(cmd) {
-            t.busy = true
-        } else {
-            t.error = tr!(
-                "Sesja niedostępna. Zamknij okno i dołącz ponownie.",
-                "Session unavailable. Close and rejoin.",
-                "Sitzung nicht verfügbar. Schließen und erneut beitreten."
-            )
-            .into()
-        }
-    }
 }
 
-#[test]
-fn activities_board() {
-    let mut scene = ChatScene::new(1080, 720, 40);
-    let b = Board {
-        revision: 2,
-        answers: vec![1, 0],
-        score: 2,
-        best: 4,
-        total: 5,
-        prompt: "Jak długo światło ze Słońca leci na Ziemię?".into(),
-        choices: vec![
-            "Około 8 sekund".into(),
-            "Około 8 godzin".into(),
-            "Około 8 minut".into(),
-        ],
-        players: vec!["Iga".into(), "Wojtek".into()],
-        host: false,
-        warning: None,
-    };
-    show_board(&mut scene.tools, "voice", &b, 1080);
-    let t = &scene.tools;
-    assert!(
-        matches!(&t.choices[t.selected].1,Pick::Activity(s) if matches!(**s,Step::Answer(2,0)))
+/// The hue an activity without art wears, the same for the same install.
+pub(super) fn tone(install: &str) -> u32 {
+    install
+        .chars()
+        .fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(c as u32))
+        % 360
+}
+/// An OKLCH colour in sRGB, for the tones the web client names that way.
+pub(super) fn oklch(l: f32, c: f32, hue: u32) -> Color {
+    let h = (hue as f32).to_radians();
+    let (a, b) = (c * h.cos(), c * h.sin());
+    let l_ = (l + 0.396_337_8 * a + 0.215_803_76 * b).powi(3);
+    let m_ = (l - 0.105_561_35 * a - 0.063_854_17 * b).powi(3);
+    let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let linear = [
+        4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_,
+        -1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_38 * s_,
+        -0.004_196_086 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_,
+    ];
+    let [r, g, b] = linear.map(|x| {
+        let x = x.clamp(0.0, 1.0);
+        let v = if x <= 0.003_130_8 {
+            12.92 * x
+        } else {
+            1.055 * x.powf(1.0 / 2.4) - 0.055
+        };
+        (v * 255.0).round() as u8
+    });
+    rgb(r, g, b)
+}
+pub(super) fn initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    match (words.next(), words.next()) {
+        (None, _) => "?".into(),
+        (Some(w), None) => w.chars().take(2).collect::<String>().to_uppercase(),
+        (Some(a), Some(b)) => a
+            .chars()
+            .take(1)
+            .chain(b.chars().take(1))
+            .collect::<String>()
+            .to_uppercase(),
+    }
+}
+/// The nearest size the glyph atlas holds.
+pub(super) fn font(px: u32) -> u32 {
+    [12u32, 13, 14, 15, 16, 18, 19, 20, 25, 28]
+        .into_iter()
+        .min_by_key(|s| s.abs_diff(px))
+        .unwrap()
+}
+pub(super) const LIGHT: Color = rgb(245, 245, 245);
+/// An activity's mark: its initials on its own tone.
+pub(super) fn mark(s: &mut Surface, install: &str, name: &str, x: i32, y: i32, size: u32) {
+    s.rounded(
+        Rect::new(x, y, size, size),
+        size * 28 / 100,
+        oklch(0.5, 0.08, tone(install)),
     );
-    assert!(
-        !t.choices
-            .iter()
-            .any(|(_, p)| matches!(p,Pick::Activity(s) if matches!(**s,Step::Confirm)))
+    let text = initials(name);
+    let f = font(size * 42 / 100);
+    draw(
+        s,
+        x + (size.saturating_sub(width(&text, f)) / 2) as i32,
+        y + (size as i32 - f as i32) / 2,
+        &text,
+        f,
+        LIGHT,
     );
-    let mut surface = Surface::new(1080, 720);
-    scene.draw(&mut surface);
-    if let Some(path) = std::env::var_os("STELLARR_ACTIVITY_PPM") {
-        let mut rgb = b"P6\n1080 720\n255\n".to_vec();
-        for rgba in surface.pixels().as_chunks::<4>().0 {
-            rgb.extend_from_slice(&rgba[..3])
+}
+/// Text cut to a width, with an ellipsis.
+pub(super) fn fit(text: &str, size: u32, space: u32) -> String {
+    if width(text, size) <= space {
+        return text.into();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        out.push(c);
+        if width(&out, size) + width("…", size) > space {
+            out.pop();
+            break;
         }
-        std::fs::write(path, rgb).unwrap();
+    }
+    out.push('…');
+    out
+}
+/// Names joined the way each language lists them.
+pub(super) fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => {
+            let head = rest.join(", ");
+            tr_fmt!("{} i {}", "{}, and {}", "{} und {}", head, last)
+        }
+    }
+}
+pub(super) fn inside(count: usize) -> String {
+    tr_fmt!("{} os. w środku", "{} inside", "{} dabei", count)
+}
+/// What a card cannot do here, in words; None when it runs.
+pub(super) fn unsupported(entry: &Entry) -> Option<&'static str> {
+    match entry.support() {
+        Support::Ready => None,
+        Support::Device => Some(web!("activities.unsupported.desktop")),
+        other => Some(language::worker_message(other.reason())),
     }
 }
 
 impl ChatScene {
+    /// The voice channel you are in, as (ID, name), when activities can run there.
+    pub(super) fn voice_place(&self) -> Option<(String, String)> {
+        let v = self.voice.as_ref()?;
+        if !v.connected || v.direct().is_some() {
+            return None;
+        }
+        let room = v.current.and_then(|i| v.rooms.get(i))?;
+        Some((room.id.clone(), room.name.clone()))
+    }
+    pub(super) fn activity_step(&mut self, step: Step) {
+        let Step::Open(place, channel) = step;
+        self.tools = Tools::default();
+        self.open_activities(place, channel);
+    }
+    /// Open the picker and ask for its list.
+    pub(crate) fn open_activities(&mut self, place: String, channel: String) {
+        if self.live.is_none() || self.social.open || self.appearance.open {
+            return;
+        }
+        self.focus.focused = None;
+        self.action = Some(Action::Chat(
+            self.active,
+            Op::Activity(Request::List(place.clone())),
+        ));
+        self.activity.picker = Some(Box::new(picker::Picker::new(place, channel)));
+    }
+    /// The call's activity button: the activity running here, or the picker.
     pub(crate) fn stage_activities(&mut self) {
         if self.tools.is_open() || self.social.open || self.live.is_none() {
             return;
         }
-        let Some(v) = self
-            .voice
-            .as_mut()
-            .filter(|v| v.connected && v.direct().is_none())
-        else {
+        let Some((room, name)) = self.voice_place() else {
             return;
         };
-        let Some(room) = v.current.map(|i| v.rooms[i].id.clone()) else {
-            return;
-        };
-        v.talk(false);
-        v.monitor(false);
+        if let Some(v) = self.voice.as_mut() {
+            v.talk(false);
+            v.monitor(false);
+        }
         self.shell.media_open = false;
         self.shell.stage_full = false;
-        self.tools.show(
-            web!("activities.title"),
-            "",
-            vec![list(refresh_label(), room)],
-        );
-        self.choose(0);
+        if let Some(s) = self.activity.session.as_mut()
+            && s.place == room
+        {
+            s.mode = Mode::Room;
+            s.focused = true;
+            return;
+        }
+        self.open_activities(room, name);
     }
-}
-
-fn refresh_label() -> &'static str {
-    tr!(
-        "Odśwież katalog",
-        "Refresh catalog",
-        "Katalog aktualisieren"
-    )
+    /// A worker result for any activity request, whichever channel is open.
+    pub(super) fn activity_result(&mut self, view: View) {
+        match view {
+            View::Catalogue(place, library) => {
+                if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
+                    p.listed(library)
+                }
+            }
+            View::Refused(place, Some(install), reason) => {
+                let a = &mut self.activity;
+                if a.launching.as_ref() == Some(&(place, install.clone())) {
+                    a.launching = None;
+                }
+                match a.picker.as_mut() {
+                    Some(p) => {
+                        p.refuse(install, reason);
+                        // The refusal may mean the catalogue changed.
+                        p.due = Some(0);
+                    }
+                    None => a.say(language::worker_message(reason)),
+                }
+            }
+            View::Refused(place, None, reason) => {
+                if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
+                    p.failed(reason)
+                }
+            }
+            View::Playing(place, handle, state) => self.play(place, handle, *state),
+            View::Update(id, state) => {
+                if let Some(s) = self.activity.session.as_mut().filter(|s| s.handle.id == id) {
+                    if state.presence.warning.is_some() {
+                        s.ending = false;
+                        s.confirm = false;
+                    }
+                    s.sent = None;
+                    s.presence = state.presence;
+                    s.content = state.content;
+                }
+            }
+            View::Closed(id, reason) => {
+                let a = &mut self.activity;
+                if a.session.as_ref().is_some_and(|s| s.handle.id == id) {
+                    a.session = None;
+                    a.say(language::worker_message(reason));
+                } else if let Some(i) = a.leaving.iter().position(|l| *l == id) {
+                    a.leaving.remove(i);
+                    a.say(language::worker_message(reason));
+                }
+            }
+        }
+    }
+    fn play(&mut self, place: String, handle: Handle, state: State) {
+        let window = place == PERSONAL && self.geometry.w >= 768;
+        let frame = self.activity.frame.unwrap_or_else(|| self.default_window());
+        let channel = self
+            .voice_place()
+            .filter(|(id, _)| *id == place)
+            .map(|(_, name)| name)
+            .unwrap_or_default();
+        let a = &mut self.activity;
+        a.launching = None;
+        a.picker = None;
+        if let Some(old) = a.session.take() {
+            old.handle.submit(Input::Leave);
+            a.leaving.push(old.handle.id.clone());
+        }
+        let mode = if window { Mode::Window } else { Mode::Room };
+        a.session = Some(Box::new(Session {
+            place,
+            channel,
+            handle,
+            presence: state.presence,
+            content: state.content,
+            mode,
+            before: mode,
+            frame,
+            menu: false,
+            confirm: false,
+            ending: false,
+            focused: true,
+            focus: None,
+            pressed: None,
+            drag: None,
+            sent: None,
+            scroll: 0,
+            dock: false,
+            dock_until: 0,
+            near: false,
+        }));
+        self.focus.focused = None;
+        self.shell.media_open = false;
+    }
+    /// A request that never reached the worker. True when it was the picker's.
+    pub(super) fn activity_error(&mut self, error: &'static str) -> bool {
+        let a = &mut self.activity;
+        let Some(p) = a.picker.as_mut() else {
+            return false;
+        };
+        if let Some((_, install)) = a.launching.take() {
+            p.refuse(install, error);
+            return true;
+        }
+        if p.loading {
+            p.failed(error);
+            return true;
+        }
+        false
+    }
+    /// The live read that keeps an open voice picker current.
+    pub(super) fn activity_watch(&self) -> Option<Target> {
+        let p = self.activity.picker.as_ref()?;
+        (p.place != PERSONAL && p.library.is_some()).then(|| Target::Activities(p.place.clone()))
+    }
+    pub(super) fn activity_listed(&mut self, place: &str, result: Result<Library, &'static str>) {
+        if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
+            match result {
+                Ok(library) => p.listed(library),
+                Err(error) => p.failed(error),
+            }
+        }
+    }
+    /// The hub says an activity changed: the room checks who hosts now.
+    pub(super) fn activity_changed(&mut self) {
+        if let Some(s) = &self.activity.session
+            && s.voice()
+        {
+            s.handle.submit(Input::Check);
+        }
+    }
+    /// A scheduled list: the picker's retry, or a refresh after a refusal.
+    pub fn poll_activity(&mut self, now: u64) -> Option<(usize, Op)> {
+        let p = self.activity.picker.as_mut()?;
+        if self.live.is_none() || now < p.due? {
+            return None;
+        }
+        p.due = None;
+        p.loading = true;
+        Some((self.active, Op::Activity(Request::List(p.place.clone()))))
+    }
+    pub(crate) fn activity_deadline(&self) -> Option<u64> {
+        let a = &self.activity;
+        let p = a.picker.as_ref();
+        let counting = p
+            .and_then(|p| p.failure.as_ref())
+            .is_some_and(|f| f.retry_at.is_some_and(|t| t > a.clock));
+        p.and_then(|p| p.due)
+            .into_iter()
+            // The retry countdown counts whole seconds.
+            .chain(counting.then(|| a.clock + 1000 - a.clock % 1000))
+            .chain(a.notice.as_ref().map(|n| n.until.unwrap_or(a.clock)))
+            .chain(
+                a.session
+                    .as_ref()
+                    .filter(|s| s.dock_until > 0)
+                    .map(|s| s.dock_until),
+            )
+            .min()
+    }
+    pub(crate) fn activity_tick(&mut self, now: u64) -> bool {
+        let a = &mut self.activity;
+        let second = a.clock / 1000 != now / 1000;
+        a.clock = now;
+        let mut redraw = false;
+        if let Some(p) = a.picker.as_mut() {
+            if let Some(f) = p.failure.as_mut()
+                && f.retry_at.is_none()
+            {
+                f.retry_at = Some(now + picker::retry_delay(f.count));
+                p.due = f.retry_at;
+                redraw = true;
+            }
+            redraw |= p.failure.is_some() && second;
+        }
+        if let Some(n) = a.notice.as_mut() {
+            match n.until {
+                None => n.until = Some(now + NOTICE_MS),
+                Some(t) if t <= now => {
+                    a.notice = None;
+                    redraw = true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(s) = a.session.as_mut()
+            && s.dock_until > 0
+            && s.dock_until <= now
+        {
+            s.dock_until = 0;
+            let dock = s.near || s.focus.is_some_and(window::Target::docked);
+            redraw |= dock != s.dock;
+            s.dock = dock;
+        }
+        redraw
+    }
+    /// Whether an activity covers the chat, so assistive tech skips the chat.
+    pub(crate) fn activity_overlay(&self) -> bool {
+        self.activity.picker.is_some()
+            || self.activity.session.as_ref().is_some_and(|s| s.confirm)
+            || matches!(self.activity_mode(), Some(Mode::Room | Mode::Full))
+    }
+    pub(crate) fn activity_cursor(&self) -> Option<Cursor> {
+        if self.activity.picker.is_some() {
+            return Some(self.picker_cursor());
+        }
+        self.session_cursor()
+    }
+    pub(crate) fn activity_event(&mut self, event: &Event, now: u64) -> bool {
+        self.activity.clock = now;
+        if self.activity.picker.is_some() {
+            self.picker_event(event);
+            return true;
+        }
+        self.activity.session.is_some() && self.session_event(event, now)
+    }
+    /// Leave on purpose: the activity goes at once, its outcome follows.
+    pub(super) fn leave_activity(&mut self) {
+        let a = &mut self.activity;
+        if let Some(s) = a.session.take() {
+            if s.mode == Mode::Window {
+                a.frame = Some(s.frame);
+            }
+            s.handle.submit(Input::Leave);
+            a.leaving.push(s.handle.id.clone());
+        }
+    }
+    fn launch(&mut self, place: String, entry: &Entry) {
+        let a = &mut self.activity;
+        if a.launching.is_some() || self.live.is_none() {
+            return;
+        }
+        if let Some(p) = a.picker.as_mut() {
+            p.refused.retain(|(i, _)| *i != entry.install);
+        }
+        a.launching = Some((place.clone(), entry.install.clone()));
+        self.action = Some(Action::Chat(
+            self.active,
+            Op::Activity(Request::Launch(place, Box::new(entry.clone()))),
+        ));
+    }
+    /// The room column, where the chat would be.
+    pub(super) fn room_column(&self) -> Rect {
+        let g = &self.geometry;
+        Rect::new(g.viewport.x, 0, (g.end() - g.viewport.x).max(0) as u32, g.h)
+    }
+    fn default_window(&self) -> Rect {
+        let r = self.room_column();
+        let w = 820.min(r.width.saturating_sub(16));
+        let h = 560.min(r.height.saturating_sub(16));
+        Rect::new(
+            r.x + (r.width.saturating_sub(w) / 2) as i32,
+            r.y + (r.height.saturating_sub(h) / 2) as i32,
+            w,
+            h,
+        )
+    }
+    /// How the running activity shows now, if it shows at all.
+    pub(super) fn activity_mode(&self) -> Option<Mode> {
+        let s = self.activity.session.as_ref()?;
+        if s.mode == Mode::Full {
+            return Some(Mode::Full);
+        }
+        if self.stage_panel() || self.gallery_open() || self.social.open {
+            return None;
+        }
+        Some(match s.mode {
+            Mode::Window if self.geometry.w < 768 => Mode::Room,
+            mode => mode,
+        })
+    }
+    /// The picker and everything over the app: the window, full screen, the
+    /// pill of a hidden activity and the notice.
+    pub(crate) fn paint_activity_overlay(&self, s: &mut Surface) {
+        match self.activity_mode() {
+            Some(Mode::Window | Mode::Full) => self.paint_session(s),
+            Some(Mode::Hidden) => self.paint_pill(s),
+            _ => {}
+        }
+        if let Some(n) = &self.activity.notice {
+            self.paint_notice(s, &n.text);
+        }
+        if self.activity.picker.is_some() {
+            self.paint_picker(s);
+        }
+        if self.activity.session.as_ref().is_some_and(|s| s.confirm) {
+            self.paint_confirm(s);
+        }
+    }
+    /// The activity in the room column, under the rails and drawers.
+    pub(crate) fn paint_activity_room(&self, s: &mut Surface) {
+        if self.activity_mode() == Some(Mode::Room) {
+            self.paint_session(s)
+        }
+    }
+    fn paint_notice(&self, s: &mut Surface, text: &str) {
+        let g = &self.geometry;
+        let w = (width(text, 13) + 24).min(g.w.saturating_sub(32));
+        let r = Rect::new((g.w.saturating_sub(w) / 2) as i32, g.h as i32 - 50, w, 34);
+        s.rounded(
+            Rect::new(r.x - 1, r.y + 1, r.width + 2, r.height + 3),
+            11,
+            Color::rgba(0, 0, 0, 80),
+        );
+        s.rounded(r, 10, OVER);
+        s.border(r, 10, 1, LINE);
+        view::label(
+            s,
+            r.x + 12,
+            r.y + 9,
+            r.x + r.width as i32 - 12,
+            text,
+            13,
+            INK,
+        );
+    }
 }

@@ -16,6 +16,9 @@ impl ChatScene {
         p.emoji |= c.emoji;
         p.board |= c.board;
         p.activity |= c.activity;
+        if c.activity {
+            self.activity_changed();
+        }
     }
 
     // Never reuse a foreground operation: the menu may represent a write, an
@@ -71,6 +74,9 @@ impl ChatScene {
                 add(Target::Emoji, "");
             }
         }
+        if let Some(target) = self.activity_watch() {
+            add(target, activities::WATCH);
+        }
         // A badge-only read has no authority to open or replace a menu.
         if !self.tools.busy && (busy || !matches!(self.tools.watch, Some(Target::Inbox(_)))) {
             add(Target::Inbox(None), "");
@@ -93,6 +99,17 @@ impl ChatScene {
             .unwrap_or_default()
             != read.channel
         {
+            return;
+        }
+        if read.nonce == activities::WATCH
+            && let Target::Activities(place) = &read.target
+        {
+            let result = match result {
+                Ok(Page::Activities(library)) => Ok(library),
+                Ok(_) => return,
+                Err(e) => Err(e),
+            };
+            self.activity_listed(place, result);
             return;
         }
         match (&read.target, result) {
@@ -123,24 +140,6 @@ impl ChatScene {
                     }
                     Ok(Page::Soundboard(board)) if read.target == Target::Soundboard => {
                         self.refresh_board(board)
-                    }
-                    Ok(Page::Activities(library)) => {
-                        if let Target::Activities(place) = &read.target
-                            && self.voice.as_ref().is_some_and(|v| {
-                                v.connected
-                                    && v.direct().is_none()
-                                    && v.current.is_some_and(|i| v.rooms[i].id == *place)
-                            })
-                        {
-                            activities::catalogue(
-                                &mut self.tools,
-                                place.clone(),
-                                library,
-                                self.geometry.w,
-                            );
-                        } else {
-                            return;
-                        }
                     }
                     Ok(Page::Admin(panel)) => self.admin_result(panel),
                     Ok(Page::Emoji(names)) => {

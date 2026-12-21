@@ -94,6 +94,7 @@ async fn activity_room_subscription_wakes_only_its_own_reader() {
         personal: true,
         push: true,
         place: "personal".into(),
+        live: None,
     };
     let (wake, mut rx) = mpsc::channel(1);
     let watch = tokio::spawn(async move { room.watch(wake).await });

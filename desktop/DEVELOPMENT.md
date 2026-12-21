@@ -34,7 +34,7 @@ Dzwonek pokazuje do 99 nieprzeczytanych wpisów. Zaproszenia są widoczne na ka�
 
 [Powiadomienia systemowe](docs/notifications.md) obejmują wzmianki w nowych wiadomościach kanału oraz przychodzące połączenia prywatne. Windows korzysta z WinRT, Linux z usługi powiadomień sesji. Powiadomienia mają stałą treść. Otwarcie nie odbiera połączenia. Dostęp do rozmowy nadal wymaga zwykłej kontroli szyfrowania. Klient nie wybudza się po zamknięciu. Na obu systemach sprawdzić dostarczanie, dźwięk, wyciszenia i reakcję na kliknięcie po utracie dostępu do kanału.
 
-Klient odświeża otwartą tablicę dźwięków po `SoundboardChanged` oraz informacje o aktywnościach głosowych po `VoiceActivityChanged`. Obsługa `ActivityRoomUpdate` w quizie sprawdza identyfikator aktywnej ramki. Klient obsługuje zgodne [aktywności natywne](docs/activities.md). Nie wykonuje pobranego HTML ani JavaScriptu. Sprawdzić wznowienie aktywności po rozłączeniu i cofnięcie instalacji [bota](docs/bots.md).
+Klient odświeża otwartą tablicę dźwięków po `SoundboardChanged` oraz informacje o aktywnościach głosowych po `VoiceActivityChanged`. Obsługa `ActivityRoomUpdate` w quizie sprawdza identyfikator aktywnej ramki. Klient obsługuje zgodne [aktywności natywne](docs/activities.md). Nie wykonuje pobranego HTML ani JavaScriptu. Przejęcie miejsca z innego urządzenia i odrzucenie pakietu bez deklaracji sprawdza test `real_activity` na prawdziwym API. Wznowienie po rozłączeniu i zmianę prowadzącego w trakcie rundy sprawdza test na podstawionym serwerze. Sprawdzić cofnięcie instalacji [bota](docs/bots.md).
 
 ## Głos i obraz
 

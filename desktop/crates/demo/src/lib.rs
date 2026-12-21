@@ -146,6 +146,7 @@ pub struct ChatScene {
     pub voice: Option<stellarr_client::voice::Controller>,
     social: social::Panel,
     tools: chat_ops::Tools,
+    activity: chat_ops::Activities,
     gifs: gifs::Browser,
     images: images::Images,
     rooms: Vec<Room>,
@@ -194,6 +195,7 @@ impl ChatScene {
             voice: None,
             social: Default::default(),
             tools: Default::default(),
+            activity: Default::default(),
             gifs: Default::default(),
             images: Default::default(),
             rooms,
@@ -281,6 +283,9 @@ impl ChatScene {
         }
     }
     pub fn cursor(&self) -> Cursor {
+        if let Some(cursor) = self.activity_cursor() {
+            return cursor;
+        }
         if self.banner_hover() || self.gallery_open() || self.voice_overlay_hit().is_some() {
             return Cursor::Pointer;
         }
@@ -315,6 +320,9 @@ impl ChatScene {
             self.blur_memo();
         }
         if self.menu_event(&event) {
+            return true;
+        }
+        if self.activity_event(&event, now_ms) {
             return true;
         }
         if self.banner_event(&event)
@@ -568,6 +576,7 @@ impl ChatScene {
             | self.tick_reading(now_ms)
             | self.fade.tick(now_ms)
             | self.settings_tick(now_ms)
+            | self.activity_tick(now_ms)
             || busy
     }
 }

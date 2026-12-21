@@ -693,6 +693,7 @@ impl ChatScene {
         if self.stage_panel() {
             s.clear(CANVAS);
             self.paint_media(s);
+            self.paint_activity_overlay(s);
             return;
         }
         if self.paint_gallery(s) {
@@ -1036,6 +1037,7 @@ impl ChatScene {
                 _ => {}
             }
         }
+        self.paint_activity_room(s);
         if !compact {
             self.paint_rail(s, &list)
         }
@@ -1053,6 +1055,7 @@ impl ChatScene {
         self.paint_card(s);
         self.emoji.draw(s, self.picker_area(), &self.images.emoji);
         self.draw_gifs(s);
+        self.paint_activity_overlay(s);
         if self.appearance.open {
             self.draw_appearance(s);
         }

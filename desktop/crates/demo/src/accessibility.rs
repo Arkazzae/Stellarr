@@ -223,6 +223,7 @@ impl ChatScene {
             || self.panel.open
             || self.emoji.is_open()
             || self.gifs.open()
+            || self.activity_overlay()
             || self.banner().is_some()
         {
             return;

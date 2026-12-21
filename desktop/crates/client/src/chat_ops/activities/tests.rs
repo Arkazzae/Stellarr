@@ -29,6 +29,24 @@ async fn event(receiver: &mut mpsc::Receiver<Event>) -> View {
     };
     *v
 }
+/// The first activity event that passes `wanted`; timer reads may come first.
+async fn until(receiver: &mut mpsc::Receiver<Event>, wanted: impl Fn(&View) -> bool) -> View {
+    loop {
+        let view = event(receiver).await;
+        if wanted(&view) {
+            return view;
+        }
+    }
+}
+fn state_of(view: View) -> State {
+    match view {
+        View::Update(_, state) => *state,
+        other => panic!("{other:?}"),
+    }
+}
+fn quiz(state: &State) -> Board {
+    state.quiz().expect("a quiz").clone()
+}
 #[tokio::test]
 #[ignore = "uses disposable STELLARR_API_BIN and sqlite3"]
 async fn real_activity() {
@@ -93,7 +111,8 @@ async fn real_activity() {
         server_id: boot["server"]["id"].as_str().unwrap().into(),
         origin: api.origin.clone(),
     };
-    let id = new_message_id().to_uppercase();
+    let install = new_message_id().to_uppercase();
+    let id = &install;
     let digest = "b".repeat(64);
     let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/activities/orbita");
     let manifest = fs::read_to_string(package.join("stellarr.json"))
@@ -120,39 +139,371 @@ async fn real_activity() {
     };
     let entry = library.activities.remove(0);
     let launch = || run(Request::Launch("personal".into(), Box::new(entry.clone())));
-    let View::Playing(_, handle, mut board) = launch().await.unwrap() else {
+    let View::Playing(_, handle, state) = launch().await.unwrap() else {
         panic!()
     };
-    assert!(board.host);
-    assert_eq!(board.players, ["Owner"]);
+    assert!(state.presence.host);
+    assert_eq!(state.presence.players, ["Owner"]);
+    let mut board = quiz(&state);
     for answer in [1, 0, 2, 1, 0] {
         assert!(handle.submit(Input::Answer(board.revision, answer)));
-        let View::Update(_, next) = event(&mut rx).await else {
-            panic!()
-        };
+        let next = quiz(&state_of(event(&mut rx).await));
         assert_eq!(next.revision, board.revision + 1);
         board = next;
     }
     assert!(board.finished());
     assert_eq!(board.best, 5);
     drop(handle);
-    assert!(matches!(event(&mut rx).await, View::Closed(..)));
-    let View::Playing(_, handle, board) = launch().await.unwrap() else {
+    let closed = until(&mut rx, |v| matches!(v, View::Closed(..))).await;
+    assert!(matches!(closed, View::Closed(_, LEFT)));
+    let View::Playing(_, first, state) = launch().await.unwrap() else {
         panic!()
     };
+    let board = quiz(&state);
     assert_eq!(board.best, 5);
     assert_eq!(board.revision, 0);
-    assert!(handle.submit(Input::End));
-    assert!(matches!(
-        event(&mut rx).await,
-        View::Closed(_, "Zakończono aktywność.")
+    // Opening the same session again, as from another device, takes the
+    // seat. The first room says so and its exit leaves the new seat alone.
+    let View::Playing(_, second, state) = launch().await.unwrap() else {
+        panic!()
+    };
+    let board = quiz(&state);
+    let closed = until(&mut rx, |v| matches!(v, View::Closed(..))).await;
+    assert!(matches!(closed, View::Closed(ref id, TAKEN) if *id == first.id));
+    assert!(second.submit(Input::Answer(board.revision, 1)));
+    let next = quiz(&state_of(
+        until(
+            &mut rx,
+            |v| matches!(v, View::Update(_, s) if s.quiz().is_some_and(|b| !b.answers.is_empty())),
+        )
+        .await,
     ));
+    assert_eq!(next.answers, [1]);
+    assert!(second.submit(Input::End));
+    assert!(matches!(event(&mut rx).await, View::Closed(_, FINISHED)));
+    drop(first);
     sql(format!(
-        "UPDATE ActivityFiles SET Content=x'7B7D' WHERE Install='{id}'"
+        "UPDATE ActivityFiles SET Content=x'7B7D' WHERE Install='{id}'",
+        id = install
     ));
-    assert!(launch().await.is_err());
+    assert!(matches!(
+        launch().await.unwrap(),
+        View::Refused(_, Some(_), _)
+    ));
     let View::Catalogue(_, library) = list().await.unwrap() else {
         panic!()
     };
     assert!(!library.activities[0].running);
+    // A package without a declaration is refused before a seat or a file.
+    let web = new_message_id().to_uppercase();
+    sql(format!("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled) VALUES('{web}','https://github.com/test/web','orbita-web','{digest}',1);
+ INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES('{web}','{digest}','commit','release','{}',200);
+ INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{web}','{digest}','quiz.json',readfile('{}'));",
+        manifest.replace("[native:quiz-v1] ", "").replace("\"orbita\"", "\"orbita-web\""),
+        package.join("quiz.json").display()));
+    let View::Catalogue(_, library) = list().await.unwrap() else {
+        panic!()
+    };
+    let undeclared = library
+        .activities
+        .iter()
+        .find(|e| e.install.eq_ignore_ascii_case(&web))
+        .unwrap()
+        .clone();
+    assert_eq!(undeclared.support(), Support::Undeclared);
+    let refused = run(Request::Launch("personal".into(), Box::new(undeclared)))
+        .await
+        .unwrap();
+    assert!(matches!(refused, View::Refused(_, Some(_), r) if r == Support::Undeclared.reason()));
+    let View::Catalogue(_, library) = list().await.unwrap() else {
+        panic!()
+    };
+    assert!(library.activities.iter().all(|e| !e.running));
+}
+
+/// A room server in miniature: one quiz, a channel list whose host the test
+/// changes, and a switch that drops every request as a lost connection would.
+mod scripted {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[derive(Default)]
+    pub(super) struct Script {
+        pub(super) paths: Vec<String>,
+        pub(super) host: String,
+        pub(super) inside: Vec<String>,
+        pub(super) answers: Vec<usize>,
+        pub(super) revision: u64,
+        pub(super) down: bool,
+        pub(super) declared: bool,
+    }
+    pub(super) const INSTALL: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
+    pub(super) fn entry(description: &str) -> Value {
+        json!({"install":INSTALL,"name":"Orbita","version":"1.0.0","description":description,
+            "running":false,"supported":true,"devices":null,"seats":8,"minPlayers":1,
+            "categories":["quiz"],"author":null,"permissions":[],"solo":true})
+    }
+    fn reply(script: &mut Script, path: &str, body: &Value) -> (u16, String) {
+        let quiz = include_str!("../../../../../examples/activities/orbita/quiz.json");
+        let digest = "c".repeat(64);
+        let key = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
+        let people = || {
+            json!(
+                script
+                    .inside
+                    .iter()
+                    .map(|id| json!({"id":id,"name":format!("Osoba {id}"),"connected":true}))
+                    .collect::<Vec<_>>()
+            )
+        };
+        let room = |s: &Script| json!({"changes":[{"revision":s.revision,"state":{"answers":s.answers}}],"participants":people()});
+        if path.ends_with("/list") {
+            let mut e = entry(if script.declared {
+                "[native:quiz-v1] Quiz."
+            } else {
+                "Quiz."
+            });
+            e["running"] = json!(!script.inside.is_empty());
+            let live = (!script.inside.is_empty()).then(|| json!({"install":INSTALL,"name":"Orbita","host":script.host,"participants":script.inside,"seats":8}));
+            return (
+                200,
+                json!({"activities":[e],"live":live,"voiceOnly":[],"owner":null}).to_string(),
+            );
+        }
+        if path.ends_with("/launch") {
+            if !script.inside.contains(&"me".to_string()) {
+                script.inside.push("me".into());
+            }
+            return (200, json!({"install":INSTALL,"access":"lease","src":format!("https://chat.test/_activity/{key}/index.html"),
+                "title":"Orbita","permissions":[],"embedHosts":[],"host":script.host,"digest":digest}).to_string());
+        }
+        if path.contains("/files/") {
+            return (
+                200,
+                json!({"digest":digest,"files":[{"path":"quiz.json","bytes":quiz.len()}]})
+                    .to_string(),
+            );
+        }
+        if path.ends_with("/quiz.json") {
+            return (200, quiz.to_string());
+        }
+        if path.ends_with("/leave") {
+            script.inside.retain(|id| id != "me");
+            return (200, json!({"ok":true}).to_string());
+        }
+        let action = &body["action"];
+        let value = match action["op"].as_str().unwrap_or_default() {
+            "open" => {
+                let mut v = room(script);
+                v["authority"] = json!("shared");
+                v["me"] = json!({"id":"me"});
+                v["roomHub"] = json!(false);
+                v
+            }
+            "loadProgress" => json!({"revision":0,"data":null}),
+            "write" if action["expected"] == script.revision => {
+                script.answers =
+                    serde_json::from_value(action["patch"]["answers"].clone()).unwrap();
+                script.revision += 1;
+                json!({"conflict":false})
+            }
+            "write" => json!({"conflict":true}),
+            _ => room(script),
+        };
+        (200, value.to_string())
+    }
+    pub(super) async fn start(script: Arc<Mutex<Script>>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut tcp, _)) = listener.accept().await {
+                let script = script.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 8192];
+                    loop {
+                        let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                            match tcp.read(&mut chunk).await {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            }
+                            continue;
+                        };
+                        let head = String::from_utf8_lossy(&buf[..end]).to_string();
+                        let length = head
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
+                            .unwrap_or(0);
+                        while buf.len() < end + 4 + length {
+                            match tcp.read(&mut chunk).await {
+                                Ok(0) | Err(_) => return,
+                                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                            }
+                        }
+                        let body: Value = serde_json::from_slice(&buf[end + 4..end + 4 + length])
+                            .unwrap_or_default();
+                        buf.drain(..end + 4 + length);
+                        let path = head
+                            .split_whitespace()
+                            .nth(1)
+                            .unwrap_or_default()
+                            .to_string();
+                        let (status, text) = {
+                            let mut s = script.lock().unwrap();
+                            s.paths.push(path.clone());
+                            if s.down {
+                                (503, "{}".to_string())
+                            } else {
+                                reply(&mut s, &path, &body)
+                            }
+                        };
+                        let answer = format!(
+                            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{text}",
+                            text.len()
+                        );
+                        if tcp.write_all(answer.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        origin
+    }
+    pub(super) fn api(origin: String) -> (Api, stellarr_cache::Scope) {
+        let scope = stellarr_cache::Scope {
+            user_id: "me".into(),
+            channel_id: "text".into(),
+            server_id: "server".into(),
+            origin: origin.clone(),
+        };
+        let api = Api {
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            origin,
+            server: String::new(),
+            cookie: "test=fixture".parse().unwrap(),
+        };
+        (api, scope)
+    }
+}
+
+#[test]
+fn declarations_and_seats() {
+    let e: Entry =
+        serde_json::from_value(scripted::entry("[native:quiz-v1] Kosmiczny quiz.")).unwrap();
+    assert_eq!(
+        (e.kind(), e.summary()),
+        (Some("quiz-v1"), "Kosmiczny quiz.")
+    );
+    assert!(e.native());
+    let plain: Entry = serde_json::from_value(scripted::entry("Szachy w kanale.")).unwrap();
+    assert_eq!((plain.kind(), plain.summary()), (None, "Szachy w kanale."));
+    let live = Live {
+        install: scripted::INSTALL.into(),
+        participants: vec!["a".into(), "me".into()],
+        host: "a".into(),
+        name: "Orbita".into(),
+        seats: Some(2),
+    };
+    assert!(!live.full("me") && live.full("you"));
+}
+
+#[tokio::test]
+async fn undeclared_packages_are_refused_before_any_request() {
+    use std::sync::{Arc, Mutex};
+    let script = Arc::new(Mutex::new(scripted::Script::default()));
+    let (api, scope) = scripted::api(scripted::start(script.clone()).await);
+    let (tx, _rx) = mpsc::channel(4);
+    let entry = |description: &str, supported: bool| {
+        let mut e: Entry = serde_json::from_value(scripted::entry(description)).unwrap();
+        e.supported = supported;
+        e
+    };
+    for (description, supported, support) in [
+        ("Piaskownica cząstek.", true, Support::Undeclared),
+        ("[native:chess-v1] Szachy.", true, Support::Unknown),
+        ("[native:quiz-v1] Quiz.", false, Support::Device),
+        ("[native:quiz-v1]Quiz.", true, Support::Invalid),
+    ] {
+        let launch = Request::Launch("personal".into(), Box::new(entry(description, supported)));
+        let view = execute(&api, &scope, launch, tx.clone()).await.unwrap();
+        assert!(
+            matches!(view, View::Refused(_, Some(ref i), r) if i == scripted::INSTALL && r == support.reason()),
+            "{description}"
+        );
+    }
+    assert!(script.lock().unwrap().paths.is_empty());
+    // A stale card claims a declaration the server no longer lists: the list
+    // is the only request, so no seat, file index or asset is touched.
+    let claimed = entry("[native:quiz-v1] Quiz.", true);
+    let launch = Request::Launch("personal".into(), Box::new(claimed));
+    let view = execute(&api, &scope, launch, tx).await.unwrap();
+    assert!(matches!(view, View::Refused(_, _, CHANGED)));
+    assert_eq!(
+        script.lock().unwrap().paths,
+        ["/api/activities/personal/list"]
+    );
+}
+
+#[tokio::test]
+async fn host_leaving_mid_round_and_a_dropped_connection_keep_the_seat() {
+    use std::sync::{Arc, Mutex};
+    let script = Arc::new(Mutex::new(scripted::Script {
+        host: "host".into(),
+        inside: vec!["host".into(), "next".into()],
+        declared: true,
+        ..Default::default()
+    }));
+    let (api, scope) = scripted::api(scripted::start(script.clone()).await);
+    let place = "7d0e8c6a-2b1f-4e3d-9c5b-6a7f8e9d0c1b".to_string();
+    let (tx, mut rx) = mpsc::channel(4);
+    let entry: Entry = serde_json::from_value(scripted::entry("[native:quiz-v1] Quiz.")).unwrap();
+    let launch = Request::Launch(place.clone(), Box::new(entry));
+    let View::Playing(_, handle, state) = execute(&api, &scope, launch, tx).await.unwrap() else {
+        panic!("not playing")
+    };
+    let seen = &state.presence;
+    assert!(!seen.host);
+    assert_eq!((seen.host_name.as_str(), seen.inside), ("Osoba host", 3));
+    assert!(handle.submit(Input::Answer(quiz(&state).revision, 1)));
+    let update =
+        |wanted: fn(&State) -> bool| move |v: &View| matches!(v, View::Update(_, s) if wanted(s));
+    let state = state_of(until(&mut rx, update(|s| quiz(s).answers == [1])).await);
+    assert_eq!(state.presence.inside, 3);
+    // The host leaves mid-round: the one inside longest after them hosts.
+    {
+        let mut s = script.lock().unwrap();
+        s.inside.retain(|id| id != "host");
+        s.host = "next".into();
+    }
+    assert!(handle.submit(Input::Check));
+    let seen = state_of(until(&mut rx, update(|s| s.presence.inside == 2)).await).presence;
+    assert_eq!((seen.host, seen.host_name.as_str()), (false, "Osoba next"));
+    {
+        let mut s = script.lock().unwrap();
+        s.inside.retain(|id| id != "next");
+        s.host = "me".into();
+    }
+    assert!(handle.submit(Input::Check));
+    let state = state_of(until(&mut rx, update(|s| s.presence.host)).await);
+    let seen = &state.presence;
+    assert!(!seen.others && seen.successor.is_empty() && seen.host_name.is_empty());
+    assert_eq!((quiz(&state).answers, seen.inside), (vec![1], 1));
+    // A dropped connection: the seat waits, then the round goes on.
+    script.lock().unwrap().down = true;
+    state_of(until(&mut rx, update(|s| s.presence.offline)).await);
+    script.lock().unwrap().down = false;
+    let state = state_of(until(&mut rx, update(|s| !s.presence.offline)).await);
+    assert!(handle.submit(Input::Answer(quiz(&state).revision, 0)));
+    state_of(until(&mut rx, update(|s| quiz(s).answers == [1, 0])).await);
+    drop(handle);
+    assert!(matches!(
+        until(&mut rx, |v| matches!(v, View::Closed(..))).await,
+        View::Closed(_, LEFT)
+    ));
+    assert!(!script.lock().unwrap().inside.contains(&"me".to_string()));
 }

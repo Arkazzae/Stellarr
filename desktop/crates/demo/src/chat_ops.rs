@@ -1,6 +1,7 @@
 //! Channel dialogs operate on immutable message IDs, never row positions.
 use super::*;
 mod activities;
+pub(crate) use activities::Activities;
 mod admin;
 mod agenda;
 mod attachments;
@@ -143,7 +144,6 @@ pub(super) struct Tools {
     agenda: Option<Box<agenda::Sheet>>,
     memo: memo::Memo,
     board: board::State,
-    game: Option<activities::Game>,
     permissions: Vec<String>,
     files: Vec<PathBuf>,
     upload_target: Option<usize>,
@@ -660,9 +660,13 @@ impl ChatScene {
             return;
         }
         if let ResultView::Activity(view) = result {
-            if self.active == i {
-                activities::receive(&mut self.tools, *view, self.geometry.w);
-            }
+            self.activity_result(*view);
+            return;
+        }
+        if let ResultView::Error(e) = result
+            && !self.tools.busy
+            && self.activity_error(e)
+        {
             return;
         }
         let Some(result) = self.settings_result(i, result) else {
@@ -1071,7 +1075,7 @@ impl ChatScene {
                 return;
             }
             Pick::Activity(step) => {
-                activities::choose(&mut self.tools, *step, self.geometry.w);
+                self.activity_step(*step);
                 return;
             }
             Pick::Agenda(step) if matches!(*step, agenda::Step::Channel(_)) => {
@@ -1447,10 +1451,6 @@ impl ChatScene {
             return false;
         }
         if self.tools.busy {
-            if self.tools.game.is_some() && matches!(e, Event::Key(Key::Escape)) {
-                self.tools = Tools::default();
-                return true;
-            }
             if self.tools.transferring {
                 let hit = self
                     .pointer
@@ -1593,13 +1593,28 @@ impl ChatScene {
         s.with_clip(Rect::new(x, r.y, w, r.height), |s| {
             if t.transferring {
                 let button = self.transfer_button();
-                draw(s, x + 8, r.y + 17, tr!("Transfer pliku…", "Transferring file…", "Datei wird übertragen…"), 18, INK);
+                draw(
+                    s,
+                    x + 8,
+                    r.y + 17,
+                    tr!(
+                        "Transfer pliku…",
+                        "Transferring file…",
+                        "Datei wird übertragen…"
+                    ),
+                    18,
+                    INK,
+                );
                 s.rounded(button, 8, BRAND);
                 draw(
                     s,
                     button.x + 10,
                     button.y + 9,
-                    tr!("Anuluj transfer   ·   Esc", "Cancel transfer   ·   Esc", "Transfer abbrechen   ·   Esc"),
+                    tr!(
+                        "Anuluj transfer   ·   Esc",
+                        "Cancel transfer   ·   Esc",
+                        "Transfer abbrechen   ·   Esc"
+                    ),
                     15,
                     INK,
                 );
@@ -1631,11 +1646,18 @@ impl ChatScene {
                 }
                 if active {
                     s.rounded(Rect::new(x, y, w, 36), 8, BRAND)
-                } else if matches!(pick, Pick::Activity(step) if matches!(**step, activities::Step::Answer(..) | activities::Step::Restart(_))) {
-                    s.rounded(Rect::new(x, y, w, 36), 8, ROOM);
-                    s.border(Rect::new(x, y, w, 36), 8, 1, LINE);
                 }
-                let offset=if let Pick::Run(Op::React(_,code,_))=pick && images::draw_emoji(s,&self.images.emoji,code,Rect::new(x+8,y+6,24,24)){38}else{10};
+                let offset = if let Pick::Run(Op::React(_, code, _)) = pick
+                    && images::draw_emoji(
+                        s,
+                        &self.images.emoji,
+                        code,
+                        Rect::new(x + 8, y + 6, 24, 24),
+                    ) {
+                    38
+                } else {
+                    10
+                };
                 draw(
                     s,
                     x + offset,
@@ -1646,11 +1668,19 @@ impl ChatScene {
                 );
             }
             let hint = if t.busy {
-                tr!("Wysyłanie żądania…", "Sending request…", "Anfrage wird gesendet…").to_string()
+                tr!(
+                    "Wysyłanie żądania…",
+                    "Sending request…",
+                    "Anfrage wird gesendet…"
+                )
+                .to_string()
             } else if !t.error.is_empty() {
                 t.error.clone()
             } else {
-                tr_fmt!("{} / {}     Enter   wybierz     Esc   zamknij", "{} / {}     Enter   select     Esc   close", "{} / {}     Enter   wählen     Esc   schließen",
+                tr_fmt!(
+                    "{} / {}     Enter   wybierz     Esc   zamknij",
+                    "{} / {}     Enter   select     Esc   close",
+                    "{} / {}     Enter   wählen     Esc   schließen",
                     t.selected + 1,
                     t.choices.len()
                 )

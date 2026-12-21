@@ -1,7 +1,8 @@
 use super::*;
 const LIMIT: usize = 64 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The quiz's own state: the round, the score and the current question.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Board {
     pub revision: u64,
     pub answers: Vec<usize>,
@@ -10,9 +11,6 @@ pub struct Board {
     pub total: usize,
     pub prompt: String,
     pub choices: Vec<String>,
-    pub players: Vec<String>,
-    pub host: bool,
-    pub warning: Option<&'static str>,
 }
 impl Board {
     pub fn finished(&self) -> bool {
@@ -140,7 +138,7 @@ impl Quiz {
         }
         Ok(quiz)
     }
-    pub(super) fn board(&self, v: &Value, host: bool, best: usize) -> ResultWire<Board> {
+    pub(super) fn board(&self, v: &Value, best: usize) -> ResultWire<Board> {
         let change = v["changes"]
             .as_array()
             .and_then(|a| a.last())
@@ -161,13 +159,6 @@ impl Quiz {
             .filter(|(a, q)| **a == q.correct)
             .count();
         let current = self.questions.get(answers.len());
-        let players = v["participants"]
-            .as_array()
-            .ok_or(INVALID)?
-            .iter()
-            .filter(|p| p["connected"] == true)
-            .filter_map(|p| p["name"].as_str().map(str::to_owned))
-            .collect();
         Ok(Board {
             revision: change["revision"].as_u64().ok_or(INVALID)?,
             answers,
@@ -176,9 +167,6 @@ impl Quiz {
             total: self.questions.len(),
             prompt: current.map(|q| q.prompt.clone()).unwrap_or_default(),
             choices: current.map(|q| q.choices.clone()).unwrap_or_default(),
-            players,
-            host,
-            warning: None,
         })
     }
 }
@@ -218,11 +206,11 @@ mod tests {
         ))
         .unwrap();
         let room = |answers: Value| json!({"changes":[{"revision":7,"state":{"answers":answers}}],"participants":[]});
-        let board = quiz.board(&room(json!([1])), true, 0).unwrap();
+        let board = quiz.board(&room(json!([1])), 0).unwrap();
         assert_eq!(board.apply(Input::Answer(6, 1)), None);
         assert_eq!(board.apply(Input::Answer(7, 42)), None);
         assert_eq!(board.apply(Input::Answer(7, 0)), Some(vec![1, 0]));
         assert_eq!(board.score, 1);
-        assert!(quiz.board(&room(json!([99])), true, 0).is_err());
+        assert!(quiz.board(&room(json!([99])), 0).is_err());
     }
 }
