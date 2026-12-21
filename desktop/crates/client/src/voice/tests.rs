@@ -1309,3 +1309,139 @@ async fn following_into_encryption_drops_a_replacement_wait_and_opens_at_once() 
         _=tokio::time::sleep(Duration::from_secs(15))=>panic!("hub timeout")
     }
 }
+
+fn camera_wanted(showcase: &Arc<Showcase>, in_call: bool, sending: bool) -> Option<Cameras> {
+    Some(Cameras {
+        showcase: showcase.clone(),
+        lease: in_call.then(|| crate::chat_ops::activities::Lease::fixture("i1")),
+        watching: vec![],
+        sending,
+    })
+}
+/// The holds the call was last told of: its own camera's and the activity's.
+fn camera_holds(rx: &Receiver) -> [Option<Arc<video::Permit>>; 2] {
+    let target = rx.borrow();
+    let target = target.as_ref().unwrap();
+    let own = target.cameras.as_ref().and_then(|o| o.permit.clone());
+    [target.capture.clone(), own]
+}
+
+// One owner has the camera at a time, whichever came first: the call's
+// stands for both, a preview is drawn from the activity's, and who had it
+// before has let go by the time the call hears of the next.
+#[test]
+fn the_camera_is_opened_once_for_the_call_and_an_activity() {
+    let (mut ui, rx) = controls();
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    let showcase = Showcase::new(|| {});
+    // The activity first, then the call's camera.
+    ui.activity_cameras(camera_wanted(&showcase, true, true));
+    let [None, Some(first)] = camera_holds(&rx) else {
+        panic!("the activity opens it")
+    };
+    assert!(!first.local, "the others see it");
+    ui.capture(Some(Source::Camera));
+    assert!(first.revoked());
+    let [Some(calls), None] = camera_holds(&rx) else {
+        panic!("the call has it for both")
+    };
+    // It goes off, and the activity's with it: nothing opens it again.
+    ui.stop(Source::Camera);
+    assert!(calls.revoked());
+    assert!(matches!(camera_holds(&rx), [None, None]));
+    ui.activity_cameras(camera_wanted(&showcase, true, false));
+
+    // The call's first, then the activity's: no second hold.
+    ui.capture(Some(Source::Camera));
+    ui.activity_cameras(camera_wanted(&showcase, true, true));
+    let [Some(calls), None] = camera_holds(&rx) else {
+        panic!("the call's stands for both")
+    };
+    ui.activity_cameras(camera_wanted(&showcase, true, false));
+    assert!(!calls.revoked(), "the call's camera goes on");
+    ui.stop(Source::Camera);
+
+    // A preview lets go for the activity, and has it back after.
+    ui.preview_camera();
+    let [Some(preview), None] = camera_holds(&rx) else {
+        panic!("the preview has it")
+    };
+    ui.activity_cameras(camera_wanted(&showcase, true, true));
+    assert!(preview.revoked());
+    let [Some(preview), Some(own)] = camera_holds(&rx) else {
+        panic!("both show it")
+    };
+    assert!(preview.local && !preview.revoked() && !own.revoked());
+    ui.monitor(false);
+    assert!(preview.revoked() && !own.revoked(), "the settings closed");
+    ui.activity_cameras(None);
+    assert!(own.revoked());
+}
+
+// A camera an activity has goes with the call and with the activity, and
+// one that only you see is never encoded.
+#[test]
+fn an_activitys_camera_goes_with_the_call_and_the_activity() {
+    let (mut ui, rx) = controls();
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    let showcase = Showcase::new(|| {});
+    ui.activity_cameras(camera_wanted(&showcase, false, true));
+    let [None, Some(own)] = camera_holds(&rx) else {
+        panic!("the activity opens it")
+    };
+    assert!(own.local, "nobody else sees it");
+    // Its own window goes on without the call, on a hold of its own.
+    ui.select(None);
+    assert!(own.revoked());
+    let next = ui.cameras.as_ref().and_then(|o| o.permit.clone());
+    assert!(next.is_some_and(|p| p.local && !p.revoked()));
+    assert_eq!(showcase.shot(), Shot::Waiting);
+    // Another activity takes nothing over from the last.
+    let other = Showcase::new(|| {});
+    ui.activity_cameras(camera_wanted(&other, false, false));
+    assert!(ui.cameras.as_ref().unwrap().permit.is_none());
+    // One of the call has no seat once the call is gone.
+    ui.select(Some(0));
+    ui.activity_cameras(camera_wanted(&other, true, true));
+    assert!(ui.cameras.as_ref().unwrap().permit.is_some());
+    ui.select(None);
+    assert!(ui.cameras.as_ref().unwrap().permit.is_none());
+    assert_eq!(other.shot(), Shot::Lost);
+}
+
+// Your camera is open for the page once it gives pictures and the others
+// were offered it, and a word on an earlier time changes nothing.
+#[test]
+fn a_showcase_follows_only_the_camera_given_last() {
+    let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = woken.clone();
+    let showcase = Showcase::new(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    let (mut ui, _rx) = controls();
+    ui.select(Some(0));
+    ui.activity_cameras(camera_wanted(&showcase, true, true));
+    let run = ui.cameras.as_ref().unwrap().sending().unwrap();
+    showcase.mine(run, stage::solid(320, 240));
+    assert_eq!(showcase.shot(), Shot::Waiting);
+    showcase.offered(run);
+    assert_eq!(showcase.shot(), Shot::Open);
+    assert!(showcase.own().is_some());
+    // One wake until the window looks.
+    assert_eq!(woken.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert!(showcase.take_change() && !showcase.take_change());
+    ui.activity_cameras(camera_wanted(&showcase, true, false));
+    assert!(showcase.own().is_none());
+    showcase.mine(run, stage::solid(320, 240));
+    showcase.lose(run);
+    assert!(showcase.own().is_none() && showcase.shot() == Shot::Waiting);
+    ui.activity_cameras(camera_wanted(&showcase, true, true));
+    let next = ui.cameras.as_ref().unwrap().sending().unwrap();
+    assert_ne!(run, next);
+    showcase.lose(run);
+    assert_eq!(showcase.shot(), Shot::Waiting);
+    showcase.lose(next);
+    assert_eq!(showcase.shot(), Shot::Lost);
+}

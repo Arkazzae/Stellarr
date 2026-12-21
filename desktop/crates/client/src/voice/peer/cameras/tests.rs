@@ -1,0 +1,124 @@
+use super::*;
+use crate::voice::cameras;
+
+fn cameras_of(place: &str) -> Cameras {
+    let ip = "127.0.0.1".parse().unwrap();
+    let api = Api {
+        origin: "http://127.0.0.1:9".into(),
+        cookie: "mock=only".parse().unwrap(),
+        server: "srv".into(),
+        client: Default::default(),
+    };
+    let site = Site {
+        api,
+        ip,
+        hub: ip,
+        clock: Instant::now(),
+    };
+    Cameras::new(site, place.into())
+}
+fn order(showcase: &Arc<Showcase>, lease: Option<&str>, watching: &[&str]) -> Order {
+    Order::watching(cameras::Cameras {
+        showcase: showcase.clone(),
+        lease: lease.map(Lease::fixture),
+        watching: watching.iter().map(|user| (*user).to_owned()).collect(),
+        sending: false,
+    })
+}
+async fn call(cameras: &mut Cameras, id: u64) -> Call {
+    let call = timeout(Duration::from_secs(5), cameras.next_call()).await;
+    let call = call.expect("a call");
+    cameras.sent(id, call.of.clone());
+    call
+}
+fn granted(id: u64, grant: &str) -> Value {
+    json!({"type":"result","id":id,"value":{"value":{"grant":grant,"sessionId":"s1","channelId":"r1"}}})
+}
+async fn quiet(cameras: &mut Cameras) {
+    let call = timeout(Duration::from_millis(100), cameras.next_call()).await;
+    assert!(call.is_err(), "{call:?}");
+}
+
+// Your own activity shows only you: nothing of it goes to the server.
+#[tokio::test]
+async fn your_own_activity_opens_no_room() {
+    let mut c = cameras_of("c1");
+    c.order(Some(&order(&Showcase::new(|| {}), None, &["u2"])));
+    quiet(&mut c).await;
+}
+
+// The room is asked for by the seat in the activity, in the call's channel,
+// and given back once the activity goes.
+#[tokio::test]
+async fn a_room_is_asked_for_by_the_seat_and_given_back() {
+    let mut c = cameras_of("c1");
+    let showcase = Showcase::new(|| {});
+    // A page with no place for anyone needs none.
+    c.order(Some(&order(&showcase, Some("i1"), &[])));
+    quiet(&mut c).await;
+    c.order(Some(&order(&showcase, Some("i1"), &["u2"])));
+    let open = call(&mut c, 7).await;
+    assert_eq!(open.method, "ActivityCamera");
+    assert_eq!(
+        open.args,
+        json!(["c1", {"install":"i1","access":"fixture","action":{"op":"open"}}])
+    );
+    c.answer(&granted(7, "g1"));
+    let offer = call(&mut c, 8).await;
+    assert_eq!(offer.method, "SendMediaSignal");
+    let sent = &offer.args[0];
+    assert_eq!(
+        (&sent["channelId"], &sent["sessionId"], &sent["kind"]),
+        (&json!("r1"), &json!("s1"), &json!("offer"))
+    );
+    c.order(None);
+    let close = call(&mut c, 9).await;
+    assert_eq!(close.args[1]["action"], json!({"op":"close","grant":"g1"}));
+    quiet(&mut c).await;
+}
+
+// A room given after the activity went is given back at once, and one
+// given to an activity that changed meanwhile never reaches the next.
+#[tokio::test]
+async fn a_room_that_comes_too_late_is_given_back() {
+    let mut c = cameras_of("c1");
+    let showcase = Showcase::new(|| {});
+    c.order(Some(&order(&showcase, Some("i1"), &["u2"])));
+    call(&mut c, 1).await;
+    c.order(Some(&order(&showcase, Some("i2"), &["u2"])));
+    let next = call(&mut c, 2).await;
+    assert_eq!(next.args[1]["install"], "i2");
+    c.answer(&granted(1, "late"));
+    let close = call(&mut c, 3).await;
+    assert_eq!(
+        close.args[1],
+        json!({"install":"i1","access":"fixture","action":{"op":"close","grant":"late"}})
+    );
+    c.answer(&granted(2, "g2"));
+    assert_eq!(call(&mut c, 4).await.method, "SendMediaSignal");
+}
+
+// The room's session failing is no failure of the call: a refusal and a
+// close by the server both end only that session.
+#[tokio::test]
+async fn a_refused_or_closed_session_is_given_back_and_tried_again() {
+    let mut c = cameras_of("c1");
+    c.order(Some(&order(&Showcase::new(|| {}), Some("i1"), &["u2"])));
+    call(&mut c, 1).await;
+    // Refused by the hub, in both ways it refuses.
+    c.answer(&json!({"type":"result","id":1,"value":{"error":"no","status":503}}));
+    call(&mut c, 2).await;
+    c.answer(&json!({"type":"error","id":2,"error":"no"}));
+    call(&mut c, 3).await;
+    c.answer(&granted(3, "g3"));
+    call(&mut c, 4).await;
+    // Another session closing says nothing of this one.
+    let closed = |id: &str| json!({"type":"event","name":"MediaSessionClosed","data":{"channelId":"r1","sessionId":id}});
+    c.event(&closed("other"));
+    quiet(&mut c).await;
+    c.event(&closed("s1"));
+    let close = call(&mut c, 5).await;
+    assert_eq!(close.args[1]["action"]["grant"], "g3");
+    let open = call(&mut c, 6).await;
+    assert_eq!(open.args[1]["action"]["op"], "open");
+}

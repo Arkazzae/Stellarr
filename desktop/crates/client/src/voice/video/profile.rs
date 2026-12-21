@@ -42,6 +42,9 @@ pub const SCREEN: [Profile; 4] = [
     profile(0, 1440, 30, 5_000_000),
     profile(0, 2160, 60, 12_000_000),
 ];
+/// A camera opened for an activity alone: the size the web asks the browser
+/// for (sdk/host/devices.js), and libwebrtc's bitrate for it.
+pub const TILE: Profile = profile(320, 240, 30, 600_000);
 /// Index order from lightest to heaviest, as the web lists them: economy,
 /// balanced, sharp, ultra. Cameras have no ultra.
 pub const ORDER: [u8; 4] = [1, 0, 2, 3];

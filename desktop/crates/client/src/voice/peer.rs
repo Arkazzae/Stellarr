@@ -1,3 +1,4 @@
+mod cameras;
 mod renewal;
 #[cfg(test)]
 pub(super) use renewal::TEST_PAUSE;
@@ -313,6 +314,16 @@ impl Peer {
     }
 }
 
+/// The addresses a connection may be reached by from here.
+fn candidates(rtc: &mut Rtc, local: SocketAddr) -> ResultWire<()> {
+    if local.port() != 0 {
+        rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|_| CONNECT)?);
+    }
+    if local.is_ipv4() {
+        rtc.add_local_candidate(tcp::candidate(local.ip())?);
+    }
+    Ok(())
+}
 /// A new connection to the media server: what this side sends on it, in
 /// order, and the offer that describes it.
 fn connection(
@@ -334,12 +345,7 @@ fn connection(
                 .then(|| str0m::bwe::Bitrate::bps(video::allocator::INITIAL_ESTIMATE)),
         )
         .build(now);
-    if local.port() != 0 {
-        rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|_| CONNECT)?);
-    }
-    if local.is_ipv4() {
-        rtc.add_local_candidate(tcp::candidate(local.ip())?);
-    }
+    candidates(&mut rtc, local)?;
     let mut changes = rtc.sdp_api();
     let mic = changes.add_media(
         MediaKind::Audio,
@@ -530,6 +536,14 @@ pub(super) async fn run(
     let mut captures: [Option<video::Capture>; 2] = [None, None];
     // The call's video clock: a camera turned off and on goes on in time.
     let clock = Instant::now();
+    let site = cameras::Site {
+        api: link.api.clone(),
+        ip,
+        hub,
+        clock,
+    };
+    let mut shown = cameras::Cameras::new(site, link.channel.clone());
+    shown.order(current.cameras.as_ref());
     let mut published = [false; 2];
     let mut decoders: Vec<Remote> = vec![];
     let mut sources = vec![];
@@ -823,6 +837,7 @@ pub(super) async fn run(
                 let was_muted=current.muted;
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
+                shown.order(current.cameras.as_ref());
                 devices.route(&current.routes);
                 peer.mixer.configure(&current.routes)?;
                 if requested!=current.routes.scan && scan.is_none(){
@@ -868,6 +883,10 @@ pub(super) async fn run(
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
+            call=shown.next_call()=>{
+                let id=link.aside(call.method,call.args).await?;
+                shown.sent(id,call.of);
+            }
             packet=relay.receive()=>lost|=relay.input(&mut peer.rtc,packet).is_err(),
             packet=tcp.receive()=>lost|=tcp.input(&mut peer.rtc,packet).is_err(),
             packet=async{socket.as_ref().unwrap().recv_from(&mut buf).await}, if socket.is_some() && Instant::now()>=udp_retry=>{
@@ -882,6 +901,8 @@ pub(super) async fn run(
             frame=link.read()=>{
                 let frame=frame?;
                 last_message=Instant::now();
+                for answer in link.answers.drain(..){shown.answer(&answer)}
+                shown.event(&frame);
                 if frame["type"]=="error"{out.emit(Event::Voice(Update::BoardError(target.generation))).await;}
                 let data=&frame["data"];
                 if std::mem::take(&mut link.directory.joined) {
@@ -987,6 +1008,9 @@ pub(super) async fn run(
                     out.emit(Event::Voice(Update::Devices(target.generation,list))).await;
                 }
                 if last_message.elapsed()>Duration::from_secs(45){return Err(LOST)}
+                // The activity's own camera, which the settings' preview shows
+                // too while it holds the device.
+                let mirrored=shown.tick(&current.routes);
                 if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){lost=true;continue}
                 // A call whose first session never comes up ends; the
                 // sessions that replace one have a time of their own.
@@ -1043,6 +1067,12 @@ pub(super) async fn run(
                             continue
                         }
                         let monitor=if i==0{current.routes.monitor}else{current.share_monitor};
+                        if i==0 && permit.local && shown.holds(){
+                            if monitor && let Some(picture)=mirrored.clone(){
+                                out.emit(Event::Voice(Update::Preview(target.generation,epoch,picture))).await;
+                            }
+                            continue
+                        }
                         let mut failed=false;
                         // The preset follows the menu while the camera or
                         // share goes on.
@@ -1055,8 +1085,10 @@ pub(super) async fn run(
                         match captures[i].as_mut(){
                             Some(capture) if healthy=>{
                                 let mut sent=false;
+                                if i==0 && shown.key_wanted(){capture.request_keyframe(Some(video::Layer::Main));}
                                 for packet in capture.packets(){
                                     if permit.revoked(){break}
+                                    if i==0{shown.packet(&packet)}
                                     // Between sessions the pictures go nowhere.
                                     if !session_up{continue}
                                     let captured=clock+Duration::from_micros(packet.at_us);
@@ -1076,7 +1108,10 @@ pub(super) async fn run(
                         }
                         // Every picture goes: the outbox keeps only the
                         // newest preview for the window.
-                        if monitor && !failed && let Some(capture)=captures[i].as_mut() && let Some(picture)=capture.preview(){
+                        let shares=i==0 && shown.shares().is_some();
+                        if (monitor || shares) && !failed && let Some(capture)=captures[i].as_mut() && let Some(picture)=capture.preview(){
+                            if shares{shown.picture(&picture)}
+                            if !monitor{continue}
                             let update=if i==0{Update::Preview(target.generation,epoch,picture)}else{Update::SharePreview(target.generation,epoch,picture)};
                             out.emit(Event::Voice(update)).await;
                         }

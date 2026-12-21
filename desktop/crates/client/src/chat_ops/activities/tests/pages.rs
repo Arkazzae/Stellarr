@@ -49,6 +49,14 @@ async fn a_page_launches_from_the_instance_origin_only() {
         !printed.contains(KEY) && !printed.contains("lease"),
         "{printed}"
     );
+    // Your own has no seat among others; a call's has one, never printed.
+    assert_eq!(handle.lease(), None);
+    drop(handle);
+    let (handle, ..) = play(&page_script(&[]), PLACE, PAGE).await;
+    let seat = handle.lease().expect("a seat");
+    assert_eq!(seat.parts(), (INSTALL, "lease"));
+    let printed = format!("{seat:?} {handle:?}");
+    assert!(!printed.contains("lease"), "{printed}");
     drop(handle);
     let launch = |src: String| async move {
         let script = page_script(&[]);

@@ -361,8 +361,39 @@ pub struct Handle {
     pub title: String,
     sender: mpsc::Sender<Input>,
     caller: Option<Caller>,
+    seat: Option<Lease>,
+}
+/// The seat in an activity of the call, by which the server gives the
+/// cameras of that activity to the call's connection and to nobody else.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Lease {
+    install: String,
+    access: String,
+}
+impl Lease {
+    pub(crate) fn parts(&self) -> (&str, &str) {
+        (&self.install, &self.access)
+    }
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn fixture(install: &str) -> Self {
+        Self {
+            install: install.into(),
+            access: "fixture".into(),
+        }
+    }
+}
+// The access is a secret, so it stays out of anything that is logged.
+impl std::fmt::Debug for Lease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lease").finish_non_exhaustive()
+    }
 }
 impl Handle {
+    /// Its seat, for a page in a call; none for your own activity, which
+    /// has no one else in it.
+    pub fn lease(&self) -> Option<Lease> {
+        self.seat.clone()
+    }
     pub fn submit(&self, input: Input) -> bool {
         self.sender.try_send(input).is_ok()
     }
@@ -379,6 +410,7 @@ impl Handle {
             title: title.into(),
             sender,
             caller: None,
+            seat: None,
         };
         (handle, receiver)
     }
@@ -393,6 +425,12 @@ impl Handle {
         let (caller, calls) = Calls::new();
         handle.caller = Some(caller);
         (handle, receiver, calls)
+    }
+    /// The same with a seat, as in an activity of the call.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn seated(mut self) -> Self {
+        self.seat = Some(Lease::fixture(&self.install));
+        self
     }
 }
 struct Host {
@@ -547,12 +585,20 @@ async fn launch(
     };
     let (sender, receiver) = mpsc::channel(1);
     let id = crate::new_message_id();
+    let text = |key: &str| room.lease[key].as_str().map(str::to_owned);
+    let seat = (|| {
+        Some(Lease {
+            install: text("install")?,
+            access: text("access")?,
+        })
+    })();
     let handle = Handle {
         id: id.clone(),
         install: entry.install.clone(),
         title: entry.name.clone(),
         sender,
         caller: kind.caller(),
+        seat: seat.filter(|_| !room.personal),
     };
     tokio::spawn(room.run(
         id,

@@ -16,9 +16,11 @@ pub use stage::Tile;
 pub use video::{Picture, Source};
 mod audio;
 pub use audio::level;
+mod cameras;
 pub use audio::memo;
 pub use audio::player;
 pub use audio::tap;
+pub use cameras::{Cameras, Shot, Showcase};
 pub use video::{clip, profile};
 mod directory;
 mod media;
@@ -163,6 +165,8 @@ pub(super) struct Target {
     routes: devices::Routes,
     /// An activity hears the microphone's level.
     meter: Option<Arc<level::Meter>>,
+    /// An activity shows people's cameras.
+    cameras: Option<cameras::Order>,
 }
 type Receiver = watch::Receiver<Option<Target>>;
 #[derive(Debug)]
@@ -191,6 +195,8 @@ pub struct Controller {
     /// it while there is no call.
     meter: Option<Arc<level::Meter>>,
     gauge: Option<level::Gauge>,
+    /// What an activity wants of the cameras.
+    cameras: Option<cameras::Order>,
     scan: Option<std::thread::JoinHandle<devices::Choices>>,
     screens: Vec<video::Screen>,
     share_audio: bool,
@@ -292,6 +298,7 @@ fn fresh_controller(
             probe: None,
             meter: None,
             gauge: None,
+            cameras: None,
             scan: None,
             screens: Vec::new(),
             share_audio: false,
@@ -401,6 +408,9 @@ impl Controller {
         }
     }
     pub fn stop(&mut self, kind: Source) {
+        if kind == Source::Camera && !self.preview_only() {
+            self.camera_off();
+        }
         self.revoke(kind);
         if kind == Source::Screen {
             self.cancel_share()
@@ -681,12 +691,13 @@ impl Controller {
             self.send();
         }
     }
-    fn send(&self) {
+    fn send(&mut self) {
         // Sound beside the call plays on the speaker chosen for it; a
         // detached controller leaves that to the app's own.
         if !self.tx.is_closed() {
             audio::tap::choose_speaker(self.routes.selected[1].as_deref());
         }
+        self.hold_camera();
         let target = self.current.map(|i| Target {
             me: self.me.clone(),
             fx: self.fx.iter().copied().collect(),
@@ -726,6 +737,7 @@ impl Controller {
                 ..self.routes.clone()
             },
             meter: self.meter.clone(),
+            cameras: self.cameras.clone(),
         });
         self.mute_level(target.as_ref());
         let _ = self.tx.send(target);
@@ -961,6 +973,10 @@ struct Link {
     media: std::collections::VecDeque<(u64, Option<String>)>,
     /// The opening of the next session, while it waits for the hub.
     opening: Option<u64>,
+    /// Calls made for an activity's cameras, and the answers to them: none
+    /// of them is the call's own.
+    asides: Vec<u64>,
+    answers: Vec<Value>,
     /// The session is gone: the server closed it or refused one of its calls.
     gone: bool,
     /// The hub just opened the next session.
@@ -981,6 +997,12 @@ impl Link {
         .await
         .map_err(|_| NETWORK)?
         .map_err(|_| NETWORK)
+    }
+    /// Calls for an activity's cameras; its answer waits in `answers`.
+    async fn aside(&mut self, method: &str, args: Value) -> ResultWire<u64> {
+        self.call(method, args).await?;
+        self.asides.push(self.id);
+        Ok(self.id)
     }
     async fn read(&mut self) -> ResultWire<Value> {
         loop {
@@ -1091,6 +1113,13 @@ impl Link {
                     {
                         self.board
                             .event(&self.api, &v["data"], v["name"] == "JoinSoundPlayed");
+                    }
+                    if matches!(v["type"].as_str(), Some("result" | "error"))
+                        && let Some(i) = self.asides.iter().position(|id| v["id"] == *id)
+                    {
+                        self.asides.swap_remove(i);
+                        self.answers.push(v);
+                        return Ok(Value::Null);
                     }
                     // The media session's own calls: a refusal loses the
                     // session and never the call (webrtcSfu.ts 450, 806).
@@ -1231,6 +1260,8 @@ async fn join(
             simulcast: false,
             media: Default::default(),
             opening: None,
+            asides: Vec::new(),
+            answers: Vec::new(),
             gone: false,
             opened: false,
             id: 0,
