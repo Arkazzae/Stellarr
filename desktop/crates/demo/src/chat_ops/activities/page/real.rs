@@ -372,6 +372,16 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
     let start = Instant::now();
     let mut paints = vec![];
     let mut drawn = frames;
+    // The page's colour changes every frame: a picture whose middle keeps
+    // its colour came from the engine without the page's newer frames.
+    let middle = |c: &ChatScene| {
+        let shared = shared(c);
+        let p = shared.picture.lock().unwrap();
+        let i = 4 * ((p.height / 2) * p.width + p.width / 2) as usize;
+        p.rgba.get(i..i + 3).map(|px| [px[0], px[1], px[2]])
+    };
+    let mut colour = middle(&c);
+    let mut changes = 0;
     while start.elapsed() < Duration::from_secs(10) {
         let now = watch.frames.load(Ordering::SeqCst);
         if now == drawn {
@@ -384,6 +394,11 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
         recorder.reset();
         c.draw(&mut recorder);
         paints.push(painted.elapsed().as_secs_f64() * 1000.0);
+        let now = middle(&c);
+        if now != colour {
+            changes += 1;
+            colour = now;
+        }
     }
     let seconds = start.elapsed().as_secs_f64();
     // Clock ticks are hundredths of a second: ticks a second are percent.
@@ -401,9 +416,10 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
         .map(pss)
         .sum();
     eprintln!(
-        "REPORT motion {w}x{h} full repaint: {:.1} frames/s received, {} scenes recorded in {seconds:.1} s",
+        "REPORT motion {w}x{h} full repaint: {:.1} frames/s received, {} scenes recorded in {seconds:.1} s, {:.1} new colours/s",
         received as f64 / seconds,
-        paints.len()
+        paints.len(),
+        changes as f64 / seconds
     );
     eprintln!("REPORT motion app CPU {cpu:.1}% of one core (this process, helper excluded)");
     eprintln!(
@@ -420,10 +436,10 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
     );
     // A page that repaints every frame and is heard at less than half the
     // engine's rate stalled somewhere: say where it was.
-    if received as f64 / seconds < 30.0 {
+    if received.min(changes) as f64 / seconds < 30.0 {
         let console = watch.console.lock().unwrap().clone();
         panic!(
-            "the page stalled at {received} frames in {seconds:.1} s\nconsole: {console:?}\nhelper:\n{}",
+            "the page stalled at {received} frames, {changes} new colours in {seconds:.1} s\nconsole: {console:?}\nhelper:\n{}",
             helper_log(&dir)
         );
     }
