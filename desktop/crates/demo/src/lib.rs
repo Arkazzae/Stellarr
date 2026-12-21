@@ -484,6 +484,7 @@ impl ChatScene {
             }
             Event::Down => {
                 self.focus.hovered = self.hit();
+                self.close_popovers_outside();
                 self.focus.press();
                 if matches!(self.focus.focused, Some(Input | Query))
                     && let Some((x, y)) = self.pointer

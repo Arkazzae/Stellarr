@@ -608,14 +608,24 @@ fn click_targets_page_and_motion_lifecycle() {
         c.relayout();
         let controls = c.controls();
         let rect = |t| controls.iter().find(|(k, _)| *k == t).unwrap().1;
-        let gif = rect(Control::Gif);
-        assert!(gif.x < rect(Control::Emoji).x);
         let click = |c: &mut ChatScene, r: Rect| {
             c.event(Event::Move(r.x + 10, r.y + 10), 0);
             c.event(Event::Down, 0);
             c.event(Event::Up, 0);
         };
-        click(&mut c, gif);
+        if w < 768 {
+            // The touch row keeps emoji and the microphone; GIFs open from
+            // the plus sheet, after formatting and code.
+            assert!(!controls.iter().any(|(k, _)| *k == Control::Gif));
+            click(&mut c, rect(Control::Attach));
+            for key in [Key::Down, Key::Down, Key::Enter] {
+                c.event(Event::Key(key), 0);
+            }
+        } else {
+            let gif = rect(Control::Gif);
+            assert!(gif.x < rect(Control::Emoji).x);
+            click(&mut c, gif);
+        }
         assert!(c.gifs.open());
         c.tick_gifs(0);
         c.gif_update(Update::Results(c.gifs.serial, Some(page)));

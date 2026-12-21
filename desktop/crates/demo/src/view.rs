@@ -271,7 +271,6 @@ impl ChatScene {
             s.border(r, 6, 1, LILAC)
         }
         let color = match c {
-            Send if !self.room().draft.body.trim().is_empty() => ON_BRAND,
             Delete(_) => RED,
             Like(i) if self.room().messages[i].liked => RED,
             _ => BODY,
@@ -743,40 +742,6 @@ impl ChatScene {
         self.draw_messages(s);
         self.paint_latest(s);
         self.draw_typing(s);
-        if !self.panel.reading()
-            && let Some(mode) = &self.room().mode
-        {
-            let y = g.field.y - 42;
-            s.rounded(Rect::new(g.field.x, y, g.field.width, 36), 10, PANEL);
-            let (text, right) = match mode {
-                Mode::Edit(..) => (
-                    tr!(
-                        "Edytujesz wiadomość",
-                        "Editing message",
-                        "Nachricht bearbeiten"
-                    )
-                    .into(),
-                    end - 62,
-                ),
-                Mode::Reply(_, text) => (
-                    tr_fmt!(
-                        "Odpowiadasz · {text}",
-                        "Replying · {text}",
-                        "Antwort · {text}"
-                    ),
-                    end - 62,
-                ),
-                Mode::Delete(_, text) => (
-                    tr_fmt!(
-                        "Usunąć wiadomość? {text}",
-                        "Delete message? {text}",
-                        "Nachricht löschen? {text}"
-                    ),
-                    end - 128,
-                ),
-            };
-            label(s, g.field.x + 12, y + 9, right, &text, 13, BODY)
-        }
         let pending = self
             .live
             .as_ref()
@@ -837,26 +802,8 @@ impl ChatScene {
                     c,
                 );
             }
-        } else if !self.panel.reading() {
-            let focused = self.focus.focused == Some(Input);
-            s.rounded(g.field, 16, if focused { OVER } else { FIELD });
-            s.border(g.field, 16, 1, LINE);
-            self.paint_edit(s, Input, g.text, &self.room().draft, &self.composer_hint());
-            let can_send = !pending
-                && !self.room().draft.body.trim().is_empty()
-                && !matches!(self.room().mode, Some(Mode::Delete(..)));
-            if self.show_send() {
-                s.rounded(
-                    Rect::new(
-                        g.send.x + (g.send.width as i32 - 34) / 2,
-                        g.send.y + (g.send.height as i32 - 34) / 2,
-                        34,
-                        34,
-                    ),
-                    17,
-                    if can_send { BRAND } else { OVER },
-                );
-            }
+        } else {
+            self.paint_composer(s, &list);
         }
         for &(c, r) in &list {
             match c {
@@ -879,41 +826,6 @@ impl ChatScene {
                         if settings { INK } else { ON_BRAND },
                     );
                 }
-                Language => self.paint_code_header(s, r),
-                Spoiler => self.button(s, c, r, "spoiler"),
-                CodeMode => self.button(s, c, r, "code"),
-                Gif => {
-                    let active = self.gifs.open()
-                        || self.focus.hovered == Some(c)
-                        || self.focus.focused == Some(c);
-                    if active {
-                        s.rounded(r, 8, OVER)
-                    }
-                    draw(
-                        s,
-                        r.x + (r.width as i32 - 20) / 2,
-                        r.y + (r.height as i32 - 14) / 2,
-                        "GIF",
-                        12,
-                        if active { INK } else { DIM },
-                    )
-                }
-                Emoji => self.button(s, c, r, "smiley"),
-                Mention => self.button(s, c, r, "at"),
-                Record => self.button(s, c, r, "mic"),
-                Format => self.button(s, c, r, if r.width == 44 { "dots" } else { "textFormat" }),
-                Style(k) => self.button(
-                    s,
-                    c,
-                    r,
-                    match k {
-                        Key::Bold => "bold",
-                        Key::Italic => "italic",
-                        Key::Strike => "strike",
-                        _ => "inlineCode",
-                    },
-                ),
-                Attach => self.button(s, c, r, "plus"),
                 Mute => self.button(
                     s,
                     c,
@@ -959,21 +871,7 @@ impl ChatScene {
                 }
                 Prev => self.button(s, c, r, "arrowUp"),
                 Next => self.button(s, c, r, "arrowDown"),
-                Cancel | Close if r.height == 30 => self.button(s, c, r, "x"),
-                Confirm => {
-                    s.rounded(r, 6, rgb(142, 47, 51));
-                    draw(s, r.x + 16, r.y + 6, web!("common.remove"), 13, WHITE)
-                }
-                Send => self.button(
-                    s,
-                    c,
-                    r,
-                    if matches!(self.room().mode, Some(Mode::Edit(..))) {
-                        "tick"
-                    } else {
-                        "send"
-                    },
-                ),
+                Close if r.height == 30 => self.button(s, c, r, "x"),
                 _ => {}
             }
         }

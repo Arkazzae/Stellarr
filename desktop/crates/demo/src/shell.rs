@@ -56,7 +56,6 @@ pub(super) enum Control {
     Spoiler,
     CodeMode,
     Language,
-    Mention,
     Record,
     Format,
     Style(Key),
@@ -195,6 +194,10 @@ pub(super) struct Geometry {
     pub field: Rect,
     pub text: Rect,
     pub send: Rect,
+    /// The plus at the start of the composer row.
+    pub lead: Rect,
+    /// Round actions between the field and send, in web order.
+    pub slots: Vec<(Control, Rect)>,
     pub query: Rect,
     pub roster: Rect,
     pub rail: Rect,
@@ -250,6 +253,8 @@ impl Geometry {
             field,
             text,
             send,
+            lead: Rect::new(field.x + 17, field.y + 12, 30, 30),
+            slots: Vec::new(),
             query,
             roster: Rect::new(w as i32 - roster as i32, 0, roster, h),
             rail: Rect::new(srv, TOP, rail, h.saturating_sub(130)),
@@ -358,7 +363,11 @@ impl ChatScene {
     }
     pub(super) fn hover_row(&self) -> Option<usize> {
         let (x, y) = self.pointer?;
-        if !self.geometry.viewport.contains(x, y) || self.overlay() || self.shell.drawer {
+        if !self.geometry.viewport.contains(x, y)
+            || self.overlay()
+            || self.shell.drawer
+            || self.format_pop().is_some_and(|r| r.contains(x, y))
+        {
             return None;
         }
         self.room().timeline.visible().find(|&i| {
@@ -565,11 +574,8 @@ impl ChatScene {
                 list.push((Next, Rect::new(end - 76, TOP + 4, 30, 30)));
                 list.push((Close, Rect::new(end - 44, TOP + 4, 30, 30)));
             }
-            if !self.panel.reading() && self.room().mode.is_some() {
-                list.push((Cancel, Rect::new(end - 55, g.field.y - 39, 30, 30)));
-                if matches!(self.room().mode, Some(Mode::Delete(..))) {
-                    list.push((Confirm, Rect::new(end - 122, g.field.y - 39, 64, 30)));
-                }
+            if !self.panel.reading() {
+                self.bar_controls(&mut list);
             }
         }
         if self.shell.drawer || self.overlay() {
@@ -638,35 +644,16 @@ impl ChatScene {
         }
         if !self.panel.reading() && !self.shell.drawer && !self.overlay() {
             list.push((Input, g.field));
-            let step = self.button_step(g);
             if self.live.is_some() {
-                let x = g.field.x + if step == 44 { 10 } else { 14 };
-                list.push((Attach, Rect::new(x, g.send.y, step, step)));
+                list.push((Attach, g.lead));
             }
-            let send = self.show_send();
-            for (i, key) in self.composer_buttons(g).enumerate() {
-                let x = g.send.x - step as i32 * (i as i32 + i32::from(send));
-                list.push((key, Rect::new(x, g.send.y, step, step)));
-            }
+            list.extend(g.slots.iter().copied());
             if self.room().language().is_some() {
                 list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
             } else if self.shell.format {
-                let cols = self.button_columns(g);
-                for (n, key) in self.toolbar(g).enumerate() {
-                    let dx = n as u32 % cols * step;
-                    let dy = n as u32 / cols * step;
-                    list.push((
-                        key,
-                        Rect::new(
-                            g.field.x + 10 + dx as i32,
-                            g.field.y + 6 + dy as i32,
-                            step,
-                            if step == 44 { 44 } else { 30 },
-                        ),
-                    ));
-                }
+                list.extend(self.format_rects());
             }
-            if send {
+            if self.show_send() {
                 list.push((Send, g.send));
             }
         }
@@ -684,7 +671,6 @@ impl ChatScene {
                         | Record
                         | Gif
                         | Emoji
-                        | Mention
                         | Spoiler
                         | CodeMode
                         | Language
@@ -766,7 +752,7 @@ impl ChatScene {
         list.sort_by_key(|(c, _)| {
             !matches!(
                 c,
-                Format | Style(_) | Record | Gif | Emoji | Mention | Spoiler | CodeMode | Language
+                Format | Style(_) | Record | Gif | Emoji | Spoiler | CodeMode | Language
             )
         });
         if reverse {
@@ -963,7 +949,10 @@ impl ChatScene {
                     self.action = Some(Action::Social(stellarr_client::social::Op::Emoji));
                 }
             }
-            Spoiler => self.insert_spoiler(),
+            Spoiler => {
+                self.shell.format = false;
+                self.insert_spoiler()
+            }
             CodeMode => self.toggle_code(),
             Language => {
                 if let Some(i) = room.code.as_mut() {
@@ -971,19 +960,12 @@ impl ChatScene {
                 }
                 self.focus.focused = Some(Input);
             }
-            Mention => {
-                self.focus.focused = Some(Input);
-                let d = self.editor_mut();
-                let start = d.anchor.unwrap_or(d.caret).min(d.caret);
-                let space = start > 0 && !d.body[..start].ends_with(char::is_whitespace);
-                d.insert(if space { " @" } else { "@" });
-                self.complete_at_caret();
-            }
             Format => {
                 self.shell.format = !self.shell.format;
                 self.focus.focused = Some(Input);
             }
             Style(key) => {
+                self.shell.format = false;
                 self.focus.focused = Some(Input);
                 self.edit_key(key, false);
             }

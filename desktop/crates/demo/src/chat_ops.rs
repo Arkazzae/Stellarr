@@ -73,6 +73,7 @@ enum Pick {
     Relationship(String, Box<stellarr_client::social::Op>),
     Deed(Box<person::Deed>),
     FormatTray,
+    CodeMode,
     ThreadVoice,
     ThreadGif,
     ThreadCode(Option<usize>),
@@ -526,18 +527,18 @@ impl ChatScene {
             .show(format!("#{}", self.channel(self.active)), "", choices)
     }
     pub(super) fn open_attach(&mut self) {
-        let compact = (self.compact_composer(&self.geometry) && self.room().language().is_none())
-            .then(|| {
-                (
-                    tr!(
-                        "Formatowanie i kod",
-                        "Formatting and code",
-                        "Formatierung und Code"
-                    )
-                    .into(),
-                    Pick::FormatTray,
-                )
-            });
+        // The touch row keeps only emoji and the microphone, so formatting,
+        // code and GIFs open from here, as in the web plus sheet.
+        let mut compact: Vec<Choice> = Vec::new();
+        if self.compact_composer(&self.geometry) && self.room().language().is_none() {
+            compact.push((web!("composer.format").into(), Pick::FormatTray));
+            if !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..))) {
+                compact.push((web!("composer.command.code.label").into(), Pick::CodeMode));
+            }
+            if self.gif_offered() {
+                compact.push(("GIF".into(), Pick::ThreadGif));
+            }
+        }
         self.tools.show(
             tr!(
                 "Przeciągnij plik do okna czatu",
@@ -580,6 +581,10 @@ impl ChatScene {
                 .chain([servers::menu()])
                 .collect(),
         )
+    }
+    #[cfg(test)]
+    pub(super) fn choice_labels(&self) -> Vec<&str> {
+        self.tools.choices.iter().map(|p| p.0.as_str()).collect()
     }
     #[cfg(test)]
     pub(super) fn panel_reply(&mut self, id: String) {
@@ -1328,6 +1333,11 @@ impl ChatScene {
             Pick::FormatTray => {
                 self.tools = Tools::default();
                 self.activate(Control::Format);
+                return;
+            }
+            Pick::CodeMode => {
+                self.tools = Tools::default();
+                self.activate(Control::CodeMode);
                 return;
             }
             Pick::Browse => {

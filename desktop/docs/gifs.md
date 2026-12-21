@@ -1,6 +1,6 @@
 # Channel GIFs
 
-Choose **GIF** alongside emoji. A blank search shows trending results. Type to search, then press Down to focus the grid. Arrow keys move between tiles. Enter on a tile or a click sends immediately. Escape dismisses the picker. A successful send clears the reply target and keeps the existing draft, even when it contains exactly the same URL. On failure, review the channel before retrying.
+Choose **GIF** alongside emoji. In a window narrower than 768 px or with touch input, choose **+ → GIF**. A blank search shows trending results. Type to search, then press Down to focus the grid. Arrow keys move between tiles. Enter on a tile or a click sends immediately. Escape dismisses the picker. A successful send clears the reply target and keeps the existing draft, even when it contains exactly the same URL. On failure, review the channel before retrying.
 
 Desktop sends the provider’s page URL through the normal channel post or reply. It resolves up to four literal GIF links in each channel message. Code, hidden Markdown targets and messages containing spoiler delimiters do not trigger GIF requests. Private conversations stay outside this path. Select a loaded GIF to open the native gallery. An unavailable GIF falls back to the link confirmation dialog.
 

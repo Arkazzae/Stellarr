@@ -147,6 +147,7 @@ fn preview_composer() {
             "channel-edit",
             "channel-long",
             "channel-coarse",
+            "channel-format",
             "thread-empty",
             "thread-typed",
             "thread-long",
@@ -166,6 +167,10 @@ fn preview_composer() {
                 "channel-typed" => c.activate(Control::Reply(1)),
                 "channel-edit" => c.activate(Control::Edit(2)),
                 "channel-coarse" => c.pointer_coarse(true),
+                "channel-format" => {
+                    c.event(Event::Text("Pogrubię to".into()), 0);
+                    c.activate(Control::Format)
+                }
                 _ => {}
             };
             if name.ends_with("typed") {
@@ -223,4 +228,242 @@ fn composer_cost() {
             );
         }
     }
+}
+
+fn press(c: &mut ChatScene, r: Rect) {
+    c.event(
+        Event::Move(r.x + r.width as i32 / 2, r.y + r.height as i32 / 2),
+        0,
+    );
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+}
+
+fn tap(c: &mut ChatScene, key: Control) {
+    let r = rect(c, key).unwrap_or_else(|| panic!("{key:?} is not shown"));
+    press(c, r)
+}
+
+fn rect(c: &ChatScene, key: Control) -> Option<Rect> {
+    c.controls().into_iter().find(|p| p.0 == key).map(|p| p.1)
+}
+
+fn slots(c: &ChatScene) -> Vec<Control> {
+    c.geometry.slots.iter().map(|p| p.0).collect()
+}
+
+#[test]
+fn channel_row_keeps_web_order_sizes_and_send_rule() {
+    use Control::*;
+    for (w, coarse) in [(320, false), (680, false), (1280, false), (1280, true)] {
+        let mut c = channel(w, 700);
+        c.pointer_coarse(coarse);
+        let touch = w < 768 || coarse;
+        let (size, plus) = if touch { (44, 44) } else { (34, 30) };
+        let check = |c: &ChatScene| {
+            let g = &c.geometry;
+            let centre = g.field.y + g.field.height as i32 / 2;
+            let mut row = vec![(Attach, g.lead)];
+            row.extend(g.slots.iter().copied());
+            if let Some(r) = rect(c, Send) {
+                row.push((Send, r));
+            }
+            for (i, &(key, r)) in row.iter().enumerate() {
+                let side = if key == Attach { plus } else { size };
+                assert_eq!((r.width, r.height), (side, side), "{key:?} at {w}");
+                assert_eq!(r.intersection(g.field), Some(r), "{key:?} at {w}");
+                assert!(r.intersection(g.text).is_none(), "{key:?} at {w}");
+                assert!((r.y + r.height as i32 / 2 - centre).abs() <= 1, "{key:?}");
+                if let Some(&(_, before)) = i.checked_sub(1).map(|j| &row[j]) {
+                    assert!(before.x + before.width as i32 <= r.x, "{key:?} at {w}");
+                }
+            }
+        };
+        assert!(rect(&c, Send).is_none(), "{w}: nothing to send");
+        if touch {
+            assert_eq!(slots(&c), [Emoji, Record]);
+            assert_eq!(c.geometry.field.height, 62);
+        } else {
+            assert_eq!(slots(&c), [Format, CodeMode, Gif, Emoji, Record]);
+            assert_eq!(c.geometry.field.height, 54);
+        }
+        check(&c);
+        let empty = c.geometry.text.width;
+        c.event(Event::Text("Wychodzę o ósmej".into()), 0);
+        assert!(rect(&c, Send).is_some());
+        if touch {
+            assert_eq!(slots(&c), [Emoji], "the microphone gives way to send");
+            assert!(
+                c.geometry.text.width >= 120,
+                "{w}: {}",
+                c.geometry.text.width
+            );
+        } else {
+            assert_eq!(slots(&c), [Format, CodeMode, Gif, Emoji, Record]);
+            assert!(c.geometry.text.width < empty);
+        }
+        check(&c);
+        c.activate(Edit(2));
+        assert!(!slots(&c).contains(&CodeMode) && !slots(&c).contains(&Gif));
+        assert!(!slots(&c).contains(&Record));
+    }
+}
+
+#[test]
+fn composer_grows_to_eight_rows_or_a_third_of_the_window() {
+    assert_eq!(composer::max_rows(800), 8);
+    assert_eq!(composer::max_rows(400), 5);
+    assert_eq!(composer::max_rows(60), 1);
+    let lines = (1..=12)
+        .map(|n| format!("Wiersz {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (h, rows) in [(800, 8), (400, 5)] {
+        let mut c = channel(1280, h);
+        let bottom = c.geometry.field.y + c.geometry.field.height as i32;
+        let viewport = c.geometry.viewport.height;
+        c.event(Event::Text("Jeden\nDwa".into()), 0);
+        assert_eq!(c.geometry.field.height, composer::box_height(2, false));
+        assert_eq!(c.geometry.text.height, 2 * composer::ROW);
+        c.event(Event::Text(lines.clone()), 0);
+        let g = &c.geometry;
+        assert_eq!(g.field.height, composer::box_height(rows, false), "{h}");
+        assert_eq!(g.text.height, rows * composer::ROW);
+        assert_eq!(
+            g.field.y + g.field.height as i32,
+            bottom,
+            "the box grows upwards"
+        );
+        assert_eq!(viewport - g.viewport.height, g.field.height - 54);
+        assert!(g.text.y >= g.field.y && g.text.y + g.text.height as i32 <= bottom);
+    }
+}
+
+#[test]
+fn format_popover_applies_one_style_and_closes_like_web() {
+    use Control::*;
+    let mut c = channel(1280, 800);
+    c.event(Event::Text("ważne".into()), 0);
+    c.event(Event::Key(Key::SelectAll), 0);
+    let field = c.geometry.field;
+    tap(&mut c, Format);
+    assert!(c.shell.format);
+    assert_eq!(c.geometry.field, field, "the popover floats above the box");
+    let rects = c.format_rects();
+    let keys: Vec<_> = rects.iter().map(|p| p.0).collect();
+    assert_eq!(
+        keys,
+        [
+            Style(Key::Bold),
+            Style(Key::Italic),
+            Style(Key::Strike),
+            Spoiler,
+            Style(Key::Code)
+        ]
+    );
+    let pop = c.format_pop().unwrap();
+    assert!(pop.y + pop.height as i32 <= field.y);
+    assert_eq!(pop.x + pop.width as i32, field.x + field.width as i32);
+    assert!(rects.iter().all(|(_, r)| (r.width, r.height) == (32, 32)));
+    assert!(pop.intersection(c.geometry.viewport).is_some());
+    press(&mut c, rects[0].1);
+    assert!(!c.shell.format, "applying a style closes the popover");
+    assert_eq!(c.room().draft.body, "**ważne**");
+    tap(&mut c, Format);
+    let v = c.geometry.viewport;
+    press(&mut c, Rect::new(v.x + 40, v.y + 40, 2, 2));
+    assert!(!c.shell.format, "a press elsewhere closes it");
+    tap(&mut c, Format);
+    tap(&mut c, Format);
+    assert!(!c.shell.format, "the button toggles it");
+    c.activate(Format);
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.shell.format);
+    assert_eq!(
+        c.room().draft.body,
+        "**ważne**",
+        "Escape closes before it clears"
+    );
+}
+
+#[test]
+fn reply_bar_names_the_author_and_cancels() {
+    use Control::*;
+    for w in [320, 1280] {
+        let mut c = channel(w, 700);
+        c.activate(Reply(1));
+        let g = &c.geometry;
+        let bar = Rect::new(g.field.x, g.field.y - 42, g.field.width, 36);
+        let cancel = rect(&c, Cancel).unwrap();
+        let side = if w < 768 { 44 } else { 30 };
+        assert_eq!((cancel.width, cancel.height), (side, side));
+        assert!(cancel.intersection(g.field).is_none());
+        assert!(cancel.x + cancel.width as i32 <= bar.x + bar.width as i32);
+        assert!(cancel.x > bar.x + bar.width as i32 / 2);
+        let mut s = Surface::recorder(w, 700);
+        c.draw(&mut s);
+        press(&mut c, cancel);
+        assert!(c.room().mode.is_none());
+        c.activate(Delete(2));
+        let confirm = rect(&c, Confirm).unwrap();
+        let cancel = rect(&c, Cancel).unwrap();
+        assert!(confirm.x + confirm.width as i32 <= cancel.x);
+    }
+}
+
+#[test]
+fn touch_plus_sheet_offers_formatting_code_and_gifs() {
+    let mut c = channel(320, 700);
+    c.activate(Control::Attach);
+    assert_eq!(
+        c.choice_labels()[..3],
+        [
+            web!("composer.format"),
+            web!("composer.command.code.label"),
+            "GIF"
+        ]
+    );
+    c.event(Event::Key(Key::Down), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.room().language().is_some());
+    assert_eq!(slots(&c), [Control::CodeMode]);
+    c.activate(Control::CodeMode);
+    c.activate(Control::Attach);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.shell.format);
+    let r = c.format_rects()[0].1;
+    assert_eq!((r.width, r.height), (44, 44));
+}
+
+#[test]
+fn prose_wraps_between_words_and_long_words_still_fit() {
+    let mut c = channel(320, 700);
+    let text = "Spotkajmy się o 20:30 przy bramie. Kto bierze statyw?";
+    c.event(Event::Text(text.into()), 0);
+    let r = c.geometry.text;
+    let lines = c.room().draft.lines(r, false);
+    assert!(lines.len() > 2, "{lines:?}");
+    for pair in lines.windows(2) {
+        assert!(
+            text[..pair[0].end].ends_with(' '),
+            "{:?}",
+            &text[pair[0].clone()]
+        );
+        assert!(width(text[pair[0].clone()].trim_end(), 15) <= r.width - 6);
+    }
+    let long = "a".repeat(80);
+    let mut d = Draft::default();
+    d.insert(&long);
+    let lines = d.lines(r, false);
+    assert!(lines.len() > 1);
+    assert!(
+        lines
+            .iter()
+            .all(|l| width(&long[l.clone()], 15) <= r.width - 6)
+    );
+    assert_eq!(lines.iter().map(|l| l.len()).sum::<usize>(), long.len());
+    let mut d = Draft::default();
+    d.insert("fn main() { println!(\"x\"); }");
+    let code = d.lines(Rect::new(0, 0, 90, 22), true);
+    assert!(code.len() > 1, "code keeps breaking between graphemes");
 }

@@ -412,7 +412,6 @@ impl ChatScene {
                 Record => tr!("Nagraj", "Record", "Aufnehmen"),
                 Emoji => "Emoji",
                 Gif => "GIF",
-                Mention => tr!("Wzmianka", "Mention", "Erwähnung"),
                 Format => tr!("Formatowanie", "Formatting", "Formatierung"),
                 CodeMode => tr!("Kod", "Code", "Code"),
                 Language => tr!("Język", "Language", "Sprache"),

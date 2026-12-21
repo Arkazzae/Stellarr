@@ -140,6 +140,7 @@ macro_rules! web {
     ("common.saving") => { tr!("Zapisywanie…", "Saving…", "Wird gespeichert…") };
     ("common.search") => { tr!("Szukaj", "Search", "Suchen") };
     ("common.unblock") => { tr!("Odblokuj", "Unblock", "Entsperren") };
+    ("composer.codePlaceholder") => { tr!("Wklej albo wpisz kod", "Paste or type code", "Code eingeben oder einfügen") };
     ("composer.command.ban.name") => { tr!("zbanuj", "ban", "sperren") };
     ("composer.command.code.label") => { tr!("Kod", "Code", "Code") };
     ("composer.command.code.name") => { tr!("kod", "code", "code") };
@@ -183,10 +184,12 @@ macro_rules! web {
     ("composer.event.voiceDetail") => { tr!("Dołącza się jednym kliknięciem", "Joined with one click", "Beitritt mit einem Klick") };
     ("composer.event.when") => { tr!("Kiedy", "When", "Wann") };
     ("composer.event.where") => { tr!("Gdzie", "Where", "Wo") };
+    ("composer.format") => { tr!("Formatowanie", "Formatting", "Formatierung") };
     ("composer.poll.duration.1d") => { tr!("1 dzień", "1 day", "1 Tag") };
     ("composer.poll.duration.3d") => { tr!("3 dni", "3 days", "3 Tage") };
     ("composer.poll.question") => { tr!("Pytanie", "Question", "Frage") };
     ("composer.poll.title") => { tr!("Nowa ankieta", "New poll", "Neue Umfrage") };
+    ("composer.replyingTo") => { tr!("Odpowiadasz", "Replying to", "Antwort an") };
     ("composer.schedule.confirm") => { tr!("Zaplanuj", "Schedule", "Planen") };
     ("composer.schedule.limit") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };
     ("composer.schedule.menu") => { tr!("Wyślij później", "Send later", "Später senden") };

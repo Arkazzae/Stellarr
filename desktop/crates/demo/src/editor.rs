@@ -74,7 +74,7 @@ impl Draft {
         let pos = range.start + l.caret(&self.body[range.clone()], 15, (x - r.x).max(0) as u32);
         self.jump(pos, false);
     }
-    fn lines(&self, r: Rect, code: bool) -> Vec<Range<usize>> {
+    pub(super) fn lines(&self, r: Rect, code: bool) -> Vec<Range<usize>> {
         let width = if code { mono::width } else { width };
         let mut lines = Vec::new();
         let mut offset = 0;
@@ -90,15 +90,31 @@ impl Draft {
                 offset += paragraph.len() + 1;
                 continue;
             }
+            // Prose breaks after the last space that fits, as a textarea
+            // does; spaces may hang past the edge. Words longer than the line
+            // and code break between graphemes.
+            let limit = r.width.saturating_sub(6);
             let mut pen = 0;
+            let mut space = None;
             for (i, cluster) in paragraph.grapheme_indices(true) {
                 let advance = width(cluster, 15);
-                if i > start && pen + advance > r.width.saturating_sub(6) {
-                    lines.push(offset + start..offset + i);
-                    start = i;
-                    pen = 0;
+                let blank = !code && cluster.chars().all(char::is_whitespace);
+                if i > start && !blank && pen + advance > limit {
+                    if let Some((at, before)) = space.take() {
+                        lines.push(offset + start..offset + at);
+                        start = at;
+                        pen -= before;
+                    }
+                    if i > start && pen + advance > limit {
+                        lines.push(offset + start..offset + i);
+                        start = i;
+                        pen = 0;
+                    }
                 }
                 pen += advance;
+                if blank {
+                    space = Some((i + cluster.len(), pen));
+                }
             }
             lines.push(offset + start..offset + paragraph.len());
             offset += paragraph.len() + 1;
@@ -203,7 +219,7 @@ impl ChatScene {
             return String::new();
         }
         if self.room().language().is_some() {
-            return tr!("Wpisz kod", "Enter code", "Code eingeben").to_owned();
+            return web!("composer.codePlaceholder").to_owned();
         }
         let name = self.channel(self.active);
         tr_fmt!(
@@ -211,112 +227,6 @@ impl ChatScene {
             "Message #{name}",
             "Nachricht an #{name}"
         )
-    }
-    pub(super) fn show_send(&self) -> bool {
-        self.live.as_ref().is_none_or(|l| {
-            l.pending[self.active].is_some()
-                || !self.room().draft.body.trim().is_empty()
-                    && !matches!(self.room().mode, Some(Mode::Delete(..)))
-        })
-    }
-    pub(super) fn compact_composer(&self, g: &Geometry) -> bool {
-        self.live.is_some() && (g.w < 768 || self.shell.coarse)
-    }
-    pub(super) fn toolbar(&self, g: &Geometry) -> impl Iterator<Item = Control> {
-        use Control::*;
-        let show_code = (self.compact_composer(g) || g.field.width < 480)
-            && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)));
-        [
-            Some(Style(Key::Bold)),
-            Some(Style(Key::Italic)),
-            Some(Style(Key::Strike)),
-            Some(Style(Key::Code)),
-            Some(Mention),
-            Some(Spoiler),
-            show_code.then_some(CodeMode),
-            self.compact_composer(g).then_some(Format),
-        ]
-        .into_iter()
-        .flatten()
-    }
-    pub(super) fn button_step(&self, g: &Geometry) -> u32 {
-        if self.compact_composer(g) { 44 } else { 36 }
-    }
-    pub(super) fn button_columns(&self, g: &Geometry) -> u32 {
-        (g.field.width.saturating_sub(20) / self.button_step(g)).max(1)
-    }
-    pub(super) fn composer_buttons(&self, g: &Geometry) -> impl Iterator<Item = Control> {
-        use Control::*;
-        if self.room().language().is_some() {
-            return [Some(CodeMode), None, None, None, None]
-                .into_iter()
-                .flatten();
-        }
-        let code = !self.compact_composer(g)
-            && g.field.width >= 480
-            && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)));
-        let record =
-            self.live.is_some() && self.room().draft.body.is_empty() && self.recorder_available();
-        [
-            record.then_some(Record),
-            Some(Emoji),
-            self.gif_offered().then_some(Gif),
-            code.then_some(CodeMode),
-            (!self.compact_composer(g)).then_some(Format),
-        ]
-        .into_iter()
-        .flatten()
-    }
-    pub(super) fn grow_field(&self, g: &mut Geometry) {
-        let step = self.button_step(g);
-        let buttons = self.composer_buttons(g).count() as u32 + u32::from(self.show_send());
-        if step == 44 {
-            g.field.height += 8;
-            g.field.y -= 8;
-            g.text.y -= 4;
-            g.viewport.height = g.viewport.height.saturating_sub(8)
-        }
-        g.send = Rect::new(
-            g.field.x + g.field.width as i32 - 11 - step as i32,
-            g.field.y + (g.field.height as i32 - step as i32) / 2,
-            step,
-            step,
-        );
-        if self.live.is_some() {
-            g.text.x = g.field.x + if step == 44 { 58 } else { 55 };
-        }
-        let end = g.field.x + g.field.width as i32 - 16 - (buttons * step) as i32;
-        g.text.width = (end - g.text.x).max(0) as u32;
-        let count = if self.room().draft.body.is_empty() && g.text.width > 0 && g.text.width < 220 {
-            wrap(&self.composer_hint(), 15, g.text.width)
-                .take(2)
-                .count()
-                .max(1) as u32
-        } else {
-            self.room()
-                .draft
-                .lines(g.text, self.room().language().is_some())
-                .len() as u32
-        };
-        let dy = 22
-            * (count - 1)
-                .min(5)
-                .min(g.viewport.height.saturating_sub(40) / 22);
-        if self.shell.format || self.room().language().is_some() {
-            let tray = if self.shell.format && self.room().language().is_none() && step == 44 {
-                6 + step * (self.toolbar(g).count() as u32).div_ceil(self.button_columns(g))
-            } else {
-                32
-            };
-            g.viewport.height = g.viewport.height.saturating_sub(tray);
-            g.field.height += tray;
-            g.field.y -= tray as i32;
-        }
-        g.field.y -= dy as i32;
-        g.field.height += dy;
-        g.text.y -= dy as i32;
-        g.text.height += dy;
-        g.viewport.height = g.viewport.height.saturating_sub(dy);
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
         if self.shell.card.is_some() {
@@ -612,61 +522,6 @@ fn code_pointer_grid_and_copy_use_the_same_source_boundaries() {
     scene.point_editor(r.x + 45, r.y, true);
     scene.event(Event::Key(Key::Copy), 0);
     assert_eq!(scene.take_action(), Some(Action::Copy("界a\u{301}".into())));
-}
-
-#[test]
-fn live_toolbar_reflows_across_send_and_touch_disclosure() {
-    use Control::*;
-    for w in [320, 360, 479, 680, 980, 1280] {
-        let mut c = ChatScene::connected(w, 640, "Noc".into(), "Ja".into(), vec!["ogólny".into()]);
-        let buttons = |c: &ChatScene| {
-            c.controls()
-                .into_iter()
-                .filter(|(k, _)| {
-                    matches!(
-                        k,
-                        Attach
-                            | Emoji
-                            | Format
-                            | Style(_)
-                            | Record
-                            | CodeMode
-                            | Mention
-                            | Spoiler
-                            | Send
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        assert!(!buttons(&c).iter().any(|(k, _)| *k == Send));
-        if w < 768 {
-            assert!(c.geometry.text.width >= 130);
-            assert!(!buttons(&c).iter().any(|(k, _)| *k == Format));
-            c.activate(Attach);
-            c.event(Event::Key(Key::Enter), 0);
-            assert!(c.shell.format);
-        } else {
-            c.activate(Format);
-        }
-        for body in ["", "tekst"] {
-            c.event(Event::Text(body.into()), 0);
-            let all = buttons(&c);
-            assert!(all.iter().any(|(k, _)| *k == CodeMode));
-            assert!(all.iter().any(|(k, _)| *k == Attach));
-            assert_eq!(all.iter().any(|(k, _)| *k == Send), !body.is_empty());
-            for (i, (key, r)) in all.iter().enumerate() {
-                assert!(r.intersection(c.geometry.text).is_none(), "{key:?} at {w}");
-                assert_eq!(r.intersection(c.geometry.field), Some(*r), "{key:?} at {w}");
-                assert!(all[..i].iter().all(|(_, b)| r.intersection(*b).is_none()));
-                if w < 768 {
-                    assert_eq!((r.width, r.height), (44, 44))
-                }
-                c.event(Event::Move(r.x + 10, r.y + 10), 0);
-                assert_eq!(c.focus.hovered, Some(*key), "{w}");
-            }
-            assert_eq!(c.focus.focused, Some(Input));
-        }
-    }
 }
 
 impl ChatScene {
