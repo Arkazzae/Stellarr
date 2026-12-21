@@ -1031,17 +1031,9 @@ impl ChatScene {
             }
             Call(c) => self.call_action(c),
             Clip(i, n, part) => self.clip_activate(i, n, part),
-            Social => {
-                if let Some(voice) = &mut self.voice {
-                    if !voice.muted {
-                        voice.mute();
-                    }
-                    if voice.source().is_some() {
-                        voice.capture(None);
-                    }
-                }
-                self.open_social()
-            }
+            // The call carries on as it was, as the web's messages rail
+            // leaves it: the rail holds the call's dock.
+            Social => self.open_social(),
             Occupant(..) => {}
             Level(i) => {
                 if let Some(v) = &mut self.voice {

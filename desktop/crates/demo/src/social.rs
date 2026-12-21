@@ -674,21 +674,19 @@ impl ChatScene {
             }
             return None;
         }
-        if matches!(
-            view,
-            View::Prepared(_)
-                | View::Replacement(..)
-                | View::Safety(_)
-                | View::Changed(..)
-                | View::List(_)
-                | View::Invited(..)
-                | View::Conversation(..)
-        ) && let Some(v) = self
-            .voice
-            .as_mut()
-            .filter(|v| v.source() == Some(stellarr_client::voice::Source::Screen))
-        {
-            v.capture(None);
+        // A shared screen stops before the side shows a secret: a recovery
+        // key, a safety code, or an encrypted conversation with its PIN.
+        // The web stops nothing here. Lists and plain conversations leave
+        // the call as it was, the camera always.
+        let secret = match &view {
+            View::Prepared(_) | View::Replacement(..) | View::Safety(_) => true,
+            View::Conversation(list, id, _) => {
+                list.conversations.iter().any(|c| c.id == *id && !c.plain())
+            }
+            _ => false,
+        };
+        if secret && let Some(v) = self.voice.as_mut().filter(|v| v.sharing()) {
+            v.stop(stellarr_client::voice::Source::Screen);
         }
         if let View::Changed(id, encryption) = view {
             if let Some(c) = p.list.conversations.iter_mut().find(|c| c.id == id) {
@@ -2716,7 +2714,7 @@ mod tests {
     fn compact_social_voice_keeps_first_contact_and_shortcuts_reachable() {
         let mut scene = live_voice(320, 300);
         scene.activate(Control::Social);
-        assert!(scene.voice.as_ref().unwrap().muted);
+        assert!(!scene.voice.as_ref().unwrap().muted);
         // The call waits in the rail's drawer, as on the server side, and
         // no strip covers the side.
         assert_eq!(scene.voice_overlay(), None);
@@ -2751,6 +2749,25 @@ mod tests {
         scene.event(Event::Key(Key::VoiceLeave), 0);
         assert!(scene.voice.as_ref().unwrap().current.is_none());
         assert!(scene.social.open);
+    }
+
+    #[test]
+    fn the_messages_side_keeps_the_call_as_it_was() {
+        use stellarr_client::voice::Source;
+        let mut scene = live_voice(1280, 800);
+        let v = scene.voice.as_mut().unwrap();
+        v.capture(Some(Source::Camera));
+        v.capture(Some(Source::Screen));
+        scene.activate(Control::Social);
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::Refresh)));
+        scene.social_result(View::List(state()));
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.current.is_some() && !v.muted && v.camera() && v.sharing());
+        // An encrypted conversation stops a shared screen before its PIN
+        // and messages show; the microphone and camera stay.
+        scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.current.is_some() && !v.muted && v.camera() && !v.sharing());
     }
 
     #[test]
