@@ -52,6 +52,10 @@ fn stream(
 
 pub(super) fn choose(permit: Arc<Permit>, quality: u8) -> ResultWire<Capture> {
     let gst = producer()?;
+    // Without FFmpeg the share fails now, before the portal asks. Found
+    // missing after the choice, the portal's end would revoke the share
+    // unreported and its tile would wait for a picture forever.
+    command()?;
     let (capture, tx) = Capture::pipe(permit.clone(), 110);
     thread::Builder::new()
         .name("screen-portal".into())
