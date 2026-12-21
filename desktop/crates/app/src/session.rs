@@ -1265,6 +1265,18 @@ impl Session {
                         }
                     }
                     let known = self.ids.len();
+                    // A room no longer listed was deleted or hidden: its
+                    // counts and an unsent message go with it. The scene
+                    // moves off it if it was open, and the worker has
+                    // already left it.
+                    for (i, id) in self.ids.iter().enumerate() {
+                        if !layout.rooms.iter().any(|r| r.kind == "text" && r.id == *id) {
+                            self.unread[i] = 0;
+                            self.latest[i] = None;
+                            self.read[i] = None;
+                            self.attempts[i] = None;
+                        }
+                    }
                     for room in layout.rooms.iter().filter(|r| r.kind == "text") {
                         if !self.ids.contains(&room.id) {
                             self.ids.push(room.id.clone());
@@ -1275,6 +1287,7 @@ impl Session {
                         }
                     }
                     chat.navigation(layout, &self.ids);
+                    chat.unread(shown(&self.unread, self.open));
                     // A message may already wait for a channel just learned.
                     if self.ids.len() > known {
                         let here = self.servers.get(chat.active_server());

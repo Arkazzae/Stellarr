@@ -1368,7 +1368,31 @@ async fn native_settings() {
             matches!(v, ResultView::Moderated(View::ChannelDeleted))
         })
         .await;
-    reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
+    // The session goes on without starting over: the room leaves the
+    // layout, and the app moves to one still listed.
+    let next = std::cell::RefCell::new(String::new());
+    reader
+        .wait(|e, _| match e {
+            Event::Bootstrap { .. } => panic!("the session started over"),
+            Event::ChannelLayout {
+                layout,
+                context: Some(_),
+            } => {
+                assert!(layout.rooms.iter().all(|r| r.id != channel));
+                let room = layout.rooms.iter().find(|r| r.kind == "text");
+                next.replace(room.map(|r| r.id.clone()).unwrap_or_default());
+                true
+            }
+            _ => false,
+        })
+        .await;
+    let next = next.into_inner();
+    assert!(!next.is_empty());
+    assert!(reader.client.command(Command::Select(next.clone())));
+    reader.channel = next;
+    reader
+        .wait(|e, r| matches!(e, Event::Snapshot { channel_id, .. } if *channel_id == r.channel))
+        .await;
     assert_ne!(reader.channel, channel);
 }
 

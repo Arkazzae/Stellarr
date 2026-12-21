@@ -509,6 +509,13 @@ impl ChatScene {
     // Keep an explicit destination through each dialog transition, including
     // file selection, recorder review and scheduling. RetryUpload already owns
     // an immutable scope, root, uploaded IDs, caption and nonce.
+    /// Closes the list dialog when the room it works on was lost: its
+    /// answers would come back for a room no longer shown.
+    pub(crate) fn close_tools_of_lost_room(&mut self) {
+        if self.tools.is_open() || self.tools.busy {
+            self.tools = Tools::default();
+        }
+    }
     pub(crate) fn close_thread_tools(&mut self) {
         if self.tools.thread.is_some() || self.tools.thread_row.is_some() {
             self.tools = Tools::default()

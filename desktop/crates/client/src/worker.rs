@@ -900,6 +900,12 @@ impl Chat<'_> {
                                 disconnected = false;
                                 if let Some(next) = self.resync_navigation().await? { return Ok(Some(next)); }
                                 self.resume_direct().await?;
+                                // The room was lost meanwhile: the empty
+                                // subscription's own answer goes on from here.
+                                if self.leave_lost_room(&select)? {
+                                    transfer = None;
+                                    continue;
+                                }
                             }
                             joined = true;
                             social_dirty=true;
@@ -930,6 +936,10 @@ impl Chat<'_> {
                         Update::Event(name,data) if navigation::handles(&name) => {
                             if let Some(next) = self.navigation_event(&name, data).await? {
                                 return Ok(Some(next));
+                            }
+                            if self.leave_lost_room(&select)? {
+                                transfer = None;
+                                joined = false;
                             }
                         }
                         Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
@@ -1381,6 +1391,10 @@ impl Chat<'_> {
                         if self.refresh_layout(&mut updated).await? {
                             return Ok(Some(updated));
                         }
+                        if self.leave_lost_room(&select)? {
+                            transfer = None;
+                            joined = false;
+                        }
                         continue;
                     }
                     if let ResultView::Admin(chat_ops::admin::Panel::Ownership(
@@ -1406,12 +1420,20 @@ impl Chat<'_> {
                         ResultView::Moderated(chat_ops::moderation::View::ChannelDeleted)
                     ) {
                         let mut api = (*self.api).clone();
-                        let updated = api.bootstrap().await?;
+                        let mut updated = api.bootstrap().await?;
                         if updated.user.id != self.cache.scope().user_id {
                             return Err(ACCESS);
                         }
                         self.out.emit(Event::Chat(id, view)).await;
-                        return Ok(Some(updated));
+                        // The rest of the server stays as it is, a call too.
+                        if self.refresh_layout(&mut updated).await? {
+                            return Ok(Some(updated));
+                        }
+                        if self.leave_lost_room(&select)? {
+                            transfer = None;
+                            joined = false;
+                        }
+                        continue;
                     }
                     use crate::images::wallpaper::Refresh;
                     let update = match &view {
@@ -1538,9 +1560,12 @@ impl Chat<'_> {
                                     },
                                 )
                             });
-                        self.recent
-                            .push_front(std::mem::replace(&mut self.cache, next));
-                        self.recent.truncate(3);
+                        let left = std::mem::replace(&mut self.cache, next);
+                        // A room left for being lost keeps nothing to return to.
+                        if !left.scope().channel_id.is_empty() {
+                            self.recent.push_front(left);
+                            self.recent.truncate(3);
+                        }
                     }
                     rehydrate = !self.cache.is_empty();
                     self.reconcile(false).await?;

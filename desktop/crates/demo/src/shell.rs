@@ -187,6 +187,9 @@ pub(super) struct Shell {
     /// Escape in code mode, where Tab indents, arms the next Tab to leave
     /// the field instead, as the web's composer does.
     pub release_tab: bool,
+    /// The open room was lost and the scene moved to another: the app
+    /// selects the room then open as soon as the action slot is free.
+    pub reselect: bool,
     pub wrapped: crate::composer::LineMemo,
     pub roster: Option<bool>,
     pub search: bool,

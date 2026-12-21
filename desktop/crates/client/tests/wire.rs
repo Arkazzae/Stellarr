@@ -217,6 +217,11 @@ fn bootstrap_reads(server: &Server, reads: Value) -> (TcpStream, TcpStream) {
         json!({"username":"test","password":"dummy","keepSignedIn":false})
     );
     reply_bootstrap_reads(server, reads);
+    history_and_hub(server)
+}
+/// The first history read and the hub connection race. Returns them in
+/// that order.
+fn history_and_hub(server: &Server) -> (TcpStream, TcpStream) {
     let (a, b) = (server.accept(), server.accept());
     let mut start = [0; 9];
     let deadline = Instant::now() + LIMIT;
@@ -480,6 +485,113 @@ fn unread_boundary_follows_the_read_mark_and_leaving_marks_at_once() {
     assert_eq!(lines, [Some("2".into()), Some("3".into()), None]);
     assert!(counts.ends_with(&[1, 0, 0]), "{counts:?}");
     handle.join().unwrap();
+}
+
+#[test]
+fn a_lost_room_leaves_in_place_without_starting_over() {
+    let server = Server::new();
+    let (client, rx) = server.client(None);
+    let worker = std::thread::spawn(move || {
+        server.reply(server.accept(), "POST /api/auth/login", json!({}));
+        let user = json!({"id":"user","displayName":"Test"});
+        let srv = json!({"id":"srv","name":"Server"});
+        let voice = json!({"kind":"voice","id":"v","name":"Call"});
+        let other = json!({"kind":"text","id":"other","name":"Other"});
+        server.reply(
+            server.accept(),
+            "GET /api/bootstrap",
+            json!({"user":user.clone(),"server":srv.clone(),
+            "channels":[voice.clone(),{"kind":"text","id":"general","name":"General"},other.clone()]}),
+        );
+        let (history, hub) = history_and_hub(&server);
+        server.reply(
+            history,
+            "GET /api/channels/general/messages",
+            json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+        );
+        let mut ws = server.join(hub);
+        let quiet = |cursor: &str| json!({"changes":[],"nextCursor":cursor,"hasMore":false,"resetRequired":false});
+        server.reply(
+            server.accept(),
+            "GET /api/channels/general/messages/sync?after=1",
+            quiet("1"),
+        );
+        // Another admin deletes the open room. That is no reordering, so the
+        // worker reads the server again, and only that.
+        ws.send(Message::text(json!({"type":"event","name":"ChannelLayoutChanged",
+            "data":{"serverId":"srv","channels":[{"id":"v","sectionId":null},{"id":"other","sectionId":null}]}}).to_string()))
+        .unwrap();
+        server.reply(
+            server.accept(),
+            "GET /api/bootstrap",
+            json!({"user":user,"server":srv,"channels":[voice,other]}),
+        );
+        // The app moves to the room left, on the same connection.
+        let call: Value = loop {
+            let frame = ws.read().unwrap();
+            if frame.is_text() {
+                break serde_json::from_str(frame.to_text().unwrap()).unwrap();
+            }
+        };
+        let id = call["id"].clone();
+        assert_eq!(
+            (&call["method"], &call["args"]),
+            (&json!("JoinChannel"), &json!(["other"]))
+        );
+        ws.send(Message::text(
+            json!({"type":"result","id":id,"value":null}).to_string(),
+        ))
+        .unwrap();
+        let mut row = message("7");
+        row["channelId"] = json!("other");
+        server.reply(
+            server.accept(),
+            "GET /api/channels/other/messages",
+            json!({"messages":[row],"syncCursor":"7","nextCursor":null}),
+        );
+        server.reply(
+            server.accept(),
+            "GET /api/channels/other/messages/sync?after=7",
+            quiet("7"),
+        );
+        ws.send(Message::text(
+            json!({"type":"event","name":"SessionEnded","data":{}}).to_string(),
+        ))
+        .unwrap()
+    });
+    let deadline = Instant::now() + LIMIT;
+    let mut starts = 0;
+    let mut moved = false;
+    let mut rows = Vec::new();
+    loop {
+        match channel_event(&client, &rx, deadline) {
+            Event::Bootstrap { channels, .. } => {
+                starts += 1;
+                assert_eq!(channels.len(), 2);
+            }
+            Event::ChannelLayout {
+                layout,
+                context: Some(_),
+            } => {
+                assert!(layout.rooms.iter().all(|r| r.id != "general"));
+                // The lost room is refused; the one left is not.
+                assert!(client.command(Command::Select("general".into())));
+                assert!(client.command(Command::Select("other".into())));
+                moved = true;
+            }
+            Event::Snapshot { messages, .. } if !messages.is_empty() => {
+                rows = messages.iter().map(|m| m.content.clone()).collect();
+            }
+            Event::Ended(_) => break,
+            _ => {}
+        }
+    }
+    worker.join().unwrap();
+    // One start for the whole session: the call and every service it runs
+    // went on through the loss.
+    assert_eq!(starts, 1);
+    assert!(moved);
+    assert_eq!(rows, ["7"]);
 }
 
 #[test]

@@ -300,7 +300,13 @@ impl ChatScene {
     /// another one go out as soon as the slot is free, so an answer that
     /// queues a request hands it out without waiting for input.
     pub fn take_action(&mut self) -> Option<Action> {
+        if matches!(self.action, Some(Action::Select(_))) {
+            self.shell.reselect = false;
+        }
         if self.action.is_none() {
+            if std::mem::take(&mut self.shell.reselect) {
+                return Some(Action::Select(self.active));
+            }
             self.flush_sheet();
         }
         self.action.take()

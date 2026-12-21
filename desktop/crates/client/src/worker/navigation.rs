@@ -116,6 +116,28 @@ impl Chat<'_> {
         }
     }
 
+    /// Leaves the open room when the viewer can no longer read it: the
+    /// subscription moves to no room, unsaved rows are dropped, and nothing
+    /// is published until the app selects a room it still shows. True when
+    /// the room was left.
+    pub(super) fn leave_lost_room(
+        &mut self,
+        select: &tokio::sync::watch::Sender<String>,
+    ) -> ResultWire<bool> {
+        if self.channel().is_empty() || self.ids.iter().any(|id| id == self.channel()) {
+            return Ok(false);
+        }
+        self.save_at = None;
+        self.authorized = false;
+        select.send(String::new()).map_err(|_| NETWORK)?;
+        let scope = Scope {
+            channel_id: String::new(),
+            ..self.cache.scope().clone()
+        };
+        self.cache = load(None, scope);
+        Ok(true)
+    }
+
     pub(super) async fn refresh_layout(&mut self, data: &mut Bootstrap) -> ResultWire<bool> {
         if data.user.id != self.cache.scope().user_id {
             return Err(ACCESS);
@@ -126,11 +148,19 @@ impl Chat<'_> {
             .filter(|r| r.kind == "text")
             .map(|r| r.channel.id.clone())
             .collect();
-        if self.ids.is_empty() != ids.is_empty() || self.ids.iter().any(|id| !ids.contains(id)) {
-            // Recreate the subscription and all caches after losing a room.
-            // Retain only transcripts we can still read before republishing.
+        if self.ids.is_empty() != ids.is_empty() {
+            // Gaining the first room or losing the last one changes what the
+            // subscription holds: start again from this read.
             retain(self.dir.as_deref(), self.cache.scope(), &ids).map_err(|_| DISK_ERROR)?;
             return Ok(true);
+        }
+        if self.ids.iter().any(|id| !ids.contains(id)) {
+            // A room the viewer can no longer read goes in place, so a call,
+            // the open dialogs and every draft stay: its transcript leaves the
+            // disk and memory, and the scene hides it. An open room that went
+            // is left by `leave_lost_room`.
+            retain(self.dir.as_deref(), self.cache.scope(), &ids).map_err(|_| DISK_ERROR)?;
+            self.recent.retain(|c| ids.contains(&c.scope().channel_id));
         }
         self.ids = ids;
         self.layout = order::navigation(data);

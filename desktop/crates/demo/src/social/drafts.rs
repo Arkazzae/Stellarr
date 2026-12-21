@@ -251,4 +251,84 @@ mod tests {
         assert!(!scene.social.parked.contains_key("dm"));
         assert!(scene.social.parked.contains_key("a"));
     }
+
+    #[test]
+    fn a_lost_channel_leaves_the_drafts_the_dialog_and_the_call() {
+        use crate::chat_ops::sheet::{Pane, Scope};
+        use std::sync::Arc;
+        use stellarr_client::chat_ops::{
+            Op, ResultView,
+            admin::{Request, Room, order::Layout},
+        };
+        let layout = |rooms: &[(&str, &str)]| {
+            Arc::new(Layout {
+                rooms: rooms
+                    .iter()
+                    .map(|(id, kind)| Room {
+                        id: (*id).into(),
+                        kind: (*kind).into(),
+                        name: (*id).into(),
+                        section_id: None,
+                        topic: String::new(),
+                        user_limit: 0,
+                    })
+                    .collect(),
+                sections: vec![],
+            })
+        };
+        let ids = ["ogólny".to_owned(), "podróże".to_owned()];
+        let mut scene = chat();
+        scene.composer_permissions(vec!["administrator".into()]);
+        scene.voice = Some(stellarr_client::voice::fixture());
+        scene.navigation(
+            layout(&[
+                ("ogólny", "text"),
+                ("podróże", "text"),
+                ("Przy ognisku", "voice"),
+            ]),
+            &ids,
+        );
+        // A direct draft waits while the server side shows.
+        social(&mut scene);
+        open(&mut scene, "a");
+        scene.event(Event::Text("do Leona".into()), 0);
+        assert!(scene.navigate(&Button::ExitRail));
+        // A draft in each room, a call and the server's settings.
+        scene.rooms[0].draft.body = "w ogólnym".into();
+        scene.rooms[1].draft.body = "w podróżach".into();
+        scene.voice.as_mut().unwrap().current = Some(0);
+        assert!(scene.open_server_settings(Pane::Overview));
+        let read = Action::Chat(0, Op::Admin(Request::Sheet));
+        let mut sent = vec![];
+        while let Some(action) = scene.take_action() {
+            sent.push(action);
+        }
+        assert!(sent.contains(&read));
+        // Another admin deletes the open room.
+        scene.navigation(
+            layout(&[("podróże", "text"), ("Przy ognisku", "voice")]),
+            &ids,
+        );
+        assert_eq!(scene.active, 1);
+        assert_eq!(scene.take_action(), Some(Action::Select(1)));
+        // The settings' read went through the lost room and is answered
+        // there; the sheet reads again through the room shown now.
+        scene.chat_result(0, ResultView::Error("Brak dostępu do kanału."));
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Chat(1, Op::Admin(Request::Sheet)))
+        );
+        assert!(scene.rooms[0].draft.body.is_empty() && scene.rooms[0].messages.is_empty());
+        assert_eq!(scene.rooms[1].draft.body, "w podróżach");
+        assert_eq!(scene.voice.as_ref().unwrap().current, Some(0));
+        assert!(matches!(
+            scene.sheet_target(),
+            Some((Scope::Server, Pane::Overview, ..))
+        ));
+        // The direct conversation comes back with its draft.
+        scene.close_server_settings();
+        social(&mut scene);
+        open(&mut scene, "a");
+        assert_eq!(scene.social.field.body, "do Leona");
+    }
 }

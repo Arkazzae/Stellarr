@@ -325,6 +325,9 @@ pub(crate) struct Sheet {
     pane: Pane,
     /// The connection the sheet's requests went to.
     chat: usize,
+    /// The room the sheet's requests went through before it was lost: the
+    /// answers to what was sent then still come back under it.
+    moved_from: Option<usize>,
     queue: std::collections::VecDeque<Wait>,
     outbox: std::collections::VecDeque<(Wait, Op)>,
     context: Option<Box<Context>>,
@@ -497,8 +500,10 @@ impl ChatScene {
         }
         self.stop_sound();
         let mut queue = std::mem::take(&mut self.sheet.queue);
+        let mut moved_from = self.sheet.moved_from;
         if self.sheet.chat != self.active {
             queue.clear();
+            moved_from = None;
         }
         // Reads fill any sheet on this server; what was sent to save, make
         // or join answers the dialog that sent it, never this one.
@@ -516,6 +521,7 @@ impl ChatScene {
             scope,
             parent: parent || (keep && old.parent),
             chat: self.active,
+            moved_from,
             queue,
             kind: "text",
             ..Sheet::default()
@@ -552,6 +558,7 @@ impl ChatScene {
         let queue = std::mem::take(&mut self.sheet.queue);
         self.sheet = Sheet {
             chat: self.sheet.chat,
+            moved_from: self.sheet.moved_from,
             queue,
             ..Sheet::default()
         };
@@ -809,6 +816,39 @@ impl ChatScene {
             }
         }
     }
+    /// Reads the sheet again when the rail no longer holds the channel or
+    /// section it is open on; the answer closes it with a word on why.
+    pub(crate) fn recheck_sheet_scope(
+        &mut self,
+        layout: &stellarr_client::chat_ops::admin::order::Layout,
+    ) {
+        if !self.sheet.open {
+            return;
+        }
+        let gone = match &self.sheet.scope {
+            Scope::Channel(id) => !layout.rooms.iter().any(|r| r.id == *id),
+            Scope::Section(id) => !layout.sections.iter().any(|x| x.id == *id),
+            _ => false,
+        };
+        if gone {
+            self.reload_sheet();
+        }
+    }
+    /// Moves an open sheet off the room it went through when that room is
+    /// lost: what it sends next goes through the room shown now, and what
+    /// it sent before is answered under the old room and only reads again.
+    pub(crate) fn move_sheet_off_lost_room(&mut self, lost: usize, now: usize) {
+        if self.sheet.chat != lost {
+            return;
+        }
+        self.sheet.chat = now;
+        if !self.sheet.queue.is_empty() {
+            self.sheet.moved_from = Some(lost);
+        }
+        for wait in &mut self.sheet.queue {
+            *wait = Wait::Stale;
+        }
+    }
     /// Reads everything again. Lists stay on screen until the answer.
     fn reload_sheet(&mut self) {
         if !self.sheet.outbox.iter().any(|o| o.0 == Wait::Load) {
@@ -818,20 +858,22 @@ impl ChatScene {
     /// Takes the answer to a request the sheet sent; anything else is left
     /// for the list dialogs.
     pub(super) fn sheet_result(&mut self, i: usize, result: ResultView) -> Option<ResultView> {
-        if self.sheet.chat != i {
+        if self.sheet.chat != i && self.sheet.moved_from != Some(i) {
             return Some(result);
         }
         let Some(wait) = self.sheet.queue.pop_front() else {
             return Some(result);
         };
+        if self.sheet.queue.is_empty() {
+            self.sheet.moved_from = None;
+        }
         if !self.sheet.open {
             return None;
         }
         if wait == Wait::Stale {
-            // What an earlier dialog changed shows in a fresh read.
-            if !matches!(result, ResultView::Error(_)) {
-                self.reload_sheet();
-            }
+            // What an earlier dialog changed, or a read that went through a
+            // lost room, shows in a fresh read.
+            self.reload_sheet();
             return None;
         }
         let s = &mut self.sheet;

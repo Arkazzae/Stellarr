@@ -79,8 +79,16 @@ impl ChatScene {
             return false;
         }
         let mut queue = std::mem::take(&mut self.sheet.queue);
+        let mut moved_from = self.sheet.moved_from;
         if self.sheet.chat != self.active {
             queue.clear();
+            moved_from = None;
+        }
+        // What an earlier dialog sent answers that dialog, never this one.
+        for wait in &mut queue {
+            if !matches!(wait, Wait::Load | Wait::List(_)) {
+                *wait = Wait::Stale;
+            }
         }
         self.close_sound();
         self.stop_sound();
@@ -89,6 +97,7 @@ impl ChatScene {
             scope,
             pane: Pane::Room,
             chat: self.active,
+            moved_from,
             queue,
             kind: "text",
             ..Sheet::default()

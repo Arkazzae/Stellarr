@@ -67,6 +67,13 @@ impl ChatScene {
 
     pub fn navigation(&mut self, layout: Arc<Layout>, ids: &[String]) {
         self.shell.access_scope = crate::accessibility::fresh_scope();
+        // Rooms listed before and missing now were deleted or hidden.
+        let listed = if self.shell.navigation.is_some() {
+            self.shell.order.clone()
+        } else {
+            vec![]
+        };
+        self.recheck_sheet_scope(&layout);
         let mut groups = vec![
             Section {
                 key: SectionKey::Text,
@@ -156,6 +163,11 @@ impl ChatScene {
         });
         self.channel_order(order, voice);
         self.retain_threads();
+        let lost: Vec<_> = listed
+            .into_iter()
+            .filter(|i| !self.shell.order.contains(i))
+            .collect();
+        self.forget_lost_rooms(&lost);
         self.shell.collapsed = folded;
         self.shell.rail_y =
             offset.min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
@@ -164,6 +176,54 @@ impl ChatScene {
         }
         self.close_stale_channel_menu();
         self.refresh();
+    }
+    /// Rooms the viewer can no longer read leave the scene in place, so a
+    /// call, open dialogs and every other draft stay: their rows, drafts and
+    /// unsent messages go. Losing the open room moves to the first one left
+    /// in the rail.
+    fn forget_lost_rooms(&mut self, lost: &[usize]) {
+        let height = self.geometry.viewport.height;
+        for &i in lost {
+            if let Some(room) = self.rooms.get_mut(i) {
+                *room = Room {
+                    code: None,
+                    messages: Vec::new(),
+                    timeline: Timeline::new(&[], height),
+                    draft: Draft::default(),
+                    mode: None,
+                };
+            }
+            if let Some(l) = &mut self.live
+                && let Some(pending) = l.pending.get_mut(i)
+            {
+                *pending = None;
+            }
+            if let Some(n) = self.shell.unread.get_mut(i) {
+                *n = 0;
+            }
+        }
+        if !lost.contains(&self.active) {
+            return;
+        }
+        let Some(&next) = self.shell.order.first() else {
+            return;
+        };
+        if let Some(l) = &mut self.live {
+            l.reading.leave();
+            l.older = false;
+            l.notice.clear();
+            l.status = "Synchronizacja…".into();
+        }
+        self.typing.clear();
+        self.gifs.close();
+        self.close_tools_of_lost_room();
+        self.move_sheet_off_lost_room(self.active, next);
+        self.active = next;
+        if matches!(self.focus.focused, Some(Channel(i)) if lost.contains(&i)) {
+            self.focus.focused = Some(Input);
+        }
+        self.shell.reselect = true;
+        self.relayout();
     }
     /// The layout room behind a channel or voice row.
     pub(in crate::shell) fn rail_room(
