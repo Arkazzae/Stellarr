@@ -845,6 +845,9 @@ fn typing_notices_cross_only_the_active_websocket_and_carry_no_draft() {
 fn rail_marks_known_text_channels_read_and_drops_other_ids() {
     let server = Server::new();
     let (client, rx) = server.client(None);
+    // The session ends once the receipt's answer has been seen, so the end
+    // cannot overtake it.
+    let (seen, wait) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         let (history, hub) = bootstrap(&server);
         server.reply(
@@ -864,6 +867,7 @@ fn rail_marks_known_text_channels_read_and_drops_other_ids() {
             "PUT /api/channels/general/read",
             json!({"channelId":"general","lastReadAt":"2025-01-01T11:00:00Z"}),
         );
+        let _ = wait.recv_timeout(LIMIT);
         ws.send(Message::text(
             json!({"type":"event","name":"SessionEnded","data":{}}).to_string(),
         ))
@@ -878,7 +882,10 @@ fn rail_marks_known_text_channels_read_and_drops_other_ids() {
                     assert!(client.command(Command::MarkRead(id.into())))
                 }
             }
-            Event::Unread(id, 0) if id == "general" => cleared = true,
+            Event::Unread(id, 0) if id == "general" => {
+                cleared = true;
+                let _ = seen.send(());
+            }
             Event::Ended(_) => break,
             _ => {}
         }
