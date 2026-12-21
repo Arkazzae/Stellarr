@@ -1,0 +1,392 @@
+//! Text off scale 1, until masks baked at device sizes take its place: the
+//! web's Outfit, unpacked from its WOFF2 files by tools/bake-outfit.mjs and
+//! rasterized by swash at the device size. The baked cut still gives every
+//! advance, so widths, line breaks and carets stay those of scale 1; only
+//! the ink comes from here. [glyph] is the one way in.
+use crate::paint::{Color, Rect, Surface};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use swash::{
+    FontRef,
+    scale::{Render, ScaleContext, Source},
+    shape::ShapeContext,
+    text::Script,
+    zeno::{Format, Vector},
+};
+
+use super::fallback::OUTFIT;
+
+/// Keeps these masks apart from other makers' in the atlas.
+const TAG: u64 = 0x5465_7874 << 32;
+
+/// A glyph's coverage at one device size and pen phase, placed from the
+/// pen and the baseline in device pixels.
+struct Ink {
+    left: i32,
+    top: i32,
+    width: u32,
+    height: u32,
+    alpha: Vec<u8>,
+}
+
+struct Fonts {
+    faces: [FontRef<'static>; 2],
+    context: ScaleContext,
+    shaper: ShapeContext,
+    inks: HashMap<u64, Option<Rc<Ink>>>,
+}
+
+/// The CSS size and weight the cut `source` was baked at, and whether it
+/// has tabular figures.
+fn face(source: u32) -> (f32, f32, bool) {
+    let source = (source as usize).min(super::FACES.len() - 1);
+    let (half, weight) = super::FACES[source];
+    (
+        f32::from(half) / 2.,
+        f32::from(weight),
+        source == usize::from(super::TABULAR),
+    )
+}
+
+thread_local! {
+    static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
+}
+
+/// Draws the baked character `ch` of the cut `source` with its pen at `pen`
+/// in 1/64 logical pixels, on the line box at `y`, at the surface's scale.
+/// The pen lands on the nearest quarter of a device pixel and the baseline
+/// on a whole one, as the browser places text.
+pub(super) fn glyph(surface: &mut Surface, pen: i64, y: i32, ch: char, source: u32, color: Color) {
+    // A character the bake lacks, a tab or a line break among them, takes
+    // its space, which has no ink.
+    if ch == ' ' || !((' '..='~').contains(&ch) || super::extended_index(ch).is_some()) {
+        return;
+    }
+    let scale = f64::from(surface.scale());
+    let (size, weight, tabular) = face(source);
+    let px = f64::from(size) * scale;
+    let quarter = (pen as f64 * scale / 16.).round() as i64;
+    let (x, phase) = (quarter >> 2, (quarter & 3) as u32);
+    let baseline = ((f64::from(y) + line_baseline(size)) * scale).round() as i64;
+    let key = u64::from(ch)
+        | u64::from(source) << 21
+        | u64::from(phase) << 26
+        | ((px * 64.).round() as u64) << 28;
+    let tabular = tabular && ch.is_ascii_digit();
+    let Some(ink) = ink(key, ch, px as f32, weight, tabular, phase) else {
+        return;
+    };
+    let clamp = |v: i64| v.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+    let rect = Rect::new(
+        clamp(x + i64::from(ink.left)),
+        clamp(baseline - i64::from(ink.top)),
+        ink.width,
+        ink.height,
+    );
+    surface.device_mask(rect, (TAG, key), color, || ink.alpha.clone());
+}
+
+/// Where the bake puts the baseline in a line box, in whole logical
+/// pixels as tools/bake-font.mjs rounds it: runs of two sizes that share
+/// a baseline at scale 1 then share it at every scale.
+fn line_baseline(size: f32) -> f64 {
+    (4. + 0.77 * f64::from(size)).round()
+}
+
+/// The rasterized glyph `key` names, made once per thread.
+fn ink(key: u64, ch: char, px: f32, weight: f32, tabular: bool, phase: u32) -> Option<Rc<Ink>> {
+    FONTS.with_borrow_mut(|slot| {
+        let fonts = slot.get_or_insert_with(|| Fonts {
+            faces: OUTFIT.map(|data| FontRef::from_index(data, 0).expect("Outfit")),
+            context: ScaleContext::new(),
+            shaper: ShapeContext::new(),
+            inks: HashMap::new(),
+        });
+        if let Some(ink) = fonts.inks.get(&key) {
+            return ink.clone();
+        }
+        // Text of many sizes and scales over a long session stays bounded.
+        if fonts.inks.len() >= 8192 {
+            fonts.inks.clear();
+        }
+        let ink = rasterize(fonts, ch, px, weight, tabular, phase).map(Rc::new);
+        fonts.inks.insert(key, ink.clone());
+        ink
+    })
+}
+
+/// The glyph the web draws for `ch`: from the Latin subset first, then the
+/// rest, as the browser's unicode-range picks, and with `tabular` the
+/// digit CSS `font-variant-numeric: tabular-nums` substitutes.
+fn lookup(fonts: &mut Fonts, ch: char, tabular: bool) -> Option<(FontRef<'static>, u16)> {
+    let (face, id) = fonts.faces.iter().find_map(|face| {
+        let id = face.charmap().map(ch);
+        (id != 0).then_some((*face, id))
+    })?;
+    if !tabular {
+        return Some((face, id));
+    }
+    let mut shaper = fonts
+        .shaper
+        .builder(face)
+        .script(Script::Latin)
+        .features(&[("tnum", 1)])
+        .build();
+    shaper.add_str(ch.encode_utf8(&mut [0; 4]));
+    let mut figure = id;
+    shaper.shape_with(|cluster| {
+        if let Some(g) = cluster.glyphs.first() {
+            figure = g.id;
+        }
+    });
+    Some((face, figure))
+}
+
+fn rasterize(
+    fonts: &mut Fonts,
+    ch: char,
+    px: f32,
+    weight: f32,
+    tabular: bool,
+    phase: u32,
+) -> Option<Ink> {
+    let (face, id) = lookup(fonts, ch, tabular)?;
+    let mut scaler = fonts
+        .context
+        .builder(face)
+        .size(px)
+        .hint(false)
+        .variations(&[(*b"wght", weight)])
+        .build();
+    let image = Render::new(&[Source::Outline])
+        .format(Format::Alpha)
+        .offset(Vector::new(phase as f32 / 4., 0.))
+        .render(&mut scaler, id)?;
+    let p = image.placement;
+    Some(Ink {
+        left: p.left,
+        top: p.top,
+        width: p.width,
+        height: p.height,
+        alpha: image.data,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each cut's advances, from the font at its size and weight, match
+    /// the baked ones, tabular figures included: the conversion kept the
+    /// outlines and [face] names the cuts right.
+    #[test]
+    fn the_font_matches_every_baked_cut() {
+        let mut fonts = Fonts {
+            faces: OUTFIT.map(|data| FontRef::from_index(data, 0).unwrap()),
+            context: ScaleContext::new(),
+            shaper: ShapeContext::new(),
+            inks: HashMap::new(),
+        };
+        for (source, cut) in super::super::CUTS.iter().enumerate() {
+            let (size, weight, tabular) = face(source as u32);
+            for ch in super::super::CHARACTERS.chars() {
+                let tabular = tabular && ch.is_ascii_digit();
+                let (font, id) = lookup(&mut fonts, ch, tabular).expect("in the font");
+                let coords: Vec<_> = font
+                    .variations()
+                    .normalized_coords(&[(*b"wght", weight)])
+                    .collect();
+                let advance = font.glyph_metrics(&coords).scale(size).advance_width(id);
+                let baked = super::super::advance(cut, ch) as f32 / 64.;
+                assert!(
+                    (advance - baked).abs() <= 0.02,
+                    "{ch:?} in cut {source}: {advance} by the font, {baked} baked"
+                );
+            }
+        }
+    }
+
+    /// Rasterized at 1×, each cut carries the ink of its masks, which come
+    /// from the browser's page text, within 6 %: text at the device size
+    /// reads as heavy as the web's. On 21 December the cuts ranged from
+    /// 0.949 (13 px at 550 and 600) to 1.025 (10 px at 700).
+    #[test]
+    fn device_ink_weighs_as_the_baked_masks() {
+        let mut fonts = Fonts {
+            faces: OUTFIT.map(|data| FontRef::from_index(data, 0).unwrap()),
+            context: ScaleContext::new(),
+            shaper: ShapeContext::new(),
+            inks: HashMap::new(),
+        };
+        let mut worst = (1., 0);
+        for (source, cut) in super::super::CUTS.iter().enumerate() {
+            let (size, weight, tabular) = face(source as u32);
+            let (mut ours, mut baked) = (0u64, 0u64);
+            for ch in super::super::CHARACTERS.chars().filter(|c| *c != ' ') {
+                let tabular = tabular && ch.is_ascii_digit();
+                let ink = rasterize(&mut fonts, ch, size, weight, tabular, 0).unwrap();
+                ours += ink.alpha.iter().map(|&a| u64::from(a)).sum::<u64>();
+                let place = cut.glyphs[super::super::index(ch)].places[0];
+                baked += place.mask(cut).iter().map(|&a| u64::from(a)).sum::<u64>();
+            }
+            let ratio = ours as f64 / baked as f64;
+            println!("cut {source}, {size} px at {weight}: {ratio:.3} of the baked ink");
+            if (ratio - 1.).abs() > (worst.0 - 1f64).abs() {
+                worst = (ratio, source);
+            }
+        }
+        assert!(
+            (worst.0 - 1.).abs() <= 0.06,
+            "cut {} has {:.3} of the baked ink",
+            worst.1,
+            worst.0
+        );
+    }
+
+    /// Rows with any ink, as a top and an end, in device pixels.
+    fn ink_rows(s: &Surface) -> Option<(i32, i32)> {
+        rows_over(s, 0)
+    }
+
+    /// Rows with a pixel of more than `alpha`, as a top and an end.
+    fn rows_over(s: &Surface, alpha: u8) -> Option<(i32, i32)> {
+        let width = s.device_width() as usize * 4;
+        let rows: Vec<_> = s
+            .pixels()
+            .chunks_exact(width)
+            .enumerate()
+            .filter(|(_, row)| row.as_chunks::<4>().0.iter().any(|p| p[3] > alpha))
+            .map(|(y, _)| y as i32)
+            .collect();
+        Some((*rows.first()?, rows.last()? + 1))
+    }
+
+    /// Every baked cut as text.rs resolves it, untracked.
+    fn every_font() -> impl Iterator<Item = (u32, super::super::Font)> {
+        (0..super::super::FONT_CUTS).map(|source| {
+            let (half, _) = super::super::FACES[source as usize];
+            let font = super::super::Font {
+                source,
+                cut: &super::super::CUTS[source as usize],
+                size: u32::from(half) / 2,
+                track: 0,
+            };
+            (source, font)
+        })
+    }
+
+    fn draw(s: &mut Surface, x: i32, y: i32, text: &str, font: super::super::Font) {
+        let white = Color::rgb(255, 255, 255);
+        super::super::draw_with(s, i64::from(x) << 6, y, text, font, white);
+    }
+
+    /// At scale 2 each letter's ink ends where the bake's ends at 1, twice
+    /// as far down: the baseline is the bake's. Its top may sit a logical
+    /// pixel apart, since the bake's tops fill whole rows where the
+    /// outline's do not: a 13 px capital is 9.1 px tall and takes ten
+    /// solid rows there. The rows compared are those of solid ink.
+    #[test]
+    fn device_text_keeps_the_baked_baseline() {
+        let mut off = Vec::new();
+        for (source, font) in every_font() {
+            for text in ["H", "x", "g", "y", "É", "ą", "|", "0", "7"] {
+                let mut one = Surface::new(48, 48);
+                draw(&mut one, 2, 3, text, font);
+                let mut two = Surface::scaled(48, 48, 2.);
+                draw(&mut two, 2, 3, text, font);
+                let (Some((top, end)), Some((top2, end2))) =
+                    (rows_over(&one, 96), rows_over(&two, 96))
+                else {
+                    panic!("{text:?} in cut {source} drew nothing");
+                };
+                if (top2 - 2 * top).abs() > 2 || (end2 - 2 * end).abs() > 1 {
+                    off.push(format!(
+                        "{text:?} in cut {source}: rows {top}..{end} at 1, {top2}..{end2} at 2"
+                    ));
+                }
+            }
+        }
+        assert!(off.is_empty(), "{}", off.join("\n"));
+    }
+
+    /// Two cuts set on one baseline at scale 1, the smaller drawn lower by
+    /// the difference of their baselines, stay on one at every scale.
+    #[test]
+    fn device_text_of_two_sizes_shares_a_baseline() {
+        let (_, body) = every_font().nth(3).unwrap();
+        let line = |font: super::super::Font| {
+            let (half, _) = super::super::FACES[font.source as usize];
+            line_baseline(f32::from(half) / 2.) as i32
+        };
+        for (source, font) in every_font() {
+            for scale in [1., 1.25, 1.5, 2.] {
+                // H stands on the baseline: its ink ends there.
+                let end = |font, y| {
+                    let mut s = Surface::scaled(48, 64, scale);
+                    draw(&mut s, 2, y, "H", font);
+                    ink_rows(&s).unwrap().1
+                };
+                let lower = 10 + line(body) - line(font);
+                assert_eq!(
+                    end(font, lower),
+                    end(body, 10),
+                    "cut {source} beside cut 3 at {scale}"
+                );
+            }
+        }
+    }
+
+    /// Tabs and line breaks take a space and other controls nothing, at
+    /// every scale, as the bake has them.
+    #[test]
+    fn device_text_spaces_tabs_and_hides_controls() {
+        let white = Color::rgb(255, 255, 255);
+        let rects = |text: &str| {
+            let mut s = Surface::scaled_recorder(200, 40, 1.5, 8192);
+            super::super::draw(&mut s, 0, 0, text, 15, white);
+            s.commands().iter().map(|c| c.rect).collect::<Vec<_>>()
+        };
+        assert!(rects("\t\r\u{7}\u{1b}\u{7f}\0").is_empty());
+        assert_eq!(rects("a\tb"), rects("a b"));
+        assert_eq!(rects("a\u{7}\u{1b}b"), rects("ab"));
+    }
+
+    #[test]
+    fn device_text_lands_on_device_pixels_with_scale_1_layout() {
+        const TEXT: &str = "Zażółć gęślą jaźń 0123";
+        for ((source, font), scale) in every_font().flat_map(|f| [1.25, 1.5, 2.].map(|s| (f, s))) {
+            let mut cpu = Surface::scaled(260, 48, scale);
+            let mut rec = Surface::scaled_recorder(260, 48, scale, 8192);
+            for s in [&mut cpu, &mut rec] {
+                draw(s, 3, 2, TEXT, font);
+            }
+            // Recorded masks replay onto the CPU picture exactly.
+            let mut replay = Surface::scaled(260, 48, scale);
+            let (atlas, stride, _) = rec.atlas();
+            for c in rec.commands() {
+                let (x, y) = c.mask.unwrap();
+                let mut bytes = Vec::new();
+                for row in y..y + c.rect.height {
+                    let at = (row * stride + x) as usize;
+                    bytes.extend_from_slice(&atlas[at..at + c.rect.width as usize]);
+                }
+                replay.device_mask(c.rect, (0, 0), c.color, || bytes);
+            }
+            assert!(cpu.pixels() == replay.pixels(), "cut {source} at {scale}");
+            // The ink spans the scaled width of the text, nothing more.
+            let width = super::super::measured(TEXT, font);
+            let right = rec
+                .commands()
+                .iter()
+                .map(|c| c.rect.x + c.rect.width as i32)
+                .max()
+                .unwrap();
+            let left = rec.commands().iter().map(|c| c.rect.x).min().unwrap();
+            let start = (3. * f64::from(scale)) as i32;
+            let end = ((3 + width) as f64 * f64::from(scale)).round() as i32;
+            assert!(
+                left >= start - 1 && right <= end + 2,
+                "cut {source} at {scale}: {left}..{right} for {start}..{end}"
+            );
+        }
+    }
+}

@@ -4640,6 +4640,7 @@ name = "stellarr-ui"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "swash",
  "unicode-segmentation",
  "unicode-width",
 ]

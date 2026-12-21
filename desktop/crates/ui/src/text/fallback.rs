@@ -43,8 +43,9 @@ pub fn clear_cache() {
 }
 
 /// The web's Outfit, unpacked from its WOFF2 files by
-/// tools/bake-outfit.mjs, for a system that has no fonts of its own.
-static OUTFIT: [&[u8]; 2] = [
+/// tools/bake-outfit.mjs: drawn off scale 1 by [super::device], and the
+/// face of a system that has no fonts of its own.
+pub(super) static OUTFIT: [&[u8]; 2] = [
     include_bytes!("outfit-latin.ttf"),
     include_bytes!("outfit-latin-ext.ttf"),
 ];
