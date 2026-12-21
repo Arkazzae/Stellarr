@@ -224,7 +224,7 @@ impl ChatScene {
                     tr_fmt!(
                         "{name} prosi o szyfrowanie. Włącz, żeby potwierdzić.",
                         "{name} asks to encrypt. Switch it on to confirm.",
-                        "{name} möchte verschlüsseln. Zum Bestätigen einschalten."
+                        "{name} möchte die Verschlüsselung aktivieren. Schalten Sie sie ein, um zuzustimmen."
                     ),
                     LILAC,
                     Some(false),
@@ -252,7 +252,7 @@ impl ChatScene {
                 tr_fmt!(
                     "Czeka, aż {name} potwierdzi.",
                     "Waiting for {name} to confirm.",
-                    "Wartet, bis {name} bestätigt."
+                    "Warten auf die Bestätigung von {name}."
                 ),
                 LILAC,
                 Some(true),
@@ -267,7 +267,7 @@ impl ChatScene {
                     Some(date) => tr_fmt!(
                         "Włączone {date} przez Was oboje.",
                         "Switched on {date} by both of you.",
-                        "Am {date} von euch beiden eingeschaltet."
+                        "Von beiden Seiten am {date} aktiviert."
                     ),
                     None => tr!(
                         "Włączone przez Was oboje.",
@@ -369,7 +369,7 @@ impl ChatScene {
                 tr_fmt!(
                     "Czeka, aż {name} potwierdzi.",
                     "Waiting for {name} to confirm.",
-                    "Wartet, bis {name} bestätigt."
+                    "Warten auf die Bestätigung von {name}."
                 ),
                 None,
             ),

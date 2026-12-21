@@ -382,6 +382,7 @@ impl ChatScene {
                 | View::Changed(..)
                 | View::History(..)
                 | View::List(_)
+                | View::Invited(..)
                 | View::Conversation(..)
                 | View::Unlocked(..)
                 | View::BackupSaved
@@ -530,6 +531,7 @@ impl ChatScene {
                 | View::Safety(_)
                 | View::Changed(..)
                 | View::List(_)
+                | View::Invited(..)
                 | View::Conversation(..)
         ) && let Some(v) = self
             .voice

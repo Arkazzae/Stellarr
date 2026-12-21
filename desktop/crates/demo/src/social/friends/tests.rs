@@ -586,3 +586,21 @@ fn an_invite_from_the_member_menu_answers_quietly() {
         invite_text(Invite::AlreadySent, "nowy")
     );
 }
+
+#[test]
+fn a_message_from_a_profile_opens_the_chat_without_the_drawer() {
+    for w in [680, 1280] {
+        let mut scene = home(w, 720);
+        press(&mut scene, |b| *b == Button::Profile("maja".into()));
+        assert!(scene.shown_person().is_some_and(|u| u.id == "maja"));
+        press(&mut scene, |b| *b == Button::Run(Op::Open("maja".into())));
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Open("maja".into())))
+        );
+        scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+        assert!(!scene.floating() && scene.social.home.profile.is_none());
+        scene.event(Event::Text("x".into()), 0);
+        assert_eq!(scene.social.field.body, "x", "typing reaches the chat");
+    }
+}

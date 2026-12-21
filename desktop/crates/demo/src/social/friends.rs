@@ -378,17 +378,17 @@ impl ChatScene {
                     Tab::Online => tr_fmt!(
                         "Nikt w sieci nie pasuje do „{typed}”.",
                         "No one online matches “{typed}”.",
-                        "Niemand online passt zu „{typed}“."
+                        "Niemand online passt zu “ {typed} ”."
                     ),
                     Tab::Blocked => tr_fmt!(
                         "Nikt z zablokowanych nie pasuje do „{typed}”.",
                         "No blocked person matches “{typed}”.",
-                        "Keine blockierte Person passt zu „{typed}“."
+                        "Keine blockierte Person stimmt mit {typed} überein."
                     ),
                     _ => tr_fmt!(
                         "Nikt ze znajomych nie pasuje do „{typed}”.",
                         "No friend matches “{typed}”.",
-                        "Kein Freund passt zu „{typed}“."
+                        "Kein Freund passt zu {typed}"
                     ),
                 },
                 Moment::Search,
@@ -770,12 +770,12 @@ pub(super) fn invite_text(answer: Invite, who: &str) -> String {
         Invite::Sent => tr_fmt!(
             "Zaproszenie do {who} zostało wysłane.",
             "The invite to {who} was sent.",
-            "Die Einladung an {who} wurde gesendet."
+            "Die Einladung zu {who} wurde gesendet."
         ),
         Invite::Unknown => tr_fmt!(
             "Nie znaleziono nikogo o nazwie {who}. Sprawdź pisownię: nazwa użytkownika to nie to samo co nazwa wyświetlana.",
             "No one was found with the username {who}. Check the spelling: a username is not the same as a display name.",
-            "Mit dem Benutzernamen {who} wurde niemand gefunden. Prüfen Sie die Schreibweise: Ein Benutzername ist nicht dasselbe wie ein Anzeigename."
+            "Mit dem Benutzernamen {who} wurde niemand gefunden. Überprüfen Sie die Schreibweisen: Ein Benutzername ist nicht derselbe wie ein Anzeigename."
         ),
         Invite::AlreadyFriends => tr_fmt!(
             "{who} jest już na Twojej liście znajomych.",
@@ -785,13 +785,13 @@ pub(super) fn invite_text(answer: Invite, who: &str) -> String {
         Invite::AlreadySent => tr_fmt!(
             "Zaproszenie do {who} już czeka na odpowiedź.",
             "An invite to {who} is already waiting for a response.",
-            "Eine Einladung an {who} wartet bereits auf eine Antwort."
+            "Eine Einladung zu {who} wartet bereits auf eine Antwort."
         ),
         Invite::Own => web!("friends.addSelf").into(),
         Invite::Blocked => tr_fmt!(
             "{who} jest zablokowany. Odblokuj tę osobę, zanim wyślesz zaproszenie.",
             "{who} is blocked. Unblock them before sending an invite.",
-            "{who} ist blockiert. Entsperren Sie die Person, bevor Sie eine Einladung senden."
+            "{who} ist blockiert. Entsperren Sie sie, bevor Sie eine Einladung senden."
         ),
     }
 }
