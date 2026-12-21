@@ -218,18 +218,30 @@ jobs:
       - name: Check libfido2 ABI without opening any security keys
         if: runner.os == 'Linux'
         run: cargo test --locked -p stellarr-client --lib linux_passkey_symbols -- --ignored
-      # The FFmpeg the packages carry, built by desktop-ffmpeg.yml.
+      # The FFmpeg the packages carry, built by desktop-ffmpeg.yml. The video
+      # tests run on it and nothing else: FFmpeg's options change between
+      # versions, and this is the one users get.
       - name: Fetch the FFmpeg build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: FFmpeg-${{ runner.os }}-x64
           path: desktop/target/ffmpeg-ci
-      - name: Exercise synthetic VP8 capture and SFU relay without hardware
+      - name: Give the video tests the FFmpeg build
         shell: bash
         run: |
           ff=$PWD/target/ffmpeg-ci/ffmpeg
           if [[ $RUNNER_OS == Windows ]]; then ff=$(cygpath -w "$ff.exe"); else chmod 755 "$ff"; fi
-          STELLARR_FFMPEG=$ff cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
+          echo "STELLARR_FFMPEG=$ff" >> "$GITHUB_ENV"
+      - name: Exercise synthetic VP8 capture and SFU relay without hardware
+        shell: bash
+        run: cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
+      # Cameras and screens from FFmpeg's test source through the encoders
+      # and their layers, and message clips played from a generated file.
+      - name: Exercise capture and message clips on generated video
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          cargo test --locked -p stellarr-client --lib -- --ignored --nocapture video::capture:: video::clip::
       # Exercise rendering and caching without timing gates.
       - run: cargo bench --bench engine --bench cache --locked
 
