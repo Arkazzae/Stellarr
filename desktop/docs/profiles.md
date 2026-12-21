@@ -4,6 +4,20 @@ Click a member in the roster or a message author's avatar or name. The card open
 
 The banner uses the selected server's asset path with the built-in identity scene as fallback. Each open asks the active server for members and roles. The card displays the highest role and join date only if both requests succeed and the member ID still matches. Friends can also see when the friendship started. The top right offers invite, accept and decline, cancel, unblock or edit according to the relationship. The dots menu retains the conversation shortcut and available moderation actions. The user's own card and blocked profiles have no message field.
 
+## Member menu
+
+Right-click a roster row, a message author's face or name, or a participant under a voice room in the rail. On a focused roster row, press the menu key or Shift+F10. Each roster row ends with a dots button. It appears on hover or focus, and always on touch screens and below 768 px. Below 768 px the menu opens as a sheet at the bottom of the window. The items and their order follow the web menu:
+
+- **Profil** opens the card beside the row. **Wyślij wiadomość** opens the direct conversation. It is not offered for yourself or for people you blocked.
+- Roster rows add one friendship item, **Dodaj do znajomych**, **Usuń ze znajomych** or **Odblokuj**, and then **Zablokuj**. No friendship item appears while a request is pending. Menus from the rail, message authors and the call stage leave this group out.
+- With the `moderateMembers` permission, **Wyrzuć z kanału** disconnects someone seated in voice and **Wyrzuć z serwera** removes them from the server. With `manageBans`, **Zbanuj** asks for an optional reason of up to 200 characters.
+- **Kopiuj identyfikator** appears with developer mode on.
+- In your current call, the menu for another participant starts with a volume slider from 0 to 200 % in steps of 5. It changes only your playback.
+
+Up and Down move through the items and wrap, Home and End jump to either end, and Left and Right move the slider. Enter or Space runs the selected item. Escape or the menu key closes the menu and returns focus to the row. A click outside, scrolling or resizing the window also closes it.
+
+**Usuń ze znajomych**, **Zablokuj** and the three removals ask first, with **Anuluj** selected. Type a ban reason in the field at the top of the sheet. The person, their seat and your rights are checked again when you run an item and when you confirm. If they changed, nothing is sent and a notice asks you to open the menu again. The server checks permissions and role rank again. Friendship changes from the menu do not open the conversations panel.
+
 ## Delivery and privacy
 
 Enter or the send arrow submits the trimmed text. Opening the conversation verifies the returned conversation ID against the peer. The card keeps a separate draft while opening and checks the ID and protection of an already known chat. A plain send rechecks the server's block list, peer and encryption state. A failed open discards the card draft. A failed send leaves the text in the DM composer so the sender can check the conversation and retry.

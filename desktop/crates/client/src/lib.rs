@@ -130,6 +130,7 @@ pub enum Event {
     Enrollment(Enrollment),
     EnrollmentCancelled,
     ReducedMotion(bool),
+    DeveloperMode(bool),
     Wallpaper(Option<images::Wallpaper>),
     Photo(String, images::PhotoResult),
     Social(social::View),

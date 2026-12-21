@@ -956,6 +956,11 @@ impl Session {
                     chat.set_reduced_motion(value)
                 }
             }
+            Update::DeveloperMode(value) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.set_developer_mode(value)
+                }
+            }
             Update::Gif(update) => {
                 if let Some(chat) = &mut self.chat {
                     chat.gif_update(update)

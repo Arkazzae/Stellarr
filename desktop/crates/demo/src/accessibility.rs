@@ -14,6 +14,9 @@ pub(super) enum Target {
     Login(usize),
     Shell(Control),
     Message(String),
+    /// The member menu, and a stop in it by position.
+    Menu,
+    MenuStop(usize),
     Status,
 }
 
@@ -105,8 +108,11 @@ impl Item {
     pub fn focus(&self, login: Option<&mut Login>, chat: Option<&mut ChatScene>) -> bool {
         match (&self.target, login, chat) {
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
+            (Target::MenuStop(k), None, Some(chat)) => return chat.menu_focus(*k),
             (Target::Shell(c), None, Some(chat))
-                if !chat.dragging_rail() && chat.preedit.is_empty() =>
+                if !chat.dragging_rail()
+                    && chat.preedit.is_empty()
+                    && chat.shell.menu.is_none() =>
             {
                 chat.focus.focused = Some(*c);
                 chat.focus.pressed = None;
@@ -160,8 +166,53 @@ impl ChatScene {
         });
     }
 
+    /// The open member menu replaces the tree: a menu named after the person
+    /// with its volume slider and items, focus on the keyboard cursor.
+    fn accessible_menu(&self, tree: &mut Snapshot) {
+        let Some(menu) = &self.shell.menu else { return };
+        let Some(l) = self.menu_layout(menu) else {
+            return;
+        };
+        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
+        let name = self.person_name(&menu.id).unwrap_or_default();
+        let name = if public_text(name) { name } else { hidden };
+        let mut node = Node::new(Role::Menu);
+        node.set_label(name);
+        tree.push(Target::Menu, l.rect, node, false);
+        let slots = self.menu_slots(&menu.id, menu.origin);
+        for (r, slot) in &l.rows {
+            let Some(slot) = slot else { continue };
+            let Some(k) = slots.iter().position(|s| s == slot) else {
+                continue;
+            };
+            let mut node = match slot {
+                roster::Slot::Volume => {
+                    let mut node = Node::new(Role::Slider);
+                    let label = tr_fmt!("Głośność: {name}", "Volume: {name}", "Lautstärke: {name}");
+                    node.set_label(label);
+                    node.set_numeric_value(f64::from(self.menu_volume(&menu.id).unwrap_or(100)));
+                    node.set_min_numeric_value(0.);
+                    node.set_max_numeric_value(200.);
+                    node.set_numeric_value_step(5.);
+                    node
+                }
+                roster::Slot::Item(item) => {
+                    let mut node = Node::new(Role::MenuItem);
+                    node.set_label(item.label());
+                    node.add_action(Request::Click);
+                    node
+                }
+            };
+            node.add_action(Request::Focus);
+            tree.push(Target::MenuStop(k), *r, node, menu.cursor == *slot);
+        }
+    }
+
     fn accessible_chat(&self, tree: &mut Snapshot) {
         use Control::*;
+        if self.shell.menu.is_some() {
+            return self.accessible_menu(tree);
+        }
         if self.social.open
             || self.stage_panel()
             || self.shell.media_open
@@ -195,7 +246,7 @@ impl ChatScene {
                     g.rail
                 }
                 Server(_) => self.server_clip(),
-                Person(_) => Rect::new(
+                Person(_) | PersonMore(_) => Rect::new(
                     g.roster.x,
                     self.roster_top(),
                     g.roster.width,
@@ -204,6 +255,7 @@ impl ChatScene {
                 _ => window,
             };
             let mut identity = None;
+            let more;
             let name = match c {
                 Group(i) => self.group(i),
                 VoiceGroup => web!("shell.voiceChannels"),
@@ -232,6 +284,21 @@ impl ChatScene {
                 Person(i) => {
                     identity = Some(self.shell.members[i].id.clone());
                     &self.shell.members[i].display_name
+                }
+                PersonMore(i) => {
+                    let m = &self.shell.members[i];
+                    identity = Some(m.id.clone());
+                    let name = if public_text(&m.display_name) {
+                        m.display_name.as_str()
+                    } else {
+                        hidden
+                    };
+                    more = tr_fmt!(
+                        "Więcej działań: {name}",
+                        "More actions: {name}",
+                        "Weitere Aktionen: {name}"
+                    );
+                    &more
                 }
                 ThreadList(_) => tr!("Wątki", "Threads", "Threads"),
                 Menu => tr!("Menu", "Menu", "Menü"),
@@ -425,6 +492,45 @@ mod tests {
                 .items
                 .iter()
                 .all(|i| matches!(i.target, Target::Shell(Roster | Person(_))))
+        );
+    }
+
+    #[test]
+    fn member_menu_replaces_the_tree_and_follows_its_cursor() {
+        let mut scene = crate::roster::tests::people(1440, 900);
+        let rows = Snapshot::new(1., None, Some(&scene));
+        let more = rows
+            .items
+            .iter()
+            .find(|i| i.target == Target::Shell(PersonMore(1)))
+            .unwrap();
+        assert_eq!(more.node.label(), Some("Więcej działań: Emil Polak"));
+        scene.voice.as_mut().unwrap().current = Some(0);
+        scene.activate(PersonMore(2));
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let roles: Vec<_> = tree.items.iter().map(|i| i.node.role()).collect();
+        assert_eq!(roles[..2], [Role::Menu, Role::Slider]);
+        assert!(roles[2..].iter().all(|r| *r == Role::MenuItem));
+        assert_eq!(tree.items[0].node.label(), Some("Mira Lis"));
+        let slider = &tree.items[1];
+        assert!(slider.focused);
+        assert_eq!(slider.node.numeric_value(), Some(100.));
+        assert_eq!(slider.node.max_numeric_value(), Some(200.));
+        assert!(
+            tree.items
+                .iter()
+                .all(|i| !matches!(i.target, Target::Shell(_) | Target::Message(_)))
+        );
+        assert!(tree.items[3].focus(None, Some(&mut scene)));
+        let again = Snapshot::new(1., None, Some(&scene));
+        assert!(again.items[3].focused && !again.items[1].focused);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert_eq!(scene.focus.focused, Some(PersonMore(2)));
+        assert!(
+            Snapshot::new(1., None, Some(&scene))
+                .items
+                .iter()
+                .any(|i| i.target == Target::Shell(Person(2)))
         );
     }
 

@@ -9,7 +9,7 @@ The shell comparison used a loopback production Vite build with the [synthetic r
 | Sign-in, registration, recovery · pages/ | login.rs | Multi-step forms implemented. Native instance picker and demo change the entry layout. Provider handoff and passkey prompts need platform tests. |
 | Server and channel rails · components/shell/rail | shell.rs, view.rs | Widths align at 68 and 248 px. DM tile, footer controls, category carets and voice grouping differ. Dragging channels or participants needs work. |
 | Room header · components/room/RoomHeader | view.rs | 52 px bar matches. Inbox lives under +. Search, older history and channel controls differ. |
-| People and mini profile · components/roster, containers/MiniProfileContainer | shell.rs, social/home.rs | Avatar column starts 16 px too low at 1280. Presence reduced to two states. Rows lack profile and context actions. Friends have a separate profile. |
+| People and mini profile · components/roster, containers/MiniProfileContainer | shell.rs, social/home.rs | Avatar column starts 16 px too low at 1280. Rows show the face and name under web group captions, and people seated in voice count as online. Right click, the menu key and the dots button open the member menu with the web items, order and confirmations. Per-person noise gate and suppression are missing. Friends have a separate profile. |
 | Messages · components/room/transcript | view.rs, inline.rs, code.rs | Grouped history, reactions and editing present. Toolbar, rich cards, emoji and long-script wrapping need comparison. Full paragraph bidi unsupported. |
 | Composer and uploads · components/room/composer | editor.rs, suggestions.rs, chat_ops/attachments.rs | Drafts, formatting, commands and multi-file upload present. Send affordance, preview sheet and keyboard navigation differ. |
 | Search, pins and threads · components/room/panels, containers/useThreadLayout | chat_ops.rs | Modal lists and thread replies lack docked and expanded layouts and in-place history jumps. |
@@ -26,7 +26,7 @@ The shell comparison used a loopback production Vite build with the [synthetic r
 Both renderers now use the same Polish test data for the comparison. The production web fixture and a native `ChatScene::connected` scene show six identities, four text channels, two empty voice rooms, ordinary member permissions and three messages. Compare 1440 × 900 for the full roster, 1280 × 800 for the avatar strip, 980 × 700 for a hidden roster and 680 × 680 for hidden rails.
 
 - [Rail and room](../crates/demo/src/view.rs) now align category headers, channel spacing, DM and directory tiles, inbox and panel actions. The account menu contains sign out. Local find uses Ctrl+F.
-- [People](../crates/demo/src/roster.rs) now show idle, busy and offline marks and open profile cards. The card uses a plain header and opens a separate DM. Relationship and moderation controls remain incomplete.
+- [People](../crates/demo/src/roster.rs) now show idle, busy and offline marks and open profile cards. The card uses a plain header and opens a separate DM. The [member menu](profiles.md#member-menu) adds relationship, moderation and per-person volume actions.
 - [History](../crates/demo/src/live.rs) has localized timestamps and day boundaries. [Channel tools](../crates/demo/src/channel_panel.rs) now display search, pins and thread lists and navigate by message ID. Expanded thread behavior still needs review.
 - Remaining visible differences include native font weight, server tile shading, composer focus and narrow touch controls.
 

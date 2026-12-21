@@ -13,17 +13,13 @@ impl Row {
     }
 }
 impl ChatScene {
-    pub(crate) fn author_card(&mut self, i: usize) -> bool {
-        let Some((x, y)) = self.pointer else {
-            return false;
-        };
-        let row = &self.room().messages[i];
-        if row.grouped {
-            return false;
+    /// The author name or face under the pointer in row `i`.
+    pub(crate) fn author_target(&self, i: usize) -> Option<Rect> {
+        let (x, y) = self.pointer?;
+        let row = self.room().messages.get(i)?;
+        if row.grouped || row.remote.is_none() {
+            return None;
         }
-        let Some(meta) = &row.remote else {
-            return false;
-        };
         let top = self.row_y(i) + row.day_inset() as i32 + 9 + 22 * i32::from(row.reply.is_some());
         let left = self.geometry.viewport.x + self.geometry.padding();
         let name = Rect::new(
@@ -33,9 +29,16 @@ impl ChatScene {
             22,
         );
         let face = Rect::new(left, top + 2, 40, 40);
-        if !name.contains(x, y) && !face.contains(x, y) {
+        [face, name].into_iter().find(|r| r.contains(x, y))
+    }
+    pub(crate) fn author_card(&mut self, i: usize) -> bool {
+        let Some(anchor) = self.author_target(i) else {
             return false;
-        }
+        };
+        let row = &self.room().messages[i];
+        let Some(meta) = &row.remote else {
+            return false;
+        };
         if let Some(tag) = row.tag() {
             self.tools.show(
                 format!("{tag} · {}", meta.name),
@@ -56,7 +59,7 @@ impl ChatScene {
         else {
             return false;
         };
-        self.show_profile(index, if face.contains(x, y) { face } else { name });
+        self.show_profile(index, anchor);
         true
     }
     pub(super) fn integration_answer(&mut self, card: Card) {

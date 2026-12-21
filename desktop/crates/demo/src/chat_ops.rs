@@ -11,7 +11,7 @@ mod integration;
 mod live;
 mod memo;
 mod moderation;
-mod person;
+pub(crate) mod person;
 mod security;
 mod servers;
 mod settings;
@@ -69,6 +69,7 @@ enum Pick {
     Giphy(bool),
     ShowGif(String),
     Relationship(String, Box<stellarr_client::social::Op>),
+    Deed(Box<person::Deed>),
     FormatTray,
     ThreadVoice,
     ThreadGif,
@@ -158,6 +159,7 @@ pub(super) struct Tools {
     down: Option<usize>,
     busy: bool,
     pub(super) rail_move: bool,
+    deed: bool,
     transferring: bool,
     cancel_down: bool,
     error: String,
@@ -683,6 +685,12 @@ impl ChatScene {
             return;
         }
         self.tools.busy = false;
+        if self.tools.deed && !matches!(result, ResultView::Error(_)) {
+            // A member action closes behind a confirmed success, as on web.
+            self.tools = Tools::default();
+            self.notice("");
+            return;
+        }
         if let Some(key) = self.tools.thread.clone()
             && matches!(
                 result,
@@ -1001,6 +1009,10 @@ impl ChatScene {
                 self.relationship(id, *op);
                 return;
             }
+            Pick::Deed(deed) => match self.deed_op(*deed) {
+                Some(op) => op,
+                None => return,
+            },
             Pick::SignOut => {
                 self.tools = Tools::default();
                 self.action = Some(Action::Logout);

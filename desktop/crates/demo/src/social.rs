@@ -387,6 +387,18 @@ impl ChatScene {
                 }
             }
         }
+        if !self.social.open
+            && matches!(view, View::List(_) | View::Error(_))
+            && self.shell.relation.take().is_some()
+        {
+            // A friendship change sent from the member menu, panel closed.
+            match view {
+                View::List(list) => self.social.list = list,
+                View::Error(e) => self.notice(language::worker_message(e)),
+                _ => {}
+            }
+            return None;
+        }
         let p = &mut self.social;
         if let View::Sync(mut list) = view {
             if p.profile

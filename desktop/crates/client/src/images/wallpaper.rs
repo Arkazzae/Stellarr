@@ -22,7 +22,7 @@ impl std::fmt::Debug for Wallpaper {
 pub(crate) enum Refresh {
     #[default]
     Account,
-    Known(Option<String>, bool, crate::attention::Settings),
+    Known(Option<String>, bool, bool, crate::attention::Settings),
 }
 impl Refresh {
     pub(crate) fn account(a: &Account) -> Self {
@@ -30,6 +30,10 @@ impl Refresh {
             Picture::Wallpaper.url(a).map(str::to_owned),
             a.preferences
                 .get("reducedMotion")
+                .copied()
+                .unwrap_or_default(),
+            a.preferences
+                .get("developerMode")
                 .copied()
                 .unwrap_or_default(),
             a.preferences.alerts.clone(),
@@ -101,7 +105,7 @@ pub(crate) async fn serve(
             }
             refresh = Refresh::account(&a);
         }
-        let Refresh::Known(path, reduce, alerts) = refresh else {
+        let Refresh::Known(path, reduce, developer, alerts) = refresh else {
             continue;
         };
         if rx.has_changed().unwrap_or(true) {
@@ -109,6 +113,7 @@ pub(crate) async fn serve(
         }
         out.emit(Event::Alerts(alerts)).await;
         out.emit(Event::ReducedMotion(reduce)).await;
+        out.emit(Event::DeveloperMode(developer)).await;
         if path != cached {
             cached = None;
             out.emit(Event::Wallpaper(None)).await;

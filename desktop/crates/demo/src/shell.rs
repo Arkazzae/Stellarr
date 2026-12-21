@@ -59,6 +59,7 @@ pub(super) enum Control {
     Style(Key),
     More(usize),
     Person(usize),
+    PersonMore(usize),
     Roster,
     Close,
     Search,
@@ -148,6 +149,9 @@ pub(super) struct Shell {
     pub me_id: String,
     pub members: Vec<stellarr_client::Member>,
     pub card: Option<roster::Card>,
+    pub menu: Option<roster::Menu>,
+    pub relation: Option<stellarr_client::social::Op>,
+    pub developer: bool,
     pub unread: Vec<u32>,
     pub collapsed: Vec<usize>,
     pub voice_folded: bool,
@@ -195,7 +199,9 @@ pub(super) struct Geometry {
 impl Geometry {
     pub fn new(w: u32, h: u32, expanded: bool, search: bool, mode: bool) -> Self {
         let x = if w >= 768 { SIDE } else { 0 };
-        let roster = if expanded {
+        let roster = if expanded && w < 768 {
+            (w * 3 / 5).clamp(232.min(w), w)
+        } else if expanded {
             264
         } else if w >= 1024 {
             60
@@ -610,7 +616,12 @@ impl ChatScene {
         }
         if !self.shell.drawer && g.roster.width > 0 {
             list.push((Roster, self.roster_toggle()));
-            self.roster_rows(|i, r| list.push((Person(i), r)));
+            self.roster_rows(|i, r| {
+                list.push((Person(i), r));
+                if let Some(more) = self.person_more(r) {
+                    list.push((PersonMore(i), more));
+                }
+            });
         }
         if !self.overlay() && (self.shell.drawer || v.x > 0) {
             for i in 0..self.shell.servers.len() {
@@ -761,7 +772,7 @@ impl ChatScene {
                 | Level(_)
                 | RailSettings(Some(_)) => g.rail.contains(x, y),
                 Voice(_) => g.rail.contains(x, y) && y < r.y + 32,
-                Person(_) => y >= self.roster_top(),
+                Person(_) | PersonMore(_) => y >= self.roster_top(),
                 Server(_) => self.server_clip().contains(x, y),
                 Close if self.shell.drawer => x >= g.rail.x + g.rail.width as i32,
                 Close if self.overlay() => x < g.roster.x,
@@ -834,6 +845,7 @@ impl ChatScene {
     }
     pub fn dismissible(&self) -> bool {
         self.shell.card.is_some()
+            || self.shell.menu.is_some()
             || self.suggesting()
             || self.panel.open
             || self.emoji.is_open()
@@ -955,6 +967,7 @@ impl ChatScene {
             }
             Menu => self.shell.drawer = true,
             Person(i) => self.show_card(i),
+            PersonMore(i) => self.raise_row_menu(i, true),
             Roster => {
                 self.shell.roster = Some(!self.expanded(self.geometry.w));
                 self.shell.roster_y = 0;

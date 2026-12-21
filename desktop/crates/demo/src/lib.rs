@@ -219,6 +219,7 @@ impl ChatScene {
     pub fn resize(&mut self, width: u32, height: u32) {
         if (width, height) != (self.geometry.w, self.geometry.h) {
             self.cancel_rail_drag();
+            self.shell.menu = None;
         }
         if (width >= 1024) != (self.geometry.w >= 1024) {
             self.shell.roster = None;
@@ -312,6 +313,9 @@ impl ChatScene {
         if matches!(event, Event::Blur) {
             self.blur_memo();
         }
+        if self.menu_event(&event) {
+            return true;
+        }
         if self.banner_event(&event)
             || self.voice_event(&event)
             || self.gallery_event(&event, now_ms)
@@ -357,7 +361,7 @@ impl ChatScene {
         if self.tools_event(&event) {
             return true;
         }
-        if self.rail_drag(&event, now_ms) {
+        if self.rail_drag(&event, now_ms) || self.raise_menu(&event) {
             return true;
         }
         if matches!(event, Event::Key(Key::Find))

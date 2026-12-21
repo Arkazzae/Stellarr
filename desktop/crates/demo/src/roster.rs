@@ -25,7 +25,9 @@ pub(super) fn state(m: &Member) -> &'static str {
 }
 
 mod card;
+mod menu;
 pub(super) use card::Card;
+pub(super) use menu::{Item as MenuItem, Menu, Origin, Slot};
 impl ChatScene {
     pub fn roster_members(&mut self, members: &[Member]) {
         members.clone_into(&mut self.shell.members);
@@ -37,13 +39,18 @@ impl ChatScene {
         {
             self.clear_profile_input();
         }
+        self.drop_stale_menu();
         self.shell.roster_y = self.shell.roster_y.min(self.roster_limit());
     }
     pub(super) fn roster_toggle(&self) -> Rect {
         let mini = self.geometry.roster.width == 60;
         Rect::new(
             self.geometry.w as i32 - if mini { 46 } else { 38 },
-            10,
+            if !mini && self.geometry.w < 768 {
+                12
+            } else {
+                10
+            },
             32,
             32,
         )
@@ -51,9 +58,31 @@ impl ChatScene {
     pub(super) fn roster_top(&self) -> i32 {
         if self.geometry.roster.width == 60 {
             48
+        } else if self.geometry.w < 768 {
+            56
         } else {
             52
         }
+    }
+    /// Someone seated in a voice room is reachable whatever their presence says.
+    pub(super) fn reachable(&self, m: &Member) -> bool {
+        online(m) || self.call_name(&m.id).is_some()
+    }
+    /// The trailing button that opens the member menu, as on web: there on
+    /// hover or focus, always with coarse pointers, never in the avatar column.
+    pub(super) fn person_more(&self, row: Rect) -> Option<Rect> {
+        if self.live.is_none() || self.geometry.roster.width == 60 {
+            return None;
+        }
+        let end = row.x + row.width as i32;
+        Some(if self.coarse_roster() {
+            Rect::new(end - 44, row.y, 44, 44)
+        } else {
+            Rect::new(end - 36, row.y + 6, 32, 32)
+        })
+    }
+    fn coarse_roster(&self) -> bool {
+        self.shell.coarse || self.geometry.w < 768
     }
     pub(super) fn roster_limit(&self) -> i32 {
         let extra = if self.geometry.roster.width == 60 {
@@ -69,17 +98,17 @@ impl ChatScene {
         }
         let r = self.geometry.roster;
         let mini = r.width == 60;
-        let mut y = if mini { 48 } else { 64 } - self.shell.roster_y;
+        let mut y = if mini { 48 } else { self.roster_top() + 12 } - self.shell.roster_y;
         for (on, title) in [
-            (true, tr!("W SIECI", "ONLINE", "ONLINE")),
-            (false, tr!("POZA SIECIĄ", "OFFLINE", "OFFLINE")),
+            (true, web!("presence.online")),
+            (false, web!("presence.offline")),
         ] {
             let rows = self
                 .shell
                 .members
                 .iter()
                 .enumerate()
-                .filter(|(_, m)| online(m) == on);
+                .filter(|(_, m)| self.reachable(m) == on);
             if !mini {
                 let count = rows.clone().count();
                 if count == 0 {
@@ -88,7 +117,7 @@ impl ChatScene {
                 visit(
                     None,
                     Rect::new(r.x + 20, y, r.width - 32, 22),
-                    &format!("{title}  ·  {count}"),
+                    &format!("{} · {count}", title.to_uppercase()),
                 );
                 y += 22;
             }
@@ -114,7 +143,11 @@ impl ChatScene {
         });
     }
     pub(super) fn member_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, m: &Member) {
-        if online(m) {
+        self.face(s, x, y, size, m, false)
+    }
+    /// A seated face drops the presence dot and rings while its owner speaks.
+    fn face(&self, s: &mut Surface, x: i32, y: i32, size: u32, m: &Member, seated: bool) {
+        if seated || online(m) {
             avatar(self, s, x, y, size, &m.id, None);
         } else {
             s.rounded(Rect::new(x, y, size, size), size / 2, rgb(75, 76, 85));
@@ -122,12 +155,19 @@ impl ChatScene {
                 stellarr_ui::icons::avatar(s, stellarr_ui::icons::avatar_index(&m.id), x, y, size);
             }
         }
-        if !online(m) {
+        if !seated && !online(m) {
             s.rounded(
                 Rect::new(x, y, size, size),
                 size / 2,
                 Color::rgba(23, 23, 26, 135),
             );
+        }
+        if seated {
+            if self.speaking(&m.id) {
+                let ring = Rect::new(x - 2, y - 2, size + 4, size + 4);
+                s.border(ring, size / 2 + 2, 2, BRAND);
+            }
+            return;
         }
         let (x, y) = (x + size as i32 - 5, y + size as i32 - 5);
         let color = match m.presence.as_str() {
@@ -153,10 +193,12 @@ impl ChatScene {
         let mini = r.width == 60;
         s.fill(r, PANEL);
         s.fill(Rect::new(r.x, 0, 1, g.h), LINE);
+        let top = self.roster_top();
         if !mini {
-            s.fill(Rect::new(r.x, 51, r.width, 1), LINE);
-            icon(s, "users", r.x + 16, 16, 20, BODY);
-            draw(s, r.x + 46, 14, web!("roster.people"), 18, INK);
+            let dy = (top - 52) / 2;
+            s.fill(Rect::new(r.x, top - 1, r.width, 1), LINE);
+            icon(s, "users", r.x + 16, 16 + dy, 20, BODY);
+            draw(s, r.x + 46, 14 + dy, web!("roster.people"), 18, INK);
         }
         let b = self.roster_toggle();
         if self.focus.hovered == Some(Control::Roster)
@@ -172,49 +214,58 @@ impl ChatScene {
             16,
             DIM,
         );
-        let top = self.roster_top();
         s.with_clip(
             Rect::new(r.x, top, r.width, g.h.saturating_sub(top as u32)),
             |s| {
                 if !mini && self.shell.members.is_empty() {
-                    draw(s, r.x + 20, 64, web!("roster.empty"), 13, DIM);
+                    draw(s, r.x + 20, top + 12, web!("roster.empty"), 13, DIM);
                 }
                 self.roster_layout(|i, row, title| {
                     let Some(i) = i else {
-                        draw(s, row.x, row.y, title, 12, DIM);
+                        draw(s, row.x, row.y + 3, title, 11, DIM);
                         return;
                     };
                     let m = &self.shell.members[i];
-                    let key = Some(Control::Person(i));
-                    if self.focus.hovered == key || self.focus.focused == key {
+                    let seated = self.call_name(&m.id).is_some();
+                    let keys = [Some(Control::Person(i)), Some(Control::PersonMore(i))];
+                    let lit = keys.contains(&self.focus.hovered)
+                        || keys.contains(&self.focus.focused)
+                        || self.menu_for(&m.id);
+                    if lit {
                         s.rounded(row, 8, OVER);
                     }
-                    self.member_avatar(s, row.x + if mini { 6 } else { 12 }, row.y + 6, 32, m);
-                    if !mini {
-                        let detail = m
-                            .custom_status
-                            .as_deref()
-                            .filter(|t| !t.is_empty())
-                            .or_else(|| self.call_name(&m.id));
-                        let right = g.w as i32 - 16;
-                        label(
-                            s,
-                            row.x + 56,
-                            row.y + if detail.is_some() { 4 } else { 12 },
-                            right,
-                            &m.display_name,
-                            14,
-                            if online(m) { INK } else { DIM },
-                        );
-                        if let Some(detail) = detail {
-                            label(s, row.x + 56, row.y + 23, right, detail, 12, DIM);
+                    let x = row.x + if mini { 6 } else { 12 };
+                    self.face(s, x, row.y + 6, 32, m, seated);
+                    if mini {
+                        return;
+                    }
+                    let more = self
+                        .person_more(row)
+                        .filter(|_| lit || self.coarse_roster());
+                    let right = more.map_or(g.w as i32 - 16, |b| b.x - 4);
+                    let ink = if seated || online(m) { INK } else { DIM };
+                    label(s, row.x + 56, row.y + 12, right, &m.display_name, 14, ink);
+                    if let Some(b) = more {
+                        let hot = self.focus.hovered == keys[1]
+                            || self.focus.focused == keys[1]
+                            || self.menu_for(&m.id);
+                        if !self.coarse_roster() {
+                            s.rounded(b, 6, if hot { FIELD } else { PANEL });
                         }
+                        let ink = if hot { INK } else { DIM };
+                        let c = (b.x + b.width as i32 / 2 - 8, b.y + b.height as i32 / 2 - 8);
+                        icon(s, "dots", c.0, c.1, 16, ink);
                     }
                 });
             },
         );
     }
-    fn call_name(&self, id: &str) -> Option<&str> {
+    fn speaking(&self, id: &str) -> bool {
+        self.voice.as_ref().is_some_and(|v| {
+            v.participants().iter().any(|p| p.user_id == id && !p.muted) && v.speaking(id)
+        })
+    }
+    pub(super) fn call_name(&self, id: &str) -> Option<&str> {
         let v = self.voice.as_ref()?;
         v.rooms
             .iter()
@@ -236,4 +287,4 @@ impl ChatScene {
     }
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

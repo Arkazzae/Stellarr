@@ -1,0 +1,744 @@
+//! The member menu: what a right click, the menu key or a row's dots button
+//! offers for one person, in the order and groups of the web `UserMenu`.
+//! Entries are rebuilt from live state for every frame and again before an
+//! item runs, so a member who left or a right that was withdrawn never acts.
+use super::*;
+use stellarr_client::social::Op as SocialOp;
+
+/// Where the menu was raised. It decides the groups on offer and where focus
+/// returns: the rail and the call stage carry no friendship items.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Origin {
+    /// A roster row, or its dots button when `more` is set.
+    Row { more: bool },
+    /// A participant under a voice room in the rail.
+    Seat,
+    /// A message author's name or face.
+    Author,
+    /// A participant tile on the call stage.
+    Tile,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Item {
+    Profile,
+    Message,
+    AddFriend,
+    RemoveFriend,
+    Unblock,
+    Block,
+    KickChannel,
+    Kick,
+    Ban,
+    CopyId,
+}
+impl Item {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Item::Profile => web!("common.profile"),
+            Item::Message => web!("common.message"),
+            Item::AddFriend => web!("common.addFriend"),
+            Item::RemoveFriend => web!("common.removeFriend"),
+            Item::Unblock => web!("common.unblock"),
+            Item::Block => web!("common.block"),
+            Item::KickChannel => web!("common.kickFromChannel"),
+            Item::Kick => web!("common.kickFromServer"),
+            Item::Ban => web!("common.ban"),
+            Item::CopyId => web!("common.copyId"),
+        }
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            Item::Profile => "medal",
+            Item::Message => "send",
+            Item::Unblock => "tick",
+            Item::AddFriend | Item::RemoveFriend => "userAdd",
+            Item::Block | Item::Ban => "ban",
+            Item::KickChannel | Item::Kick => "signout",
+            Item::CopyId => "clipboard",
+        }
+    }
+    fn danger(self) -> bool {
+        matches!(
+            self,
+            Item::Block | Item::KickChannel | Item::Kick | Item::Ban
+        )
+    }
+}
+
+/// One keyboard stop: the local volume strip or an action.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Slot {
+    Volume,
+    Item(Item),
+}
+
+pub(crate) struct Menu {
+    pub(crate) id: String,
+    pub(crate) origin: Origin,
+    anchor: Rect,
+    at: (i32, i32),
+    pub(crate) cursor: Slot,
+    pressed: Option<Slot>,
+    sliding: bool,
+}
+
+pub(crate) struct Layout {
+    pub rect: Rect,
+    /// Rows in paint order; `None` is a rule between groups.
+    pub rows: Vec<(Rect, Option<Slot>)>,
+    track: Option<Rect>,
+}
+
+impl ChatScene {
+    pub fn set_developer_mode(&mut self, on: bool) {
+        self.shell.developer = on
+    }
+    pub(crate) fn may(&self, key: &str) -> bool {
+        self.suggestions.allowed(key) || self.suggestions.allowed("administrator")
+    }
+    pub(crate) fn menu_for(&self, id: &str) -> bool {
+        self.shell.menu.as_ref().is_some_and(|m| m.id == id)
+    }
+    /// The voice room someone occupies, with their name as the seat lists it.
+    pub(crate) fn seat_of(&self, id: &str) -> Option<(usize, &stellarr_client::voice::Member)> {
+        let v = self.voice.as_ref()?;
+        v.rooms.iter().enumerate().find_map(|(i, room)| {
+            let m = v.members.get(&room.id)?.iter().find(|m| m.user_id == id)?;
+            Some((i, m))
+        })
+    }
+    pub(crate) fn person_name(&self, id: &str) -> Option<&str> {
+        self.shell
+            .members
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.display_name.as_str())
+            .or_else(|| self.seat_of(id).map(|(_, m)| m.display_name.as_str()))
+    }
+
+    /// Whether `item` may run against `id` right now, from `origin`.
+    pub(crate) fn offers(&self, id: &str, origin: Origin, item: Item) -> bool {
+        let me = id == self.shell.me_id;
+        let member = self.shell.members.iter().find(|m| m.id == id);
+        let list = &self.social.list;
+        let blocked = list.blocked.iter().any(|u| u.id == id);
+        let friend = list.friends.iter().any(|f| f.user.id == id);
+        let pending = list.requests.iter().any(|r| r.user.id == id);
+        // Friendship items belong to the roster, as on web; the rail, authors
+        // and the stage share the generic member menu.
+        let social = matches!(origin, Origin::Row { .. }) && !me;
+        let staff = !me && origin != Origin::Tile;
+        self.live.is_some()
+            && match item {
+                Item::Profile => member.is_some(),
+                Item::Message => member.is_some() && !me && !blocked && origin != Origin::Tile,
+                Item::Unblock => social && blocked,
+                Item::RemoveFriend => social && !blocked && friend,
+                Item::AddFriend => {
+                    social
+                        && !blocked
+                        && !friend
+                        && !pending
+                        && member.is_some_and(|m| !m.username.is_empty())
+                }
+                Item::Block => social && member.is_some() && !blocked,
+                Item::KickChannel => {
+                    staff && self.may("moderateMembers") && self.seat_of(id).is_some()
+                }
+                Item::Kick => staff && member.is_some() && self.may("moderateMembers"),
+                Item::Ban => staff && member.is_some() && self.may("manageBans"),
+                Item::CopyId => {
+                    self.shell.developer
+                        && origin != Origin::Tile
+                        && (member.is_some() || self.seat_of(id).is_some())
+                }
+            }
+    }
+
+    /// Items with their rules, as the web menu groups them: who they are and
+    /// talking to them; one friendship item and block; the removals; the ID.
+    /// Rules left at an edge or doubled are dropped.
+    pub(crate) fn menu_entries(&self, id: &str, origin: Origin) -> Vec<Option<Item>> {
+        use Item::*;
+        let has = |item| self.offers(id, origin, item);
+        let mut out = vec![];
+        out.extend([Profile, Message].into_iter().filter(|&i| has(i)).map(Some));
+        if let Some(f) = [Unblock, RemoveFriend, AddFriend]
+            .into_iter()
+            .find(|&i| has(i))
+        {
+            out.extend([None, Some(f)]);
+        }
+        if has(Block) {
+            out.push(Some(Block));
+        }
+        let removal: Vec<_> = [KickChannel, Kick]
+            .into_iter()
+            .filter(|&i| has(i))
+            .collect();
+        if !removal.is_empty() {
+            out.push(None);
+            out.extend(removal.into_iter().map(Some));
+        }
+        if has(Ban) {
+            out.push(Some(Ban));
+        }
+        if has(CopyId) {
+            out.extend([None, Some(CopyId)]);
+        }
+        let mut kept: Vec<Option<Item>> = Vec::with_capacity(out.len());
+        for entry in out {
+            if entry.is_some() || kept.last().is_some_and(Option::is_some) {
+                kept.push(entry);
+            }
+        }
+        if kept.last() == Some(&None) {
+            kept.pop();
+        }
+        kept
+    }
+    /// The receiver level of someone else in the current call.
+    pub(crate) fn menu_volume(&self, id: &str) -> Option<u8> {
+        let v = self.voice.as_ref()?;
+        (self.live.is_some()
+            && id != self.shell.me_id
+            && v.participants().iter().any(|m| m.user_id == id))
+        .then(|| v.level(id))
+    }
+    pub(crate) fn menu_slots(&self, id: &str, origin: Origin) -> Vec<Slot> {
+        let volume = self.menu_volume(id).map(|_| Slot::Volume);
+        volume
+            .into_iter()
+            .chain(
+                self.menu_entries(id, origin)
+                    .into_iter()
+                    .flatten()
+                    .map(Slot::Item),
+            )
+            .collect()
+    }
+
+    fn menu_touch(&self) -> bool {
+        self.shell.coarse || self.geometry.w < 768
+    }
+    pub(crate) fn menu_layout(&self, menu: &Menu) -> Option<Layout> {
+        let g = &self.geometry;
+        let entries = self.menu_entries(&menu.id, menu.origin);
+        let volume = self.menu_volume(&menu.id).is_some();
+        if entries.is_empty() && !volume {
+            return None;
+        }
+        let touch = self.menu_touch();
+        let sheet = g.w < 768;
+        let pad: i32 = if sheet { 8 } else { 5 };
+        let item_h: u32 = if touch { 44 } else { 34 };
+        let slider_h: u32 = if touch { 44 } else { 20 };
+        let block_h = 7 + 18 + 6 + slider_h + 8;
+        let widest = entries
+            .iter()
+            .flatten()
+            .map(|i| width(i.label(), 14))
+            .max()
+            .unwrap_or(0);
+        let mut w = (widest + 16 + 10 + 18 + 2 * pad as u32).clamp(188, 260);
+        if volume {
+            w = w.max(224 + 2 * pad as u32);
+        }
+        let mut h = 2 * pad as u32;
+        if volume {
+            h += block_h + if entries.is_empty() { 0 } else { 11 };
+        }
+        for e in &entries {
+            h += if e.is_some() { item_h } else { 11 };
+        }
+        let h = h.min(g.h.saturating_sub(16));
+        let rect = if sheet {
+            Rect::new(12, g.h as i32 - h as i32 - 12, g.w.saturating_sub(24), h)
+        } else {
+            let (x, y) = menu.at;
+            let left = if x + w as i32 + 8 > g.w as i32 {
+                (x - w as i32).max(8)
+            } else {
+                x
+            };
+            let top = if y + h as i32 + 8 > g.h as i32 {
+                (y - h as i32).max(8)
+            } else {
+                y
+            };
+            Rect::new(left, top, w, h)
+        };
+        let inner = rect.width.saturating_sub(2 * pad as u32);
+        let x = rect.x + pad;
+        let mut y = rect.y + pad;
+        let mut rows = vec![];
+        let mut track = None;
+        if volume {
+            rows.push((Rect::new(x, y, inner, block_h), Some(Slot::Volume)));
+            track = Some(Rect::new(x + 9, y + 31, inner.saturating_sub(18), slider_h));
+            y += block_h as i32;
+            if !entries.is_empty() {
+                rows.push((Rect::new(x, y, inner, 11), None));
+                y += 11;
+            }
+        }
+        for e in entries {
+            let h = if e.is_some() { item_h } else { 11 };
+            rows.push((Rect::new(x, y, inner, h), e.map(Slot::Item)));
+            y += h as i32;
+        }
+        Some(Layout { rect, rows, track })
+    }
+
+    /// Opens the menu for `id`. The call stage raises it with `Origin::Tile`
+    /// and the tile's rect; a pointer inside `anchor` places it at the pointer,
+    /// otherwise it hangs below the anchor as a keyboard-raised menu would.
+    pub(crate) fn member_menu(&mut self, id: &str, origin: Origin, anchor: Rect) -> bool {
+        let at = self
+            .pointer
+            .filter(|&(x, y)| anchor.contains(x, y))
+            .unwrap_or(if matches!(origin, Origin::Row { more: true }) {
+                (
+                    anchor.x + anchor.width as i32,
+                    anchor.y + anchor.height as i32 + 4,
+                )
+            } else {
+                (anchor.x + 8, anchor.y + anchor.height as i32)
+            });
+        let Some(&cursor) = self.menu_slots(id, origin).first() else {
+            return false;
+        };
+        if self.shell.card.is_some() {
+            self.clear_profile_input();
+        }
+        self.focus.pressed = None;
+        self.shell.menu = Some(Menu {
+            id: id.into(),
+            origin,
+            anchor,
+            at,
+            cursor,
+            pressed: None,
+            sliding: false,
+        });
+        true
+    }
+    /// Entry point for the call stage: the menu of a participant tile.
+    #[allow(dead_code, reason = "raised by call stage tiles")]
+    pub(crate) fn tile_menu(&mut self, id: &str, anchor: Rect) -> bool {
+        self.member_menu(id, Origin::Tile, anchor)
+    }
+    pub(crate) fn raise_row_menu(&mut self, i: usize, more: bool) {
+        let control = if more {
+            Control::PersonMore(i)
+        } else {
+            Control::Person(i)
+        };
+        let Some((_, r)) = self.controls().into_iter().find(|(c, _)| *c == control) else {
+            return;
+        };
+        if let Some(id) = self.shell.members.get(i).map(|m| m.id.clone()) {
+            self.member_menu(&id, Origin::Row { more }, r);
+        }
+    }
+    fn can_raise(&self) -> bool {
+        self.live.is_some()
+            && self.shell.menu.is_none()
+            && self.shell.card.is_none()
+            && !self.tools.is_open()
+            && !self.emoji.is_open()
+            && !self.gifs.open()
+            && !self.suggesting()
+            && !self.gallery_open()
+            && !self.dragging_rail()
+            && !self.social.open
+            && !self.appearance.open
+            && !self.stage_panel()
+            && !self.shell.media_open
+    }
+    /// Right click at the pointer or the menu key on the focused control.
+    pub(crate) fn raise_menu(&mut self, e: &Event) -> bool {
+        use Control::*;
+        let keyboard = match e {
+            Event::Secondary => false,
+            Event::Key(Key::Menu) => true,
+            _ => return false,
+        };
+        if !self.can_raise() {
+            return false;
+        }
+        let target = if keyboard {
+            self.focus.focused
+        } else {
+            self.hit()
+        };
+        let mini = self.geometry.roster.width == 60;
+        let (id, origin, control) = match target {
+            Some(c @ (Person(i) | PersonMore(i))) if !mini => {
+                let Some(m) = self.shell.members.get(i) else {
+                    return false;
+                };
+                let more = matches!(c, PersonMore(_));
+                (m.id.clone(), Origin::Row { more }, c)
+            }
+            Some(c @ Occupant(i, n)) => {
+                let Some(v) = &self.voice else { return false };
+                let Some(m) = v.rooms.get(i).and_then(|r| v.members.get(&r.id)?.get(n)) else {
+                    return false;
+                };
+                (m.user_id.clone(), Origin::Seat, c)
+            }
+            Some(Voice(_)) | None if !keyboard => {
+                let Some((id, anchor)) = self.seat_at() else {
+                    return false;
+                };
+                return self.member_menu(&id, Origin::Seat, anchor);
+            }
+            Some(RowAt(i)) if !keyboard => {
+                let Some(anchor) = self.author_target(i) else {
+                    return false;
+                };
+                let row = &self.room().messages[i];
+                if row.tag().is_some() {
+                    return false;
+                }
+                let Some(id) = row.remote.as_ref().map(|m| m.author_id.clone()) else {
+                    return false;
+                };
+                return self.member_menu(&id, Origin::Author, anchor);
+            }
+            _ => return false,
+        };
+        let Some((_, anchor)) = self.controls().into_iter().find(|(c, _)| *c == control) else {
+            return false;
+        };
+        if keyboard {
+            self.pointer = None;
+        }
+        self.member_menu(&id, origin, anchor)
+    }
+    /// A participant row under the pointer, also where it is not a drag
+    /// handle: rows sit 30 px apart below their room's 34 px heading.
+    fn seat_at(&self) -> Option<(String, Rect)> {
+        let (x, y) = self.pointer?;
+        let v = self.voice.as_ref()?;
+        if !self.geometry.rail.contains(x, y) {
+            return None;
+        }
+        self.controls().into_iter().find_map(|(c, r)| {
+            let Control::Voice(i) = c else { return None };
+            if y < r.y + 34 {
+                return None;
+            }
+            let n = ((y - r.y - 34) / 30) as usize;
+            let m = v.members.get(&v.rooms.get(i)?.id)?.get(n)?;
+            let row = Rect::new(
+                r.x + 28,
+                r.y + 34 + 30 * n as i32,
+                r.width.saturating_sub(36),
+                30,
+            );
+            row.contains(x, y).then(|| (m.user_id.clone(), row))
+        })
+    }
+    pub(crate) fn drop_stale_menu(&mut self) {
+        if let Some(m) = &self.shell.menu
+            && self.menu_slots(&m.id, m.origin).is_empty()
+        {
+            self.shell.menu = None;
+        }
+    }
+    /// Focus goes back to the row the menu came from, found again by ID.
+    fn menu_return(&mut self, menu: &Menu) {
+        use Control::*;
+        let target = match menu.origin {
+            Origin::Row { more } => self
+                .shell
+                .members
+                .iter()
+                .position(|m| m.id == menu.id)
+                .map(|i| if more { PersonMore(i) } else { Person(i) }),
+            Origin::Seat => self.voice.as_ref().and_then(|v| {
+                v.rooms.iter().enumerate().find_map(|(i, r)| {
+                    let n = v
+                        .members
+                        .get(&r.id)?
+                        .iter()
+                        .position(|m| m.user_id == menu.id)?;
+                    Some(Occupant(i, n))
+                })
+            }),
+            Origin::Author | Origin::Tile => None,
+        };
+        if let Some(c) = target.filter(|c| self.controls().iter().any(|(k, _)| k == c)) {
+            self.focus.focused = Some(c);
+        }
+    }
+    pub(crate) fn close_menu(&mut self, give_back: bool) {
+        if let Some(menu) = self.shell.menu.take()
+            && give_back
+        {
+            self.menu_return(&menu);
+        }
+    }
+    fn menu_cursor(&mut self, slot: Slot) {
+        if let Some(m) = &mut self.shell.menu {
+            m.cursor = slot;
+        }
+    }
+    /// Moves the keyboard cursor to stop `k`, as a screen reader's focus does.
+    pub(crate) fn menu_focus(&mut self, k: usize) -> bool {
+        let Some(menu) = &self.shell.menu else {
+            return false;
+        };
+        let Some(&slot) = self.menu_slots(&menu.id, menu.origin).get(k) else {
+            return false;
+        };
+        if let Some(menu) = &mut self.shell.menu {
+            menu.cursor = slot;
+        }
+        true
+    }
+    fn set_volume(&mut self, id: &str, value: i32) {
+        let value = value.clamp(0, 200) as u8;
+        if let Some(v) = &mut self.voice {
+            v.set_level(id, value);
+        }
+    }
+    fn slide(&mut self, track: Rect, x: i32) {
+        let Some(id) = self.shell.menu.as_ref().map(|m| m.id.clone()) else {
+            return;
+        };
+        let span = track.width.saturating_sub(14).max(1) as i32;
+        let value = ((x - track.x - 7) * 200 + span / 2) / span;
+        self.set_volume(&id, (value + 2) / 5 * 5);
+    }
+
+    /// Input while the menu is open. False passes the event on, which closes
+    /// the menu first for scrolling, focus loss, drops and a new right click.
+    pub(crate) fn menu_event(&mut self, e: &Event) -> bool {
+        let Some(menu) = &self.shell.menu else {
+            return false;
+        };
+        let (id, cursor, sliding) = (menu.id.clone(), menu.cursor, menu.sliding);
+        let slots = self.menu_slots(&id, menu.origin);
+        let Some(l) = self.menu_layout(menu) else {
+            self.shell.menu = None;
+            return false;
+        };
+        let under = |p: Option<(i32, i32)>| {
+            let (x, y) = p?;
+            l.rows
+                .iter()
+                .find(|(r, s)| s.is_some() && r.contains(x, y))
+                .and_then(|(_, s)| *s)
+        };
+        let step = |d: isize| {
+            let n = slots.len() as isize;
+            let i = slots
+                .iter()
+                .position(|s| *s == cursor)
+                .map_or(if d > 0 { -1 } else { 0 }, |i| i as isize);
+            slots[(i + d).rem_euclid(n) as usize]
+        };
+        match e {
+            Event::Move(x, y) => {
+                self.pointer = Some((*x, *y));
+                if sliding && let Some(t) = l.track {
+                    self.slide(t, *x);
+                } else if let Some(Slot::Item(i)) = under(self.pointer) {
+                    self.menu_cursor(Slot::Item(i));
+                }
+            }
+            Event::Leave => self.pointer = None,
+            Event::Down => {
+                let inside = self.pointer.is_some_and(|(x, y)| l.rect.contains(x, y));
+                if !inside {
+                    self.close_menu(false);
+                    return true;
+                }
+                let hit = under(self.pointer);
+                let on_track = l
+                    .track
+                    .zip(self.pointer)
+                    .is_some_and(|(t, (x, y))| t.contains(x, y));
+                if let Some(m) = &mut self.shell.menu {
+                    m.pressed = hit;
+                    if hit == Some(Slot::Volume) {
+                        m.cursor = Slot::Volume;
+                        m.sliding = on_track;
+                    }
+                }
+                if on_track && let (Some(t), Some((x, _))) = (l.track, self.pointer) {
+                    self.slide(t, x);
+                }
+            }
+            Event::Up => {
+                let hit = under(self.pointer);
+                let Some(m) = &mut self.shell.menu else {
+                    return true;
+                };
+                m.sliding = false;
+                if let Some(Slot::Item(i)) = m.pressed.take().filter(|p| Some(*p) == hit) {
+                    self.run_menu(i);
+                }
+            }
+            Event::Key(Key::Escape | Key::Menu) => self.close_menu(true),
+            Event::Key(Key::Down) | Event::Tab { reverse: false } => self.menu_cursor(step(1)),
+            Event::Key(Key::Up) | Event::Tab { reverse: true } => self.menu_cursor(step(-1)),
+            Event::Key(Key::Home) => self.menu_cursor(slots[0]),
+            Event::Key(Key::End) => self.menu_cursor(slots[slots.len() - 1]),
+            Event::Key(k @ (Key::Left | Key::Right)) if cursor == Slot::Volume => {
+                let now = self.menu_volume(&id).unwrap_or(100) as i32;
+                self.set_volume(&id, now + if *k == Key::Left { -5 } else { 5 });
+            }
+            Event::Key(Key::Enter | Key::Submit) => {
+                if let Slot::Item(i) = cursor {
+                    self.run_menu(i)
+                }
+            }
+            Event::Text(t) if t == " " => {
+                if let Slot::Item(i) = cursor {
+                    self.run_menu(i)
+                }
+            }
+            Event::Scroll(_) | Event::Blur | Event::Drop(_) | Event::Secondary => {
+                self.close_menu(false);
+                return false;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Runs `item` after checking it is still offered for the same person.
+    fn run_menu(&mut self, item: Item) {
+        let Some(menu) = self.shell.menu.take() else {
+            return;
+        };
+        let id = menu.id.clone();
+        if !self.offers(&id, menu.origin, item) {
+            self.menu_return(&menu);
+            self.notice(tr!(
+                "Profil zmienił się. Otwórz go ponownie.",
+                "Profile changed. Open it again.",
+                "Profil geändert. Bitte erneut öffnen."
+            ));
+            return;
+        }
+        match item {
+            Item::Profile => {
+                if let Some(i) = self.shell.members.iter().position(|m| m.id == id) {
+                    self.show_profile(i, menu.anchor);
+                }
+            }
+            Item::Message => self.relationship(id.clone(), SocialOp::Open(id)),
+            Item::AddFriend => {
+                if let Some(m) = self.shell.members.iter().find(|m| m.id == id) {
+                    let op = SocialOp::Invite(m.username.clone());
+                    self.quiet_relation(op);
+                }
+                self.menu_return(&menu);
+            }
+            Item::Unblock => {
+                self.quiet_relation(SocialOp::Unblock(id));
+                self.menu_return(&menu);
+            }
+            Item::CopyId => {
+                self.action = Some(Action::Copy(id));
+                self.menu_return(&menu);
+            }
+            Item::RemoveFriend | Item::Block | Item::KickChannel | Item::Kick | Item::Ban => {
+                self.menu_return(&menu);
+                self.confirm_deed(item, id, menu.origin);
+            }
+        }
+    }
+    /// Sends a friendship change without opening the conversations panel,
+    /// which would also mute the microphone. The result updates the list or
+    /// shows its error as a notice.
+    pub(crate) fn quiet_relation(&mut self, op: SocialOp) {
+        self.shell.relation = Some(op.clone());
+        self.action = Some(Action::Social(op));
+    }
+
+    pub(crate) fn paint_menu(&self, s: &mut Surface) {
+        let Some(menu) = &self.shell.menu else { return };
+        let Some(l) = self.menu_layout(menu) else {
+            return;
+        };
+        let r = l.rect;
+        let shade = Rect::new(r.x, r.y + 4, r.width, r.height);
+        s.rounded(shade, 10, Color::rgba(0, 0, 0, 90));
+        s.rounded(r, 8, PANEL);
+        s.border(r, 8, 1, LINE);
+        for (row, slot) in &l.rows {
+            let on = *slot == Some(menu.cursor);
+            match slot {
+                None => s.fill(Rect::new(row.x + 4, row.y + 5, row.width - 8, 1), LINE),
+                Some(Slot::Volume) => {
+                    let level = self.menu_volume(&menu.id).unwrap_or(100);
+                    let end = row.x + row.width as i32 - 9;
+                    icon(s, "speaker", row.x + 9, row.y + 8, 16, DIM);
+                    label(
+                        s,
+                        row.x + 35,
+                        row.y + 8,
+                        end - 44,
+                        web!("voice.volume"),
+                        13,
+                        INK,
+                    );
+                    let value = format!("{level}%");
+                    draw(
+                        s,
+                        end - width(&value, 12) as i32,
+                        row.y + 9,
+                        &value,
+                        12,
+                        BODY,
+                    );
+                    if let Some(t) = l.track {
+                        let mid = t.y + t.height as i32 / 2;
+                        let span = t.width.saturating_sub(14);
+                        let knob = t.x + 7 + (span * u32::from(level) / 200) as i32;
+                        let bar = Rect::new(t.x + 7, mid - 2, span, 4);
+                        s.rounded(bar, 2, LINE);
+                        s.rounded(Rect::new(bar.x, bar.y, (knob - bar.x) as u32, 4), 2, BRAND);
+                        s.rounded(Rect::new(knob - 7, mid - 7, 14, 14), 7, INK);
+                        if on {
+                            let ring = Rect::new(t.x - 3, t.y - 2, t.width + 6, t.height + 4);
+                            s.border(ring, 6, 2, LILAC);
+                        }
+                    }
+                }
+                Some(Slot::Item(item)) => {
+                    let danger = item.danger();
+                    if on {
+                        let soft = Color::rgba(250, 60, 67, 36);
+                        s.rounded(*row, 6, if danger { soft } else { OVER });
+                    }
+                    let ink = if danger {
+                        RED
+                    } else if on {
+                        INK
+                    } else {
+                        BODY
+                    };
+                    let mark = if danger {
+                        RED
+                    } else if on {
+                        BODY
+                    } else {
+                        DIM
+                    };
+                    let mid = row.y + row.height as i32 / 2;
+                    icon(s, item.icon(), row.x + 9, mid - 8, 16, mark);
+                    let end = row.x + row.width as i32 - 9;
+                    label(s, row.x + 35, mid - 9, end, item.label(), 14, ink);
+                }
+            }
+        }
+    }
+}

@@ -1,5 +1,29 @@
 use super::*;
+use crate::roster::{MenuItem, Origin};
+use stellarr_client::chat_ops::admin::{
+    Request,
+    voice_members::{Change, Channel, Participant},
+};
 use stellarr_client::social::Op as SocialOp;
+
+/// A member menu action that asks first. It is checked again when confirmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Deed {
+    item: MenuItem,
+    id: String,
+    origin: Origin,
+}
+
+/// Moderation of one person, shared by the member menu and the server
+/// settings panes. The worker and the server check rights and rank again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Moderation {
+    Kick,
+    /// The reason is trimmed and cut to 200 characters, as on web.
+    Ban(String),
+    /// Leaves the voice channel the person sits in now.
+    Disconnect,
+}
 
 impl ChatScene {
     pub(crate) fn relations(&self, id: &str) -> Vec<(&'static str, SocialOp)> {
@@ -72,6 +96,128 @@ impl ChatScene {
             ));
         }
         self.tools.show(member.display_name.clone(), "", choices);
+    }
+    /// The question the web client asks before a destructive member action:
+    /// the question, its consequence, who it is about, Cancel first.
+    pub(crate) fn confirm_deed(&mut self, item: MenuItem, id: String, origin: Origin) {
+        let Some(name) = self.person_name(&id).map(str::to_owned) else {
+            return;
+        };
+        let (title, description, confirm) = match item {
+            MenuItem::RemoveFriend => (
+                web!("confirm.removeFriendTitle"),
+                web!("confirm.removeFriendDescription"),
+                web!("common.remove"),
+            ),
+            MenuItem::Block => (
+                web!("confirm.blockTitle"),
+                web!("confirm.blockDescription"),
+                web!("common.block"),
+            ),
+            MenuItem::KickChannel => (
+                web!("confirm.kickChannelTitle"),
+                web!("confirm.kickChannelDescription"),
+                web!("voiceBar.disconnect"),
+            ),
+            MenuItem::Kick => (
+                web!("confirm.kickTitle"),
+                web!("confirm.kickDescription"),
+                web!("common.kick"),
+            ),
+            MenuItem::Ban => (
+                web!("confirm.banTitle"),
+                web!("confirm.banDescription"),
+                web!("common.ban"),
+            ),
+            _ => return,
+        };
+        let subject = match self.shell.members.iter().find(|m| m.id == id) {
+            Some(m) if !m.username.is_empty() => format!("{name} · @{}", m.username),
+            _ => name,
+        };
+        let w = self.geometry.w;
+        let mut rows = vec![(web!("friends.cancel").into(), Pick::Close)];
+        admin::bots::info(&mut rows, description, w);
+        rows.push((subject, Pick::Info));
+        let ban = item == MenuItem::Ban;
+        if ban {
+            admin::bots::info(&mut rows, web!("confirm.banHint"), w);
+        }
+        rows.push((
+            confirm.into(),
+            Pick::Deed(Box::new(Deed { item, id, origin })),
+        ));
+        let hint = if ban {
+            format!(
+                "{} · {}",
+                web!("confirm.reasonLabel"),
+                web!("confirm.reasonPlaceholder")
+            )
+        } else {
+            String::new()
+        };
+        self.tools.show(title, &hint, rows);
+        self.tools.choices.pop();
+        self.tools.deed = true;
+    }
+    /// Rechecks a confirmed action against the current member, seat and
+    /// rights, then returns the request to send.
+    pub(super) fn deed_op(&mut self, deed: Deed) -> Option<Op> {
+        let Deed { item, id, origin } = deed;
+        if !self.offers(&id, origin, item) {
+            self.tools.error = tr!(
+                "Profil zmienił się. Otwórz go ponownie.",
+                "Profile changed. Open it again.",
+                "Profil geändert. Bitte erneut öffnen."
+            )
+            .into();
+            return None;
+        }
+        Some(match item {
+            MenuItem::RemoveFriend | MenuItem::Block => {
+                self.tools = Tools::default();
+                self.quiet_relation(if item == MenuItem::Block {
+                    SocialOp::Block(id)
+                } else {
+                    SocialOp::Remove(id)
+                });
+                return None;
+            }
+            MenuItem::Kick => self.moderation_op(&id, Moderation::Kick)?,
+            MenuItem::Ban => {
+                let reason = self.tools.edit.body.clone();
+                self.moderation_op(&id, Moderation::Ban(reason))?
+            }
+            MenuItem::KickChannel => self.moderation_op(&id, Moderation::Disconnect)?,
+            _ => return None,
+        })
+    }
+    /// The request for one moderation step, or None when the person no
+    /// longer sits in voice. Callers send it as `Action::Chat` and read the
+    /// outcome in `chat_result`.
+    pub(crate) fn moderation_op(&self, id: &str, deed: Moderation) -> Option<Op> {
+        Some(match deed {
+            Moderation::Kick => Op::Moderate(Task::Kick(id.into())),
+            Moderation::Ban(reason) => Op::Moderate(Task::Ban(
+                id.into(),
+                reason.trim().chars().take(200).collect(),
+            )),
+            Moderation::Disconnect => {
+                let (room, seat) = self.seat_of(id)?;
+                let room = &self.voice.as_ref()?.rooms[room];
+                Op::Admin(Request::VoiceMembers(Some(Box::new(Change {
+                    from: Channel {
+                        id: room.id.clone(),
+                        name: room.name.clone(),
+                    },
+                    member: Participant {
+                        user_id: id.into(),
+                        display_name: seat.display_name.clone(),
+                    },
+                    to: None,
+                }))))
+            }
+        })
     }
     pub(crate) fn relationship(&mut self, id: String, op: SocialOp) {
         let allowed = if let SocialOp::Open(peer) = &op {

@@ -83,14 +83,23 @@ fn roster_capture() {
     for (w, h) in [(320, 700), (680, 680), (1280, 800), (1440, 900)] {
         let scene = people(w, h);
         if let Some(dir) = std::env::var_os("STELLARR_PEOPLE_DIR") {
-            let mut s = Surface::new(w, h);
-            scene.draw(&mut s);
-            let path = std::path::Path::new(&dir).join(format!("roster-{w}.ppm"));
-            let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
-            write!(f, "P6\n{w} {h}\n255\n").unwrap();
-            for p in s.pixels().as_chunks::<4>().0 {
-                f.write_all(&p[..3]).unwrap()
-            }
+            let save = |scene: &ChatScene, name: &str| {
+                let mut s = Surface::new(w, h);
+                scene.draw(&mut s);
+                let path = std::path::Path::new(&dir).join(format!("{name}-{w}.ppm"));
+                let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+                write!(f, "P6\n{w} {h}\n255\n").unwrap();
+                for p in s.pixels().as_chunks::<4>().0 {
+                    f.write_all(&p[..3]).unwrap()
+                }
+            };
+            save(&scene, "roster");
+            let mut menu = people(w, h);
+            menu.voice.as_mut().unwrap().current = Some(0);
+            menu.composer_permissions(vec!["moderateMembers".into(), "manageBans".into()]);
+            menu.activate(Control::PersonMore(2));
+            menu.event(Event::Key(Key::Down), 0);
+            save(&menu, "menu");
         }
         let mut s = Surface::recorder(w, h);
         let mut times = vec![];
@@ -106,4 +115,487 @@ fn roster_capture() {
         times.sort_unstable();
         println!("roster {w} p50={} p95={} ns", times[49], times[94]);
     }
+}
+
+use MenuItem as I;
+use stellarr_client::chat_ops::{Op, ResultView, admin::Request, moderation};
+use stellarr_client::social::{Op as SocialOp, Request as Invite, State, User, View};
+
+fn rect(s: &ChatScene, c: Control) -> Rect {
+    s.controls().into_iter().find(|(k, _)| *k == c).unwrap().1
+}
+fn right_click(s: &mut ChatScene, c: Control) {
+    let r = rect(s, c);
+    s.event(Event::Move(r.x + 20, r.y + 20), 0);
+    s.event(Event::Secondary, 0);
+}
+fn cursor(s: &ChatScene) -> Option<Slot> {
+    s.shell.menu.as_ref().map(|m| m.cursor)
+}
+fn walk_to(s: &mut ChatScene, item: MenuItem) {
+    for _ in 0..12 {
+        if cursor(s) == Some(Slot::Item(item)) {
+            return;
+        }
+        s.event(Event::Key(Key::Down), 0);
+    }
+    panic!("{item:?} is not offered");
+}
+fn moderator(s: &mut ChatScene) {
+    s.composer_permissions(vec!["moderateMembers".into(), "manageBans".into()]);
+}
+const ROW: Origin = Origin::Row { more: false };
+
+#[test]
+fn seated_people_count_as_reachable_and_rows_show_name_only() {
+    let scene = people(1440, 900);
+    let mut titles = vec![];
+    scene.roster_layout(|i, _, title| {
+        if i.is_none() {
+            titles.push(title.to_owned())
+        }
+    });
+    assert_eq!(titles, ["W SIECI · 5", "POZA SIECIĄ · 1"]);
+    let mut order = vec![];
+    scene.roster_rows(|i, _| order.push(scene.shell.members[i].display_name.clone()));
+    assert_eq!(order[4], "Stefan Król");
+    assert_eq!(order[5], "Zofia Kot");
+}
+
+#[test]
+fn menu_offers_one_friendship_item_in_web_order() {
+    let mut s = people(1440, 900);
+    let emil = "Emil Polak";
+    assert_eq!(
+        s.menu_entries(emil, ROW),
+        [
+            Some(I::Profile),
+            Some(I::Message),
+            None,
+            Some(I::AddFriend),
+            Some(I::Block)
+        ]
+    );
+    let user = User {
+        id: emil.into(),
+        ..Default::default()
+    };
+    s.social.list.requests.push(Invite {
+        id: "r".into(),
+        direction: "outgoing".into(),
+        user: user.clone(),
+    });
+    assert_eq!(
+        s.menu_entries(emil, ROW),
+        [Some(I::Profile), Some(I::Message), Some(I::Block)]
+    );
+    s.social.list.requests.clear();
+    s.social.list.blocked.push(user);
+    assert_eq!(
+        s.menu_entries(emil, ROW),
+        [Some(I::Profile), None, Some(I::Unblock)]
+    );
+    assert_eq!(s.menu_entries(emil, Origin::Seat), [Some(I::Profile)]);
+    assert_eq!(s.menu_entries("Ada Nowak", ROW), [Some(I::Profile)]);
+    s.set_developer_mode(true);
+    assert_eq!(
+        s.menu_entries("Ada Nowak", ROW),
+        [Some(I::Profile), None, Some(I::CopyId)]
+    );
+}
+
+#[test]
+fn ordinary_members_get_no_moderation_and_staff_get_it_last() {
+    let mut s = people(1440, 900);
+    for id in NAMES {
+        let items = s.menu_entries(id, ROW);
+        assert!(
+            !items
+                .iter()
+                .flatten()
+                .any(|i| matches!(i, I::KickChannel | I::Kick | I::Ban)),
+            "{id}"
+        );
+    }
+    moderator(&mut s);
+    assert_eq!(
+        s.menu_entries("Mira Lis", Origin::Seat),
+        [
+            Some(I::Profile),
+            Some(I::Message),
+            None,
+            Some(I::KickChannel),
+            Some(I::Kick),
+            Some(I::Ban)
+        ]
+    );
+    assert_eq!(
+        s.menu_entries("Emil Polak", ROW),
+        [
+            Some(I::Profile),
+            Some(I::Message),
+            None,
+            Some(I::AddFriend),
+            Some(I::Block),
+            None,
+            Some(I::Kick),
+            Some(I::Ban)
+        ]
+    );
+    s.composer_permissions(vec!["manageBans".into()]);
+    assert_eq!(
+        s.menu_entries("Emil Polak", Origin::Author),
+        [Some(I::Profile), Some(I::Message), Some(I::Ban)]
+    );
+    assert_eq!(s.menu_entries("Ada Nowak", ROW), [Some(I::Profile)]);
+}
+
+#[test]
+fn right_click_and_menu_key_walk_wrap_and_return_focus() {
+    for w in [680, 1280, 1440] {
+        let mut s = people(w, 800);
+        right_click(&mut s, Control::Person(1));
+        assert!(s.menu_for("Emil Polak"), "{w}");
+        assert_eq!(cursor(&s), Some(Slot::Item(I::Profile)));
+        s.event(Event::Key(Key::Up), 0);
+        assert_eq!(cursor(&s), Some(Slot::Item(I::Block)));
+        s.event(Event::Key(Key::Down), 0);
+        s.event(Event::Key(Key::Down), 0);
+        assert_eq!(cursor(&s), Some(Slot::Item(I::Message)));
+        s.event(Event::Key(Key::Escape), 0);
+        assert!(s.shell.menu.is_none());
+        assert_eq!(s.focus.focused, Some(Control::Person(1)));
+        assert!(s.take_action().is_none());
+        s.event(Event::Key(Key::Menu), 0);
+        assert!(s.menu_for("Emil Polak"));
+        s.event(Event::Key(Key::Enter), 0);
+        assert!(s.shell.menu.is_none());
+        assert_eq!(
+            s.shell.card.as_ref().map(|c| c.id.as_str()),
+            Some("Emil Polak")
+        );
+    }
+}
+
+#[test]
+fn dots_button_raises_the_menu_and_message_opens_the_conversation() {
+    let mut s = people(1440, 900);
+    s.activate(Control::PersonMore(1));
+    assert!(s.menu_for("Emil Polak"));
+    walk_to(&mut s, I::Message);
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        s.take_action(),
+        Some(Action::Social(SocialOp::Open("Emil Polak".into())))
+    );
+    assert!(s.social.open);
+}
+
+#[test]
+fn avatar_column_and_demo_offer_no_menu() {
+    let mut s = people(1280, 800);
+    s.activate(Control::Roster);
+    assert_eq!(s.geometry.roster.width, 60);
+    right_click(&mut s, Control::Person(1));
+    assert!(s.shell.menu.is_none());
+    let mut demo = ChatScene::new(1440, 900, 4);
+    if demo
+        .controls()
+        .iter()
+        .any(|(c, _)| *c == Control::Person(1))
+    {
+        right_click(&mut demo, Control::Person(1));
+    }
+    demo.event(Event::Key(Key::Menu), 0);
+    assert!(demo.shell.menu.is_none());
+}
+
+#[test]
+fn stale_target_or_withdrawn_right_never_acts() {
+    let mut s = people(1440, 900);
+    moderator(&mut s);
+    right_click(&mut s, Control::Person(1));
+    walk_to(&mut s, I::Kick);
+    s.composer_permissions(vec![]);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.take_action().is_none());
+    assert!(!s.tools.is_open());
+    moderator(&mut s);
+    right_click(&mut s, Control::Person(1));
+    let rest: Vec<_> = s
+        .shell
+        .members
+        .iter()
+        .filter(|m| m.id != "Emil Polak")
+        .cloned()
+        .collect();
+    s.roster_members(&rest);
+    assert!(s.shell.menu.is_none());
+}
+
+#[test]
+fn kick_asks_first_and_rechecks_the_member_when_confirmed() {
+    let mut s = people(1440, 900);
+    moderator(&mut s);
+    right_click(&mut s, Control::Person(1));
+    walk_to(&mut s, I::Kick);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.tools.is_open());
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.take_action().is_none(), "Cancel is the default");
+    let kick = |s: &mut ChatScene| {
+        s.member_menu("Emil Polak", ROW, rect(s, Control::Person(1)));
+        walk_to(s, I::Kick);
+        s.event(Event::Key(Key::Enter), 0);
+        s.event(Event::Key(Key::Up), 0);
+        s.event(Event::Key(Key::Enter), 0);
+    };
+    kick(&mut s);
+    assert_eq!(
+        s.take_action(),
+        Some(Action::Chat(
+            0,
+            Op::Moderate(moderation::Task::Kick("Emil Polak".into()))
+        ))
+    );
+    s.chat_result(0, ResultView::Moderated(moderation::View::Done));
+    assert!(!s.tools.is_open());
+    s.member_menu("Emil Polak", ROW, rect(&s, Control::Person(1)));
+    walk_to(&mut s, I::Kick);
+    s.event(Event::Key(Key::Enter), 0);
+    let members = s.shell.members.clone();
+    s.roster_members(&members[..1]);
+    s.event(Event::Key(Key::Up), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.take_action().is_none());
+    assert!(s.tools.is_open());
+}
+
+#[test]
+fn ban_carries_its_reason_and_channel_kick_names_the_seat() {
+    let mut s = people(1440, 900);
+    moderator(&mut s);
+    s.member_menu("Mira Lis", ROW, rect(&s, Control::Person(2)));
+    walk_to(&mut s, I::Ban);
+    s.event(Event::Key(Key::Enter), 0);
+    s.event(Event::Text("  spam ".into()), 0);
+    s.event(Event::Key(Key::Up), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        s.take_action(),
+        Some(Action::Chat(
+            0,
+            Op::Moderate(moderation::Task::Ban("Mira Lis".into(), "spam".into()))
+        ))
+    );
+    s.chat_result(0, ResultView::Error("Brak uprawnień."));
+    assert!(s.tools.is_open(), "a refusal stays on the card");
+    s.tools = Default::default();
+    s.member_menu("Mira Lis", Origin::Seat, rect(&s, Control::Person(2)));
+    walk_to(&mut s, I::KickChannel);
+    s.event(Event::Key(Key::Enter), 0);
+    s.event(Event::Key(Key::Up), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    let Some(Action::Chat(_, Op::Admin(Request::VoiceMembers(Some(change))))) = s.take_action()
+    else {
+        panic!("no channel kick")
+    };
+    assert_eq!(
+        (change.from.id.as_str(), change.member.user_id.as_str()),
+        ("Przy ognisku", "Mira Lis")
+    );
+    assert!(change.to.is_none());
+}
+
+#[test]
+fn friendship_changes_stay_out_of_the_conversations_panel() {
+    let mut s = people(1440, 900);
+    right_click(&mut s, Control::Person(1));
+    walk_to(&mut s, I::Block);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.take_action().is_none());
+    s.event(Event::Key(Key::Up), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        s.take_action(),
+        Some(Action::Social(SocialOp::Block("Emil Polak".into())))
+    );
+    assert!(!s.social.open && !s.tools.is_open());
+    s.social_result(View::List(State {
+        blocked: vec![User {
+            id: "Emil Polak".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    assert_eq!(
+        s.menu_entries("Emil Polak", ROW),
+        [Some(I::Profile), None, Some(I::Unblock)]
+    );
+    right_click(&mut s, Control::Person(1));
+    walk_to(&mut s, I::Unblock);
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        s.take_action(),
+        Some(Action::Social(SocialOp::Unblock("Emil Polak".into())))
+    );
+    s.social_result(View::Error("Nie udało się."));
+    assert!(s.shell.relation.is_none());
+    right_click(&mut s, Control::Person(3));
+    walk_to(&mut s, I::AddFriend);
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        s.take_action(),
+        Some(Action::Social(SocialOp::Invite("norbert".into())))
+    );
+    assert!(!s.social.open);
+}
+
+#[test]
+fn volume_strip_adjusts_people_in_my_call_without_closing() {
+    let mut s = people(1440, 900);
+    s.voice.as_mut().unwrap().current = Some(0);
+    right_click(&mut s, Control::Person(2));
+    assert_eq!(cursor(&s), Some(Slot::Volume));
+    s.event(Event::Key(Key::Right), 0);
+    assert_eq!(s.menu_volume("Mira Lis"), Some(105));
+    s.event(Event::Key(Key::Left), 0);
+    s.event(Event::Key(Key::Left), 0);
+    assert_eq!(s.menu_volume("Mira Lis"), Some(95));
+    assert!(s.menu_for("Mira Lis"));
+    s.event(Event::Key(Key::Down), 0);
+    assert_eq!(cursor(&s), Some(Slot::Item(I::Profile)));
+    s.event(Event::Key(Key::Escape), 0);
+    assert_eq!(s.menu_volume("Emil Polak"), None);
+    assert_eq!(s.menu_volume("Ada Nowak"), None);
+}
+
+#[test]
+fn developer_mode_copies_the_id() {
+    let mut s = people(1440, 900);
+    s.set_developer_mode(true);
+    right_click(&mut s, Control::Person(1));
+    walk_to(&mut s, I::CopyId);
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(s.take_action(), Some(Action::Copy("Emil Polak".into())));
+    assert_eq!(s.focus.focused, Some(Control::Person(1)));
+}
+
+#[test]
+fn pointer_picks_items_and_a_press_outside_closes() {
+    let mut s = people(1440, 900);
+    right_click(&mut s, Control::Person(1));
+    let l = s.menu_layout(s.shell.menu.as_ref().unwrap()).unwrap();
+    assert!(l.rect.x + l.rect.width as i32 <= 1440 - 8);
+    let (r, _) = l
+        .rows
+        .iter()
+        .find(|(_, slot)| *slot == Some(Slot::Item(I::AddFriend)))
+        .unwrap();
+    for e in [Event::Move(r.x + 4, r.y + 4), Event::Down, Event::Up] {
+        s.event(e, 0);
+    }
+    assert_eq!(
+        s.take_action(),
+        Some(Action::Social(SocialOp::Invite("emil".into())))
+    );
+    right_click(&mut s, Control::Person(1));
+    s.event(Event::Move(400, 400), 0);
+    s.event(Event::Down, 0);
+    assert!(s.shell.menu.is_none());
+    s.event(Event::Up, 0);
+    assert!(s.take_action().is_none());
+}
+
+#[test]
+fn message_authors_raise_the_generic_menu() {
+    let mut s = people(1440, 900);
+    let rows: Vec<_> = ["Emil Polak", "Mira Lis"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mut m = stellarr_client::Message {
+                id: format!("m{i}"),
+                channel_id: "a".into(),
+                content: "Cześć".into(),
+                created_at: format!("2026-12-19 18:4{i}"),
+                ..Default::default()
+            };
+            m.author.id = name.into();
+            m.author.display_name = name.into();
+            std::sync::Arc::new(m)
+        })
+        .collect();
+    s.snapshot(
+        0,
+        rows.iter().map(|m| crate::Message {
+            raw: Some(m),
+            id: &m.id,
+            name: &m.author.display_name,
+            author_id: &m.author.id,
+            own: false,
+            edited: false,
+            likes: 0,
+            liked: false,
+            reply: None,
+            content: &m.content,
+            created_at: &m.created_at,
+        }),
+        false,
+    );
+    let x = s.geometry.viewport.x + s.geometry.padding() + 20;
+    let y = s.row_y(0) + s.room().messages[0].day_inset() as i32 + 25;
+    s.event(Event::Move(x, y), 0);
+    s.event(Event::Secondary, 0);
+    let menu = s.shell.menu.as_ref().expect("author menu");
+    assert_eq!(
+        (menu.id.as_str(), menu.origin),
+        ("Emil Polak", Origin::Author)
+    );
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.shell.menu.is_none());
+}
+
+#[test]
+fn rail_participants_open_the_menu_for_everyone() {
+    use stellarr_client::chat_ops::admin::{self, order::Layout};
+    let mut s = people(1440, 900);
+    let rooms = [
+        ("ogólny", "text"),
+        ("Przy ognisku", "voice"),
+        ("nocne-wypady", "text"),
+        ("Planowanie", "voice"),
+    ]
+    .map(|(name, kind)| admin::Room {
+        id: name.into(),
+        kind: kind.into(),
+        name: name.into(),
+        section_id: Some("a".into()),
+        topic: String::new(),
+        user_limit: 1,
+    });
+    let sections = [admin::access::Section {
+        id: "a".into(),
+        name: "a".into(),
+    }];
+    s.navigation(
+        std::sync::Arc::new(Layout {
+            rooms: rooms.to_vec(),
+            sections: sections.to_vec(),
+        }),
+        &["ogólny".into(), "nocne-wypady".into()],
+    );
+    assert!(
+        !s.controls()
+            .iter()
+            .any(|(c, _)| matches!(c, Control::Occupant(..)))
+    );
+    let room = rect(&s, Control::Voice(0));
+    s.event(Event::Move(room.x + 60, room.y + 34 + 30 + 10), 0);
+    s.event(Event::Secondary, 0);
+    let menu = s.shell.menu.as_ref().expect("seat menu");
+    assert_eq!(
+        (menu.id.as_str(), menu.origin),
+        ("Norbert Rak", Origin::Seat)
+    );
 }
