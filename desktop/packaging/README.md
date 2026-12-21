@@ -77,24 +77,16 @@ For the portable archive, extract all files and run `stellarr-desktop.exe`. Choo
 
 Activities run the browser engine in Chromium's sandbox. `stellarr-engine-helper.exe` is CEF's start-up program: it sets the sandbox up and then loads `stellarr-engine-helper.dll` from its own folder, so keep it, that DLL and `chrome_elf.dll` beside `stellarr-desktop.exe`, with the `engine` folder. The processes that run page code have **Untrusted** integrity and a restricted token, and the GPU process has **Low**; the engine's main process and its network process run outside the sandbox, as in Chromium's defaults. To see it, add the **Integrity Level** column in Sysinternals Process Explorer (**View** > **Select Columns**) and expand `stellarr-desktop.exe`: the `stellarr-engine-helper.exe` processes with `--type=renderer` on their command line draw the pages. Task Manager names the engine's processes **CEF Bootstrap Application**. The helper stops at start-up when its full path is 260 characters or longer, so extract the portable archive to a short path.
 
-## Optional video support
+## Video support
 
-Video capture and playback use an external FFmpeg executable with libvpx. It runs locally and can receive camera, screen or decoded call data. Install a trusted build separately. Neither package downloads it. Text, audio and DM encryption do not need FFmpeg.
+Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb and rpm, in `usr/bin` inside the AppImage) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and Windows' own DLLs, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It decodes H.264 and AAC but cannot encode them, and has no HEVC or AV1. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines.
 
-| Platform | Default paths | Capture support |
-| --- | --- | --- |
-| Linux | `/usr/bin/ffmpeg`, then `/usr/local/bin/ffmpeg` | V4L2 camera, default `/dev/video0`. Screen capture on X11, and through the XDG ScreenCast portal on Wayland or X11. |
-| Windows | `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` | Video for Windows index 0, DirectShow for named cameras and GDI for desktop capture. Window selection requires gdigrab with HWND input. |
+| Platform | Capture |
+| --- | --- |
+| Linux | V4L2 camera, default `/dev/video0`. Screen capture on X11, and through the XDG ScreenCast portal on Wayland or X11, which also needs GStreamer with its PipeWire plug-in. |
+| Windows | DirectShow cameras, the selected one or else the first listed, and GDI for the desktop or one window. |
 
-Set `STELLARR_FFMPEG` to an absolute executable path before launch to override discovery. The client does not search PATH. To specify a camera, set `STELLARR_CAMERA` to the Linux device path or Windows DirectShow name. Check device permissions and installed capture drivers if video is unavailable.
-
-On Windows the client looks only at `STELLARR_FFMPEG` and that one path, so FFmpeg installed with winget, Chocolatey or Scoop is not found where they put it. Either copy a build with libvpx so that `ffmpeg.exe` sits at exactly `C:\Program Files\ffmpeg\bin\ffmpeg.exe`, which needs administrator rights, or point the client at your copy once and restart the app:
-
-```powershell
-setx STELLARR_FFMPEG "C:\path\to\ffmpeg.exe"
-```
-
-`setx` stores the variable for your account. Apps started after it see the value; an open Stellarr Desktop window does not.
+The client runs the first FFmpeg it finds: the one beside it, then the file `STELLARR_FFMPEG` names, then `/usr/bin/ffmpeg` or `/usr/local/bin/ffmpeg` on Linux and `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` on Windows. It does not search PATH. A video in a message that one FFmpeg cannot decode, such as HEVC, is tried with the next, so an FFmpeg of your own adds formats. Calls are tested only with the shipped build. To pick a camera, set `STELLARR_CAMERA` to the Linux device path or the Windows DirectShow name. Check device permissions and capture drivers if video is unavailable.
 
 The [media guide](../docs/media.md) covers the optional Linux GStreamer and PipeWire packages, Windows capture drivers, system audio, and privacy.
 
@@ -102,7 +94,7 @@ The [media guide](../docs/media.md) covers the optional Linux GStreamer and Pipe
 
 Run the commands below from `desktop/` on an x86-64 host for the target OS. Output goes to `target/dist/`. rustup uses the Rust release that [`rust-toolchain.toml`](../rust-toolchain.toml) names, as CI does, and installs it on first use. With `SOURCE_DATE_EPOCH` unset, the scripts date every packaged file from the current commit, so the same executables give the same packages. Packages use the `ship` profile: one link-time optimised unit for all crates, without symbols. It builds several minutes slower than `--release`, which tests and everyday builds keep. These packages are unsigned.
 
-The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically, along with Rust crates whose licences ask to travel with the program. Every package carries [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [SONORA.txt](SONORA.txt), [OGG.txt](OGG.txt), [SYMPHONIA.txt](SYMPHONIA.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), the Outfit license (`OFL.txt`) and the project license. The AppImage adds [PULSE.txt](PULSE.txt) for the PulseAudio binding of its `stellarr-monitor` helper. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
+The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically, along with Rust crates whose licences ask to travel with the program. Every package carries [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [SONORA.txt](SONORA.txt), [OGG.txt](OGG.txt), [SYMPHONIA.txt](SYMPHONIA.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), [FFMPEG.txt](FFMPEG.txt), the Outfit license (`OFL.txt`) and the project license. The AppImage adds [PULSE.txt](PULSE.txt) for the PulseAudio binding of its `stellarr-monitor` helper. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
 
 ### Linux
 
@@ -129,6 +121,15 @@ chmod +x target/dist/Stellarr-x86_64.AppImage
 target/dist/Stellarr-x86_64.AppImage --smoke-test
 ```
 
+Video needs the FFmpeg the packages carry. Build it into `target/ship/`, beside the app, before `appimage.sh` and `linux/packages.sh`; without it both warn and leave video out, and a release fails. Beyond the packages above it needs python3 and xz, and it downloads its sources and checks each against the SHA-256 in the script. Build on a glibc 2.35 system such as Ubuntu 22.04, as CI does, so FFmpeg asks for no newer glibc than the app.
+
+```sh
+bash packaging/ffmpeg.sh build linux target/ship
+bash packaging/ffmpeg.sh check target/ship/ffmpeg
+```
+
+`check` runs the executable: its licence, its configuration against FFMPEG.txt, the parts the client needs and none it must not have, and VP8, VP9 and clip round trips.
+
 The script includes the Linux `stellarr-monitor` helper when present next to the executable. CI verifies the packaged helper and its [binding license](PULSE.txt). Only the helper links to system PulseAudio. The main executable can run without it.
 
 Launch without `--smoke-test` to sign in. When FUSE is unavailable, pass `--appimage-extract-and-run` before any application arguments. The AppImage uses the host's glibc, X11 or Wayland libraries, keyboard support and graphics driver. Build on the oldest distribution you intend to support. CI runs the packaged smoke test under Xvfb with Mesa.
@@ -143,7 +144,11 @@ The script reads what each file links with `readelf` and turns it into the deb's
 
 ### Windows
 
-Install the Visual Studio C++ build tools, Windows SDK, CMake and NSIS 3. Use the x64 MSVC Rust toolchain. The Windows build compiles the bundled Opus sources. With CMake 4 or later set the policy minimum shown below before building. Run in PowerShell.
+Install the Visual Studio C++ build tools, Windows SDK, CMake and NSIS 3. Use the x64 MSVC Rust toolchain. The Windows build compiles the bundled Opus sources. With CMake 4 or later set the policy minimum shown below before building.
+
+FFmpeg for Windows is cross-built on Linux with MinGW-w64 (on Ubuntu 24.04: `gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev`). `bash packaging/ffmpeg.sh build windows` writes `target/ffmpeg/windows/ffmpeg.exe`; copy it beside `target/ship/stellarr-desktop.exe` before `packaging/windows.ps1`, which packs it with FFMPEG.txt into both packages and warns without it. `bash packaging/ffmpeg.sh check target/ship/ffmpeg.exe` from Git Bash proves it on Windows.
+
+Run in PowerShell.
 
 ```powershell
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
@@ -157,7 +162,7 @@ The two middle lines add the activity engine and need Node.js; without them the 
 
 CEF's start-up program loads the helper's DLL and `chrome_elf.dll` only when all three files are unsigned, or all carry valid signatures with the same certificate. A signed release must therefore sign `stellarr-engine-helper.exe`, `stellarr-engine-helper.dll` and `chrome_elf.dll` with one certificate, which means signing CEF's own `chrome_elf.dll` too. `desktop-release.yml` signs no Windows file yet.
 
-Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI builds the packages in [`desktop-packages.yml`](../../.github/workflows/desktop-packages.yml). Before packaging, the job lists the executable's imports with `dumpbin /dependents` and fails if it imports `vcruntime` or `msvcp`. [`.cargo/config.toml`](../.cargo/config.toml) links the C runtime statically; a `RUSTFLAGS` variable replaces that setting, so leave it unset for release builds. After packaging, CI runs `packaging/windows-test.ps1`. The script checks the executable's icon, version and manifest and the ZIP, installs silently, runs the installed app's smoke test with DirectX 12, tries an update while the app runs, uninstalls with and without `/REMOVEDATA` and runs the smoke test once more on the backend the app picks itself. It installs for the current user, so run it only on a test machine.
+Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI builds the packages in [`desktop-packages.yml`](../../.github/workflows/desktop-packages.yml). CI builds FFmpeg once per run in [`desktop-ffmpeg.yml`](../../.github/workflows/desktop-ffmpeg.yml), cached by the hash of `ffmpeg.sh`; the tests and every package job take it from there, and a release builds it afresh. Before packaging, the job lists the executable's imports with `dumpbin /dependents` and fails if it imports `vcruntime` or `msvcp`. [`.cargo/config.toml`](../.cargo/config.toml) links the C runtime statically; a `RUSTFLAGS` variable replaces that setting, so leave it unset for release builds. After packaging, CI runs `packaging/windows-test.ps1`. The script checks the executable's icon, version and manifest and the ZIP, installs silently, runs the installed app's smoke test with DirectX 12, tries an update while the app runs, uninstalls with and without `/REMOVEDATA` and runs the smoke test once more on the backend the app picks itself. It installs for the current user, so run it only on a test machine.
 
 With the engine, `windows-test.ps1` also checks that the helper is CEF's bootstrap and that the three helper files in the ZIP and the installation are the ones built. The job then checks that the helper's DLL imports no Visual C++ runtime and starts the engine of the installed app and of the portable ZIP as the app does, in its sandbox. It checks the start and the first picture, that every process that draws a page runs at **Low** or **Untrusted** integrity with a restricted token, and that no engine process outlives a killed app. To run the same tests against a folder of your own:
 

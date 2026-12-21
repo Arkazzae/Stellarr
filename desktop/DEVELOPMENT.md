@@ -46,7 +46,7 @@ Klient preferuje UDP. Jeżeli po 350 ms od zaakceptowania odpowiedzi SFU nadal n
 
 W pięciu seriach lokalnych prób z zablokowanymi trasami bezpośrednimi obie strony odebrały szyfrowane pakiety Opus z ciszą po 1,36–1,42 s przez TURN z UDP, TCP i TLS. Sprawdzono zamykanie połączeń, odrzucanie niezaufanych certyfikatów i błędnej nazwy hosta oraz transmisję syntetycznego obrazu z SFrame przez TURN z TCP. Testy korzystały z lokalnego SFU i tymczasowych przekaźników. Nie obejmowały publicznych sieci ani urządzeń przechwytywania.
 
-Wideo wymaga odpowiedniej kompilacji FFmpeg. Według [instrukcji multimediów](docs/media.md) sprawdzić na sprzęcie Windows i Linuksa jednoczesne przechwytywanie, zmianę urządzeń, echo, WASAPI, portal Wayland i PipeWire. Porównać rozmowę z WWW, zatrzymanie po utracie klucza oraz przewijanie widoku rozmowy przy kilku nadawcach. Dźwięk systemowy może ujawnić głosy rozmówców i powiadomienia innych aplikacji.
+Pakiety zawierają własne FFmpeg z `packaging/ffmpeg.sh`, a testy wideo w CI korzystają z tej samej kompilacji. Według [instrukcji multimediów](docs/media.md) sprawdzić na sprzęcie Windows i Linuksa jednoczesne przechwytywanie, zmianę urządzeń, echo, WASAPI, portal Wayland i PipeWire. Porównać rozmowę z WWW, zatrzymanie po utracie klucza oraz przewijanie widoku rozmowy przy kilku nadawcach. Dźwięk systemowy może ujawnić głosy rozmówców i powiadomienia innych aplikacji.
 
 ## Wyniki i dalsze sprawdzanie
 
