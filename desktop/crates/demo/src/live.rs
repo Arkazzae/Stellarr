@@ -132,6 +132,8 @@ impl Row {
             reply: m.reply.map(str::to_owned),
             edited: m.edited,
             grouped: false,
+            edit: None,
+            band: false,
         }
     }
 }
@@ -334,6 +336,9 @@ impl ChatScene {
         let Some(content) = l.pending[index].take() else {
             return;
         };
+        if self.finish_inline_edit(index, error) {
+            return;
+        }
         if self.finish_thread(index, &content, error) {
             return;
         }
@@ -353,9 +358,7 @@ impl ChatScene {
                 room.code = None;
             }
         }
-        if !matches!(room.mode, Some(Mode::Edit(..))) {
-            room.timeline.scroll_to_end();
-        }
+        room.timeline.scroll_to_end();
         room.cancel();
         if index == self.active {
             if gif {
@@ -398,20 +401,17 @@ impl ChatScene {
         ) {
             self.focus.focused = None;
         }
+        // Row indices move with the merge: a control held on a row lets
+        // go, and one focused on a message follows the message below.
+        let held = self.focus.focused.and_then(|c| {
+            let i = transcript::entry_of(c)?;
+            Some((self.room().messages.get(i)?.id(i), c))
+        });
         if matches!(
             self.focus.pressed,
-            Some(
-                Control::Like(_)
-                    | Control::RowAt(_)
-                    | Control::Preview(..)
-                    | Control::More(_)
-                    | Control::Reaction(_)
-                    | Control::Reply(_)
-                    | Control::Copy(_)
-                    | Control::Edit(_)
-                    | Control::Delete(_)
-            )
-        ) {
+            Some(Control::RowAt(_) | Control::Preview(..) | Control::More(_))
+        ) || self.focus.pressed.and_then(transcript::entry_of).is_some()
+        {
             self.focus.pressed = None;
             self.focus.focused = None;
         }
@@ -425,6 +425,12 @@ impl ChatScene {
         let near = self.at_bottom();
         let last = if near { None } else { self.last_id() };
         self.merge_rows(index, rows);
+        self.fit_older_band();
+        if let Some((id, c)) = held
+            && self.focus.focused == Some(c)
+        {
+            self.focus.focused = self.row_of(&id).map(|j| transcript::entry_moved(c, j));
+        }
         self.settle_reading(last, near);
         self.retain_gallery();
         self.panel_transcript();
@@ -501,9 +507,9 @@ impl ChatScene {
                     (row, h)
                 };
                 let mut row = row;
-                let was = row.head();
+                let was = row.head(style);
                 row.group(room.messages.last());
-                heights.push(if was != row.head() {
+                heights.push(if was != row.head(style) {
                     row.height(column, style)
                 } else {
                     height
@@ -553,10 +559,7 @@ impl ChatScene {
             }
             Some(Control::Input | Control::Send)
                 if l.pending[self.active].is_none()
-                    && (!room.draft.body.trim().is_empty()
-                        || self.chips.any(self.active)
-                            && !matches!(room.mode, Some(Mode::Edit(..))))
-                    && !matches!(room.mode, Some(Mode::Delete(..))) =>
+                    && (!room.draft.body.trim().is_empty() || self.chips.any(self.active)) =>
             {
                 l.notice.clear();
                 // Files alone go without words: the web fences only typed code.
@@ -566,17 +569,14 @@ impl ChatScene {
                     room.content()
                 };
                 // The files go with a post or a reply once all are up, as
-                // the web's send waits; an edit keeps its own.
-                let files = match room.mode {
-                    Some(Mode::Edit(..)) => None,
-                    _ => match self.chips.ready(self.active) {
-                        Some(ready) if !ready.is_empty() => Some(ready),
-                        Some(_) => None,
-                        None => {
-                            l.notice = web!("composer.waitForAttachments").into();
-                            return;
-                        }
-                    },
+                // the web's send waits.
+                let files = match self.chips.ready(self.active) {
+                    Some(ready) if !ready.is_empty() => Some(ready),
+                    Some(_) => None,
+                    None => {
+                        l.notice = web!("composer.waitForAttachments").into();
+                        return;
+                    }
                 };
                 if files.is_none() && room.draft.body.trim().is_empty() {
                     return;
@@ -593,16 +593,12 @@ impl ChatScene {
                 // The words as typed, so the answer can take exactly them.
                 l.pending[self.active] = Some(room.draft.body.clone());
                 self.action = Some(match (&room.mode, files) {
-                    (Some(Mode::Edit(id, ..)), _) => Action::Edit(self.active, id.clone(), content),
                     (mode, Some(files)) => {
                         let (chips, ids) = files.into_iter().unzip();
                         self.chips.send(self.active, chips);
                         Action::Files {
                             room: self.active,
-                            reply: match mode {
-                                Some(Mode::Reply(id, _)) => Some(id.clone()),
-                                _ => None,
-                            },
+                            reply: mode.as_ref().map(|Mode::Reply(id, _)| id.clone()),
                             content,
                             files: ids,
                         }

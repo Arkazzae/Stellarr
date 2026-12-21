@@ -33,20 +33,20 @@ impl Row {
     pub(super) fn wire(&self) -> Option<&Arc<Wire>> {
         self.remote.as_ref()?.raw.as_ref()
     }
-    pub(super) fn extra_height(&self, column: u32) -> u32 {
+    /// The poll, the previews and the files under the message's text.
+    pub(super) fn material_height(&self, column: u32) -> u32 {
         let Some(m) = self.wire() else { return 0 };
-        24 * (u32::from(m.pinned_at.is_some())
-            + u32::from(
-                m.reactions
-                    .iter()
-                    .any(|r| r.emoji != stellarr_client::HEART),
-            ))
-            + self.preview_height(column)
+        self.preview_height(column)
             + m.attachments
                 .iter()
                 .map(|f| cards::file_height(f, column))
                 .sum::<u32>()
             + m.poll.as_ref().map_or(0, cards::poll_height)
+    }
+    /// Everything under the message's text in the channel: its material,
+    /// then the reaction chips.
+    pub(super) fn extra_height(&self, column: u32) -> u32 {
+        self.material_height(column) + self.chip_height(column)
     }
 }
 fn reactions() -> [(&'static str, &'static str); 9] {
@@ -389,45 +389,43 @@ impl ChatScene {
             rows,
         );
     }
+    /// The phone's action sheet (`MessageActionSheet`): choose a reaction,
+    /// then the toolbar's actions under the same rules.
     pub(super) fn open_more(&mut self, i: usize) {
-        if let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() {
-            self.tools.detail(m.clone(), &self.shell);
-            if self.geometry.compact_actions {
-                let action = |f: fn(usize) -> Control| Pick::MessageAction(m.id.clone(), f);
-                if self.room().messages[i].own() {
-                    self.tools.choices.insert(
-                        0,
-                        (
-                            tr!("Usuń wiadomość", "Delete message", "Nachricht löschen").into(),
-                            action(Control::Delete),
-                        ),
-                    );
-                    self.tools.choices.insert(
-                        0,
-                        (
-                            tr!("Edytuj", "Edit", "Bearbeiten").into(),
-                            action(Control::Edit),
-                        ),
-                    );
-                }
-                self.tools.choices.insert(
-                    0,
-                    (
-                        tr!("Odpowiedz", "Reply", "Antworten").into(),
-                        action(Control::Reply),
-                    ),
-                );
-            }
-            if let Some(kind) = m.integration.as_ref().map(|i| i.kind) {
-                self.tools.choices.insert(
-                    0,
-                    run(
-                        format!("{} · {}", integration::tag(kind), m.author.display_name),
-                        Op::Integration(m.id.clone()),
-                    ),
-                );
-            }
+        let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() else {
+            return;
+        };
+        let v = self.viewer(i);
+        let action = |f: fn(usize) -> Control| Pick::MessageAction(m.id.clone(), f);
+        let mut items: Vec<Choice> = vec![
+            (
+                web!("message.action.chooseReaction").into(),
+                action(Control::Pick),
+            ),
+            (web!("message.action.reply").into(), action(Control::Reply)),
+            (
+                web!("message.action.thread").into(),
+                action(Control::Thread),
+            ),
+        ];
+        if v.edit() {
+            items.push((web!("message.action.edit").into(), action(Control::Edit)));
         }
+        if v.pin() {
+            let label = if m.pinned_at.is_some() {
+                web!("message.action.unpin")
+            } else {
+                web!("message.action.pin")
+            };
+            items.push((label.into(), action(Control::Pin)));
+        }
+        if v.delete() {
+            items.push((
+                web!("message.action.delete").into(),
+                action(Control::Delete),
+            ));
+        }
+        self.tools.show(web!("message.actions"), "", items);
     }
     pub(super) fn open_account_menu(&mut self) {
         self.tools.show(
@@ -577,9 +575,7 @@ impl ChatScene {
         let mut compact: Vec<Choice> = Vec::new();
         if self.compact_composer(&self.geometry) && self.room().language().is_none() {
             compact.push((web!("composer.format").into(), Pick::FormatTray));
-            if !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..))) {
-                compact.push((web!("composer.command.code.label").into(), Pick::CodeMode));
-            }
+            compact.push((web!("composer.command.code.label").into(), Pick::CodeMode));
             if self.gif_offered() {
                 compact.push(("GIF".into(), Pick::ThreadGif));
             }
@@ -741,6 +737,9 @@ impl ChatScene {
             return;
         };
         if !self.tools.busy && self.panel_unpin_result(i, &result) {
+            return;
+        }
+        if !self.tools.busy && self.entry_quiet_result(i, &result) {
             return;
         }
         if !self.matches_import(&result) || self.active != i || !self.tools.busy {
@@ -1751,7 +1750,7 @@ impl ChatScene {
     pub(super) fn draw_extra(&self, s: &mut Surface, i: usize, x: i32, y: i32) {
         let row = &self.room().messages[i];
         let w = self.geometry.column().min(480);
-        self.draw_row_extra(s, row, Some(i), Rect::new(x, y, w, row.extra_height(w)))
+        self.draw_row_extra(s, row, Some(i), Rect::new(x, y, w, row.material_height(w)))
     }
     pub(super) fn draw_row_extra(
         &self,
@@ -1765,7 +1764,8 @@ impl ChatScene {
             x, mut y, width: w, ..
         } = area;
         s.with_clip(area, |s| {
-            if m.pinned_at.is_some() {
+            // The channel marks a pin over the message instead.
+            if m.pinned_at.is_some() && channel_index.is_none() {
                 draw(
                     s,
                     x,
@@ -1814,30 +1814,6 @@ impl ChatScene {
                         if r.mine { LILAC } else { BODY },
                     );
                 }
-                return;
-            }
-            let mut dx = x;
-            for r in m
-                .reactions
-                .iter()
-                .filter(|r| r.emoji != stellarr_client::HEART)
-            {
-                let label = if images::draw_emoji(
-                    s,
-                    &self.images.emoji,
-                    &r.emoji,
-                    Rect::new(dx, y, 18, 18),
-                ) {
-                    dx += 22;
-                    r.count.to_string()
-                } else {
-                    format!("{} {}", r.emoji, r.count)
-                };
-                draw(s, dx, y, &label, 13, if r.mine { LILAC } else { BODY });
-                dx += width(&label, 13) as i32 + 18;
-                if dx >= x + w as i32 {
-                    break;
-                }
             }
         })
     }
@@ -1874,23 +1850,21 @@ mod tests {
             }],
             false,
         );
+        use crate::transcript::MenuEntry;
         for developer in [false, true] {
             s.set_developer_mode(developer);
-            s.open_more(0);
-            let copy = s
-                .tools
-                .choices
-                .iter()
-                .position(|(label, _)| label == web!("message.action.copyId"));
+            let entries = s.message_entries(0);
+            let copy = entries.iter().position(|e| *e == Some(MenuEntry::CopyId));
             assert_eq!(copy.is_some(), developer);
-            if let Some(i) = copy {
-                assert!(matches!(&s.tools.choices[i - 1].1, Pick::Copy(text) if text == "Hej"));
-                s.choose(i);
-                assert_eq!(s.take_action(), Some(Action::Copy("m1".into())));
-                assert!(!s.tools.is_open());
-            } else {
-                s.tools = Tools::default();
-            }
+            let Some(k) = copy else { continue };
+            assert_eq!(entries[k - 1], Some(MenuEntry::CopyText));
+            let e = s.entry_rect(0);
+            s.event(Event::Move(e.x + 40, e.y + 10), 0);
+            s.event(Event::Secondary, 0);
+            assert!(s.entries.menu.is_some());
+            s.activate(Control::EntryMenu(k as u8));
+            assert_eq!(s.take_action(), Some(Action::Copy("m1".into())));
+            assert!(s.entries.menu.is_none());
         }
     }
     /// The file sheet a thread's files still use, opened on one file.

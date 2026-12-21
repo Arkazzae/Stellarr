@@ -577,8 +577,8 @@ fn clicking_the_root_shows_it_in_the_channel() {
         load(&mut c, false, 3);
         let b = c.thread_body();
         let t = c.panel.reader.as_ref().unwrap();
-        let top = t.at(b, 0) + t.rows[0].day_inset() as i32 + 10;
-        let reply = t.at(b, 1) + t.rows[1].day_inset() as i32 + 10;
+        let top = t.at(b, 0) + t.rows[0].divider_inset() as i32 + 10;
+        let reply = t.at(b, 1) + t.rows[1].divider_inset() as i32 + 10;
         // A reply's text does not jump; the root's does.
         click(&mut c, b.x + 72, reply + 31);
         assert!(c.flash(0).is_none() && c.panel.open);
@@ -675,7 +675,7 @@ fn spoiler_and_link_share_text_layout_across_refresh() {
     let b = c.thread_body();
     let t = c.panel.reader.as_ref().unwrap();
     let x = b.x + 72;
-    let y = t.at(b, 0) + t.rows[0].day_inset() as i32 + 40;
+    let y = t.at(b, 0) + t.rows[0].divider_inset() as i32 + 40;
     click(&mut c, x, y);
     assert!(!c.tools.is_open());
     c.thread_result(ResultView::Thread("0".into(), list.clone()));

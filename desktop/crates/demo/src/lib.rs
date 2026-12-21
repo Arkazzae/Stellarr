@@ -53,6 +53,7 @@ mod roster;
 mod shell;
 mod social;
 mod suggestions;
+mod transcript;
 use shell::*;
 mod live;
 mod reading;
@@ -81,24 +82,92 @@ struct Row {
     reply: Option<String>,
     edited: bool,
     grouped: bool,
+    /// The message being rewritten where it sits.
+    edit: Option<Box<transcript::Editing>>,
+    /// The first row while older history exists: the older-history button
+    /// sits over it (`.tr-older`).
+    band: bool,
 }
 
+/// `.reply-line`: the answered message on one line, and the 2 px under it.
+const REPLY_LINE: u32 = 25;
+/// `.msg-head`: the author's name, 15 px on the page's 1.6 leading.
+const HEAD_LINE: u32 = 24;
+/// `.msg-pinned` over a pinned message.
+const PIN_LINE: u32 = 18;
+/// `.msg-used`: the command a bot's reply answers, 13 px on 1.6.
+const USED_LINE: u32 = 21;
+
 impl Row {
-    /// Room above the message for its day heading and the unread line.
-    fn day_inset(&self) -> u32 {
+    /// The day heading and the unread line over the message.
+    fn divider_inset(&self) -> u32 {
         self.remote.as_ref().map_or(0, |meta| {
             40 * u32::from(meta.day_start) + reading::UNREAD_LINE * u32::from(meta.unread)
         })
     }
-    fn head(&self) -> u32 {
-        self.day_inset()
+    /// The padding that ends the block before this one, which the day
+    /// heading and the unread line follow. A message that goes on a block
+    /// has none.
+    fn block_lead(&self, style: Type) -> u32 {
+        let band = if self.band { transcript::OLDER_BAND } else { 0 };
+        band + if self.grouped { 0 } else { style.block }
+    }
+    /// Room above the message's block: the block before it ends, then the
+    /// day heading and the unread line.
+    fn day_inset(&self, style: Type) -> u32 {
+        self.block_lead(style) + self.divider_inset()
+    }
+    /// From the row's top to its `.msg-entry`: for a block's first message
+    /// the block's padding, the reply line and the author line, then the
+    /// line gap every message of a block has over it.
+    fn head(&self, style: Type) -> u32 {
+        self.day_inset(style)
+            + style.gap
             + if self.grouped {
-                16
-            } else if self.reply.is_some() {
-                54
+                0
             } else {
-                32
+                style.block
+                    + HEAD_LINE
+                    + if self.reply.is_some() { REPLY_LINE } else { 0 }
+                    + if self.used_command().is_some() {
+                        USED_LINE + style.gap
+                    } else {
+                        0
+                    }
             }
+    }
+    /// Where the block's own lines start, inside its padding: the reply
+    /// line, then the face beside the command line and the author's name.
+    fn head_top(&self, style: Type) -> u32 {
+        self.day_inset(style) + if self.grouped { 0 } else { style.block }
+    }
+    /// The author's face, 2 px down to sit on the name's line.
+    fn face_top(&self, style: Type) -> u32 {
+        self.head_top(style) + if self.reply.is_some() { REPLY_LINE } else { 0 } + 2
+    }
+    /// The author's name and the time beside it.
+    fn author_top(&self, style: Type) -> u32 {
+        self.head_top(style)
+            + if self.reply.is_some() { REPLY_LINE } else { 0 }
+            + if self.used_command().is_some() {
+                USED_LINE + style.gap
+            } else {
+                0
+            }
+    }
+    /// The entry's padding over the message and the pin marker above it.
+    fn entry_lead(&self) -> u32 {
+        2 + if self.pinned() { PIN_LINE } else { 0 }
+    }
+    /// Where the message's text starts, from the row's top.
+    fn body_top(&self, style: Type) -> u32 {
+        self.head(style) + self.entry_lead()
+    }
+    fn pinned(&self) -> bool {
+        self.remote
+            .as_ref()
+            .and_then(|m| m.raw.as_ref())
+            .is_some_and(|m| m.pinned_at.is_some())
     }
     fn name(&self) -> &str {
         self.remote
@@ -115,12 +184,13 @@ impl Row {
     }
 
     fn height(&self, column: u32, style: Type) -> u32 {
-        self.extra_height(column)
-            + self.head()
-            + style.pad
-            + if self.edited { 18 } else { 0 }
-            + self.body_height(column, style)
-            + if self.likes > 0 { 30 } else { 0 }
+        let body = match &self.edit {
+            Some(edit) => edit.height(column),
+            None => {
+                self.body_height(column, self.body_type(style)) + if self.edited { 18 } else { 0 }
+            }
+        };
+        self.body_top(style) + body + self.extra_height(column) + style.pad
     }
 }
 
@@ -155,6 +225,7 @@ pub struct ChatScene {
     appearance: Appearance,
     account: settings_security::Pane,
     suggestions: suggestions::Suggestions,
+    entries: transcript::Entries,
     panel: channel_panel::ChannelPanel,
     threads: channel_panel::Threads,
     typing: typing::Typing,
@@ -212,6 +283,7 @@ impl ChatScene {
             appearance: Appearance::initial(),
             account: Default::default(),
             suggestions: Default::default(),
+            entries: Default::default(),
             panel: Default::default(),
             threads: Default::default(),
             typing: Default::default(),
@@ -436,10 +508,16 @@ impl ChatScene {
             }
             return true;
         }
+        if self.entry_layer_event(&event) {
+            return true;
+        }
         if self.tools_event(&event) {
             return true;
         }
-        if self.rail_drag(&event, now_ms) || self.raise_menu(&event) {
+        if self.rail_drag(&event, now_ms)
+            || self.raise_menu(&event)
+            || self.raise_message_menu(&event)
+        {
             return true;
         }
         if matches!(event, Event::Key(Key::Find))
@@ -496,7 +574,7 @@ impl ChatScene {
         } else {
             event
         };
-        if self.suggestion_event(&event) {
+        if self.suggestion_event(&event) || self.inline_edit_event(&event) {
             return true;
         }
         let track = matches!(

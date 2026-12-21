@@ -1,0 +1,365 @@
+//! `.msg-toolbar`: the pill that hangs over a message's top-right corner
+//! while the pointer or focus is on it, and the reaction picker it raises.
+use super::*;
+use stellarr_ui::icons::draw as icon;
+
+/// `.tb`: a round 28 px button.
+const BUTTON: u32 = 28;
+/// Between the buttons.
+const GAP: i32 = 2;
+/// `.tb-sep`: one pixel with three either side.
+const RULE: i32 = 7;
+/// The pill's one pixel border and 8 px inside it across.
+const INSIDE: i32 = 9;
+/// 4 px inside it down, the button, and the border: 38 px.
+const TALL: u32 = 38;
+/// `.msg-actions` hangs 17 px over the entry's top.
+const RISE: i32 = 17;
+/// `ROOM_BELOW`: under this much room the picker opens upwards.
+const ROOM_BELOW: i32 = 460;
+
+/// The quick row for these recents, newest first, then the common three.
+/// A recent server emoji counts while the server still has it.
+pub(super) fn quick_for(recent: &[String], has: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut row: Vec<String> = Vec::with_capacity(3);
+    for e in recent.iter().map(String::as_str).chain(QUICK) {
+        if row.len() == 3 {
+            break;
+        }
+        if custom_code(e).is_some_and(|code| !has(code)) || row.iter().any(|r| r == e) {
+            continue;
+        }
+        row.push(e.to_owned());
+    }
+    row
+}
+/// `keepPlaces`: the same emoji stay where they were, so a second press
+/// meant to take a reaction back lands on the same one.
+pub(super) fn keep_places(next: Vec<String>, previous: &[String]) -> Vec<String> {
+    let same = next.len() == previous.len() && previous.iter().all(|p| next.contains(p));
+    if same { previous.to_vec() } else { next }
+}
+
+impl ChatScene {
+    pub(crate) fn quick_reactions(&self) -> Vec<String> {
+        let next = quick_for(&self.entries.recent, |code| {
+            self.images.emoji.contains_key(code)
+        });
+        keep_places(next, &self.entries.quick)
+    }
+    pub(crate) fn remember_reaction(&mut self, emoji: &str) {
+        let recent = &mut self.entries.recent;
+        recent.retain(|e| e != emoji);
+        recent.insert(0, emoji.to_owned());
+        recent.truncate(RECENT);
+        self.entries.quick = self.quick_reactions();
+    }
+    /// The toolbar's buttons in order; `None` is the rule between the
+    /// reactions and the actions. Refused actions are left out.
+    fn toolbar_slots(&self, i: usize) -> Vec<Option<Control>> {
+        let v = self.viewer(i);
+        let mut out = vec![];
+        if v.react {
+            let n = self.quick_reactions().len();
+            out.extend((0..n).map(|k| Some(Control::Quick(i, k as u8))));
+        }
+        out.extend([Some(Control::Pick(i)), None, Some(Control::Reply(i))]);
+        let threads = self.room().messages[i].wire().is_some();
+        out.extend(
+            [
+                threads.then_some(Control::Thread(i)),
+                v.edit().then_some(Control::Edit(i)),
+                v.pin().then_some(Control::Pin(i)),
+                v.delete().then_some(Control::Delete(i)),
+            ]
+            .into_iter()
+            .flatten()
+            .map(Some),
+        );
+        out
+    }
+    pub(crate) fn toolbar_rect(&self, i: usize) -> Option<Rect> {
+        if self.geometry.compact_actions || i >= self.room().messages.len() {
+            return None;
+        }
+        let slots = self.toolbar_slots(i);
+        let inner: i32 = slots
+            .iter()
+            .map(|s| if s.is_some() { BUTTON as i32 } else { RULE })
+            .sum::<i32>()
+            + GAP * (slots.len() as i32 - 1);
+        let w = 2 * INSIDE + inner;
+        let e = self.entry_rect(i);
+        Some(Rect::new(
+            e.x + e.width as i32 - w,
+            e.y - RISE,
+            w as u32,
+            TALL,
+        ))
+    }
+    pub(crate) fn toolbar_buttons(&self, i: usize) -> Vec<(Control, Rect)> {
+        let Some(bar) = self.toolbar_rect(i) else {
+            return vec![];
+        };
+        let mut x = bar.x + INSIDE;
+        let y = bar.y + 5;
+        let mut out = vec![];
+        for slot in self.toolbar_slots(i) {
+            match slot {
+                Some(c) => {
+                    out.push((c, Rect::new(x, y, BUTTON, BUTTON)));
+                    x += BUTTON as i32 + GAP;
+                }
+                None => x += RULE + GAP,
+            }
+        }
+        out
+    }
+    /// Whether the button shows its state: your reaction, the pin, the
+    /// open picker (`.tb.on`).
+    fn toolbar_on(&self, c: Control) -> bool {
+        match c {
+            Control::Quick(i, k) => self.quick_reactions().get(usize::from(k)).is_some_and(|e| {
+                self.room().messages[i]
+                    .reactions()
+                    .any(|(r, _, mine)| mine && r == e)
+            }),
+            Control::Pin(i) => self.room().messages[i].pinned(),
+            Control::Pick(_) => self.entries.picking.is_some(),
+            _ => false,
+        }
+    }
+    pub(crate) fn toolbar_label(&self, c: Control) -> Option<String> {
+        Some(match c {
+            Control::Quick(_, k) => {
+                let quick = self.quick_reactions();
+                let emoji = quick.get(usize::from(k))?;
+                tr_fmt!("Zareaguj: {}", "React: {}", "Reagieren: {}", emoji)
+            }
+            Control::Pick(_) => web!("message.action.chooseReaction").into(),
+            Control::Reply(_) => web!("message.action.reply").into(),
+            Control::Thread(_) => web!("message.action.thread").into(),
+            Control::Edit(_) => web!("message.action.edit").into(),
+            Control::Pin(i) if self.room().messages.get(i).is_some_and(Row::pinned) => {
+                web!("message.action.unpin").into()
+            }
+            Control::Pin(_) => web!("message.action.pin").into(),
+            Control::Delete(_) => web!("message.action.delete").into(),
+            Control::Bar(_) => web!("message.actions").into(),
+            _ => return None,
+        })
+    }
+    /// The pill on the web's drawer shadow, its buttons muted until the
+    /// pointer brings the raised wash and the text colour.
+    pub(super) fn paint_toolbar(&self, s: &mut Surface) {
+        let Some(i) = self.toolbar_row() else { return };
+        let Some(bar) = self.toolbar_rect(i) else {
+            return;
+        };
+        s.with_clip(self.geometry.viewport, |s| {
+            self.rail_pop_shadow(s, bar, TALL / 2, 255);
+            s.rounded(bar, TALL / 2, PANEL);
+            s.border(bar, TALL / 2, 1, LINE);
+            let buttons = self.toolbar_buttons(i);
+            let mut last = None::<Rect>;
+            for (c, r) in &buttons {
+                let (c, r) = (*c, *r);
+                if let Some(p) = last
+                    && matches!(c, Control::Reply(_))
+                {
+                    let mid = p.x + p.width as i32 + GAP + 3;
+                    s.fill(Rect::new(mid, bar.y + 11, 1, 16), LINE);
+                }
+                last = Some(r);
+                let hot = self.focus.hovered == Some(c);
+                let on = self.toolbar_on(c);
+                if on {
+                    s.rounded(r, BUTTON / 2, SOFT);
+                } else if hot {
+                    s.rounded(r, BUTTON / 2, OVER);
+                }
+                if self.focus.focused == Some(c) {
+                    self.rail_focus_ring(s, r, BUTTON / 2, 0, false);
+                }
+                let ink = match c {
+                    _ if on => LILAC,
+                    Control::Delete(_) if hot => RED,
+                    _ if hot => INK,
+                    _ => BODY,
+                };
+                let mid = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+                match c {
+                    Control::Quick(_, k) => {
+                        let quick = self.quick_reactions();
+                        let Some(emoji) = quick.get(usize::from(k)) else {
+                            continue;
+                        };
+                        // `.tb.emo:hover` grows the emoji by a fifth.
+                        let size = if hot { 18 } else { 15 };
+                        if custom_code(emoji).is_some() {
+                            let side = if hot { 19 } else { 16 };
+                            let cell = Rect::new(
+                                mid.0 - side / 2,
+                                mid.1 - side / 2,
+                                side as u32,
+                                side as u32,
+                            );
+                            if !images::draw_emoji(s, &self.images.emoji, emoji, cell) {
+                                s.rounded(cell, 4, OVER);
+                            }
+                        } else {
+                            let w = width(emoji, size) as i32;
+                            draw(
+                                s,
+                                mid.0 - w / 2,
+                                mid.1 - size as i32 / 2 - 2,
+                                emoji,
+                                size,
+                                INK,
+                            );
+                        }
+                    }
+                    _ => {
+                        let (name, size) = match c {
+                            Control::Pick(_) => ("smiley", 15),
+                            Control::Reply(_) => ("reply", 15),
+                            Control::Thread(_) => ("thread", 15),
+                            Control::Edit(_) => ("edit", 15),
+                            Control::Pin(_) => ("pin", 17),
+                            _ => ("trash", 15),
+                        };
+                        let half = size as i32 / 2;
+                        icon(s, name, mid.0 - half, mid.1 - half, size, ink);
+                    }
+                }
+            }
+        });
+    }
+
+    /// The picker's panel: right-aligned to the toolbar, 6 px under it, or
+    /// over it when the window's bottom is close (`placeReactionPopover`).
+    fn reaction_picker_rect(&self) -> Option<Rect> {
+        let p = self.entries.picking.as_ref()?;
+        let (vw, vh) = (self.geometry.w as i32, self.geometry.h as i32);
+        let w = (vw - 32).clamp(1, 392);
+        let h = (vh - 124).clamp(1, 438);
+        let a = p.anchor;
+        let right = (a.x + a.width as i32).min(vw - 8);
+        let x = (right - w).max(8);
+        let below = a.y + a.height as i32;
+        let y = if vh - below < ROOM_BELOW {
+            (a.y - 6 - h).max(8)
+        } else {
+            below + 6
+        };
+        Some(Rect::new(x, y, w as u32, h as u32))
+    }
+    /// The area the shared emoji grid lays itself out in, chosen so the
+    /// grid lands on `reaction_picker_rect`.
+    fn reaction_picker_area(&self) -> Option<Rect> {
+        let r = self.reaction_picker_rect()?;
+        Some(if r.width >= 392 {
+            Rect::new(r.x - 148, r.y - 14, 560, r.height + 80)
+        } else {
+            Rect::new(r.x - 12, r.y - 12, r.width + 24, r.height + 24)
+        })
+    }
+    pub(crate) fn open_reaction_picker(&mut self, i: usize, from: Option<Control>) {
+        let Some(row) = self.room().messages.get(i) else {
+            return;
+        };
+        let id = row.id(i);
+        let anchor = self
+            .more_rect(i)
+            .or_else(|| self.toolbar_rect(i))
+            .unwrap_or_else(|| self.entry_rect(i));
+        let mut names: Vec<String> = self.images.emoji.keys().map(|k| format!(":{k}:")).collect();
+        names.sort();
+        self.entries.menu = None;
+        self.entries.picker.server(names);
+        self.entries.picker.open();
+        self.entries.picking = Some(Picking { id, from, anchor });
+        self.focus.hovered = None;
+        if self.live.is_some() {
+            // The server's list, newest, replaces the one cached here.
+            self.action = Some(Action::Social(stellarr_client::social::Op::Emoji));
+        }
+    }
+    pub(crate) fn close_reaction_picker(&mut self, restore: bool) {
+        let Some(p) = self.entries.picking.take() else {
+            return;
+        };
+        self.entries.picker.close();
+        if restore && let Some(c) = p.from {
+            self.focus.focused = Some(c);
+        }
+    }
+    /// The server's emoji arrived for an open picker.
+    pub(crate) fn reaction_picker_emoji(&mut self, values: &[String]) -> bool {
+        if self.entries.picking.is_none() {
+            return false;
+        }
+        self.entries.picker.server(values.to_vec());
+        true
+    }
+    /// While the picker is open it takes the keys; a press outside it
+    /// closes it and still lands, except on the button that opened it,
+    /// which closes it itself.
+    pub(super) fn reaction_picker_event(&mut self, e: &Event) -> bool {
+        if self.entries.picking.is_none() {
+            return false;
+        }
+        let (Some(rect), Some(area)) = (self.reaction_picker_rect(), self.reaction_picker_area())
+        else {
+            self.close_reaction_picker(false);
+            return false;
+        };
+        let row = self.engaged_row();
+        if row.is_none() || !self.entries.picker.is_open() {
+            self.close_reaction_picker(false);
+            return false;
+        }
+        let i = row.unwrap();
+        let inside = |p: Option<(i32, i32)>| p.is_some_and(|(x, y)| rect.contains(x, y));
+        match e {
+            Event::Key(Key::Escape) => {
+                self.close_reaction_picker(true);
+                return true;
+            }
+            Event::Blur => {
+                self.close_reaction_picker(false);
+                return false;
+            }
+            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Down | Event::Secondary if !inside(self.pointer) => {
+                let trigger = self
+                    .pointer
+                    .and_then(|(x, y)| self.entry_hit(x, y))
+                    .is_some_and(|c| c == Control::Pick(i));
+                if !trigger {
+                    self.close_reaction_picker(false);
+                }
+                return false;
+            }
+            Event::Up if !inside(self.pointer) => return false,
+            _ => {}
+        }
+        if let Some(value) = self.entries.picker.event(e, area) {
+            // One reaction is one emoji: the panel closes behind it.
+            self.close_reaction_picker(false);
+            self.toggle_reaction(i, &value);
+        }
+        if let Some(source) = self.entries.picker.take_preview() {
+            self.emoji_gallery(source);
+        }
+        if !self.entries.picker.is_open() {
+            self.entries.picking = None;
+        }
+        true
+    }
+    pub(super) fn paint_reaction_picker(&self, s: &mut Surface) {
+        if let Some(area) = self.reaction_picker_area() {
+            self.entries.picker.draw(s, area, &self.images.emoji);
+        }
+    }
+}

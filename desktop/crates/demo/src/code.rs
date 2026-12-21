@@ -24,9 +24,6 @@ pub(super) fn fenced(lang: &str, source: &str) -> String {
 
 impl Room {
     pub(super) fn language(&self) -> Option<&'static str> {
-        if matches!(self.mode, Some(Mode::Edit(..) | Mode::Delete(..))) {
-            return None;
-        }
         self.code.map(|i| LANGUAGES[i])
     }
     pub(super) fn content(&self) -> String {
@@ -40,9 +37,6 @@ impl Room {
 impl ChatScene {
     pub(super) fn toggle_code(&mut self) {
         let r = &mut self.rooms[self.active];
-        if matches!(r.mode, Some(Mode::Edit(..) | Mode::Delete(..))) {
-            return;
-        }
         r.code = if r.code.is_none() { Some(0) } else { None };
         self.shell.format = false;
         self.focus.focused = Some(Control::Input);

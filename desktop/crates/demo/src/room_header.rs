@@ -104,9 +104,6 @@ impl ChatScene {
             }
             tool(Notifications, side, side);
         }
-        if !self.no_text() && self.live.as_ref().is_some_and(|l| l.older) {
-            tool(Older, 64, 32);
-        }
     }
     /// `.pill-btn`: the overlay and the ink fade in over 90 ms, and keyboard
     /// focus draws the page's outline two pixels out.
@@ -158,21 +155,6 @@ impl ChatScene {
                         let at = x + (w - wide) as i32 / 2;
                         draw_weighted(s, at, r.y, text, 10, 700, ON_BRAND);
                     }
-                }
-                Older => {
-                    // Dimmed while a page is on its way, as the web's
-                    // disabled `.tr-older` at 60 % opacity.
-                    let busy = self.older_pending();
-                    s.rounded(r, 6, OVER);
-                    let color = if busy { DIM } else { BODY };
-                    draw(
-                        s,
-                        r.x + 10,
-                        r.y + 7,
-                        tr!("Starsze", "Older", "Ältere"),
-                        13,
-                        color,
-                    )
                 }
                 _ => continue,
             }
@@ -276,15 +258,12 @@ mod tests {
             if burger {
                 expected.push(Menu);
             }
-            expected.extend([Older, Notifications, History]);
+            expected.extend([Notifications, History]);
             if people {
                 expected.push(Roster);
             }
             assert_eq!(names, expected, "{w}");
-            let pills: Vec<_> = list
-                .iter()
-                .filter(|(c, _)| *c != Menu && *c != Older)
-                .collect();
+            let pills: Vec<_> = list.iter().filter(|(c, _)| *c != Menu).collect();
             for pair in pills.windows(2) {
                 assert_eq!(pair[0].1.x + 34 + 4, pair[1].1.x, "{w}");
             }
@@ -309,7 +288,6 @@ mod tests {
         let list = header(&c);
         assert!(
             list.iter()
-                .filter(|(c, _)| *c != Older)
                 .all(|(_, r)| r.width == 44 && r.height == 44 && r.y == 4)
         );
     }
@@ -331,7 +309,8 @@ mod tests {
     fn older_button_asks_for_one_page_and_waits_for_it() {
         let mut c = scene(1280, 800);
         c.live.as_mut().unwrap().older = true;
-        assert!(header(&c).iter().any(|(k, _)| *k == Older));
+        // The button lives over the transcript, as the web's `.tr-older`.
+        assert!(!header(&c).iter().any(|(k, _)| *k == Older));
         assert!(!c.older_pending());
         c.activate(Older);
         assert!(c.older_pending());

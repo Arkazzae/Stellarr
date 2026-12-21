@@ -295,7 +295,6 @@ impl ChatScene {
         let mut y = self.row_y(i) + self.room().timeline.height(i) as i32
             - self.appearance.style.pad as i32
             - row.extra_height(w) as i32
-            + 24 * i32::from(m.pinned_at.is_some())
             + m.poll.as_ref().map_or(0, |p| cards::poll_height(p) as i32)
             + row.preview_height(w) as i32;
         let mut out = vec![];

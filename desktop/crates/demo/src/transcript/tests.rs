@@ -1,0 +1,638 @@
+use super::*;
+use Control::*;
+use std::sync::Arc;
+use stellarr_client::{
+    Message as Wire, Reaction,
+    chat_ops::{
+        Op, ResultView,
+        integration::{Integration, Marker},
+    },
+    images::emoji::{Catalog, Icon},
+};
+use stellarr_ui::text::wrap;
+
+const ME: &str = "ada";
+
+fn scene(w: u32, h: u32) -> ChatScene {
+    let mut c = ChatScene::connected(
+        w,
+        h,
+        "Klub Nocny".into(),
+        "Ada Nowak".into(),
+        vec!["ogólny".into()],
+    );
+    c.me_id(ME.into());
+    c
+}
+fn wire(id: &str, author: &str, content: &str) -> Wire {
+    let mut m = Wire {
+        id: id.into(),
+        channel_id: "c".into(),
+        content: content.into(),
+        created_at: "2026-12-19T17:40:00Z".into(),
+        ..Default::default()
+    };
+    m.author.id = author.into();
+    m.author.display_name = author.into();
+    m
+}
+fn sync(c: &mut ChatScene, rows: &[Wire]) {
+    let rows: Vec<_> = rows.iter().cloned().map(Arc::new).collect();
+    c.snapshot(
+        0,
+        rows.iter().map(|m| Message {
+            raw: Some(m),
+            id: &m.id,
+            name: &m.author.display_name,
+            author_id: &m.author.id,
+            created_at: &m.created_at,
+            own: m.author.id == ME,
+            edited: m.edited_at.is_some(),
+            likes: 0,
+            liked: false,
+            reply: None,
+            content: &m.content,
+        }),
+        false,
+    );
+}
+fn tools(c: &ChatScene, i: usize) -> Vec<Control> {
+    c.toolbar_buttons(i).into_iter().map(|p| p.0).collect()
+}
+fn bot(id: &str, invoker: Option<&str>) -> Wire {
+    let mut m = wire(id, "nocny-bot", "Pogoda: bezchmurnie");
+    let invoker = invoker.map(|who| {
+        let mut a = m.author.clone();
+        a.id = who.into();
+        a.display_name = who.into();
+        a
+    });
+    m.integration = Some(Marker {
+        kind: Integration::Bot,
+        invoker,
+        command: Some("pogoda".into()),
+    });
+    m
+}
+
+#[test]
+fn toolbar_offers_what_the_viewer_may_do_in_the_web_order() {
+    let mut c = scene(1280, 800);
+    sync(
+        &mut c,
+        &[
+            wire("a", "emil", "Hej"),
+            wire("b", ME, "Cześć"),
+            bot("c", Some(ME)),
+        ],
+    );
+    // Without permissions: no quick row and no pin; your own message is
+    // yours to edit and delete, a bot's reply to your command yours to
+    // delete only.
+    assert_eq!(tools(&c, 0), [Pick(0), Reply(0), Thread(0)]);
+    assert_eq!(
+        tools(&c, 1),
+        [Pick(1), Reply(1), Thread(1), Edit(1), Delete(1)]
+    );
+    assert_eq!(tools(&c, 2), [Pick(2), Reply(2), Thread(2), Delete(2)]);
+    // Reactions bring the quick row before the picker; moderators pin and
+    // delete anyone's.
+    c.composer_permissions(vec!["addReactions".into(), "manageMessages".into()]);
+    assert_eq!(
+        tools(&c, 0),
+        [
+            Quick(0, 0),
+            Quick(0, 1),
+            Quick(0, 2),
+            Pick(0),
+            Reply(0),
+            Thread(0),
+            Pin(0),
+            Delete(0)
+        ]
+    );
+    // Somebody else's command: the bot's reply is not yours.
+    sync(&mut c, &[bot("c", Some("emil"))]);
+    c.composer_permissions(vec![]);
+    assert_eq!(tools(&c, 0), [Pick(0), Reply(0), Thread(0)]);
+    // The pill: 38 px tall, 17 px over the entry, flush with its right
+    // edge, 28 px buttons two apart with a rule after the picker.
+    c.composer_permissions(vec!["addReactions".into()]);
+    let bar = c.toolbar_rect(0).unwrap();
+    let e = c.entry_rect(0);
+    assert_eq!((bar.height, bar.y), (38, e.y - 17));
+    assert_eq!(bar.x + bar.width as i32, e.x + e.width as i32);
+    let b = c.toolbar_buttons(0);
+    assert!(b.iter().all(|(_, r)| r.width == 28 && r.height == 28));
+    assert_eq!(b[0].1.x, bar.x + 9);
+    assert_eq!(b[1].1.x - b[0].1.x, 30);
+    assert_eq!(b[4].1.x - b[3].1.x, 30 + 9, "the rule and its gap");
+    // The demo has no server: no threads, no pins, every reaction.
+    let demo = ChatScene::new(1280, 680, 8);
+    let own = demo.room().messages.iter().position(Row::own).unwrap();
+    let kinds: Vec<_> = demo.toolbar_buttons(own).into_iter().map(|p| p.0).collect();
+    assert_eq!(kinds.len(), 3 + 4);
+    assert!(kinds.contains(&Edit(own)) && kinds.contains(&Delete(own)));
+    assert!(!kinds.iter().any(|k| matches!(k, Thread(_) | Pin(_))));
+}
+
+#[test]
+fn toolbar_hangs_from_the_pointer_and_a_phone_has_dots_instead() {
+    let mut c = scene(1280, 800);
+    sync(
+        &mut c,
+        &[wire("a", "emil", "Hej"), wire("b", "mira", "Hej")],
+    );
+    assert_eq!(c.toolbar_row(), None);
+    let e = c.entry_rect(1);
+    c.event(Event::Move(e.x + 20, e.y + 4), 0);
+    assert_eq!(c.toolbar_row(), Some(1));
+    assert_eq!(c.washed_entry(), Some(1));
+    // Up onto the pill, which hangs over the row above: it stays.
+    let (_, reply) = c.toolbar_buttons(1)[1];
+    c.event(Event::Move(reply.x + 4, reply.y + 4), 0);
+    assert_eq!(c.toolbar_row(), Some(1));
+    assert_eq!(c.focus.hovered, Some(Reply(1)));
+    // A phone shows the dots and the web's sheet.
+    let mut c = scene(400, 800);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    let e = c.entry_rect(0);
+    c.event(Event::Move(e.x + 20, e.y + 4), 0);
+    assert_eq!(c.toolbar_row(), None);
+    assert!(c.toolbar_buttons(0).is_empty());
+    let more = c.more_rect(0).unwrap();
+    assert_eq!((more.width, more.height), (44, 44));
+    c.activate(More(0));
+    assert_eq!(
+        c.choice_labels(),
+        [
+            web!("message.action.chooseReaction"),
+            web!("message.action.reply"),
+            web!("message.action.thread"),
+            web!("message.action.edit"),
+            web!("message.action.delete"),
+        ]
+    );
+}
+
+#[test]
+fn message_menu_follows_the_same_rules_and_groups() {
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", "emil", "Hej"), wire("b", ME, "Cześć")]);
+    use MenuEntry as M;
+    assert_eq!(
+        c.message_entries(0),
+        [Some(M::Reply), Some(M::Thread), None, Some(M::CopyText)]
+    );
+    assert_eq!(
+        c.message_entries(1),
+        [
+            Some(M::Reply),
+            Some(M::Thread),
+            Some(M::Edit),
+            None,
+            Some(M::CopyText),
+            None,
+            Some(M::Delete)
+        ]
+    );
+    c.composer_permissions(vec!["manageMessages".into()]);
+    c.set_developer_mode(true);
+    assert_eq!(
+        c.message_entries(0),
+        [
+            Some(M::Reply),
+            Some(M::Thread),
+            Some(M::Pin(false)),
+            None,
+            Some(M::CopyText),
+            Some(M::CopyId),
+            None,
+            Some(M::Delete)
+        ]
+    );
+    // A right click opens it at the pointer; the keyboard walks it.
+    let e = c.entry_rect(0);
+    c.event(Event::Move(e.x + 30, e.y + 6), 0);
+    c.event(Event::Secondary, 0);
+    assert!(c.entries.menu.is_some());
+    c.event(Event::Key(Key::Down), 0);
+    c.event(Event::Key(Key::Down), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Lookup(0, _, Some(Op::Thread(ref id)))) if id == "a"
+    ));
+    assert!(c.entries.menu.is_none());
+    // The menu key on a focused toolbar button opens it too, at the
+    // first entry.
+    c.focus.focused = Some(Reply(0));
+    c.event(Event::Key(Key::Menu), 0);
+    assert!(c.entries.menu.is_some());
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.entries.menu.is_none());
+}
+
+#[test]
+fn reactions_toggle_against_the_server_and_wrap_at_the_column() {
+    let mut c = scene(1280, 800);
+    c.composer_permissions(vec!["addReactions".into()]);
+    let mut m = wire("a", "emil", "Hej");
+    m.reactions = vec![
+        Reaction {
+            emoji: "👍".into(),
+            count: 2,
+            mine: true,
+        },
+        Reaction {
+            emoji: "🎉".into(),
+            count: 1,
+            mine: false,
+        },
+    ];
+    sync(&mut c, &[m.clone()]);
+    let chips = c.chip_rects(0);
+    assert_eq!(chips.len(), 2);
+    assert!(chips.iter().all(|(_, r)| r.height == 24));
+    assert_eq!(chips[1].1.x - (chips[0].1.x + chips[0].1.width as i32), 6);
+    // Yours comes off, somebody else's is added.
+    c.activate(ReactionChip(0, 0));
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::React("a".into(), "👍".into(), false)))
+    );
+    c.chat_result(0, ResultView::Done);
+    c.activate(ReactionChip(0, 1));
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::React("a".into(), "🎉".into(), true)))
+    );
+    c.chat_result(0, ResultView::Done);
+    // The server's answer is what the chips show.
+    m.reactions[0].count = 1;
+    m.reactions[0].mine = false;
+    m.reactions[1].count = 2;
+    m.reactions[1].mine = true;
+    sync(&mut c, &[m.clone()]);
+    let mine: Vec<_> = c.room().messages[0].reactions().map(|r| r.2).collect();
+    assert_eq!(mine, [false, true]);
+    // A reaction just added leads the quick row.
+    assert_eq!(c.quick_reactions()[0], "🎉");
+    // Many reactions wrap onto more rows, 6 px apart, and the row grows.
+    let one = c.room().messages[0].chip_height(c.geometry.column());
+    m.reactions = ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃"]
+        .iter()
+        .cycle()
+        .take(40)
+        .enumerate()
+        .map(|(n, e)| Reaction {
+            emoji: (*e).into(),
+            count: 100 + n as u32,
+            mine: false,
+        })
+        .collect();
+    sync(&mut c, &[m]);
+    let rows = c.chip_rects(0);
+    let column = c.geometry.column() as i32;
+    let left = rows[0].1.x;
+    assert!(
+        rows.iter()
+            .all(|(_, r)| r.x + r.width as i32 <= left + column)
+    );
+    assert!(rows.last().unwrap().1.y >= rows[0].1.y + 30);
+    assert!(c.room().messages[0].chip_height(c.geometry.column()) > one);
+}
+
+#[test]
+fn quick_reactions_keep_their_places() {
+    let has = |_: &str| true;
+    assert_eq!(toolbar::quick_for(&[], has), ["👍", "❤️", "😂"]);
+    let row = toolbar::quick_for(&["😂", "🎉"].map(String::from), has);
+    assert_eq!(row, ["😂", "🎉", "👍"]);
+    // The same three stay where they were.
+    let kept = toolbar::keep_places(
+        ["❤️", "👍", "😂"].map(String::from).to_vec(),
+        &["👍", "❤️", "😂"].map(String::from),
+    );
+    assert_eq!(kept, ["👍", "❤️", "😂"]);
+    // A server emoji the server no longer has drops out.
+    let row = toolbar::quick_for(&[":kot:".to_string()], |code| code != "kot");
+    assert_eq!(row, ["👍", "❤️", "😂"]);
+}
+
+#[test]
+fn a_cheer_of_one_to_three_emoji_is_drawn_large() {
+    let mut c = scene(1280, 800);
+    let mut edited = wire("b", "emil", "🎉");
+    edited.edited_at = Some("2026-12-19T17:41:00Z".into());
+    let mut linked = wire("c", "emil", "🎉");
+    linked.embeds.push(stellarr_client::chat_ops::Embed {
+        url: "https://mapy.example/noc".into(),
+        domain: "mapy.example".into(),
+        title: Some("Mapa".into()),
+        ..Default::default()
+    });
+    sync(
+        &mut c,
+        &[
+            wire("a", "emil", "🎉🎉👍🏽"),
+            edited,
+            linked,
+            wire("d", "emil", "hej 🎉"),
+            wire("e", "emil", "**🎉**"),
+            wire("f", "emil", ":kot: 🎉"),
+            wire("g", "emil", "🎉🎉🎉🎉"),
+        ],
+    );
+    c.emoji_images(Catalog::from([(
+        "kot".into(),
+        Arc::new(Icon {
+            width: 48,
+            height: 48,
+            pixels: vec![255; 48 * 48 * 4],
+        }),
+    )]));
+    let big: Vec<_> = c.room().messages.iter().map(Row::jumbo).collect();
+    assert_eq!(big, [true, false, false, false, false, true, false]);
+    let style = c.appearance.style;
+    let row = &c.room().messages[0];
+    assert_eq!(row.body_type(style).size, jumbo::SIZE);
+    assert_eq!(
+        row.body_height(c.geometry.column(), row.body_type(style)),
+        jumbo::LEADING
+    );
+}
+
+#[test]
+fn a_long_link_and_text_without_spaces_wrap_inside_the_column() {
+    let mut c = scene(680, 800);
+    let url = format!("https://example.org/{}", "a1b2c3".repeat(47));
+    assert!(url.len() >= 300);
+    let cjk = "夜の散歩は八時半に門の前で会いましょう。".repeat(8);
+    sync(&mut c, &[wire("a", "emil", &url), wire("b", "emil", &cjk)]);
+    let column = c.geometry.column();
+    let style = c.appearance.style;
+    for (i, text) in [url.as_str(), cjk.as_str()].into_iter().enumerate() {
+        let lines: Vec<_> = wrap(text, style.size, column).collect();
+        assert!(lines.len() > 2, "{i} wraps");
+        assert!(lines.iter().all(|l| width(l, style.size) <= column));
+        assert_eq!(lines.concat(), text, "{i} keeps every character");
+        let row = &c.room().messages[i];
+        assert_eq!(
+            row.body_height(column, style),
+            style.leading * lines.len() as u32
+        );
+    }
+}
+
+#[test]
+fn the_older_button_sits_in_the_transcript_and_asks_for_a_page() {
+    let mut c = scene(1280, 800);
+    let rows = [wire("a", "emil", "Hej"), wire("b", "mira", "Hej")];
+    let rows: Vec<_> = rows.into_iter().map(Arc::new).collect();
+    let page = |c: &mut ChatScene, older| {
+        c.snapshot(
+            0,
+            rows.iter().map(|m| Message {
+                raw: Some(m),
+                id: &m.id,
+                name: &m.author.display_name,
+                author_id: &m.author.id,
+                created_at: &m.created_at,
+                own: false,
+                edited: false,
+                likes: 0,
+                liked: false,
+                reply: None,
+                content: &m.content,
+            }),
+            older,
+        )
+    };
+    page(&mut c, false);
+    assert!(c.older_rect().is_none());
+    let plain = c.room().timeline.height(0);
+    page(&mut c, true);
+    c.take_action();
+    let r = c.older_rect().unwrap();
+    assert_eq!(c.room().timeline.height(0), plain + OLDER_BAND);
+    assert_eq!(r.height, 31);
+    let v = c.geometry.viewport;
+    assert_eq!(r.x + r.width as i32 / 2, v.x + v.width as i32 / 2);
+    assert!(!c.controls().iter().any(|(k, _)| *k == Older));
+    c.event(Event::Move(r.x + 4, r.y + 4), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    assert!(matches!(c.take_action(), Some(Action::Lookup(0, _, None))));
+    // The first message sits under the band, not under the button.
+    let e = c.entry_rect(0);
+    assert!(e.y >= r.y + r.height as i32);
+}
+
+#[test]
+fn tab_walks_each_message_toolbar_then_its_chips() {
+    let mut c = scene(1280, 800);
+    c.composer_permissions(vec!["addReactions".into()]);
+    let mut m = wire("a", "emil", "Hej");
+    m.reactions = vec![Reaction {
+        emoji: "👍".into(),
+        count: 1,
+        mine: false,
+    }];
+    sync(&mut c, &[m, wire("b", "mira", "Cześć")]);
+    let mut stops = vec![];
+    c.entry_stops(&mut stops);
+    let order: Vec<_> = stops.into_iter().map(|p| p.0).collect();
+    assert_eq!(
+        order,
+        [
+            Quick(0, 0),
+            Quick(0, 1),
+            Quick(0, 2),
+            Pick(0),
+            Reply(0),
+            Thread(0),
+            ReactionChip(0, 0),
+            Quick(1, 0),
+            Quick(1, 1),
+            Quick(1, 2),
+            Pick(1),
+            Reply(1),
+            Thread(1),
+        ]
+    );
+    // Focus on a button hangs its toolbar.
+    c.focus.focused = Some(Reply(1));
+    assert_eq!(c.toolbar_row(), Some(1));
+    assert_eq!(
+        c.entry_control_name(Quick(0, 1)).as_deref(),
+        Some(tr_fmt!("Zareaguj: {}", "React: {}", "Reagieren: {}", "❤️").as_str())
+    );
+}
+
+#[test]
+fn deleting_waits_for_the_server_and_says_when_it_failed() {
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    c.activate(Delete(0));
+    assert!(c.delete_question_open());
+    // Cancel is focused first.
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(!c.delete_question_open());
+    c.activate(Delete(0));
+    c.event(Event::Key(Key::Right), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Remove("a".into())))
+    );
+    // While it is under way nothing closes it or sends it again.
+    c.event(Event::Key(Key::Escape), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.delete_question_open());
+    assert_eq!(c.take_action(), None);
+    c.chat_result(0, ResultView::Error("refused"));
+    assert_eq!(
+        c.entry_layer_notice().as_deref(),
+        Some(web!("confirm.messageDeleteFailed"))
+    );
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Remove("a".into())))
+    );
+    c.chat_result(0, ResultView::Done);
+    assert!(!c.delete_question_open());
+}
+
+#[test]
+fn a_refused_reaction_does_not_answer_for_the_deletion() {
+    let mut c = scene(1280, 800);
+    c.composer_permissions(vec!["addReactions".into()]);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    c.activate(Quick(0, 0));
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::React(..)))
+    ));
+    c.activate(Delete(0));
+    c.event(Event::Key(Key::Right), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Remove(_)))
+    ));
+    // The reaction's answer comes first and leaves the card waiting.
+    c.chat_result(0, ResultView::Error("refused"));
+    assert!(c.delete_question_open());
+    assert!(c.entry_layer_notice().as_deref() != Some(web!("confirm.messageDeleteFailed")));
+    c.chat_result(0, ResultView::Done);
+    assert!(!c.delete_question_open());
+}
+
+#[test]
+fn editing_in_place_keeps_the_composer_draft_and_survives_a_refusal() {
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    c.event(Event::Text("szkic".into()), 0);
+    c.activate(Edit(0));
+    assert_eq!(c.focus.focused, Some(EditField(0)));
+    let tall = c.room().timeline.height(0);
+    c.event(Event::Key(Key::End), 0);
+    c.event(Event::Text(" wszystkim".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Edit(0, "a".into(), "Hej wszystkim".into()))
+    );
+    c.finish_send(0, Some("refused"));
+    let edit = c.room().messages[0].edit.as_ref().unwrap();
+    assert_eq!(edit.draft.body, "Hej wszystkim");
+    assert!(c.room().timeline.height(0) >= tall);
+    assert_eq!(c.room().draft.body, "szkic");
+    // Cancel closes it and leaves the message as it was.
+    c.activate(EditCancel(0));
+    assert!(c.room().messages[0].edit.is_none());
+    assert_eq!(c.room().messages[0].body, "Hej");
+    assert_eq!(c.room().draft.body, "szkic");
+    // Nobody edits somebody else's message or a bot's.
+    sync(&mut c, &[wire("b", "emil", "Hej"), bot("c", Some(ME))]);
+    c.activate(Edit(0));
+    c.activate(Edit(1));
+    assert!(c.room().messages.iter().all(|r| r.edit.is_none()));
+}
+
+#[test]
+#[ignore = "writes transcript previews under STELLARR_PREVIEW_DIR"]
+fn preview_transcript_entries() {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    for (w, h) in [(1280, 800), (400, 800)] {
+        let mut c = scene(w, h);
+        c.status("Połączono");
+        c.composer_permissions(vec!["addReactions".into(), "sendMessages".into()]);
+        let mut rgba = Vec::new();
+        for y in 0..168_u32 {
+            for x in 0..280_u32 {
+                let sky = [18 + y / 3, 22 + y / 4, 64 + y / 2];
+                let hill = y > 110 + (x as i32 - 140).unsigned_abs() / 4;
+                let star = (x * 31 + y * 17) % 211 == 3;
+                let p = match (hill, star) {
+                    (true, _) => [40, 34, 70],
+                    (false, true) => [240, 232, 244],
+                    _ => sky,
+                };
+                rgba.extend(p.map(|n| n as u8));
+                rgba.push(255);
+            }
+        }
+        c.image("/assets/thumbnail".into(), 280, 168, rgba);
+        let mut first = wire("a", "emil", "Kto idzie dziś na nocny spacer?");
+        first.created_at = "2026-12-19T17:40:00Z".into();
+        let mut second = wire("b", "emil", "Trasa jest tutaj, zabierzcie latarki.");
+        second.created_at = "2026-12-19T17:41:00Z".into();
+        second.embeds.push(stellarr_client::chat_ops::Embed {
+            url: "https://mapy.example/noc".into(),
+            domain: "mapy.example".into(),
+            title: Some("Nocna wyprawa do obserwatorium".into()),
+            description: Some(
+                "Spokojna trasa przez las. Początek przy zachodniej bramie, długość 12 km.".into(),
+            ),
+            thumbnail_url: Some("/assets/thumbnail".into()),
+            ..Default::default()
+        });
+        second.reactions = vec![
+            Reaction {
+                emoji: "👍".into(),
+                count: 3,
+                mine: true,
+            },
+            Reaction {
+                emoji: "🌙".into(),
+                count: 1,
+                mine: false,
+            },
+        ];
+        let mut cheer = wire("c", "mira", "🎉🌟");
+        cheer.created_at = "2026-12-19T17:45:00Z".into();
+        cheer.reactions = vec![Reaction {
+            emoji: "❤️".into(),
+            count: 2,
+            mine: false,
+        }];
+        let mut last = wire("d", ME, "Do zobaczenia przy bramie!");
+        last.created_at = "2026-12-19T17:46:00Z".into();
+        sync(&mut c, &[first, second, cheer, last]);
+        let e = c.entry_rect(1);
+        c.event(Event::Move(e.x + 60, e.y + 6), 0);
+        let mut s = Surface::new(w, h);
+        c.draw(&mut s);
+        let mut file = std::io::BufWriter::new(
+            std::fs::File::create(dir.join(format!("transcript-native-{w}.ppm"))).unwrap(),
+        );
+        write!(file, "P6\n{w} {h}\n255\n").unwrap();
+        for p in s.pixels().as_chunks::<4>().0 {
+            file.write_all(&p[..3]).unwrap()
+        }
+    }
+}

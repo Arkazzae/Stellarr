@@ -304,16 +304,13 @@ impl ChatScene {
         self.live.as_ref().is_none_or(|l| {
             l.pending[self.active].is_some()
                 || !self.room().draft.body.trim().is_empty()
-                    && !matches!(self.room().mode, Some(Mode::Delete(..)))
                 || self.chips_go()
         })
     }
-    /// The channel's chips go with the next message: a post or a reply,
-    /// never an edit, which keeps its files as they are.
+    /// The channel's chips go with the next message, a post or a reply:
+    /// a message is edited in place and keeps its files as they are.
     pub(crate) fn chips_go(&self) -> bool {
-        self.live.is_some()
-            && self.chips.any(self.active)
-            && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)))
+        self.live.is_some() && self.chips.any(self.active)
     }
     pub(super) fn compact_composer(&self, g: &Geometry) -> bool {
         self.live.is_some() && (g.w < 768 || self.shell.coarse)
@@ -327,8 +324,7 @@ impl ChatScene {
         if room.language().is_some() {
             return vec![CodeMode];
         }
-        let editing = matches!(room.mode, Some(Mode::Edit(..) | Mode::Delete(..)));
-        let record = self.live.is_some() && !editing;
+        let record = self.live.is_some();
         if self.compact_composer(g) {
             let payload = !room.draft.body.trim().is_empty() || self.chips_go();
             return [Some(Emoji), (record && !payload).then_some(Record)]
@@ -338,7 +334,7 @@ impl ChatScene {
         }
         [
             Some(Format),
-            (!editing).then_some(CodeMode),
+            Some(CodeMode),
             self.gif_offered().then_some(Gif),
             Some(Emoji),
             record.then_some(Record),
@@ -397,22 +393,19 @@ impl ChatScene {
         }
         Some(bar_area(&self.format_rects()))
     }
-    /// Cancel and, while deleting, confirm, inside the bar over the field;
-    /// then the bar of scheduled messages under it.
+    /// Cancel inside the reply bar over the field; then the bar of
+    /// scheduled messages under it.
     pub(super) fn bar_controls(&self, list: &mut Vec<(Control, Rect)>) {
         let g = &self.geometry;
-        let Some(mode) = &self.room().mode else {
+        if self.room().mode.is_none() {
             self.chip_controls(list);
             return self.waiting_controls(list);
-        };
+        }
         let y = self.over_chips() - 42;
         let cx = g.field.x + g.field.width as i32 - 23;
         let size = if self.compact_composer(g) { 44 } else { 30 };
         let cancel = Rect::new(cx - size / 2, y + 18 - size / 2, size as u32, size as u32);
         list.push((Control::Cancel, cancel));
-        if matches!(mode, Mode::Delete(..)) {
-            list.push((Control::Confirm, Rect::new(cancel.x - 70, y + 5, 64, 26)));
-        }
         self.chip_controls(list);
         self.waiting_controls(list)
     }
@@ -497,63 +490,18 @@ impl ChatScene {
         let control = |c: Control| list.iter().find(|p| p.0 == c).map(|p| p.1);
         if let Some(mode) = &self.room().mode {
             let bar = Rect::new(g.field.x, self.over_chips() - 42, g.field.width, 36);
-            let end = control(Confirm)
-                .or(control(Cancel))
-                .map_or(bar.x + bar.width as i32 - 12, |r| r.x - 8);
-            let flat;
-            let parts = match mode {
-                Mode::Reply(_, excerpt) => {
-                    let (author, preview) =
-                        excerpt.split_once(" · ").unwrap_or(("", excerpt.as_str()));
-                    flat = preview.replace('\n', " ");
-                    [
-                        (web!("composer.replyingTo"), DIM),
-                        (author, INK),
-                        (flat.as_str(), DIM),
-                    ]
-                }
-                Mode::Edit(..) => [
-                    (
-                        tr!(
-                            "Edytujesz wiadomość",
-                            "Editing message",
-                            "Nachricht bearbeiten"
-                        ),
-                        DIM,
-                    ),
-                    ("", DIM),
-                    ("", DIM),
-                ],
-                Mode::Delete(_, text) => {
-                    flat = text.replace('\n', " ");
-                    [
-                        (
-                            tr!("Usunąć wiadomość?", "Delete message?", "Nachricht löschen?"),
-                            BODY,
-                        ),
-                        (flat.as_str(), DIM),
-                        ("", DIM),
-                    ]
-                }
-            };
+            let end = control(Cancel).map_or(bar.x + bar.width as i32 - 12, |r| r.x - 8);
+            let Mode::Reply(_, excerpt) = mode;
+            let (author, preview) = excerpt.split_once(" · ").unwrap_or(("", excerpt.as_str()));
+            let flat = preview.replace('\n', " ");
+            let parts = [
+                (web!("composer.replyingTo"), DIM),
+                (author, INK),
+                (flat.as_str(), DIM),
+            ];
             self.paint_bar(s, bar, parts, end);
             if let Some(r) = control(Cancel) {
                 self.paint_close(s, r, self.look(Cancel));
-            }
-            if let Some(r) = control(Confirm) {
-                s.rounded(r, 6, rgb(142, 47, 51));
-                if self.focus.focused == Some(Confirm) || self.focus.hovered == Some(Confirm) {
-                    s.border(r, 6, 2, LILAC)
-                }
-                let label = web!("common.remove");
-                draw(
-                    s,
-                    r.x + (r.width as i32 - width(label, 13) as i32) / 2,
-                    r.y + 4,
-                    label,
-                    13,
-                    WHITE,
-                )
             }
         }
         self.paint_chips(s);
@@ -624,11 +572,7 @@ impl ChatScene {
                 Send => self.paint_send(
                     s,
                     r,
-                    if matches!(self.room().mode, Some(Mode::Edit(..))) {
-                        "tick"
-                    } else {
-                        "send"
-                    },
+                    "send",
                     Look {
                         disabled: !pending
                             && self.room().draft.body.trim().is_empty()

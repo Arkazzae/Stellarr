@@ -115,6 +115,8 @@ impl Profile {
                 size: 14,
                 leading: 26,
                 pad: 0,
+                block: 0,
+                gap: 0,
             },
             surface,
             pointer,

@@ -263,10 +263,42 @@ fn the_drop_overlay_shows_while_files_are_held() {
 #[test]
 fn an_edit_leaves_the_chips_waiting() {
     let mut scene = scene(1280, 800);
+    let mut mine = stellarr_client::Message {
+        id: "m".into(),
+        channel_id: "c".into(),
+        content: "Hej".into(),
+        created_at: "2026-12-19T17:40:00Z".into(),
+        ..Default::default()
+    };
+    mine.author.id = "me".into();
+    mine.author.display_name = "Me".into();
+    let mine = std::sync::Arc::new(mine);
+    let row = crate::Message {
+        raw: Some(&mine),
+        id: &mine.id,
+        name: &mine.author.display_name,
+        author_id: &mine.author.id,
+        created_at: &mine.created_at,
+        own: true,
+        edited: false,
+        likes: 0,
+        liked: false,
+        reply: None,
+        content: &mine.content,
+    };
+    scene.snapshot(0, [row], false);
     drop_files(&mut scene, &["a.png"]);
     assert!(scene.chips_go());
-    scene.rooms[0].mode = Some(Mode::Edit("m".into(), Draft::default()));
-    assert!(!scene.chips_go());
+    // The message is edited where it is and goes without the files, which
+    // wait for the next post.
+    scene.activate(Control::Edit(0));
+    scene.event(Event::Text("!".into()), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Edit(0, "m".into(), "Hej!".into()))
+    );
+    assert!(scene.chips_go());
 }
 
 #[test]

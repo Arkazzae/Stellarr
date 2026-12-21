@@ -15,18 +15,16 @@ pub(crate) enum Target {
 
 impl Row {
     fn thread_extra(&self, w: u32) -> u32 {
-        // Channel hearts have a separate toolbar. Here they share the reaction strip.
-        self.extra_height(w)
-            + 24 * u32::from(self.wire().is_some_and(|m| {
-                !m.reactions.is_empty()
-                    && m.reactions
-                        .iter()
-                        .all(|r| r.emoji == stellarr_client::HEART)
-            }))
+        // The thread keeps its pin line and one reaction strip under the
+        // message's poll, previews and files.
+        self.wire().map_or(0, |m| {
+            24 * (u32::from(m.pinned_at.is_some()) + u32::from(!m.reactions.is_empty()))
+                + self.material_height(w)
+        })
     }
     pub(super) fn thread_height(&self, b: Rect, style: Type) -> u32 {
         let w = column(b);
-        self.day_inset()
+        self.divider_inset()
             + 50
             + self.body_height(w, style)
             + self.thread_extra(w.min(480))
@@ -75,7 +73,7 @@ impl ChatScene {
             .find(|&n| (t.at(b, n)..t.at(b, n) + t.timeline.height(n) as i32).contains(&y))?;
         let row = &t.rows[n];
         let m = row.wire()?;
-        let top = t.at(b, n) + row.day_inset() as i32 + 10;
+        let top = t.at(b, n) + row.divider_inset() as i32 + 10;
         let left = b.x + 68;
         let hit = |v| Some((n, v));
         if Rect::new(b.x + 16, top, 40, 40).contains(x, y)
@@ -163,7 +161,7 @@ impl ChatScene {
             Target::Root => self.jump_to(channel, root),
             Target::Profile => {
                 if let Some(i) = self.shell.members.iter().position(|u| u.id == m.author.id) {
-                    let anchor = Rect::new(b.x + 16, at + row.day_inset() as i32 + 10, 40, 40);
+                    let anchor = Rect::new(b.x + 16, at + row.divider_inset() as i32 + 10, 40, 40);
                     self.show_profile(i, anchor)
                 }
             }

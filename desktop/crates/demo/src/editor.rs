@@ -224,6 +224,9 @@ impl ChatScene {
         )
     }
     pub fn channel_emoji(&mut self, values: &[String]) -> bool {
+        if self.reaction_picker_emoji(values) {
+            return true;
+        }
         if self.emoji.is_open() {
             self.emoji.server(values.to_vec());
             return true;

@@ -82,7 +82,7 @@ fn unread_line_goes_above_the_first_block_after_the_mark() {
     c.snapshot(0, h.rows(0..8), false);
     assert_eq!(line(&c), Some("4"));
     assert_eq!(heights(&c)[4], plain[4] + UNREAD_LINE);
-    assert_eq!(c.room().messages[4].day_inset() % 40, UNREAD_LINE);
+    assert_eq!(c.room().messages[4].divider_inset() % 40, UNREAD_LINE);
     // Server notices do not count.
     c.unread_from(0, Some("5".into()));
     c.snapshot(0, h.rows(0..8), false);
@@ -206,7 +206,7 @@ fn jumps_centre_the_block_and_wash_it_until_it_fades() {
     assert!(c.room().messages[21].grouped);
     c.jump_to(0, "21".into());
     let t = &c.room().timeline;
-    let top = t.row_y(20) + i64::from(c.room().messages[20].day_inset());
+    let top = t.row_y(20) + i64::from(c.room().messages[20].day_inset(c.appearance.style));
     let height = t.row_y(22) - top;
     let view = i64::from(c.geometry.viewport.height);
     assert!((top - (view - height) / 2).abs() <= 1);
@@ -334,7 +334,7 @@ fn reply_line_goes_to_the_message_it_answers() {
         false,
     );
     let row = &c.room().messages[33];
-    let y = c.row_y(33) + row.day_inset() as i32 + 12;
+    let y = c.row_y(33) + row.head_top(c.appearance.style) as i32 + 12;
     let x = c.geometry.viewport.x + c.geometry.padding() + 70;
     click(&mut c, x, y);
     assert!(c.flash(5).is_some());

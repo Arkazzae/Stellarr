@@ -213,8 +213,7 @@ impl ChatScene {
         }
         let mut at = self.row_y(i) + self.room().timeline.height(i) as i32
             - self.appearance.style.pad as i32
-            - row.extra_height(w) as i32
-            + 24 * i32::from(m.pinned_at.is_some());
+            - row.extra_height(w) as i32;
         if let Some(p) = &m.poll {
             let h = poll_height(p) as i32;
             if (at..at + h).contains(&y) {

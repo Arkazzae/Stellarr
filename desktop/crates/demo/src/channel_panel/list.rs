@@ -630,6 +630,15 @@ impl ChatScene {
     }
     /// The worker answers an unpin with Done or an error; the pinned list
     /// itself follows from the live update.
+    /// A pin refused from a message's toolbar or menu: the pinned list says
+    /// why, opened first when it is not on screen.
+    pub(crate) fn show_pin_failure(&mut self) {
+        if !(self.panel.open && !self.panel.reading() && self.panel.tab == 1) {
+            self.open_channel_panel(1);
+        }
+        self.panel.pin_error = Some(web!("message.pinFailed"));
+        self.reflow_panel();
+    }
     pub(crate) fn panel_unpin_result(&mut self, i: usize, result: &ResultView) -> bool {
         if i != self.active
             || self.panel.unpin.is_none()

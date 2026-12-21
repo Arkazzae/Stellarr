@@ -403,10 +403,6 @@ fn reply_bar_names_the_author_and_cancels() {
         c.draw(&mut s);
         press(&mut c, cancel);
         assert!(c.room().mode.is_none());
-        c.activate(Delete(2));
-        let confirm = rect(&c, Confirm).unwrap();
-        let cancel = rect(&c, Cancel).unwrap();
-        assert!(confirm.x + confirm.width as i32 <= cancel.x);
     }
 }
 
@@ -609,11 +605,14 @@ fn up_in_an_empty_draft_edits_the_latest_own_message() {
     c.event(Event::Key(Key::SelectAll), 0);
     c.event(Event::Key(Key::Backspace), 0);
     c.event(Event::Key(Key::Up), 0);
-    assert!(matches!(&c.room().mode, Some(Mode::Edit(id, _)) if id == "2"));
-    assert_eq!(c.room().draft.body, "Do zobaczenia przy bramie!");
+    // The message opens in place; the composer's draft stays as it was.
+    let edit = c.room().messages[2].edit.as_ref().expect("editor");
+    assert_eq!(edit.draft.body, "Do zobaczenia przy bramie!");
+    assert_eq!(c.focus.focused, Some(Control::EditField(2)));
+    assert_eq!(c.room().draft.body, "");
     c.event(Event::Key(Key::Escape), 0);
-    assert!(c.room().mode.is_none());
-    assert_eq!(c.room().draft.body, "", "Escape restores the empty draft");
+    assert!(c.room().messages[2].edit.is_none());
+    assert_eq!(c.focus.focused, Some(Control::Input));
 }
 
 #[test]

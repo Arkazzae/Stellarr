@@ -701,6 +701,33 @@ impl Row {
     }
 }
 
+impl Rich {
+    /// One paragraph of plain runs and server emoji, which `isJumbo` asks
+    /// before it counts the emoji.
+    pub(crate) fn cheer(&self) -> bool {
+        let [Block::Text(p)] = self.blocks.as_slice() else {
+            return false;
+        };
+        let mut text = String::new();
+        let mut custom = 0;
+        for run in &p.runs {
+            let st = run.style;
+            if st.strong || st.italic || st.strike || st.code || st.spoiler.is_some() {
+                return false;
+            }
+            if run.href.is_some() {
+                return false;
+            }
+            if run.icon.is_some() {
+                custom += 1;
+            } else {
+                text.push_str(&p.text[run.range.clone()]);
+            }
+        }
+        transcript::jumbo::cheer(&text, custom)
+    }
+}
+
 impl ChatScene {
     pub(super) fn activate_text(&mut self, i: usize) -> bool {
         let Some(row) = self.room().messages.get(i) else {
@@ -712,9 +739,9 @@ impl ChatScene {
         let g = &self.geometry;
         match row.text_hit(
             g.viewport.x + g.padding() + 52,
-            self.row_y(i) + row.head() as i32 + 2,
+            self.row_y(i) + row.body_top(self.appearance.style) as i32,
             g.column(),
-            self.appearance.style,
+            row.body_type(self.appearance.style),
             self.pointer.unwrap(),
         ) {
             Some(Hit::Spoiler(index)) => self.rooms[self.active].messages[i].toggle_spoiler(index),
@@ -928,7 +955,7 @@ mod tests {
         let g = &c.geometry;
         c.pointer = Some((
             g.viewport.x + g.padding() + 56,
-            c.row_y(0) + c.room().messages[0].head() as i32 + 8,
+            c.row_y(0) + c.room().messages[0].body_top(c.appearance.style) as i32 + 6,
         ));
         assert!(c.activate_text(0));
         assert!(!c.tools.is_open());
@@ -946,7 +973,7 @@ mod tests {
         let mut c = scene(320, 640, &[&body]);
         let g = &c.geometry;
         let row = &c.room().messages[0];
-        let top = c.row_y(0) + row.head() as i32 + 2;
+        let top = c.row_y(0) + row.body_top(c.appearance.style) as i32;
         let height = row.body_height(g.column(), c.appearance.style);
         assert_eq!(
             row.paint_body(

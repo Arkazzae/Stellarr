@@ -128,10 +128,7 @@ impl Browser {
 }
 impl ChatScene {
     pub(super) fn gif_offered(&self) -> bool {
-        self.gifs.enabled
-            && self.live.is_some()
-            && !self.no_text()
-            && !matches!(self.room().mode, Some(Mode::Delete(..) | Mode::Edit(..)))
+        self.gifs.enabled && self.live.is_some() && !self.no_text()
     }
     pub(super) fn held_giphy(&self, url: &str) -> bool {
         self.gifs.privacy() == Some(false)

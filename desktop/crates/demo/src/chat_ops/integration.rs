@@ -20,15 +20,16 @@ impl ChatScene {
         if row.grouped || row.remote.is_none() {
             return None;
         }
-        let top = self.row_y(i) + row.day_inset() as i32 + 9 + 22 * i32::from(row.reply.is_some());
+        let style = self.appearance.style;
+        let top = self.row_y(i) + row.author_top(style) as i32;
         let left = self.geometry.viewport.x + self.geometry.padding();
         let name = Rect::new(
             left + 52,
             top,
             stellarr_ui::text::author_width(row.name()).min(self.geometry.column()),
-            22,
+            24,
         );
-        let face = Rect::new(left, top + 2, 40, 40);
+        let face = Rect::new(left, self.row_y(i) + row.face_top(style) as i32, 40, 40);
         [face, name].into_iter().find(|r| r.contains(x, y))
     }
     pub(crate) fn author_card(&mut self, i: usize) -> bool {

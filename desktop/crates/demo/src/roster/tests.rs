@@ -672,7 +672,7 @@ fn message_authors_raise_the_generic_menu() {
         false,
     );
     let x = s.geometry.viewport.x + s.geometry.padding() + 20;
-    let y = s.row_y(0) + s.room().messages[0].day_inset() as i32 + 25;
+    let y = s.row_y(0) + s.room().messages[0].face_top(s.appearance.style) as i32 + 16;
     s.event(Event::Move(x, y), 0);
     s.event(Event::Secondary, 0);
     let menu = s.shell.menu.as_ref().expect("author menu");

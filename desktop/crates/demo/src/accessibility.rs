@@ -599,8 +599,6 @@ impl ChatScene {
                 Next => tr!("Następny", "Next", "Weiter"),
                 Close if r.height == 30 => tr!("Zamknij", "Close", "Schließen"),
                 Roster => web!("room.showPeople"),
-                Older if self.older_pending() => web!("message.loadingOlder"),
-                Older => web!("message.loadOlder"),
                 Latest if self.live.as_ref().is_some_and(|l| l.reading.missed()) => {
                     web!("message.unread")
                 }
@@ -608,9 +606,6 @@ impl ChatScene {
                 Input => {
                     r = g.text;
                     tr!("Wiadomość", "Message", "Nachricht")
-                }
-                Send if matches!(self.room().mode, Some(Mode::Edit(..))) => {
-                    tr!("Zapisz", "Save", "Speichern")
                 }
                 // Web: the button says what it waits for.
                 Send if self.chips_go() && self.chips.blocked(self.active) => {
@@ -633,7 +628,6 @@ impl ChatScene {
                     web!("composer.cancelReply")
                 }
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
-                Confirm => web!("common.remove"),
                 ShowScheduled => web!("scheduled.bar.show"),
                 // Numbered as the conversation's chips are: a file's name
                 // could say more than a reader should hear aloud.
@@ -724,7 +718,7 @@ impl ChatScene {
         let v = g.viewport;
         for i in room.timeline.visible() {
             let row = &room.messages[i];
-            let top = row.day_inset();
+            let top = row.day_inset(self.appearance.style);
             let rect = Rect::new(
                 v.x,
                 self.row_y(i) + top as i32,
@@ -748,6 +742,27 @@ impl ChatScene {
             node.set_value(format!("{author}: {body}"));
             tree.push(Target::Message(row.id(i)), r, node, false);
             self.accessible_clips(tree, i, v);
+        }
+        // The older-history button, the toolbars, the editor and the chips,
+        // in the order Tab visits them.
+        let mut stops = vec![];
+        self.entry_stops(&mut stops);
+        for (c, r) in stops {
+            let Some(name) = self.entry_control_name(c) else {
+                continue;
+            };
+            let Some(r) = r.intersection(v) else { continue };
+            let role = if matches!(c, EditField(_)) {
+                Role::MultilineTextInput
+            } else {
+                Role::Button
+            };
+            let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
+            let name = if public_text(&name) { &name } else { hidden };
+            tree.control(Target::Shell(c), r, role, name, focused);
+        }
+        if let Some(notice) = self.entry_layer_notice() {
+            tree.notice(v, &notice, Live::Assertive);
         }
     }
 }

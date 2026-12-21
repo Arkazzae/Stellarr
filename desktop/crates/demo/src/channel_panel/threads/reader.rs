@@ -461,7 +461,7 @@ impl ChatScene {
                     let row = &t.rows[n];
                     let at = t.at(b, n);
                     view::day_divider(s, row, b, at, 16);
-                    let top = at + row.day_inset() as i32 + 10;
+                    let top = at + row.divider_inset() as i32 + 10;
                     let id = &row.remote.as_ref().unwrap().author_id;
                     view::avatar(self, s, x + 16, top, 40, id, None);
                     let left = x + 68;

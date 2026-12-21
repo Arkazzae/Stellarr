@@ -108,6 +108,8 @@ fn row(author: usize, time: String, body: String, likes: u32) -> Row {
         reply: None,
         edited: false,
         grouped: false,
+        edit: None,
+        band: false,
     }
 }
 

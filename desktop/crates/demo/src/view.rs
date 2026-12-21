@@ -194,7 +194,7 @@ impl ChatScene {
         let room = self.room();
         let left = v.x + g.padding();
         let x = left + 52;
-        let hovered = self.hover_row();
+        let washed = self.washed_entry();
         let wash = self.wash();
         s.with_clip(region, |s| {
             s.fill(v, ROOM);
@@ -206,88 +206,37 @@ impl ChatScene {
                     continue;
                 }
                 let msg = &room.messages[i];
-                let active = hovered == Some(i);
-                let inset = msg.day_inset();
-                day_divider(s, msg, v, y, g.padding());
-                reading::unread_line(s, msg, v, y, g.padding());
+                let style = self.appearance.style;
+                let lead = msg.block_lead(style) as i32;
+                let inset = msg.day_inset(style);
+                day_divider(s, msg, v, y + lead, g.padding());
+                reading::unread_line(s, msg, v, y + lead, g.padding());
                 let row_top = y + inset as i32;
                 let h = h.saturating_sub(inset);
                 if let Some((_, wash)) = wash.as_ref().filter(|(rows, _)| rows.contains(&i)) {
                     s.fill(Rect::new(v.x, row_top, v.width, h), *wash)
                 } else if self.shell.found == Some(i) {
                     s.fill(Rect::new(v.x, row_top, v.width, h), SOFT)
-                } else if active {
-                    s.rounded(
-                        Rect::new(
-                            x - 8,
-                            row_top,
-                            v.width.saturating_sub(52 + 2 * g.padding() as u32 - 16),
-                            h,
-                        ),
-                        6,
-                        OVER,
-                    )
-                }
-                let mut top = row_top + 9;
-                if let Some(reply) = &msg.reply {
-                    s.fill(Rect::new(left + 20, top + 11, 1, 9), DIM);
-                    s.fill(Rect::new(left + 21, top + 9, 2, 2), DIM);
-                    s.fill(Rect::new(left + 23, top + 8, 22, 1), DIM);
-                    let end = g.end() - 20;
-                    let mut start = x;
-                    if let Some(q) = msg.wire().and_then(|m| m.reply_to.as_ref()) {
-                        let name = format!("@{}", q.author_name);
-                        let span = width(&name, 13).min(g.column() / 2) as i32;
-                        label(s, x, top, x + span, &name, 13, BODY);
-                        start += span + 6;
-                    }
-                    label(s, start, top, end, &channel_panel::snippet(reply), 13, DIM);
-                    top += 22;
+                } else if washed == Some(i) {
+                    // `--surface-hover` is the hover colour at 58 %.
+                    s.rounded(self.entry_rect(i), 6, self.role_tint(10, 148));
                 }
                 if !msg.grouped {
-                    let user_id = msg
-                        .remote
-                        .as_ref()
-                        .map_or_else(|| msg.name(), |m| m.author_id.as_str());
-                    avatar(self, s, left, top + 2, 40, user_id, None);
-                    let stamp = msg.stamp();
-                    let badge = msg.tag().map_or(0, |name| width(name, 12) + 20);
-                    let span = g.column().saturating_sub(width(stamp, 12) + 8 + badge);
-                    let span = stellarr_ui::text::author_width(msg.name()).min(span);
-                    let end = x + span as i32;
-                    s.with_clip(Rect::new(x, top, span, 23), |s| {
-                        stellarr_ui::text::draw_author(
-                            s,
-                            x,
-                            top,
-                            msg.name(),
-                            if self.appearance.light() {
-                                LILAC
-                            } else {
-                                identity(user_id).1
-                            },
-                        )
-                    });
-                    if let Some(tag) = msg.tag() {
-                        s.rounded(Rect::new(end + 6, top + 2, badge - 6, 18), 5, SOFT);
-                        draw(s, end + 13, top + 3, tag, 12, LILAC);
-                    }
-                    draw(s, end + 8 + badge as i32, top + 4, stamp, 12, DIM);
-                } else if active {
-                    label(
-                        s,
-                        left,
-                        y + 4,
-                        x - 2,
-                        msg.time.rsplit(' ').next().unwrap_or(""),
-                        12,
-                        DIM,
-                    )
+                    self.paint_block_head(s, i, y);
                 }
-                let style = self.appearance.style;
-                let baseline = msg.paint_body(s, x, y + msg.head() as i32 + 2, g.column(), style);
-                if msg.edited {
-                    draw(s, x, baseline, web!("message.edited"), 12, DIM)
+                if msg.pinned() {
+                    let top = y + msg.head(style) as i32 + 2;
+                    stellarr_ui::icons::draw(s, "pin", x, top + 3, 12, LILAC);
+                    draw(s, x + 16, top, web!("message.pinned"), 11, LILAC);
+                }
+                if msg.edit.is_some() {
+                    self.paint_inline_edit(s, i);
+                } else {
+                    let top = y + msg.body_top(style) as i32;
+                    let baseline = msg.paint_body(s, x, top, g.column(), msg.body_type(style));
+                    if msg.edited {
+                        draw(s, x, baseline, web!("message.edited"), 11, DIM)
+                    }
                 }
                 self.draw_extra(
                     s,
@@ -295,35 +244,109 @@ impl ChatScene {
                     x,
                     row_top + h as i32 - style.pad as i32 - msg.extra_height(g.column()) as i32,
                 );
-                if msg.likes > 0 {
-                    let r = self.reaction(i);
-                    s.rounded(r, 8, if msg.liked { SOFT } else { PANEL });
-                    s.border(r, 8, 1, if msg.liked { BRAND } else { LINE });
-                    icon(s, "heart", x + 7, r.y + 4, 16, RED);
-                    draw(s, x + 29, r.y + 3, &msg.likes.to_string(), 13, INK);
-                }
+                self.paint_reaction_chips(s, i);
                 if let Some(r) = self.more_rect(i) {
-                    self.button(s, More(i), r, "dots")
-                } else if active {
-                    for (c, r) in self.tools(i) {
-                        s.fill(r, PANEL);
-                        self.button(
-                            s,
-                            c,
-                            r,
-                            match c {
-                                More(_) => "dots",
-                                Like(_) => "heart",
-                                Reply(_) => "reply",
-                                Copy(_) => "copy",
-                                Edit(_) => "edit",
-                                _ => "trash",
-                            },
-                        );
+                    let dots = Rect::new(r.x + 6, r.y + 6, 32, 32);
+                    if self.focus.hovered == Some(More(i)) {
+                        s.rounded(dots, 16, OVER);
                     }
+                    if self.focus.focused == Some(More(i)) {
+                        self.rail_focus_ring(s, dots, 16, 0, false);
+                    }
+                    stellarr_ui::icons::draw(s, "dots", dots.x + 7, dots.y + 7, 18, DIM);
                 }
             }
+            self.paint_older(s);
+            self.paint_entries_over(s);
         });
+    }
+    /// A block's own lines over its first message: the reply line, the
+    /// face, the command a bot answered, the name, its tag and the time.
+    fn paint_block_head(&self, s: &mut Surface, i: usize, y: i32) {
+        let g = &self.geometry;
+        let style = self.appearance.style;
+        let msg = &self.room().messages[i];
+        let left = g.viewport.x + g.padding();
+        let x = left + 52;
+        let end = g.end() - g.padding();
+        let top = y + msg.head_top(style) as i32;
+        if let Some(reply) = &msg.reply {
+            // `.reply-elbow`: 26 by 11 px, a 2 px line round a 6 px corner.
+            let strong = shell::mix(self.rail_tone(LINE), self.rail_tone(INK), 46);
+            let elbow = Rect::new(left + 14, top + 12, 26, 11);
+            s.with_clip(elbow, |s| {
+                s.border(Rect::new(elbow.x, elbow.y, 52, 30), 6, 2, strong)
+            });
+            let mut start = x;
+            if let Some(q) = msg.wire().and_then(|m| m.reply_to.as_ref()) {
+                let name = format!("@{}", q.author_name);
+                let span = stellarr_ui::text::weighted_width(&name, 13, 550).min(180) as i32;
+                s.with_clip(Rect::new(x, top, span as u32, 23), |s| {
+                    stellarr_ui::text::draw_weighted(s, x, top + 2, &name, 13, 550, BODY)
+                });
+                start += span + 6;
+            }
+            label(
+                s,
+                start,
+                top + 2,
+                end,
+                &channel_panel::snippet(reply),
+                13,
+                DIM,
+            );
+        }
+        let user_id = msg
+            .remote
+            .as_ref()
+            .map_or_else(|| msg.name(), |m| m.author_id.as_str());
+        avatar(
+            self,
+            s,
+            left,
+            y + msg.face_top(style) as i32,
+            40,
+            user_id,
+            None,
+        );
+        if let Some(used) = msg.used_command() {
+            let at = top
+                + if msg.reply.is_some() {
+                    REPLY_LINE as i32
+                } else {
+                    0
+                };
+            label(s, x, at + 1, end, &used, 13, DIM);
+        }
+        let top = y + msg.author_top(style) as i32;
+        let stamp = msg.stamp();
+        let tag = msg.tag();
+        // `.msg-tag`: 11 px at 600, faint on the overlay, 6 px inside.
+        let badge = tag.map_or(0, |name| {
+            stellarr_ui::text::weighted_width(name, 11, 600) + 12
+        });
+        let span = g
+            .column()
+            .saturating_sub(width(stamp, 12) + 8 + badge + if badge > 0 { 8 } else { 0 });
+        let span = stellarr_ui::text::author_width(msg.name()).min(span);
+        let mut after = x + span as i32;
+        // The web keeps the per-person name in the light theme too, where
+        // its light tone falls far under 4.5:1 on the light canvas.
+        let ink = if self.appearance.light() {
+            LILAC
+        } else {
+            identity(user_id).1
+        };
+        s.with_clip(Rect::new(x, top, span, 24), |s| {
+            stellarr_ui::text::draw_author(s, x, top, msg.name(), ink)
+        });
+        if let Some(tag) = tag {
+            let r = Rect::new(after + 8, top + 3, badge, 18);
+            s.rounded(r, 5, OVER);
+            stellarr_ui::text::draw_weighted(s, r.x + 6, r.y + 1, tag, 11, 600, DIM);
+            after = r.x + r.width as i32;
+        }
+        draw(s, after + 8, top + 5, stamp, 12, DIM);
     }
     pub(super) fn button(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
         if self.focus.hovered == Some(c) {
@@ -336,11 +359,7 @@ impl ChatScene {
         if self.focus.focused == Some(c) {
             s.border(r, 6, 1, LILAC)
         }
-        let color = match c {
-            Delete(_) => RED,
-            Like(i) if self.room().messages[i].liked => RED,
-            _ => BODY,
-        };
+        let color = BODY;
         icon(
             s,
             name,
@@ -708,6 +727,7 @@ impl ChatScene {
         if !self.appearance.open {
             self.emoji.draw(s, self.picker_area(), &self.images.emoji);
         }
+        self.paint_entry_layers(s);
         self.draw_gifs(s);
         self.paint_activity_overlay(s);
         self.draw_server_sheet(s);

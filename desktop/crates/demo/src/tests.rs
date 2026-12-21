@@ -242,7 +242,7 @@ fn live_more_than_four_channels_after_resize() {
             scene.room().timeline.row_y(ids.len()),
             i64::from(scene.geometry.viewport.height)
         );
-        let older = control(&scene, Control::Older);
+        let older = scene.older_rect().unwrap();
         click(&mut scene, older);
         assert!(matches!(scene.take_action(), Some(Action::Lookup(n, _, None)) if n == i));
         for (w, h) in [(320, 300), (420, 580), (720, 410), (1280, 800)] {
@@ -344,8 +344,16 @@ fn press(scene: &mut ChatScene, c: Control) {
     let r = control(scene, c);
     click(scene, r)
 }
+/// Points at message `i`, which hangs its toolbar, and presses `c` on it.
 fn tool(scene: &mut ChatScene, i: usize, c: Control) {
-    let r = scene.tools(i).find(|p| p.0 == c).unwrap().1;
+    let e = scene.entry_rect(i);
+    scene.event(Event::Move(e.x + 20, e.y + e.height as i32 / 2), 0);
+    let r = scene
+        .toolbar_buttons(i)
+        .into_iter()
+        .find(|p| p.0 == c)
+        .unwrap()
+        .1;
     click(scene, r);
 }
 #[test]
@@ -393,7 +401,7 @@ fn desktop_drawer_search_and_independent_rail_scroll() {
 #[test]
 fn local_actions_round_trip_and_keep_draft() {
     use Control::*;
-    let mut scene = ChatScene::new(420, 680, 8);
+    let mut scene = ChatScene::new(1280, 680, 8);
     tool(&mut scene, 7, Reply(7));
     scene.event(Event::Text("Cześć!".into()), 0);
     press(&mut scene, Send);
@@ -404,27 +412,55 @@ fn local_actions_round_trip_and_keep_draft() {
             .unwrap()
             .contains("latarki")
     );
+    // The message is rewritten where it sits; the composer keeps its draft.
     scene.event(Event::Text("szkic".into()), 0);
     tool(&mut scene, 8, Edit(8));
+    assert_eq!(scene.focus.focused, Some(EditField(8)));
     scene.event(Event::Text("!".into()), 0);
-    press(&mut scene, Send);
+    scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.room().draft.body, "szkic");
     assert_eq!(scene.room().messages[8].body, "Cześć!!");
-    tool(&mut scene, 8, Like(8));
+    assert!(scene.room().messages[8].edit.is_none());
+    tool(&mut scene, 8, Edit(8));
+    scene.event(Event::Text("?".into()), 0);
+    scene.event(Event::Key(Key::Escape), 0);
+    assert_eq!(scene.room().messages[8].body, "Cześć!!");
+    // The heart from the quick row, then back off from its chip.
+    let heart = scene
+        .quick_reactions()
+        .iter()
+        .position(|e| e == stellarr_client::HEART)
+        .unwrap() as u8;
+    tool(&mut scene, 8, Quick(8, heart));
     assert_eq!(scene.room().messages[8].likes, 1);
-    tool(&mut scene, 8, Copy(8));
+    let chip = scene.chip_rects(8)[0].1;
+    click(&mut scene, chip);
+    assert_eq!(scene.room().messages[8].likes, 0);
+    // Copying lives in the message menu.
+    let e = scene.entry_rect(8);
+    scene.event(Event::Move(e.x + 20, e.y + 4), 0);
+    scene.event(Event::Secondary, 0);
+    let copy = scene
+        .message_entries(8)
+        .iter()
+        .position(|i| *i == Some(transcript::MenuEntry::CopyText))
+        .unwrap() as u8;
+    scene.activate(EntryMenu(copy));
     assert_eq!(scene.take_action(), Some(Action::Copy("Cześć!!".into())));
+    // Deleting asks first, Cancel focused.
     tool(&mut scene, 8, Delete(8));
-    press(&mut scene, Cancel);
+    scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.room().messages.len(), 9);
     tool(&mut scene, 8, Delete(8));
-    press(&mut scene, Confirm);
+    scene.event(Event::Tab { reverse: false }, 0);
+    scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(scene.room().messages.len(), 8);
 }
 #[test]
 fn live_actions_target_ids_after_remote_prepend() {
     use Control::*;
     let mut scene = live_chat();
+    scene.composer_permissions(vec!["addReactions".into()]);
     let ids = ["a".to_string(), "b".to_string(), "c".to_string()];
     let data = || {
         rows(&ids).map(|mut m| {
@@ -444,27 +480,59 @@ fn live_actions_target_ids_after_remote_prepend() {
     scene.finish_send(0, None);
     tool(&mut scene, 1, Edit(1));
     scene.event(Event::Text("!".into()), 0);
-    press(&mut scene, Send);
+    // An older page arrives while the editor is open: it follows its row.
+    scene.snapshot(0, data(), false);
+    assert_eq!(scene.focus.focused, Some(EditField(2)));
+    scene.event(Event::Key(Key::Enter), 0);
     assert_eq!(
         scene.take_action(),
         Some(Action::Edit(0, "c".into(), "Witaj!!".into()))
     );
-    scene.finish_send(0, None);
-    tool(&mut scene, 1, Like(1));
-    assert_eq!(scene.take_action(), Some(Action::Like(0, "c".into(), true)));
-    tool(&mut scene, 1, Delete(1));
+    // A refusal keeps the editor and its text.
+    scene.finish_send(0, Some("nie"));
+    let edit = scene.room().messages[2].edit.as_ref().unwrap();
+    assert_eq!(edit.draft.body, "Witaj!!");
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(scene.room().messages[2].edit.is_none());
+    tool(&mut scene, 2, Quick(2, 1));
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Chat(
+            0,
+            stellarr_client::chat_ops::Op::React("c".into(), "❤️".into(), true)
+        ))
+    );
+    tool(&mut scene, 2, Delete(2));
     assert_eq!(scene.take_action(), None);
-    scene.snapshot(0, data(), false);
-    press(&mut scene, Confirm);
-    assert_eq!(scene.take_action(), Some(Action::Delete(0, "c".into())));
-    assert!(!scene.tools(0).any(|p| matches!(p.0, Edit(_) | Delete(_))));
+    scene.event(Event::Tab { reverse: false }, 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Chat(
+            0,
+            stellarr_client::chat_ops::Op::Remove("c".into())
+        ))
+    );
+    // The card waits for the answer and keeps itself on a refusal.
+    scene.chat_result(0, stellarr_client::chat_ops::ResultView::Error("nie"));
+    assert!(scene.delete_question_open());
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(!scene.delete_question_open());
+    let others: Vec<_> = scene.toolbar_buttons(0).into_iter().map(|p| p.0).collect();
+    assert!(
+        !others
+            .iter()
+            .any(|c| matches!(c, Edit(_) | Delete(_) | Pin(_)))
+    );
 }
 #[test]
 fn replacing_rows_during_mouse_press_cancels_message_action() {
     let mut scene = live_chat();
     let ids = ["a".to_string(), "b".to_string()];
     scene.snapshot(0, rows(&ids[..1]), false);
-    let r = scene.tools(0).next().unwrap().1;
+    let e = scene.entry_rect(0);
+    scene.event(Event::Move(e.x + 20, e.y + 4), 0);
+    let r = scene.toolbar_buttons(0)[0].1;
     scene.event(Event::Move(r.x + 1, r.y + 1), 0);
     scene.event(Event::Down, 0);
     scene.snapshot(0, rows(&ids[1..]), false);

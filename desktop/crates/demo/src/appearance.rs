@@ -23,7 +23,12 @@ pub use switches::describe_app;
 pub(super) struct Type {
     pub size: u32,
     pub leading: u32,
+    /// `.msg-entry`'s padding under a message.
     pub pad: u32,
+    /// `--msg-pad-y`: a block's padding above and below it.
+    pub block: u32,
+    /// `--msg-line-gap`: between the head and each message of a block.
+    pub gap: u32,
 }
 impl Default for Type {
     fn default() -> Self {
@@ -37,7 +42,9 @@ impl From<Theme> for Type {
         Self {
             size,
             leading: (size * if t.compact { 145 } else { 160 } + 50) / 100,
-            pad: if t.compact { 9 } else { 14 },
+            pad: 2,
+            block: if t.compact { 4 } else { 9 },
+            gap: if t.compact { 0 } else { 2 },
         }
     }
 }

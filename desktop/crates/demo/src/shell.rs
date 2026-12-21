@@ -101,7 +101,6 @@ pub(super) enum Control {
     Prev,
     Next,
     Cancel,
-    Confirm,
     /// **Pokaż** on the bar of scheduled messages over the field.
     ShowScheduled,
     /// A button of a file's chip over the field, by the chip's place.
@@ -111,26 +110,35 @@ pub(super) enum Control {
     /// A part of the player of a row's attachment.
     Clip(usize, usize, chat_ops::ClipPart),
     Reply(usize),
-    Copy(usize),
-    Like(usize),
     Edit(usize),
     Delete(usize),
-    Reaction(usize),
+    /// One of the quick reactions on a message's toolbar.
+    Quick(usize, u8),
+    /// The toolbar's smiley, which opens the reaction picker.
+    Pick(usize),
+    Thread(usize),
+    Pin(usize),
+    /// The toolbar itself, between its buttons.
+    Bar(usize),
+    /// A reaction chip under a message.
+    ReactionChip(usize, u8),
+    /// An entry of the message menu.
+    EntryMenu(u8),
+    /// The field, Cancel and Save of a message edited in place.
+    EditField(usize),
+    EditCancel(usize),
+    EditSave(usize),
     #[default]
     Input,
     Send,
 }
 
 pub(super) enum Mode {
-    Edit(String, Draft),
     Reply(String, String),
-    Delete(String, String),
 }
 impl Room {
     pub fn cancel(&mut self) {
-        if let Some(Mode::Edit(_, saved)) = self.mode.take() {
-            self.draft = saved
-        }
+        self.mode = None;
     }
 }
 impl Row {
@@ -366,10 +374,7 @@ impl ChatScene {
     pub fn has_drafts(&self) -> bool {
         self.chips_waiting()
             || self.threads.has_drafts()
-            || self.rooms.iter().any(|room| {
-                !room.draft.body.is_empty()
-                    || matches!(&room.mode,Some(Mode::Edit(_,saved)) if !saved.body.is_empty())
-            })
+            || self.rooms.iter().any(|room| !room.draft.body.is_empty())
     }
     pub(super) fn channel(&self, i: usize) -> &str {
         self.live
@@ -438,56 +443,20 @@ impl ChatScene {
         {
             return None;
         }
+        let style = self.appearance.style;
         self.room().timeline.visible().find(|&i| {
-            y >= self.row_y(i) + self.room().messages[i].day_inset() as i32 && y < self.row_y(i + 1)
+            y >= self.row_y(i) + self.room().messages[i].day_inset(style) as i32
+                && y < self.row_y(i + 1)
         })
     }
+    /// The phone's disclosure (`.msg-mobile-more`): 32 px in the entry's
+    /// top-right corner, taking presses 6 px around it.
     pub(super) fn more_rect(&self, i: usize) -> Option<Rect> {
         if !self.geometry.compact_actions || self.room().messages[i].wire().is_none() {
             return None;
         }
-        let row = &self.room().messages[i];
-        let h = self
-            .room()
-            .timeline
-            .height(i)
-            .saturating_sub(row.day_inset());
-        let y = self.row_y(i) + row.day_inset() as i32;
-        Some(Rect::new(
-            self.geometry.end() - 46,
-            y + if row.grouped {
-                0
-            } else {
-                18.min(h.saturating_sub(44)) as i32
-            },
-            44,
-            h.min(44),
-        ))
-    }
-    pub(super) fn tools(&self, i: usize) -> impl Iterator<Item = (Control, Rect)> {
-        let y = (self.row_y(i) + self.room().messages[i].day_inset() as i32)
-            .max(self.geometry.viewport.y);
-        let right = self.geometry.end() - 16;
-        let own = self.room().messages[i].own();
-        let n = if own { 5 } else { 3 };
-        let count = n + usize::from(self.live.is_some());
-        [Like(i), Reply(i), Copy(i), Edit(i), Delete(i)]
-            .into_iter()
-            .take(n)
-            .chain(self.live.is_some().then_some(More(i)))
-            .enumerate()
-            .map(move |(j, c)| (c, Rect::new(right - (count - j) as i32 * 30, y, 30, 30)))
-    }
-    pub(super) fn reaction(&self, i: usize) -> Rect {
-        Rect::new(
-            self.geometry.viewport.x + self.geometry.padding() + 52,
-            self.row_y(i + 1)
-                - 23
-                - self.appearance.style.pad as i32
-                - self.room().messages[i].extra_height(self.geometry.column()) as i32,
-            54,
-            24,
-        )
+        let e = self.entry_rect(i);
+        Some(Rect::new(e.x + e.width as i32 - 38, e.y - 6, 44, 44))
     }
     pub(super) fn group(&self, i: usize) -> &str {
         if let Some(nav) = &self.shell.navigation {
@@ -780,12 +749,11 @@ impl ChatScene {
             return Some(Latest);
         }
         if let Some(i) = self.hover_row() {
-            if let Some(r) = self.more_rect(i) {
-                if r.contains(x, y) {
-                    return Some(More(i));
-                }
-            } else if let Some((c, _)) = self.tools(i).find(|(_, r)| r.contains(x, y)) {
+            if let Some(c) = self.entry_hit(x, y) {
                 return Some(c);
+            }
+            if self.more_rect(i).is_some_and(|r| r.contains(x, y)) {
+                return Some(More(i));
             }
             if let Some((c, _)) = self.preview_rects(i).find(|(_, r)| r.contains(x, y)) {
                 return Some(c);
@@ -798,13 +766,7 @@ impl ChatScene {
             {
                 return Some(c);
             }
-            return Some(
-                if self.room().messages[i].likes > 0 && self.reaction(i).contains(x, y) {
-                    Reaction(i)
-                } else {
-                    RowAt(i)
-                },
-            );
+            return Some(RowAt(i));
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
             let ok = match c {
@@ -831,24 +793,7 @@ impl ChatScene {
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
         list.retain(|(c, _)| *c != Call(media::Call::Pop));
-        if !self.overlay() && !self.shell.drawer {
-            for i in self.room().timeline.visible() {
-                if let Some(r) = self.more_rect(i)
-                    && r.intersection(self.geometry.viewport).is_some()
-                {
-                    list.push((More(i), r))
-                }
-                list.extend(
-                    self.preview_rects(i)
-                        .filter(|(_, r)| r.intersection(self.geometry.viewport).is_some()),
-                );
-                list.extend(
-                    self.clip_controls(i)
-                        .into_iter()
-                        .filter(|(_, r)| r.intersection(self.geometry.viewport).is_some()),
-                );
-            }
-        }
+        self.entry_stops(&mut list);
         // The composer keeps its place in the page; only its own controls
         // follow the web order among themselves.
         let at: Vec<usize> = (0..list.len())
@@ -1022,6 +967,10 @@ impl ChatScene {
                 self.close_channel_panel()
             }
             _ => {}
+        }
+        if self.activate_entry(c) {
+            self.relayout();
+            return;
         }
         let a = self.active;
         let col = self.geometry.column();
@@ -1199,38 +1148,12 @@ impl ChatScene {
             }
             RailActivity => self.rail_activity_press(),
             RailActivityClose => self.rail_activity_close(),
-            Older => {
-                self.ask_older(true);
-            }
             Latest => self.catch_up(),
             ShowScheduled => self.open_scheduled(),
             Chip(n, part) => self.press_chip(n, part),
             Cancel if !pending => {
                 room.cancel();
                 self.focus.focused = Some(Input)
-            }
-            Confirm => {
-                if let Some(Mode::Delete(id, _)) = room.mode.take() {
-                    if self.live.is_some() {
-                        self.action = Some(Action::Delete(a, id))
-                    } else if let Ok(i) = id.parse::<usize>() {
-                        room.messages.remove(i);
-                        if i < room.messages.len() {
-                            let (before, after) = room.messages.split_at_mut(i);
-                            after[0].group(before.last());
-                        }
-                        let heights: Vec<_> =
-                            room.messages.iter().map(|m| m.height(col, style)).collect();
-                        let offset = room.timeline.offset();
-                        let end = room.timeline.row_y(room.timeline.len())
-                            <= self.geometry.viewport.height as i64;
-                        room.timeline = Timeline::new(&heights, self.geometry.viewport.height);
-                        if !end {
-                            room.timeline.scroll_to(offset);
-                        }
-                    }
-                    self.shell.found = None;
-                }
             }
             Preview(i, n) => {
                 if let Some(card) = room.messages.get(i).and_then(|row| row.cards().get(n)) {
@@ -1250,56 +1173,18 @@ impl ChatScene {
                     self.focus.focused = None;
                 }
             }
-            Copy(i) => {
-                self.focus.focused = None;
-                if let Some(m) = room.messages.get(i) {
-                    self.action = Some(Action::Copy(m.body.clone()))
-                }
-            }
-            Like(i) | Reaction(i) => {
-                self.focus.focused = None;
-                if let Some(m) = room.messages.get_mut(i) {
-                    if self.live.is_some() {
-                        self.action = Some(Action::Like(a, m.id(i), !m.liked))
-                    } else {
-                        m.liked = !m.liked;
-                        m.likes = m.likes.saturating_add_signed(if m.liked { 1 } else { -1 });
-                        room.timeline.set_height(i, m.height(col, style));
-                    }
-                }
-            }
-            Reply(i) | Edit(i) | Delete(i) if !pending => {
+            Reply(i) if !pending => {
                 room.cancel();
                 if let Some(m) = room.messages.get(i) {
-                    let id = m.id(i);
                     let excerpt = format!("{} · {}", m.name(), m.body);
-                    room.mode = match c {
-                        Edit(_) if m.own() => {
-                            let draft = Draft {
-                                body: m.body.clone(),
-                                caret: m.body.len(),
-                                ..Default::default()
-                            };
-                            Some(Mode::Edit(id, std::mem::replace(&mut room.draft, draft)))
-                        }
-                        Delete(_) if m.own() => Some(Mode::Delete(id, excerpt)),
-                        Reply(_) => Some(Mode::Reply(id, excerpt)),
-                        _ => None,
-                    };
-                    self.focus.focused = if matches!(c, Delete(_)) {
-                        Some(Cancel)
-                    } else {
-                        Some(Input)
-                    };
+                    room.mode = Some(Mode::Reply(m.id(i), excerpt));
+                    self.focus.focused = Some(Input);
                 }
             }
             Input | Send
                 if !pending
                     && (!room.draft.body.trim().is_empty()
-                        || self.live.is_some()
-                            && self.chips.any(a)
-                            && !matches!(room.mode, Some(Mode::Edit(..))))
-                    && !matches!(room.mode, Some(Mode::Delete(..))) =>
+                        || self.live.is_some() && self.chips.any(a)) =>
             {
                 if self.live.is_some() {
                     self.activate_live()
@@ -1309,36 +1194,28 @@ impl ChatScene {
                         room.code = None;
                     }
                     room.draft = Draft::default();
-                    if let Some(Mode::Edit(id, _)) = &room.mode {
-                        if let Ok(i) = id.parse::<usize>() {
-                            let m = &mut room.messages[i];
-                            m.rich = inline::Rich::parse(&body);
-                            m.body = body;
-                            m.edited = true;
-                            room.timeline.set_height(i, m.height(col, style));
-                        }
-                    } else {
-                        let reply = match &room.mode {
-                            Some(Mode::Reply(_, excerpt)) => Some(excerpt.clone()),
-                            _ => None,
-                        };
-                        let mut row = Row {
-                            rich: inline::Rich::parse(&body),
-                            author: 4,
-                            remote: None,
-                            time: "lokalnie".into(),
-                            body,
-                            reply,
-                            edited: false,
-                            likes: 0,
-                            liked: false,
-                            grouped: false,
-                        };
-                        row.group(room.messages.last());
-                        room.timeline.append(&[row.height(col, style)]);
-                        room.messages.push(row);
-                        room.timeline.scroll_to_end();
-                    }
+                    let reply = match &room.mode {
+                        Some(Mode::Reply(_, excerpt)) => Some(excerpt.clone()),
+                        _ => None,
+                    };
+                    let mut row = Row {
+                        rich: inline::Rich::parse(&body),
+                        author: 4,
+                        remote: None,
+                        time: "lokalnie".into(),
+                        body,
+                        reply,
+                        edited: false,
+                        likes: 0,
+                        liked: false,
+                        grouped: false,
+                        edit: None,
+                        band: false,
+                    };
+                    row.group(room.messages.last());
+                    room.timeline.append(&[row.height(col, style)]);
+                    room.messages.push(row);
+                    room.timeline.scroll_to_end();
                     room.cancel();
                     self.focus.focused = Some(Input);
                 }
@@ -1619,4 +1496,4 @@ impl ChatScene {
 mod media;
 pub(crate) use media::{ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize};
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
-pub(crate) use motion::{SideKey, fade};
+pub(crate) use motion::{SideKey, fade, mix};

@@ -1,0 +1,534 @@
+//! One message of the channel transcript as the web's `MessageEntry` draws
+//! it: the toolbar that hangs over it (`MessageToolbar.tsx`), the reaction
+//! chips under it (`Reactions.tsx`), the reaction picker
+//! (`ReactionPopover.tsx`), its right-click menu (`messageMenu.ts`), the
+//! editor that rewrites it in place (`MessageEditor.tsx`) and the question
+//! before it is deleted.
+use super::*;
+use std::collections::VecDeque;
+use stellarr_client::chat_ops::{Op, ResultView};
+
+mod chips;
+mod confirm;
+mod edit;
+pub(crate) mod jumbo;
+mod menu;
+mod older;
+#[cfg(test)]
+mod tests;
+mod toolbar;
+
+pub(crate) use confirm::Deleting;
+pub(crate) use edit::Editing;
+#[cfg(test)]
+pub(crate) use menu::Item as MenuEntry;
+pub(crate) use menu::MessageMenu;
+pub(crate) use older::OLDER_BAND;
+
+/// Thumbs up, heart and tears of joy: what a toolbar offers before this
+/// device has reacted with anything (`DEFAULT_QUICK_REACTIONS`).
+const QUICK: [&str; 3] = ["👍", "❤️", "😂"];
+/// Recent reactions kept for the quick row, as the picker's recents.
+const RECENT: usize = 24;
+
+/// A reaction or a pin sent from a message, answered without a dialog.
+#[derive(Debug, PartialEq, Eq)]
+enum Quiet {
+    React,
+    Pin,
+}
+
+/// The picker raised from one message's toolbar or sheet.
+struct Picking {
+    id: String,
+    /// The control it was raised from, which takes focus back.
+    from: Option<Control>,
+    anchor: Rect,
+}
+
+#[derive(Default)]
+pub(crate) struct Entries {
+    /// Reactions this device added, newest first.
+    recent: Vec<String>,
+    /// The quick row as the toolbars last drew it (`keepPlaces`).
+    quick: Vec<String>,
+    picker: social::EmojiPicker,
+    picking: Option<Picking>,
+    /// What went out from the toolbars, the chips and the menu, oldest
+    /// first, with the channel it went to; each answer settles the oldest.
+    quiet: VecDeque<(usize, Quiet)>,
+    pub(crate) menu: Option<MessageMenu>,
+    pub(crate) deleting: Option<Deleting>,
+}
+
+/// Who may do what to one message (`Viewer` in `MessageToolbar.tsx`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Viewer {
+    /// The message is yours.
+    pub own: bool,
+    /// You may moderate the channel: `manageMessages`.
+    pub moderate: bool,
+    /// You may add reactions, which brings the quick row.
+    pub react: bool,
+    /// Nobody rewrites it: a poll.
+    pub fixed: bool,
+    /// A webhook or a bot wrote it.
+    pub marked: bool,
+    /// You gave the command this bot's reply answers.
+    pub invoked: bool,
+}
+impl Viewer {
+    pub(crate) fn edit(self) -> bool {
+        self.own && !self.fixed && !self.marked
+    }
+    pub(crate) fn pin(self) -> bool {
+        self.moderate
+    }
+    /// A webhook's post or a bot's reply is nobody's own: a moderator
+    /// removes it, and so does the member whose command a bot answered.
+    pub(crate) fn delete(self) -> bool {
+        if self.marked {
+            self.moderate || self.invoked
+        } else {
+            self.own || self.moderate
+        }
+    }
+}
+
+/// The row a message control belongs to.
+pub(crate) fn entry_of(c: Control) -> Option<usize> {
+    match c {
+        Control::Quick(i, _)
+        | Control::Pick(i)
+        | Control::Reply(i)
+        | Control::Thread(i)
+        | Control::Edit(i)
+        | Control::Pin(i)
+        | Control::Delete(i)
+        | Control::Bar(i)
+        | Control::ReactionChip(i, _)
+        | Control::EditField(i)
+        | Control::EditCancel(i)
+        | Control::EditSave(i) => Some(i),
+        _ => None,
+    }
+}
+
+/// The same message control on row `j`, once the rows have moved.
+pub(crate) fn entry_moved(c: Control, j: usize) -> Control {
+    use Control::*;
+    match c {
+        Quick(_, k) => Quick(j, k),
+        Pick(_) => Pick(j),
+        Reply(_) => Reply(j),
+        Thread(_) => Thread(j),
+        Edit(_) => Edit(j),
+        Pin(_) => Pin(j),
+        Delete(_) => Delete(j),
+        Bar(_) => Bar(j),
+        ReactionChip(_, n) => ReactionChip(j, n),
+        EditField(_) => EditField(j),
+        EditCancel(_) => EditCancel(j),
+        EditSave(_) => EditSave(j),
+        other => other,
+    }
+}
+
+/// A reaction as the server stores it: `:code:` names a server emoji.
+pub(crate) fn custom_code(emoji: &str) -> Option<&str> {
+    let code = emoji.strip_prefix(':')?.strip_suffix(':')?;
+    (!code.is_empty()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    .then_some(code)
+}
+
+impl Row {
+    /// The reactions under the message: emoji, count and whether one is
+    /// yours. A row the server has not described carries only its hearts.
+    pub(crate) fn reactions(&self) -> impl Iterator<Item = (&str, u32, bool)> {
+        let wire = self.wire();
+        let hearts = (wire.is_none() && self.likes > 0).then_some((
+            stellarr_client::HEART,
+            self.likes,
+            self.liked,
+        ));
+        wire.into_iter()
+            .flat_map(|m| m.reactions.iter())
+            .filter(|r| r.count > 0)
+            .map(|r| (r.emoji.as_str(), r.count, r.mine))
+            .chain(hearts)
+            .take(255)
+    }
+    pub(crate) fn poll(&self) -> bool {
+        self.wire().is_some_and(|m| m.poll.is_some())
+    }
+    /// Above a bot's reply: who gave the command and which one. Without a
+    /// member it names the command alone; without a command nothing.
+    pub(crate) fn used_command(&self) -> Option<String> {
+        let marker = self.wire()?.integration.as_ref()?;
+        if marker.kind != stellarr_client::chat_ops::integration::Integration::Bot {
+            return None;
+        }
+        let typed = format!("/{}", marker.command.as_deref()?);
+        let command = &typed;
+        Some(match &marker.invoker {
+            Some(who) => {
+                let name = &who.display_name;
+                tr_fmt!(
+                    "Komenda {command} od {name}",
+                    "{name} used {command}",
+                    "{name} hat {command} verwendet"
+                )
+            }
+            None => tr_fmt!(
+                "Użyto komendy {}",
+                "{} was used",
+                "{} wurde verwendet",
+                typed
+            ),
+        })
+    }
+    /// The message's own words at the size they are drawn: a cheer of one
+    /// to three emoji is drawn large (`.msg-body.jumbo`).
+    pub(crate) fn body_type(&self, style: Type) -> Type {
+        if self.jumbo() {
+            Type {
+                size: jumbo::SIZE,
+                leading: jumbo::LEADING,
+                ..style
+            }
+        } else {
+            style
+        }
+    }
+}
+
+impl ChatScene {
+    /// What this reader may do to row `i`. The demo has every reaction.
+    pub(crate) fn viewer(&self, i: usize) -> Viewer {
+        let Some(row) = self.room().messages.get(i) else {
+            return Viewer::default();
+        };
+        let live = self.live.is_some();
+        let marker = row.wire().and_then(|m| m.integration.as_ref());
+        Viewer {
+            own: row.own(),
+            moderate: live && self.suggestions.allowed("manageMessages"),
+            react: !live || self.suggestions.allowed("addReactions"),
+            fixed: row.poll(),
+            marked: marker.is_some(),
+            invoked: marker
+                .and_then(|m| m.invoker.as_ref())
+                .is_some_and(|who| !self.shell.me_id.is_empty() && who.id == self.shell.me_id),
+        }
+    }
+    /// The rows that take the pointer: nothing lies over the transcript.
+    fn entries_open(&self) -> bool {
+        !self.overlay() && !self.shell.drawer && !self.no_text()
+    }
+    /// The web's `.msg-entry` of row `i`: the message itself, eight pixels
+    /// wider than its column on both sides, under the author line.
+    pub(crate) fn entry_rect(&self, i: usize) -> Rect {
+        let g = &self.geometry;
+        let row = &self.room().messages[i];
+        let style = self.appearance.style;
+        let x = g.viewport.x + g.padding() + 52 - 8;
+        let right = g.end() - g.padding() + 8;
+        let top = self.row_y(i) + row.head(style) as i32;
+        let h = self
+            .room()
+            .timeline
+            .height(i)
+            .saturating_sub(row.head(style));
+        Rect::new(x, top, (right - x).max(0) as u32, h)
+    }
+    /// The row whose entry holds the pointer.
+    fn entry_at(&self, x: i32, y: i32) -> Option<usize> {
+        if !self.geometry.viewport.contains(x, y) || !self.entries_open() {
+            return None;
+        }
+        self.room()
+            .timeline
+            .visible()
+            .find(|&i| self.entry_rect(i).contains(x, y))
+    }
+    /// Where a message's actions start from the pointer: an entry, or the
+    /// toolbar that already hangs over one, which the pointer may leave the
+    /// entry for.
+    pub(crate) fn pointed_entry(&self) -> Option<usize> {
+        let (x, y) = self.pointer?;
+        if !self.entries_open() {
+            return None;
+        }
+        let kept = match self.focus.hovered {
+            Some(Control::RowAt(i) | Control::Preview(i, _)) => Some(i),
+            Some(c) => entry_of(c),
+            None => None,
+        };
+        if let Some(i) = kept
+            && i < self.room().messages.len()
+            && self.toolbar_rect(i).is_some_and(|r| r.contains(x, y))
+        {
+            return Some(i);
+        }
+        self.entry_at(x, y)
+    }
+    /// The message whose toolbar hangs: the one the picker or the menu was
+    /// raised from, else the one holding focus, else the pointer's, as
+    /// `ToolbarPresence` decides. A phone has no toolbar.
+    pub(crate) fn toolbar_row(&self) -> Option<usize> {
+        if self.geometry.compact_actions || !self.entries_open() {
+            return None;
+        }
+        let n = self.room().messages.len();
+        self.engaged_row()
+            .or(self
+                .focus
+                .focused
+                .filter(|c| !matches!(c, Control::EditField(_)))
+                .and_then(entry_of))
+            .or_else(|| self.pointed_entry())
+            .filter(|&i| i < n)
+    }
+    /// The entry washed as `:hover` and `:focus-within` wash it.
+    pub(crate) fn washed_entry(&self) -> Option<usize> {
+        if !self.entries_open() {
+            return None;
+        }
+        self.focus
+            .focused
+            .and_then(entry_of)
+            .or_else(|| self.pointed_entry())
+    }
+    /// The row the picker or the menu belongs to.
+    fn engaged_row(&self) -> Option<usize> {
+        let id = self
+            .entries
+            .picking
+            .as_ref()
+            .map(|p| p.id.as_str())
+            .or(self.entries.menu.as_ref().map(|m| m.id.as_str()))?;
+        self.row_of(id)
+    }
+    /// Row `i`'s index again, found by the message's ID.
+    pub(crate) fn row_of(&self, id: &str) -> Option<usize> {
+        self.room()
+            .messages
+            .iter()
+            .enumerate()
+            .position(|(j, row)| row.id(j) == id)
+    }
+    /// Sends a reaction or a pin and notes that its answer needs no dialog.
+    fn send_quiet(&mut self, kind: Quiet, op: Op) {
+        self.entries.quiet.push_back((self.active, kind));
+        self.action = Some(Action::Chat(self.active, op));
+    }
+    /// The answer to something sent from a message. A refused pin opens the
+    /// pinned list with the reason, as on the web; a refused reaction leaves
+    /// the chips as the server has them. The worker answers in order, and
+    /// the deletion card takes the keyboard while it waits, so whatever went
+    /// out before it is answered first.
+    pub(crate) fn entry_quiet_result(&mut self, i: usize, result: &ResultView) -> bool {
+        if !matches!(result, ResultView::Done | ResultView::Error(_)) {
+            return false;
+        }
+        if self.entries.quiet.front().is_none_or(|(c, _)| *c != i) {
+            return i == self.active && self.delete_result(result);
+        }
+        let Some((_, kind)) = self.entries.quiet.pop_front() else {
+            return false;
+        };
+        if kind == Quiet::Pin && i == self.active && matches!(result, ResultView::Error(_)) {
+            self.show_pin_failure();
+        }
+        true
+    }
+    /// Toggles reaction `emoji` on row `i`: yours comes off, otherwise it is
+    /// added and becomes a recent.
+    pub(crate) fn toggle_reaction(&mut self, i: usize, emoji: &str) {
+        let Some(row) = self.room().messages.get(i) else {
+            return;
+        };
+        let mine = row.reactions().any(|(e, _, mine)| e == emoji && mine);
+        let id = row.id(i);
+        if !mine {
+            self.remember_reaction(emoji);
+        }
+        if self.live.is_none() {
+            // The demo keeps its hearts on the row.
+            if emoji == stellarr_client::HEART {
+                let (col, style) = (self.geometry.column(), self.appearance.style);
+                let room = &mut self.rooms[self.active];
+                let m = &mut room.messages[i];
+                m.liked = !m.liked;
+                m.likes = m.likes.saturating_add_signed(if m.liked { 1 } else { -1 });
+                room.timeline.set_height(i, m.height(col, style));
+            }
+            return;
+        }
+        self.send_quiet(Quiet::React, Op::React(id, emoji.into(), !mine));
+    }
+    /// Pins or unpins row `i`, labelled from the same fact as the menu.
+    pub(crate) fn toggle_pin(&mut self, i: usize) {
+        if !self.viewer(i).pin() {
+            return;
+        }
+        let Some(m) = self.room().messages.get(i).and_then(Row::wire) else {
+            return;
+        };
+        let op = Op::Pin(m.id.clone(), m.pinned_at.is_none());
+        self.send_quiet(Quiet::Pin, op);
+    }
+    /// Opens the thread of row `i`: its own, or the one it answers in.
+    pub(crate) fn open_entry_thread(&mut self, i: usize) {
+        let Some(m) = self.room().messages.get(i).and_then(Row::wire) else {
+            return;
+        };
+        let root = m
+            .reply_to
+            .as_ref()
+            .map_or_else(|| m.id.clone(), |q| q.id.clone());
+        self.open_thread(self.active, root, false);
+    }
+    /// Runs a message control; false for the ones the shell runs itself.
+    pub(crate) fn activate_entry(&mut self, c: Control) -> bool {
+        let pointer = self.focus.hovered == Some(c);
+        match c {
+            Control::Quick(i, k) => {
+                let Some(emoji) = self.quick_reactions().get(usize::from(k)).cloned() else {
+                    return true;
+                };
+                // A press leaves focus where it was, as the web's quick row
+                // does, so the toolbar does not hang on after the pointer.
+                if pointer {
+                    self.focus.focused = None;
+                }
+                self.toggle_reaction(i, &emoji);
+            }
+            Control::ReactionChip(i, n) => {
+                let Some(emoji) = self
+                    .room()
+                    .messages
+                    .get(i)
+                    .and_then(|row| row.reactions().nth(usize::from(n)))
+                    .map(|(e, ..)| e.to_owned())
+                else {
+                    return true;
+                };
+                if pointer {
+                    self.focus.focused = None;
+                }
+                self.toggle_reaction(i, &emoji);
+            }
+            Control::Pick(i) => {
+                if self.entries.picking.is_some() {
+                    self.close_reaction_picker(false);
+                } else {
+                    self.open_reaction_picker(i, Some(c));
+                }
+            }
+            Control::Thread(i) => self.open_entry_thread(i),
+            Control::Pin(i) => self.toggle_pin(i),
+            Control::Edit(i) => self.open_inline_edit(i),
+            Control::Delete(i) => self.ask_delete(i),
+            Control::EditField(i) => self.point_inline_edit(i),
+            Control::EditCancel(i) => self.close_inline_edit(i),
+            Control::EditSave(i) => self.save_inline_edit(i),
+            Control::Bar(_) => {}
+            Control::EntryMenu(k) => self.run_message_item(k),
+            Control::Older => {
+                self.ask_older(true);
+            }
+            _ => return false,
+        }
+        true
+    }
+    /// The message control under the pointer, before the rows themselves:
+    /// the older-history button, the hanging toolbar, the editor and the
+    /// chips.
+    pub(crate) fn entry_hit(&self, x: i32, y: i32) -> Option<Control> {
+        if !self.geometry.viewport.contains(x, y) || !self.entries_open() {
+            return None;
+        }
+        if self.older_rect().is_some_and(|r| r.contains(x, y)) {
+            return Some(Control::Older);
+        }
+        if let Some(i) = self.toolbar_row()
+            && self.toolbar_rect(i).is_some_and(|r| r.contains(x, y))
+        {
+            return Some(
+                self.toolbar_buttons(i)
+                    .into_iter()
+                    .find(|(_, r)| r.contains(x, y))
+                    .map_or(Control::Bar(i), |(c, _)| c),
+            );
+        }
+        let i = self.entry_at(x, y)?;
+        if let Some((c, _)) = self
+            .inline_edit_controls(i)
+            .into_iter()
+            .chain(self.chip_rects(i))
+            .find(|(_, r)| r.contains(x, y))
+        {
+            return Some(c);
+        }
+        None
+    }
+    /// Keyboard stops of the visible messages, in the web's DOM order: the
+    /// toolbar's buttons, which its stand-in hands focus to, the editor,
+    /// the previews, the players and the chips. A phone keeps its
+    /// disclosure.
+    pub(crate) fn entry_stops(&self, list: &mut Vec<(Control, Rect)>) {
+        if !self.entries_open() {
+            return;
+        }
+        let v = self.geometry.viewport;
+        let seen = |r: &Rect| r.intersection(v).is_some();
+        if let Some(r) = self.older_rect().filter(seen) {
+            list.push((Control::Older, r));
+        }
+        for i in self.room().timeline.visible() {
+            if !seen(&self.entry_rect(i)) {
+                continue;
+            }
+            if let Some(r) = self.more_rect(i) {
+                list.push((Control::More(i), r))
+            } else {
+                list.extend(self.toolbar_buttons(i));
+            }
+            list.extend(self.inline_edit_controls(i));
+            list.extend(self.preview_rects(i).filter(|(_, r)| seen(r)));
+            list.extend(self.clip_controls(i).into_iter().filter(|(_, r)| seen(r)));
+            list.extend(self.chip_rects(i).into_iter().filter(|(_, r)| seen(r)));
+        }
+    }
+    /// What a reader hears for a message control.
+    pub(crate) fn entry_control_name(&self, c: Control) -> Option<String> {
+        match c {
+            Control::Older => Some(self.older_name().into()),
+            Control::ReactionChip(i, n) => self.chip_name(i, n),
+            Control::EditField(_) => Some(web!("message.edit.label").into()),
+            Control::EditCancel(_) => Some(web!("common.cancel").into()),
+            Control::EditSave(_) => Some(web!("common.save").into()),
+            Control::More(_) => Some(web!("message.actions").into()),
+            c => self.toolbar_label(c),
+        }
+    }
+    /// Everything that hangs over the transcript's rows.
+    pub(crate) fn paint_entries_over(&self, s: &mut Surface) {
+        self.paint_toolbar(s);
+    }
+    /// Everything that lies over the whole scene: the picker, the menu and
+    /// the question before a deletion.
+    pub(crate) fn paint_entry_layers(&self, s: &mut Surface) {
+        self.paint_reaction_picker(s);
+        self.paint_message_menu(s);
+        self.paint_delete_question(s);
+    }
+    /// The layers that take every input while they are open.
+    pub(crate) fn entry_layer_event(&mut self, e: &Event) -> bool {
+        self.delete_question_event(e) || self.reaction_picker_event(e) || self.message_menu_event(e)
+    }
+}

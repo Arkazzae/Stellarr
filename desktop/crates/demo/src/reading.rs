@@ -303,9 +303,12 @@ impl ChatScene {
         else {
             return false;
         };
-        let top = self.row_y(i) + row.day_inset() as i32 + 9;
-        let left = self.geometry.viewport.x + self.geometry.padding() + 20;
-        if !(top..top + 22).contains(&y) || x < left {
+        if row.grouped {
+            return false;
+        }
+        let top = self.row_y(i) + row.head_top(self.appearance.style) as i32;
+        let left = self.geometry.viewport.x + self.geometry.padding() + 14;
+        if !(top..top + 23).contains(&y) || x < left {
             return false;
         }
         self.jump_to(self.active, id);
@@ -355,10 +358,11 @@ impl ChatScene {
             self.close_channel_panel();
         }
         let view = i64::from(self.geometry.viewport.height);
+        let style = self.appearance.style;
         let room = &mut self.rooms[self.active];
         let rows = block(&room.messages, i);
         let t = &mut room.timeline;
-        let top = t.row_y(rows.start) + i64::from(room.messages[rows.start].day_inset());
+        let top = t.row_y(rows.start) + i64::from(room.messages[rows.start].day_inset(style));
         let height = t.row_y(rows.end) - top;
         t.scroll_to(t.offset().saturating_add_signed(top - (view - height) / 2));
         let head = room.messages[rows.start]

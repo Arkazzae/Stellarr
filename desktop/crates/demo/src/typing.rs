@@ -31,7 +31,6 @@ impl ChatScene {
     pub(super) fn typed(&mut self, now: u64) {
         if self.live.is_none()
             || self.no_text()
-            || matches!(self.room().mode, Some(Mode::Delete(..) | Mode::Edit(..)))
             || self.room().draft.body.trim_start().starts_with('/')
             || self.room().draft.body.trim().is_empty()
             || self

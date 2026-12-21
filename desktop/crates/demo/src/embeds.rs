@@ -201,7 +201,6 @@ impl ChatScene {
             self.row_y(i) + self.room().timeline.height(i) as i32
                 - self.appearance.style.pad as i32
                 - row.extra_height(w) as i32
-                + 24 * i32::from(m.pinned_at.is_some())
                 + m.poll
                     .as_ref()
                     .map_or(0, |p| chat_ops::cards::poll_height(p) as i32)
@@ -382,6 +381,14 @@ mod tests {
                 assert!(c.tools.is_open());
                 rows.insert(0, row(0));
                 sync(&mut c, &rows);
+                let reply = c
+                    .choice_labels()
+                    .iter()
+                    .position(|l| *l == web!("message.action.reply"))
+                    .unwrap();
+                for _ in 0..reply {
+                    c.event(Event::Key(Key::Down), 0);
+                }
                 c.event(Event::Key(Key::Enter), 0);
                 assert!(matches!(c.room().mode,Some(Mode::Reply(ref id,_)) if id=="m1"));
             }

@@ -108,7 +108,7 @@ fn fixture(w: u32, h: u32, relation: &str) -> ChatScene {
         false,
     );
     let x = scene.geometry.viewport.x + scene.geometry.padding() + 60;
-    let y = scene.row_y(1) + scene.room().messages[1].day_inset() as i32 + 17;
+    let y = scene.row_y(1) + scene.room().messages[1].face_top(scene.appearance.style) as i32 + 8;
     scene.pointer = Some((x, y));
     assert!(scene.author_card(1));
     assert!(matches!(
@@ -219,7 +219,7 @@ fn profile_mouse_rechecks_request_and_avatar_opens_draft() {
     assert!(scene.take_action().is_none());
     scene.event(Event::Key(Key::Escape), 0);
     let x = scene.geometry.viewport.x + scene.geometry.padding() + 15;
-    let y = scene.row_y(1) + scene.room().messages[1].day_inset() as i32 + 17;
+    let y = scene.row_y(1) + scene.room().messages[1].face_top(scene.appearance.style) as i32 + 8;
     for event in [Event::Move(x, y), Event::Down, Event::Up] {
         scene.event(event, 0);
     }

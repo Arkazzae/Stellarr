@@ -262,7 +262,7 @@ impl ChatScene {
         if !row.grouped
             && Rect::new(
                 left,
-                top + row.day_inset() as i32 + 11 + 22 * i32::from(row.reply.is_some()),
+                top + row.face_top(self.appearance.style) as i32,
                 40,
                 40,
             )
@@ -279,7 +279,6 @@ impl ChatScene {
             - self.appearance.style.pad as i32
             - row.extra_height(self.geometry.column()) as i32
             + row.preview_height(self.geometry.column()) as i32
-            + 24 * i32::from(m.pinned_at.is_some())
             + m.poll
                 .as_ref()
                 .map_or(0, |p| chat_ops::cards::poll_height(p) as i32);
