@@ -37,8 +37,8 @@ cargo test --locked -p stellarr-client --lib thread_
 cargo test --locked -p stellarr-demo --lib thread
 cargo test --locked -p stellarr-client --test wire
 STELLARR_API_BIN="$PWD/../api/target/debug/stellarr-api" cargo test --locked -p stellarr-client --features fixtures --test real_api -- --ignored --exact real_api
-THREAD_OUT="$(mktemp -d)"
-export THREAD_OUT
+STELLARR_PREVIEW_DIR="$(mktemp -d)"
+export STELLARR_PREVIEW_DIR
 cargo test --locked -p stellarr-demo --lib preview_threads -- --ignored --nocapture
 ```
 

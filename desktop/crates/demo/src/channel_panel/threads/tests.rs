@@ -195,10 +195,10 @@ fn stale_refresh_does_not_restore_deleted_rows_and_anchor_survives_append() {
     assert_eq!(c.panel.reader.as_ref().unwrap().rows.len(), 70)
 }
 #[test]
-#[ignore = "writes synthetic previews and times reader layout"]
+#[ignore = "writes synthetic previews to STELLARR_PREVIEW_DIR and times reader layout"]
 fn preview_threads() {
     use std::{io::Write, time::Instant};
-    let out = std::path::PathBuf::from(std::env::var_os("THREAD_OUT").unwrap());
+    let out = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
     for (w, h, expanded) in [
         (320, 700, true),
         (680, 700, true),
