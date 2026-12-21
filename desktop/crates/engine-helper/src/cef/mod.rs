@@ -151,6 +151,7 @@ counted!(
     cef_dialog_handler_t,
     cef_display_handler_t,
     cef_download_handler_t,
+    cef_download_item_callback_t,
     cef_download_item_t,
     cef_drag_data_t,
     cef_drag_handler_t,

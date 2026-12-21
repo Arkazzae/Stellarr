@@ -7,10 +7,12 @@
 
 use crate::cef::{self, Object, Ref, Text, call, lib, zeroed};
 use crate::note;
-use crate::{host, state, tell};
+use crate::{downloads, host, state, tell};
+use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{LazyLock, Mutex};
 use stellarr_engine::wire::{self, FromHelper, KeyKind, Pointer, Rect, ToHelper};
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -555,7 +557,11 @@ fn permission() -> Ref<cef::cef_permission_handler_t> {
     Object::create(cef, ())
 }
 
-// Downloads: reported to the app, never written by the engine.
+// Downloads: reported to the app, and saved in the folder it named, if any.
+// Nothing the engine saves is ever opened.
+
+/// Downloads under way by CEF's id, with the path each will have.
+static SAVING: LazyLock<Mutex<HashMap<u32, PathBuf>>> = LazyLock::new(Default::default);
 
 unsafe extern "C" fn before_download(
     _this: *mut cef::cef_download_handler_t,
@@ -567,19 +573,92 @@ unsafe extern "C" fn before_download(
     // SAFETY: references ours, name lent.
     unsafe {
         let _browser = Ref::adopt(browser);
-        let _callback = Ref::adopt(callback);
+        let callback = Ref::adopt(callback);
         let Some(item) = Ref::adopt(item) else {
             return 0;
         };
         let item = item.ptr();
+        let suggested = cef::read(name);
         tell(FromHelper::Download {
             url: cef::take(call!(item.get_url())),
-            name: cef::read(name),
+            name: suggested.clone(),
             mime: cef::take(call!(item.get_mime_type())),
         });
+        let folder = state()
+            .open
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|o| o.downloads.clone())
+            .unwrap_or_default();
+        // Not handled: the windowless (Alloy) browser cancels it.
+        let Some(callback) = callback.filter(|_| !folder.is_empty()) else {
+            return 0;
+        };
+        let folder = Path::new(&folder);
+        if let Err(e) = std::fs::create_dir_all(folder) {
+            note(3, format!("download not saved: {e}"));
+            return 0;
+        }
+        let mut saving = SAVING.lock().unwrap();
+        let name = downloads::safe_name(&suggested);
+        let Some(path) =
+            downloads::free_path(folder, &name, |p| saving.values().any(|taken| taken == p))
+        else {
+            note(3, format!("download not saved: no free name for {name}"));
+            return 0;
+        };
+        saving.insert(call!(item.get_id()), path.clone());
+        drop(saving);
+        let path = Text::new(&path.to_string_lossy());
+        let callback = callback.ptr();
+        call!(callback.cont(&path.cef(), 0));
     }
-    // Not handled: the windowless (Alloy) browser cancels it.
-    0
+    1
+}
+
+unsafe extern "C" fn download_updated(
+    _this: *mut cef::cef_download_handler_t,
+    browser: *mut cef::cef_browser_t,
+    item: *mut cef::cef_download_item_t,
+    callback: *mut cef::cef_download_item_callback_t,
+) {
+    // SAFETY: references ours.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let _callback = Ref::adopt(callback);
+        let Some(item) = Ref::adopt(item) else {
+            return;
+        };
+        let item = item.ptr();
+        let id = call!(item.get_id());
+        let complete = call!(item.is_complete()) != 0;
+        let ended = call!(item.is_canceled()) != 0 || call!(item.is_interrupted()) != 0;
+        if !complete && !ended {
+            return;
+        }
+        // Each download is told about once, when it ends.
+        let Some(planned) = SAVING.lock().unwrap().remove(&id) else {
+            return;
+        };
+        if !complete {
+            note(3, format!("download not saved: {}", planned.display()));
+            return;
+        }
+        let saved = cef::take(call!(item.get_full_path()));
+        let path = if saved.is_empty() {
+            planned
+        } else {
+            PathBuf::from(saved)
+        };
+        tell(FromHelper::Downloaded {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
 }
 
 unsafe extern "C" fn can_download(
@@ -596,7 +675,7 @@ unsafe extern "C" fn can_download(
             format!("download asked: {} {}", cef::read(method), cef::read(url)),
         );
     }
-    // Let it reach `before_download`, which reports and cancels it.
+    // Let it reach `before_download`, which reports it and saves or cancels it.
     1
 }
 
@@ -604,6 +683,7 @@ fn download() -> Ref<cef::cef_download_handler_t> {
     let mut cef: cef::cef_download_handler_t = zeroed();
     cef.can_download = Some(can_download);
     cef.on_before_download = Some(before_download);
+    cef.on_download_updated = Some(download_updated);
     Object::create(cef, ())
 }
 
