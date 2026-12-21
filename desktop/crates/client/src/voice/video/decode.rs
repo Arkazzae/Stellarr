@@ -385,7 +385,11 @@ fn pictures(
 ) {
     let bytes = Picture::size(width, height);
     while Arc::strong_count(out) > 1 {
-        let mut data: Arc<[u8]> = std::iter::repeat_n(0, bytes).collect();
+        // Zeroed by the allocator in one go. Filled byte by byte, as an
+        // unoptimised build does, a 1080p picture took longer than a frame
+        // at 30 fps, and each picture came out a frame late.
+        // SAFETY: zero bytes are valid `u8`s.
+        let mut data = unsafe { Arc::<[u8]>::new_zeroed_slice(bytes).assume_init() };
         let Some(buffer) = Arc::get_mut(&mut data) else {
             break;
         };

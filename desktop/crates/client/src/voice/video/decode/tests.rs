@@ -399,5 +399,9 @@ fn synthetic_video_cost_per_frame() {
                 Picture::size(w.parse().unwrap(), h.parse().unwrap())
             }
         );
+        // Each picture comes out before the next frame goes in, or the
+        // stream shows fewer pictures than it sends.
+        let frame = Duration::from_secs(1) / 30;
+        assert!(p(&latency, 50) < frame, "{codec} {size}");
     }
 }
