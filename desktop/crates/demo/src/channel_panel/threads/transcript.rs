@@ -4,7 +4,10 @@ use crate::chat_ops::cards;
 #[derive(PartialEq)]
 pub(crate) enum Target {
     Profile,
+    /// The list of everything the message holds, from the keyboard.
     Menu,
+    /// The phone's dots, which open its sheet of actions.
+    More,
     Text(inline::Hit),
     Card(usize),
     CardAction(cards::Hit),
@@ -55,6 +58,12 @@ impl Reader {
             b.width.saturating_sub(68),
             (bottom - top).max(0) as u32,
         )
+    }
+    /// The phone's dots in the corner of message `n`, which take presses
+    /// around them.
+    pub(super) fn more(&self, b: Rect, n: usize) -> Rect {
+        let top = self.at(b, n) + self.rows[n].divider_inset() as i32 + 10;
+        Rect::new(b.x + b.width as i32 - 44, top - 6, 40, 32)
     }
     pub(super) fn extra(&self, b: Rect, n: usize) -> Rect {
         let width = column(b).min(480);
@@ -172,10 +181,8 @@ impl ChatScene {
             return hit(Target::Profile);
         }
         // A phone keeps the dots in the toolbar's place.
-        if self.geometry.compact_actions
-            && Rect::new(b.x + b.width as i32 - 44, top - 6, 40, 32).contains(x, y)
-        {
-            return hit(Target::Menu);
+        if self.geometry.compact_actions && t.more(b, n).contains(x, y) {
+            return hit(Target::More);
         }
         let mut area = t.extra(b, n);
         if y < area.y {
@@ -275,6 +282,7 @@ impl ChatScene {
                 }
             }
             Target::Entry(Part::Bar) => {}
+            Target::More => self.open_thread_more(&m.id),
             Target::CardAction(cards::Hit::Image(i)) => {
                 let file = &m.attachments[i];
                 let path = format!("/assets/{}", file.id);

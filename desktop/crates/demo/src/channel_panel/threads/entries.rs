@@ -126,6 +126,13 @@ impl ChatScene {
                 && self.panel.reader.as_ref().and_then(|t| t.id(n)) == Some(id)
         })
     }
+    /// Runs a toolbar action on message `id`, from the phone's sheet.
+    pub(crate) fn press_thread_message(&mut self, id: &str, button: Button) {
+        let b = self.thread_body();
+        if let Some(n) = self.shown_thread().and_then(|t| t.position(id)) {
+            self.press_thread_button(n, button, b)
+        }
+    }
     /// Presses a button of the toolbar over message `n`.
     pub(super) fn press_thread_button(&mut self, n: usize, button: Button, b: Rect) {
         let Some(id) = self
@@ -144,8 +151,15 @@ impl ChatScene {
                 }
             }
             Button::Pick => {
-                if let Some((bar, _)) = self.thread_bar(b, n) {
-                    self.toggle_thread_reaction_picker(&id, bar)
+                // A phone's picker opens from the dots in the toolbar's
+                // place.
+                let anchor = if self.geometry.compact_actions {
+                    self.panel.reader.as_ref().map(|t| t.more(b, n))
+                } else {
+                    self.thread_bar(b, n).map(|(bar, _)| bar)
+                };
+                if let Some(anchor) = anchor {
+                    self.toggle_thread_reaction_picker(&id, anchor)
                 }
             }
             Button::Reply => self.reply_in_thread(),

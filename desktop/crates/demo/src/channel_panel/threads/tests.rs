@@ -1790,3 +1790,32 @@ fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
     c.event(Event::Move(x, y), 0);
     assert_eq!(c.thread_toolbar_row(), None);
 }
+
+#[test]
+fn a_phones_dots_open_the_channels_action_sheet_on_a_thread_message() {
+    use crate::transcript::Source;
+    let mut c = scene(680, 900);
+    load(&mut c, true, 4);
+    let dots = |c: &ChatScene, n: usize| {
+        let r = c.panel.reader.as_ref().unwrap().more(c.thread_body(), n);
+        (r.x + 20, r.y + 16)
+    };
+    // Your own reply: a reaction, an answer, or deleting it.
+    let (x, y) = dots(&c, 3);
+    click(&mut c, x, y);
+    assert!(c.tools.is_open());
+    select(&mut c, 2);
+    assert!(!c.tools.is_open() && c.delete_question_open());
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.delete_question_open());
+    // The first raises the picker for that message.
+    click(&mut c, x, y);
+    select(&mut c, 0);
+    assert_eq!(c.engaged(), Some((Source::Thread, "3")));
+    c.event(Event::Key(Key::Escape), 0);
+    // Answering hands the keyboard to the thread's field.
+    click(&mut c, x, y);
+    c.panel.focused = false;
+    select(&mut c, 1);
+    assert!(c.panel.focused && !c.tools.is_open());
+}

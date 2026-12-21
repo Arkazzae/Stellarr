@@ -88,6 +88,8 @@ enum Pick {
     ThreadGif,
     ThreadCode(Option<usize>),
     MessageAction(String, fn(usize) -> Control),
+    /// An action of the phone's sheet for a message of the open thread.
+    ThreadAction(String, crate::transcript::Button),
     IntegrationLink(String),
     SignOut,
     OpenWeb(String),
@@ -422,6 +424,37 @@ impl ChatScene {
                 web!("message.action.delete").into(),
                 action(Control::Delete),
             ));
+        }
+        self.tools.show(web!("message.actions"), "", items);
+    }
+    /// The phone's action sheet for message `id` of the open thread: its
+    /// toolbar's actions with their names. It is already in its thread,
+    /// and the thread has no editor.
+    pub(crate) fn open_thread_more(&mut self, id: &str) {
+        use crate::transcript::Button;
+        let Some(row) = self.thread_message(id) else {
+            return;
+        };
+        let v = self.viewer_of(row);
+        let pinned = row.pinned();
+        let action = |b: Button| Pick::ThreadAction(id.to_owned(), b);
+        let mut items: Vec<Choice> = vec![
+            (
+                web!("message.action.chooseReaction").into(),
+                action(Button::Pick),
+            ),
+            (web!("message.action.reply").into(), action(Button::Reply)),
+        ];
+        if v.pin() {
+            let label = if pinned {
+                web!("message.action.unpin")
+            } else {
+                web!("message.action.pin")
+            };
+            items.push((label.into(), action(Button::Pin)));
+        }
+        if v.delete() {
+            items.push((web!("message.action.delete").into(), action(Button::Delete)));
         }
         self.tools.show(web!("message.actions"), "", items);
     }
@@ -1264,6 +1297,11 @@ impl ChatScene {
                 {
                     self.activate(control(i));
                 }
+                return;
+            }
+            Pick::ThreadAction(id, button) => {
+                self.tools = Tools::default();
+                self.press_thread_message(&id, button);
                 return;
             }
             Pick::FormatTray => {
