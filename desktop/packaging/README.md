@@ -60,7 +60,7 @@ The app lives in `/usr/lib/stellarr`, with the browser engine for activities and
 
 ### Windows
 
-Windows needs 64-bit Windows 10 version 1903 or later. The app imports the Windows passkey API from `webauthn.dll`, which first shipped in 1903, and Windows loads it before the app starts, so on older versions the app does not start at all. Windows also needs a compatible graphics driver and the x64 Microsoft Visual C++ runtime, including `VCRUNTIME140.dll`. The packages do not ship this DLL. If it is missing, install or repair the x64 Visual C++ Redistributable from Microsoft.
+Windows needs 64-bit Windows 10 version 1903 or later. The app imports the Windows passkey API from `webauthn.dll`, which first shipped in 1903, and Windows loads it before the app starts, so on older versions the app does not start at all. Windows also needs a compatible graphics driver. It does not need the Visual C++ Redistributable: the app carries the C runtime inside its executable, and neither FFmpeg nor any file of the activity engine imports the Visual C++ runtime.
 
 In PowerShell, in the download folder, compare the output with the matching line in `SHA256SUMS`. Substitute `Stellarr-Portable-x64.zip` if you chose the portable archive.
 
