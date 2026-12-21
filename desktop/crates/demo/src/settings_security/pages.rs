@@ -452,50 +452,10 @@ impl ChatScene {
                 }
                 first = false;
             };
-            for p in &acc.identity_providers {
-                let linked: Vec<_> = acc
-                    .identities
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, i)| i.provider_id.as_deref() == Some(p.id.as_str()))
-                    .collect();
-                if linked.is_empty() {
-                    separate(f);
-                    let detail = format!(
-                        "{} · {}",
-                        web!("security.identities.notLinked"),
-                        tr!(
-                            "Połączysz je w kliencie web.",
-                            "Link it in the web client.",
-                            "Im Web-Client verknüpfen."
-                        )
-                    );
-                    row(f, x, w, "link", &p.display_name, &detail, DIM, None);
-                }
-                for (i, identity) in linked {
-                    separate(f);
-                    let detail = tr_fmt!(
-                        "Połączone {}",
-                        "Linked {}",
-                        "Verknüpft am {}",
-                        date(&identity.created_at)
-                    );
-                    let unlink = (
-                        Target::Unlink(i),
-                        web!("security.identities.unlink"),
-                        Tone::Danger,
-                    );
-                    row(f, x, w, "link", &p.display_name, &detail, DIM, Some(unlink));
-                }
-            }
+            // As the web lists them: what is linked, oldest first, then each
+            // provider here the account is not linked to yet. A button's
+            // words name the row it is on for a screen reader.
             for (i, identity) in acc.identities.iter().enumerate() {
-                if acc
-                    .identity_providers
-                    .iter()
-                    .any(|p| identity.provider_id.as_deref() == Some(p.id.as_str()))
-                {
-                    continue;
-                }
                 separate(f);
                 let detail = tr_fmt!(
                     "Połączone {}",
@@ -506,9 +466,51 @@ impl ChatScene {
                 let unlink = (
                     Target::Unlink(i),
                     web!("security.identities.unlink"),
-                    Tone::Danger,
+                    Tone::Plain,
                 );
                 row(f, x, w, "link", &identity.name, &detail, DIM, Some(unlink));
+                let spoken = tr_fmt!(
+                    "Odłącz {}",
+                    "Unlink {}",
+                    "Verknüpfung mit {} aufheben",
+                    identity.name
+                );
+                f.list
+                    .push(Piece::Said(Said::Name(Target::Unlink(i)), spoken));
+            }
+            for (i, provider) in acc.identity_providers.iter().enumerate() {
+                if acc
+                    .identities
+                    .iter()
+                    .any(|identity| identity.provider_id.as_deref() == Some(provider.id.as_str()))
+                {
+                    continue;
+                }
+                separate(f);
+                let link = (
+                    Target::Link(i),
+                    web!("security.identities.connect"),
+                    Tone::Plain,
+                );
+                let detail = web!("security.identities.notLinked");
+                row(
+                    f,
+                    x,
+                    w,
+                    "link",
+                    &provider.display_name,
+                    detail,
+                    DIM,
+                    Some(link),
+                );
+                let spoken = tr_fmt!(
+                    "Połącz z {}",
+                    "Link {}",
+                    "{} verknüpfen",
+                    provider.display_name
+                );
+                f.list
+                    .push(Piece::Said(Said::Name(Target::Link(i)), spoken));
             }
         });
     }
@@ -714,6 +716,58 @@ impl ChatScene {
         match step {
             Step::Waiting => {
                 lead(&mut f, tr!("Chwileczkę…", "One moment…", "Einen Moment…"));
+            }
+            Step::Provider(names) => {
+                title(&mut f, web!("security.provider.title"));
+                if names.is_empty() {
+                    lead(&mut f, web!("security.provider.none"));
+                } else {
+                    lead(&mut f, web!("security.provider.description"));
+                }
+                for (i, name) in names.iter().enumerate() {
+                    let label = tr_fmt!(
+                        "Zaloguj się przez dostawcę {}",
+                        "Continue with {}",
+                        "Weiter mit {}",
+                        name
+                    );
+                    f.button(
+                        Rect::new(fx, f.y, fw, 38),
+                        Target::Choice(i),
+                        &label,
+                        Tone::Primary,
+                    );
+                    f.y += 46;
+                }
+                actions(&mut f, None, cancel);
+            }
+            Step::Browser(linking) => {
+                match linking {
+                    Some(name) => {
+                        let heading = tr_fmt!("Połącz z {}", "Link {}", "{} verknüpfen", name);
+                        title(&mut f, &heading);
+                        lead(
+                            &mut f,
+                            tr!(
+                                "W przeglądarce zaloguj się u dostawcy, wybierz „Mam konto na serwerze …” i zaloguj się hasłem. Potem wybierz „Wróć do Stellarr” i „Zatwierdź logowanie”.",
+                                "In the browser, log in with the provider, choose “I have an account on …” and log in with your password. Then choose “Back to Stellarr” and “Approve sign-in”.",
+                                "Melden Sie sich im Browser beim Anbieter an, wählen Sie „Ich habe ein Konto bei …“ und melden Sie sich mit Ihrem Passwort an. Wählen Sie dann „Zurück zu Stellarr“ und „Anmeldung genehmigen“."
+                            ),
+                        );
+                    }
+                    None => {
+                        title(&mut f, web!("security.provider.title"));
+                        lead(
+                            &mut f,
+                            tr!(
+                                "W przeglądarce zaloguj się u dostawcy i wybierz „Zatwierdź logowanie”. Masz na to dwie minuty.",
+                                "In the browser, log in with your provider and choose “Approve sign-in”. You have two minutes.",
+                                "Melden Sie sich im Browser bei Ihrem Anbieter an und wählen Sie „Anmeldung genehmigen“. Sie haben dafür zwei Minuten."
+                            ),
+                        );
+                    }
+                }
+                actions(&mut f, None, cancel);
             }
             Step::Confirm(confirm) => {
                 title(&mut f, &confirm.title);

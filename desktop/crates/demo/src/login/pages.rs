@@ -321,6 +321,42 @@ impl Login {
         self.password(p, web!("auth.password"), true, None);
     }
 
+    /// The providers that may make accounts, each a wide button under the
+    /// form as on the web, and what to do once the browser is open.
+    fn sign_ups(&self, p: &mut Pen) {
+        let Some(facts) = &self.facts else {
+            return;
+        };
+        let offered: Vec<_> = facts
+            .providers
+            .iter()
+            .enumerate()
+            .filter(|(_, provider)| provider.sign_up)
+            .collect();
+        if offered.is_empty() {
+            return;
+        }
+        p.space(21);
+        p.divider(web!("auth.login.or"));
+        p.space(24);
+        for (n, (i, provider)) in offered.into_iter().enumerate() {
+            if n > 0 {
+                p.space(7);
+            }
+            let label = tr_fmt!(
+                "Załóż przez dostawcę {}, bez hasła",
+                "Create with {}, no password",
+                "Erstellen Sie mit {}, kein Passwort",
+                provider.name
+            );
+            p.button(Id::Provider(i), &label, false, Some("login"));
+        }
+        if !self.notice.is_empty() {
+            p.space(13);
+            p.notice(&self.notice);
+        }
+    }
+
     pub(super) fn compose(&self, p: &mut Pen) {
         match self.page {
             Page::Instance => self.instance(p),
@@ -344,6 +380,7 @@ impl Login {
                     web!("auth.register.submit"),
                     web!("auth.register.pending"),
                 );
+                self.sign_ups(p);
                 p.space(21);
                 p.foot();
                 p.text(web!("auth.register.haveAccount"), 14, BODY, 21);
@@ -582,19 +619,39 @@ impl Login {
                 },
             );
         }
-        p.space(21);
-        p.divider(web!("auth.login.or"));
-        p.space(24);
-        let browser = (
-            Id::Browser,
-            tr!("Przez przeglądarkę", "With the browser", "Über den Browser"),
-            "login",
-        );
+        // The web's other ways in: a passkey where the instance takes one,
+        // then each identity provider in the server's order, under its own
+        // name and read out as signing in with it.
+        let providers = self.facts.as_ref().map_or(&[][..], |f| &f.providers);
+        let spoken: Vec<String> = providers
+            .iter()
+            .map(|provider| {
+                tr_fmt!(
+                    "Zaloguj się przez {}",
+                    "Log in with {}",
+                    "Mit {} anmelden",
+                    provider.name
+                )
+            })
+            .collect();
+        let mut alternatives: Vec<(Id, &str, &str, &str)> = Vec::new();
         // An instance known to have no passkey sign-in does not offer it.
         if self.facts.as_ref().is_none_or(|f| f.passkey) {
-            p.alternatives(&[(Id::Passkey, web!("auth.login.passkey"), "key"), browser]);
-        } else {
-            p.alternatives(&[browser]);
+            alternatives.push((
+                Id::Passkey,
+                web!("auth.login.passkey"),
+                web!("auth.login.passkeyFull"),
+                "key",
+            ));
+        }
+        for (i, provider) in providers.iter().enumerate() {
+            alternatives.push((Id::Provider(i), provider.name.as_str(), &spoken[i], "login"));
+        }
+        if !alternatives.is_empty() {
+            p.space(21);
+            p.divider(web!("auth.login.or"));
+            p.space(24);
+            p.alternatives(&alternatives);
         }
         p.space(24);
         p.foot();

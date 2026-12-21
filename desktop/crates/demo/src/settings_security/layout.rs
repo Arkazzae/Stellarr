@@ -36,6 +36,9 @@ pub(crate) enum Said {
     Problem,
     /// The row a control acts on, such as the method a button removes.
     About(Target),
+    /// What a control is read out as when its words alone do not say it,
+    /// like the web's label on a row's button.
+    Name(Target),
 }
 impl Piece {
     pub fn target(&self) -> Option<(Rect, Target)> {

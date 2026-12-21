@@ -276,8 +276,128 @@ fn the_last_way_in_is_kept_with_the_web_message() {
     );
     c.chat_result(0, ResultView::Error(say::LAST_PROVIDER));
     assert_eq!(c.account.note, Some((true, say::LAST_PROVIDER)));
-    // A provider that is not linked offers no link button here.
-    assert!(!targets(&c).iter().any(|t| matches!(t, Target::Unlink(1))));
+    // A provider that is not linked offers its link button instead.
+    let t = targets(&c);
+    assert!(t.contains(&Target::Link(1)) && !t.contains(&Target::Link(0)));
+}
+
+#[test]
+fn providers_are_linked_and_unlinked_as_on_the_web() {
+    let mut c = scene(1280, 800, Page::Login);
+    // What is linked first, then each provider not linked yet.
+    let t = targets(&c);
+    let at = |target| t.iter().position(|t| *t == target).unwrap();
+    assert!(at(Target::Unlink(0)) < at(Target::Link(1)));
+    // Each button is read out with its row, as the web labels it.
+    c.security_control(Target::Link(1));
+    let t = tree(&c);
+    assert_eq!(
+        named(&t, "Odłącz Konto").node.description(),
+        None,
+        "the row is not read twice"
+    );
+    named(&t, "Połącz z Keycloak");
+    click(&mut c, Target::Link(1));
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Security(Task::Link("p2".into()))))
+    );
+    assert!(matches!(&c.account.step, Some(Step::Browser(Some(name))) if name == "Keycloak"));
+    let t = tree(&c);
+    assert_eq!(t.items[0].node.label(), Some("Połącz z Keycloak"));
+    // The browser opened; leaving it there is done with Cancel here.
+    c.security_browser_opened();
+    assert!(matches!(&c.account.step, Some(Step::Browser(Some(_)))));
+    assert_eq!(c.account.focus, Some(Target::Secondary));
+    click(&mut c, Target::Secondary);
+    assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
+    c.chat_result(0, ResultView::Error(say::CANCELLED));
+    assert!(c.account.step.is_none() && c.account.note.is_none());
+    // A browser that was signed in already links nothing, and says so.
+    click(&mut c, Target::Link(1));
+    c.take_action();
+    c.chat_result(0, ResultView::Error(say::NOT_LINKED));
+    assert_eq!(c.account.note, Some((true, say::NOT_LINKED)));
+    assert!(c.account.step.is_none());
+    // Linked: the provider moves up among what is linked.
+    click(&mut c, Target::Link(1));
+    c.take_action();
+    let mut linked = view();
+    linked.account.identities.push(Identity {
+        id: "i2".into(),
+        provider_id: Some("p2".into()),
+        name: "Keycloak".into(),
+        created_at: "2026-12-21T10:00:00Z".into(),
+    });
+    linked.message = Some(say::LINKED);
+    c.chat_result(0, ResultView::Security(Box::new(linked)));
+    assert_eq!(c.account.note, Some((false, say::LINKED)));
+    assert!(c.account.step.is_none());
+    let t = targets(&c);
+    assert!(t.contains(&Target::Unlink(1)) && !t.iter().any(|t| matches!(t, Target::Link(_))));
+}
+
+#[test]
+fn a_change_without_a_password_is_confirmed_at_a_provider() {
+    let mut c = scene(1280, 800, Page::Login);
+    let mut passwordless = view();
+    passwordless.account.has_password = false;
+    passwordless.account.methods.clear();
+    c.chat_result(0, ResultView::Security(Box::new(passwordless)));
+    // Linking in the browser ends in a password sign-in, which it cannot
+    // make: no browser, and the web client named instead.
+    click(&mut c, Target::Link(1));
+    assert_eq!(c.take_action(), None);
+    assert_eq!(c.account.note, Some((true, say::LINK_IN_WEB)));
+    assert!(c.account.step.is_none());
+    click(&mut c, Target::Edit(Editing::Password));
+    c.event(Event::Text("zielony.most.42".into()), 0);
+    c.focus_security(Some(Target::Input(2)));
+    c.event(Event::Text("zielony.most.42".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Security(Task::FirstPassword(_))))
+    ));
+    // The worker asks for a fresh sign-in at a provider the account uses.
+    c.security_provider_proof(vec!["Forgejo".into()]);
+    assert_eq!(targets(&c), [Target::Choice(0), Target::Secondary]);
+    assert_eq!(c.account.focus, Some(Target::Choice(0)));
+    let t = tree(&c);
+    assert_eq!(
+        t.items[0].node.label(),
+        Some(web!("security.provider.title"))
+    );
+    assert_eq!(
+        t.items[0].node.description(),
+        Some(web!("security.provider.description"))
+    );
+    named(&t, "Zaloguj się przez dostawcę Forgejo");
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Ceremony(Ceremony::Provider(0)))
+    );
+    assert!(matches!(c.account.step, Some(Step::Browser(None))));
+    c.security_browser_opened();
+    // Back with a fresh session, the change went through.
+    let mut done = view();
+    done.message = Some(say::PASSWORD_SET);
+    c.chat_result(0, ResultView::Security(Box::new(done)));
+    assert!(c.account.step.is_none());
+    assert_eq!(c.account.note, Some((false, say::PASSWORD_SET)));
+    // None of its providers is set up any more: the web's words, a way back.
+    c.security_send(Task::Regenerate);
+    c.take_action();
+    c.security_provider_proof(Vec::new());
+    assert_eq!(targets(&c), [Target::Secondary]);
+    let t = tree(&c);
+    assert_eq!(
+        t.items[0].node.description(),
+        Some(web!("security.provider.none"))
+    );
+    click(&mut c, Target::Secondary);
+    assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
 }
 
 #[test]
@@ -617,7 +737,7 @@ fn preview_security() {
     use std::io::Write;
     let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
     type Shot = (&'static str, u32, u32, Page, fn(&mut ChatScene));
-    let shots: [Shot; 8] = [
+    let shots: [Shot; 12] = [
         ("login", 1280, 800, Page::Login, |_| {}),
         ("login", 680, 760, Page::Login, |_| {}),
         ("login", 320, 680, Page::Login, |_| {}),
@@ -634,6 +754,20 @@ fn preview_security() {
             c.take_action();
             c.security_enrollment(choose(false, false));
             c.security_enrollment(enter());
+        }),
+        ("providers", 1280, 800, Page::Login, |c| {
+            c.security_control(Target::Link(1));
+        }),
+        ("providers", 320, 680, Page::Login, |c| {
+            c.security_control(Target::Link(1));
+        }),
+        ("provider-step", 680, 760, Page::Login, |c| {
+            c.security_provider_proof(vec!["Forgejo".into(), "Keycloak".into()]);
+        }),
+        ("link-browser", 680, 760, Page::Login, |c| {
+            click(c, Target::Link(1));
+            c.take_action();
+            c.security_browser_opened();
         }),
         ("codes", 320, 680, Page::Login, |c| {
             click(c, Target::Regenerate);

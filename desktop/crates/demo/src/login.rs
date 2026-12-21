@@ -22,7 +22,9 @@ use pen::{Input, Pen};
 pub enum LoginAction {
     Enroll(Enroll),
     Demo,
-    Browser(String),
+    /// An address for the system browser: an account made through a
+    /// provider, which the web client finishes.
+    Open(String),
     Cancel,
     /// Text the person asked to copy: an invite link, a key or recovery codes.
     Copy(Secret),
@@ -73,7 +75,9 @@ pub(super) enum Id {
     Change,
     Forgot,
     Passkey,
-    Browser,
+    /// One of the instance's identity providers, by its place in
+    /// `Facts::providers`.
+    Provider(usize),
     Invite,
     Owner,
     Mail,
@@ -1075,14 +1079,36 @@ impl Login {
                     password: String::new(),
                 })
             }
-            Id::Browser => {
+            Id::Provider(i) => {
+                let provider = self.facts.as_ref()?.providers.get(i)?.clone();
+                self.problem = None;
+                if self.page == Page::Register {
+                    // The account is made in the browser, which keeps the
+                    // provider's answer; the app signs in once it exists.
+                    // The web keeps an invite per tab, so the browser asks
+                    // for the link again.
+                    self.notice = tr_fmt!(
+                        "W przeglądarce wybierz „Mam link zaproszenia” i wklej link, aby dokończyć zakładanie konta. Potem zaloguj się tutaj przez {}.",
+                        "In the browser, choose “I have an invite link” and paste the link to finish creating the account. Then log in here with {}.",
+                        "Wählen Sie im Browser „Ich habe einen Einladungslink“ und fügen Sie den Link ein, um die Registrierung abzuschließen. Melden Sie sich dann hier mit {} an.",
+                        provider.name
+                    );
+                    return Some(LoginAction::Open(provider.sign_up_url(&self.origin)));
+                }
                 self.clear_secrets();
                 self.busy = true;
                 self.browser = true;
-                self.problem = None;
                 // A second Enter must not cancel what the first one sent.
                 self.focus.focused = None;
-                Some(LoginAction::Browser(self.origin.clone()))
+                Some(LoginAction::Connect {
+                    access: Access::Provider {
+                        login: provider.login,
+                        join: self.joining.as_ref().map(|(code, _)| code.clone()),
+                    },
+                    origin: self.origin.clone(),
+                    username: String::new(),
+                    password: String::new(),
+                })
             }
             Id::Submit => self.submit(),
         }

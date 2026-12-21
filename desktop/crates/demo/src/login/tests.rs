@@ -33,6 +33,46 @@ fn facts(name: &str, setup: bool, passkey: bool) -> Facts {
         passkey,
     }
 }
+fn provider(id: &str, name: &str, sign_up: bool) -> entry::SignInProvider {
+    entry::SignInProvider {
+        id: id.into(),
+        name: name.into(),
+        login: if id == "default" {
+            "/api/auth/oidc/login".into()
+        } else {
+            format!("/api/auth/oidc/{id}/login")
+        },
+        sign_up,
+    }
+}
+/// An instance with three providers, two of which may make accounts.
+fn with_providers(name: &str, passkey: bool) -> Facts {
+    Facts {
+        providers: vec![
+            provider("default", "Firma", true),
+            provider("work", "Praca", false),
+            provider("lab", "Laboratorium", true),
+        ],
+        ..facts(name, false, passkey)
+    }
+}
+/// The sign-in page once the instance said what it offers.
+fn probed(w: u32, h: u32, facts: Facts) -> Login {
+    let mut login = Login::new(w, h, "https://example.test".into());
+    assert!(login.start().is_some());
+    login.recovery(Recovery::Instance(facts));
+    login
+}
+/// The ways in under the form, with what a screen reader says for each.
+fn alternatives(login: &Login) -> Vec<(Id, String)> {
+    login
+        .layout()
+        .0
+        .into_iter()
+        .filter(|h| matches!(h.id, Id::Passkey | Id::Provider(_)))
+        .map(|h| (h.id, h.label))
+        .collect()
+}
 fn preview() -> Preview {
     Preview {
         server: "Nocna ekipa".into(),
@@ -607,8 +647,8 @@ fn instance_answers_lead_to_setup_sign_in_or_offline() {
     assert_eq!(login.page, Page::SignIn);
     let shown = ids(&login);
     assert!(
-        shown.contains(&Id::Browser)
-            && !shown.contains(&Id::Passkey)
+        !shown.contains(&Id::Passkey)
+            && !shown.iter().any(|id| matches!(id, Id::Provider(_)))
             && !shown.contains(&Id::Owner)
     );
     // The probe's answer for another address is about a page that is gone.
@@ -858,6 +898,19 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     let mut known = Login::new(w, h, origin());
     known.facts = Some(facts("Nocna ekipa", false, false));
     named.push(("known", known));
+    let mut providers = Login::new(w, h, origin());
+    providers.facts = Some(with_providers("Nocna ekipa", true));
+    named.push(("providers", providers));
+    let mut waiting = Login::new(w, h, origin());
+    waiting.facts = Some(with_providers("Nocna ekipa", true));
+    waiting.activate(Id::Provider(1));
+    named.push(("provider-waiting", waiting));
+    let mut sign_up = Login::new(w, h, origin());
+    sign_up.facts = Some(with_providers("Nocna ekipa", true));
+    sign_up.preview = Some(Some(preview()));
+    sign_up.go(Page::Register);
+    sign_up.activate(Id::Provider(0));
+    named.push(("register-providers", sign_up));
     let mut register = Login::new(w, h, origin());
     register.set(Field::Invite, "abc");
     register.preview = Some(Some(preview()));
@@ -977,6 +1030,11 @@ fn preview_account() {
                     login.set(Field::Identifier, "ola");
                     login.problem = Some((None, web!("auth.login.missing").into()));
                 }
+                // The provider buttons sit under the form: shown scrolled
+                // to the end, with what the page says under them.
+                if matches!(name, "providers" | "register-providers") {
+                    login.scroll = login.max_scroll();
+                }
                 let mut surface = Surface::new(w, h);
                 login.draw(&mut surface);
                 let mut file = std::io::BufWriter::new(
@@ -991,4 +1049,139 @@ fn preview_account() {
         }
     }
     language::sign_in(Pl);
+}
+
+#[test]
+fn each_provider_is_offered_in_the_servers_order_with_the_webs_names() {
+    let login = probed(1280, 800, with_providers("", true));
+    assert_eq!(login.page, Page::SignIn);
+    assert_eq!(
+        alternatives(&login),
+        [
+            (Id::Passkey, web!("auth.login.passkeyFull").to_owned()),
+            (Id::Provider(0), "Zaloguj się przez Firma".to_owned()),
+            (Id::Provider(1), "Zaloguj się przez Praca".to_owned()),
+            (Id::Provider(2), "Zaloguj się przez Laboratorium".to_owned()),
+        ]
+    );
+    // Two to a row as on the web: the passkey beside the first provider.
+    let row = |id| login.rect(id).unwrap();
+    assert_eq!(row(Id::Passkey).y, row(Id::Provider(0)).y);
+    assert!(row(Id::Provider(1)).y > row(Id::Passkey).y);
+    assert_eq!(row(Id::Provider(1)).y, row(Id::Provider(2)).y);
+    // No passkey here: the providers alone, an odd last one across the row.
+    let login = probed(
+        1280,
+        800,
+        Facts {
+            providers: vec![provider("default", "Firma", true)],
+            ..facts("", false, false)
+        },
+    );
+    assert_eq!(
+        alternatives(&login),
+        [(Id::Provider(0), "Zaloguj się przez Firma".to_owned())]
+    );
+    assert_eq!(
+        login.rect(Id::Provider(0)).unwrap().width,
+        login.rect(Id::Submit).unwrap().width
+    );
+    language::sign_in(language::Locale::De);
+    assert_eq!(alternatives(&login)[0].1, "Mit Firma anmelden");
+    language::sign_in(language::Locale::Pl);
+}
+
+#[test]
+fn a_provider_signs_in_through_the_browser_and_can_be_left() {
+    let mut login = probed(680, 900, with_providers("Nocna ekipa", false));
+    type_in(&mut login, Field::Password, "never sent");
+    let Some(LoginAction::Connect {
+        access: Access::Provider { login: route, join },
+        origin,
+        username,
+        password,
+    }) = click(&mut login, Id::Provider(1))
+    else {
+        panic!("no provider sign-in");
+    };
+    assert_eq!(route, "/api/auth/oidc/work/login");
+    assert_eq!(join, None);
+    assert_eq!(origin, "https://example.test");
+    assert!(username.is_empty() && password.is_empty());
+    assert!(login.value(Field::Password).is_empty());
+    // While the browser is open the page waits, with a way out.
+    let shown = ids(&login);
+    assert!(shown.contains(&Id::Cancel) && !shown.contains(&Id::Submit));
+    assert!(!shown.iter().any(|id| matches!(id, Id::Provider(_))));
+    assert!(login.activate(Id::Provider(0)).is_none());
+    assert!(matches!(
+        click(&mut login, Id::Cancel),
+        Some(LoginAction::Cancel)
+    ));
+    // Run out or refused: the page says why and offers the buttons again.
+    login.error("Link wygasł. Rozpocznij logowanie ponownie.");
+    assert!(ids(&login).contains(&Id::Provider(2)));
+    // A sign-in that came from an invite still joins it.
+    login.joining = Some(("Ab_9".into(), "Nocna ekipa".into()));
+    assert!(matches!(
+        click(&mut login, Id::Provider(2)),
+        Some(LoginAction::Connect {
+            access: Access::Provider { join: Some(code), .. },
+            ..
+        }) if code == "Ab_9"
+    ));
+}
+
+#[test]
+fn registration_offers_the_providers_that_make_accounts() {
+    let mut login = probed(680, 900, with_providers("", true));
+    login.preview = Some(Some(preview()));
+    login.go(Page::Register);
+    let offered: Vec<_> = login
+        .layout()
+        .0
+        .into_iter()
+        .filter(|h| matches!(h.id, Id::Provider(_)))
+        .map(|h| (h.id, h.label))
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            (
+                Id::Provider(0),
+                "Załóż przez dostawcę Firma, bez hasła".to_owned()
+            ),
+            (
+                Id::Provider(2),
+                "Załóż przez dostawcę Laboratorium, bez hasła".to_owned()
+            ),
+        ]
+    );
+    // Wide, one under another, under the form.
+    let (first, second) = (
+        login.rect(Id::Provider(0)).unwrap(),
+        login.rect(Id::Provider(2)).unwrap(),
+    );
+    assert_eq!(first.width, login.rect(Id::Submit).unwrap().width);
+    assert!(first.y > login.rect(Id::Submit).unwrap().y && second.y > first.y);
+    // The web's own address for it, finished in the browser.
+    assert!(matches!(
+        click(&mut login, Id::Provider(2)),
+        Some(LoginAction::Open(url))
+            if url == "https://example.test/api/auth/oidc/lab/login?returnUrl=%2Fregister%3Fwith%3Dprovider"
+    ));
+    assert!(login.notice.contains("Laboratorium"));
+    assert_eq!(login.page, Page::Register);
+    assert!(!login.busy);
+    // An instance whose providers make no accounts shows none.
+    let mut login = probed(
+        680,
+        900,
+        Facts {
+            providers: vec![provider("work", "Praca", false)],
+            ..facts("", false, true)
+        },
+    );
+    login.go(Page::Register);
+    assert!(!ids(&login).iter().any(|id| matches!(id, Id::Provider(_))));
 }

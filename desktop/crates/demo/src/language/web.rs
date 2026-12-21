@@ -168,6 +168,7 @@ macro_rules! web {
     ("auth.login.missing") => { tr!("Podaj login lub e-mail oraz hasło.", "Enter your username or email and password.", "Geben Sie Ihren Benutzernamen oder E-Mail-Adresse und Ihr Passwort ein.") };
     ("auth.login.or") => { tr!("albo", "or", "oder") };
     ("auth.login.passkey") => { tr!("Klucz dostępu", "Passkey", "Passkey") };
+    ("auth.login.passkeyFull") => { tr!("Zaloguj się kluczem dostępu", "Log in with a passkey", "Mit einem Passkey anmelden") };
     ("auth.login.pending") => { tr!("Logowanie…", "Logging in…", "Anmeldung läuft…") };
     ("auth.login.submit") => { tr!("Zaloguj się", "Log in", "Anmelden") };
     ("auth.login.title") => { tr!("Zaloguj się", "Log in", "Anmelden") };
@@ -847,6 +848,7 @@ macro_rules! web {
     ("security.event.trustedDeviceRemoved") => { tr!("Cofnięte zaufanie urządzenia", "Device no longer trusted", "Gerät nicht mehr vertrauenswürdig") };
     ("security.history.empty") => { tr!("Na razie nic się nie wydarzyło.", "Nothing has happened yet.", "Noch ist nichts geschehen.") };
     ("security.history.title") => { tr!("Historia bezpieczeństwa", "Security history", "Sicherheitsverlauf") };
+    ("security.identities.connect") => { tr!("Połącz", "Link", "Verknüpfen") };
     ("security.identities.notLinked") => { tr!("Niepołączone", "Not linked", "Nicht verknüpft") };
     ("security.identities.title") => { tr!("Logowanie przez dostawcę", "Sign-in providers", "Anmeldeanbieter") };
     ("security.identities.unlink") => { tr!("Odłącz", "Unlink", "Verknüpfung aufheben") };
@@ -860,6 +862,9 @@ macro_rules! web {
     ("security.method.totp") => { tr!("Aplikacja uwierzytelniająca", "Authenticator app", "Authenticator-App") };
     ("security.password.submit") => { tr!("Dalej", "Continue", "Weiter") };
     ("security.password.title") => { tr!("Potwierdź hasłem", "Confirm with your password", "Mit Ihrem Passwort bestätigen") };
+    ("security.provider.description") => { tr!("Twoje konto nie ma hasła. Zaloguj się jeszcze raz u dostawcy; wrócisz tutaj i przez 5 minut możesz wprowadzić zmianę.", "Your account has no password. Log in again with your provider; it brings you back here, and you then have 5 minutes to make the change.", "Ihr Konto hat kein Passwort. Loggen Sie sich erneut mit Ihrem Anbieter ein; es bringt Sie hierher zurück, und Sie haben dann 5 Minuten, um die Änderung vorzunehmen.") };
+    ("security.provider.none") => { tr!("Żaden z dostawców, przez których loguje się to konto, nie jest tu już skonfigurowany, więc nie potwierdzisz w ten sposób, że to Ty. Poproś o pomoc administratora albo ustaw hasło przez e-mail, wybierając „Nie pamiętam hasła” na stronie logowania.", "None of the providers this account logs in with is set up here any more, so it cannot confirm it is you this way. Ask an administrator, or set a password by email with “Forgot password” on the login page.", "Keiner der Anbieter, bei denen sich dieses Konto anmeldet, ist hier mehr eingerichtet, so dass es nicht bestätigen kann, dass Sie es auf diese Weise sind. Fragen Sie einen Administrator oder legen Sie ein Passwort per E-Mail mit „Passwort vergessen“ auf der Anmeldeseite fest.") };
+    ("security.provider.title") => { tr!("Potwierdź, że to Ty", "Confirm it is you", "Bestätigen Sie, dass Sie es sind") };
     ("security.sessions.signOut") => { tr!("Wyloguj", "Sign out", "Abmelden") };
     ("security.sessions.signOutOthers") => { tr!("Wyloguj pozostałe", "Sign out the others", "Die anderen abzeichnen") };
     ("security.sessions.signOutOthersTitle") => { tr!("Wylogować wszystkie inne urządzenia?", "Sign out every other device?", "Jedes andere Gerät abmelden?") };

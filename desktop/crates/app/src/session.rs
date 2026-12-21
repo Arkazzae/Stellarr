@@ -338,6 +338,7 @@ impl Session {
                 .collect(),
             Ceremony::SendEmail(index) => vec![Command::SendEmail(index)],
             Ceremony::Password(given) => vec![Command::Enroll(Enroll::Password(given))],
+            Ceremony::Provider(index) => vec![Command::Enroll(Enroll::Provider(index))],
             Ceremony::Acknowledge => vec![Command::Enroll(Enroll::Acknowledge)],
             Ceremony::Cancel => vec![Command::Enroll(Enroll::Cancel)],
         };
@@ -473,26 +474,13 @@ impl Session {
                         login.challenge_message(busy());
                     }
                 }
-                Some(LoginAction::Browser(origin)) => {
-                    let wake = self.wake.clone();
-                    match Client::start_browser(
-                        Credentials {
-                            origin,
-                            username: String::new(),
-                            password: String::new(),
-                            server_id: env::var("STELLARR_SERVER_ID")
-                                .ok()
-                                .filter(|s| !s.is_empty()),
-                            cache_dir: env::var_os("STELLARR_CACHE_DIR")
-                                .filter(|s| !s.is_empty())
-                                .map(Into::into),
-                        },
-                        move || {
-                            let _ = wake.send_event(crate::Wake::Client);
-                        },
-                    ) {
-                        Ok(client) => self.client = Some(client),
-                        Err(error) => login.error(worker_message(error)),
+                Some(LoginAction::Open(url)) => {
+                    if open::that_detached(url).is_err() {
+                        login.error(tr!(
+                            "Nie udało się otworzyć przeglądarki.",
+                            "Could not open browser.",
+                            "Browser konnte nicht geöffnet werden."
+                        ))
                     }
                 }
                 Some(LoginAction::Connect {
@@ -1033,12 +1021,30 @@ impl Session {
             }
             Update::Ended(msg) => self.end(msg),
             Update::Browser(url) => {
-                if open::that_detached(url).is_err() {
-                    self.end(tr!(
-                        "Nie udało się otworzyć przeglądarki.",
-                        "Could not open browser.",
-                        "Browser konnte nicht geöffnet werden."
-                    ))
+                let failed = tr!(
+                    "Nie udało się otworzyć przeglądarki.",
+                    "Could not open browser.",
+                    "Browser konnte nicht geöffnet werden."
+                );
+                let opened = open::that_detached(url).is_ok();
+                // A change in the security settings stays signed in: the
+                // pane waits for the browser, or leaves the wait at once.
+                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
+                    if opened {
+                        chat.security_browser_opened();
+                    } else {
+                        chat.notice(failed);
+                        if let Some(client) = &self.client {
+                            Self::ceremony(client, stellarr_demo::Ceremony::Cancel);
+                        }
+                    }
+                } else if !opened {
+                    self.end(failed)
+                }
+            }
+            Update::ProviderProof(names) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.security_provider_proof(names)
                 }
             }
             Update::Recovery(result) => {

@@ -332,10 +332,11 @@ impl<'a> Pen<'a> {
         self.y += 16;
     }
 
-    /// Two columns of secondary buttons; an odd last one spans both.
-    pub fn alternatives(&mut self, items: &[(Id, &str, &str)]) {
+    /// Two columns of secondary buttons; an odd last one spans both. Each is
+    /// `(id, label, read out as, icon)`.
+    pub fn alternatives(&mut self, items: &[(Id, &str, &str, &str)]) {
         let half = (self.w.saturating_sub(10)) / 2;
-        for (i, &(id, label, icon)) in items.iter().enumerate() {
+        for (i, &(id, label, spoken, icon)) in items.iter().enumerate() {
             let last = i + 1 == items.len() && i % 2 == 0;
             let r = Rect::new(
                 self.x + if i % 2 == 1 { half as i32 + 10 } else { 0 },
@@ -344,6 +345,9 @@ impl<'a> Pen<'a> {
                 CONTROL,
             );
             self.button_at(id, r, label, false, Some(icon));
+            if let Some(hit) = self.hits.last_mut() {
+                spoken.clone_into(&mut hit.label);
+            }
             if i % 2 == 1 || last {
                 self.y += CONTROL as i32 + 10;
             }

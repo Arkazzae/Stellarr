@@ -83,6 +83,15 @@ impl ChatScene {
                 s.about = Some(rest.join(" "));
             }
         }
+        // A button whose words name its row says so in full, and the row
+        // is not read twice. A name chosen elsewhere must read as one.
+        if let Some(name) = list.iter().find_map(|p| match p {
+            Piece::Said(Said::Name(t), text) if *t == target && public_text(text) => Some(text),
+            _ => None,
+        }) {
+            s.name = name.clone();
+            s.about = None;
+        }
         if matches!(target, Target::Choice(_)) && !public_text(&s.name) {
             // Another way to confirm, named by its kind without its name.
             s.name = s.name.split(" · ").next().unwrap_or_default().to_owned();

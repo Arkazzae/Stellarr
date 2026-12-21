@@ -49,6 +49,9 @@ pub(crate) enum Target {
     Save,
     Cancel,
     Unlink(usize),
+    /// Link the account to the provider at this index of the page's
+    /// `identity_providers`.
+    Link(usize),
     Revoke(usize),
     RevokeOthers,
     Untrust(usize),
@@ -78,6 +81,7 @@ impl Target {
             Target::Revoke(i) => (10, i),
             Target::RevokeOthers => (11, 0),
             Target::Untrust(i) => (12, i),
+            Target::Link(i) => (13, i),
             // Step controls stay in the step dialog.
             _ => (0, 0),
         };
@@ -98,6 +102,7 @@ impl Target {
             10 => Target::Revoke(n),
             11 => Target::RevokeOthers,
             12 => Target::Untrust(n),
+            13 => Target::Link(n),
             _ => return None,
         })
     }
@@ -129,11 +134,20 @@ pub(crate) enum Step {
     Confirm(Box<Confirm>),
     Password(Option<&'static str>),
     Challenge(Challenge),
-    Choose { email: bool, passkey: bool },
+    Choose {
+        email: bool,
+        passkey: bool,
+    },
     Passkey,
     Key(String),
     Enter(Enter),
     Codes(Codes),
+    /// A change on an account with no password, confirmed by signing in
+    /// again at one of these providers, as the web's provider step.
+    Provider(Vec<String>),
+    /// The system browser is open for a provider's sign-in: to link the
+    /// provider named here, or to confirm a change.
+    Browser(Option<String>),
 }
 
 /// What a step dialog asks of the change running on the worker.
@@ -150,6 +164,8 @@ pub enum Ceremony {
     SendEmail(usize),
     UsePasskey,
     Password(Secret),
+    /// Sign in again at the provider at this index of the step's list.
+    Provider(usize),
     Acknowledge,
     Cancel,
 }
@@ -275,6 +291,8 @@ impl Pane {
             Some(Step::Challenge(c)) if !c.methods.get(c.chosen).is_some_and(|m| m.1) => {
                 Some(Target::Step(0))
             }
+            Some(Step::Provider(names)) if !names.is_empty() => Some(Target::Choice(0)),
+            Some(Step::Provider(_) | Step::Browser(_)) => Some(Target::Secondary),
             _ => None,
         };
         self.step = step;
@@ -374,6 +392,19 @@ impl ChatScene {
     /// asked again.
     pub fn security_password(&mut self, problem: Option<&'static str>) {
         self.account.set_step(Some(Step::Password(problem)));
+    }
+    /// The change needs a fresh sign-in: through one of these providers, the
+    /// ones the account is linked to. None leaves only a way back.
+    pub fn security_provider_proof(&mut self, names: Vec<String>) {
+        self.account.set_step(Some(Step::Provider(names)));
+    }
+    /// The system browser was opened for the running change; the step says
+    /// what to do there until it comes back.
+    pub fn security_browser_opened(&mut self) {
+        let a = &mut self.account;
+        if !matches!(a.step, Some(Step::Browser(_))) {
+            a.set_step(Some(Step::Browser(None)));
+        }
     }
     /// The ways to confirm a change, named in the chosen language: the
     /// recovery code last, as the worker sends them.
@@ -830,6 +861,20 @@ impl ChatScene {
                     task,
                 );
             }
+            Target::Link(i) => {
+                let Some(provider) = acc.identity_providers.get(i) else {
+                    return;
+                };
+                let (id, name) = (provider.id.clone(), provider.display_name.clone());
+                // The browser links through a password sign-in, which an
+                // account without a password cannot make.
+                if !has_password {
+                    self.account.note = Some((true, say::LINK_IN_WEB));
+                    return;
+                }
+                self.security_send(Task::Link(id));
+                self.account.set_step(Some(Step::Browser(Some(name))));
+            }
             Target::Revoke(i) => {
                 let Some(session) = view.sessions.get(i) else {
                     return;
@@ -981,6 +1026,10 @@ impl ChatScene {
             (Step::Challenge(c), Target::Send) => {
                 let index = c.chosen;
                 self.ceremony(Ceremony::SendEmail(index))
+            }
+            (Step::Provider(names), Target::Choice(i)) if i < names.len() => {
+                a.set_step(Some(Step::Browser(None)));
+                self.ceremony(Ceremony::Provider(i))
             }
             (Step::Challenge(_), Target::Passkey) => {
                 a.set_step(Some(Step::Waiting));
