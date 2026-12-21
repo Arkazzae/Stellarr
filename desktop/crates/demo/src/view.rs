@@ -114,7 +114,8 @@ pub(super) fn presence_dot(
         33..=40 => (12, 2),
         _ => (16, 3),
     };
-    let by = size as i32 + dot as i32 * 3 / 10 - dot as i32;
+    // 30% of it past the face, to the nearest pixel as Chrome lays it out.
+    let by = size as i32 + (dot as i32 * 3 + 5) / 10 - dot as i32;
     presence_mark(s, (x + by, y + by), (dot, keyline), presence, line, tones);
 }
 /// The mark itself, `dot` px across with a `keyline` of `line` in it, which

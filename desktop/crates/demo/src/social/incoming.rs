@@ -143,10 +143,12 @@ impl ChatScene {
         // `.dm-call-copy b`: a bare `<b>` at the body's 15 px, so 700.
         let face = Face::new(15, 700);
         let name = crate::shell::ellipsize_face(&u.display_name, face, room);
-        view::label_face(s, left, y, end, &name, face, INK);
+        let top = y + centred_in(15, 1875, 19);
+        view::label_face(s, left, top, end, &name, face, INK);
         y += 19;
         for line in lines {
-            label(s, left, y, end, line, 12, BODY);
+            let top = y + centred_in(12, 1500, LINE_H as u32);
+            label(s, left, top, end, line, 12, BODY);
             y += LINE_H;
         }
         let pointer = self.social.call_pointer;

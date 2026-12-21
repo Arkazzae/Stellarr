@@ -269,12 +269,13 @@ impl ChatScene {
         icon(s, "lock", tile.x + 6, tile.y + 6, 19, RED);
         let split = lines.iter().position(String::is_empty).unwrap_or(0);
         let mut y = card.y + 13 + (row - copy) / 2;
+        let down = centred_in(13, 1950, 20);
         for (i, line) in lines.iter().enumerate() {
             if i < split {
-                Face::new(13, 600).draw(s, card.x + 57, y + 1, line, RED);
+                Face::new(13, 600).draw(s, card.x + 57, y + down, line, RED);
                 y += NOTICE_LINE;
             } else if i > split {
-                draw(s, card.x + 57, y + 1, line, 13, INK);
+                draw(s, card.x + 57, y + down, line, 13, INK);
                 y += NOTICE_LINE;
             } else {
                 y += 2;
@@ -295,7 +296,7 @@ impl ChatScene {
         face.draw(
             s,
             close.x + (close.width - face.width(text)) as i32 / 2,
-            close.y + (close.height as i32 - 16) / 2,
+            close.y + centred(13, close.height),
             text,
             INK,
         );
@@ -389,7 +390,7 @@ impl ChatScene {
                     let room = (right - left - if lock { LOCK } else { 0 }).max(0) as u32;
                     let face = name_face();
                     let name = crate::shell::ellipsize_face(&u.display_name, face, room);
-                    let y = r.y + 3;
+                    let y = r.y + centred(16, r.height);
                     face.draw(s, left, y, &name, INK);
                     let long = face.width(&name);
                     if hover(b) {

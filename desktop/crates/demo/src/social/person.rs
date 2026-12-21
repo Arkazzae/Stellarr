@@ -232,7 +232,7 @@ impl ChatScene {
             (_, true) => INK,
             _ => DIM,
         };
-        icon(s, "x", close.x + 7, close.y + 7, 17, ink);
+        icon(s, "x", close.x + 8, close.y + 8, 17, ink);
 
         let (body, sheet, at) = self.person_view(u);
         s.with_clip(body, |s| {
