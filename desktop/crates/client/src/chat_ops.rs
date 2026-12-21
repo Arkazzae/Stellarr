@@ -914,6 +914,7 @@ mod tests {
             content_type: "text/html".into(),
             size: 3,
             preview_url: None,
+            ..Default::default()
         };
         let first = save(&dir, &file, b"one").unwrap();
         let second = save(&dir, &file, b"two").unwrap();

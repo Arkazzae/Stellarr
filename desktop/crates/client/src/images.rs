@@ -19,13 +19,20 @@ pub(crate) enum Fit {
     Preview,
     /// A profile banner spans a whole card, so it keeps a card's width.
     Banner,
+    /// A video's first picture fills the clip's card, and in full screen
+    /// the window until the video's own pictures arrive.
+    Poster,
 }
 type Request = (String, Fit);
 pub(super) type Sender = mpsc::Sender<Request>;
 
 pub fn valid(path: &str) -> bool {
     path.strip_prefix("/assets/")
-        .map(|s| s.strip_suffix("/preview").unwrap_or(s))
+        .map(|s| {
+            s.strip_suffix("/preview")
+                .or_else(|| s.strip_suffix("/poster"))
+                .unwrap_or(s)
+        })
         .is_some_and(|id| {
             !id.is_empty()
                 && id.len() <= 128
@@ -78,6 +85,10 @@ pub(super) fn queue(tx: &Sender, url: &str, avatar: bool) {
 /// Asks for a profile banner at the width the settings card shows it.
 pub(super) fn queue_banner(tx: &Sender, url: &str) {
     send(tx, url, Fit::Banner)
+}
+/// Asks for a video's poster at the size its card can show.
+pub(super) fn queue_poster(tx: &Sender, url: &str) {
+    send(tx, url, Fit::Poster)
 }
 fn send(tx: &Sender, url: &str, fit: Fit) {
     if valid(url) {
@@ -138,6 +149,7 @@ fn decode(url: String, data: Vec<u8>, fit: Fit) -> Option<Event> {
             image.resize(1024, 1024, image::imageops::FilterType::Triangle)
         }
         Fit::Banner => image,
+        Fit::Poster => image.thumbnail(840, 840),
     }
     .into_rgba8();
     Some(Event::Image(
@@ -176,6 +188,7 @@ mod tests {
     #[test]
     fn only_local_assets() {
         assert!(valid("/assets/04ac-45/preview"));
+        assert!(valid("/assets/04ac-45/poster"));
         for path in [
             "https://other.invalid",
             "/assets/../api",
@@ -183,6 +196,8 @@ mod tests {
             "/assets/%2e",
             "/assets/x?y",
             "//assets/x",
+            "/assets/x/poster/preview",
+            "/assets//poster",
         ] {
             assert!(!valid(path))
         }

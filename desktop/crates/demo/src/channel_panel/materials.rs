@@ -123,7 +123,7 @@ pub(super) fn media<'a>(
                             .clone()
                             .or_else(|| Some(format!("/assets/{}", f.id)))
                     } else {
-                        f.preview_url.clone()
+                        f.poster().or_else(|| f.preview_url.clone())
                     };
                     Item::Tile {
                         message,
@@ -252,6 +252,7 @@ mod tests {
             content_type: kind.into(),
             is_voice_message: false,
             preview_url: None,
+            ..Default::default()
         }
     }
 

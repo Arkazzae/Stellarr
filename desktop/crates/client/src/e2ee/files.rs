@@ -175,6 +175,7 @@ impl Vault {
                     size: file.size,
                     content_type: file.mime.clone(),
                     preview_url: None,
+                    ..Default::default()
                 };
                 let dir = std::env::home_dir().ok_or(ERROR)?.join("Downloads");
                 let path = crate::chat_ops::save(&dir, &meta, plain).map_err(|_| ERROR)?;

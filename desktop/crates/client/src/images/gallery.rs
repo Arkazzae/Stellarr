@@ -232,6 +232,7 @@ async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
                 content_type: format.to_mime_type().into(),
                 preview_url: None,
                 is_voice_message: false,
+                ..Default::default()
             };
             chat_ops::save(&std::env::home_dir()?.join("Downloads"), &file, &bytes).ok()?;
             Some(PhotoResult::Saved)

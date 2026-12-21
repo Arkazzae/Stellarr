@@ -388,6 +388,7 @@ fn media_and_links_include_the_loaded_transcript() {
         content_type: "image/png".into(),
         is_voice_message: false,
         preview_url: None,
+        ..Default::default()
     }];
     let raw = Arc::new(picture);
     let row = |raw| Message {
@@ -414,6 +415,7 @@ fn media_and_links_include_the_loaded_transcript() {
         content_type: "application/pdf".into(),
         is_voice_message: false,
         preview_url: None,
+        ..Default::default()
     }];
     c.lookup_result(0, t, ResultView::Rows(vec![old], None));
     assert_eq!(c.panel.items.len(), 2);
@@ -652,6 +654,7 @@ fn screen_reader_rows_hide_formatting_links_and_secrets() {
         content_type: "text/plain".into(),
         is_voice_message: false,
         preview_url: None,
+        ..Default::default()
     }];
     c.lookup_result(0, t, ResultView::Rows(pins, None));
     assert_eq!(c.panel.rows.len(), 6);
@@ -743,6 +746,7 @@ fn preview_panel() {
                     content_type: "application/gpx+xml".into(),
                     is_voice_message: false,
                     preview_url: None,
+                    ..Default::default()
                 },
                 stellarr_client::chat_ops::Attachment {
                     id: "niebo".into(),
@@ -751,6 +755,7 @@ fn preview_panel() {
                     content_type: "image/jpeg".into(),
                     is_voice_message: false,
                     preview_url: None,
+                    ..Default::default()
                 },
             ];
             rows[1].integration = Some(stellarr_client::chat_ops::integration::Integration::Bot);

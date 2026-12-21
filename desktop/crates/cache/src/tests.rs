@@ -239,3 +239,44 @@ fn preview_dto_survives_history_and_counts_towards_the_cache_budget() {
     assert!(!c.metadata(next));
     assert_eq!(c.sync_cursor(), Some("12"));
 }
+
+#[test]
+fn media_measurements_arrive_whole_or_fractional_and_old_history_reads() {
+    let wire: Attachment = serde_json::from_str(
+        r#"{"id":"v1","name":"klip.mp4","contentType":"video/mp4","size":9,
+            "width":1920,"height":1080,"durationSeconds":12,
+            "posterUrl":"/assets/v1/poster","isVoiceMessage":false,"previewUrl":null}"#,
+    )
+    .unwrap();
+    assert_eq!(wire.duration(), Some(12.));
+    assert_eq!(wire.ratio(), Some(1920. / 1080.));
+    assert_eq!(wire.poster().as_deref(), Some("/assets/v1/poster"));
+    let fraction: Attachment = serde_json::from_str(
+        r#"{"id":"a1","name":"n.ogg","contentType":"audio/ogg","size":9,"durationSeconds":3.5}"#,
+    )
+    .unwrap();
+    assert_eq!(fraction.duration(), Some(3.5));
+    assert_eq!(fraction.ratio(), None);
+    // Stored before the fields existed.
+    let old: Attachment = serde_json::from_str(
+        r#"{"id":"a1","name":"n.ogg","contentType":"audio/ogg","size":9,"previewUrl":null}"#,
+    )
+    .unwrap();
+    assert_eq!(old.duration(), None);
+    assert_eq!(
+        serde_json::from_str::<Attachment>(&serde_json::to_string(&wire).unwrap()).unwrap(),
+        wire
+    );
+    // A poster is taken only at the path the server builds from the ID.
+    let elsewhere = Attachment {
+        poster_url: Some("/assets/other/poster".into()),
+        ..wire.clone()
+    };
+    assert_eq!(elsewhere.poster(), None);
+    let zero = Attachment {
+        width: Some(0),
+        duration_seconds: Some(Seconds(f64::NAN)),
+        ..wire
+    };
+    assert_eq!((zero.ratio(), zero.duration()), (None, None));
+}

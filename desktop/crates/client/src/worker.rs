@@ -254,7 +254,9 @@ impl Chat<'_> {
             crate::images::queue(&self.images, path, false);
         }
         for file in messages.rev().flat_map(|m| &m.attachments).take(64) {
-            if let Some(path) = &file.preview_url {
+            if let Some(path) = file.poster() {
+                crate::images::queue_poster(&self.images, &path);
+            } else if let Some(path) = &file.preview_url {
                 crate::images::queue(&self.images, path, false);
             } else if file.content_type.starts_with("image/") {
                 crate::images::queue(&self.images, &format!("/assets/{}", file.id), false);

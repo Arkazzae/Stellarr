@@ -59,7 +59,7 @@ pub struct Message {
     pub pinned_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub id: String,
@@ -69,6 +69,51 @@ pub struct Attachment {
     #[serde(default)]
     pub is_voice_message: bool,
     pub preview_url: Option<String>,
+    // What the uploader measured. History stored before these were kept
+    // has none of them.
+    #[serde(default)]
+    pub width: Option<i64>,
+    #[serde(default)]
+    pub height: Option<i64>,
+    #[serde(default)]
+    pub duration_seconds: Option<Seconds>,
+    /// A frame the uploader took from a video, as `/assets/{id}/poster`.
+    #[serde(default)]
+    pub poster_url: Option<String>,
+}
+
+/// A length in seconds as the server writes it, whole or fractional.
+/// Compared bit for bit, so a message stays comparable as a whole.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Seconds(pub f64);
+impl PartialEq for Seconds {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+}
+impl Eq for Seconds {}
+
+impl Attachment {
+    /// The measured length, when it is a usable one.
+    pub fn duration(&self) -> Option<f64> {
+        self.duration_seconds
+            .map(|s| s.0)
+            .filter(|s| s.is_finite() && *s > 0.)
+    }
+    /// Width over height, as the web's `videoAspectRatio`.
+    pub fn ratio(&self) -> Option<f64> {
+        let (w, h) = (self.width?, self.height?);
+        let ratio = w as f64 / h as f64;
+        (w > 0 && h > 0 && ratio.is_finite()).then_some(ratio)
+    }
+    /// The video's poster on this server, only at the path the server
+    /// builds from the file's own ID.
+    pub fn poster(&self) -> Option<String> {
+        let path = format!("/assets/{}/poster", self.id);
+        (self.content_type.starts_with("video/") && self.poster_url.as_deref() == Some(&path))
+            .then_some(path)
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +188,7 @@ impl Message {
                         + a.id.len()
                         + a.content_type.len()
                         + a.preview_url.as_ref().map_or(0, String::len)
+                        + a.poster_url.as_ref().map_or(0, String::len)
                 })
                 .sum::<usize>()
             + self.embeds.iter().map(Embed::weight).sum::<usize>()

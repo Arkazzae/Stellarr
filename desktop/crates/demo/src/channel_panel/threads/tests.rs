@@ -521,6 +521,7 @@ fn rich_rows(count: usize) -> Vec<Wire> {
                     content_type: "application/pdf".into(),
                     is_voice_message: false,
                     preview_url: None,
+                    ..Default::default()
                 });
                 m.reactions = vec![
                     Reaction {
