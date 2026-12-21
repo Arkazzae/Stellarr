@@ -1,0 +1,25 @@
+{
+  "about": "The browser engine the activity helper runs: one CEF build from cef-builds.spotifycdn.com/index.json, the same version on every platform. tools/bake-cef.mjs generates the bindings from these headers; the helper refuses a libcef whose API hash differs.",
+  "version": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "chromium": "158.0.8127.108",
+  "channel": "stable",
+  "apiVersion": 15800,
+  "apiHash": {
+    "linux64": "8897ebe542a667ae7611766e9f5be0d6d3d4d471",
+    "windows64": "30117326d4dc19db39e31a890ef52c85b8680e76"
+  },
+  "archives": {
+    "linux64": {
+      "name": "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linux64_minimal.tar.bz2",
+      "bytes": 339832832,
+      "sha1": "8254a68ce46a6eff19c76ad964dcab5f5d50b02d",
+      "sha256": "c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085"
+    },
+    "windows64": {
+      "name": "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_windows64_minimal.tar.bz2",
+      "bytes": 181219954,
+      "sha1": "2b5634cb982bdac9463a161e009240fcb2601726",
+      "sha256": "023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af"
+    }
+  }
+}
