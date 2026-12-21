@@ -335,7 +335,6 @@ impl ChatScene {
         true
     }
     /// Entry point for the call stage: the menu of a participant tile.
-    #[allow(dead_code, reason = "raised by call stage tiles")]
     pub(crate) fn tile_menu(&mut self, id: &str, anchor: Rect) -> bool {
         self.member_menu(id, Origin::Tile, anchor)
     }
