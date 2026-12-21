@@ -63,7 +63,7 @@ mod login;
 use fixture::PEOPLE;
 pub use login::{Login, LoginAction};
 pub use stellarr_ui::input::{Cursor, Event, Key};
-use stellarr_ui::{animation::Fade, input::Focus, layout::Layout, text::caret_at};
+use stellarr_ui::{animation::Fade, input::Focus, text::caret_at};
 
 const CHANNELS: [&str; 4] = ["ogólny", "nocne-wypady", "fotografia", "giełda-sprzętu"];
 

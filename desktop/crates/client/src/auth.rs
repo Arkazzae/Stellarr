@@ -107,10 +107,33 @@ pub(super) async fn browser(client: &Client, origin: &str, out: &Output) -> Resu
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Method {
     id: String,
     name: String,
     r#type: String,
+    #[serde(default)]
+    email_address: Option<String>,
+}
+
+/// Sent after a code went out by email; the UI shows it as a notice.
+pub const CODE_SENT: &str = "Wysłano kod. Sprawdź pocztę.";
+
+/// One way through the second step. Verify and SendEmail count in this
+/// order; the recovery code is always last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Way {
+    pub kind: WayKind,
+    /// The name the person gave the method, such as "Phone".
+    pub name: String,
+    /// The masked address an email code goes to.
+    pub address: Option<String>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WayKind {
+    App,
+    Email,
+    Recovery,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -149,13 +172,21 @@ pub(super) async fn challenge(
         .collect();
     let mut choices: Vec<_> = methods
         .iter()
-        .map(|m| {
-            let email = m.r#type == "email";
-            let kind = if email { "E-mail" } else { "Aplikacja" };
-            (format!("{kind} · {}", m.name), email)
+        .map(|m| Way {
+            kind: if m.r#type == "email" {
+                WayKind::Email
+            } else {
+                WayKind::App
+            },
+            name: m.name.clone(),
+            address: m.email_address.clone(),
         })
         .collect();
-    choices.push(("Kod zapasowy".into(), false));
+    choices.push(Way {
+        kind: WayKind::Recovery,
+        name: String::new(),
+        address: None,
+    });
     out.emit(if key {
         Event::ChallengeWithKey(choices)
     } else {
@@ -208,7 +239,7 @@ pub(super) async fn challenge(
             200..=299 if endpoint == "verify" => {
                 return self::cookie(&response, origin, "session").ok_or(INVALID);
             }
-            200..=299 => "Wysłano kod. Sprawdź pocztę.",
+            200..=299 => CODE_SENT,
             400 | 401 => "Sprawdź kod lub rozpocznij logowanie ponownie.",
             429 => "Zbyt wiele prób. Poczekaj chwilę.",
             code => {

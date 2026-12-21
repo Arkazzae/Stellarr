@@ -2,7 +2,7 @@
 //! UI calls never block on a queue, network request or disk operation.
 pub mod attention;
 mod auth;
-pub use auth::{Access, Enroll, Enrollment, Recovery};
+pub use auth::{Access, CODE_SENT, Enroll, Enrollment, Recovery, Way, WayKind};
 pub mod chat_ops;
 mod e2ee;
 pub use e2ee::keep_on_device;
@@ -12,6 +12,7 @@ mod http;
 pub mod images;
 pub mod language;
 pub mod live;
+pub mod mascot;
 pub mod social;
 mod socket;
 pub mod voice;
@@ -146,8 +147,8 @@ pub enum Event {
     EmojiImages(images::emoji::Catalog),
     Image(String, u32, u32, Vec<u8>),
     Browser(String),
-    Challenge(Vec<(String, bool)>),
-    ChallengeWithKey(Vec<(String, bool)>),
+    Challenge(Vec<Way>),
+    ChallengeWithKey(Vec<Way>),
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
     Lookup(String, u64, chat_ops::ResultView),

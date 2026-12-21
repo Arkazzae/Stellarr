@@ -697,7 +697,12 @@ mod tests {
                 .iter()
                 .any(|i| i.focused && i.node.role() == Role::PasswordInput)
         );
-        login.challenge(vec![("CANARY".into(), false)]);
+        assert!(login.event(Event::Key(Key::Enter)).is_some());
+        login.challenge(vec![stellarr_client::Way {
+            kind: stellarr_client::WayKind::App,
+            name: "CANARY".into(),
+            address: None,
+        }]);
         assert!(Snapshot::new(1., Some(&login), None).items.is_empty());
     }
 }

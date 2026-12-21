@@ -4,13 +4,13 @@ Use the instance’s public HTTPS origin, including its nonstandard port if any.
 
 ## Sign in
 
-1. Enter the instance address. Select **Klucz dostępu** above the address to sign in without a password, or select it when offered after entering your username and password.
-2. Check the instance address. On Windows choose **Użyj klucza** and complete the system prompt. On Linux, connect one FIDO2 security key. Enter its PIN in the masked field or leave it blank for a key with built-in user verification, then choose **Użyj klucza** and follow the device prompt.
+1. Enter the instance address and choose **Dalej**. Select **Klucz dostępu** under the password form to sign in without a password, or choose **Użyj klucza dostępu** or the passkey under **Inne sposoby potwierdzenia** when the second step offers it.
+2. Check the instance address in the box. In a narrow window choose **Dalsza część adresu** until you have seen all of it. On Windows choose **Użyj klucza** and complete the system prompt. On Linux, connect one FIDO2 security key. Enter its PIN in the masked field or leave it blank for a key with built-in user verification, then choose **Użyj klucza** and follow the device prompt.
 3. If you cancel or the prompt expires, restart sign-in. No password or alternate method is submitted automatically. An active device prompt may take time to close. Repeated wrong PINs can lock a security key.
 
 ## Add or remove a credential
 
-When the server asks you to enroll, choose **Dodaj klucz dostępu**. From a signed-in account use **Bezpieczeństwo i sesje → Dodaj metodę MFA** first. A recent sign-in may be required. Finish sends, clear drafts and leave calls and screen sharing before changing MFA. Save any single-use backup codes securely and acknowledge both pages.
+When the server asks you to enroll, choose **Klucz dostępu**. From a signed-in account use **Bezpieczeństwo i sesje → Dodaj metodę MFA** first. A recent sign-in may be required. Finish sends, clear drafts and leave calls and screen sharing before changing MFA. Save any single-use recovery codes securely, tick **Kody są zapisane w bezpiecznym miejscu** and choose **Przejdź do Stellarr**.
 
 The client requests a discoverable ES256 credential. A device without storage for discoverable credentials may refuse enrollment. To remove an existing method, check its type, ID prefix and name, choose **Usuń MFA**, then confirm. Removal ends other sessions and revokes remembered devices. Server policy can disallow removing the last method. The credential may still exist in the device’s storage. Manage that copy with the operating system or key vendor’s tools.
 
