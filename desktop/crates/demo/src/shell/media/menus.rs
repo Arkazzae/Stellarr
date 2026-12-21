@@ -3,7 +3,7 @@
 //! choices each with a line about the one chosen, and the way out to the full
 //! settings. On a narrow bar, More holds what the bar leaves out.
 use super::*;
-use stellarr_client::voice::Controller;
+use stellarr_client::voice::{Controller, Source, profile};
 use stellarr_ui::{icons::draw as icon, text::line_count};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,50 +116,50 @@ fn noise_summary(i: u8) -> &'static str {
         _ => noise_label(i),
     }
 }
-/// Height and frame rate of each preset, in the client's index order.
-const CAMERA: [(u32, u32); 6] = [
-    (540, 12),
-    (720, 15),
-    (360, 8),
-    (480, 24),
-    (720, 30),
-    (1080, 30),
-];
-const SCREEN: [(u32, u32); 6] = [
-    (540, 12),
-    (720, 15),
-    (360, 8),
-    (720, 15),
-    (1080, 30),
-    (1440, 30),
-];
-/// Lightest to heaviest, as the web's lists run.
-const VIDEO_ORDER: [u8; 6] = [2, 0, 1, 3, 4, 5];
-/// The web's names for the presets it shares: economy, balanced, sharp.
-fn video_name(screen: bool, i: u8) -> Option<&'static str> {
-    Some(match (screen, i) {
-        (false, 3) => web!("voice.cameraQuality.economy"),
-        (false, 4) => web!("voice.cameraQuality.balanced"),
-        (false, 5) => web!("voice.cameraQuality.sharp"),
-        (true, 3) => web!("voice.screen.economy"),
-        (true, 4) => web!("voice.screen.balanced"),
-        (true, 5) => web!("voice.screen.sharp"),
-        _ => return None,
-    })
+fn source(screen: bool) -> Source {
+    if screen {
+        Source::Screen
+    } else {
+        Source::Camera
+    }
+}
+/// The stored presets of a source, lightest to heaviest, as the web's lists
+/// run: economy, balanced, sharp and, for screens, ultra.
+fn video_order(screen: bool) -> impl Iterator<Item = u8> {
+    let count = profile::presets(source(screen)).len();
+    profile::ORDER
+        .into_iter()
+        .filter(move |&i| usize::from(i) < count)
+}
+/// The web's names for the presets, by stored index: balanced, economy,
+/// sharp, ultra.
+fn video_name(screen: bool, i: u8) -> &'static str {
+    match (screen, i) {
+        (false, 1) => web!("voice.cameraQuality.economy"),
+        (false, 2) => web!("voice.cameraQuality.sharp"),
+        (false, _) => web!("voice.cameraQuality.balanced"),
+        (true, 1) => web!("voice.screen.economy"),
+        (true, 2) => web!("voice.screen.sharp"),
+        (true, 3) => web!("voice.screen.ultra"),
+        (true, _) => web!("voice.screen.balanced"),
+    }
 }
 fn video_detail(screen: bool, i: u8) -> String {
-    let (h, fps) = if screen { SCREEN } else { CAMERA }[i.min(5) as usize];
-    tr_fmt!("{}p · {} kl./s", "{}p · {} fps", "{}p · {} fps", h, fps)
+    let p = profile::preset(source(screen), i);
+    tr_fmt!(
+        "{}p · {} kl./s",
+        "{}p · {} fps",
+        "{}p · {} fps",
+        p.height,
+        p.fps
+    )
 }
 pub(crate) fn pick_label(id: u8) -> &'static str {
     let i = id % 10;
     match id / 10 {
         0 => opus_label(i),
         1 => noise_label(i),
-        n => video_name(n == 3, i).unwrap_or(match n {
-            2 => web!("voiceBar.cameraQuality"),
-            _ => web!("voiceBar.screenProfile"),
-        }),
+        n => video_name(n == 3, i),
     }
 }
 pub(crate) fn action_label(id: u8) -> &'static str {
@@ -186,38 +186,19 @@ impl ChatScene {
                 } else {
                     web!("voiceBar.cameraDrawerTitle")
                 },
-                video_name(screen, now).map_or(detail.clone(), |n| format!("{n} · {detail}")),
+                format!("{} · {detail}", video_name(screen, now)),
             ));
             rows.push(Row::Caption(if screen {
                 web!("voiceBar.screenProfile")
             } else {
                 web!("voiceBar.cameraQuality")
             }));
-            for i in VIDEO_ORDER {
-                let detail = video_detail(screen, i);
-                let (label, detail) = match video_name(screen, i) {
-                    Some(name) => (name.to_string(), detail),
-                    None => (detail, String::new()),
-                };
-                rows.push(Row::Pick(base + i, label, detail, i == now));
-            }
-            // A running capture keeps the preset it started with.
-            if if screen { v.sharing() } else { v.camera() } {
-                rows.push(Row::Hint(
-                    if screen {
-                        tr!(
-                            "Nowy profil obowiązuje od następnego udostępnienia.",
-                            "A new profile applies from the next share.",
-                            "Ein neues Profil gilt ab der nächsten Freigabe."
-                        )
-                    } else {
-                        tr!(
-                            "Nowa jakość obowiązuje od następnego włączenia kamery.",
-                            "A new quality applies the next time the camera starts.",
-                            "Eine neue Qualität gilt ab dem nächsten Kamerastart."
-                        )
-                    }
-                    .into(),
+            for i in video_order(screen) {
+                rows.push(Row::Pick(
+                    base + i,
+                    video_name(screen, i).into(),
+                    video_detail(screen, i),
+                    i == now,
                 ));
             }
         };

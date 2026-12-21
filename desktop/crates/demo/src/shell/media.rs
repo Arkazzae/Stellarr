@@ -661,8 +661,9 @@ mod tests {
         enter(&mut scene, Tune(1, false));
         assert_eq!(scene.voice.as_ref().unwrap().parameter(1), "45%");
         enter(&mut scene, Tune(32, true));
+        // Up from balanced is the sharper camera preset.
         enter(&mut scene, Tune(11, true));
-        assert_eq!(scene.voice.as_ref().unwrap().parameter(11), "720p/15");
+        assert_eq!(scene.voice.as_ref().unwrap().parameter(11), "1080p/30");
         scene.event(Event::Key(Key::Escape), 0);
         assert!(!scene.shell.media_open);
         assert!(scene.voice.as_ref().unwrap().current.is_none());

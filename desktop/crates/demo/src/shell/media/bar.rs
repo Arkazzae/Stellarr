@@ -506,7 +506,8 @@ mod tests {
         click(&mut scene, Control::Call(Call::Menu(Menu::Camera)));
         click(&mut scene, SoundToggle);
         assert!(scene.shell.pop.menu.is_none() && scene.voice.as_ref().unwrap().deaf);
-        // Keyboard: Tab stays in the panel, Enter picks.
+        // Keyboard: Tab stays in the panel, Enter picks; the third row of
+        // economy, balanced, sharp and ultra.
         click(&mut scene, Control::Call(Call::Menu(Menu::Screen)));
         for _ in 0..3 {
             scene.event(Event::Tab { reverse: false }, 0);
@@ -516,7 +517,7 @@ mod tests {
             ));
         }
         scene.event(Event::Key(Key::Enter), 0);
-        assert_eq!(scene.voice.as_ref().unwrap().choice(16), 1);
+        assert_eq!(scene.voice.as_ref().unwrap().choice(16), 2);
         // The way out to the settings closes the panel.
         click(&mut scene, MIC);
         click(&mut scene, Control::Call(Call::Footer));
@@ -789,6 +790,7 @@ mod tests {
                 vec![
                     ("bar-mic", MIC),
                     ("bar-camera", Control::Call(Call::Menu(Menu::Camera))),
+                    ("bar-screen", Control::Call(Call::Menu(Menu::Screen))),
                 ]
             } else {
                 vec![("bar-more", Control::Call(Call::Menu(Menu::More)))]

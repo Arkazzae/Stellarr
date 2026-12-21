@@ -45,8 +45,8 @@ fn load(path: &Path) -> Option<devices::Routes> {
     let data: File = serde_json::from_slice(&bytes).ok()?;
     if data.version != 1
         || !data.tuning.valid()
-        || data.camera_quality > 5
-        || data.screen_quality > 5
+        || usize::from(data.camera_quality) >= profile::presets(Source::Camera).len()
+        || usize::from(data.screen_quality) >= profile::presets(Source::Screen).len()
         || data
             .devices
             .iter()
@@ -193,7 +193,7 @@ fn the_call_volume_keeps_other_unsaved_tuning_out() {
     saved.quality = 2;
     store(&path, &saved).unwrap();
     let mut now = devices::Routes {
-        quality: 4,
+        quality: 1,
         ..Default::default()
     };
     (now.tuning.output_volume, now.tuning.input_gain_db) = (40, -3);
@@ -216,7 +216,8 @@ fn quick_choices_keep_other_unsaved_tuning_out() {
     store(&path, &saved).unwrap();
     let mut now = devices::Routes {
         selected: [Some("USB".into()), None, None],
-        quality: 4,
+        quality: 2,
+        screen_quality: 3,
         ..Default::default()
     };
     (now.tuning.input_gain_db, now.tuning.noise) = (-3, audio::Noise::Speex);
@@ -224,8 +225,13 @@ fn quick_choices_keep_other_unsaved_tuning_out() {
     let r = load(&path).unwrap();
     assert_eq!(r.selected[0].as_deref(), Some("USB"));
     assert_eq!(
-        (r.quality, r.tuning.noise, r.tuning.input_gain_db),
-        (4, audio::Noise::Speex, 6)
+        (
+            r.quality,
+            r.screen_quality,
+            r.tuning.noise,
+            r.tuning.input_gain_db
+        ),
+        (2, 3, audio::Noise::Speex, 6)
     );
     // The mode is stored under the web's name for it.
     assert!(
@@ -245,8 +251,8 @@ fn settings_restore_preferences_without_permissions() {
         ptt: true,
         monitor: true,
         listen: true,
-        quality: 5,
-        screen_quality: 4,
+        quality: 2,
+        screen_quality: 3,
         ..Default::default()
     };
     store(&path, &r).unwrap();
@@ -255,10 +261,23 @@ fn settings_restore_preferences_without_permissions() {
         restored.ptt
             && !restored.monitor
             && !restored.listen
-            && restored.screen_quality == 4
-            && restored.quality == 5
+            && restored.screen_quality == 3
+            && restored.quality == 2
     );
-    store(&path, &devices::Routes { quality: 100, ..r }).unwrap();
-    assert!(load(&path).is_none());
+    // Cameras have no ultra; past the last preset the file is not read.
+    for wrong in [
+        devices::Routes {
+            quality: 3,
+            ..r.clone()
+        },
+        devices::Routes {
+            screen_quality: 4,
+            ..r.clone()
+        },
+        devices::Routes { quality: 100, ..r },
+    ] {
+        store(&path, &wrong).unwrap();
+        assert!(load(&path).is_none());
+    }
     fs::remove_file(path).unwrap();
 }

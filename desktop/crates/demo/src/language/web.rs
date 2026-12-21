@@ -1350,6 +1350,7 @@ macro_rules! web {
     ("voice.screen.balanced") => { tr!("Zrównoważona", "Balanced", "Ausgewogen") };
     ("voice.screen.economy") => { tr!("Oszczędna", "Economy", "Sparsam") };
     ("voice.screen.sharp") => { tr!("Wyraźna", "Sharp", "Scharf") };
+    ("voice.screen.ultra") => { tr!("Ultra", "Ultra", "Ultra") };
     ("voice.soundboard") => { tr!("Soundboard", "Soundboard", "Soundboard") };
     ("voice.soundboardEmpty") => { tr!("Na tym serwerze nie ma jeszcze dźwięków.", "This server has no sounds yet.", "Dieser Server hat noch keine Sounds.") };
     ("voice.soundboardNoMatch") => { tr!("Żaden dźwięk się tak nie nazywa.", "No sound has that name.", "Kein Sound hat diesen Namen.") };

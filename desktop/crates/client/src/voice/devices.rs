@@ -140,18 +140,31 @@ impl Controller {
             _ => {}
         }
     }
+    /// The camera's preset by the web's name for it.
     pub fn quality(&self) -> &'static str {
-        if self.routes.quality != self.routes.screen_quality || self.routes.quality >= 3 {
-            crate::tr!("Własna jakość", "Custom quality", "Eigene Qualität")
-        } else {
-            ["540p · 12 fps", "720p · 15 fps", "360p · 8 fps"][self.routes.quality as usize]
+        match self.routes.quality {
+            1 => crate::tr!("Oszczędna", "Economy", "Sparsam"),
+            2 => crate::tr!("Wyraźna", "Sharp", "Scharf"),
+            _ => crate::tr!("Zrównoważona", "Balanced", "Ausgewogen"),
         }
     }
+    /// The camera's next preset, from the lightest to the heaviest and round.
     pub fn cycle_quality(&mut self) {
-        self.routes.quality = (self.routes.quality + 1) % 3;
-        self.routes.screen_quality = self.routes.quality;
-        self.capture(None);
+        self.routes.quality = step(Source::Camera, self.routes.quality, true);
+        self.send();
     }
+}
+/// The preset after `now` in the web's order, lightest to heaviest, or the
+/// one before it, wrapping round.
+fn step(source: Source, now: u8, up: bool) -> u8 {
+    let count = profile::presets(source).len();
+    let order: Vec<u8> = profile::ORDER
+        .into_iter()
+        .filter(|&i| usize::from(i) < count)
+        .collect();
+    let at = order.iter().position(|&i| i == now).unwrap_or(0);
+    let next = if up { at + 1 } else { at + order.len() - 1 };
+    order[next % order.len()]
 }
 #[test]
 fn changing_the_microphone_keeps_the_mute_as_on_the_web() {
@@ -221,19 +234,14 @@ impl Controller {
             ][t.profile as usize]
                 .into(),
             10 => format!("{}%", t.compression),
-            11 => [
-                "540p/12", "720p/15", "360p/8", "480p/24", "720p/30", "1080p/30",
-            ][self.routes.quality as usize]
-                .into(),
-            16 => [
-                "540p/12",
-                "720p/15",
-                "360p/8",
-                "720p/15 Eco",
-                "1080p/30",
-                "1440p/30",
-            ][self.routes.screen_quality as usize]
-                .into(),
+            11 | 16 => {
+                let p = if index == 11 {
+                    profile::preset(Source::Camera, self.routes.quality)
+                } else {
+                    profile::preset(Source::Screen, self.routes.screen_quality)
+                };
+                format!("{}p/{}", p.height, p.fps)
+            }
             12..=15 => format!("{:+.1} dB", t.eq[(index - 12) as usize] as f32 / 2.),
             _ => String::new(),
         }
@@ -264,8 +272,8 @@ impl Controller {
                 t.profile = 4;
                 t.compression = level(t.compression);
             }
-            11 => self.routes.quality = cycle(self.routes.quality, 6),
-            16 => self.routes.screen_quality = cycle(self.routes.screen_quality, 6),
+            11 => self.routes.quality = step(Source::Camera, self.routes.quality, up),
+            16 => self.routes.screen_quality = step(Source::Screen, self.routes.screen_quality, up),
             12..=15 => {
                 t.profile = 4;
                 let b = &mut t.eq[(index - 12) as usize];
@@ -292,14 +300,14 @@ impl Controller {
         }
     }
     /// Picks a listed parameter directly, as the call's quality menus do.
-    /// Video presets apply when capture starts again.
     pub fn choose(&mut self, index: u8, value: u8) {
         let t = &mut self.routes.tuning;
+        let within = |source| usize::from(value) < profile::presets(source).len();
         match (index, value) {
             (3, 0..=5) => t.opus = value,
             (4, 0..=4) => t.noise = audio::Noise::at(value).unwrap_or_default(),
-            (11, 0..=5) => self.routes.quality = value,
-            (16, 0..=5) => self.routes.screen_quality = value,
+            (11, _) if within(Source::Camera) => self.routes.quality = value,
+            (16, _) if within(Source::Screen) => self.routes.screen_quality = value,
             _ => return,
         }
         self.send();
@@ -338,17 +346,39 @@ impl Controller {
 #[test]
 fn menus_choose_listed_parameters_within_range() {
     let (mut v, _) = fresh_controller(vec![], HashMap::new());
-    for (index, value) in [(3, 5), (4, 2), (11, 3), (16, 4)] {
+    // Cameras have three presets, screens four.
+    for (index, value, past) in [(3, 5, 6), (4, 2, 5), (11, 2, 3), (16, 3, 4)] {
         v.choose(index, value);
         assert_eq!(v.choice(index), value);
-        v.choose(index, 6);
+        v.choose(index, past);
         assert_eq!(v.choice(index), value);
     }
     assert_eq!(v.parameter(3), "256 kb/s");
     assert_eq!(
-        (v.parameter(4), v.parameter(11)),
-        ("gtcrn".into(), "480p/24".into())
+        (v.parameter(4), v.parameter(11), v.parameter(16)),
+        ("gtcrn".into(), "1080p/30".into(), "2160p/60".into())
     );
     v.choose(0, 1);
     assert_eq!(v.choice(0), 0);
+}
+#[test]
+fn video_presets_step_in_the_webs_order() {
+    let (mut v, _) = fresh_controller(vec![], HashMap::new());
+    // Balanced by default; up runs to sharp, then round to economy.
+    let mut camera = vec![];
+    for _ in 0..3 {
+        v.tune(11, true);
+        camera.push(v.parameter(11));
+    }
+    assert_eq!(camera, ["1080p/30", "480p/24", "720p/30"]);
+    let mut screen = vec![];
+    for _ in 0..4 {
+        v.tune(16, false);
+        screen.push(v.parameter(16));
+    }
+    assert_eq!(screen, ["720p/15", "2160p/60", "1440p/30", "1080p/30"]);
+    // The settings' row names the camera's preset and leaves the screen's.
+    assert_eq!(v.quality(), "Zrównoważona");
+    v.cycle_quality();
+    assert_eq!((v.quality(), v.choice(11), v.choice(16)), ("Wyraźna", 2, 0));
 }
