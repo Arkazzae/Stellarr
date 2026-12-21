@@ -7,6 +7,7 @@ mod queue;
 mod sheet;
 mod waiting;
 use super::*;
+use crate::composer::chips::Place;
 use picker::Picker;
 pub(super) use sheet::Sheet;
 use stellarr_client::chat_ops::agenda::events::Action as Calendar;
@@ -24,11 +25,9 @@ pub(super) enum Step {
     /// A new scheduled message: its words, a day and a time.
     Message,
     Submit,
-    Files(usize),
-    Upload(usize, Vec<PathBuf>),
-    /// The channel's chips: their channel, the chips, and the ids the
-    /// server gave their files.
-    Attached(usize, Vec<u64>, Vec<String>),
+    /// A field's chips: the channel's or a thread's, the chips, and the
+    /// ids the server gave their files.
+    Attached(Place, Vec<u64>, Vec<String>),
 }
 fn local(label: impl Into<String>, step: Step) -> Choice {
     (label.into(), Pick::Agenda(Box::new(step)))
@@ -252,24 +251,41 @@ fn with_files() -> &'static str {
     )
 }
 impl ChatScene {
-    /// Opens the schedule sheet for the channel's chips, with the field's
-    /// words as their caption, once every file is on the server: the web
-    /// schedules the composer's files with its text.
+    /// Whether "schedule a message" takes the open field's chips: the
+    /// channel's from its menu, or the thread's from the thread's.
+    pub(super) fn schedule_takes_chips(&self) -> bool {
+        match self.chip_place() {
+            Some(place) if place.thread.is_some() => {
+                self.tools.in_thread() && self.chips.any(&place)
+            }
+            Some(_) => !self.tools.in_thread() && self.chips_go(),
+            None => false,
+        }
+    }
+    /// Opens the schedule sheet for the open field's chips, with the
+    /// field's words as their caption, once every file is on the server:
+    /// the web schedules the composer's files with its text.
     pub(super) fn schedule_chips(&mut self) {
-        let room = self.active;
-        let Some(ready) = self.chips.ready(room) else {
+        let Some(place) = self.chip_place() else {
+            return;
+        };
+        let Some(ready) = self.chips.ready(&place) else {
             self.tools = Tools::default();
-            self.notice(web!("composer.waitForAttachments"));
+            self.field_notice(&place, web!("composer.waitForAttachments"));
             return;
         };
         let notes = self
             .chips
-            .list(room)
+            .list(&place)
             .iter()
             .map(|c| c.name.clone())
             .collect();
         let (chips, ids) = ready.into_iter().unzip();
-        let caption = self.room().draft.body.clone();
+        let caption = if place.thread.is_some() {
+            self.thread_caption().to_owned()
+        } else {
+            self.room().draft.body.clone()
+        };
         compose(
             &mut self.tools,
             with_files(),
@@ -278,7 +294,7 @@ impl ChatScene {
             Some(schedule_picker()),
             vec![local(
                 web!("composer.schedule.confirm"),
-                Step::Attached(room, chips, ids),
+                Step::Attached(place, chips, ids),
             )],
         );
     }
@@ -292,8 +308,11 @@ impl ChatScene {
             _ => return,
         };
         if let Some((place, words)) = self.chips.scheduled(saved) {
-            self.rooms[place.room].draft.consume(&words);
-            self.relayout();
+            match place.thread {
+                Some(root) => self.thread_sent((place.room, root), &words),
+                None => self.rooms[place.room].draft.consume(&words),
+            }
+            self.chips_moved();
         }
     }
     /// The same answer once its sheet is gone: nothing shows it, so the
@@ -304,8 +323,13 @@ impl ChatScene {
             ResultView::Error(e) => *e,
             _ => return,
         };
+        let place = self.chips.scheduling_place().cloned();
         self.chips_scheduled(result);
-        self.notice(language::worker_message(said));
+        let said = language::worker_message(said);
+        match place {
+            Some(place) => self.field_notice(&place, said),
+            None => self.notice(said),
+        }
     }
 }
 fn schedule_picker() -> Picker {
@@ -366,36 +390,6 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 ],
             );
             None
-        }
-        Step::Files(index) => {
-            let notes = t
-                .files
-                .iter()
-                .map(|path| {
-                    path.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into()
-                })
-                .collect();
-            let caption = t.edit.body.clone();
-            let upload = local(
-                web!("composer.schedule.confirm"),
-                Step::Upload(index, t.files.clone()),
-            );
-            compose(
-                t,
-                with_files(),
-                notes,
-                Some(caption),
-                Some(schedule_picker()),
-                vec![upload],
-            );
-            None
-        }
-        Step::Upload(_, files) => {
-            let (text, at) = composed(t, true)?;
-            Some(Op::Agenda(Request::Upload(files, text, at)))
         }
         Step::Attached(_, _, ids) => {
             let (text, at) = composed(t, true)?;

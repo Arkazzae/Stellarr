@@ -151,6 +151,8 @@ enum Hit {
     Send,
     /// **Pokaż** on the bar of scheduled messages over the field.
     ShowScheduled,
+    /// A button of the `n`th chip over the field.
+    Chip(usize, crate::composer::chips::Part),
     /// Composer actions shared with the channel row.
     Tool(Control),
 }

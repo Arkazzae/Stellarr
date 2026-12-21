@@ -1,6 +1,7 @@
 //! How files reach the chips besides the picker: held over the window,
 //! where the web's drop overlay names the channel, and pasted into a field
-//! that takes files.
+//! that takes files. With a thread open, its field takes them, as the web's
+//! composer moves into the thread.
 use super::*;
 use stellarr_client::chat_ops::uploads::Source;
 
@@ -21,10 +22,10 @@ impl ChatScene {
                 || self.tools.plus_menu() && self.tools.in_thread() == place.thread.is_some()
         })
     }
-    /// A picture pasted into the channel's field joins its chips as
-    /// `image.png`, the name a browser gives a pasted picture: `rgba` holds
-    /// `width` × `height` pixels, made a PNG as the chip uploads, away from
-    /// the window's thread.
+    /// A picture pasted into the channel's or the thread's field joins its
+    /// chips as `image.png`, the name a browser gives a pasted picture:
+    /// `rgba` holds `width` × `height` pixels, made a PNG as the chip
+    /// uploads, away from the window's thread.
     pub fn paste_picture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> bool {
         if self.social.open || !self.pastes_files() || self.chip_place().is_none() {
             return false;
@@ -44,7 +45,9 @@ impl ChatScene {
             return self.dm_pastes();
         }
         if self.panel.reading() {
-            return self.thread_editor().is_some() && !self.tools.is_open();
+            return self.thread_editor().is_some()
+                && self.chip_place().is_some()
+                && !self.tools.is_open();
         }
         self.takes_chips()
             && self.focus.focused == Some(Control::Input)

@@ -1,4 +1,5 @@
 use super::*;
+use crate::composer::chips::{self, Strip};
 use crate::composer::{self, Look, ROW};
 
 pub(super) fn column(b: Rect) -> u32 {
@@ -14,6 +15,9 @@ pub(crate) struct ThreadBox {
     pub slots: Vec<(Control, Rect)>,
     pub send: Option<Rect>,
     pub touch: bool,
+    /// The thread's files, over the bar of scheduled replies as the web's
+    /// chips stand over its bar.
+    pub chips: Strip,
 }
 
 impl ThreadBox {
@@ -37,7 +41,10 @@ impl ChatScene {
     pub(crate) fn thread_box(&self, r: Rect) -> ThreadBox {
         use Control::*;
         let draft = self.thread_draft();
-        let payload = draft.is_some_and(|d| !d.body.trim().is_empty());
+        let list = self
+            .thread_place()
+            .map_or(&[] as &[chips::Chip], |place| self.chips.list(place));
+        let payload = draft.is_some_and(|d| !d.body.trim().is_empty()) || !list.is_empty();
         let touch = self.compact_composer(&self.geometry);
         let slots: Vec<_> = if touch {
             [Some(Emoji), (!payload).then_some(Record)]
@@ -67,9 +74,14 @@ impl ChatScene {
             payload,
         );
         let count = draft.map_or(1, |d| self.shell.wrapped.count(d, probe.text) as u32);
+        // The strip never takes more than a quarter of the window, as over
+        // the channel's field; the field gives up rows before it does.
+        let limit = (self.geometry.h / 4).max(50);
+        let strip = |bottom| chips::lay(list, x, bottom, width, limit, touch);
+        let lifted = strip(0).height;
         let room = r
             .height
-            .saturating_sub(52 + 24 + 88 + self.thread_waiting_reserve() as u32);
+            .saturating_sub(52 + 24 + 88 + self.thread_waiting_reserve() as u32 + lifted);
         let rows = count
             .min(composer::max_rows(self.geometry.h))
             .min(room / ROW + 1)
@@ -84,12 +96,13 @@ impl ChatScene {
             slots: slots.into_iter().zip(row.actions).collect(),
             send: payload.then_some(row.send),
             touch,
+            chips: strip(frame.y - self.thread_waiting_reserve()),
         }
     }
-    /// The top of what stands on the thread's field: the bar of scheduled
-    /// replies over it, or the field itself.
+    /// The top of what stands on the thread's field: its chips, the bar of
+    /// scheduled replies under them, or the field itself.
     pub(crate) fn thread_field_top(&self, b: &ThreadBox) -> i32 {
-        b.top() - self.thread_waiting_reserve()
+        b.top() - self.thread_waiting_reserve() - b.chips.height as i32
     }
     /// The transcript between the header and what stands on the field.
     fn thread_body_over(&self, r: Rect, b: &ThreadBox) -> Rect {
@@ -146,6 +159,9 @@ impl ChatScene {
         if let Some(spent) = self.thread_keys(e, r) {
             return spent;
         }
+        if self.carry_thread_chip(e, r) {
+            return true;
+        }
         let laid = self.thread_box(r);
         let b = self.thread_body_over(r, &laid);
         let show = self.thread_waiting_show(laid.base());
@@ -197,6 +213,8 @@ impl ChatScene {
                     Control::Style(k) => Hit::Style(k),
                     other => Hit::Tool(other),
                 })
+        } else if let Some((n, part)) = laid.chips.hit(x, y) {
+            Some(Hit::Chip(n, part))
         } else if show.is_some_and(|s| s.contains(x, y)) {
             Some(Hit::ShowScheduled)
         } else if laid.lead.contains(x, y) {
@@ -265,6 +283,11 @@ impl ChatScene {
                         }
                         Some(Hit::Discard) if current.confirming => {
                             self.threads.drafts.remove(key);
+                            // The draft's files go with its words.
+                            self.chips.clear(&chips::Place {
+                                room: key.0,
+                                thread: Some(key.1.clone()),
+                            });
                             if self.threads.rail == Some(key.0) {
                                 self.threads.rows.retain(|row| row.id != key.1);
                             }
@@ -309,6 +332,14 @@ impl ChatScene {
                             self.open_recorder()
                         }
                         Some(Hit::Send) => self.send_thread(),
+                        Some(Hit::Chip(n, part)) => {
+                            let next = self.press_chip(n, part);
+                            // A key press keeps the keyboard on the strip, as
+                            // the channel's does, or gives it to the field.
+                            if self.panel.stop.is_some() {
+                                self.panel.stop = next.map(|(n, part)| Hit::Chip(n, part));
+                            }
+                        }
                         Some(Hit::ShowScheduled) => {
                             current.format = false;
                             self.open_thread_scheduled();
@@ -391,6 +422,25 @@ impl ChatScene {
         }
         self.fit_thread();
         true
+    }
+    /// The thread strip's drag, ahead of the buttons under the pointer.
+    fn carry_thread_chip(&mut self, e: &Event, r: Rect) -> bool {
+        let Some(place) = self.thread_place() else {
+            return false;
+        };
+        let pressed = matches!(e, Event::Down) && self.chip_place().as_ref() == Some(&place);
+        if !self.chips.carrying(&place) && !pressed {
+            return false;
+        }
+        let laid = self.thread_box(r);
+        let spent = self.carry_chip(e, &laid.chips, place, self.panel.pointer);
+        if spent {
+            if let Event::Move(x, y) = e {
+                self.panel.pointer = Some((*x, *y));
+            }
+            self.panel.pressed = None;
+        }
+        spent
     }
     pub(in crate::channel_panel) fn paint_thread(&self, s: &mut Surface, r: Rect, t: &Reader) {
         let x = r.x;
@@ -524,6 +574,15 @@ impl ChatScene {
             .live
             .as_ref()
             .is_some_and(|l| l.pending[self.active].is_some());
+        let place = self.thread_place();
+        if let Some(place) = &place {
+            self.paint_strip(s, &laid.chips, place, |n, part, r| {
+                let ring = focused && self.panel.stop == Some(Hit::Chip(n, part));
+                (look(r).hover, ring)
+            });
+        }
+        // Web `.send.waiting`: dimmed until the files are up.
+        let blocked = place.is_some_and(|place| self.chips.blocked(place));
         if let Some(show) = self.thread_waiting_show(laid.base()) {
             let ring = focused && self.panel.stop == Some(Hit::ShowScheduled);
             self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
@@ -574,7 +633,7 @@ impl ChatScene {
             }
         }
         if let Some(r) = laid.send {
-            let ready = !t.rows.is_empty() && !pending;
+            let ready = !t.rows.is_empty() && !pending && !blocked;
             self.paint_send(
                 s,
                 r,

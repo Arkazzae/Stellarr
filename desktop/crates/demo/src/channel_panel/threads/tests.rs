@@ -342,10 +342,14 @@ fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
         ResultView::Error("Brak dostępu do kanału."),
     );
     assert!(c.has_drafts());
+    // Files waiting in the thread's field go with its draft.
+    let file = stellarr_client::chat_ops::uploads::Source::Path("a.png".into());
+    assert!(c.chips.add(thread_place(), file));
     click(&mut c, 100, 110);
     assert!(c.has_drafts());
     click(&mut c, 100, 110);
     assert!(!c.has_drafts() && !c.panel.open);
+    assert!(!c.chips.anywhere());
 }
 #[test]
 fn invalidated_threads_mark_reader_and_rail_dirty() {
@@ -368,8 +372,27 @@ fn select(c: &mut ChatScene, n: usize) {
     c.event(Event::Key(Key::Enter), 0);
 }
 
+/// The chips' ids from the uploads the scene asks for, in order.
+fn attached(c: &mut ChatScene) -> Vec<u64> {
+    c.take_uploads()
+        .into_iter()
+        .filter_map(|(_, op)| match op {
+            Op::Attach(chip, _) => Some(chip),
+            _ => None,
+        })
+        .collect()
+}
+
+fn thread_place() -> crate::composer::chips::Place {
+    crate::composer::chips::Place {
+        room: 0,
+        thread: Some("0".into()),
+    }
+}
+
 #[test]
 fn thread_files_schedule_code_and_cancel_keep_their_destination() {
+    use crate::composer::chips::uploaded;
     use stellarr_client::chat_ops::agenda::Request;
     let mut c = scene(320, 700);
     c.rooms[0].draft.insert("channel");
@@ -379,18 +402,41 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     // Touch starts the plus menu with formatting.
     select(&mut c, 1);
     assert_eq!(c.take_action(), Some(Action::Browse));
+    // The picked files wait as the thread's chips, not the channel's.
     for name in ["one.png", "two.png"] {
         c.event(Event::Drop(name.into()), 0);
     }
-    select(&mut c, 0);
-    let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
-        panic!()
-    };
-    assert_eq!(root, "0");
-    assert!(matches!(*op,Op::Upload(files,content,_) if files.len()==2&&content=="sample"));
-    c.chat_result(0, ResultView::Error("offline"));
+    assert!(!c.tools.is_open());
+    assert_eq!(c.chips.list(thread_place()).len(), 2);
+    assert!(!c.chips.any(0));
+    let ids = attached(&mut c);
+    // Send waits for the files, then takes them as a reply to the root.
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.take_action().is_none());
+    for (n, id) in ids.iter().enumerate() {
+        c.chat_result(0, uploaded(*id, &format!("f{n}")));
+    }
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Files {
+            room: 0,
+            reply: Some("0".into()),
+            content: "sample".into(),
+            files: vec!["f0".into(), "f1".into()],
+        })
+    );
+    // A refusal keeps the words and the files; a confirmed send takes both.
+    c.finish_send(0, Some("offline"));
     assert_eq!(c.thread_caption(), "sample");
-    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.chips.list(thread_place()).len(), 2);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(c.take_action(), Some(Action::Files { .. })));
+    c.finish_send(0, None);
+    assert!(!c.chips.any(thread_place()));
+    assert_eq!(c.thread_caption(), "");
+    assert_eq!(c.room().draft.body, "channel");
+    c.event(Event::Text("sample".into()), 0);
     click(&mut c, 36, 655);
     select(&mut c, 3);
     select(&mut c, 2);
@@ -411,11 +457,13 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.take_action().is_none());
     assert_eq!(c.room().draft.body, "channel");
+    assert!(!c.chips.any(0));
 }
 
 #[test]
-fn poll_form_and_scheduled_upload_keep_root() {
-    use stellarr_client::chat_ops::agenda::Request;
+fn poll_form_and_scheduled_files_keep_root() {
+    use crate::composer::chips::uploaded;
+    use stellarr_client::chat_ops::agenda::{Request, View};
     let mut c = scene(680, 700);
     load(&mut c, true, 3);
     c.event(Event::Text("caption".into()), 0);
@@ -433,7 +481,12 @@ fn poll_form_and_scheduled_upload_keep_root() {
     assert!(matches!(*op, Op::Poll { .. }));
     c.chat_result(0, ResultView::Done);
     assert_eq!(c.thread_caption(), "caption");
+    // A file on the thread's field goes with its words when the thread's
+    // menu schedules a message, as the web schedules the composer's files.
     c.event(Event::Drop("file.png".into()), 0);
+    let ids = attached(&mut c);
+    c.chat_result(0, uploaded(ids[0], "f1"));
+    c.thread_menu();
     select(&mut c, 3);
     select(&mut c, 3);
     let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
@@ -441,8 +494,15 @@ fn poll_form_and_scheduled_upload_keep_root() {
     };
     assert_eq!(root, "0");
     assert!(
-        matches!(*op,Op::Agenda(Request::Upload(files,body,_)) if files.len()==1 && body=="caption")
+        matches!(*op,Op::Agenda(Request::Attached(files,body,_)) if files==["f1"] && body=="caption")
     );
+    c.chat_result(
+        0,
+        ResultView::Agenda(View::Changed("Zaplanowano", Request::AccountQueue)),
+    );
+    assert!(!c.chips.any(thread_place()));
+    assert_eq!(c.thread_caption(), "");
+    assert!(!c.tools.is_open());
 }
 
 #[test]
@@ -475,15 +535,124 @@ fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
     assert!(scene.panel.reader.as_ref().unwrap().expanded);
     scene.event(Event::Text("secret".into()), 0);
     scene.event(Event::Drop("file.png".into()), 0);
-    scene.active = 1;
+    assert!(scene.chips.any(thread_place()));
+    // The file is not up yet: nothing goes.
     select(&mut scene, 0);
     assert!(scene.take_action().is_none());
-    scene.active = 0;
     scene.shell.order = vec![1];
     scene.retain_threads();
+    scene.retain_chips();
     assert!(!scene.has_drafts() && !scene.tools.is_open() && !scene.panel.open);
+    assert!(!scene.chips.anywhere());
     scene.lookup_result(0, token, ResultView::Thread("0".into(), rows(2)));
     assert!(scene.panel.reader.is_none());
+}
+
+#[test]
+fn thread_chips_stand_over_the_bar_and_go_with_the_reply() {
+    use crate::accessibility::{Snapshot, Target};
+    use crate::composer::chips::{Part, uploaded};
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    c.take_scheduled(waiting_rows());
+    let r = c.panel_rect();
+    let bare = c.thread_box(r);
+    let body = c.thread_body().height;
+    for name in ["a.png", "b.png", "c.png"] {
+        c.event(Event::Drop(name.into()), 0);
+    }
+    let ids = attached(&mut c);
+    assert_eq!(ids.len(), 3);
+    assert!(!c.chips.any(0));
+    // The strip stands over the bar of scheduled replies, as the web's
+    // chips stand over its bar; the bar keeps its place on the field and
+    // the transcript makes room.
+    let laid = c.thread_box(r);
+    assert_eq!(laid.base(), bare.base());
+    let lowest = laid
+        .chips
+        .chips
+        .iter()
+        .map(|p| p.frame.y + p.frame.height as i32)
+        .max()
+        .unwrap();
+    assert!(lowest <= laid.top() - c.thread_waiting_reserve());
+    assert!(c.thread_body().height < body);
+    // The chips' buttons come after Close and before Pokaż, named as the
+    // channel's are, and Send says it waits for them.
+    let names: Vec<(String, Option<String>)> = Snapshot::new(1., None, Some(&c))
+        .items
+        .iter()
+        .filter(|i| matches!(i.target(), Target::Thread(_)))
+        .filter_map(|i| {
+            let label = i.node.label()?.to_owned();
+            Some((label, i.node.description().map(str::to_owned)))
+        })
+        .collect();
+    let at = |name: &str| names.iter().position(|(l, _)| l == name).unwrap();
+    assert_eq!(at("Usuń załącznik 1"), at(web!("room.closeThread")) + 1);
+    assert_eq!(at("Usuń załącznik 3"), at("Usuń załącznik 2") + 1);
+    assert_eq!(at(web!("scheduled.bar.show")), at("Usuń załącznik 3") + 1);
+    let about = names[at("Usuń załącznik 1")].1.clone().unwrap();
+    assert!(about.starts_with("Załącznik 1"), "{about}");
+    assert!(
+        names
+            .iter()
+            .any(|(l, _)| l == web!("composer.waitForAttachments"))
+    );
+    // A key on a chip's remove takes it and keeps the keyboard on the
+    // strip.
+    c.panel.focused = true;
+    c.panel.stop = Some(Hit::Chip(2, Part::Remove));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.chips.list(thread_place()).len(), 2);
+    assert_eq!(c.panel.stop, Some(Hit::Chip(1, Part::Remove)));
+    assert!(
+        c.take_uploads()
+            .iter()
+            .any(|(_, op)| matches!(op, Op::Detach(chip) if *chip == ids[2]))
+    );
+    c.chat_result(0, uploaded(ids[0], "fa"));
+    c.chat_result(0, uploaded(ids[1], "fb"));
+    // Carried over the other chip and let go, the first lands after it.
+    let grip = |c: &ChatScene, n: usize| {
+        let f = c.thread_box(c.panel_rect()).chips.chips[n].frame;
+        (f.x + 20, f.y + f.height as i32 / 2)
+    };
+    let (x, y) = grip(&c, 0);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Down, 0);
+    let (x, y) = grip(&c, 1);
+    c.event(Event::Move(x - 3, y), 0);
+    c.event(Event::Move(x, y), 0);
+    c.draw(&mut Surface::new(1440, 900));
+    c.event(Event::Up, 0);
+    let names: Vec<_> = c
+        .chips
+        .list(thread_place())
+        .iter()
+        .map(|chip| chip.name.clone())
+        .collect();
+    assert_eq!(names, ["b.png", "a.png"]);
+    assert!(c.take_action().is_none());
+    // Typing gives the keys back to the field, and Send takes the files in
+    // their new order with the words.
+    c.event(Event::Text("hej".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Files {
+            room: 0,
+            reply: Some("0".into()),
+            content: "hej".into(),
+            files: vec!["fb".into(), "fa".into()],
+        })
+    );
+    c.finish_send(0, None);
+    assert!(!c.chips.any(thread_place()));
+    assert_eq!(c.thread_box(r).chips.height, 0);
+    assert_eq!(c.thread_caption(), "");
 }
 
 fn rich_rows(count: usize) -> Vec<Wire> {
@@ -1049,5 +1218,43 @@ fn preview_thread_bar() {
         let mut surface = Surface::new(w, h);
         c.draw(&mut surface);
         crate::room_header::preview(&surface, &format!("thread-bar-list-{w}"));
+    }
+}
+
+#[test]
+#[ignore = "writes thread chip previews to STELLARR_PREVIEW_DIR"]
+fn preview_chips_in_a_thread() {
+    use crate::composer::chips::uploaded;
+    use stellarr_client::chat_ops::uploads::Refusal;
+    crate::language::sign_in(crate::language::Locale::Pl);
+    for (w, h, expanded) in [(1280, 800, false), (420, 760, true)] {
+        let mut c = scene(w, h);
+        load(&mut c, expanded, 3);
+        c.take_scheduled(waiting_rows());
+        c.event(Event::Text("Zdjęcia z wczoraj".into()), 0);
+        for name in ["brama-o-zmroku.jpg", "trasa.gpx", "spacer.png"] {
+            c.event(Event::Drop(name.into()), 0);
+        }
+        let ids = attached(&mut c);
+        c.chat_result(
+            0,
+            ResultView::ChipProgress {
+                chip: ids[0],
+                sent: 3 << 20,
+                total: 8 << 20,
+            },
+        );
+        c.chat_result(0, uploaded(ids[1], "f1"));
+        c.chat_result(
+            0,
+            ResultView::ChipFailed {
+                chip: ids[2],
+                refusal: Refusal::TooLarge,
+            },
+        );
+        c.panel.stop = Some(Hit::Chip(1, crate::composer::chips::Part::Remove));
+        let mut surface = Surface::new(w, h);
+        c.draw(&mut surface);
+        crate::room_header::preview(&surface, &format!("thread-chips-{w}"));
     }
 }

@@ -1,7 +1,7 @@
 //! The reader's keyboard, as the web's thread panel has it: Tab walks the
-//! header's buttons, **Pokaż** on the bar of scheduled replies, the plus,
-//! the field, the field's buttons and Send, and Enter or Space presses the
-//! button with the ring as a click would.
+//! header's buttons, the chips' buttons, **Pokaż** on the bar of scheduled
+//! replies, the plus, the field, the field's buttons and Send, and Enter or
+//! Space presses the button with the ring as a click would.
 use super::reader::ThreadBox;
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
@@ -16,7 +16,9 @@ impl ChatScene {
             stops.push(Some(Hit::Expand));
         }
         stops.push(Some(Hit::Close));
-        // The bar stands over the field, before the plus, as on the web.
+        // The chips stand over the bar, and the bar over the field, before
+        // the plus, as on the web.
+        stops.extend(laid.chips.stops().map(|(n, part)| Some(Hit::Chip(n, part))));
         if self.thread_waiting_show(laid.base()).is_some() {
             stops.push(Some(Hit::ShowScheduled));
         }
@@ -47,6 +49,7 @@ impl ChatScene {
             Some(Hit::Emoji) => slot(Control::Emoji),
             Some(Hit::Tool(c)) => slot(c),
             Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.base()),
+            Some(Hit::Chip(n, part)) => laid.chips.at(n, part),
             Some(Hit::Discard | Hit::Style(_)) => None,
         }
     }
@@ -102,10 +105,13 @@ impl ChatScene {
     }
     /// The ring on the button the keyboard is on.
     pub(super) fn paint_thread_stop(&self, s: &mut Surface, r: Rect, laid: &ThreadBox) {
-        // The bar's own button draws its ring as the channel's bar does.
+        // The bar's button and the chips' draw their rings as the
+        // channel's do.
         if !self.panel.focused
-            || self.panel.stop.is_none()
-            || self.panel.stop == Some(Hit::ShowScheduled)
+            || matches!(
+                self.panel.stop,
+                None | Some(Hit::ShowScheduled | Hit::Chip(..))
+            )
         {
             return;
         }
@@ -146,11 +152,16 @@ impl ChatScene {
         };
         let r = self.panel_rect();
         let laid = self.thread_box(r);
+        let blocked = self
+            .thread_place()
+            .is_some_and(|place| self.chips.blocked(place));
         for (i, stop) in self.thread_stops(&laid).into_iter().enumerate() {
             let Some(at) = self.thread_stop_rect(r, &laid, stop) else {
                 continue;
             };
-            let name = match stop {
+            let item: String;
+            let mut about = None;
+            let name: &str = match stop {
                 None => web!("room.threadPlaceholder"),
                 Some(Hit::Expand) if reader.expanded => web!("room.restoreThread"),
                 Some(Hit::Expand) => web!("room.expandThread"),
@@ -161,8 +172,14 @@ impl ChatScene {
                 Some(Hit::Tool(Control::CodeMode)) => web!("composer.sendAsCode"),
                 Some(Hit::Tool(Control::Gif)) => web!("gif.browse"),
                 Some(Hit::Tool(Control::Record)) => web!("composer.recordVoice"),
+                Some(Hit::Send) if blocked => web!("composer.waitForAttachments"),
                 Some(Hit::Send) => web!("composer.send"),
                 Some(Hit::ShowScheduled) => web!("scheduled.bar.show"),
+                Some(Hit::Chip(n, part)) => {
+                    item = crate::composer::chips::chip_name(n, part);
+                    about = self.chip_words(n);
+                    &item
+                }
                 Some(_) => continue,
             };
             let role = if stop.is_none() {
@@ -174,6 +191,10 @@ impl ChatScene {
             let node = tree.control(Access::Thread(i), at, role, name, focused);
             if stop == Some(Hit::Format) {
                 node.set_expanded(reader.format)
+            }
+            // The chip's file and how far it is, as the channel's chips say.
+            if let Some(about) = about {
+                node.set_description(about)
             }
             // The bar's words, which the web reads beside its button.
             if stop == Some(Hit::ShowScheduled)

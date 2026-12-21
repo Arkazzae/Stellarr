@@ -110,8 +110,6 @@ enum Pick {
     Duration,
     Multiple,
     Create,
-    Upload,
-    RemoveFile(usize),
     Reply(String),
     Detail(Arc<Wire>),
     Palette(Arc<Wire>),
@@ -160,8 +158,6 @@ pub(super) struct Tools {
     agenda: Option<Box<agenda::Sheet>>,
     memo: memo::Memo,
     board: board::State,
-    files: Vec<PathBuf>,
-    upload_target: Option<usize>,
     thread: Option<(usize, String)>,
     thread_row: Option<(usize, Arc<Wire>)>,
     submitted: Option<String>,
@@ -1145,19 +1141,14 @@ impl ChatScene {
                 return;
             }
             Pick::Agenda(step)
-                if matches!(*step, agenda::Step::Message)
-                    && self.tools.thread.is_none()
-                    && self.takes_chips()
-                    && self.chips_go() =>
+                if matches!(*step, agenda::Step::Message) && self.schedule_takes_chips() =>
             {
                 self.schedule_chips();
                 return;
             }
             Pick::Agenda(step) => {
-                if let agenda::Step::Files(target)
-                | agenda::Step::Upload(target, ..)
-                | agenda::Step::Attached(target, ..) = &*step
-                    && *target != self.active
+                if let agenda::Step::Attached(place, ..) = &*step
+                    && place.room != self.active
                 {
                     self.tools.error = tr!(
                         "Zmieniono kanał. Wybierz pliki ponownie.",
@@ -1170,7 +1161,7 @@ impl ChatScene {
                 let new_thread_schedule =
                     self.tools.thread.is_some() && matches!(*step, agenda::Step::Message);
                 let chips = match &*step {
-                    agenda::Step::Attached(room, chips, _) => Some((*room, chips.clone())),
+                    agenda::Step::Attached(place, chips, _) => Some((place.clone(), chips.clone())),
                     _ => None,
                 };
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
@@ -1183,11 +1174,11 @@ impl ChatScene {
                     return;
                 };
                 // The chips stay until the server keeps the message.
-                if let (Some((room, chips)), Op::Agenda(agenda_request)) = (chips, &op)
+                if let (Some((place, chips)), Op::Agenda(agenda_request)) = (chips, &op)
                     && let stellarr_client::chat_ops::agenda::Request::Attached(_, text, _) =
                         agenda_request
                 {
-                    self.chips.schedule(room.into(), chips, text.clone());
+                    self.chips.schedule(place, chips, text.clone());
                 }
                 op
             }
@@ -1230,32 +1221,6 @@ impl ChatScene {
             Pick::Copy(value) => {
                 self.action = Some(Action::Copy(value));
                 self.tools = Tools::default();
-                return;
-            }
-            Pick::Upload => {
-                if self.tools.upload_target != Some(self.active) {
-                    self.tools.error = tr!(
-                        "Zmieniono kanał. Wybierz pliki ponownie.",
-                        "Channel changed. Select files again.",
-                        "Kanal gewechselt. Dateien neu wählen."
-                    )
-                    .into();
-                    return;
-                }
-                Op::Upload(self.tools.files.clone(), text.into(), nonce)
-            }
-            Pick::RemoveFile(index) => {
-                if self.tools.upload_target != Some(self.active) {
-                    self.tools.error = tr!(
-                        "Zmieniono kanał. Wybierz pliki ponownie.",
-                        "Channel changed. Select files again.",
-                        "Kanal gewechselt. Dateien neu wählen."
-                    )
-                    .into();
-                    return;
-                }
-                self.tools.files.remove(index);
-                self.file_list();
                 return;
             }
             Pick::Reply(id) => {
@@ -1402,9 +1367,11 @@ impl ChatScene {
         let op = if let Some((_, root)) = &self.tools.thread {
             match &op {
                 Op::Upload(_, text, _)
-                | Op::Agenda(Request::Upload(_, text, _) | Request::Save(text, _)) => {
-                    self.tools.submitted = Some(text.clone())
-                }
+                | Op::Agenda(
+                    Request::Upload(_, text, _)
+                    | Request::Attached(_, text, _)
+                    | Request::Save(text, _),
+                ) => self.tools.submitted = Some(text.clone()),
                 Op::Voice(..) | Op::Poll { .. } | Op::RetryUpload(..) => {}
                 _ => {
                     self.tools = Tools::default();
@@ -1866,62 +1833,6 @@ mod tests {
             assert_eq!(s.take_action(), Some(Action::Copy("m1".into())));
             assert!(s.entries.menu.is_none());
         }
-    }
-    /// The file sheet a thread's files still use, opened on one file.
-    fn file_sheet(scene: &mut ChatScene) {
-        scene.tools.files.push("file.png".into());
-        scene.file_list();
-    }
-    #[test]
-    fn file_sheet_requires_confirmation_and_preserves_retry_id() {
-        let mut scene = scene();
-        scene.open_attach();
-        // A channel's file waits as a chip; nothing goes before Send.
-        scene.event(Event::Drop("file.png".into()), 0);
-        assert!(scene.take_action().is_none() && scene.chips.any(0));
-        scene.event(Event::Key(Key::Escape), 0);
-        assert!(scene.take_action().is_none());
-        file_sheet(&mut scene);
-        scene.event(Event::Text("opis".into()), 0);
-        scene.event(Event::Key(Key::Enter), 0);
-        let first = scene.take_action();
-        assert!(matches!(&first,Some(Action::Chat(0,Op::Upload(_,s,_))) if s=="opis"));
-        scene.chat_result(0, ResultView::Error("error"));
-        scene.event(Event::Key(Key::Enter), 0);
-        assert_eq!(scene.take_action(), first);
-    }
-    #[test]
-    fn transfer_cancels_only_before_message_post() {
-        let mut scene = scene();
-        for click in [false, true] {
-            file_sheet(&mut scene);
-            scene.event(Event::Key(Key::Enter), 0);
-            let _ = scene.take_action();
-            if click {
-                let button = scene.transfer_button();
-                scene.event(Event::Move(button.x + 5, button.y + 5), 0);
-                scene.event(Event::Down, 0);
-                scene.event(Event::Up, 0);
-            } else {
-                scene.event(Event::Key(Key::Escape), 0);
-            }
-            assert_eq!(
-                scene.take_action(),
-                Some(Action::Chat(0, Op::CancelTransfer))
-            );
-            assert!(scene.tools.busy);
-            scene.chat_result(0, ResultView::Cancelled);
-            assert!(!scene.tools.is_open());
-        }
-        file_sheet(&mut scene);
-        scene.event(Event::Key(Key::Enter), 0);
-        let _ = scene.take_action();
-        scene.chat_result(0, ResultView::Posting);
-        scene.event(Event::Key(Key::Escape), 0);
-        assert!(scene.take_action().is_none());
-        assert!(scene.tools.busy);
-        scene.chat_result(0, ResultView::Done);
-        assert!(!scene.tools.is_open());
     }
     #[test]
     fn create_poll_search_and_render() {

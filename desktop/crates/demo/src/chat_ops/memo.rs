@@ -278,3 +278,44 @@ fn thread_recording_review_keeps_target_without_recording_audio() {
     assert_eq!(scene.room().draft.body, "channel draft");
     assert!(scene.panel.reading());
 }
+#[test]
+fn a_voice_message_cancels_only_before_its_post() {
+    let mut scene = ChatScene::connected(680, 700, "Room".into(), "Me".into(), vec!["one".into()]);
+    scene.voice = Some(stellarr_client::voice::fixture());
+    // A recorded message on review, sent: its file uploads, then it posts.
+    let send = |scene: &mut ChatScene| {
+        scene.tools.memo.target = Some(scene.active);
+        scene.tools.memo.clip = Some(stellarr_client::voice::memo::synthetic_voice_message());
+        scene.memo_review();
+        scene.choose(1);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Chat(0, Op::Voice(..)))
+        ));
+    };
+    for click in [false, true] {
+        send(&mut scene);
+        if click {
+            let button = scene.transfer_button();
+            scene.event(Event::Move(button.x + 5, button.y + 5), 0);
+            scene.event(Event::Down, 0);
+            scene.event(Event::Up, 0);
+        } else {
+            scene.event(Event::Key(Key::Escape), 0);
+        }
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Chat(0, Op::CancelTransfer))
+        );
+        assert!(scene.tools.busy);
+        scene.chat_result(0, ResultView::Cancelled);
+        assert!(!scene.tools.is_open());
+    }
+    send(&mut scene);
+    scene.chat_result(0, ResultView::Posting);
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(scene.take_action().is_none());
+    assert!(scene.tools.busy);
+    scene.chat_result(0, ResultView::Done);
+    assert!(!scene.tools.is_open());
+}

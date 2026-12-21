@@ -507,11 +507,8 @@ impl ChatScene {
         let key = (i, id);
         let gif = self.gifs.finish(i, error.is_some());
         if error.is_none() {
-            if !gif && let Some(draft) = self.threads.drafts.get_mut(&key) {
-                draft.consume(content);
-                if draft.body.is_empty() {
-                    self.threads.drafts.remove(&key);
-                }
+            if !gif {
+                self.thread_sent(key.clone(), content);
             }
             self.invalidate_threads(Some(i), None);
         }
@@ -527,24 +524,72 @@ impl ChatScene {
         }
         true
     }
+    /// Says `msg` by a field's chips: over the thread's field while that
+    /// thread is open, or else on the channel's notice line.
+    pub(crate) fn field_notice(&mut self, place: &crate::composer::chips::Place, msg: &str) {
+        if let Some(root) = &place.thread
+            && let Some(r) = self.panel.reader.as_mut()
+            && r.target.0 == place.room
+            && r.target.1 == *root
+        {
+            r.error = (!msg.is_empty()).then(|| msg.into());
+            return;
+        }
+        self.notice(msg)
+    }
+    /// The words a confirmed post took leave the thread's field; a field
+    /// left empty is forgotten.
+    pub(crate) fn thread_sent(&mut self, key: (usize, String), words: &str) {
+        if let Some(draft) = self.threads.drafts.get_mut(&key) {
+            draft.consume(words);
+            if draft.body.is_empty() {
+                self.threads.drafts.remove(&key);
+            }
+        }
+        self.fit_thread();
+    }
+    /// Sends the thread's field: its words, and its files once every one is
+    /// on the server, as a reply to the thread's first message.
     fn send_thread(&mut self) {
         let r = self.panel.reader.as_mut().unwrap();
-        let Some(d) = self.threads.drafts.get(&r.target) else {
-            return;
+        let place = crate::composer::chips::Place {
+            room: r.target.0,
+            thread: Some(r.target.1.clone()),
         };
+        let words = self
+            .threads
+            .drafts
+            .get(&r.target)
+            .map_or("", |d| d.body.as_str());
         let pending = &mut self.live.as_mut().unwrap().pending[self.active];
         if pending.is_some()
             || r.rows.is_empty()
-            || d.body.trim().is_empty()
+            || words.trim().is_empty() && !self.chips.any(&place)
             || !self.preedit.is_empty()
         {
             return;
         }
+        let Some(files) = self.chips.ready(&place) else {
+            r.error = Some(web!("composer.waitForAttachments").into());
+            return;
+        };
         r.error = None;
-        let content = d.body.trim().to_owned();
-        *pending = Some(d.body.clone());
-        self.threads.pending.insert(self.active, r.target.1.clone());
-        self.action = Some(Action::Reply(self.active, r.target.1.clone(), content))
+        let content = words.trim().to_owned();
+        *pending = Some(words.to_owned());
+        let root = r.target.1.clone();
+        self.threads.pending.insert(self.active, root.clone());
+        self.action = Some(if files.is_empty() {
+            Action::Reply(self.active, root, content)
+        } else {
+            let (chips, files) = files.into_iter().unzip();
+            self.chips.send(place, chips);
+            Action::Files {
+                room: self.active,
+                reply: Some(root),
+                content,
+                files,
+            }
+        })
     }
 }
 #[cfg(test)]

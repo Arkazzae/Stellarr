@@ -339,13 +339,15 @@ impl ChatScene {
         if self.finish_inline_edit(index, error) {
             return;
         }
+        // Only a confirmed send uses up its files, in the channel's field or
+        // a thread's; after a refusal they wait.
+        self.chips.sent(index, error.is_none());
         if self.finish_thread(index, &content, error) {
+            self.chips_moved();
             return;
         }
         let l = self.live.as_mut().unwrap();
         let gif = self.gifs.finish(index, error.is_some());
-        // Only a confirmed send uses up its files; after a refusal they wait.
-        self.chips.sent(index, error.is_none());
         if let Some(msg) = error {
             l.notice = msg.into();
             return;
