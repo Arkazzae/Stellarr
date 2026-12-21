@@ -18,7 +18,44 @@ permissions:
   contents: read
 
 jobs:
+  # The API the activity engine's tests start a disposable instance of, built
+  # for each system the packages are built on. The server is offered on Linux
+  # only; Windows gets this build for those tests alone.
+  api:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025-vs2026]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The toolchain desktop/rust-toolchain.toml names, which also builds the
+      # API here.
+      - run: rustup toolchain install
+        timeout-minutes: 10
+      - if: ${{ !inputs.release }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: api
+          key: engine-tests
+      - run: cargo build --manifest-path ../api/Cargo.toml --locked -p stellarr-api --bin stellarr-api
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: API-${{ runner.os }}-x64
+          path: api/target/debug/stellarr-api${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 1
+
   package:
+    needs: api
     strategy:
       fail-fast: false
       matrix:
@@ -148,6 +185,12 @@ jobs:
         run: |
           cargo build --locked --profile ship -p stellarr-engine-helper
           node packaging/engine-pack.mjs "$PLATFORM" target/ship
+      - name: Fetch the API the engine's tests run
+        if: env.ENGINE == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: API-${{ runner.os }}-x64
+          path: desktop/target/api
       - name: Package and smoke-test the Linux AppImage
         if: runner.os == 'Linux'
         timeout-minutes: 20
@@ -218,6 +261,25 @@ jobs:
             jq -r 'select(.profile.test == true and .target.name == "boot") | .executable')
           mkdir -p target/install-test
           cp "$test" target/install-test/engine-boot-test
+      - name: Run activities in the AppImage's engine against an instance
+        if: runner.os == 'Linux' && env.ENGINE == 'true'
+        timeout-minutes: 25
+        run: |
+          root=$PWD/target/verify/squashfs-root
+          chmod 755 target/api/stellarr-api
+          # The bridge, sound, keys and composition, downloads and what no
+          # page reaches, against a disposable instance. The hidden frame's
+          # rate is a measurement and stays out.
+          if ! STELLARR_API_BIN=$PWD/target/api/stellarr-api \
+            STELLARR_ENGINE_HELPER=$root/usr/bin/stellarr-engine-helper STELLARR_ENGINE_DIR=$root/usr/bin/engine \
+            STELLARR_ENGINE_SWITCHES='ozone-platform=headless;disable-gpu-compositing;enable-unsafe-swiftshader' \
+            cargo test --locked -p stellarr-engine-helper --test probe --test instance --test input -- \
+            --ignored --nocapture --test-threads=1 --skip a_hidden_frame_animates_on_as_on_the_web; then
+            for log in "${TMPDIR:-/tmp}"/stellarr-engine-*/helper.log "${TMPDIR:-/tmp}"/stellarr-engine-*/profile/engine.log; do
+              [[ -f $log ]] && { echo "== $log"; tail -n 200 "$log"; }
+            done
+            exit 1
+          fi
       - name: Install the deb and rpm tools
         if: runner.os == 'Linux'
         timeout-minutes: 15
@@ -332,11 +394,18 @@ jobs:
           Expand-Archive target/dist/Stellarr-Portable-x64.zip $portable
           # The app's own switches.
           $env:STELLARR_ENGINE_SWITCHES = 'disable-gpu-compositing;enable-unsafe-swiftshader'
-          foreach ($dir in (Join-Path $env:LOCALAPPDATA 'Programs\Stellarr Desktop'), $portable) {
+          # The installed engine also runs activities against a disposable
+          # instance: the bridge, sound, keys and composition, downloads and
+          # what no page reaches.
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\Stellarr Desktop'
+          $env:STELLARR_API_BIN = (Resolve-Path target/api/stellarr-api.exe).Path
+          foreach ($dir in $installed, $portable) {
             Write-Output "== The engine in $dir"
             $env:STELLARR_ENGINE_HELPER = Join-Path $dir 'stellarr-engine-helper.exe'
             $env:STELLARR_ENGINE_DIR = Join-Path $dir 'engine'
-            cargo test --locked -p stellarr-engine-helper --test boot --test killed_app --test sandbox -- --ignored --nocapture --test-threads=1
+            $tests = '--test', 'boot', '--test', 'killed_app', '--test', 'sandbox'
+            if ($dir -eq $installed) { $tests += '--test', 'probe', '--test', 'instance', '--test', 'input' }
+            cargo test --locked --no-fail-fast -p stellarr-engine-helper @tests -- --ignored --nocapture --test-threads=1
             $code = $LASTEXITCODE
             if ($code) {
               Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'stellarr-engine-*' |
