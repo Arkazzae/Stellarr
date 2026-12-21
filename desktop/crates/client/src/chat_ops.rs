@@ -125,9 +125,9 @@ pub enum Op {
     Attach(u64, uploads::Source),
     /// Stops a chip's upload, when the chip is removed.
     Detach(u64),
-    /// A message for later under the scene's number. Its answer, a refusal
-    /// included, comes back under the same number, as a post's answer
-    /// carries its message id, so no other answer can settle its draft.
+    /// A message for later, or a move in the rail, under the scene's number.
+    /// Its answer, a refusal included, comes back under the same number, as a
+    /// post's answer carries its message id, so no other answer settles it.
     Tagged(u64, Box<Op>),
 }
 
@@ -411,9 +411,10 @@ pub(crate) enum Finished {
 pub(crate) type Transfer =
     std::pin::Pin<Box<dyn std::future::Future<Output = ResultWire<Finished>> + Send>>;
 impl Op {
-    /// A message saved for later, in a channel or one of its threads: the
-    /// one kind a scene tags, as its answer comes straight back.
-    pub fn for_later(&self) -> bool {
+    /// What a scene may number: a message saved for later, in a channel or
+    /// one of its threads, and a move in the rail. Their answers come
+    /// straight back.
+    pub fn numbered(&self) -> bool {
         let op = if let Self::ThreadPost(_, inner) = self {
             inner.as_ref()
         } else {
@@ -422,6 +423,9 @@ impl Op {
         matches!(
             op,
             Self::Agenda(agenda::Request::Save(..) | agenda::Request::Attached(..))
+                | Self::Admin(
+                    admin::Request::Order(Some(_)) | admin::Request::VoiceMembers(Some(_))
+                )
         )
     }
     pub fn transferring(&self) -> bool {

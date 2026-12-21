@@ -1469,10 +1469,11 @@ impl Chat<'_> {
                     self.out.emit(Event::Lookup(id, token, view)).await;
                 }
                 Some(Command::Chat(id, op)) => {
-                    // A message for later answers under the scene's number,
-                    // a refusal included, as a post answers under its id.
+                    // A message for later and a move in the rail answer under
+                    // the scene's number, a refusal included, as a post does
+                    // under its id.
                     let (tag, op) = match op {
-                        Op::Tagged(tag, op) if op.for_later() => (Some(tag), *op),
+                        Op::Tagged(tag, op) if op.numbered() => (Some(tag), *op),
                         Op::Tagged(tag, _) => {
                             let refused = Box::new(ResultView::Error(INVALID));
                             let view = ResultView::Tagged(tag, refused);
@@ -1574,6 +1575,7 @@ impl Chat<'_> {
                         Err(ACCESS) => ResultView::Error("Brak dostępu lub usunięto wiadomość."),
                         Err(error) => ResultView::Error(error),
                     };
+                    let refused = matches!(view, ResultView::Error(_));
                     let view = match tag {
                         Some(tag) => ResultView::Tagged(tag, Box::new(view)),
                         None => view,
@@ -1599,7 +1601,7 @@ impl Chat<'_> {
                             crate::images::queue(&self.images, path, true);
                         }
                     }
-                    if layout_change && !matches!(view, ResultView::Error(_)) {
+                    if layout_change && !refused {
                         let mut api = (*self.api).clone();
                         let mut updated = api.bootstrap().await?;
                         if updated.user.id != self.cache.scope().user_id {

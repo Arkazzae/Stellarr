@@ -31,55 +31,62 @@ impl Layout {
             ((index + 1)..self.rooms.len()).find(same)
         }
     }
-    fn body(&self, change: Change) -> ResultWire<Value> {
-        if self != change.seen.as_ref() {
-            return Err("Lista kanałów zmieniła się. Sprawdź ponownie kolejność.");
-        }
-        let index = change.index;
-        if let Target::SectionBeside { other, after } = change.target {
-            let mut ids: Vec<_> = self.sections.iter().map(|s| &s.id).collect();
-            move_beside(&mut ids, index, other, after)?;
-            return Ok(json!({"sectionIds":ids}));
+    /// The rail with what is at `index` moved to `target`: what the server is
+    /// asked for, and what the rail shows until it answers.
+    pub fn moved(&self, index: usize, target: &Target) -> ResultWire<Self> {
+        let mut next = self.clone();
+        if let Target::SectionBeside { other, after } = *target {
+            move_beside(&mut next.sections, index, other, after)?;
+            return Ok(next);
         }
         let room = self.rooms.get(index).ok_or(INVALID)?;
-        let mut ids: Vec<_> = self.rooms.iter().map(|r| &r.id).collect();
-        let mut body = json!({});
-        match change.target {
+        match target {
             Target::Section(section) => {
-                if room.section_id == section
+                if room.section_id == *section
                     || section
                         .as_ref()
                         .is_some_and(|id| !self.sections.iter().any(|s| &s.id == id))
                 {
                     return Err(INVALID);
                 }
-                let moved = ids.remove(index);
-                let last = self.rooms.iter().rposition(|r| r.section_id == section);
-                let after = last
-                    .map(|n| n + usize::from(n < index))
-                    .unwrap_or(ids.len());
-                ids.insert(after, moved);
-                body["move"] = json!({"channelId":room.id,"sectionId":section});
+                let mut moved = next.rooms.remove(index);
+                moved.section_id.clone_from(section);
+                let last = next.rooms.iter().rposition(|r| r.section_id == *section);
+                let at = last.map_or(next.rooms.len(), |n| n + 1);
+                next.rooms.insert(at, moved);
             }
-            Target::Beside { other, after } => {
+            &Target::Beside { other, after } => {
                 let dest = self.rooms.get(other).ok_or(INVALID)?;
                 if room.kind != dest.kind {
                     return Err(INVALID);
                 }
-                move_beside(&mut ids, index, other, after)?;
-                if room.section_id != dest.section_id {
-                    body["move"] = json!({"channelId":room.id,"sectionId":dest.section_id});
-                }
+                next.rooms[index].section_id.clone_from(&dest.section_id);
+                move_beside(&mut next.rooms, index, other, after)?;
             }
-            direction => {
-                ids.swap(
-                    index,
-                    self.neighbor(index, direction == Target::Up)
-                        .ok_or(INVALID)?,
-                );
-            }
+            direction => next.rooms.swap(
+                index,
+                self.neighbor(index, *direction == Target::Up)
+                    .ok_or(INVALID)?,
+            ),
         }
-        body["channelIds"] = json!(ids);
+        Ok(next)
+    }
+    fn body(&self, change: Change) -> ResultWire<Value> {
+        if self != change.seen.as_ref() {
+            return Err("Lista kanałów zmieniła się. Sprawdź ponownie kolejność.");
+        }
+        let next = self.moved(change.index, &change.target)?;
+        if matches!(change.target, Target::SectionBeside { .. }) {
+            let ids: Vec<_> = next.sections.iter().map(|s| &s.id).collect();
+            return Ok(json!({"sectionIds":ids}));
+        }
+        let ids: Vec<_> = next.rooms.iter().map(|r| &r.id).collect();
+        let mut body = json!({"channelIds":ids});
+        let room = &self.rooms[change.index];
+        let moved = next.rooms.iter().find(|r| r.id == room.id);
+        if let Some(to) = moved.filter(|to| to.section_id != room.section_id) {
+            body["move"] = json!({"channelId":room.id,"sectionId":to.section_id});
+        }
         Ok(body)
     }
 }
@@ -214,6 +221,8 @@ fn shift_within_section_and_reject_stale_layout() {
             }))
             .is_err()
     );
+    let filed = layout.moved(0, &Target::Section(Some("s".into()))).unwrap();
+    assert_eq!(filed.rooms[3].section_id.as_deref(), Some("s"));
     layout.rooms[1].section_id = None;
     assert!(layout.body(change(Target::Down)).is_err());
 }
