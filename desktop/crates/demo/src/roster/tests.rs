@@ -160,6 +160,38 @@ fn seated_people_count_as_reachable_and_rows_show_name_only() {
     scene.roster_rows(|i, _| order.push(scene.shell.members[i].display_name.clone()));
     assert_eq!(order[4], "Stefan Król");
     assert_eq!(order[5], "Zofia Kot");
+    let mut s = people(1440, 900);
+    let reversed: Vec<_> = s.shell.members.iter().rev().cloned().collect();
+    s.roster_members(&reversed);
+    let mut order = vec![];
+    s.roster_rows(|i, _| order.push(s.shell.members[i].display_name.as_str()));
+    assert_eq!(
+        order,
+        [
+            "Stefan Król",
+            "Norbert Rak",
+            "Mira Lis",
+            "Emil Polak",
+            "Ada Nowak",
+            "Zofia Kot"
+        ],
+        "server order within each group, as on web"
+    );
+}
+
+#[test]
+fn narrow_drawer_takes_most_of_the_window_with_touch_sized_buttons() {
+    for (w, width) in [(320, 232), (680, 408)] {
+        let s = people(w, 700);
+        assert_eq!(s.geometry.roster.width, width);
+        assert_eq!(s.roster_top(), 56);
+        let more = rect(&s, Control::PersonMore(1));
+        assert_eq!((more.width, more.height), (44, 44));
+    }
+    let s = people(1440, 900);
+    assert_eq!(s.roster_top(), 52);
+    let more = rect(&s, Control::PersonMore(1));
+    assert_eq!((more.width, more.height), (32, 32));
 }
 
 #[test]
@@ -556,10 +588,9 @@ fn message_authors_raise_the_generic_menu() {
     assert!(s.shell.menu.is_none());
 }
 
-#[test]
-fn rail_participants_open_the_menu_for_everyone() {
+/// Puts both voice rooms of the voice fixture into the rail.
+fn rail(s: &mut ChatScene) {
     use stellarr_client::chat_ops::admin::{self, order::Layout};
-    let mut s = people(1440, 900);
     let rooms = [
         ("ogólny", "text"),
         ("Przy ognisku", "voice"),
@@ -585,6 +616,12 @@ fn rail_participants_open_the_menu_for_everyone() {
         }),
         &["ogólny".into(), "nocne-wypady".into()],
     );
+}
+
+#[test]
+fn rail_participants_open_the_menu_for_everyone() {
+    let mut s = people(1440, 900);
+    rail(&mut s);
     assert!(
         !s.controls()
             .iter()
@@ -598,4 +635,94 @@ fn rail_participants_open_the_menu_for_everyone() {
         (menu.id.as_str(), menu.origin),
         ("Norbert Rak", Origin::Seat)
     );
+}
+
+#[test]
+fn moderators_reach_seats_by_pointer_and_menu_key() {
+    let mut s = people(1440, 900);
+    moderator(&mut s);
+    rail(&mut s);
+    right_click(&mut s, Control::Occupant(0, 0));
+    let menu = s.shell.menu.as_ref().expect("seat menu");
+    assert_eq!((menu.id.as_str(), menu.origin), ("Mira Lis", Origin::Seat));
+    s.event(Event::Key(Key::Escape), 0);
+    assert_eq!(s.focus.focused, Some(Control::Occupant(0, 0)));
+    s.focus.focused = Some(Control::Occupant(0, 1));
+    s.event(Event::Key(Key::Menu), 0);
+    assert!(s.menu_for("Norbert Rak"));
+    walk_to(&mut s, I::KickChannel);
+    s.event(Event::Key(Key::Enter), 0);
+    s.event(Event::Key(Key::Up), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(_, Op::Admin(Request::VoiceMembers(Some(change)))))
+            if change.member.user_id == "Norbert Rak" && change.to.is_none()
+    ));
+}
+
+#[test]
+fn menu_keys_jump_wrap_slide_and_scroll_blur_or_resize_close() {
+    let mut s = people(1440, 900);
+    s.voice.as_mut().unwrap().current = Some(0);
+    right_click(&mut s, Control::Person(2));
+    s.event(Event::Key(Key::End), 0);
+    assert_eq!(cursor(&s), Some(Slot::Item(I::Block)));
+    s.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(cursor(&s), Some(Slot::Volume));
+    s.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(cursor(&s), Some(Slot::Item(I::Block)));
+    s.event(Event::Key(Key::Home), 0);
+    assert_eq!(cursor(&s), Some(Slot::Volume));
+    let t = s
+        .menu_layout(s.shell.menu.as_ref().unwrap())
+        .unwrap()
+        .track
+        .unwrap();
+    let mid = t.y + t.height as i32 / 2;
+    s.event(Event::Move(t.x, mid), 0);
+    s.event(Event::Down, 0);
+    assert_eq!(s.menu_volume("Mira Lis"), Some(0));
+    s.event(Event::Move(t.x + t.width as i32 / 2, mid), 0);
+    assert_eq!(s.menu_volume("Mira Lis"), Some(100));
+    s.event(Event::Move(t.x + t.width as i32 + 40, mid), 0);
+    s.event(Event::Up, 0);
+    assert_eq!(s.menu_volume("Mira Lis"), Some(200));
+    assert!(s.menu_for("Mira Lis") && s.take_action().is_none());
+    s.event(Event::Key(Key::Down), 0);
+    s.event(Event::Text(" ".into()), 0);
+    assert!(s.shell.menu.is_none());
+    assert_eq!(
+        s.shell.card.as_ref().map(|c| c.id.as_str()),
+        Some("Mira Lis")
+    );
+    for close in [Event::Scroll(1), Event::Blur] {
+        let mut s = people(1440, 900);
+        right_click(&mut s, Control::Person(1));
+        s.event(close, 0);
+        assert!(s.shell.menu.is_none());
+    }
+    let mut s = people(1440, 900);
+    right_click(&mut s, Control::Person(1));
+    s.resize(1280, 800);
+    assert!(s.shell.menu.is_none());
+}
+
+#[test]
+fn menu_stays_inside_small_windows_and_scrolls_to_its_cursor() {
+    for (w, h) in [(320, 700), (680, 680), (320, 220), (1440, 300)] {
+        let mut s = people(w, h);
+        s.voice.as_mut().unwrap().current = Some(0);
+        moderator(&mut s);
+        s.activate(Control::PersonMore(2));
+        assert!(s.menu_for("Mira Lis"), "{w}x{h}");
+        for _ in 0..9 {
+            let l = s.menu_layout(s.shell.menu.as_ref().unwrap()).unwrap();
+            let window = Rect::new(0, 0, w, h);
+            assert_eq!(l.rect.intersection(window), Some(l.rect), "{w}x{h}");
+            let (r, _) = l.rows.iter().find(|(_, slot)| *slot == cursor(&s)).unwrap();
+            assert_eq!(r.intersection(l.rect), Some(*r), "{w}x{h}");
+            s.event(Event::Key(Key::Down), 0);
+        }
+    }
 }

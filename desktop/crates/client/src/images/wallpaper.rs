@@ -140,3 +140,29 @@ fn private_layers_are_bounded_and_blurred() {
     assert!(wall.layers.iter().map(|f| f.rgba.len()).sum::<usize>() <= 6 * 1024 * 1024);
     assert_ne!(wall.layers[1].rgba, wall.layers[6].rgba);
 }
+
+#[test]
+fn account_refresh_reads_developer_mode() {
+    let account = |preferences: serde_json::Value| -> Account {
+        serde_json::from_value(serde_json::json!({
+            "id": "a",
+            "displayName": "Ada",
+            "customStatus": "",
+            "bio": "",
+            "pronouns": "",
+            "preferences": preferences,
+        }))
+        .unwrap()
+    };
+    let developer = |a: &Account| match Refresh::account(a) {
+        Refresh::Known(_, _, developer, _) => developer,
+        Refresh::Account => unreachable!(),
+    };
+    assert!(developer(&account(
+        serde_json::json!({"developerMode": true})
+    )));
+    assert!(!developer(&account(
+        serde_json::json!({"developerMode": "yes"})
+    )));
+    assert!(!developer(&account(serde_json::json!({}))));
+}

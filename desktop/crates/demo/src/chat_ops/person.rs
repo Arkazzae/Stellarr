@@ -156,6 +156,10 @@ impl ChatScene {
         } else {
             String::new()
         };
+        // The menu opens only with no sheet up, so a thread destination is a
+        // leftover and must not wrap the request into a thread post.
+        self.tools.thread = None;
+        self.tools.thread_row = None;
         self.tools.show(title, &hint, rows);
         self.tools.choices.pop();
         self.tools.deed = true;

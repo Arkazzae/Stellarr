@@ -87,7 +87,7 @@ pub(crate) struct Layout {
     pub rect: Rect,
     /// Rows in paint order; `None` is a rule between groups.
     pub rows: Vec<(Rect, Option<Slot>)>,
-    track: Option<Rect>,
+    pub track: Option<Rect>,
 }
 
 impl ChatScene {
@@ -287,6 +287,16 @@ impl ChatScene {
             let h = if e.is_some() { item_h } else { 11 };
             rows.push((Rect::new(x, y, inner, h), e.map(Slot::Item)));
             y += h as i32;
+        }
+        // In a window shorter than the menu the rows scroll to keep the
+        // cursor in view; paint and hits stay inside the menu.
+        let bottom = rect.y + rect.height as i32 - pad;
+        let shift = rows
+            .iter()
+            .find(|(_, s)| *s == Some(menu.cursor))
+            .map_or(0, |(r, _)| (r.y + r.height as i32 - bottom).max(0));
+        for r in rows.iter_mut().map(|(r, _)| r).chain(track.as_mut()) {
+            r.y -= shift
         }
         Some(Layout { rect, rows, track })
     }
@@ -531,7 +541,7 @@ impl ChatScene {
             let (x, y) = p?;
             l.rows
                 .iter()
-                .find(|(r, s)| s.is_some() && r.contains(x, y))
+                .find(|(r, s)| s.is_some() && r.contains(x, y) && l.rect.contains(x, y))
                 .and_then(|(_, s)| *s)
         };
         let step = |d: isize| {
@@ -673,6 +683,9 @@ impl ChatScene {
         s.rounded(shade, 10, Color::rgba(0, 0, 0, 90));
         s.rounded(r, 8, PANEL);
         s.border(r, 8, 1, LINE);
+        s.with_clip(r, |s| self.paint_menu_rows(s, menu, &l));
+    }
+    fn paint_menu_rows(&self, s: &mut Surface, menu: &Menu, l: &Layout) {
         for (row, slot) in &l.rows {
             let on = *slot == Some(menu.cursor);
             match slot {

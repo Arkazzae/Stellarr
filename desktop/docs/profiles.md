@@ -14,7 +14,7 @@ Right-click a roster row, a message author's face or name, or a participant unde
 - **Kopiuj identyfikator** appears with developer mode on.
 - In your current call, the menu for another participant starts with a volume slider from 0 to 200 % in steps of 5. It changes only your playback.
 
-Up and Down move through the items and wrap, Home and End jump to either end, and Left and Right move the slider. Enter or Space runs the selected item. Escape or the menu key closes the menu and returns focus to the row. A click outside, scrolling or resizing the window also closes it.
+Up and Down move through the items and wrap, Home and End jump to either end, and Left and Right move the slider. Enter or Space runs the selected item. Escape or the menu key closes the menu and returns focus to the row. A click outside, scrolling, resizing or leaving the window also closes it. In a window shorter than the menu, the items scroll with the selection.
 
 **Usuń ze znajomych**, **Zablokuj** and the three removals ask first, with **Anuluj** selected. Type a ban reason in the field at the top of the sheet. The person, their seat and your rights are checked again when you run an item and when you confirm. If they changed, nothing is sent and a notice asks you to open the menu again. The server checks permissions and role rank again. Friendship changes from the menu do not open the conversations panel.
 
