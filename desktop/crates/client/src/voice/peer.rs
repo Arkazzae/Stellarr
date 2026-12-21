@@ -579,6 +579,11 @@ pub(super) async fn run(
                 if !active && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
                 if target.direct && !link.directory.ready() {
                     if start.elapsed()>Duration::from_secs(60) { return Err(LOST) }
+                    // While it rings, your own sounds still play as you make them.
+                    if active && sounds.active() {
+                        devices.update(true,deaf,true)?;
+                        peer.mixer.room_audio(&devices.playback,&mut link.board,&mut sounds);
+                    }
                     continue;
                 }
                 if active{

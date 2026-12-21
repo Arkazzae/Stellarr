@@ -74,8 +74,11 @@ impl Devices {
             self.capture.lock().unwrap().clear();
         }
         if deaf && !sounding {
-            self.speaker = None;
-            self.playback.lock().unwrap().clear();
+            // The last sound plays out before the speaker closes.
+            if self.speaker.is_none() || self.playback.lock().unwrap().is_empty() {
+                self.speaker = None;
+                self.playback.lock().unwrap().clear();
+            }
         } else if self.speaker.is_none() {
             self.speaker = Some(start(
                 self.routes[1].as_deref(),
