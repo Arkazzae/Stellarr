@@ -350,8 +350,9 @@ fn a_page_paints_answers_its_room_and_hears_the_app() {
             .contains("wynik.png")
     );
     // The second of 440 Hz the stand-in sends at once goes to one game tap,
-    // made mono, which keeps its newest 200 ms at the level the page then
-    // had, and that far behind plays only the last 40 ms.
+    // in stereo, which keeps its newest 200 ms at the level the page then
+    // had, and that far behind plays only the last 40 ms, here as the call
+    // takes it, in mono.
     until(&mut c, "the sound", |_| {
         watch.audio.load(Ordering::SeqCst) == 100
     });

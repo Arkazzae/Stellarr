@@ -75,7 +75,16 @@ impl Default for Devices {
 }
 /// Asks the device thread for an open, to be answered on `answer`.
 fn asking(answer: &Sender<Answer<Opened>>, input: bool) -> impl FnMut(Request) + '_ {
-    move |request| opener::DEVICES.open(Ask { input, request }, answer)
+    move |request| {
+        opener::DEVICES.open(
+            Ask {
+                input,
+                stereo: false,
+                request,
+            },
+            answer,
+        )
+    }
 }
 /// Moves a side to the person's choice, or reopens it for `reopen`. A choice
 /// the call has already made itself, by giving way to the system's device,

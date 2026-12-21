@@ -360,9 +360,10 @@ mod tests {
                 assert!(frame.iter().all(|x| *x == 0. || (x - 0.25).abs() < 1e-6));
             }
             {
+                // The speaker plays the mono clip on both sides.
                 let mut q = played.lock().unwrap();
-                let n = q.len().min(N);
-                heard += q.drain(..n).filter(|x| *x != 0.).count();
+                let n = q.len().min(N * 2);
+                heard += q.drain(..n).step_by(2).filter(|x| *x != 0.).count();
             }
             if let Some(done) = feed.poll() {
                 break done;
@@ -372,7 +373,13 @@ mod tests {
         };
         assert_eq!(done, Ok(()));
         // What the speaker still held when the clip ended.
-        heard += played.lock().unwrap().iter().filter(|x| **x != 0.).count();
+        heard += played
+            .lock()
+            .unwrap()
+            .iter()
+            .step_by(2)
+            .filter(|x| **x != 0.)
+            .count();
         assert!(look > 30, "the clip outlasted the call");
         assert_eq!(heard, N * 60, "every sample once, wherever it went");
         assert!((feed.position() - 1.2).abs() < 1e-9);

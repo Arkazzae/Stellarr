@@ -94,6 +94,24 @@ mod tests {
     }
 
     #[test]
+    fn a_page_keeps_its_left_and_right() {
+        let mut sound = Sound::new(1.);
+        let tap = Tap::detached(Kind::Game);
+        sound.start(48_000, tap.clone());
+        let left: Vec<f32> = (0..1_920).flat_map(|_| [0.5, 0.]).collect();
+        sound.play(2, &left);
+        let mut frame = [0.; 2 * FRAME];
+        assert!(tap.mix_stereo(&mut frame));
+        assert!(
+            frame
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|pair| *pair == [0.5, 0.])
+        );
+    }
+
+    #[test]
     fn a_muted_page_or_one_at_zero_is_silent_and_comes_back() {
         let mut sound = Sound::new(0.);
         let tap = Tap::detached(Kind::Game);

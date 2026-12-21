@@ -73,7 +73,7 @@ Strona dostaje klawiaturę po kliknięciu w nią, po Tabie albo, na scenie, po E
 
 Ta wersja ma granice:
 
-- Dźwięk strony gra w mono, jak dźwięki rozmowy. W rozmowie aplikacja dokłada go do jej miksu za głośnością rozmowy, więc suwak **Głośność rozmowy** go nie zmienia, wyciszony odsłuch go nie ścisza, a tłumienie echa go słyszy. Poza rozmową gra na głośniku wybranym w ustawieniach głosu. Głośność gry strona ustawia sobie sama, jak w kliencie WWW. Wyciszenie albo zero ściszają ją także wtedy, gdy strona tej głośności nie słucha.
+- Poza rozmową dźwięk strony gra w stereo na głośniku wybranym w ustawieniach głosu. W rozmowie gra w mono, jak dźwięki rozmowy: aplikacja dokłada go do jej miksu za głośnością rozmowy, więc suwak **Głośność rozmowy** go nie zmienia, wyciszony odsłuch go nie ścisza, a tłumienie echa go słyszy. Głośność gry strona ustawia sobie sama, jak w kliencie WWW. Wyciszenie albo zero ściszają ją także wtedy, gdy strona tej głośności nie słucha.
 - Aplikacja wysyła każdy klawisz jako naciśnięcie i puszczenie naraz, więc gry, które liczą czas przytrzymania klawisza, nie działają.
 - Blokada wskaźnika, rozwijane listy `<select>` i pełny ekran, o który prosi sama strona, nie działają.
 - Obraz strony ma rozdzielczość logiczną, więc na ekranie ze skalą większą niż 1 jest rozciągany. Pole większe niż 1920 × 1080 pikseli też dostaje mniejszy obraz, rozciągnięty do pola.
