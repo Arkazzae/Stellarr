@@ -16,7 +16,7 @@ The client requests a discoverable ES256 credential. A device without storage fo
 
 ## Platform requirements and limits
 
-- **Windows x64** requires a Windows release with the [native WebAuthn API](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/). Keep Stellarr in the foreground. Windows handles credential selection, Windows Hello and supported security key prompts.
+- **Windows x64** requires 64-bit Windows 10 version 1903 or later, the first release with the [native WebAuthn API](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/). The app imports `webauthn.dll` when it starts, so it does not start at all on older versions. Keep Stellarr in the foreground. Windows handles credential selection, Windows Hello and supported security key prompts.
 - **Linux x64** requires [libfido2](https://developers.yubico.com/libfido2/Manuals/) 1.10 or later and permission to access the device. Ubuntu 22.04 users can install the runtime with `sudo apt-get install libfido2-1`. The client loads the system library on demand. A PIN is passed only to libfido2, never to the server. Linux requires exactly one attached key and a single matching account. If several credentials match, use password sign-in and the account-specific second step. Desktop password manager stores and QR-based phone handoff are unavailable in this Linux implementation.
 - Both platforms require user presence and verification. The server checks the challenge, credential, signature and account. The application stores no credential private keys. System prompts may stay open after Escape. A completed enrollment request can already have changed server state. Check the account’s methods before retrying.
 - The standalone client does not offer a native macOS backend.

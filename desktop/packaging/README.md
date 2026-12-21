@@ -2,9 +2,17 @@
 
 ## Install a release
 
-Choose the Linux AppImage, Windows per-user NSIS installer or Windows portable ZIP from the `desktop-v0.3.0` release. All three are x86-64 builds. See the [release notes](../releases/0.3.0.md) for the available features and [client guide](../README.md) for controls, sign-in and optional plaintext storage.
+There is no release yet. The first will be `desktop-v0.1.0` on the [Releases page](https://github.com/Arkazzae/Stellarr/releases), with a Linux AppImage, a Windows per-user installer, a Windows portable ZIP and `SHA256SUMS`. All three packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/README.md) covers sign-in, controls and optional plaintext storage.
 
-The downloads are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it.
+The downloads are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
+
+### Servers the client accepts
+
+The client connects to an `https://` server whose certificate comes from a public certificate authority, such as Let's Encrypt. It checks certificates against a list of public authorities built into the app, not against the system's certificate store. A self-signed certificate or one from a private authority is refused, even when the operating system trusts it.
+
+Plain `http://` works only for `localhost` and loopback addresses such as `127.0.0.1`, and only with a server that answers plain HTTP itself, such as a development API. A Stellarr server without a public certificate redirects its HTTP port to HTTPS with a self-signed certificate, so the client refuses it even on the same computer. Give the server a domain name and a public certificate first.
+
+### Linux
 
 On Linux you need glibc 2.35 or later, X11 or Wayland, graphics and keyboard support, and the ALSA shared library (`libasound.so.2`). The native file picker uses the XDG desktop portal. Install `xdg-desktop-portal` and the backend for your desktop environment if file selection fails. Drag and drop is also available.
 
@@ -23,16 +31,22 @@ chmod +x Stellarr-x86_64.AppImage
 
 If FUSE is unavailable, run `./Stellarr-x86_64.AppImage --appimage-extract-and-run`.
 
-Windows needs a compatible graphics driver and the x64 Microsoft Visual C++ runtime, including `VCRUNTIME140.dll`. The packages do not ship this DLL. If it is missing, install or repair the x64 Visual C++ Redistributable from Microsoft.
+### Windows
 
-On Windows, compare the PowerShell output with the matching line in `SHA256SUMS`. Substitute `Stellarr-Portable-x64.zip` if you chose the portable archive.
+Windows needs 64-bit Windows 10 version 1903 or later. The app imports the Windows passkey API from `webauthn.dll`, which first shipped in 1903, and Windows loads it before the app starts, so on older versions the app does not start at all. Windows also needs a compatible graphics driver and the x64 Microsoft Visual C++ runtime, including `VCRUNTIME140.dll`. The packages do not ship this DLL. If it is missing, install or repair the x64 Visual C++ Redistributable from Microsoft.
+
+In PowerShell, in the download folder, compare the output with the matching line in `SHA256SUMS`. Substitute `Stellarr-Portable-x64.zip` if you chose the portable archive.
 
 ```powershell
 Get-FileHash .\Stellarr-Setup-x64.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS
 ```
 
-Run the installer and open Stellarr Desktop from Start, or extract the portable archive and run `stellarr-desktop.exe`. Choose **Demo** to try the client offline.
+The packages are not signed, so Microsoft Defender SmartScreen can stop the installer, or `stellarr-desktop.exe` from the portable archive, with **Windows protected your PC**. Run the file only after its digest matches. Then choose **More info**, check that **App** names the file you downloaded and **Publisher** reads **Unknown publisher**, and choose **Run anyway**.
+
+The installer needs no administrator rights. It installs for the current user into `%LOCALAPPDATA%\Programs\Stellarr Desktop` and adds Stellarr Desktop to Start. Close the app before installing a newer version over it; the installer waits for it and asks you to close it if it keeps running. Remove the app through Windows Settings under Apps. The uninstaller keeps your settings in `%APPDATA%\stellarr` and the data in `%LOCALAPPDATA%\stellarr`, including the encryption keys kept on this computer, unless you tick **My settings and encryption keys**. A silent uninstall with `/S` removes them only when you add `/REMOVEDATA`.
+
+For the portable archive, extract all files and run `stellarr-desktop.exe`. Choose **Demo** to try the client offline.
 
 ## Optional video support
 
@@ -40,16 +54,26 @@ Video capture and playback use an external FFmpeg executable with libvpx. It run
 
 | Platform | Default paths | Capture support |
 | --- | --- | --- |
-| Linux | `/usr/bin/ffmpeg`, then `/usr/local/bin/ffmpeg` | V4L2 camera, default `/dev/video0`. The development build supports X11 and the XDG ScreenCast portal on Wayland or X11. |
-| Windows | `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` | Video for Windows index 0, DirectShow for named cameras and GDI for desktop capture. Window selection in the development build requires gdigrab with HWND input. |
+| Linux | `/usr/bin/ffmpeg`, then `/usr/local/bin/ffmpeg` | V4L2 camera, default `/dev/video0`. Screen capture on X11, and through the XDG ScreenCast portal on Wayland or X11. |
+| Windows | `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` | Video for Windows index 0, DirectShow for named cameras and GDI for desktop capture. Window selection requires gdigrab with HWND input. |
 
 Set `STELLARR_FFMPEG` to an absolute executable path before launch to override discovery. The client does not search PATH. To specify a camera, set `STELLARR_CAMERA` to the Linux device path or Windows DirectShow name. Check device permissions and installed capture drivers if video is unavailable.
 
-The [development media guide](../docs/media.md) covers the optional Linux GStreamer and PipeWire packages, Windows capture drivers, system audio, and privacy. These additions require a build from the development branch. The published 0.3.0 packages only support whole-desktop sharing on X11 and Windows.
+On Windows the client looks only at `STELLARR_FFMPEG` and that one path, so FFmpeg installed with winget, Chocolatey or Scoop is not found where they put it. Either copy a build with libvpx so that `ffmpeg.exe` sits at exactly `C:\Program Files\ffmpeg\bin\ffmpeg.exe`, which needs administrator rights, or point the client at your copy once and restart the app:
+
+```powershell
+setx STELLARR_FFMPEG "C:\path\to\ffmpeg.exe"
+```
+
+`setx` stores the variable for your account. Apps started after it see the value; an open Stellarr Desktop window does not.
+
+The [media guide](../docs/media.md) covers the optional Linux GStreamer and PipeWire packages, Windows capture drivers, system audio, and privacy.
 
 ## Build packages
 
-Run the commands below from `desktop/` on an x86-64 host for the target OS. Output goes to `target/dist/`. rustup uses the Rust release that [`rust-toolchain.toml`](../rust-toolchain.toml) names, as CI does, and installs it on first use. With `SOURCE_DATE_EPOCH` unset, the scripts date every packaged file from the current commit, so the same executables give the same packages. Packages use the `ship` profile: one link-time optimised unit for all crates, without symbols. It builds several minutes slower than `--release`, which tests and everyday builds keep. These packages are unsigned. The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically. Keep [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), the Outfit license and the project license with the executable. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
+Run the commands below from `desktop/` on an x86-64 host for the target OS. Output goes to `target/dist/`. rustup uses the Rust release that [`rust-toolchain.toml`](../rust-toolchain.toml) names, as CI does, and installs it on first use. With `SOURCE_DATE_EPOCH` unset, the scripts date every packaged file from the current commit, so the same executables give the same packages. Packages use the `ship` profile: one link-time optimised unit for all crates, without symbols. It builds several minutes slower than `--release`, which tests and everyday builds keep. These packages are unsigned.
+
+The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically, along with Rust crates whose licences ask to travel with the program. Every package carries [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [SONORA.txt](SONORA.txt), [OGG.txt](OGG.txt), [SYMPHONIA.txt](SYMPHONIA.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), the Outfit license (`OFL.txt`) and the project license. The AppImage adds [PULSE.txt](PULSE.txt) for the PulseAudio binding of its `stellarr-monitor` helper. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
 
 ### Linux
 
@@ -90,7 +114,7 @@ cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
 packaging/windows.ps1
 ```
 
-Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI runs `packaging/windows-test.ps1`, which checks the executable's icon, version and manifest and the ZIP, installs silently, runs the installed app's smoke test with DirectX 12, tries an update while the app runs, uninstalls with and without `/REMOVEDATA` and runs the smoke test once more on the backend the app picks itself. It installs for the current user, so run it only on a test machine.
+Extract `Stellarr-Portable-x64.zip` and run `stellarr-desktop.exe`, or use `Stellarr-Setup-x64.exe`. The installer creates a Start menu shortcut and a per-user installation in `%LOCALAPPDATA%\Programs\Stellarr Desktop`. Remove it through Windows Settings under Apps. CI builds the packages in [`desktop-packages.yml`](../../.github/workflows/desktop-packages.yml) and then runs `packaging/windows-test.ps1`. The script checks the executable's icon, version and manifest and the ZIP, installs silently, runs the installed app's smoke test with DirectX 12, tries an update while the app runs, uninstalls with and without `/REMOVEDATA` and runs the smoke test once more on the backend the app picks itself. It installs for the current user, so run it only on a test machine.
 
 To check startup on a Windows desktop with a graphics driver, run the following command and check for exit code 0.
 
@@ -99,13 +123,25 @@ To check startup on a Windows desktop with a graphics driver, run the following 
 ```
 
 
-## Release checksums
+## Release a version
 
-Copy the three finished packages into one directory. From that directory, generate the checksum file against the exact bytes being released.
+A release goes out under a new `desktop-vX.Y.Z` tag. The first is `desktop-v0.1.0`. Files of a published release are never uploaded again: a fix goes out as a new version under a new tag.
+
+1. Raise `version` in every `desktop/crates/*/Cargo.toml` to `X.Y.Z` and update `Cargo.lock` to match. The Windows executable and installer take their version from the `stellarr-desktop` crate.
+2. Write the release notes in `desktop/releases/X.Y.Z.md`. They become the text of the release, so give links as full URLs at the tag.
+3. Push the commit, let CI pass, then tag that commit and push the tag:
+
+   ```sh
+   git tag desktop-vX.Y.Z <commit>
+   git push origin desktop-vX.Y.Z
+   ```
+
+The tag starts [`desktop-release.yml`](../../.github/workflows/desktop-release.yml). It checks that every crate and the notes match the tag, builds and tests the packages from scratch as CI does, writes `SHA256SUMS`, records where each package was built, and opens a **draft** release with the three packages and `SHA256SUMS`. Nothing is public until you read the draft and publish it on the Releases page. The draft is not marked as the latest release, so the server release keeps that label unless you choose otherwise when publishing.
+
+If the tag already has a release, a draft included, the workflow stops without touching it. To redo a draft that was never published, delete the draft, which leaves the tag, and re-run the tag's workflow run from the Actions tab. A published release stays as it is: raise the versions and tag again.
+
+To check the files of a downloaded release by hand, put the three packages and `SHA256SUMS` in one directory and run the following command.
 
 ```sh
-sha256sum Stellarr-x86_64.AppImage Stellarr-Setup-x64.exe Stellarr-Portable-x64.zip > SHA256SUMS
 sha256sum --check SHA256SUMS
 ```
-
-Publish the three packages and `SHA256SUMS` together under `desktop-v0.3.0`. Use the [0.3.0 release notes](../releases/0.3.0.md) for user-facing instructions and known limits.

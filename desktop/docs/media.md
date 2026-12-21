@@ -1,6 +1,6 @@
 # Voice and video on the development branch
 
-The steps below apply to builds from `dev`. See [0.3.0](../releases/0.3.0.md) for the capabilities of the published release. The native client uses the Stellarr SFU over ICE-UDP or ICE-TCP, DTLS-SRTP and mono Opus at 48 kHz. Encrypted direct calls also use SFrame with a separate sender key and counter for each track. They require a current unlocked conversation and a matching participant. A change of key or call identity ends the call.
+The steps below apply to builds from `dev`. The native client uses the Stellarr SFU over ICE-UDP or ICE-TCP, DTLS-SRTP and mono Opus at 48 kHz. Encrypted direct calls also use SFrame with a separate sender key and counter for each track. They require a current unlocked conversation and a matching participant. A change of key or call identity ends the call.
 
 ## Connection fallback
 

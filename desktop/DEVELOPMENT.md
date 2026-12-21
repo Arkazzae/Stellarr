@@ -1,6 +1,6 @@
 # Stellarr Desktop na gałęzi dev
 
-**Stan z 20 grudnia 2026 r.** Opis obejmuje zmiany do [ae0f51886](https://github.com/Arkazzae/Stellarr/commit/ae0f518864568b1f86826c27a51e50abde99463c). Trwają prace po [wydaniu 0.3.0](releases/0.3.0.md). Klient dla Windows i Linuksa (AppImage) korzysta z Rust, winit i wgpu, bez WebView. SSO może otworzyć przeglądarkę systemową. [Porównanie z WWW](docs/parity.md) zawiera starszą macierz ekranów i późniejsze porównania na wspólnych danych. Nadal brakuje pełnej zgodności obsługi i wyglądu.
+**Stan z 20 grudnia 2026 r.** Opis obejmuje zmiany do [ae0f51886](https://github.com/Arkazzae/Stellarr/commit/ae0f518864568b1f86826c27a51e50abde99463c). Klient nie ma jeszcze wydania; pierwszym będzie `desktop-v0.1.0`. Klient dla Windows i Linuksa (AppImage) korzysta z Rust, winit i wgpu, bez WebView. SSO może otworzyć przeglądarkę systemową. [Porównanie z WWW](docs/parity.md) zawiera starszą macierz ekranów i późniejsze porównania na wspólnych danych. Nadal brakuje pełnej zgodności obsługi i wyglądu.
 
 ## Nawigacja i czat
 
