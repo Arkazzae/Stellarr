@@ -768,11 +768,11 @@ fn a_docked_channel_panel_sits_beside_a_room_activity() {
 }
 
 #[test]
-fn composer_surfaces_cover_only_a_room_activity_they_reach_into() {
+fn surfaces_cover_only_a_room_activity_they_reach_into() {
     // A surface takes the activity's input only where it is drawn over it.
     // The formatting bar sits inside the composer, under a room activity;
-    // the pickers and suggestions are drawn over a room activity and under
-    // the window.
+    // the pickers, the suggestions and a person's card are drawn over a
+    // room activity and under the window.
     #[derive(Clone, Copy, Debug)]
     enum Over {
         Format,
@@ -780,6 +780,7 @@ fn composer_surfaces_cover_only_a_room_activity_they_reach_into() {
         Gifs,
         Suggestions,
         ReaderEmoji,
+        Card,
     }
     let cases = [
         (Over::Format, Mode::Room, false),
@@ -792,6 +793,8 @@ fn composer_surfaces_cover_only_a_room_activity_they_reach_into() {
         (Over::Suggestions, Mode::Window, false),
         // The docked thread reader keeps its picker in its own column.
         (Over::ReaderEmoji, Mode::Room, false),
+        (Over::Card, Mode::Room, true),
+        (Over::Card, Mode::Window, false),
     ];
     for (over, mode, covers) in cases {
         let mut c = scene(1280);
@@ -822,6 +825,17 @@ fn composer_surfaces_cover_only_a_room_activity_they_reach_into() {
                 assert!(c.panel.docked(c.geometry.w));
                 c.emoji.open();
             }
+            // Opened from beside the answer, so it lies over the activity.
+            Over::Card => {
+                let at = choice(&c, 1);
+                c.members(vec![("u-iga".into(), "Iga".into(), true)]);
+                c.show_profile(0, Rect::new(at.x, at.y, 8, 8));
+                let card = c.card_rect().unwrap();
+                assert!(
+                    card.intersection(c.session_parts().unwrap().content)
+                        .is_some()
+                );
+            }
         }
         assert_eq!(c.activity_covered(mode), covers, "{over:?} {mode:?}");
         let pick = choice(&c, 1);
@@ -829,6 +843,21 @@ fn composer_surfaces_cover_only_a_room_activity_they_reach_into() {
         let answered = matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(_, 1))));
         assert_eq!(answered, !covers, "{over:?} {mode:?}");
     }
+    // The pill is drawn over a card too and still brings the window back.
+    let mut c = scene(1280);
+    c.open_activities(PERSONAL.into(), String::new());
+    c.take_action();
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    let hide = session_target(&c, window::Target::Minimize).unwrap();
+    click(&mut c, hide);
+    assert_eq!(c.activity_mode(), Some(Mode::Hidden));
+    let show = session_target(&c, window::Target::Show).unwrap();
+    c.members(vec![("u-iga".into(), "Iga".into(), true)]);
+    c.show_profile(0, show);
+    assert!(c.card_rect().is_some() && !c.activity_covered(Mode::Hidden));
+    click(&mut c, show);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
 }
 
 #[test]

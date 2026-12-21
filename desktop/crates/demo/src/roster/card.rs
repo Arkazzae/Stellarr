@@ -233,6 +233,12 @@ impl ChatScene {
             max_scroll: (full - h) as i32,
         }
     }
+    /// Where the open card is drawn; none while it has nobody to show.
+    pub(crate) fn card_rect(&self) -> Option<Rect> {
+        let c = self.shell.card.as_ref()?;
+        let m = self.card_person(c)?;
+        Some(self.profile_layout(c, m).rect)
+    }
     pub(crate) fn profile_ime(&self) -> Option<(i32, i32)> {
         let c = self.shell.card.as_ref()?;
         let m = self.card_person(c)?;
