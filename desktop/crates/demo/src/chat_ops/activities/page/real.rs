@@ -542,7 +542,7 @@ fn the_picture_path_per_frame() {
     use stellarr_engine::{Engine, FromHelper};
     let dir = folder("path");
     for (bw, bh) in [(1920u32, 1080u32), (3840, 2160)] {
-        let (pw, ph, k) = picture_size(bw, bh);
+        let (pw, ph, k) = picture_size(bw, bh, 1.0);
         let config = stellarr_engine::Config {
             helper: dir.join("none"),
             engine: dir.join("none"),

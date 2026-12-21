@@ -27,8 +27,9 @@ mod tests;
 pub(crate) use setup::Setup;
 
 /// The most pixels a picture has; a bigger box gets a smaller picture,
-/// stretched.
-const AREA: f64 = 1920.0 * 1080.0;
+/// stretched. Three quarters of the pictures one frame of the app may
+/// draw, so the rest of the screen keeps room for its own.
+const AREA: f64 = 2048.0 * 1536.0;
 /// How long the full-screen dock shows when the page asks to see it, and
 /// how long it then waits before it may ask again, as on the web.
 const PEEK: Duration = Duration::from_millis(2500);
@@ -62,22 +63,29 @@ pub(crate) struct Pages {
     pub(super) wake: Option<Waker>,
 }
 
-/// The picture the helper paints for a box of logical pixels: the box
-/// itself at scale 1, since the app is drawn logically and scaled to the
-/// screen. A box past 2048 a side or 1920 × 1080 in all gets a smaller
-/// picture at a matching scale, so the page's own box stays the same.
-pub(super) fn picture_size(width: u32, height: u32) -> Size {
+/// The picture the helper paints for a box of logical pixels on a display
+/// of this scale: the box at the display's own pixels, so the page is as
+/// sharp as the app around it. Past 2048 a side or `AREA` in all the
+/// picture is smaller, at a matching scale, and the page's own box stays
+/// the same.
+pub(super) fn picture_size(width: u32, height: u32, scale: f32) -> Size {
     let (width, height) = (width.max(1), height.max(1));
     let (w, h) = (f64::from(width), f64::from(height));
+    let scale = if scale.is_finite() && scale > 0.0 {
+        f64::from(scale)
+    } else {
+        1.0
+    };
     let most = f64::from(setup::MOST);
-    let k = (most / w).min(most / h).min((AREA / (w * h)).sqrt());
-    if k >= 1.0 {
-        return (width, height, 1.0);
-    }
-    let pw = ((w * k).floor() as u32).clamp(1, setup::MOST);
-    let scale = f64::from(pw) / w;
-    let ph = ((h * scale).floor() as u32).clamp(1, setup::MOST);
-    (pw, ph, scale as f32)
+    let k = scale
+        .min(most / w)
+        .min(most / h)
+        .min((AREA / (w * h)).sqrt());
+    // Whole pixels, never past the limits; the scale follows the width.
+    let pw = ((w * k + 1e-6).floor() as u32).clamp(1, setup::MOST);
+    let k = f64::from(pw) / w;
+    let ph = ((h * k + 1e-6).floor() as u32).clamp(1, setup::MOST);
+    (pw, ph, k as f32)
 }
 
 /// Why a page does not run in this app.
@@ -140,7 +148,7 @@ impl PageBody {
             caller: handle.caller(),
             pages: pages.clone(),
             run: None,
-            size: picture_size(FIRST.0, FIRST.1),
+            size: picture_size(FIRST.0, FIRST.1, 1.0),
             placed: false,
             waiting: false,
             shown: true,
@@ -387,8 +395,8 @@ impl Body for PageBody {
     fn backdrop(&self) -> Color {
         BACKDROP
     }
-    fn resize(&mut self, area: Rect, _scale: f32) {
-        self.size = picture_size(area.width, area.height);
+    fn resize(&mut self, area: Rect, scale: f32) {
+        self.size = picture_size(area.width, area.height, scale);
         if let Some(run) = &self.run {
             run.resize(self.size)
         }

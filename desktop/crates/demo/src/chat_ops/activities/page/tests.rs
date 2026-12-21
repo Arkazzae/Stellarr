@@ -188,14 +188,26 @@ pub(super) fn loaded(c: &mut ChatScene) {
 
 #[test]
 fn a_box_past_the_budget_gets_a_smaller_picture_at_the_same_page_size() {
-    assert_eq!(picture_size(1280, 720), (1280, 720, 1.0));
-    assert_eq!(picture_size(1920, 1080), (1920, 1080, 1.0));
-    assert_eq!(picture_size(0, 0), (1, 1, 1.0));
-    let (w, h, k) = picture_size(3840, 2160);
-    assert_eq!((w, h), (1920, 1080));
-    assert!((k - 0.5).abs() < 1e-6);
-    for (bw, bh) in [(2560, 1440), (5000, 400), (300, 4000), (2049, 2049)] {
-        let (w, h, k) = picture_size(bw, bh);
+    assert_eq!(picture_size(1280, 720, 1.0), (1280, 720, 1.0));
+    assert_eq!(picture_size(1920, 1080, 1.0), (1920, 1080, 1.0));
+    assert_eq!(picture_size(0, 0, 1.0), (1, 1, 1.0));
+    // At the display's pixels, as far as the budget goes.
+    assert_eq!(picture_size(960, 540, 2.0), (1920, 1080, 2.0));
+    assert_eq!(picture_size(800, 600, 1.5), (1200, 900, 1.5));
+    let (w, h, k) = picture_size(3840, 2160, 1.0);
+    assert_eq!((w, h), (2048, 1152));
+    assert!((k - 2048.0 / 3840.0).abs() < 1e-6);
+    let (w, h, _) = picture_size(1920, 1080, 2.0);
+    assert_eq!((w, h), (2048, 1152));
+    for (bw, bh, scale) in [
+        (2560, 1440, 1.0),
+        (5000, 400, 1.0),
+        (300, 4000, 1.0),
+        (2049, 2049, 1.0),
+        (1600, 1200, 1.25),
+        (1366, 768, 1.75),
+    ] {
+        let (w, h, k) = picture_size(bw, bh, scale);
         assert!(w <= setup::MOST && h <= setup::MOST, "{bw}x{bh}");
         assert!(f64::from(w) * f64::from(h) <= AREA, "{bw}x{bh}");
         // The page's own box stays what the app gave it.
@@ -781,7 +793,7 @@ fn a_hidden_page_keeps_its_picture_and_wakes_the_app_only_to_load() {
     until(&mut c, "the volume", |_| {
         pushed(&watch, 1, &[r#""volume":0.0"#])
     });
-    let first = picture_size(FIRST.0, FIRST.1);
+    let first = picture_size(FIRST.0, FIRST.1, 1.0);
     assert_eq!(*watch.size.lock().unwrap(), (first.0, first.1));
     // Shown again, it draws the picture it has at once.
     c.social.open = false;
