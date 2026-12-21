@@ -13,35 +13,16 @@ impl ChatScene {
     /// Opens the dialog and reads the public servers anew, as the web does
     /// each time it opens.
     pub(crate) fn open_discover(&mut self) {
-        if self.tools.busy {
-            self.notice(wait_first());
-            return;
+        if self.open_dialog(Scope::Discover) {
+            self.sheet_send(Wait::Directory, Op::Servers(Servers::Discover));
+            self.flush_sheet();
         }
-        let mut queue = std::mem::take(&mut self.sheet.queue);
-        if self.sheet.chat != self.active {
-            queue.clear();
-        }
-        self.close_sound();
-        self.sheet = Sheet {
-            open: true,
-            scope: Scope::Discover,
-            pane: Pane::Room,
-            chat: self.active,
-            queue,
-            kind: "text",
-            ..Sheet::default()
-        };
-        self.tools = Tools::default();
-        self.appearance.open = false;
-        self.shell.drawer = false;
-        self.shell.menu = None;
-        self.sheet_send(Wait::Directory, Op::Servers(Servers::Discover));
-        self.flush_sheet();
     }
     /// The search field's placeholder: the dialog's own words.
     pub(super) fn search_hint(&self) -> &'static str {
         match self.sheet.scope {
             Scope::Discover => web!("shell.searchServersPlaceholder"),
+            Scope::Invite => web!("invite.searchPlaceholder"),
             _ => web!("srv.members.search"),
         }
     }

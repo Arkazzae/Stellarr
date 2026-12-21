@@ -11,6 +11,7 @@ use stellarr_client::{
 use stellarr_ui::icons;
 mod cells;
 mod check;
+pub(crate) use check::local_invite;
 mod pages;
 mod pen;
 #[cfg(test)]

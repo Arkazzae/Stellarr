@@ -627,6 +627,7 @@ impl ChatScene {
         self.rail_tick(now_ms)
             | self.sheet_tick(now_ms)
             | self.sound_tick()
+            | self.invite_tick()
             | self.board_tick(now_ms)
             | self.call_tick(now_ms)
             | self.memo_tick()

@@ -1188,17 +1188,179 @@ fn preview_channel_dialogs() {
     }
 }
 
-#[test]
-fn invite_entry_point_creates_a_link_for_those_who_may() {
-    let mut s = scene(1280, 800, MEMBER, "kuba");
-    assert!(s.open_invite());
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Moderate(Task::CreateInvite)))
+/// A scene whose viewer has friends: Ala, not on the server, and Kuba,
+/// already a member.
+fn befriended(perms: &[&str]) -> ChatScene {
+    let mut s = scene(1280, 800, perms, "me");
+    s.social.list.friends = from_json(
+        r#"[{"since":null,"user":{"id":"kuba","username":"kuba","displayName":"Kuba","presence":"online"}},
+            {"since":null,"user":{"id":"ala","username":"ala","displayName":"Ala","presence":"idle"}}]"#,
+    );
+    s.roster_members(&from_json::<Vec<stellarr_client::Member>>(
+        r#"[{"id":"me","displayName":"Ja","presence":"online"},{"id":"kuba","displayName":"Kuba","presence":"online"}]"#,
     ));
-    let mut s = scene(1280, 800, &["viewChannel"], "kuba");
+    s
+}
+fn invites(url: &str, expires: Option<&str>) -> ResultView {
+    let expires = expires.map_or("null".into(), |at| format!("\"{at}\""));
+    ResultView::Moderated(Moderated::Invites(from_json(&format!(
+        r#"[{{"id":"i1","url":"{url}","uses":0,"createdByName":"Ja","expiresAt":{expires}}}]"#
+    ))))
+}
+/// The invite dialog opened with its links read.
+fn inviting(s: &mut ChatScene, answer: ResultView) {
+    assert!(s.open_invite());
+    assert_eq!(next(s), Some(Op::Moderate(Task::Invites)));
+    s.chat_result(0, answer);
+}
+fn send_buttons(s: &ChatScene) -> Vec<(String, panes::Tone)> {
+    s.blocks()
+        .into_iter()
+        .filter_map(|b| match b {
+            Block::Item { buttons, .. } => Some(buttons),
+            _ => None,
+        })
+        .flatten()
+        .filter(|b| matches!(b.act, Act::SendInvite(_)))
+        .map(|b| (b.label, b.tone))
+        .collect()
+}
+
+#[test]
+fn the_invite_dialog_is_for_those_who_manage_the_server() {
+    // Inviting alone is not enough, as on the web.
+    let mut s = scene(1280, 800, MEMBER, "kuba");
     assert!(!s.open_invite());
-    assert!(s.take_action().is_none());
+    assert!(s.take_action().is_none() && !s.sheet.open);
+    let mut s = befriended(&["manageServer"]);
+    inviting(&mut s, invites("https://stellarr.test/invite/abc", None));
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::Invite, Pane::Room))
+    );
+    assert_eq!(s.bar_text().0, "Zaproś znajomych na serwer Ognisko");
+    // The right goes away while it is open: the dialog goes with it.
+    s.composer_permissions(vec!["viewChannel".into(), "createInvite".into()]);
+    assert!(!s.sheet.open);
+}
+
+#[test]
+fn friends_get_the_servers_link_one_by_one() {
+    let mut s = befriended(&["manageServer"]);
+    inviting(
+        &mut s,
+        invites(
+            "https://stellarr.test/invite/abc",
+            Some("2999-01-01T00:00:00Z"),
+        ),
+    );
+    assert_eq!(s.bar_text().1, web!("invite.subtitle"));
+    // Those not on the server first; a member is marked, not offered.
+    let text = shown(&s);
+    let (ala, kuba) = (text.find("Ala").unwrap(), text.find("Kuba").unwrap());
+    assert!(ala < kuba && text.contains(web!("presence.idle")));
+    assert!(s.blocks().into_iter().any(|b| matches!(b,
+        Block::Item { title, tag: Some(t), buttons, .. }
+            if title == "Kuba" && t == web!("invite.alreadyMember") && buttons.is_empty())));
+    assert_eq!(s.search_hint(), web!("invite.searchPlaceholder"));
+    assert!(
+        text.contains(web!("invite.linkLabel"))
+            && text.contains("https://stellarr.test/invite/abc")
+    );
+    assert!(text.contains(web!("invite.linkNote")) && text.contains("Link wygasa za"));
+    press(&mut s, |a| matches!(a, Act::SendInvite(id) if id == "ala"));
+    assert_eq!(
+        next(&mut s),
+        Some(Op::Moderate(Task::SendInvite("i1".into(), "ala".into())))
+    );
+    assert_eq!(
+        send_buttons(&s),
+        [(web!("invite.sending").to_owned(), panes::Tone::Off)]
+    );
+    s.sheet_act(Act::SendInvite("ala".into()));
+    assert!(next(&mut s).is_none(), "one invitation at a time");
+    s.chat_result(0, ResultView::Done);
+    assert_eq!(
+        send_buttons(&s),
+        [(web!("invite.sent").to_owned(), panes::Tone::Off)]
+    );
+    s.sheet_act(Act::SendInvite("ala".into()));
+    assert!(next(&mut s).is_none(), "sent once");
+    typed(&mut s, Hit::Query, "zzz");
+    assert!(shown(&s).contains(web!("invite.noMatches")));
+    // Closing forgets who was invited.
+    s.close_server_settings();
+    inviting(&mut s, invites("https://stellarr.test/invite/abc", None));
+    assert_eq!(
+        send_buttons(&s),
+        [(web!("invite.button").to_owned(), panes::Tone::Plain)]
+    );
+    assert!(shown(&s).contains(web!("invite.expiresNever")));
+}
+
+#[test]
+fn a_link_revoked_elsewhere_is_read_again_and_can_be_made_anew() {
+    let mut s = befriended(&["manageServer"]);
+    inviting(&mut s, invites("https://stellarr.test/invite/abc", None));
+    s.sheet_act(Act::SendInvite("ala".into()));
+    assert!(next(&mut s).is_some());
+    s.chat_result(0, ResultView::Error("Zaproszenie już nie jest dostępne."));
+    assert!(shown(&s).contains(web!("invite.sendFailed")));
+    assert_eq!(next(&mut s), Some(Op::Moderate(Task::Invites)));
+    s.chat_result(0, ResultView::Moderated(Moderated::Invites(vec![])));
+    // No link: nobody can be sent one, and a new one is offered.
+    assert_eq!(
+        send_buttons(&s),
+        [(web!("invite.button").to_owned(), panes::Tone::Off)]
+    );
+    s.sheet_act(Act::SendInvite("ala".into()));
+    assert!(next(&mut s).is_none());
+    assert!(s.blocks().into_iter().any(|b| matches!(b,
+        Block::Foot(note, buttons) if note == web!("invite.noLink")
+            && buttons[0].label == web!("settings.newInvite"))));
+    press(&mut s, |a| *a == Act::CreateInvite);
+    assert_eq!(next(&mut s), Some(Op::Moderate(Task::CreateInvite)));
+    s.chat_result(0, ResultView::Error("Brak uprawnień."));
+    assert!(shown(&s).contains(web!("invite.createFailed")));
+    press(&mut s, |a| *a == Act::CreateInvite);
+    assert_eq!(next(&mut s), Some(Op::Moderate(Task::CreateInvite)));
+    s.chat_result(
+        0,
+        ResultView::Moderated(Moderated::Created(from_json(
+            r#"{"id":"i2","url":"https://stellarr.test/invite/new","uses":0,"createdByName":"Ja","expiresAt":null}"#,
+        ))),
+    );
+    let text = shown(&s);
+    assert!(
+        text.contains("https://stellarr.test/invite/new")
+            && !text.contains(web!("invite.createFailed"))
+    );
+    assert_eq!(
+        send_buttons(&s),
+        [(web!("invite.button").to_owned(), panes::Tone::Plain)]
+    );
+}
+
+#[test]
+fn the_link_is_copied_and_a_local_one_gives_its_code() {
+    let mut s = scene(1280, 800, ADMIN, "me");
+    inviting(&mut s, invites("http://localhost:8080/invite/abc", None));
+    // No friends: the dialog is the link alone.
+    assert_eq!(s.bar_text().1, web!("invite.subtitleAlone"));
+    assert!(!s.blocks().into_iter().any(|b| matches!(b, Block::Search)));
+    let text = shown(&s);
+    assert!(
+        text.contains(web!("auth.invite.codeLabel"))
+            && text.contains(web!("auth.setup.localInvite"))
+    );
+    press(&mut s, |a| matches!(a, Act::Copy(_)));
+    assert_eq!(s.take_action(), Some(Action::Copy("abc".into())));
+    assert!(button_labels(&s).contains(&web!("invite.copied").to_owned()));
+    s.sheet.inviting.copied =
+        std::time::Instant::now().checked_sub(std::time::Duration::from_secs(2));
+    assert!(s.invite_tick());
+    assert!(button_labels(&s).contains(&web!("invite.copy").to_owned()));
+    assert!(!s.invite_tick());
 }
 
 #[test]
@@ -2699,6 +2861,46 @@ fn preview_discover() {
             let mut surface = Surface::new(w, h);
             s.draw(&mut surface);
             let path = dir.join(format!("discover-{w}-{name}.ppm"));
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(out, "P6\n{w} {h}\n255\n").unwrap();
+            for p in surface.pixels().as_chunks::<4>().0 {
+                out.write_all(&p[..3]).unwrap()
+            }
+            out.flush().unwrap()
+        }
+    }
+}
+
+#[test]
+#[ignore = "writes invite dialog previews to STELLARR_PREVIEW_DIR"]
+fn preview_invite() {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    for (w, h) in [(320, 680), (680, 760), (1280, 800)] {
+        for name in ["friends", "alone", "nolink"] {
+            let mut s = if name == "alone" {
+                scene(w, h, ADMIN, "me")
+            } else {
+                befriended(&["manageServer"])
+            };
+            s.resize(w, h);
+            let answer = match name {
+                "nolink" => ResultView::Moderated(Moderated::Invites(vec![])),
+                "alone" => invites("http://localhost:8080/invite/abc", None),
+                _ => invites(
+                    "https://stellarr.test/invite/abc",
+                    Some("2999-01-01T00:00:00Z"),
+                ),
+            };
+            inviting(&mut s, answer);
+            if name == "friends" {
+                s.sheet_act(Act::SendInvite("ala".into()));
+                assert!(next(&mut s).is_some());
+                s.chat_result(0, ResultView::Done);
+            }
+            let mut surface = Surface::new(w, h);
+            s.draw(&mut surface);
+            let path = dir.join(format!("invite-{w}-{name}.ppm"));
             let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
             write!(out, "P6\n{w} {h}\n255\n").unwrap();
             for p in surface.pixels().as_chunks::<4>().0 {

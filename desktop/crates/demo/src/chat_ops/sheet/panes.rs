@@ -62,6 +62,8 @@ pub(super) enum Act {
     CloseSound,
     JoinServer(String),
     JoinInvite,
+    /// Sends the server's link to a friend.
+    SendInvite(String),
     RetryDirectory,
     CloseDialog,
     DeleteServer,
@@ -85,6 +87,8 @@ pub(super) enum Tone {
     Primary,
     Plain,
     Danger,
+    /// A button that does nothing now, such as one waiting for a link.
+    Off,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Button {
@@ -307,6 +311,9 @@ impl ChatScene {
         let s = &self.sheet;
         if s.scope == Scope::Discover {
             return self.discover_blocks();
+        }
+        if s.scope == Scope::Invite {
+            return self.invite_blocks();
         }
         let Some(c) = &s.context else {
             return vec![loading()];
@@ -1027,6 +1034,9 @@ impl ChatScene {
     }
 
     pub(super) fn sheet_act(&mut self, act: Act) {
+        if self.sheet.scope == Scope::Invite {
+            return self.invite_acts(act);
+        }
         let busy = self.sheet.busy();
         match act {
             Act::Public(public) if !busy => {

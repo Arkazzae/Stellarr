@@ -7,6 +7,7 @@ use super::*;
 mod bot_pane;
 mod directory;
 mod frame;
+mod invite;
 mod panes;
 mod preview;
 mod scope;
@@ -60,11 +61,13 @@ pub(crate) enum Scope {
     NewSection,
     /// Finding a server to join: not about the server open now.
     Discover,
+    /// Inviting friends to the server, and its link.
+    Invite,
 }
 impl Scope {
     /// The short centred dialogs, without navigation.
     fn dialog(&self) -> bool {
-        self.creates() || *self == Self::Discover
+        self.creates() || matches!(self, Self::Discover | Self::Invite)
     }
     /// The create dialogs, which have one form and no navigation.
     fn creates(&self) -> bool {
@@ -208,6 +211,10 @@ enum Wait {
     Directory,
     /// Joining a server from the directory.
     Join,
+    /// An invitation sent to a friend.
+    Send,
+    /// A new invite link.
+    Mint,
 }
 
 /// A typed form: the drafts, what is saved, and the role editor's extras.
@@ -373,6 +380,8 @@ pub(crate) struct Sheet {
     joining: Option<String>,
     /// Where the server list put the server just joined.
     joined_at: Option<usize>,
+    /// The invite dialog's progress.
+    inviting: invite::Inviting,
 }
 impl Sheet {
     /// The draft behind an input: the pane's own fields from `LOOSE` up,
@@ -450,6 +459,8 @@ impl ChatScene {
                 .collect(),
             Scope::Channel(id) => self.channel_panes(id),
             Scope::Discover => vec![Pane::Room],
+            Scope::Invite if self.can("manageServer") => vec![Pane::Room],
+            Scope::Invite => vec![],
             _ if !self.can("manageChannels") => vec![],
             Scope::Section(_) => vec![Pane::Room, Pane::Access],
             Scope::NewChannel | Scope::NewSection => vec![Pane::Room],
@@ -463,27 +474,6 @@ impl ChatScene {
             return false;
         }
         self.open_scope(Scope::Server, pane)
-    }
-    /// The rail header's invite: a new link to copy, for anyone who may
-    /// invite. False without that right.
-    pub(crate) fn open_invite(&mut self) -> bool {
-        if self.live.is_none() || !self.can("createInvite") {
-            return false;
-        }
-        if self.tools.busy {
-            self.notice(wait_first());
-            return true;
-        }
-        self.tools.show(
-            web!("common.inviteFriends"),
-            "",
-            vec![super::moderation::task(
-                web!("room.retry"),
-                Task::CreateInvite,
-            )],
-        );
-        self.choose(0);
-        true
     }
     /// Starts the sheet on `scope`. The caller checked that something on it
     /// is offered.
@@ -700,6 +690,10 @@ impl ChatScene {
         }
         let offered = self.offered();
         let Some(first) = offered.first() else {
+            if self.sheet.scope == Scope::Invite {
+                // As on the web, the dialog is gone with the right to it.
+                return self.close_server_settings();
+            }
             let message = match self.sheet.scope {
                 Scope::Server => tr!(
                     "Nie masz już dostępu do ustawień serwera.",
@@ -817,6 +811,11 @@ impl ChatScene {
         }
         let s = &mut self.sheet;
         match (wait, result) {
+            (Wait::Send | Wait::Mint, result) => self.invite_read(wait, result),
+            (Wait::List(Pane::Invites), ResultView::Error(_)) if s.scope == Scope::Invite => {
+                // Without its links the dialog offers to make one.
+                s.invites = Some(vec![]);
+            }
             (Wait::Directory | Wait::Join, ResultView::Servers(view)) => {
                 self.directory_read(wait, Ok(view))
             }

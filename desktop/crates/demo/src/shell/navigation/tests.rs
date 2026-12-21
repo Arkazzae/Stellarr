@@ -973,27 +973,24 @@ fn row_cog_and_header_invite_follow_permissions() {
         .unwrap()
         .1;
     assert_eq!(invite.x - edit.x, 36);
-    // As on the web, managing the server shows the button; creating the
-    // link also takes the right to invite, so without it nothing opens.
+    // As on the web, managing the server shows the button and opens the
+    // invite dialog, which reads the server's links first.
     s.activate(Invite);
-    assert!(s.sheet_target().is_none() && !s.tools.is_open());
-    assert!(s.take_action().is_none());
-    s.composer_permissions(vec!["manageChannels".into(), "createInvite".into()]);
-    assert!(s.controls().iter().all(|(c, _)| *c != Invite));
-    s.composer_permissions(vec![
-        "manageChannels".into(),
-        "manageServer".into(),
-        "createInvite".into(),
-    ]);
-    s.activate(Invite);
-    assert!(s.sheet_target().is_none());
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::Invite, Pane::Room))
+    );
     assert!(matches!(
         s.take_action(),
         Some(Action::Chat(
             0,
-            Op::Moderate(stellarr_client::chat_ops::moderation::Task::CreateInvite)
+            Op::Moderate(stellarr_client::chat_ops::moderation::Task::Invites)
         ))
     ));
+    s.close_server_settings();
+    s.composer_permissions(vec!["manageChannels".into(), "createInvite".into()]);
+    assert!(s.controls().iter().all(|(c, _)| *c != Invite));
+    s.composer_permissions(vec!["manageChannels".into(), "manageServer".into()]);
     // The pencil opens the server's settings on the overview.
     s.tools = Default::default();
     s.activate(Manage);

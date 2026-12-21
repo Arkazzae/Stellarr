@@ -1003,7 +1003,7 @@ impl ChatScene {
             ),
             |s| {
                 let (title, detail) = self.bar_text();
-                draw(s, tx, ty, title, title_size, INK);
+                draw(s, tx, ty, &title, title_size, INK);
                 draw(s, tx, ty + title_size as i32 + 6, detail, detail_size, DIM);
             },
         );
@@ -1081,6 +1081,7 @@ impl ChatScene {
                             Tone::Primary => (if hot { tint(c[7], 10) } else { BRAND }, ON_BRAND),
                             Tone::Plain => (tint(c[1], if hot { 13 } else { 8 }), INK),
                             Tone::Danger => (tint(c[1], if hot { 13 } else { 8 }), RED),
+                            Tone::Off => (tint(c[1], 5), DIM),
                         };
                         s.rounded(*r, 8, bg);
                         s.with_clip(*r, |s| {

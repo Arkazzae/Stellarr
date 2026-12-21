@@ -298,7 +298,14 @@ impl ChatScene {
         }
     }
     /// The bar's title and detail.
-    pub(super) fn bar_text(&self) -> (&'static str, &'static str) {
+    pub(super) fn bar_text(&self) -> (String, &'static str) {
+        if self.sheet.scope == Scope::Invite {
+            return (self.invite_title(), self.invite_detail());
+        }
+        let (title, detail) = self.bar_words();
+        (title.into(), detail)
+    }
+    fn bar_words(&self) -> (&'static str, &'static str) {
         let s = &self.sheet;
         let voice = matches!(&s.scope, Scope::Channel(id)
             if s.context.as_deref().and_then(|c| room(c, id)).is_some_and(|r| r.kind == "voice"));
