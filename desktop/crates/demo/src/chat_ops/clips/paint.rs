@@ -106,17 +106,12 @@ impl ChatScene {
         s: &mut Surface,
         f: &Attachment,
         key: Option<(usize, usize)>,
-        x: i32,
-        y: i32,
-        w: u32,
+        card: Rect,
     ) -> bool {
-        let Some((cw, ch)) = card_size(f, w) else {
-            return false;
-        };
-        let card = Rect::new(x, y, cw, ch);
         match plays(f) {
             Some(Kind::Video) => self.paint_clip_video(s, f, key, card),
-            _ => self.paint_clip_sound(s, f, key, card),
+            Some(Kind::Sound) => self.paint_clip_sound(s, f, key, card),
+            None => return false,
         }
         true
     }

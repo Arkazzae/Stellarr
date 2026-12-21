@@ -291,12 +291,7 @@ impl ChatScene {
                         draw(s, x, end + 1, web!("message.edited"), 11, DIM)
                     }
                 }
-                self.draw_extra(
-                    s,
-                    i,
-                    x,
-                    row_top + h as i32 - style.pad as i32 - msg.extra_height(g.column()) as i32,
-                );
+                self.draw_extra(s, i);
                 self.paint_reaction_chips(s, i);
                 if let Some(r) = self.more_rect(i) {
                     let dots = Rect::new(r.x + 6, r.y + 6, 32, 32);

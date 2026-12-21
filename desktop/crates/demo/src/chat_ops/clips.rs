@@ -8,7 +8,7 @@ use stellarr_client::chat_ops::Attachment;
 use stellarr_client::media::{self, Clip, Kind, Route, clock};
 mod paint;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// The web's card width, `--att-w`.
 const CARD: u32 = 420;
@@ -209,7 +209,7 @@ fn time_of_total(current: f64, total: &str) -> String {
     tr_fmt!("{} z {}", "{} of {}", "{} von {}", clock(current), total)
 }
 
-fn download_label(name: &str) -> String {
+pub(super) fn download_label(name: &str) -> String {
     tr_fmt!("Pobierz {}", "Download {}", "{} herunterladen", name)
 }
 
@@ -247,19 +247,17 @@ impl ChatScene {
             .rev()
             .find(|(_, r)| r.contains(x, y))
     }
-    /// A press at `(x, y)` on the file drawn at `(left, top)` in a column
-    /// `w` wide: none when the file has no player, else the part pressed, if
-    /// any, and where along it.
+    /// A press at `(x, y)` on the file drawn at `card`: none when the file
+    /// has no player, else the part pressed, if any, and where along it.
     pub(crate) fn clip_hit(
         &self,
         f: &Attachment,
-        (left, top): (i32, i32),
-        w: u32,
+        card: Rect,
         (x, y): (i32, i32),
     ) -> Option<Option<(Part, f64)>> {
-        let (cw, ch) = card_size(f, w)?;
+        plays(f)?;
         Some(
-            self.clip_part_at(f, Rect::new(left, top, cw, ch), x, y)
+            self.clip_part_at(f, card, x, y)
                 .map(|(part, r)| (part, along(r, x))),
         )
     }
@@ -289,22 +287,15 @@ impl ChatScene {
         if !m.attachments.iter().any(|f| plays(f).is_some()) {
             return vec![];
         }
-        let g = &self.geometry;
-        let w = g.column();
-        let x = g.viewport.x + g.padding() + 52;
-        let mut y = self.row_y(i) + self.room().timeline.height(i) as i32
-            - self.appearance.style.pad as i32
-            - row.extra_height(w) as i32
-            + m.poll.as_ref().map_or(0, |p| cards::poll_height(p) as i32)
-            + row.preview_height(w) as i32;
-        let mut out = vec![];
-        for (n, f) in m.attachments.iter().enumerate() {
-            if let Some((cw, ch)) = card_size(f, w) {
-                out.push((n, Rect::new(x, y, cw, ch)));
-            }
-            y += cards::file_height(f, w) as i32;
-        }
-        out
+        let area = self.material(i);
+        row.parts(area.width, self.appearance.style)
+            .filter(|p| plays(&m.attachments[p.first]).is_some())
+            .map(|p| {
+                let r = p.rect;
+                let card = Rect::new(area.x + r.x, area.y + r.y, r.width, r.height);
+                (p.first, card)
+            })
+            .collect()
     }
     /// The players' parts in channel row `i`, for the pointer and the
     /// keyboard.

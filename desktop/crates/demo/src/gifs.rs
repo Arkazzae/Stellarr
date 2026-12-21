@@ -26,8 +26,9 @@ pub(super) struct Browser {
     pending: Option<String>,
     visible: HashMap<String, Clip>,
 }
+/// A picture on show, an animated one at its present frame.
 #[derive(Default)]
-struct Clip {
+pub(crate) struct Clip {
     picture: Option<Picture>,
     index: usize,
     next: Option<u64>,
@@ -36,7 +37,7 @@ struct Clip {
 }
 static CLIPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 impl Clip {
-    fn new(picture: Option<Picture>) -> Self {
+    pub(crate) fn new(picture: Option<Picture>) -> Self {
         Self {
             picture,
             serial: CLIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -45,6 +46,12 @@ impl Clip {
     }
     fn frame(&self) -> Option<&stellarr_client::images::Frame> {
         self.picture.as_ref()?.frames.get(self.index)
+    }
+    pub(crate) fn shape(&self) -> Option<(u32, u32)> {
+        self.frame().map(|f| (f.width, f.height))
+    }
+    pub(crate) fn next(&self) -> Option<u64> {
+        self.next
     }
     fn picture<'a>(
         &self,
@@ -84,14 +91,14 @@ impl Clip {
             s.kept_bitmap(dst, picture, false);
         });
     }
-    fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         self.picture
             .iter()
             .flat_map(|p| &p.frames)
             .map(|f| f.rgba.len())
             .sum()
     }
-    fn tick(&mut self, now: u64) {
+    pub(crate) fn tick(&mut self, now: u64) {
         if let Some(p) = &self.picture
             && p.frames.len() > 1
             && self.next.is_none_or(|t| t <= now)
@@ -106,6 +113,10 @@ impl Clip {
 impl Browser {
     pub(super) fn active_provider(&self) -> Option<&Provider> {
         self.provider.as_ref().filter(|_| self.enabled)
+    }
+    /// Whether nobody sees the window.
+    pub(super) fn hidden(&self) -> bool {
+        self.hidden
     }
     pub(super) fn open(&self) -> bool {
         self.picker.is_some()

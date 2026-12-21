@@ -278,26 +278,14 @@ impl ChatScene {
     }
     pub(super) fn preview_rects(&self, i: usize) -> impl Iterator<Item = (Control, Rect)> + '_ {
         let row = &self.room().messages[i];
-        let g = &self.geometry;
-        let w = g.column();
-        let x = g.viewport.x + g.padding() + 52;
-        let mut y = if row.cards().is_empty() {
-            0
+        let area = if row.cards().is_empty() {
+            Rect::default()
         } else {
-            let m = row.wire().unwrap();
-            self.row_y(i) + self.room().timeline.height(i) as i32
-                - self.appearance.style.pad as i32
-                - row.extra_height(w) as i32
-                + m.poll
-                    .as_ref()
-                    .map_or(0, |p| chat_ops::cards::poll_height(p) as i32)
+            self.material(i)
         };
-        row.cards().iter().enumerate().map(move |(n, c)| {
-            let l = c.layout(w);
-            let r = Rect::new(x, y + 6, l.width, l.height);
-            y += l.height as i32 + 6;
-            (Control::Preview(i, n), r)
-        })
+        row.card_rects(area)
+            .enumerate()
+            .map(move |(n, (_, r))| (Control::Preview(i, n), r))
     }
     pub(super) fn draw_previews(
         &self,
@@ -305,15 +293,12 @@ impl ChatScene {
         row: &Row,
         channel_index: Option<usize>,
         area: Rect,
-    ) -> u32 {
-        let mut dy = 0;
+    ) {
         for (n, (card, r)) in row.card_rects(area).enumerate() {
             if channel_index.is_none() || r.intersection(self.geometry.viewport).is_some() {
                 card.paint(self, s, channel_index.map(|i| Control::Preview(i, n)), r)
             }
-            dy += r.height + 6;
         }
-        dy
     }
 }
 impl Row {

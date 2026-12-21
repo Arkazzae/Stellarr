@@ -23,11 +23,11 @@ impl Reader {
     }
     /// Message `n`'s chips where they are drawn: at the foot of what is
     /// under its text, wrapped at the column as in the channel.
-    pub(super) fn chips(&self, b: Rect, n: usize) -> Vec<Rect> {
+    pub(super) fn chips(&self, b: Rect, n: usize, style: Type) -> Vec<Rect> {
         let Some(row) = self.rows.get(n) else {
             return vec![];
         };
-        let area = self.extra(b, n);
+        let area = self.extra(b, n, style);
         let column = column(b);
         let top = area.y + area.height as i32 - row.chip_height(column) as i32;
         row.chip_layout(column)
@@ -114,7 +114,11 @@ impl ChatScene {
             return None;
         }
         let n = t.row_at(b, y)?;
-        if let Some(k) = t.chips(b, n).iter().position(|r| r.contains(x, y)) {
+        if let Some(k) = t
+            .chips(b, n, self.appearance.style)
+            .iter()
+            .position(|r| r.contains(x, y))
+        {
             return Some((n, Some(Part::Chip(k as u8))));
         }
         if let Some(part) = t.edit_part(b, n, x, y) {
@@ -200,7 +204,7 @@ impl ChatScene {
     pub(super) fn paint_thread_chips(&self, s: &mut Surface, b: Rect, t: &Reader, n: usize) {
         let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
         let chips = t
-            .chips(b, n)
+            .chips(b, n, self.appearance.style)
             .into_iter()
             .enumerate()
             .map(|(k, r)| (r, pointed == Some(Part::Chip(k as u8)), false));

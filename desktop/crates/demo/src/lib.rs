@@ -90,6 +90,9 @@ struct Row {
     grouped: bool,
     /// The message being rewritten where it sits.
     edit: Option<Box<transcript::Editing>>,
+    /// What its pictures turned out to be, by file, where the message does
+    /// not say or says wrong.
+    measured: Vec<(String, chat_ops::parts::Shape)>,
     /// The first row while older history exists: the older-history button
     /// sits over it (`.tr-older`).
     band: bool,
@@ -196,7 +199,7 @@ impl Row {
                 self.body_height(column, self.body_type(style)) + if self.edited { 18 } else { 0 }
             }
         };
-        self.body_top(style) + body + self.extra_height(column) + style.pad
+        self.body_top(style) + body + self.extra_height(column, style) + style.pad
     }
 }
 
@@ -388,8 +391,11 @@ impl ChatScene {
         next.viewport.height = next.viewport.height.saturating_sub(strip);
         let chips = self.chip_strip_at(next.field, height, self.compact_composer(&next));
         next.viewport.height = next.viewport.height.saturating_sub(chips.height);
+        // The web's `max-width: 767px`: a phone's galleries have two columns.
+        let narrow = width < 768;
+        let turned = std::mem::replace(&mut self.appearance.style.narrow, narrow) != narrow;
         for room in &mut self.rooms {
-            if next.column() != self.geometry.column() {
+            if turned || next.column() != self.geometry.column() {
                 let heights: Vec<_> = room
                     .messages
                     .iter()
@@ -832,6 +838,7 @@ impl ChatScene {
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);
+        self.tick_stills(now_ms);
         // The settings' checks bring a level and a picture as they run, and
         // the devices they show come and go.
         self.follow_voice_pane();

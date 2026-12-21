@@ -3,11 +3,14 @@ mod banner;
 pub mod emoji;
 pub use banner::{Scene, default_banner, default_scene};
 pub(crate) mod gallery;
+pub mod placeholder;
+pub(crate) mod stills;
 pub(crate) mod wallpaper;
 use super::{Event, Output, http::Api};
 pub use gallery::{Frame, Photo, PhotoResult, Picture};
 use image::{ImageReader, Limits};
 use std::{collections::VecDeque, io::Cursor};
+pub use stills::Wants;
 use tokio::sync::mpsc;
 pub use wallpaper::Wallpaper;
 

@@ -6,6 +6,7 @@ mod list;
 pub(crate) mod materials;
 mod threads;
 pub(crate) use list::Target;
+pub(crate) use materials::{bytes, extension};
 use std::sync::Arc;
 use stellarr_client::{
     Message as Wire,

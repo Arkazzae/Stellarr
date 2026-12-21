@@ -106,6 +106,9 @@ pub struct Attachment {
     pub width: Option<i64>,
     #[serde(default)]
     pub height: Option<i64>,
+    /// A blurred stand-in for a picture until its file is in, in base64.
+    #[serde(default)]
+    pub placeholder: Option<String>,
     #[serde(default)]
     pub duration_seconds: Option<Seconds>,
     /// A frame the uploader took from a video, as `/assets/{id}/poster`.
@@ -220,6 +223,7 @@ impl Message {
                         + a.content_type.len()
                         + a.preview_url.as_ref().map_or(0, String::len)
                         + a.poster_url.as_ref().map_or(0, String::len)
+                        + a.placeholder.as_ref().map_or(0, String::len)
                 })
                 .sum::<usize>()
             + self.embeds.iter().map(Embed::weight).sum::<usize>()

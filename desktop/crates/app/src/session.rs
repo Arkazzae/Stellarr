@@ -76,6 +76,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Gif(_)
         | Update::Presence(..)
         | Update::Direct(_)
+        | Update::Still(..)
         | Update::Error(_) => Cause::Room,
         Update::Voice(_)
         | Update::Alerts(_)
@@ -95,6 +96,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Social(_)
         | Update::EmojiImages(_)
         | Update::Image(..)
+        | Update::Wants(_)
         | Update::Browser(_)
         | Update::Challenge(_)
         | Update::ChallengeWithKey(_)
@@ -1846,6 +1848,16 @@ impl Session {
                     chat.image(url, w, h, rgba);
                 }
             }
+            Update::Wants(wants) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.picture_wants(wants);
+                }
+            }
+            Update::Still(path, picture) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.still(path, picture);
+                }
+            }
             Update::SwitchFailed => {
                 self.switching = false;
                 self.created_after = None;
@@ -2062,6 +2074,7 @@ fn what_only_the_rooms_show_leaves_the_stage_window_be() {
         Update::Presence("u".into(), "idle".into()),
         Update::Sent("m".into()),
         Update::ThreadMetadata("c".into(), "m".into()),
+        Update::Still("/assets/a".into(), None),
         Update::Error("busy"),
     ] {
         assert_eq!(reach(&update), Some(Cause::Room), "{update:?}");

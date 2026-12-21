@@ -109,6 +109,7 @@ fn row(author: usize, time: String, body: String, likes: u32) -> Row {
         edited: false,
         grouped: false,
         edit: None,
+        measured: vec![],
         band: false,
     }
 }

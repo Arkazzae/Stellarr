@@ -866,9 +866,9 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
         let b = c.thread_body();
         let t = c.panel.reader.as_ref().unwrap();
-        let poll = t.extra(b, 0);
-        let file = t.extra(b, 1);
-        let card = t.extra(b, 2);
+        let poll = t.extra(b, 0, c.appearance.style);
+        let file = t.extra(b, 1, c.appearance.style);
+        let card = t.extra(b, 2, c.appearance.style);
         let avatar = t.at(b, 1) + 20;
         assert!(c.room().messages.is_empty());
         click(&mut c, poll.x + 8, poll.y + 110);
@@ -879,7 +879,11 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         click(&mut c, file.x + 8, file.y + 80);
         assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::React(id,_,false))) if id=="1"));
         c.chat_result(0, ResultView::Done);
-        click(&mut c, file.x + file.width as i32 - 20, file.y + 30);
+        click(
+            &mut c,
+            file.x + file.width.min(420) as i32 - 24,
+            file.y + 38,
+        );
         assert!(
             matches!(c.take_action(),Some(Action::Chat(0,Op::Download(id,f))) if id=="1"&&f=="plan")
         );
@@ -895,7 +899,12 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
         // A chip is a toggle whoever reads it, as the web's: the server
         // decides who may react.
         c.composer_permissions(vec!["viewChannel".into()]);
-        let second = c.panel.reader.as_ref().unwrap().chips(b, 1)[1];
+        let second = c
+            .panel
+            .reader
+            .as_ref()
+            .unwrap()
+            .chips(b, 1, c.appearance.style)[1];
         click(&mut c, second.x + 5, second.y + 4);
         assert!(
             matches!(c.take_action(),Some(Action::Chat(0,Op::React(id,e,true))) if id=="1" && e=="👍")
@@ -911,13 +920,15 @@ fn changes_cancel_row_clicks_and_stale_dialogs() {
     c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
     let b = c.thread_body();
     let t = c.panel.reader.as_ref().unwrap();
-    let a = t.extra(b, 1);
+    let a = t.extra(b, 1, c.appearance.style);
     c.event(Event::Move(a.x + 2, a.y + 82), 0);
     c.event(Event::Down, 0);
     c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
     c.event(Event::Up, 0);
     assert!(c.take_action().is_none());
-    click(&mut c, a.x + 2, a.y + 5);
+    // The phone's dots raise the message's actions.
+    let dots = c.panel.reader.as_ref().unwrap().more(b, 1);
+    click(&mut c, dots.x + 20, dots.y + 16);
     assert!(c.tools.is_open());
     c.thread_changed(0, ThreadChange::Removed("1".into()));
     select(&mut c, 0);
@@ -974,6 +985,8 @@ fn only_open_thread_metadata_invalidates_and_deletion_closes_detached_image() {
     load(&mut c, true, 2);
     let mut data = rich_rows(2);
     data[1].attachments[0].content_type = "image/png".into();
+    data[1].attachments[0].width = Some(640);
+    data[1].attachments[0].height = Some(480);
     c.thread_result(ResultView::Thread("0".into(), data));
     c.thread_metadata(1, "1");
     c.thread_metadata(0, "other");
@@ -982,7 +995,12 @@ fn only_open_thread_metadata_invalidates_and_deletion_closes_detached_image() {
         c.thread_metadata(0, "1")
     }
     assert!(c.panel.reader.as_ref().unwrap().dirty && c.threads.stale.is_empty());
-    let a = c.panel.reader.as_ref().unwrap().extra(c.thread_body(), 1);
+    let a = c
+        .panel
+        .reader
+        .as_ref()
+        .unwrap()
+        .extra(c.thread_body(), 1, c.appearance.style);
     click(&mut c, a.x + 5, a.y + 20);
     assert!(c.gallery_open() && matches!(c.take_action(), Some(Action::Photo(_))));
     c.thread_changed(0, ThreadChange::Removed("1".into()));
@@ -1015,17 +1033,12 @@ fn response_controls_match_in_channel_and_thread() {
     );
     let g = &c.geometry;
     let x = g.viewport.x + g.padding() + 52;
-    let w = g.column().min(480);
-    let y = |n: usize| {
-        c.row_y(n) + c.room().timeline.height(n) as i32
-            - c.appearance.style.pad as i32
-            - c.room().messages[n].extra_height(w) as i32
-    };
-    let (poll, file) = (y(0), y(1));
+    let w = g.column().min(420);
+    let (poll, file) = (c.material(0).y, c.material(1).y);
     click(&mut c, x + 30, poll + 110);
     assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,v))) if id=="0"&&v==vec![2]));
     c.chat_result(0, ResultView::Done);
-    click(&mut c, x + w as i32 - 22, file + 26);
+    click(&mut c, x + w as i32 - 24, file + 38);
     assert!(
         matches!(c.take_action(),Some(Action::Chat(0,Op::Download(id,f))) if id=="1"&&f=="plan")
     );
@@ -1043,8 +1056,8 @@ fn thread_voice_playback_and_ended_poll_are_scoped() {
     c.thread_result(ResultView::Thread("0".into(), list));
     let t = c.panel.reader.as_ref().unwrap();
     let b = c.thread_body();
-    let poll = t.extra(b, 0);
-    let audio = t.extra(b, 1);
+    let poll = t.extra(b, 0, c.appearance.style);
+    let audio = t.extra(b, 1, c.appearance.style);
     click(&mut c, poll.x + 16, poll.y + 75);
     assert!(c.tools.is_open() && c.take_action().is_none());
     c.event(Event::Key(Key::Escape), 0);
@@ -1059,7 +1072,12 @@ fn poll_end_requires_the_author_and_confirmation() {
     load(&mut c, true, 1);
     let mut list = rich_rows(1);
     c.thread_result(ResultView::Thread("0".into(), list.clone()));
-    let a = c.panel.reader.as_ref().unwrap().extra(c.thread_body(), 0);
+    let a = c
+        .panel
+        .reader
+        .as_ref()
+        .unwrap()
+        .extra(c.thread_body(), 0, c.appearance.style);
     let (x, y) = (a.x + a.width as i32 - 25, a.y + 190);
     click(&mut c, x, y);
     assert!(c.tools.is_open() && c.take_action().is_none());

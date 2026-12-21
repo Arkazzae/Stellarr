@@ -10,6 +10,7 @@ mod attachments;
 mod board;
 pub(crate) mod cards;
 mod clips;
+pub(crate) mod parts;
 pub(crate) use clips::{Clips, Part as ClipPart, plays};
 mod form;
 mod integration;
@@ -34,20 +35,15 @@ impl Row {
     pub(super) fn wire(&self) -> Option<&Arc<Wire>> {
         self.remote.as_ref()?.raw.as_ref()
     }
-    /// The poll, the previews and the files under the message's text.
-    pub(super) fn material_height(&self, column: u32) -> u32 {
+    /// The previews, the files and the poll under the message's text.
+    pub(super) fn material_height(&self, column: u32, style: Type) -> u32 {
         let Some(m) = self.wire() else { return 0 };
-        self.preview_height(column)
-            + m.attachments
-                .iter()
-                .map(|f| cards::file_height(f, column))
-                .sum::<u32>()
-            + m.poll.as_ref().map_or(0, cards::poll_height)
+        self.files_height(column, style) + m.poll.as_ref().map_or(0, cards::poll_height)
     }
     /// Everything under the message's text in the channel: its material,
     /// then the reaction chips.
-    pub(super) fn extra_height(&self, column: u32) -> u32 {
-        self.material_height(column) + self.chip_height(column)
+    pub(super) fn extra_height(&self, column: u32, style: Type) -> u32 {
+        self.material_height(column, style) + self.chip_height(column)
     }
 }
 fn reactions() -> [(&'static str, &'static str); 9] {
@@ -757,6 +753,9 @@ impl ChatScene {
             return;
         };
         if !self.tools.busy && self.panel_unpin_result(i, &result) {
+            return;
+        }
+        if !self.tools.busy && self.saving_result(&result) {
             return;
         }
         if !self.tools.busy && self.entry_quiet_result(i, &result) {
@@ -1674,10 +1673,22 @@ impl ChatScene {
             );
         });
     }
-    pub(super) fn draw_extra(&self, s: &mut Surface, i: usize, x: i32, y: i32) {
+    /// Where what lies under row `i`'s text starts, as wide as the column.
+    pub(crate) fn material(&self, i: usize) -> Rect {
+        let g = &self.geometry;
+        let (row, style) = (&self.room().messages[i], self.appearance.style);
+        let w = g.column();
+        let y = self.row_y(i) + self.room().timeline.height(i) as i32
+            - style.pad as i32
+            - row.extra_height(w, style) as i32;
+        let h = row.material_height(w, style);
+        Rect::new(g.viewport.x + g.padding() + 52, y, w, h)
+    }
+    pub(super) fn draw_extra(&self, s: &mut Surface, i: usize) {
         let row = &self.room().messages[i];
-        let w = self.geometry.column().min(480);
-        self.draw_row_extra(s, row, Some(i), Rect::new(x, y, w, row.material_height(w)))
+        if row.wire().is_some() {
+            self.draw_row_extra(s, row, Some(i), self.material(i))
+        }
     }
     pub(super) fn draw_row_extra(
         &self,
@@ -1690,6 +1701,7 @@ impl ChatScene {
         let Rect {
             x, mut y, width: w, ..
         } = area;
+        let style = self.appearance.style;
         s.with_clip(area, |s| {
             // The channel marks a pin over the message instead.
             if m.pinned_at.is_some() && channel_index.is_none() {
@@ -1707,17 +1719,27 @@ impl ChatScene {
                 );
                 y += 24;
             }
-            if let Some(p) = &m.poll {
-                cards::poll(s, p, row.own(), x, y, w);
-                y += cards::poll_height(p) as i32;
-            }
-            y += self.draw_previews(s, row, channel_index, Rect { y, ..area }) as i32;
-            for (n, f) in m.attachments.iter().enumerate() {
-                let key = channel_index.map(|i| (i, n));
-                if !self.draw_clip_card(s, f, key, x, y, w) {
-                    self.file_card(s, f, x, y, w);
+            self.draw_previews(s, row, channel_index, Rect { y, ..area });
+            for part in row.parts(w, style) {
+                for (n, r) in part.tiles(style) {
+                    let (f, r) = (
+                        &m.attachments[n],
+                        Rect::new(x + r.x, y + r.y, r.width, r.height),
+                    );
+                    let key = channel_index.map(|i| (i, n));
+                    if parts::is_picture(f) {
+                        let hot = channel_index.map_or_else(
+                            || self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
+                            |i| self.focus.hovered == Some(Control::Picture(i, n)),
+                        );
+                        self.paint_still(s, f, r, hot, channel_index.is_none());
+                    } else if !self.draw_clip_card(s, f, key, r) {
+                        self.file_card(s, f, key, r);
+                    }
                 }
-                y += cards::file_height(f, w) as i32;
+            }
+            if let Some(p) = &m.poll {
+                cards::poll(s, p, row.own(), x, y + row.files_height(w, style) as i32, w);
             }
         })
     }

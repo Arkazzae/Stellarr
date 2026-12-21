@@ -115,6 +115,10 @@ pub(super) enum Control {
     Preview(usize, usize),
     /// A part of the player of a row's attachment.
     Clip(usize, usize, chat_ops::ClipPart),
+    /// A picture of a row's attachments, for the pointer.
+    Picture(usize, usize),
+    /// The button that saves a row's file.
+    Fetch(usize, usize),
     Reply(usize),
     Edit(usize),
     Delete(usize),
@@ -878,6 +882,9 @@ impl ChatScene {
             {
                 return Some(c);
             }
+            if let Some(c) = self.file_at(i, x, y) {
+                return Some(c);
+            }
             return Some(RowAt(i));
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
@@ -1096,6 +1103,12 @@ impl ChatScene {
             }
             Call(c) => self.call_action(c),
             Clip(i, n, part) => self.clip_activate(i, n, part),
+            Picture(i, n) => self.channel_picture(i, n),
+            Fetch(i, n) => {
+                if let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() {
+                    self.save_file(&m, n)
+                }
+            }
             // The call carries on as it was, as the web's messages rail
             // leaves it: the rail holds the call's dock.
             Social => self.open_social(),
@@ -1284,7 +1297,6 @@ impl ChatScene {
                     && !self.author_card(i)
                     && !self.activate_text(i)
                     && !self.activate_channel_card(i)
-                    && !self.channel_gallery(i)
                 {
                     self.focus.focused = None;
                 }
@@ -1326,6 +1338,7 @@ impl ChatScene {
                         liked: false,
                         grouped: false,
                         edit: None,
+                        measured: vec![],
                         band: false,
                     };
                     row.group(room.messages.last());

@@ -203,6 +203,9 @@ pub async fn run(
         let (emoji, emoji_updates) = tokio::sync::watch::channel(());
         let emoji_api = chat.api.clone();
         let image_api = (*chat.api).clone();
+        let still_api = image_api.clone();
+        let (wants, wanted) = crate::images::Wants::new();
+        chat.out.emit(Event::Wants(wants)).await;
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
             _=voice_thread.serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
@@ -211,6 +214,7 @@ pub async fn run(
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
+            _=crate::images::stills::serve(still_api,wanted,out)=>return Err(NETWORK),
         };
         // An ended session takes this device's encryption keys, its kept
         // session and its drafts with it.
@@ -350,10 +354,6 @@ impl Chat<'_> {
         for file in messages.rev().flat_map(|m| &m.attachments).take(64) {
             if let Some(path) = file.poster() {
                 crate::images::queue_poster(&self.images, &path);
-            } else if let Some(path) = &file.preview_url {
-                crate::images::queue(&self.images, path, false);
-            } else if file.content_type.starts_with("image/") {
-                crate::images::queue(&self.images, &format!("/assets/{}", file.id), false);
             }
         }
     }

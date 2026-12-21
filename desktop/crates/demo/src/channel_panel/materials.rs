@@ -38,7 +38,7 @@ impl Item {
 }
 
 /// The web badge: up to four letters of the extension, or a word for none.
-pub(super) fn extension(name: &str) -> String {
+pub(crate) fn extension(name: &str) -> String {
     match name.rfind('.') {
         Some(dot) if dot > 0 && dot + 1 < name.len() => {
             name[dot + 1..].to_uppercase().chars().take(4).collect()

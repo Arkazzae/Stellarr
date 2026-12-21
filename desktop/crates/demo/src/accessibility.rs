@@ -873,6 +873,7 @@ impl ChatScene {
         for i in room.timeline.visible() {
             self.accessible_message(tree, i, v);
             self.accessible_clips(tree, i, v);
+            self.accessible_pictures(tree, i, v);
         }
         // The older-history button, the toolbars, the editor and the chips,
         // in the order Tab visits them.

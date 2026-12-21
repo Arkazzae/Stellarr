@@ -8,7 +8,7 @@ use stellarr_client::media::{Fetched, Picture, Source};
 
 type Queue = Arc<Mutex<VecDeque<[f32; 2]>>>;
 
-fn scene(w: u32, h: u32) -> ChatScene {
+pub(in crate::chat_ops) fn scene(w: u32, h: u32) -> ChatScene {
     let mut c = ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
     c.status("Połączono");
     c
@@ -21,7 +21,7 @@ fn held(c: &mut ChatScene) -> Queue {
     queue
 }
 
-fn upload(id: &str, content_type: &str, voice: bool) -> Attachment {
+pub(in crate::chat_ops) fn upload(id: &str, content_type: &str, voice: bool) -> Attachment {
     Attachment {
         id: id.into(),
         name: format!("{id}.bin"),
@@ -44,7 +44,7 @@ fn video(id: &str, w: i64, h: i64, seconds: f64) -> Attachment {
 }
 
 /// Puts one message per attachment list in the room, in order.
-fn post(c: &mut ChatScene, files: Vec<Vec<Attachment>>) {
+pub(in crate::chat_ops) fn post(c: &mut ChatScene, files: Vec<Vec<Attachment>>) {
     let raws: Vec<Arc<Wire>> = files
         .into_iter()
         .enumerate()
@@ -116,7 +116,7 @@ fn part(c: &ChatScene, i: usize, n: usize, part: Part) -> Rect {
         .unwrap_or_else(|| panic!("no {part:?} in row {i}"))
 }
 
-fn click(c: &mut ChatScene, r: Rect) {
+pub(in crate::chat_ops) fn click(c: &mut ChatScene, r: Rect) {
     let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
     c.event(Event::Move(x, y), 0);
     c.event(Event::Down, 0);
@@ -198,7 +198,7 @@ fn cards_follow_the_web_geometry_at_every_width() {
         ..wide.clone()
     };
     assert_eq!(card_size(&huge, 700), None);
-    assert_eq!(cards::file_height(&huge, 700), 72);
+    assert_eq!(plays(&huge), None);
     assert_eq!(card_size(&upload("x", "application/pdf", false), 700), None);
 }
 
@@ -229,7 +229,7 @@ fn rows_make_room_for_their_players_at_1280_and_narrow() {
             assert_eq!(f.is_voice_message, voice);
             let (cw, ch) = card_size(f, column).unwrap();
             assert!(cw <= column.min(420), "{w}: {cw} in {column}");
-            assert!(row.extra_height(column) >= ch + 8);
+            assert_eq!(row.extra_height(column, c.appearance.style), 6 + ch);
             // Every part lies on the card, inside the column.
             let cards = c.clip_cards(i);
             let [(0, card)] = cards[..] else {

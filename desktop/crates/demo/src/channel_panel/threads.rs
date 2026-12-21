@@ -525,6 +525,26 @@ impl ChatScene {
             self.reflow_thread();
         }
     }
+    /// Gives the thread's pictures the room their files turned out to need.
+    pub(crate) fn measure_thread_pictures(&mut self, found: &[(String, chat_ops::parts::Shape)]) {
+        let Some(reader) = &mut self.panel.reader else {
+            return;
+        };
+        let mut moved = false;
+        for row in &mut reader.rows {
+            for (id, shape) in found {
+                if row
+                    .wire()
+                    .is_some_and(|m| m.attachments.iter().any(|f| f.id == *id))
+                {
+                    moved |= row.measure(id, *shape);
+                }
+            }
+        }
+        if moved {
+            self.reflow_thread();
+        }
+    }
     pub(crate) fn reflow_thread(&mut self) {
         if self.panel.reader.is_none() {
             return;

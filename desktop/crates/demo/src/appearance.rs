@@ -36,6 +36,8 @@ pub(super) struct Type {
     pub block: u32,
     /// `--msg-line-gap`: between the head and each message of a block.
     pub gap: u32,
+    /// A window at most 767 px wide, where the web's phone rules hold.
+    pub narrow: bool,
 }
 impl Default for Type {
     fn default() -> Self {
@@ -52,10 +54,17 @@ impl From<Theme> for Type {
             pad: 2,
             block: if t.compact { 4 } else { 9 },
             gap: if t.compact { 0 } else { 2 },
+            narrow: false,
         }
     }
 }
 impl Type {
+    /// `--msg-size` in px and the share of it a line takes, as the web has
+    /// them, before either is rounded to what is drawn.
+    pub fn measure(self) -> (f64, f64) {
+        let size = f64::from(self.size) + (f64::from(self.size) - 15.) / 2.;
+        (size, if self.block == 4 { 1.45 } else { 1.6 })
+    }
     /// The web's `--msg-size` at weight 400: 13.5, 15 and 16.5 px. 13.5
     /// has no cut and draws at 14.
     pub fn face(self) -> stellarr_ui::text::Face {
@@ -291,7 +300,10 @@ impl ChatScene {
         a.current = theme.clone();
         a.colors = palette(theme.clone(), a.light());
         a.tones = Tones::of(&theme, a.light());
-        let style = Type::from(theme);
+        let style = Type {
+            narrow: a.style.narrow,
+            ..Type::from(theme)
+        };
         if style != a.style {
             a.style = style;
             for room in &mut self.rooms {

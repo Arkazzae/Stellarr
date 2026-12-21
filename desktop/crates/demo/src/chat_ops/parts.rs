@@ -1,0 +1,173 @@
+//! The files under a message's text, laid out as the web's `toParts`: in
+//! the order they were sent, with pictures that follow one another in one
+//! gallery. Drawing, the pointer, the keyboard and the row's height all
+//! read the places from here.
+use super::*;
+use stellarr_client::chat_ops::Attachment;
+
+/// `.att`: the space over every part of a message.
+const GAP: u32 = 6;
+/// `--att-w`: how wide a part gets.
+pub(crate) const WIDE: u32 = 420;
+/// `.att-image`: a picture on its own, its hairline included.
+const PICTURE: (u32, u32) = (400, 300);
+/// `.att-gallery`'s gap, and its columns on a wide window and a phone.
+const TILES: (u32, u32, u32) = (6, 3, 2);
+/// `.att-file`: the padding and hairlines round the badge or the words.
+const FILE_ROOM: u32 = 22;
+const BADGE_TALL: f64 = 44.;
+
+pub(crate) fn is_picture(f: &Attachment) -> bool {
+    f.content_type.starts_with("image/")
+}
+
+/// A file shown as a card with its name: neither a picture nor played.
+pub(crate) fn is_card(f: &Attachment) -> bool {
+    !is_picture(f) && clips::plays(f).is_none()
+}
+
+/// What is known of a picture's shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// As it was measured on upload, or once its file was in.
+    Known(u32, u32),
+    /// Nobody measured it and its file is not in: it takes no room yet.
+    Unknown,
+    /// Its file cannot be shown; its name stands in for it.
+    Broken,
+}
+
+/// Files `first..first + count` in one place: a gallery's pictures, else
+/// one file. `rect` counts from the corner of what lies under the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub first: usize,
+    pub count: usize,
+    pub rect: Rect,
+}
+impl Part {
+    /// Each file's own place in it.
+    pub fn tiles(self, style: Type) -> impl Iterator<Item = (usize, Rect)> {
+        let r = self.rect;
+        let (gap, columns) = tiling(style);
+        let single = self.count == 1;
+        // Shares of the width that need not be whole, each edge rounded
+        // for itself so that the last tile ends where the gallery does.
+        let step = f64::from(r.width + gap) / f64::from(columns);
+        let edge = move |n: usize| (n as f64 * step).round() as i32;
+        let side = (step - f64::from(gap)).round() as u32;
+        (0..self.count).map(move |k| {
+            let n = self.first + k;
+            if single {
+                return (n, r);
+            }
+            let (row, at) = (k / columns as usize, k % columns as usize);
+            let tile = Rect::new(r.x + edge(at), r.y + edge(row), side, side);
+            (n, tile)
+        })
+    }
+}
+fn tiling(style: Type) -> (u32, u32) {
+    let (gap, wide, phone) = TILES;
+    (gap, if style.narrow { phone } else { wide })
+}
+fn gallery(count: usize, column: u32, style: Type) -> (u32, u32) {
+    let (gap, columns) = tiling(style);
+    let width = column.min(WIDE);
+    let step = f64::from(width + gap) / f64::from(columns);
+    let rows = count.div_ceil(columns as usize) as f64;
+    (width, (rows * step - f64::from(gap)).round().max(0.) as u32)
+}
+/// A picture on its own keeps its shape inside the most it may take.
+fn lone(shape: Shape, name: &str, column: u32) -> (u32, u32) {
+    let most = column.min(PICTURE.0);
+    match shape {
+        Shape::Unknown => (0, 0),
+        Shape::Broken => {
+            let words = 16 + 6 + stellarr_ui::text::width(name, 15) + 2;
+            (words.min(most), 26)
+        }
+        Shape::Known(w, h) => {
+            let ratio = f64::from(w) / f64::from(h);
+            let tall = f64::from(PICTURE.1 - 2) * ratio;
+            let inner = f64::from(w).min(tall).min(f64::from(most.max(3) - 2));
+            let side = |v: f64| v.round().max(1.) as u32 + 2;
+            (side(inner), side(inner / ratio))
+        }
+    }
+}
+/// `.att-file`: as tall as its badge, or as its two lines of words, which
+/// stand in the message's own leading.
+fn card(column: u32, style: Type) -> (u32, u32) {
+    let (size, leading) = style.measure();
+    let words = (13. + size) * leading;
+    (
+        column.min(WIDE),
+        FILE_ROOM + words.max(BADGE_TALL).round() as u32,
+    )
+}
+
+impl Row {
+    pub(crate) fn shape(&self, f: &Attachment) -> Shape {
+        if let Some((_, shape)) = self.measured.iter().find(|(id, _)| *id == f.id) {
+            return *shape;
+        }
+        let side = |v: Option<i64>| v.and_then(|v| u32::try_from(v).ok()).filter(|v| *v > 0);
+        match (side(f.width), side(f.height)) {
+            (Some(w), Some(h)) => Shape::Known(w, h),
+            _ => Shape::Unknown,
+        }
+    }
+    /// Notes what a picture turned out to be; true when its place changes.
+    pub(crate) fn measure(&mut self, id: &str, shape: Shape) -> bool {
+        match self.measured.iter_mut().find(|(had, _)| had == id) {
+            Some((_, had)) => std::mem::replace(had, shape) != shape,
+            None => {
+                self.measured.push((id.into(), shape));
+                true
+            }
+        }
+    }
+    /// The files under the message in a column `column` wide.
+    pub(crate) fn parts(&self, column: u32, style: Type) -> impl Iterator<Item = Part> + '_ {
+        let files = self.wire().map_or(&[][..], |m| m.attachments.as_slice());
+        let mut first = 0;
+        let mut y = if files.is_empty() {
+            0
+        } else {
+            self.preview_height(column)
+        };
+        std::iter::from_fn(move || {
+            let f = files.get(first)?;
+            let mut count = 1;
+            let (w, h) = if is_picture(f) {
+                count = files[first..].iter().take_while(|f| is_picture(f)).count();
+                if count > 1 {
+                    gallery(count, column, style)
+                } else {
+                    lone(self.shape(f), &f.name, column)
+                }
+            } else {
+                clips::card_size(f, column).unwrap_or_else(|| card(column, style))
+            };
+            let part = Part {
+                first,
+                count,
+                rect: Rect::new(0, (y + GAP) as i32, w, h),
+            };
+            first += count;
+            y += GAP + h;
+            Some(part)
+        })
+    }
+    /// The link cards and the files, without what follows them.
+    pub(crate) fn files_height(&self, column: u32, style: Type) -> u32 {
+        self.parts(column, style).last().map_or_else(
+            || self.preview_height(column),
+            |p| p.rect.y as u32 + p.rect.height,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

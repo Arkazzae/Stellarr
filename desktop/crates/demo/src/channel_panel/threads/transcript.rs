@@ -21,9 +21,9 @@ impl Row {
     /// Under the message's text: the thread's pin line, its poll, previews
     /// and files at most 480 px wide, then the channel's reaction chips,
     /// which wrap at the column.
-    fn thread_extra(&self, column: u32) -> u32 {
+    fn thread_extra(&self, column: u32, style: Type) -> u32 {
         self.wire().map_or(0, |m| {
-            24 * u32::from(m.pinned_at.is_some()) + self.material_height(column.min(480))
+            24 * u32::from(m.pinned_at.is_some()) + self.material_height(column.min(480), style)
         }) + self.chip_height(column)
     }
     pub(super) fn thread_height(&self, b: Rect, style: Type) -> u32 {
@@ -33,7 +33,7 @@ impl Row {
             Some(edit) => edit.height(w),
             None => self.body_height(w, style) + 18 * u32::from(self.edited),
         };
-        self.divider_inset() + 50 + words + self.thread_extra(w)
+        self.divider_inset() + 50 + words + self.thread_extra(w, style)
     }
 }
 impl Reader {
@@ -66,9 +66,9 @@ impl Reader {
         let top = self.at(b, n) + self.rows[n].divider_inset() as i32 + 10;
         Rect::new(b.x + b.width as i32 - 44, top - 6, 40, 32)
     }
-    pub(super) fn extra(&self, b: Rect, n: usize) -> Rect {
+    pub(super) fn extra(&self, b: Rect, n: usize, style: Type) -> Rect {
         let width = column(b).min(480);
-        let height = self.rows[n].thread_extra(column(b));
+        let height = self.rows[n].thread_extra(column(b), style);
         Rect::new(
             b.x + 68,
             self.at(b, n) + self.timeline.height(n) as i32 - height as i32 - 10,
@@ -177,7 +177,11 @@ impl ChatScene {
         }
         let t = self.panel.reader.as_ref()?;
         let n = t.row_at(b, y)?;
-        if let Some(k) = t.chips(b, n).iter().position(|r| r.contains(x, y)) {
+        if let Some(k) = t
+            .chips(b, n, self.appearance.style)
+            .iter()
+            .position(|r| r.contains(x, y))
+        {
             return Some((n, Target::Entry(Part::Chip(k as u8))));
         }
         if let Some(part) = t.edit_part(b, n, x, y) {
@@ -203,7 +207,7 @@ impl ChatScene {
         if self.geometry.compact_actions && t.more(b, n).contains(x, y) {
             return hit(Target::More);
         }
-        let mut area = t.extra(b, n);
+        let mut area = t.extra(b, n, self.appearance.style);
         if y < area.y {
             // Links and spoilers keep their clicks; the rest of the root's
             // text jumps to it in the channel, as on the web.
@@ -217,43 +221,42 @@ impl ChatScene {
             return None;
         }
         area.y += 24 * i32::from(m.pinned_at.is_some());
-        if let Some(p) = &m.poll {
-            let h = cards::poll_height(p) as i32;
-            if (area.y..area.y + h).contains(&y) {
-                let end = area.x + area.width.min(420) as i32;
-                if x >= end {
-                    return None;
-                }
-                return hit(Target::CardAction(cards::poll_hit(
-                    p,
-                    row.own(),
-                    end - x,
-                    y - area.y,
-                )));
-            }
-            area.y += h;
-        }
+        let style = self.appearance.style;
         for (i, (_, rect)) in row.card_rects(area).enumerate() {
             if rect.contains(x, y) {
                 return hit(Target::Card(i));
             }
-            area.y += rect.height as i32 + 6;
         }
-        for (i, file) in m.attachments.iter().enumerate() {
-            let h = cards::file_height(file, area.width) as i32;
-            if (area.y..area.y + h).contains(&y) {
-                if let Some(part) = self.clip_hit(file, (area.x, area.y), area.width, (x, y)) {
-                    return part.and_then(|(part, along)| {
-                        hit(Target::CardAction(cards::Hit::Clip(i, part, along)))
-                    });
-                }
-                return hit(Target::CardAction(cards::file_hit(
-                    file,
-                    i,
-                    area.x + area.width as i32 - x,
+        for (i, r) in row.parts(area.width, style).flat_map(|p| p.tiles(style)) {
+            let r = Rect::new(area.x + r.x, area.y + r.y, r.width, r.height);
+            if !r.contains(x, y) {
+                continue;
+            }
+            let file = &m.attachments[i];
+            if let Some(part) = self.clip_hit(file, r, (x, y)) {
+                return part.and_then(|(part, along)| {
+                    hit(Target::CardAction(cards::Hit::Clip(i, part, along)))
+                });
+            }
+            if chat_ops::parts::is_picture(file) {
+                return hit(Target::CardAction(cards::Hit::Image(i)));
+            }
+            let save = cards::download_button(r, self.shell.coarse).contains(x, y);
+            return save
+                .then_some(Target::CardAction(cards::Hit::Download(i)))
+                .and_then(hit);
+        }
+        if let Some(p) = &m.poll {
+            let top = area.y + row.files_height(area.width, style) as i32;
+            let end = area.x + area.width.min(420) as i32;
+            if (top..top + cards::poll_height(p) as i32).contains(&y) && x < end {
+                return hit(Target::CardAction(cards::poll_hit(
+                    p,
+                    row.own(),
+                    end - x,
+                    y - top,
                 )));
             }
-            area.y += h;
         }
         None
     }
@@ -304,13 +307,12 @@ impl ChatScene {
             Target::Entry(Part::Edit(part)) => self.press_thread_edit(n, part, b),
             Target::More => self.open_thread_more(&m.id),
             Target::CardAction(cards::Hit::Image(i)) => {
-                let file = &m.attachments[i];
-                let path = format!("/assets/{}", file.id);
-                self.gallery(vec![(path.clone(), file.name.clone())], &path);
+                self.message_gallery(&m, i);
                 if let Some(g) = &mut self.images.gallery {
                     g.thread = Some(m)
                 }
             }
+            Target::CardAction(cards::Hit::Download(i)) => self.save_file(&m, i),
             target => self.row_detail(m, target, true),
         }
     }

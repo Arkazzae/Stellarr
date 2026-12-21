@@ -1,4 +1,5 @@
 mod gallery;
+pub(crate) mod stills;
 use super::*;
 use std::collections::{HashMap, VecDeque};
 use stellarr_ui::paint::Picture;
@@ -12,6 +13,7 @@ pub(super) struct Images {
     /// The system asks for less motion.
     pub(super) calm: bool,
     pub(super) gallery: Option<gallery::Gallery>,
+    pub(crate) stills: stills::Stills,
     avatars: HashMap<String, String>,
     /// By path or URL: the size, the pixels and the serial they came with.
     entries: VecDeque<(String, u32, u32, Vec<u8>, u64)>,

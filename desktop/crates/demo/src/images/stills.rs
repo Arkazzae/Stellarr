@@ -1,0 +1,238 @@
+//! The pictures of messages. Those on the view and a few rows around it
+//! are asked for as they come near, as the web's `loading="lazy"`, and are
+//! let go the longest unseen first once they take too much.
+use super::*;
+use crate::{chat_ops::parts, gifs::Clip};
+use std::borrow::Cow;
+use stellarr_client::{
+    chat_ops::Attachment,
+    images::{Wants, placeholder},
+};
+use stellarr_ui::motion::FAST;
+
+/// Rows over and under the view whose pictures are fetched ahead.
+const AHEAD: usize = 8;
+/// What the pictures out of view may keep.
+const BUDGET: usize = 64 * 1024 * 1024;
+
+#[derive(Default)]
+pub(crate) struct Stills {
+    wants: Option<Wants>,
+    asked: Vec<String>,
+    /// By path.
+    kept: HashMap<String, Kept>,
+    /// The blurred stand-ins of the pictures under way, by the same path.
+    blurs: HashMap<String, Option<(u64, placeholder::Blur)>>,
+    /// Counts the looks at the view, to tell what was seen last.
+    turn: u64,
+    /// When an animated picture in view changes.
+    next: Option<u64>,
+}
+struct Kept {
+    /// None when the file cannot be shown.
+    clip: Option<Clip>,
+    seen: u64,
+}
+
+/// The file a message shows for a picture: the uploader's smaller copy, or
+/// the picture itself.
+fn path(f: &Attachment) -> Cow<'_, str> {
+    f.preview_url
+        .as_deref()
+        .map_or_else(|| format!("/assets/{}", f.id).into(), Cow::from)
+}
+fn pictures(row: &Row) -> impl Iterator<Item = &Attachment> {
+    row.wire()
+        .into_iter()
+        .flat_map(|m| &m.attachments)
+        .filter(|f| parts::is_picture(f))
+}
+
+impl Stills {
+    pub(super) fn deadline(&self) -> Option<u64> {
+        self.next
+    }
+    /// The shape `f`'s file turned out to have.
+    fn shape(&self, f: &Attachment) -> Option<parts::Shape> {
+        let kept = self.kept.get(&*path(f))?;
+        Some(match kept.clip.as_ref().and_then(Clip::shape) {
+            Some((w, h)) => parts::Shape::Known(w, h),
+            None => parts::Shape::Broken,
+        })
+    }
+    fn trim(&mut self) {
+        let mut total: usize = self
+            .kept
+            .values()
+            .filter_map(|k| k.clip.as_ref())
+            .map(Clip::size)
+            .sum();
+        while total > BUDGET {
+            let turn = self.turn;
+            let Some(oldest) = self
+                .kept
+                .iter()
+                .filter(|(_, k)| k.seen < turn && k.clip.is_some())
+                .min_by_key(|(_, k)| k.seen)
+                .map(|(path, _)| path.clone())
+            else {
+                return;
+            };
+            let gone = self.kept.remove(&oldest).and_then(|k| k.clip);
+            total -= gone.map_or(0, |c| c.size());
+        }
+    }
+}
+
+impl ChatScene {
+    pub fn picture_wants(&mut self, wants: Wants) {
+        let stills = &mut self.images.stills;
+        // A new connection may read what the last one could not.
+        stills.kept.retain(|_, k| k.clip.is_some());
+        stills.asked.clear();
+        stills.wants = Some(wants);
+    }
+    pub fn still(&mut self, path: String, picture: Option<stellarr_client::images::Picture>) {
+        let reduce = self.images.reduce;
+        let picture = picture.filter(|p| !p.frames.is_empty()).map(|mut p| {
+            if reduce {
+                p.frames.truncate(1);
+            }
+            p
+        });
+        let stills = &mut self.images.stills;
+        stills.blurs.remove(&path);
+        let clip = picture.map(|p| Clip::new(Some(p)));
+        let seen = stills.turn;
+        stills.kept.insert(path, Kept { clip, seen });
+        stills.trim();
+    }
+    /// Asks for the pictures near the view, runs the animated ones on it
+    /// and gives a picture nobody measured its room.
+    pub(crate) fn tick_stills(&mut self, now: u64) {
+        let running = !self.gifs.hidden() && !self.gallery_open();
+        let stills = &mut self.images.stills;
+        stills.turn += 1;
+        stills.next = None;
+        let mut missing: Vec<String> = vec![];
+        let mut found: Vec<(usize, String, parts::Shape)> = vec![];
+        let mut thread = vec![];
+        if !self.social.open && !self.rooms.is_empty() {
+            let room = &self.rooms[self.active];
+            let view = room.timeline.visible();
+            let near =
+                view.start.saturating_sub(AHEAD)..(view.end + AHEAD).min(room.messages.len());
+            // What is on the view first, then outwards from it.
+            let rows = view
+                .clone()
+                .map(|i| (Some(i), true))
+                .chain((near.start..view.start).rev().map(|i| (Some(i), false)))
+                .chain((view.end..near.end).map(|i| (Some(i), false)))
+                .map(|(i, seen)| (i, &room.messages[i.unwrap()], seen))
+                .chain(self.panel.visible_thread_rows().map(|r| (None, r, true)));
+            for (i, row, seen) in rows {
+                for f in pictures(row) {
+                    let path = path(f);
+                    let Some(kept) = stills.kept.get_mut(&*path) else {
+                        if seen && !stills.blurs.contains_key(&*path) {
+                            static SHOWN: std::sync::atomic::AtomicU64 =
+                                std::sync::atomic::AtomicU64::new(1);
+                            let blur = f.placeholder.as_deref().and_then(placeholder::decode);
+                            let id = SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            stills.blurs.insert(path.to_string(), blur.map(|b| (id, b)));
+                        }
+                        if !missing.iter().any(|had| *had == *path) {
+                            missing.push(path.into_owned());
+                        }
+                        continue;
+                    };
+                    kept.seen = stills.turn;
+                    if seen
+                        && running
+                        && let Some(clip) = &mut kept.clip
+                    {
+                        clip.tick(now);
+                        stills.next = [stills.next, clip.next()].into_iter().flatten().min();
+                    }
+                    let had = row.shape(f);
+                    if kept.clip.is_none() && had != parts::Shape::Broken
+                        || had == parts::Shape::Unknown
+                    {
+                        let shape = stills.shape(f).unwrap_or(parts::Shape::Broken);
+                        match i {
+                            Some(i) => found.push((i, f.id.clone(), shape)),
+                            None => thread.push((f.id.clone(), shape)),
+                        }
+                    }
+                }
+            }
+        }
+        stills.blurs.retain(|path, _| missing.contains(path));
+        if stills.asked != missing
+            && let Some(wants) = &stills.wants
+        {
+            wants.set(missing.clone());
+            stills.asked = missing;
+        }
+        let (column, style) = (self.geometry.column(), self.appearance.style);
+        for (i, id, shape) in found {
+            let room = &mut self.rooms[self.active];
+            if room.messages[i].measure(&id, shape) {
+                room.timeline
+                    .set_height(i, room.messages[i].height(column, style));
+            }
+        }
+        if !thread.is_empty() {
+            self.measure_thread_pictures(&thread);
+        }
+    }
+    /// A message's picture in its place `r`: the file, its blurred stand-in
+    /// while that is on its way, or its name when it cannot be shown.
+    /// `panel` tells a picture in the side panel from the same one in the room.
+    pub(crate) fn paint_still(
+        &self,
+        s: &mut Surface,
+        f: &Attachment,
+        r: Rect,
+        hot: bool,
+        panel: bool,
+    ) {
+        if r.width < 3 || r.height < 3 {
+            return;
+        }
+        let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
+        let stills = &self.images.stills;
+        let path = path(f);
+        match stills.kept.get(&*path) {
+            Some(Kept {
+                clip: Some(clip), ..
+            }) => clip.cover(s, inner, 9),
+            Some(_) => s.with_clip(inner, |s| {
+                let mid = inner.y + inner.height as i32 / 2;
+                stellarr_ui::icons::draw(s, "image", inner.x, mid - 8, 16, DIM);
+                let y = inner.y + stellarr_ui::text::centred(15, inner.height);
+                draw(s, inner.x + 22, y, &f.name, 15, BODY);
+            }),
+            None => {
+                if let Some(Some((id, blur))) = stills.blurs.get(&*path) {
+                    let picture = Picture {
+                        id: picture_id("blur", id),
+                        version: 0,
+                        width: blur.width,
+                        height: blur.height,
+                        rgba: &blur.rgba,
+                    };
+                    s.kept_cover(inner, picture, 9);
+                }
+            }
+        }
+        let tones = &self.appearance.tones;
+        let edge = if hot {
+            tones.line_strong
+        } else {
+            tones.line_subtle
+        };
+        let edge = s.ease("picture edge", (panel, &f.id), edge, FAST);
+        s.border(r, 10, 1, edge);
+    }
+}

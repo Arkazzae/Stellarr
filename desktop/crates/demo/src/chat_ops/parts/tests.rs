@@ -1,0 +1,192 @@
+use super::*;
+use crate::accessibility::Snapshot;
+use accesskit::Role;
+use clips::tests::{click, post, scene, upload};
+use stellarr_client::images::{Frame, Picture, Wants};
+
+fn picture(id: &str, w: i64, h: i64) -> Attachment {
+    Attachment {
+        width: Some(w),
+        height: Some(h),
+        ..upload(id, "image/png", false)
+    }
+}
+fn style(narrow: bool) -> Type {
+    Type {
+        narrow,
+        ..Type::default()
+    }
+}
+fn file(w: u32, h: u32) -> Picture {
+    Picture {
+        frames: vec![Frame {
+            width: w,
+            height: h,
+            rgba: vec![200; (4 * w * h) as usize],
+            delay_ms: 0,
+        }],
+        poster_only: false,
+    }
+}
+fn places(c: &ChatScene, i: usize) -> Vec<Rect> {
+    c.placed_files(i).map(|(_, r)| r).collect()
+}
+
+#[test]
+fn a_picture_on_its_own_keeps_its_shape_inside_400_by_300() {
+    // The web's boxes, hairline included: wide, tall, small, in a phone's
+    // column, not measured yet.
+    let shape = |w, h| Shape::Known(w, h);
+    assert_eq!(lone(shape(1600, 900), "", 700), (400, 226));
+    assert_eq!(lone(shape(900, 1600), "", 700), (170, 300));
+    assert_eq!(lone(shape(40, 30), "", 700), (42, 32));
+    assert_eq!(lone(shape(1600, 900), "", 268), (268, 152));
+    assert_eq!(lone(Shape::Unknown, "", 700), (0, 0));
+}
+
+#[test]
+fn pictures_in_a_row_share_a_grid_of_squares() {
+    for (narrow, column, sides) in [(false, 700, [136, 142, 284]), (true, 300, [147, 153, 0])] {
+        let mut c = scene(1280, 800);
+        let four = (0..4).map(|n| picture(&format!("p{n}"), 640, 480));
+        post(&mut c, vec![four.collect()]);
+        let row = &c.room().messages[0];
+        let style = style(narrow);
+        let parts: Vec<_> = row.parts(column, style).collect();
+        assert_eq!(parts.len(), 1);
+        let tiles: Vec<_> = parts[0].tiles(style).map(|(_, r)| r).collect();
+        let [side, second, third] = sides;
+        assert!(tiles.iter().all(|r| (r.width, r.height) == (side, side)));
+        let xs: Vec<_> = tiles.iter().map(|r| r.x as u32).collect();
+        let next_row = tiles[0].y + second as i32;
+        if narrow {
+            assert_eq!(xs, [0, second, 0, second]);
+            assert_eq!(tiles[2].y, next_row);
+        } else {
+            assert_eq!(xs, [0, second, third, 0]);
+            assert_eq!(tiles[3].y, next_row);
+        }
+        let last = tiles[3].y as u32 + side;
+        assert_eq!(row.files_height(column, style), last);
+    }
+}
+
+#[test]
+fn files_lie_in_the_order_sent_over_the_poll() {
+    let mut c = scene(1280, 800);
+    post(
+        &mut c,
+        vec![vec![
+            picture("a", 640, 480),
+            picture("b", 640, 480),
+            upload("plan", "application/pdf", false),
+            picture("c", 640, 480),
+            upload("d", "audio/ogg", true),
+        ]],
+    );
+    let (column, style) = (c.geometry.column(), c.appearance.style);
+    let row = &c.room().messages[0];
+    let parts: Vec<_> = row.parts(column, style).collect();
+    let runs: Vec<_> = parts.iter().map(|p| (p.first, p.count)).collect();
+    assert_eq!(runs, [(0, 2), (2, 1), (3, 1), (4, 1)]);
+    let mut foot = 0;
+    for p in &parts {
+        assert_eq!(p.rect.y, foot + 6);
+        foot = p.rect.y + p.rect.height as i32;
+    }
+    assert_eq!(row.files_height(column, style), foot as u32);
+}
+
+#[test]
+fn a_press_opens_the_pictures_of_its_own_gallery_alone() {
+    let mut c = scene(1280, 800);
+    post(
+        &mut c,
+        vec![vec![
+            picture("a", 640, 480),
+            picture("b", 640, 480),
+            upload("plan", "application/pdf", false),
+            picture("c", 640, 480),
+        ]],
+    );
+    let r = places(&c, 0);
+    click(&mut c, r[1]);
+    assert!(
+        matches!(c.take_action(), Some(Action::Photo(p)) if p.source == "/assets/b" && p.save.is_none())
+    );
+    let open = c.images.gallery.as_ref().unwrap();
+    assert!(open.shows("/assets/a") && !open.shows("/assets/c"));
+}
+
+#[test]
+fn a_file_is_saved_from_its_button_without_a_dialog() {
+    let mut c = scene(1280, 800);
+    post(&mut c, vec![vec![upload("plan", "application/pdf", false)]]);
+    let card = places(&c, 0)[0];
+    // The card beside the button takes no press.
+    click(&mut c, Rect::new(card.x, card.y, 60, card.height));
+    assert!(c.take_action().is_none() && !c.tools.is_open());
+    let button = c.file_buttons(0)[0];
+    click(&mut c, button.1);
+    assert!(
+        matches!(c.take_action(), Some(Action::Chat(0, Op::Download(m, f))) if m == "m0" && f == "plan")
+    );
+    assert!(!c.tools.is_open());
+    c.chat_result(0, ResultView::Saved("/tmp/plan.bin".into()));
+    assert!(!c.tools.is_open() && !c.live.as_ref().unwrap().notice.is_empty());
+    // The keyboard reaches it, and a reader hears what it does.
+    let mut at = None;
+    let reached = (0..40).any(|_| {
+        at = c.next(at, true);
+        at == Some(button.0)
+    });
+    assert!(reached);
+    let name = clips::download_label("plan.bin");
+    let tree = Snapshot::new(1., None, Some(&c));
+    assert!(tree.items.iter().any(|i| i.node.label() == Some(&*name)));
+}
+
+#[test]
+fn a_picture_nobody_measured_gets_its_room_and_the_view_stays() {
+    let mut c = scene(1280, 700);
+    let bare = |n: usize| vec![upload(&format!("p{n}"), "image/png", false)];
+    let mut files = vec![vec![]; 60];
+    files[30] = bare(30);
+    files[59] = bare(59);
+    post(&mut c, files);
+    let (wants, _kept) = Wants::new();
+    c.picture_wants(wants.clone());
+    c.tick(1);
+    assert_eq!(wants.list(), ["/assets/p59"]);
+    // Up to where row 30 lies just over the view.
+    while c.room().timeline.visible().start > 31 {
+        c.scroll_by(-40);
+    }
+    c.tick(2);
+    assert_eq!(wants.list(), ["/assets/p30"]);
+    let first = c.room().timeline.visible().start;
+    let (y, height) = (c.row_y(first), c.room().timeline.height(30));
+    c.still("/assets/p30".into(), Some(file(320, 200)));
+    c.tick(3);
+    assert_eq!(c.room().timeline.height(30), height + 202);
+    assert_eq!(c.row_y(first), y);
+    assert!(wants.list().is_empty());
+    // One that cannot be read shows its name instead, on one line.
+    c.scroll_by(i64::MAX);
+    let height = c.room().timeline.height(59);
+    c.still("/assets/p59".into(), None);
+    c.tick(4);
+    assert_eq!(c.room().timeline.height(59), height + 26);
+}
+
+#[test]
+fn a_reader_hears_a_picture_by_its_name() {
+    let mut c = scene(1280, 800);
+    post(&mut c, vec![vec![picture("a", 640, 480)]]);
+    let tree = Snapshot::new(1., None, Some(&c));
+    assert!(
+        tree.items
+            .iter()
+            .any(|i| i.node.role() == Role::Image && i.node.label() == Some("a.bin"))
+    );
+}

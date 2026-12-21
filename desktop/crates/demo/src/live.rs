@@ -133,6 +133,7 @@ impl Row {
             edited: m.edited,
             grouped: false,
             edit: None,
+            measured: vec![],
             band: false,
         }
     }
@@ -410,7 +411,7 @@ impl ChatScene {
         l.older = older;
         if matches!(
             self.focus.focused,
-            Some(Control::Preview(..) | Control::More(_))
+            Some(Control::Preview(..) | Control::More(_) | Control::Fetch(..))
         ) {
             self.focus.focused = None;
         }
@@ -422,7 +423,13 @@ impl ChatScene {
         });
         if matches!(
             self.focus.pressed,
-            Some(Control::RowAt(_) | Control::Preview(..) | Control::More(_))
+            Some(
+                Control::RowAt(_)
+                    | Control::Preview(..)
+                    | Control::More(_)
+                    | Control::Picture(..)
+                    | Control::Fetch(..)
+            )
         ) || self.focus.pressed.and_then(transcript::entry_of).is_some()
         {
             self.focus.pressed = None;

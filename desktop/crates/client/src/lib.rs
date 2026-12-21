@@ -190,6 +190,10 @@ pub enum Event {
     Direct(social::Message),
     EmojiImages(images::emoji::Catalog),
     Image(String, u32, u32, Vec<u8>),
+    /// Where the scene names the message pictures it wants to show.
+    Wants(images::Wants),
+    /// A picture it named, by its path; none when it cannot be read.
+    Still(String, Option<images::Picture>),
     /// The address to open in the system browser: a provider's sign-in that
     /// comes back to the desktop approval page.
     Browser(String),

@@ -75,6 +75,9 @@ pub(crate) struct Entries {
     /// first, with the channel it went to and, from a thread, the message
     /// whose thread reads it again; each answer settles the oldest.
     quiet: VecDeque<(usize, Quiet, Option<String>)>,
+    /// A file is being saved; its answer comes whenever the file is in,
+    /// past the answers in `quiet`.
+    pub(crate) saving: bool,
     pub(crate) menu: Option<MessageMenu>,
     pub(crate) deleting: Option<Deleting>,
     /// The toolbar coming in over one message and going out over the last,
@@ -295,7 +298,12 @@ impl ChatScene {
             return None;
         }
         let kept = match self.focus.hovered {
-            Some(Control::RowAt(i) | Control::Preview(i, _)) => Some(i),
+            Some(
+                Control::RowAt(i)
+                | Control::Preview(i, _)
+                | Control::Picture(i, _)
+                | Control::Fetch(i, _),
+            ) => Some(i),
             Some(c) => entry_of(c),
             None => None,
         };
@@ -392,6 +400,25 @@ impl ChatScene {
         if kind == Quiet::Pin && i == self.active && matches!(result, ResultView::Error(_)) {
             self.show_pin_failure();
         }
+        true
+    }
+    /// The answer to a file saved from its message, whatever channel is open
+    /// by then.
+    pub(crate) fn saving_result(&mut self, result: &ResultView) -> bool {
+        if !self.entries.saving {
+            return false;
+        }
+        let text = match result {
+            ResultView::Saved(_) => tr!(
+                "Zapisano w folderze Pobrane",
+                "Saved to Downloads",
+                "Im Download-Ordner gespeichert"
+            ),
+            ResultView::Error(e) if self.entries.quiet.is_empty() => language::worker_message(e),
+            _ => return false,
+        };
+        self.entries.saving = false;
+        self.notice(text);
         true
     }
     /// Toggles reaction `emoji` on row `i`: yours comes off, otherwise it is
@@ -577,6 +604,7 @@ impl ChatScene {
             list.extend(self.inline_edit_controls(i));
             list.extend(self.preview_rects(i).filter(|(_, r)| seen(r)));
             list.extend(self.clip_controls(i).into_iter().filter(|(_, r)| seen(r)));
+            list.extend(self.file_buttons(i).into_iter().filter(|(_, r)| seen(r)));
             list.extend(self.chip_rects(i).into_iter().filter(|(_, r)| seen(r)));
         }
     }
@@ -590,6 +618,7 @@ impl ChatScene {
             Control::EditSave(_) => Some(web!("common.save").into()),
             Control::More(_) => Some(web!("message.actions").into()),
             Control::Preview(i, n) => self.preview_name(i, n),
+            Control::Fetch(i, n) => self.fetch_name(i, n),
             c => self.toolbar_label(c),
         }
     }

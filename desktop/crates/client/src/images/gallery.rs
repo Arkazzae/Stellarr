@@ -6,8 +6,10 @@ use crate::{
     http::{read, valid_id},
 };
 use image::{
-    AnimationDecoder, ImageDecoder, ImageFormat,
+    AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
+    imageops::FilterType,
+    metadata::Orientation,
 };
 use serde::Deserialize;
 
@@ -54,30 +56,36 @@ fn bounds() -> Limits {
     limits.max_alloc = Some(96 * 1024 * 1024);
     limits
 }
-fn still(data: &[u8], format: ImageFormat, side: u32) -> Option<Picture> {
+/// The decoded file and how a camera says it was held, still to be applied:
+/// a browser turns such pictures by itself.
+fn open(data: &[u8], format: ImageFormat) -> Option<(DynamicImage, Orientation)> {
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
     reader.limits(bounds());
-    let image = reader.decode().ok()?;
-    let (w, h) = if side == 768 {
-        (1920, 1600)
-    } else {
-        (side, side)
+    let mut decoder = reader.into_decoder().ok()?;
+    let held = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Some((DynamicImage::from_decoder(decoder).ok()?, held))
+}
+fn on_its_side(held: Orientation) -> bool {
+    matches!(
+        held,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
+}
+fn still(data: &[u8], format: ImageFormat, side: u32) -> Option<Picture> {
+    let (mut image, held) = open(data, format)?;
+    let (w, h) = match side {
+        768 if on_its_side(held) => (1600, 1920),
+        768 => (1920, 1600),
+        _ => (side, side),
     };
-    let image = if image.width() > w || image.height() > h {
-        image.thumbnail(w, h)
-    } else {
-        image
+    if image.width() > w || image.height() > h {
+        image = image.thumbnail(w, h);
     }
-    .into_rgba8();
-    Some(Picture {
-        frames: vec![Frame {
-            width: image.width(),
-            height: image.height(),
-            rgba: image.into_raw(),
-            delay_ms: 0,
-        }],
-        poster_only: false,
-    })
+    image.apply_orientation(held);
+    Some(alone(image))
 }
 fn animation<'a>(
     mut decoder: impl AnimationDecoder<'a> + ImageDecoder,
@@ -110,7 +118,7 @@ fn animation<'a>(
             return None;
         }
         let bitmap = if w.max(h) > side {
-            image::DynamicImage::ImageRgba8(bitmap)
+            DynamicImage::ImageRgba8(bitmap)
                 .thumbnail(side, side)
                 .into_rgba8()
         } else {
@@ -143,6 +151,61 @@ pub(crate) fn private_picture(data: &[u8]) -> Option<Picture> {
     picture(data, image::guess_format(data).ok()?)
 }
 
+/// A picture as its message shows it: at most 400 by 300 px, and a tile of
+/// a gallery 136 px square, each at two device pixels for one.
+pub(crate) fn message_picture(data: &[u8]) -> Option<Picture> {
+    let format = image::guess_format(data).ok()?;
+    let moves = match format {
+        ImageFormat::Gif => true,
+        ImageFormat::WebP => WebPDecoder::new(Cursor::new(data)).ok()?.has_animation(),
+        _ => false,
+    };
+    if moves
+        && let Some(picture) = sized(data, format, 480, MAX_RGBA, false)
+        && picture.frames.len() > 1
+    {
+        return Some(picture);
+    }
+    fitted(data, format)
+}
+fn fitted(data: &[u8], format: ImageFormat) -> Option<Picture> {
+    let (w, h) = ImageReader::with_format(Cursor::new(data), format)
+        .into_dimensions()
+        .ok()?;
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return None;
+    }
+    let (mut image, held) = open(data, format)?;
+    let (w, h) = (f64::from(image.width()), f64::from(image.height()));
+    let (most_w, most_h) = if on_its_side(held) {
+        (600., 800.)
+    } else {
+        (800., 600.)
+    };
+    // The surface takes no picture over 2048 px.
+    let scale = (most_w / w)
+        .min(most_h / h)
+        .max(272. / w.min(h))
+        .min(2048. / w.max(h));
+    if scale < 1. {
+        let side = |v: f64| ((v * scale).round() as u32).max(1);
+        image = image.resize_exact(side(w), side(h), FilterType::Triangle);
+    }
+    image.apply_orientation(held);
+    Some(alone(image))
+}
+fn alone(image: DynamicImage) -> Picture {
+    let image = image.into_rgba8();
+    Picture {
+        frames: vec![Frame {
+            width: image.width(),
+            height: image.height(),
+            rgba: image.into_raw(),
+            delay_ms: 0,
+        }],
+        poster_only: false,
+    }
+}
 fn picture(data: &[u8], format: ImageFormat) -> Option<Picture> {
     sized(data, format, 768, MAX_RGBA, false)
 }
@@ -283,6 +346,42 @@ mod tests {
         assert!(poster.poster_only);
         assert_eq!(poster.frames.len(), 1);
         assert!(picture(&gif(1)[..10], ImageFormat::Gif).is_none());
+    }
+    #[test]
+    fn message_pictures_fit_their_place_and_stand_upright() {
+        use image::ImageEncoder;
+        // Red over blue, with the way the camera was held.
+        let jpeg = |w: u32, h: u32, held: u8| {
+            let mut bytes = vec![];
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+            let mut exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+            exif.extend([held, 0, 0, 0, 0, 0, 0, 0]);
+            encoder.set_exif_metadata(exif).unwrap();
+            let image = image::RgbImage::from_fn(w, h, |_, y| {
+                image::Rgb(if y < h / 2 { [250, 0, 0] } else { [0, 0, 250] })
+            });
+            encoder.encode_image(&image).unwrap();
+            bytes
+        };
+        let shown = |data: &[u8]| {
+            let mut p = message_picture(data).unwrap();
+            let f = p.frames.remove(0);
+            ((f.width, f.height), f.rgba)
+        };
+        assert_eq!(shown(&jpeg(1600, 900, 1)).0, (800, 450));
+        // A small one is not made larger, and a strip keeps enough across
+        // for a gallery's square.
+        assert_eq!(shown(&jpeg(40, 30, 1)).0, (40, 30));
+        assert_eq!(shown(&jpeg(400, 3000, 1)).0, (272, 2040));
+        assert_eq!(shown(&jpeg(100, 4096, 1)).0, (50, 2048));
+        // Held on its side: the top of the file is the right of the picture.
+        let ((w, h), rgba) = shown(&jpeg(1600, 1200, 6));
+        assert_eq!((w, h), (450, 600));
+        let at = |x: u32| rgba[((h / 2 * w + x) * 4) as usize];
+        assert!(at(20) < 60 && at(w - 20) > 200, "{} {}", at(20), at(w - 20));
+        // A moving one keeps its frames.
+        assert_eq!(message_picture(&gif(3)).unwrap().frames.len(), 3);
+        assert_eq!(message_picture(&gif(1)).unwrap().frames.len(), 1);
     }
 }
 

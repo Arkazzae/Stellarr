@@ -154,6 +154,7 @@ impl ChatScene {
             .and_then(|g| g.next)
             .into_iter()
             .chain(self.gifs.deadline())
+            .chain(self.images.stills.deadline())
             .chain(self.board_frame())
             .chain(self.typing.deadline())
             .chain(self.settings_deadline())
@@ -279,66 +280,39 @@ impl ChatScene {
         }
         g.saving = false
     }
-    pub(crate) fn channel_gallery(&mut self, i: usize) -> bool {
-        let Some((x, y)) = self.pointer else {
-            return false;
-        };
-        let Some(row) = self.room().messages.get(i) else {
-            return false;
-        };
-        let Some(meta) = row.remote.as_ref() else {
-            return false;
-        };
-        let left = self.geometry.viewport.x + self.geometry.padding();
-        let top = self.row_y(i);
-        if !row.grouped
-            && Rect::new(
-                left,
-                top + row.face_top(self.appearance.style) as i32,
-                40,
-                40,
-            )
-            .contains(x, y)
-            && let Some(url) = self.images.avatars.get(&meta.author_id).cloned()
-        {
-            self.gallery(vec![(url.clone(), meta.name.clone())], &url);
-            return true;
+    /// Opens picture `n` of `m` in the viewer, with the pictures it stands
+    /// in one gallery with to step through.
+    pub(crate) fn message_gallery(
+        &mut self,
+        m: &std::sync::Arc<stellarr_client::Message>,
+        n: usize,
+    ) {
+        use chat_ops::parts::is_picture;
+        let files = &m.attachments;
+        if !files.get(n).is_some_and(is_picture) {
+            return;
         }
-        let Some(m) = meta.raw.as_ref() else {
-            return false;
+        let start = files[..n]
+            .iter()
+            .rposition(|f| !is_picture(f))
+            .map_or(0, |k| k + 1);
+        let items: Vec<_> = files[start..]
+            .iter()
+            .take_while(|f| is_picture(f))
+            .map(|f| (format!("/assets/{}", f.id), f.name.clone()))
+            .collect();
+        let source = items[n - start].0.clone();
+        self.gallery(items, &source);
+    }
+    /// Picture `n` of row `i`, from the pointer.
+    pub(crate) fn channel_picture(&mut self, i: usize, n: usize) {
+        let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() else {
+            return;
         };
-        let mut at = top + self.room().timeline.height(i) as i32
-            - self.appearance.style.pad as i32
-            - row.extra_height(self.geometry.column()) as i32
-            + row.preview_height(self.geometry.column()) as i32
-            + m.poll
-                .as_ref()
-                .map_or(0, |p| chat_ops::cards::poll_height(p) as i32);
-        for f in &m.attachments {
-            if f.content_type.starts_with("image/") {
-                if Rect::new(left + 52, at, self.geometry.column().min(480), 76).contains(x, y) {
-                    let source = format!("/assets/{}", f.id);
-                    let items = self
-                        .room()
-                        .messages
-                        .iter()
-                        .filter_map(|row| row.remote.as_ref()?.raw.as_ref())
-                        .flat_map(|m| m.attachments.iter())
-                        .filter(|f| f.content_type.starts_with("image/"))
-                        .map(|f| (format!("/assets/{}", f.id), f.name.clone()))
-                        .collect();
-                    self.gallery(items, &source);
-                    if let Some(g) = self.images.gallery.as_mut() {
-                        g.channel = true
-                    }
-                    return true;
-                }
-                at += 84;
-            } else {
-                at += chat_ops::cards::file_height(f, self.geometry.column()) as i32
-            }
+        self.message_gallery(&m, n);
+        if let Some(g) = self.images.gallery.as_mut() {
+            g.channel = true
         }
-        false
     }
     /// Drop images which disappeared on deletion, eviction or a visibility reset.
     pub(crate) fn retain_gallery(&mut self) {

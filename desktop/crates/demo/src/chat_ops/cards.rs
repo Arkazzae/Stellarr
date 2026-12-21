@@ -1,9 +1,12 @@
 //! Shared dimensions for detached and channel rows. Keep pointer targets
 //! aligned with the poll bars, preview cards and attachment controls.
 use super::*;
+use crate::accessibility::{Snapshot, Target as Access};
+use accesskit::{Node, Role};
 use stellarr_client::chat_ops::{Attachment, Poll};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::motion::FAST;
+use stellarr_ui::text::{Face, baseline, centred, centred_in};
 use view::{label, label_face};
 
 const ANSWER: u32 = 42;
@@ -12,16 +15,20 @@ const FOOTER: u32 = 72;
 pub(crate) fn poll_height(p: &Poll) -> u32 {
     HEADER + ANSWER * p.answers.len() as u32 + FOOTER
 }
-/// The height of a file's place in a column `w` wide, with the gap under
-/// it: a player's card, or the file card.
-pub(crate) fn file_height(f: &Attachment, w: u32) -> u32 {
-    if let Some((_, h)) = super::clips::card_size(f, w) {
-        h + 8
-    } else if f.content_type.starts_with("image/") {
-        84
-    } else {
-        72
-    }
+/// `.att-file`'s padding with its hairline, the badge and the download
+/// button, a small icon button of the web's.
+const PAD: i32 = 13;
+const BADGE: (u32, u32) = (38, 44);
+/// Where the download button of the file card `r` lies; a finger's size
+/// where the pointer is one.
+pub(crate) fn download_button(r: Rect, coarse: bool) -> Rect {
+    let side = if coarse { 44 } else { 32 };
+    Rect::new(
+        r.x + r.width as i32 - PAD - side as i32,
+        r.y + (r.height as i32 - side as i32) / 2,
+        side,
+        side,
+    )
 }
 #[derive(PartialEq)]
 pub(crate) enum Hit {
@@ -47,18 +54,6 @@ pub(crate) fn poll_hit(p: &Poll, own: bool, right: i32, y: i32) -> Hit {
         Hit::Menu
     }
 }
-pub(crate) fn file_hit(f: &Attachment, n: usize, right: i32) -> Hit {
-    if right <= 42 {
-        Hit::Download(n)
-    } else if f.content_type.starts_with("image/") {
-        Hit::Image(n)
-    } else if f.is_voice_message {
-        Hit::Listen(n)
-    } else {
-        Hit::Menu
-    }
-}
-
 pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32) {
     let w = w.min(420);
     let h = poll_height(p) - 8;
@@ -157,52 +152,150 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
 }
 
 impl ChatScene {
-    pub(super) fn file_card(&self, s: &mut Surface, f: &Attachment, x: i32, y: i32, w: u32) {
-        let card = Rect::new(x, y, w, file_height(f, w) - 8);
-        s.rounded(card, 10, PANEL);
-        s.border(card, 10, 1, LINE);
-        let image = f.content_type.starts_with("image/");
-        let left = if image {
-            let path = f
-                .preview_url
-                .clone()
-                .unwrap_or_else(|| format!("/assets/{}", f.id));
-            self.draw_preview_image(s, &path, Rect::new(x + 6, y + 6, 64, 64), true);
-            x + 80
+    /// The download button of file `n` of row `i`.
+    pub(crate) fn file_buttons(&self, i: usize) -> Vec<(Control, Rect)> {
+        let Some(m) = self.room().messages[i].wire() else {
+            return vec![];
+        };
+        if m.attachments.iter().all(parts::is_picture) {
+            return vec![];
+        }
+        self.placed_files(i)
+            .filter(|(n, _)| parts::is_card(&m.attachments[*n]))
+            .map(|(n, r)| (Control::Fetch(i, n), download_button(r, self.shell.coarse)))
+            .collect()
+    }
+    /// The picture or the download button of row `i` under the pointer.
+    pub(crate) fn file_at(&self, i: usize, x: i32, y: i32) -> Option<Control> {
+        let m = self.room().messages[i].wire()?;
+        if m.attachments.is_empty() {
+            return None;
+        }
+        let (n, r) = self.placed_files(i).find(|(_, r)| r.contains(x, y))?;
+        let f = &m.attachments[n];
+        if parts::is_picture(f) {
+            Some(Control::Picture(i, n))
         } else {
-            s.rounded(Rect::new(x + 12, y + 11, 38, 42), 6, OVER);
-            if f.is_voice_message {
-                icon(s, "play", x + 21, y + 22, 20, LILAC)
-            } else if f.content_type == "application/pdf" {
-                // Centred in the tile; the web's is mono 10 px at 600.
-                let tx = x + 12 + (38 - width("PDF", 11) as i32) / 2;
-                draw(s, tx, y + 24, "PDF", 11, LILAC)
-            } else {
-                icon(s, "file", x + 21, y + 22, 20, LILAC)
+            let button = download_button(r, self.shell.coarse);
+            (parts::is_card(f) && button.contains(x, y)).then_some(Control::Fetch(i, n))
+        }
+    }
+    /// What a reader hears of the download button of file `n` of row `i`.
+    pub(crate) fn fetch_name(&self, i: usize, n: usize) -> Option<String> {
+        let f = self.room().messages.get(i)?.wire()?.attachments.get(n)?;
+        Some(clips::download_label(&f.name))
+    }
+    /// The pictures of row `i` inside `area`, read by their names as the
+    /// web's `alt` is.
+    pub(crate) fn accessible_pictures(&self, tree: &mut Snapshot, i: usize, area: Rect) {
+        let Some(m) = self.room().messages[i].wire() else {
+            return;
+        };
+        if !m.attachments.iter().any(parts::is_picture) {
+            return;
+        }
+        for (n, r) in self.placed_files(i) {
+            let f = &m.attachments[n];
+            let Some(r) = r.intersection(area).filter(|_| parts::is_picture(f)) else {
+                continue;
+            };
+            let mut node = Node::new(Role::Image);
+            node.set_label(f.name.as_str());
+            tree.plain(Access::Read, r, node);
+        }
+    }
+    /// The files of row `i` where they lie in the window.
+    pub(crate) fn placed_files(&self, i: usize) -> impl Iterator<Item = (usize, Rect)> + '_ {
+        let (area, style) = (self.material(i), self.appearance.style);
+        self.room().messages[i]
+            .parts(area.width, style)
+            .flat_map(move |p| p.tiles(style))
+            .map(move |(n, r)| (n, Rect::new(area.x + r.x, area.y + r.y, r.width, r.height)))
+    }
+    /// `.att-file`: the badge with the file's extension, its name over its
+    /// size and the button that saves it.
+    pub(super) fn file_card(
+        &self,
+        s: &mut Surface,
+        f: &Attachment,
+        key: Option<(usize, usize)>,
+        r: Rect,
+    ) {
+        let tones = &self.appearance.tones;
+        let over = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let lit = match key {
+            Some((i, _)) => self.hover_row() == Some(i) && over(r),
+            None => over(r),
+        };
+        s.rounded(r, 10, PANEL);
+        let edge = if lit {
+            tones.line_strong
+        } else {
+            tones.line_subtle
+        };
+        // The panel can show a file the room shows too.
+        let id = (key.is_some(), f.id.as_str());
+        let edge = s.ease("file edge", id, edge, FAST);
+        s.border(r, 10, 1, edge);
+        let mid = r.y + r.height as i32 / 2;
+        let badge = Rect::new(r.x + PAD, mid - BADGE.1 as i32 / 2, BADGE.0, BADGE.1);
+        s.rounded(badge, 6, OVER);
+        s.border(badge, 6, 1, tones.line_subtle);
+        // The folded corner: a 10 px triangle of the card inside the hairline.
+        let right = badge.x + badge.width as i32 - 1;
+        for k in 0..10 {
+            let line = Rect::new(right - 10 + k, badge.y + 1 + k, (10 - k) as u32, 1);
+            s.fill(line, PANEL);
+        }
+        let ext = channel_panel::extension(&f.name);
+        let face = Face::new(10, 600);
+        let tx = badge.x + (badge.width as i32 - face.width(&ext) as i32) / 2;
+        let ty = badge.y + centred(10, BADGE.1);
+        s.with_clip(badge, |s| face.draw(s, tx, ty, &ext, LILAC));
+        let button = download_button(r, self.shell.coarse);
+        let left = badge.x + badge.width as i32 + 12;
+        let room = (button.x - 12 - left).max(0) as u32;
+        let bold = Face::new(13, 550);
+        let name = crate::shell::ellipsize_face(&f.name, bold, room);
+        // The size stands on a line of the message's own text.
+        let (size, leading) = self.appearance.style.measure();
+        let lines = [13. * leading, size * leading];
+        let top = f64::from(r.y) + (f64::from(r.height) - lines[0] - lines[1]) / 2.;
+        let place = |top: f64, size: u32, line: f64| {
+            let line = (100. * line).round() as u32;
+            top.round() as i32 + centred_in(size, line, line.div_ceil(100))
+        };
+        bold.draw(s, left, place(top, 13, lines[0]), &name, INK);
+        let small = Face::new(12, 400).tabular();
+        let body = size.round() as u32;
+        let y = place(top + lines[0], body, lines[1]) + baseline(body) - baseline(12);
+        small.draw(s, left, y, &channel_panel::bytes(f.size), DIM);
+        let (hot, focused) = match key {
+            Some((i, n)) => {
+                let c = Some(Control::Fetch(i, n));
+                (self.focus.hovered == c, self.focus.focused == c)
             }
-            x + 62
+            None => (over(button), false),
         };
-        let end = x + w as i32;
-        // `.att-file .fmeta b` at 13/550, a voice message's `.au-meta b` at 12/500.
-        let (name, face) = if f.is_voice_message {
-            (
-                tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht"),
-                Face::new(12, 500),
-            )
+        let (back, ink) = if hot {
+            (OVER, INK)
         } else {
-            (f.name.as_str(), Face::new(13, 550))
+            (Color::default(), DIM)
         };
-        label_face(s, left, y + 14, end - 42, name, face, INK);
-        label_face(
-            s,
-            left,
-            y + 35,
-            end - 42,
-            &format!("{} KB", f.size.div_ceil(1024)),
-            Face::new(12, 400).tabular(),
-            DIM,
-        );
-        icon(s, "download", end - 32, y + 23, 18, DIM);
+        let back = s.ease("file fetch back", id, back, FAST);
+        let ink = s.ease("file fetch ink", id, ink, FAST);
+        s.rounded(button, 6, back);
+        let at = (button.width as i32 - 15) / 2;
+        icon(s, "download", button.x + at, button.y + at, 15, ink);
+        if focused {
+            let ring = Rect::new(
+                button.x - 4,
+                button.y - 4,
+                button.width + 8,
+                button.height + 8,
+            );
+            s.border(ring, 10, 2, tones.accent_quiet);
+        }
     }
 }
 
@@ -215,48 +308,30 @@ impl ChatScene {
             return false;
         };
         let Some(m) = row.wire() else { return false };
-        let w = self.geometry.column();
-        let right = self.geometry.viewport.x + self.geometry.padding() + 52 + w.min(480) as i32;
-        if x >= right || x < right - w.min(480) as i32 {
+        let area = self.material(i);
+        let end = area.x + area.width.min(420) as i32;
+        let Some(p) = m.poll.as_ref().filter(|_| (area.x..end).contains(&x)) else {
+            return false;
+        };
+        let at = area.y + row.files_height(area.width, self.appearance.style) as i32;
+        if !(at..at + poll_height(p) as i32).contains(&y) {
             return false;
         }
-        let mut at = self.row_y(i) + self.room().timeline.height(i) as i32
-            - self.appearance.style.pad as i32
-            - row.extra_height(w) as i32;
-        if let Some(p) = &m.poll {
-            let h = poll_height(p) as i32;
-            if (at..at + h).contains(&y) {
-                let end = right - w.min(480) as i32 + w.min(420) as i32;
-                if x >= end {
-                    return false;
-                }
-                self.row_detail(
-                    m.clone(),
-                    channel_panel::RowTarget::CardAction(poll_hit(p, row.own(), end - x, y - at)),
-                    false,
-                );
-                return true;
-            }
-            at += h;
+        self.row_detail(
+            m.clone(),
+            channel_panel::RowTarget::CardAction(poll_hit(p, row.own(), end - x, y - at)),
+            false,
+        );
+        true
+    }
+    /// Saves file `n` of `m` to the downloads folder.
+    pub(crate) fn save_file(&mut self, m: &Wire, n: usize) {
+        if let Some(f) = m.attachments.get(n) {
+            self.entries.saving = true;
+            self.action = Some(Action::Chat(
+                self.active,
+                Op::Download(m.id.clone(), f.id.clone()),
+            ));
         }
-        at += row.preview_height(w) as i32;
-        for (n, f) in m.attachments.iter().enumerate() {
-            let h = file_height(f, w) as i32;
-            if (at..at + h).contains(&y) {
-                // A player's parts take their own presses; the rest of its
-                // card takes none.
-                if super::clips::plays(f).is_some() {
-                    return true;
-                }
-                let hit = file_hit(f, n, right - x);
-                if matches!(hit, Hit::Image(_)) {
-                    return false;
-                }
-                self.row_detail(m.clone(), channel_panel::RowTarget::CardAction(hit), false);
-                return true;
-            }
-            at += h;
-        }
-        false
     }
 }

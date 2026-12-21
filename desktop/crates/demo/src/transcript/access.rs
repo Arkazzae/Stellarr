@@ -3,7 +3,7 @@
 use super::*;
 use crate::accessibility::live::{Log, Place, TAIL};
 use crate::accessibility::{Snapshot, Target};
-use crate::chat_ops::plays;
+use crate::chat_ops::{parts::is_picture, plays};
 use crate::inline::access::headed;
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::Attachment;
@@ -44,9 +44,9 @@ impl Row {
         }
     }
     /// The words with what hangs under them: a poll with its answers and the
-    /// files by name. `players` are left out where they have nodes of their
-    /// own.
-    fn whole(&self, players: bool) -> String {
+    /// files by name. `apart` leaves out the pictures and the players, which
+    /// have nodes of their own in the channel.
+    fn whole(&self, apart: bool) -> String {
         let mut body = self.spoken_body();
         if let Some(m) = self.wire() {
             let poll = m.poll.iter().flat_map(|p| {
@@ -56,7 +56,7 @@ impl Row {
             let files = m
                 .attachments
                 .iter()
-                .filter(|f| players || plays(f).is_none())
+                .filter(|f| !apart || plays(f).is_none() && !is_picture(f))
                 .map(attached);
             for words in poll.chain(files) {
                 if !body.is_empty() {
@@ -80,7 +80,7 @@ impl Row {
     fn told(&self) -> String {
         let over = (!self.grouped).then(|| [self.quoted(), self.used_command()]);
         let mut lines: Vec<String> = over.into_iter().flatten().flatten().collect();
-        lines.push(self.spoken(!self.grouped, &self.whole(true)));
+        lines.push(self.spoken(!self.grouped, &self.whole(false)));
         lines.join("\n")
     }
     /// The day the message starts and the line where unread ones begin,
@@ -142,7 +142,7 @@ impl ChatScene {
             }
         }
         let whose = !row.grouped || room.timeline.visible().next() == Some(i);
-        let words = row.spoken(whose, &row.whole(false));
+        let words = row.spoken(whose, &row.whole(true));
         let height = room.timeline.height(i).saturating_sub(from);
         say(tree, Target::Message(id), strip(from, height), clip, &words);
     }
@@ -165,7 +165,7 @@ impl ChatScene {
         Some(Log {
             place: Place::Thread(root.to_owned()),
             rows: (from..rows.len())
-                .map(|i| (rows[i].id(i), rows[i].spoken(true, &rows[i].whole(true))))
+                .map(|i| (rows[i].id(i), rows[i].spoken(true, &rows[i].whole(false))))
                 .collect(),
         })
     }
@@ -198,7 +198,7 @@ impl ChatScene {
                 Target::Message(id),
                 r,
                 clip,
-                &row.spoken(true, &row.whole(true)),
+                &row.spoken(true, &row.whole(false)),
             );
         }
     }
