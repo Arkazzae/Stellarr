@@ -322,6 +322,10 @@ impl ChatScene {
     /// screen, then the message's block is centred and washed in the accent
     /// for 1.2 s. A message older than the loaded history loads up to five
     /// older pages first. Opening another channel drops the jump.
+    ///
+    /// Call it while handling an event. A channel switch or an older page
+    /// leaves through the action slot, which the app reads after `event`
+    /// returns and after each snapshot.
     pub fn jump_to(&mut self, channel: usize, id: String) {
         if self.no_text() || self.live.is_none() || channel >= self.rooms.len() {
             return;

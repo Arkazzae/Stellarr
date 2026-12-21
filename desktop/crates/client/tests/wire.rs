@@ -409,18 +409,19 @@ fn unread_boundary_follows_the_read_mark_and_leaving_marks_at_once() {
             m["author"]["id"] = json!("other");
             m
         };
-        server.reply(
-            history,
-            "GET /api/channels/general/messages",
-            json!({"messages":[message("1"),other("2","2025-01-01T10:01:00Z"),other("3","2025-01-01T10:02:00Z")],
-                "syncCursor":"1","nextCursor":null}),
-        );
-        let mut ws = server.join(hub);
-        server.reply(
-            server.accept(),
-            "GET /api/channels/general/messages/sync?after=1",
-            json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false}),
-        );
+        let page = json!({"messages":[message("1"),other("2","2025-01-01T10:01:00Z"),other("3","2025-01-01T10:02:00Z")],
+            "syncCursor":"1","nextCursor":null});
+        let quiet = json!({"changes":[],"nextCursor":"1","hasMore":false,"resetRequired":false});
+        let sync = "GET /api/channels/general/messages/sync?after=1";
+        server.reply(history, "GET /api/channels/general/messages", page.clone());
+        let ws = server.join(hub);
+        server.reply(server.accept(), sync, quiet.clone());
+        // The hub drops and the history is fetched again. The line stays put.
+        drop(ws);
+        let mut ws = server.join(server.accept());
+        reply_bootstrap_reads(&server, json!({"general":"2025-01-01T10:00:30Z"}));
+        server.reply(server.accept(), "GET /api/channels/general/messages", page);
+        server.reply(server.accept(), sync, quiet);
         let read = |ws: &mut WebSocket<TcpStream>, at: &str| {
             ws.send(Message::text(
                 json!({"type":"event","name":"ChannelReadChanged",
@@ -443,6 +444,7 @@ fn unread_boundary_follows_the_read_mark_and_leaving_marks_at_once() {
     let deadline = Instant::now() + LIMIT;
     let mut lines = Vec::new();
     let mut counts = Vec::new();
+    let mut reconnected = false;
     loop {
         match channel_event(&client, &rx, deadline) {
             Event::Snapshot {
@@ -464,13 +466,17 @@ fn unread_boundary_follows_the_read_mark_and_leaving_marks_at_once() {
                 counts.push(n);
             }
             Event::Ended("Wylogowano.") => break,
+            Event::Status("Reconnecting") => reconnected = true,
             Event::Bootstrap { .. }
             | Event::Status(_)
             | Event::Snapshot { .. }
-            | Event::Read(_) => {}
+            | Event::Read(_)
+            | Event::ChannelLayout { .. }
+            | Event::Changed(_) => {}
             other => panic!("Unexpected event {other:?}"),
         }
     }
+    assert!(reconnected);
     assert_eq!(lines, [Some("2".into()), Some("3".into()), None]);
     assert!(counts.ends_with(&[1, 0, 0]), "{counts:?}");
     handle.join().unwrap();

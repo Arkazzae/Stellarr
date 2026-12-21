@@ -313,7 +313,6 @@ impl ChatScene {
                 self.focus.focused = Some(Control::Input)
             }
             self.relayout();
-            self.scrolled();
         }
     }
     fn anchor(room: &Room, viewport: u32) -> Option<Anchor> {

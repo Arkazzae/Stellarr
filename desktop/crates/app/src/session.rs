@@ -26,6 +26,16 @@ fn leave(
     }
 }
 
+/// Counts for the rail. The channel on screen shows none, as on the web: it
+/// is marked read when it is left.
+fn shown(unread: &[u32], open: usize) -> Vec<u32> {
+    let mut counts = unread.to_vec();
+    if let Some(n) = counts.get_mut(open) {
+        *n = 0;
+    }
+    counts
+}
+
 /// Sends the older page the transcript asked for, or tells it the queue is full.
 fn older_page(chat: &mut ChatScene, client: Option<&Client>, ids: &[String]) {
     if let Some((i, token)) = chat.next_history_page()
@@ -553,6 +563,7 @@ impl Session {
                 self.live = false;
                 leave(client, &self.ids, &self.latest, &mut self.read, self.open);
                 self.open = i;
+                chat.unread(shown(&self.unread, i));
                 if !client.command(Command::Select(self.ids[i].clone())) {
                     // Never let the displayed room and the worker's subscription diverge.
                     self.end(tr!(
@@ -638,6 +649,7 @@ impl Session {
                 self.live = false;
                 leave(client, &self.ids, &self.latest, &mut self.read, self.open);
                 self.open = i;
+                chat.unread(shown(&self.unread, i));
                 if !client.command(Command::Select(self.ids[i].clone())) {
                     self.end(busy())
                 }
@@ -823,7 +835,7 @@ impl Session {
                 if let Some(old) = previous {
                     chat.restore_drafts(old, &old_ids, &self.ids);
                 }
-                chat.unread(self.unread.clone());
+                chat.unread(shown(&self.unread, self.open));
                 chat.invalidate(stellarr_client::live::Changes {
                     inbox: true,
                     ..Default::default()
@@ -1055,7 +1067,7 @@ impl Session {
                     && let Some(chat) = &mut self.chat
                 {
                     self.unread[i] = count;
-                    chat.unread(self.unread.clone());
+                    chat.unread(shown(&self.unread, self.open));
                 }
             }
             Update::Snapshot {
@@ -1150,4 +1162,12 @@ impl Session {
             chat.finish_send(i, error);
         }
     }
+}
+
+#[test]
+fn the_channel_on_screen_shows_no_unread_count() {
+    assert_eq!(shown(&[3, 5, 0], 1), [3, 0, 0]);
+    assert_eq!(shown(&[3, 5], 0), [0, 5]);
+    // A server without text channels has nothing to hide.
+    assert!(shown(&[], 0).is_empty());
 }
