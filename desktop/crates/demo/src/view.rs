@@ -130,6 +130,7 @@ impl ChatScene {
         let left = v.x + g.padding();
         let x = left + 52;
         let hovered = self.hover_row();
+        let wash = self.wash();
         s.with_clip(region, |s| {
             s.fill(v, ROOM);
             self.wallpaper(s, v);
@@ -146,8 +147,8 @@ impl ChatScene {
                 reading::unread_line(s, msg, v, y, g.padding());
                 let row_top = y + inset as i32;
                 let h = h.saturating_sub(inset);
-                if let Some(wash) = self.flash(i) {
-                    s.fill(Rect::new(v.x, row_top, v.width, h), wash)
+                if let Some((_, wash)) = wash.as_ref().filter(|(rows, _)| rows.contains(&i)) {
+                    s.fill(Rect::new(v.x, row_top, v.width, h), *wash)
                 } else if self.shell.found == Some(i) {
                     s.fill(Rect::new(v.x, row_top, v.width, h), SOFT)
                 } else if active {
@@ -740,7 +741,7 @@ impl ChatScene {
             );
         }
         self.draw_messages(s);
-        self.paint_latest(s);
+        self.paint_latest(s, list.iter().find(|(c, _)| *c == Latest).map(|&(_, r)| r));
         self.draw_typing(s);
         let pending = self
             .live

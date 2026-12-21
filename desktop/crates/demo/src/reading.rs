@@ -76,11 +76,13 @@ pub(super) fn outside() -> &'static str {
 
 /// `.unread-sep`: a short accent rule, the label in capitals and a rule to
 /// the edge, under the day heading when the block also starts a day.
+#[inline]
 pub(super) fn unread_line(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32) {
-    let Some(meta) = msg.remote.as_ref().filter(|m| m.unread) else {
-        return;
-    };
-    let y = y + if meta.day_start { 40 } else { 0 };
+    if let Some(meta) = msg.remote.as_deref().filter(|m| m.unread) {
+        paint_unread_line(s, v, y + if meta.day_start { 40 } else { 0 }, pad)
+    }
+}
+fn paint_unread_line(s: &mut Surface, v: Rect, y: i32, pad: i32) {
     let left = v.x + pad;
     let right = v.x + v.width as i32 - pad;
     let text = web!("message.unread").to_uppercase();
@@ -242,8 +244,9 @@ impl ChatScene {
         ))
     }
 
-    pub(super) fn paint_latest(&self, s: &mut Surface) {
-        let Some(r) = self.latest_rect() else { return };
+    /// `r` is the arrow's place in this frame's control list, if it has one.
+    pub(super) fn paint_latest(&self, s: &mut Surface, r: Option<Rect>) {
+        let Some(r) = r else { return };
         let lit = self.focus.hovered == Some(Control::Latest);
         let round = r.height / 2;
         if self.live.as_ref().is_some_and(|l| l.reading.missed) {
@@ -392,21 +395,20 @@ impl ChatScene {
         }
     }
 
-    /// The wash over row `i` while it belongs to the block a jump reached:
-    /// `--accent-soft`, the accent at 14 % (12 % on light themes).
-    pub(super) fn flash(&self, i: usize) -> Option<Color> {
+    /// The rows of the block a jump reached and their wash: `--accent-soft`,
+    /// the accent at 14 % (12 % on light themes). Painting asks once a frame.
+    pub(super) fn wash(&self) -> Option<(std::ops::Range<usize>, Color)> {
         let f = self.live.as_ref()?.reading.flash.as_ref()?;
-        if !f.rows.contains(&i) {
-            return None;
-        }
         let c = self.appearance.colors[7];
         let soft = if self.appearance.light() { 31 } else { 36 };
-        Some(Color::rgba(
-            c.r,
-            c.g,
-            c.b,
-            (soft * u32::from(f.fade) / 255) as u8,
-        ))
+        let alpha = (soft * u32::from(f.fade) / 255) as u8;
+        Some((f.rows.clone(), Color::rgba(c.r, c.g, c.b, alpha)))
+    }
+    #[cfg(test)]
+    pub(super) fn flash(&self, i: usize) -> Option<Color> {
+        self.wash()
+            .filter(|(rows, _)| rows.contains(&i))
+            .map(|(_, c)| c)
     }
 
     pub(super) fn tick_reading(&mut self, now: u64) -> bool {
