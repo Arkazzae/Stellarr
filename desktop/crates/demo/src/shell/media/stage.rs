@@ -61,12 +61,13 @@ impl ChatScene {
             return Rect::new(0, 0, self.geometry.w, self.geometry.h);
         }
         let r = self.stage_rect();
-        let bar = if r.width > 540 { 44 } else { 32 };
+        // The bar 10 px over the edge, the hint over it.
+        let below = 10 + self.call_bar_height(r) + if r.width > 540 { 28 } else { 26 };
         Rect::new(
             r.x + 10,
             r.y + 44,
             r.width.saturating_sub(20),
-            r.height.saturating_sub(88 + bar),
+            r.height.saturating_sub(44 + below),
         )
     }
     pub(super) fn stage_buttons(&self, v: &Controller) -> Vec<Button> {
@@ -243,7 +244,8 @@ impl ChatScene {
                 );
             }
         }
-        let top = r.y + r.height as i32 - if r.width > 540 { 78 } else { 66 };
+        let over = 10 + self.call_bar_height(r) + if r.width > 540 { 18 } else { 16 };
+        let top = r.y + r.height as i32 - over as i32;
         label(
             s,
             r.x + (r.width.saturating_sub(width(&hint, 12)) / 2) as i32,

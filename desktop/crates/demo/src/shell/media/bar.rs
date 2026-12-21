@@ -23,7 +23,6 @@ pub(super) fn bar_control(c: Control) -> bool {
             | PublishCamera
             | Share
             | StopScreen
-            | ListenShare
             | Tune(24 | 26, true)
             | Hangup
             | Control::Call(_)
@@ -78,16 +77,6 @@ impl ChatScene {
         if !compact && !show.is_empty() {
             show.push(caret(Menu::Screen));
         }
-        if v.watching().is_some_and(|t| t.source == Source::Screen) {
-            show.push((
-                ListenShare,
-                if v.listening() {
-                    tr!("Wycisz ekran", "Mute screen", "Bildschirm stumm")
-                } else {
-                    tr!("Dźwięk ekranu", "Screen audio", "Bildschirmton")
-                },
-            ))
-        }
         let server = v.direct().is_none() && self.live.is_some() && !self.social.open;
         if server {
             show.push((Tune(26, true), web!("activities.title")))
@@ -102,20 +91,29 @@ impl ChatScene {
         groups.retain(|g| !g.is_empty());
         groups
     }
-    /// The bar's controls, the pills its two groups sit in, and its height,
-    /// which the stage keeps clear under its tiles.
-    pub(super) fn bar_layout(&self, v: &Controller, r: Rect) -> (Vec<Button>, Vec<Rect>, u32) {
-        let compact = r.width <= COMPACT;
-        let narrow = r.width <= 540;
-        // A finger gets 44 px targets, carets included, as the web's coarse rule.
-        let coarse = self.shell.coarse;
-        let (button, tall, pad, gap) = match (coarse, narrow) {
+    /// The bar's button width, button height, padding and gap between groups
+    /// on a stage this wide. A finger gets 44 px targets, carets included, as
+    /// the web's coarse rule.
+    fn bar_metrics(&self, r: Rect) -> (u32, u32, u32, u32) {
+        match (self.shell.coarse, r.width <= 540) {
             (true, true) => (44, 44, 3, 4),
             (true, false) => (44, 44, 4, 10),
             (false, true) => (32, 32, 3, 4),
             (false, false) => (44, 40, 4, 10),
-        };
-        let size = tall + 2 * pad + 2;
+        }
+    }
+    /// The bar's height, which the stage keeps clear under its tiles and hint.
+    pub(super) fn call_bar_height(&self, r: Rect) -> u32 {
+        let (_, tall, pad, _) = self.bar_metrics(r);
+        tall + 2 * pad + 2
+    }
+    /// The bar's controls, the pills its two groups sit in, and its height.
+    pub(super) fn bar_layout(&self, v: &Controller, r: Rect) -> (Vec<Button>, Vec<Rect>, u32) {
+        let compact = r.width <= COMPACT;
+        let narrow = r.width <= 540;
+        let coarse = self.shell.coarse;
+        let (button, tall, pad, gap) = self.bar_metrics(r);
+        let size = self.call_bar_height(r);
         let groups = self.bar_groups(v, compact);
         let widths: Vec<Vec<u32>> = groups
             .iter()
@@ -232,8 +230,6 @@ impl ChatScene {
                     Camera => ("camera", 0),
                     StopScreen => ("screencast", 3),
                     Share => ("screencast", 0),
-                    ListenShare if v.listening() => ("volumeCross", 1),
-                    ListenShare => ("speaker", 0),
                     Tune(26, _) => ("game", 0),
                     Tune(..) => ("board", 0),
                     Control::Call(Call::Menu(Menu::More)) => ("dots", u8::from(open)),
