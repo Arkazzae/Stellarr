@@ -221,10 +221,10 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
             let other = IDS[1 - i];
             let peer = &mut s.peer;
             if peer.rtc.is_connected() && ms >= last_send + 20 {
-                let silence = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
-                    [0.; audio::N],
-                )));
-                let opus = peer.mixer.encode(&silence, None).unwrap();
+                let opus = peer
+                    .mixer
+                    .encode_frame(&mut [0.; audio::N], None, Instant::now())
+                    .unwrap();
                 peer.send(ms, Instant::now(), opus, false).unwrap();
                 if let Some(frame) = &frame {
                     peer.video(Source::Camera, ms, Instant::now(), frame.clone())

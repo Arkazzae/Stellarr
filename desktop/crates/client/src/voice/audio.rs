@@ -8,6 +8,7 @@ mod ring;
 mod share;
 mod side;
 mod sink;
+mod source;
 mod strip;
 use super::{
     DEVICE, ResultWire,
@@ -37,7 +38,7 @@ fn queue() -> Samples {
 }
 pub(super) struct Devices {
     // Drop capture first on cancellation or loss of the voice seat.
-    microphone: side::Side<Stream>,
+    microphone: side::Side<source::Source>,
     speaker: side::Side<sink::Sink>,
     /// The person's choices as last routed, to tell a new one from the
     /// call's own switch, which the choices catch up with after.
@@ -47,7 +48,6 @@ pub(super) struct Devices {
     /// microphone it opens is the join's, which no microphone at all ends.
     started: bool,
     changes: Vec<(DeviceKind, Fallback)>,
-    pub capture: Samples,
 }
 impl Default for Devices {
     fn default() -> Self {
@@ -58,7 +58,6 @@ impl Default for Devices {
             input_epoch: 0,
             started: false,
             changes: vec![],
-            capture: queue(),
         }
     }
 }
@@ -88,9 +87,7 @@ impl Devices {
         let reopen =
             std::mem::replace(&mut self.input_epoch, routes.input_epoch) != routes.input_epoch;
         let [mic, speaker] = &mut self.chosen;
-        if follow(&mut self.microphone, mic, &routes.selected[0], reopen) {
-            self.capture.lock().unwrap().clear();
-        }
+        follow(&mut self.microphone, mic, &routes.selected[0], reopen);
         follow(&mut self.speaker, speaker, &routes.selected[1], false);
     }
     /// Opens and closes the devices for the seat's state: the microphone
@@ -104,7 +101,6 @@ impl Devices {
         let mut changes = vec![];
         if closed || deaf {
             self.microphone.close();
-            self.capture.lock().unwrap().clear();
         }
         if deaf && !sounding {
             // The last sound plays out before the speaker closes.
@@ -122,10 +118,9 @@ impl Devices {
                 .extend(changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
         }
         if !deaf && !closed {
-            let samples = self.capture.clone();
             let mut open = |name: Option<&str>, failed: Flag| {
                 device(name, true)
-                    .and_then(|(dev, config)| capture(dev, config, samples.clone(), failed))
+                    .and_then(|(dev, config)| source::Source::open(dev, config, failed))
                     .ok()
             };
             let ended = self.microphone.keep(joining, now, &mut open, &mut changes);
@@ -144,6 +139,10 @@ impl Devices {
     /// The open speaker, which the mixer keeps fed.
     pub fn speaker(&mut self) -> Option<&mut sink::Sink> {
         self.speaker.stream.as_mut()
+    }
+    /// What the open microphone has recorded, for the encoder.
+    pub fn microphone(&mut self) -> Option<&mut ring::Reader> {
+        self.microphone.stream.as_mut().map(source::Source::frames)
     }
 }
 /// A stream outside a call, as a voice message's or the device test's, fed
@@ -336,8 +335,18 @@ pub(super) struct Packet {
     pub arrival: Instant,
     pub payload: Vec<u8>,
 }
+/// 20 ms the microphone recorded: its media time at 48 kHz, when it was
+/// recorded, and the packet, if the gate let anything out.
+pub(super) struct Spoken {
+    pub time: u64,
+    pub recorded: Instant,
+    pub packet: Option<Vec<u8>>,
+}
 /// One frame's length.
 const FRAME_TIME: Duration = Duration::from_millis(20);
+/// The most the microphone may have waiting when the call reads it: more,
+/// after the loop was held up, loses its oldest rather than going out late.
+const BACKLOG: usize = 5 * N;
 /// The most frames one call to `play` mixes, as after the loop was held up.
 const MOST_FRAMES: usize = 6;
 /// How long a new noise mode must stay chosen before the capture takes it,
@@ -363,6 +372,10 @@ pub(super) struct Mixer {
     capture: processing::Capture,
     /// When the capture last had a frame from the microphone.
     heard: Option<Instant>,
+    /// The last frame's media time and when it was recorded, and samples
+    /// dropped since.
+    clock: Option<(u64, Instant)>,
+    dropped: u64,
     epoch: u64,
     encoder: opus::Encoder,
     peers: HashMap<String, TrackAudio>,
@@ -380,6 +393,8 @@ impl Mixer {
             input: None,
             capture: processing::Capture::new(Tuning::default(), false),
             heard: None,
+            clock: None,
+            dropped: 0,
             epoch: u64::MAX,
             encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip)
                 .map_err(|_| DEVICE)?,
@@ -583,18 +598,69 @@ impl Mixer {
         sounds.mix(&mut out);
         out.map(|x| x.clamp(-1., 1.))
     }
-    /// Cleans the next frame of the microphone and encodes it when the gate
-    /// lets it out; `held` is push to talk's hold on that gate.
-    pub fn encode(&mut self, input: &Samples, held: Option<bool>) -> Option<Vec<u8>> {
+    /// Cleans and encodes what the microphone recorded since last asked,
+    /// 20 ms at a time; `held` is push to talk's hold on the gate. Too much
+    /// waiting, after the loop was held up, loses its oldest.
+    pub fn encode(
+        &mut self,
+        frames: &mut ring::Reader,
+        held: Option<bool>,
+        now: Instant,
+    ) -> Vec<Spoken> {
+        let waiting = frames.available();
+        if waiting > BACKLOG {
+            let gone = waiting - BACKLOG;
+            frames.read(gone, |_| {});
+            self.dropped += gone as u64;
+        }
+        let mut spoken = vec![];
         let mut pcm = [0.; N];
-        let mut q = input.lock().unwrap();
-        if q.len() < N {
-            return None;
+        while frames.available() >= N {
+            let mut i = 0;
+            frames.read(N, |s| {
+                pcm[i] = s;
+                i += 1;
+            });
+            // When its last sample was recorded, by what is still waiting.
+            let after = Duration::from_micros(frames.available() as u64 * 1_000 / 48);
+            let recorded = now.checked_sub(after).unwrap_or(now);
+            let time = self.stamp(recorded);
+            let packet = self.encode_frame(&mut pcm, held, recorded);
+            spoken.push(Spoken {
+                time,
+                recorded,
+                packet,
+            });
         }
-        for dst in &mut pcm {
-            *dst = q.pop_front()?;
-        }
-        drop(q);
+        spoken
+    }
+    /// The media time of a frame recorded `at`: the next one after the last
+    /// while the samples flow, past any that were dropped; after a gap, as
+    /// a mute or another device leaves, as much later as the clock says, so
+    /// a receiver takes the gap for silence, not for delay.
+    fn stamp(&mut self, at: Instant) -> u64 {
+        let time = match self.clock {
+            Some((last, then)) => {
+                let gap = at.saturating_duration_since(then);
+                if gap > SHUT {
+                    last + (gap.as_micros() as u64 * 48 / 1_000).max(N as u64)
+                } else {
+                    last + N as u64 + self.dropped
+                }
+            }
+            None => 0,
+        };
+        (self.clock, self.dropped) = (Some((time, at)), 0);
+        time
+    }
+    /// Cleans one frame of the microphone, recorded `at`, and encodes it
+    /// when the gate lets it out; `held` is push to talk's hold on the gate.
+    pub fn encode_frame(
+        &mut self,
+        pcm: &mut [f32; N],
+        held: Option<bool>,
+        at: Instant,
+    ) -> Option<Vec<u8>> {
         let before = self.capture_tuning();
         self.settle();
         if before.noise != self.noise {
@@ -604,19 +670,21 @@ impl Mixer {
         // disabled track, on silence. Catch up on it, so that the gate's
         // lookahead lets out nothing heard before and the detector has let
         // go of a voice the mute cut off.
-        let now = Instant::now();
-        if let Some(gap) = self.heard.replace(now).map(|last| now - last)
+        if let Some(gap) = self
+            .heard
+            .replace(at)
+            .map(|last| at.saturating_duration_since(last))
             && gap > SHUT
         {
             let frames = gap.min(IDLE_MOST).as_millis() / 20;
             self.capture.idle(frames as usize);
         }
-        let sends = self.capture.process(&mut pcm, held).ok()?;
+        let sends = self.capture.process(pcm, held).ok()?;
         self.speaking = self.capture.speaking();
         if !sends {
             return None;
         }
-        self.encoder.encode_vec_float(&pcm, 1275).ok()
+        self.encoder.encode_vec_float(pcm, 1275).ok()
     }
 }
 #[cfg(test)]
@@ -668,13 +736,11 @@ fn packet(seq: u64, arrival: Instant, payload: Vec<u8>) -> Packet {
 #[test]
 fn silent_opus_round_trip_without_hardware() {
     let mut mix = Mixer::ungated();
-    let input = queue();
     let start = Instant::now();
     let mut heard = vec![];
     for i in 0..10 {
-        input.lock().unwrap().resize(N, 0.);
-        let payload = mix.encode(&input, None).unwrap();
         let now = start + i * FRAME_TIME;
+        let payload = mix.encode_frame(&mut [0.; N], None, now).unwrap();
         mix.push(
             "mic",
             packet(i.into(), now, payload),
@@ -820,6 +886,32 @@ fn a_new_output_level_plays_on_without_a_break() {
 }
 
 #[test]
+fn the_microphone_is_read_whole_and_timed_by_its_samples() {
+    let mut mix = Mixer::ungated();
+    let (mut mic, mut frames) = ring::ring(48_000);
+    let start = Instant::now();
+    let times = |spoken: &[Spoken]| spoken.iter().map(|s| s.time).collect::<Vec<_>>();
+    // All that waits goes, a frame apart in media time.
+    mic.write(&[0.; 3 * N]);
+    let spoken = mix.encode(&mut frames, None, start);
+    assert_eq!(times(&spoken), [0, 960, 1920]);
+    assert!(spoken.iter().all(|s| s.packet.is_some()));
+    assert!(spoken[0].recorded < spoken[2].recorded && spoken[2].recorded == start);
+    // Half a frame waits for the rest.
+    mic.write(&[0.; N / 2]);
+    assert!(mix.encode(&mut frames, None, start + FRAME_TIME).is_empty());
+    // The loop was held up for a second: only the newest 100 ms go out,
+    // timed as late as they were recorded.
+    mic.write(&[0.; 48_000 - N / 2]);
+    let spoken = mix.encode(&mut frames, None, start + Duration::from_secs(1));
+    assert_eq!(times(&spoken), [46_080, 47_040, 48_000, 48_960, 49_920]);
+    // After two seconds muted the time moves on with the clock.
+    mic.write(&[0.; N]);
+    let spoken = mix.encode(&mut frames, None, start + Duration::from_secs(3));
+    assert_eq!(times(&spoken), [49_920 + 96_000]);
+}
+
+#[test]
 fn a_noise_choice_reaches_the_capture_once_it_settles() {
     let mut mix = Mixer::new().unwrap();
     let mut r = super::devices::Routes::default();
@@ -842,9 +934,7 @@ fn a_noise_choice_reaches_the_capture_once_it_settles() {
     // Once it has stayed chosen for the settle time, the next frame takes it.
     let since = Instant::now().checked_sub(NOISE_SETTLE).unwrap();
     mix.pending = Some((Noise::Off, since));
-    let input = queue();
-    input.lock().unwrap().resize(N, 0.);
-    mix.encode(&input, None);
+    mix.encode_frame(&mut [0.; N], None, Instant::now());
     assert_eq!((mix.noise, mix.pending), (Noise::Off, None));
 }
 
@@ -882,18 +972,18 @@ fn a_microphone_shut_a_while_lets_out_nothing_from_before() {
     let mut r = super::devices::Routes::default();
     (r.tuning.noise, r.tuning.echo_cancellation) = (Noise::Off, false);
     mix.configure(&r).unwrap();
-    let input = queue();
     let mut sent = 0;
-    for chunk in processing::room_then_voice(40, 20).chunks(N) {
-        input.lock().unwrap().extend(chunk);
-        sent += usize::from(mix.encode(&input, None).is_some());
+    for chunk in processing::room_then_voice(40, 20).as_chunks::<N>().0 {
+        let mut pcm = *chunk;
+        let sends = mix.encode_frame(&mut pcm, None, Instant::now());
+        sent += usize::from(sends.is_some());
     }
     assert!(sent > 0 && mix.speaking);
     // Muted mid-word for a second, then open on silence: the gate's
     // lookahead holds nothing of the word.
     mix.heard = Instant::now().checked_sub(Duration::from_secs(1));
-    input.lock().unwrap().extend([0.; N]);
-    assert!(mix.encode(&input, None).is_none() && !mix.speaking);
+    let at = Instant::now();
+    assert!(mix.encode_frame(&mut [0.; N], None, at).is_none() && !mix.speaking);
 }
 
 #[test]
@@ -902,15 +992,13 @@ fn bench_silent_voice() {
     use std::hint::black_box;
     for streams in [1, 4, 8] {
         let mut mix = Mixer::ungated();
-        let input = queue();
         let mut times = Vec::new();
         let mids = (0..streams).map(|i| i.to_string()).collect::<Vec<_>>();
         let start = Instant::now();
         for i in 0..550u32 {
-            input.lock().unwrap().resize(N, 0.);
             let now = start + i * FRAME_TIME;
             let clock = Instant::now();
-            let payload = mix.encode(&input, None).unwrap();
+            let payload = mix.encode_frame(&mut [0.; N], None, now).unwrap();
             for mid in &mids {
                 let arrived = packet(i.into(), now, black_box(payload.clone()));
                 mix.push(mid, arrived, Default::default(), false);

@@ -214,6 +214,24 @@ impl Peer {
             .map_err(|_| video::ERROR)
     }
     fn send(&mut self, ms: u64, now: Instant, packet: Vec<u8>, sound: bool) -> ResultWire<()> {
+        self.write_sound(MediaTime::from_millis(ms), now, packet, sound)
+    }
+    /// The microphone's 20 ms, at its own media time and recorded when it
+    /// was, which is what the receivers' lip sync goes by.
+    fn speak(&mut self, spoken: audio::Spoken) -> ResultWire<()> {
+        let Some(packet) = spoken.packet else {
+            return Ok(());
+        };
+        let time = MediaTime::new(spoken.time, Frequency::FORTY_EIGHT_KHZ);
+        self.write_sound(time, spoken.recorded, packet, false)
+    }
+    fn write_sound(
+        &mut self,
+        time: MediaTime,
+        now: Instant,
+        packet: Vec<u8>,
+        sound: bool,
+    ) -> ResultWire<()> {
         let packet = match &mut self.crypto {
             Some(session) => session.seal(if sound { 3 } else { 0 }, Codec::Opus, packet)?,
             None => packet,
@@ -227,9 +245,7 @@ impl Peer {
             .find(|p| p.spec().codec == Codec::Opus)
             .ok_or(CONNECT)?
             .pt();
-        writer
-            .write(pt, now, MediaTime::from_millis(ms), packet)
-            .map_err(|_| LOST)
+        writer.write(pt, now, time, packet).map_err(|_| LOST)
     }
 }
 
@@ -694,8 +710,9 @@ pub(super) async fn run(
                     // Push to talk keeps the microphone and its chain running
                     // between presses; the key holds the gate.
                     let now=Instant::now();
-                    if talk::Talk::microphone(&current) && !deaf && let Some(data)=peer.mixer.encode(&devices.capture,talk.hold(&current,now)){
-                        if peer.mixer.speaking{active_voices.insert(String::new(),Instant::now());}peer.send(media_ms,Instant::now(),data,false)?;
+                    if talk::Talk::microphone(&current) && !deaf && let Some(frames)=devices.microphone(){
+                        for spoken in peer.mixer.encode(frames,talk.hold(&current,now),now){peer.speak(spoken)?;}
+                        if peer.mixer.speaking{active_voices.insert(String::new(),now);}
                     }
                     if voice_tick.elapsed()>=Duration::from_millis(100){
                         voice_tick=Instant::now();
@@ -897,10 +914,10 @@ mod tests {
             }
             for (addr, _, peer, got) in &mut peers {
                 if ms % 20 == 0 && peer.rtc.is_connected() {
-                    let samples = Arc::new(std::sync::Mutex::new(
-                        std::collections::VecDeque::from([0.; audio::N]),
-                    ));
-                    let packet = peer.mixer.encode(&samples, None).unwrap();
+                    let packet = peer
+                        .mixer
+                        .encode_frame(&mut [0.; audio::N], None, now)
+                        .unwrap();
                     if with_sound {
                         peer.send(ms, now, packet.clone(), true).unwrap();
                     }
