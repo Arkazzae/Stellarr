@@ -731,11 +731,10 @@ mod tests {
         assert_eq!(picture_size(sound), None);
     }
 
+    /// Needs FFmpeg, which the test machine lacks; CI has it.
     #[test]
+    #[ignore = "optional system FFmpeg; synthetic file only"]
     fn a_video_about_to_be_sent_is_described_with_its_first_picture() {
-        if !ffmpeg_available() {
-            return;
-        }
         let dir = std::env::temp_dir();
         let file = Spool::adopt(synthetic(&dir, 2).unwrap());
         let patience = Duration::from_secs(20);

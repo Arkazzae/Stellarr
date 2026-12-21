@@ -183,6 +183,12 @@ impl Row {
             .as_ref()
             .map_or(PEOPLE[self.author].0, |m| &m.name)
     }
+    /// A notice of the server itself, which nobody wrote.
+    fn system(&self) -> bool {
+        self.remote
+            .as_ref()
+            .is_some_and(|m| m.author_id == "system")
+    }
     fn own(&self) -> bool {
         self.remote.as_ref().map_or(self.author == 4, |m| m.own)
     }

@@ -244,8 +244,8 @@ impl ChatScene {
         let marker = row.wire().and_then(|m| m.integration.as_ref());
         Viewer {
             own: row.own(),
-            moderate: live && self.suggestions.allowed("manageMessages"),
-            react: !live || self.suggestions.allowed("addReactions"),
+            moderate: live && !row.system() && self.suggestions.allowed("manageMessages"),
+            react: !live || !row.system() && self.suggestions.allowed("addReactions"),
             fixed: row.poll(),
             marked: marker.is_some(),
             invoked: marker

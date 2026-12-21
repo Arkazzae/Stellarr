@@ -84,12 +84,13 @@ pub fn mixed(a: u32, share: u8, b: u32) -> u32 {
 }
 impl Custom {
     /// What the ramp leaves out: the subtle and the strong line with their
-    /// opacity in the lowest byte, the faint swatch and the warning.
-    pub fn asides(&self) -> [u32; 4] {
+    /// opacity in the lowest byte, the faint swatch, the warning and the
+    /// information colour.
+    pub fn asides(&self) -> [u32; 5] {
         let c = self.roles;
         let room = blend(c[2], blend(c[0], [0.; 3]));
         let solid = |i: usize| pack(blend(c[i], room));
-        [c[11], c[13], solid(10), solid(15)]
+        [c[11], c[13], solid(10), solid(15), solid(17)]
     }
     /// The floating and the pressed surface.
     pub fn raised(&self) -> [u32; 2] {

@@ -85,6 +85,10 @@ impl ChatScene {
     /// The entries for `row` of `source`. A thread's message is already in
     /// the thread the entry would open.
     fn entries_for(&self, row: &Row, source: Source) -> Vec<Option<Item>> {
+        // A server notice is answered from its toolbar and has no menu.
+        if row.system() {
+            return vec![];
+        }
         let v = self.viewer_of(row);
         let mut actions = vec![Item::Reply];
         if row.wire().is_some() && source == Source::Channel {

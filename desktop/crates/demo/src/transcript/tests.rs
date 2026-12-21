@@ -205,6 +205,28 @@ fn a_message_being_rewritten_reads_whose_it_is_and_leaves_the_words_to_its_field
 }
 
 #[test]
+fn a_server_notice_is_the_servers_and_is_only_answered() {
+    let mut c = scene(1280, 800);
+    sync(
+        &mut c,
+        &[wire("m", "system", "Witaj"), wire("n", "emil", "Hej")],
+    );
+    let rows = &c.room().messages;
+    assert_eq!(
+        (c.author_of(&rows[0]), c.author_of(&rows[1])),
+        ("Klub Nocny", "emil")
+    );
+    // Not even a moderator pins or deletes what the server said.
+    c.composer_permissions(vec!["addReactions".into(), "manageMessages".into()]);
+    assert_eq!(tools(&c, 0), [Pick(0), Reply(0), Thread(0)]);
+    assert!(c.message_entries(0).is_empty() && !c.message_entries(1).is_empty());
+    // Its name opens nobody's card.
+    let y = c.row_y(0) + c.room().messages[0].author_top(c.appearance.style) as i32 + 8;
+    c.pointer = Some((c.geometry.viewport.x + c.geometry.padding() + 60, y));
+    assert!(c.author_target(0).is_none());
+}
+
+#[test]
 fn toolbar_offers_what_the_viewer_may_do_in_the_web_order() {
     let mut c = scene(1280, 800);
     sync(

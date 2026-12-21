@@ -17,7 +17,7 @@ impl ChatScene {
     pub(crate) fn author_target(&self, i: usize) -> Option<Rect> {
         let (x, y) = self.pointer?;
         let row = self.room().messages.get(i)?;
-        if row.grouped || row.remote.is_none() {
+        if row.grouped || row.remote.is_none() || row.system() {
             return None;
         }
         let style = self.appearance.style;

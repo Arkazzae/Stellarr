@@ -196,7 +196,7 @@ impl ChatScene {
                 for (i, row) in room.messages.iter().enumerate().skip(b) {
                     match row.remote.as_ref().filter(|_| !row.grouped) {
                         Some(m) if m.own => first = None,
-                        Some(m) if m.author_id != "system" => first = first.or(Some(i)),
+                        Some(_) if !row.system() => first = first.or(Some(i)),
                         _ => {}
                     }
                 }

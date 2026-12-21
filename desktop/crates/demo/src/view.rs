@@ -2,7 +2,7 @@ use super::*;
 use Control::*;
 use stellarr_ui::icons::{self, draw as icon};
 use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
-use stellarr_ui::text::{Face, LineBox, centred};
+use stellarr_ui::text::{Face, LineBox, centred, centred_in};
 
 /// `viewIn`: how the room comes in after a call or the private messages.
 const VIEW_IN: Keyframes<Pose> = Keyframes::new(
@@ -199,8 +199,7 @@ pub(super) fn label_face(
 /// `.msg-head`: the name at 15/600, 550 for `.sys-name`, the `.msg-tag`
 /// pill at 11/600 and the time at 12 px with tabular figures.
 pub(super) fn name_face(msg: &Row) -> Face {
-    let system = msg.remote.as_ref().is_some_and(|m| m.author_id == "system");
-    Face::new(15, if system { 550 } else { 600 })
+    Face::new(15, if msg.system() { 550 } else { 600 })
 }
 fn tag_face() -> Face {
     Face::new(11, 600)
@@ -212,7 +211,45 @@ fn time_face() -> Face {
 pub(super) fn reaction_face() -> Face {
     Face::new(12, 400).tabular()
 }
+/// The web's `initials`: two words' first letters, or the first two letters
+/// of one.
+pub(crate) fn initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let letters: String = match (words.next(), words.next()) {
+        (None, _) => "?".into(),
+        (Some(word), None) => word.chars().take(2).collect(),
+        (Some(a), Some(b)) => a.chars().take(1).chain(b.chars().take(1)).collect(),
+    };
+    letters.to_uppercase()
+}
 impl ChatScene {
+    /// Whose name stands over a message: the server's own over its notices.
+    pub(crate) fn author_of<'a>(&'a self, row: &'a Row) -> &'a str {
+        if row.system() {
+            let server = self.shell.servers.get(self.shell.server);
+            server.map_or("", String::as_str)
+        } else {
+            row.name()
+        }
+    }
+    /// The author's face, 40 px across. The server's is its icon, or its
+    /// initials on a colour that is nobody's.
+    pub(crate) fn author_face(&self, s: &mut Surface, x: i32, y: i32, row: &Row) {
+        if !row.system() {
+            let id = row.remote.as_ref().map(|m| m.author_id.as_str());
+            avatar(self, s, x, y, 40, id.unwrap_or(row.name()), None);
+            return;
+        }
+        let r = Rect::new(x, y, 40, 40);
+        s.rounded(r, 20, self.appearance.tones.info_line);
+        let icon = self.shell.server_icons.get(&self.shell.server);
+        if !icon.is_some_and(|path| self.draw_image(s, path, r, true)) {
+            let mark = initials(self.author_of(row));
+            let face = Face::new(13, 600);
+            let left = x + (40 - face.width(&mark) as i32) / 2;
+            face.draw(s, left, y + centred_in(13, 1300, 40), &mark, ON_BRAND);
+        }
+    }
     pub fn draw_messages(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| {
             self.paint_region(s, self.geometry.viewport)
@@ -343,19 +380,7 @@ impl ChatScene {
                 DIM,
             );
         }
-        let user_id = msg
-            .remote
-            .as_ref()
-            .map_or_else(|| msg.name(), |m| m.author_id.as_str());
-        avatar(
-            self,
-            s,
-            left,
-            y + msg.face_top(style) as i32,
-            40,
-            user_id,
-            None,
-        );
+        self.author_face(s, left, y + msg.face_top(style) as i32, msg);
         if let Some(used) = msg.used_command() {
             let at = top
                 + if msg.reply.is_some() {
@@ -373,19 +398,24 @@ impl ChatScene {
         let span = g
             .column()
             .saturating_sub(time_face().width(stamp) + 8 + badge + if badge > 0 { 8 } else { 0 });
-        let name = name_face(msg);
-        let span = name.width(msg.name()).min(span);
+        let (name, author) = (name_face(msg), self.author_of(msg));
+        let span = name.width(author).min(span);
         let mut after = x + span as i32;
+        let user_id = msg
+            .remote
+            .as_ref()
+            .map_or_else(|| msg.name(), |m| m.author_id.as_str());
         // The web keeps the per-person name in the light theme too, where
         // its light tone falls far under 4.5:1 on the light canvas.
-        let ink = if self.appearance.light() {
+        let ink = if msg.system() {
+            DIM
+        } else if self.appearance.light() {
             LILAC
         } else {
             identity(user_id).1
         };
-        s.with_clip(Rect::new(x, top, span, 24), |s| {
-            name.draw(s, x, top + 2, msg.name(), ink)
-        });
+        let author = shell::ellipsize_face(author, name, span);
+        name.draw(s, x, top + 2, &author, ink);
         if let Some(tag) = tag {
             let r = Rect::new(after + 8, top + 3, badge, 18);
             s.rounded(r, 5, OVER);

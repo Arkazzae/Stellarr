@@ -28,17 +28,17 @@ fn say(tree: &mut Snapshot, at: Target, r: Rect, clip: Rect, words: &str) {
 }
 
 impl Row {
-    /// The message with whose it is when `whose` asks for that. A message
-    /// that goes on a block says its words alone.
-    fn spoken(&self, whose: bool, body: &str) -> String {
+    /// The message with `author`, whose it is. One that goes on a block says
+    /// its words alone.
+    fn spoken(&self, author: Option<&str>, body: &str) -> String {
         let pin = if self.pinned() {
             web!("message.pinned")
         } else {
             ""
         };
-        if whose {
+        if let Some(author) = author {
             let tag = self.tag().unwrap_or_default();
-            headed(&[self.name(), tag, self.stamp(), pin], body)
+            headed(&[author, tag, self.stamp(), pin], body)
         } else {
             headed(&[pin], body)
         }
@@ -77,10 +77,10 @@ impl Row {
     }
     /// The message as it is told when it arrives: every line of it, and
     /// whose it is when it starts a block.
-    fn told(&self) -> String {
+    fn told(&self, author: &str) -> String {
         let over = (!self.grouped).then(|| [self.quoted(), self.used_command()]);
         let mut lines: Vec<String> = over.into_iter().flatten().flatten().collect();
-        lines.push(self.spoken(!self.grouped, &self.whole(false)));
+        lines.push(self.spoken((!self.grouped).then_some(author), &self.whole(false)));
         lines.join("\n")
     }
     /// The day the message starts and the line where unread ones begin,
@@ -142,6 +142,7 @@ impl ChatScene {
             }
         }
         let whose = !row.grouped || room.timeline.visible().next() == Some(i);
+        let whose = whose.then(|| self.author_of(row));
         let words = row.spoken(whose, &row.whole(true));
         let height = room.timeline.height(i).saturating_sub(from);
         say(tree, Target::Message(id), strip(from, height), clip, &words);
@@ -154,7 +155,7 @@ impl ChatScene {
         Log {
             place: Place::Channel,
             rows: (from..rows.len())
-                .map(|i| (rows[i].id(i), rows[i].told()))
+                .map(|i| (rows[i].id(i), rows[i].told(self.author_of(&rows[i]))))
                 .collect(),
         }
     }
@@ -165,7 +166,12 @@ impl ChatScene {
         Some(Log {
             place: Place::Thread(root.to_owned()),
             rows: (from..rows.len())
-                .map(|i| (rows[i].id(i), rows[i].spoken(true, &rows[i].whole(false))))
+                .map(|i| {
+                    (
+                        rows[i].id(i),
+                        rows[i].spoken(Some(self.author_of(&rows[i])), &rows[i].whole(false)),
+                    )
+                })
                 .collect(),
         })
     }
@@ -198,7 +204,7 @@ impl ChatScene {
                 Target::Message(id),
                 r,
                 clip,
-                &row.spoken(true, &row.whole(false)),
+                &row.spoken(Some(self.author_of(row)), &row.whole(false)),
             );
         }
     }

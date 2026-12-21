@@ -14,6 +14,8 @@ pub(crate) struct Tones {
     pub line_strong: Color,
     /// `--live-line`: the success colour as chosen, under `--on-live`.
     pub live_line: Color,
+    /// `--info-line`: the server's own face.
+    pub info_line: Color,
     /// `--danger-soft`: under a dangerous choice.
     pub danger_soft: Color,
     /// `--presence-*`.
@@ -66,7 +68,7 @@ impl Tones {
     pub fn of(theme: &Theme, light: bool) -> Self {
         let preset = &PRESETS[theme.preset];
         let own = theme.selected();
-        let [subtle, strong, faint, warning] = own.map_or(preset.asides, |c| c.asides());
+        let [subtle, strong, faint, warning, info] = own.map_or(preset.asides, |c| c.asides());
         let hue = own.map_or(preset.hue, |c| c.hue());
         let ramp = own.map(|c| c.ramp(light));
         let success = ramp.map_or(preset.success, |r| r[9]);
@@ -130,6 +132,7 @@ impl Tones {
             line_subtle,
             line_strong,
             live_line: color(success),
+            info_line: color(info),
             danger_soft: rgba(danger << 8 | if light { 31 } else { 36 }),
             presence_online: mark(success, 74),
             presence_idle: mark(warning, 72),
