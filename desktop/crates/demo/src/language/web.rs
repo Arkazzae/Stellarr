@@ -196,6 +196,7 @@ macro_rules! web {
     ("preference.desktopNotifications") => { tr!("Powiadomienia systemowe", "System notifications", "Systembenachrichtigungen") };
     ("preference.desktopNotificationsCallsDetail") => { tr!("Połączenia wyskakują nad innymi aplikacjami, gdy Stellarr jest w tle.", "Calls pop up over other apps while Stellarr is in the background.", "Anrufe werden über anderen Apps angezeigt, während sich Stellarr im Hintergrund befindet.") };
     ("preference.developerMode") => { tr!("Tryb dewelopera", "Developer mode", "Entwicklermodus") };
+    ("preference.developerModeDetail") => { tr!("Dokłada „Kopiuj identyfikator” do menu kanałów, wiadomości i osób.", "Adds “Copy ID” to channel, message and person menus.", "Fügt „Copy ID“ zu Kanal-, Nachrichten- und Personenmenüs hinzu.") };
     ("preference.directMessages") => { tr!("Wiadomości prywatne od osób z serwera", "Direct messages from server members", "Direktnachrichten von Servermitgliedern") };
     ("preference.directMessagesDetail") => { tr!("Gdy wyłączone, napisać mogą tylko znajomi.", "When off, only friends can message you.", "Wenn Sie aus sind, können nur Freunde Ihnen eine Nachricht senden.") };
     ("preference.emailDetail") => { tr!("Wzmianki i wiadomości prywatne mogą przychodzić mailem na potwierdzony adres.", "Mentions and direct messages can arrive by e-mail at your verified address.", "Erwähnungen und Direktnachrichten können per E-Mail an Ihre verifizierte Adresse gelangen.") };

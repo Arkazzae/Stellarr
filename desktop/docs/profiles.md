@@ -11,7 +11,7 @@ Right-click a roster row, a message author's face or name, or a participant unde
 - **Profil** opens the card beside the row. **Wyślij wiadomość** opens the direct conversation. It is not offered for yourself. The server refuses a conversation with someone you blocked, so for them the item only says to unblock first.
 - Roster rows add one friendship item, **Dodaj do znajomych**, **Usuń ze znajomych** or **Odblokuj**, and then **Zablokuj**. No friendship item appears while a request is pending. Menus from the rail, message authors and the call stage leave this group out.
 - With the `moderateMembers` permission, **Wyrzuć z kanału** disconnects someone seated in voice and **Wyrzuć z serwera** removes them from the server. With `manageBans`, **Zbanuj** asks for an optional reason of up to 200 characters.
-- **Kopiuj identyfikator** appears with developer mode on.
+- **Kopiuj identyfikator** appears with developer mode on. Switch it in **Ustawienia → Zaawansowane → Tryb dewelopera** or in the web settings.
 - In your current call, the menu for another participant starts with a volume slider from 0 to 200 % in steps of 5. It changes only your playback.
 
 Up and Down move through the items and wrap, Home and End jump to either end, and Left and Right move the slider. Enter or Space runs the selected item. Escape or the menu key closes the menu and returns focus to the row. A click outside, scrolling, resizing or leaving the window also closes it. In a window shorter than the menu, the items scroll with the selection.

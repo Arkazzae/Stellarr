@@ -427,11 +427,7 @@ impl ChatScene {
             &[preference(
                 "developerMode",
                 web!("preference.developerMode"),
-                tr!(
-                    "Dokłada „Kopiuj identyfikator” do menu w przeglądarce. Ta aplikacja jeszcze go nie pokazuje.",
-                    "Adds “Copy ID” to the menus in the browser. This app does not show it yet.",
-                    "Fügt im Browser „ID kopieren“ zu den Menüs hinzu. Diese App zeigt es noch nicht."
-                ),
+                web!("preference.developerModeDetail"),
             )],
         );
     }
@@ -686,6 +682,10 @@ impl ChatScene {
                     && let Some(v) = &mut self.voice
                 {
                     v.board_settings(v.board_volume(), on)
+                }
+                // Menus offer "Kopiuj identyfikator" from the next one opened.
+                if let Ask::Preference("developerMode", _) = ask {
+                    self.set_developer_mode(a.preferences.get("developerMode") == Some(&true))
                 }
                 self.take_account(a)
             }
@@ -990,6 +990,25 @@ mod tests {
             c.appearance.switches.failed,
             Some((Target::Startup, web!("preference.startupFailed")))
         );
+    }
+    #[test]
+    fn developer_mode_switches_the_copy_id_entry() {
+        let mut c = sheet(Page::Advanced, &[]);
+        let target = Target::Switch("developerMode");
+        assert_eq!(count(&c, |t| t == target), 1);
+        assert!(!c.shell.developer);
+        c.activate_setting(target);
+        assert_eq!(
+            c.take_action(),
+            Some(Action::Chat(
+                0,
+                Op::Admin(Request::Preference("developerMode", true))
+            ))
+        );
+        let me = Account::fixture("me", "Ada", "ada", "", "").with_preferences(&["developerMode"]);
+        c.chat_result(0, ResultView::Admin(Panel::Account(me)));
+        assert!(c.shell.developer);
+        assert_eq!(c.switch_value(target), Some(true));
     }
     #[test]
     fn unblocking_sends_the_id_and_takes_the_person_off_the_list() {
