@@ -2,8 +2,8 @@
 //! iframe (`ActivityFrame`) and this client draws itself. The window, the
 //! room column, full screen, the bar, the dock, and every line about the
 //! connection, loading or a failure belong to the app; a body fills only
-//! the box it is given. The quiz is one body. A package page rendered by
-//! the engine is meant to be another, with nothing of the engine here.
+//! the box it is given. The quiz is one body; a package page the engine
+//! renders is the other, with nothing of the engine here.
 //!
 //! Against the web client's frame:
 //! - `resize` is the iframe's box and the display's pixel ratio;
@@ -141,10 +141,9 @@ pub(crate) trait Body: Send {
 }
 
 /// The body for what the room task runs.
-pub(super) fn body(content: Content, title: &str) -> Box<dyn Body> {
+pub(super) fn body(content: Content, handle: &Handle, pages: &page::Pages) -> Box<dyn Body> {
     match content {
-        Content::Quiz(board) => Box::new(quiz::Quiz::new(board, title)),
-        // The app launches no page yet (`unsupported`), so none comes here.
-        Content::Page(_) => unreachable!("a page is launched only where the app shows it"),
+        Content::Quiz(board) => Box::new(quiz::Quiz::new(board, &handle.title)),
+        Content::Page(p) => Box::new(page::PageBody::new(p, handle, pages)),
     }
 }

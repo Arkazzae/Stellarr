@@ -142,7 +142,7 @@ impl ChatScene {
                     about = format!("{about} {}", language::worker_message(why));
                 }
                 node.set_description(about);
-                if unsupported(e).is_some() {
+                if self.unsupported(e).is_some() {
                     node.set_disabled();
                 }
             }
@@ -151,7 +151,7 @@ impl ChatScene {
     }
     /// What a press on a card does, in the web client's words.
     fn card_action(&self, p: &Picker, e: &Entry) -> String {
-        if let Some(why) = unsupported(e) {
+        if let Some(why) = self.unsupported(e) {
             return why.to_owned();
         }
         let a = &self.activity;

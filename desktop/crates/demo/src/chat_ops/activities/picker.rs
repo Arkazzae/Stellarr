@@ -612,9 +612,10 @@ impl ChatScene {
                 }
                 let entry = p.entries().iter().find(|e| e.install == live.install);
                 let name = entry.map_or(live.name.clone(), |e| e.name.clone());
-                let (buttons, note) = if let Some(reason) =
-                    entry.map_or(Some(web!("activities.unsupported.desktop")), unsupported)
-                {
+                let (buttons, note) = if let Some(reason) = entry
+                    .map_or(Some(web!("activities.unsupported.desktop")), |e| {
+                        self.unsupported(e)
+                    }) {
                     (vec![], Some(reason.to_owned()))
                 } else if live.full(&self.shell.me_id) {
                     (vec![], Some(web!("activities.full").to_owned()))
@@ -701,7 +702,7 @@ impl ChatScene {
         }
         let pills_h = rows * 24 + (rows - 1) * 6;
         let mut extra = 0;
-        if unsupported(e).is_some() {
+        if self.unsupported(e).is_some() {
             extra += 17 + 14;
         }
         if let Some(r) = p.refusal(&e.install) {
@@ -739,7 +740,7 @@ impl ChatScene {
         let (_, description, pills_h) = self.card_extent(p, e, rect.width);
         let inner = rect.width.saturating_sub(28);
         let art = Rect::new(rect.x, rect.y, rect.width, rect.width * 9 / 16);
-        let unsupported = unsupported(e);
+        let unsupported = self.unsupported(e);
         let reason: Option<Vec<String>> = p.refusal(&e.install).map(|r| {
             wrap(language::worker_message(r), 12, inner.saturating_sub(20))
                 .filter(|l| !l.is_empty())
@@ -808,7 +809,9 @@ impl ChatScene {
         let Some(p) = &self.activity.picker else {
             return true;
         };
-        p.entries().get(i).is_none_or(|e| unsupported(e).is_some())
+        p.entries()
+            .get(i)
+            .is_none_or(|e| self.unsupported(e).is_some())
     }
     pub(super) fn picker_event(&mut self, event: &Event) {
         if self
@@ -972,7 +975,7 @@ impl ChatScene {
         let Some(entry) = p.entries().get(i).cloned() else {
             return;
         };
-        if unsupported(&entry).is_some() || self.activity.launching.is_some() {
+        if self.unsupported(&entry).is_some() || self.activity.launching.is_some() {
             return;
         }
         let place = if solo {

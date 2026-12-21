@@ -230,7 +230,7 @@ fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
             .activities[1]
             .clone();
         assert_eq!(
-            unsupported(&web),
+            c.unsupported(&web),
             Some(language::worker_message(Support::Page.reason()))
         );
         let card = picker_target(&c, picker::Target::Card(1));

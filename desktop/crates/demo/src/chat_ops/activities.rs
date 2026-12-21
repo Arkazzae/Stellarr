@@ -65,6 +65,8 @@ pub(crate) struct Activities {
     staged: bool,
     /// The rail's footer keeps a row for your own activity, as laid out.
     rail_row: bool,
+    /// The engine package pages run in, and how they wake the app.
+    pages: page::Pages,
 }
 struct Notice {
     text: String,
@@ -418,15 +420,6 @@ pub(super) fn listed(names: &[String]) -> String {
 pub(super) fn inside(count: usize) -> String {
     tr_fmt!("{} os. w środku", "{} inside", "{} dabei", count)
 }
-/// What a card cannot do here, in words; None when it runs.
-pub(super) fn unsupported(entry: &Entry) -> Option<&'static str> {
-    match entry.support() {
-        Support::Ready => None,
-        Support::Device => Some(web!("activities.unsupported.desktop")),
-        other => Some(language::worker_message(other.reason())),
-    }
-}
-
 impl ChatScene {
     /// The voice channel you are in, as (ID, name), when activities can run there.
     pub(super) fn voice_place(&self) -> Option<(String, String)> {
@@ -568,7 +561,7 @@ impl ChatScene {
             _ if window => Mode::Window,
             _ => Mode::Room,
         };
-        let mut body = body::body(state.content, &handle.title);
+        let mut body = body::body(state.content, &handle, &a.pages);
         body.presence(&state.presence);
         body.volume(1.0);
         a.session = Some(Box::new(Session {
