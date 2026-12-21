@@ -5,6 +5,7 @@ use super::*;
 use stellarr_client::chat_ops::admin::{Account, Panel, Request, assets::Picture};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 /// The API's limits in UTF-16 units, the unit the web's fields count in.
 const LIMITS: [usize; 3] = [64, 32, 2000];
@@ -42,6 +43,10 @@ pub(super) struct Profile {
 }
 fn units(s: &str) -> usize {
     s.encode_utf16().count()
+}
+/// The save bar's and reload's `Button`, 13 px at the settings' 550.
+fn button_face() -> Face {
+    Face::new(13, 550)
 }
 fn saved_values(a: &Account) -> [&str; 3] {
     [&a.display_name, &a.pronouns, &a.bio]
@@ -663,8 +668,9 @@ impl ChatScene {
                 Rect::new(bar.x + 20 + half as i32, bar.y + 60, half, 40),
             )
         } else {
-            let cw = width(save, 14).max(width(web!("common.saving"), 14)) + 32;
-            let rw = width(reset, 14) + 28;
+            let face = button_face();
+            let cw = face.width(save).max(face.width(web!("common.saving"))) + 32;
+            let rw = face.width(reset) + 28;
             let commit = Rect::new(
                 bar.x + bar.width as i32 - 10 - cw as i32,
                 bar.y + 10,
@@ -716,14 +722,14 @@ impl ChatScene {
                 p.y + 22,
                 end,
                 text.into(),
-                14,
+                Face::regular(14),
                 if failed { RED } else { DIM },
             ));
             p.y += 60;
             if failed {
                 let label = tr!("Spróbuj ponownie", "Try again", "Erneut versuchen");
                 p.item(
-                    Rect::new(p.x + 20, p.y, width(label, 14) + 32, 36),
+                    Rect::new(p.x + 20, p.y, button_face().width(label) + 32, 36),
                     Target::Reload,
                     label,
                 );
@@ -766,7 +772,7 @@ impl ChatScene {
             top + 124,
             end - 16,
             a.display_name.clone().into(),
-            18,
+            Face::new(18, 650),
             INK,
         ));
         let pronouns = pr.fields[1].body.trim();
@@ -775,8 +781,14 @@ impl ChatScene {
             (false, true) => format!("@{}", a.username),
             _ => pronouns.to_owned(),
         };
-        p.decor
-            .push(Decor::Text(tx, top + 150, end - 16, handle.into(), 13, DIM));
+        p.decor.push(Decor::Text(
+            tx,
+            top + 150,
+            end - 16,
+            handle.into(),
+            Face::regular(13),
+            DIM,
+        ));
         let bio = pr.fields[2].body.trim();
         p.y = top + 186;
         if !bio.is_empty() {
@@ -801,7 +813,7 @@ impl ChatScene {
             ),
         ] {
             if kind.url(a).is_some() {
-                let bw = width(label, 13) + 28;
+                let bw = Face::new(13, 550).width(label) + 28;
                 right -= bw as i32;
                 p.item(
                     Rect::new(right, p.y, bw, 32),
@@ -851,12 +863,18 @@ impl ChatScene {
                 let cy = row + 52 + (19 * lines) as i32;
                 (row + 17, row + 40, Rect::new(ix, cy, iw, height))
             };
-            p.decor
-                .push(Decor::Text(ix, ty, ix + lw as i32, title.into(), 14, INK));
+            p.decor.push(Decor::Text(
+                ix,
+                ty,
+                ix + lw as i32,
+                title.into(),
+                Face::new(14, 500),
+                INK,
+            ));
             p.decor.push(Decor::Wrap(
                 Rect::new(ix, dy, lw, lines * 19),
                 detail.into(),
-                13,
+                Face::regular(13),
                 19,
                 DIM,
             ));
@@ -879,7 +897,7 @@ impl ChatScene {
             p.decor.push(Decor::Wrap(
                 Rect::new(p.x + 4, p.y, width, lines * 19),
                 error.into(),
-                13,
+                Face::regular(13),
                 19,
                 RED,
             ));
@@ -931,18 +949,20 @@ impl ChatScene {
             );
         }
         let foot = r.y + (TOOLS + AREA) as i32 + 5;
+        // `.pf-bio-meta` is 11 px; its count is tabular.
         let count = format!("{}/{}", units(&pr.fields[2].body), LIMITS[2]);
-        let cx = r.x + r.width as i32 - 10 - width(&count, 12) as i32;
+        let digits = Face::regular(11).tabular();
+        let cx = r.x + r.width as i32 - 10 - digits.width(&count) as i32;
         p.decor.push(Decor::Text(
             r.x + 10,
             foot,
             cx - 8,
             web!("account.bioFormattingHint").into(),
-            12,
+            Face::regular(11),
             DIM,
         ));
         p.decor
-            .push(Decor::Text(cx, foot, cx + 80, count.into(), 12, DIM));
+            .push(Decor::Text(cx, foot, cx + 80, count.into(), digits, DIM));
     }
     pub(super) fn paint_save_bar(&self, s: &mut Surface, l: &Layout) {
         let Some(bar) = l.bar else { return };
@@ -951,7 +971,8 @@ impl ChatScene {
         s.border(bar, 12, 1, if p.blocked { RED } else { LINE });
         if p.saved {
             icon(s, "tick", bar.x + 18, bar.y + 15, 16, MINT);
-            draw(s, bar.x + 41, bar.y + 14, web!("common.saved"), 14, MINT);
+            let saved = web!("common.saved");
+            Face::new(14, 600).draw(s, bar.x + 41, bar.y + 14, saved, MINT);
             return;
         }
         let end = l
@@ -971,13 +992,13 @@ impl ChatScene {
                 web!("settings.unsaved.detail"),
             )
         };
-        view::label(
+        view::label_face(
             s,
             bar.x + 18,
             bar.y + 11,
             end,
             title,
-            14,
+            Face::new(14, 600),
             if p.blocked { RED } else { INK },
         );
         view::label(s, bar.x + 18, bar.y + 31, end, detail, 13, DIM);
@@ -1054,10 +1075,12 @@ impl ChatScene {
                     }
                     if veil {
                         s.fill(r, Color::rgba(0, 0, 0, 140));
-                        let text_w = width(item.label, 13) as i32;
+                        // `.pf-veil`: 13 px at 550.
+                        let face = Face::new(13, 550);
+                        let text_w = face.width(item.label) as i32;
                         let cx = r.x + (r.width as i32 - text_w - 26) / 2;
                         icon(s, "camera", cx, r.y + 51, 18, WHITE);
-                        draw(s, cx + 26, r.y + 52, item.label, 13, WHITE);
+                        face.draw(s, cx + 26, r.y + 52, item.label, WHITE);
                     }
                     round_top(s, r, 12, PANEL);
                     s.with_clip(r, |s| {
@@ -1095,13 +1118,13 @@ impl ChatScene {
             Unpicture(kind) if kind != Picture::Wallpaper => {
                 s.rounded(r, 8, if hot { OVER } else { FIELD });
                 s.border(r, 8, 1, LINE);
-                let w = width(item.label, 13);
-                draw(
+                let face = Face::new(13, 550);
+                let w = face.width(item.label);
+                face.draw(
                     s,
                     r.x + (r.width.saturating_sub(w) / 2) as i32,
                     r.y + 8,
                     item.label,
-                    13,
                     INK,
                 );
             }
@@ -1119,13 +1142,12 @@ impl ChatScene {
                 } else if hot {
                     s.rounded(r, 8, self.tint(13));
                 }
-                let w = width(label, 14);
-                draw(
+                let w = button_face().width(label);
+                button_face().draw(
                     s,
                     r.x + (r.width.saturating_sub(w) / 2) as i32,
                     r.y + (r.height as i32 - 17) / 2,
                     label,
-                    14,
                     if primary { ON_BRAND } else { INK },
                 );
             }

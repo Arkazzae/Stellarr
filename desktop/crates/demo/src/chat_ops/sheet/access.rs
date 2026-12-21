@@ -167,7 +167,7 @@ impl ChatScene {
                 (Hit::Field(0), _) if s.scope == Scope::NewChannel => {
                     (Role::TextInput, web!("channel.name").to_owned(), false)
                 }
-                (Hit::Field(_), Some(Paint::Field(_, _, area, hint))) => (
+                (Hit::Field(_), Some(Paint::Field(_, _, area, hint, _))) => (
                     if *area {
                         Role::MultilineTextInput
                     } else {
@@ -295,7 +295,7 @@ impl ChatScene {
         f.paint
             .iter()
             .filter_map(|p| match p {
-                Paint::Copy(at, title, _) if !title.is_empty() => Some((*at, title)),
+                Paint::Copy(at, title, _, _) if !title.is_empty() => Some((*at, title)),
                 _ => None,
             })
             .filter(|(at, _)| at.y <= middle && at.y + at.height as i32 + 12 >= r.y)

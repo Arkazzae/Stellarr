@@ -9,6 +9,7 @@ use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::voice::DeviceKind;
 use stellarr_client::voice::board::{Request as Board, View as BoardView};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 /// Starting with the system is offered where the client can set it.
 const STARTUP: bool = cfg!(any(windows, target_os = "linux"));
@@ -90,9 +91,22 @@ impl Pane {
         self.item(switch_hit(row), target, title);
     }
     /// A row of the web's form: a name, a sentence under it and `room` pixels
-    /// at the end for its control. Returns the row.
+    /// at the end for its control. Returns the row. The name is the pane's
+    /// `.frm-lab`, 14 px at 500.
     pub(super) fn described(
         &mut self,
+        title: &'static str,
+        detail: Cow<'static, str>,
+        failed: Option<&'static str>,
+        room: u32,
+    ) -> Rect {
+        self.described_face(Face::new(14, 500), title, detail, failed, room)
+    }
+    /// `described` with the name in another face, where the web names the
+    /// row with its own element.
+    pub(super) fn described_face(
+        &mut self,
+        face: Face,
         title: &'static str,
         detail: Cow<'static, str>,
         failed: Option<&'static str>,
@@ -106,7 +120,7 @@ impl Pane {
         };
         let errors = failed.map_or(0, |e| wrap(e, 13, text).count() as u32);
         // A long name wraps like the web's label instead of being cut.
-        let extra = (wrap(title, 14, text).count().max(1) as u32 - 1) * 20;
+        let extra = (face.wrap(title, text).count().max(1) as u32 - 1) * 20;
         let height = extra
             + if lines + errors == 0 {
                 56
@@ -117,12 +131,14 @@ impl Pane {
         let top = y + if lines + errors == 0 { 18 } else { 16 };
         let head = Rect::new(x, top, text, extra + 20);
         self.decor
-            .push(Decor::Wrap(head, title.into(), 14, 20, INK));
+            .push(Decor::Wrap(head, title.into(), face, 20, INK));
         let below = Rect::new(x, y + 40 + extra as i32, text, lines * 19);
-        self.decor.push(Decor::Wrap(below, detail, 13, 19, DIM));
+        self.decor
+            .push(Decor::Wrap(below, detail, Face::regular(13), 19, DIM));
         if let Some(e) = failed {
             let r = Rect::new(x, below.y + below.height as i32, text, errors * 19);
-            self.decor.push(Decor::Wrap(r, e.into(), 13, 19, RED));
+            self.decor
+                .push(Decor::Wrap(r, e.into(), Face::regular(13), 19, RED));
         }
         self.y += height as i32;
         Rect::new(self.x, y, self.width, height)
@@ -266,7 +282,8 @@ impl ChatScene {
             let width = p.width.saturating_sub(40);
             let lines = wrap(text, 13, width).count().max(1) as u32;
             let r = Rect::new(p.x + 20, p.y + 16, width, lines * 19);
-            p.decor.push(Decor::Wrap(r, text.into(), 13, 19, DIM));
+            p.decor
+                .push(Decor::Wrap(r, text.into(), Face::regular(13), 19, DIM));
             p.y += 32 + r.height as i32;
         }
         for (i, u) in people.iter().enumerate() {
@@ -274,7 +291,8 @@ impl ChatScene {
                 p.rule();
             }
             let label = web!("common.unblock");
-            let w = width(label, 13) + 28;
+            // A settings `Button`: 13 px at 550.
+            let w = Face::new(13, 550).width(label) + 28;
             let end = p.end() - 20;
             let name = if u.display_name.is_empty() {
                 &u.username
@@ -287,7 +305,7 @@ impl ChatScene {
                 p.y + 12,
                 text,
                 name.clone().into(),
-                14,
+                Face::new(14, 600),
                 INK,
             ));
             p.decor.push(Decor::Text(
@@ -295,7 +313,7 @@ impl ChatScene {
                 p.y + 32,
                 text,
                 format!("@{}", u.username).into(),
-                13,
+                Face::regular(13),
                 DIM,
             ));
             p.item(
@@ -419,7 +437,7 @@ impl ChatScene {
             } else {
                 v.quality()
             };
-            let room = (width(value, 13) + 40).min(p.width / 2);
+            let room = (width(value, 14) + 40).min(p.width / 2);
             let row = p.described(title, "".into(), None, room);
             p.item(row, Target::Device(i as u8), title);
         }
@@ -460,7 +478,8 @@ impl ChatScene {
             }
             // A narrow column puts the shortcut under its sentence.
             let stacked = p.width < STACK;
-            let mut row = p.described(title, detail.into(), None, if stacked { 0 } else { 150 });
+            let room = if stacked { 0 } else { 150 };
+            let mut row = p.described_face(Face::new(14, 550), title, detail.into(), None, room);
             if stacked {
                 row.height += 36;
                 p.y += 36;
@@ -503,13 +522,13 @@ impl ChatScene {
                     p.rule();
                 }
                 let end = p.end() - 20;
-                let w = width(keys, 13) + 20;
+                let w = width(keys, 12) + 20;
                 p.decor.push(Decor::Text(
                     p.x + 20,
                     p.y + 17,
                     end - w as i32 - 12,
                     what.into(),
-                    14,
+                    Face::regular(13),
                     BODY,
                 ));
                 p.decor.push(Decor::Text(
@@ -517,7 +536,7 @@ impl ChatScene {
                     p.y + 18,
                     end,
                     keys.into(),
-                    13,
+                    Face::regular(12),
                     INK,
                 ));
                 p.y += 54;
@@ -739,13 +758,13 @@ impl ChatScene {
                     if focus { 2 } else { 1 },
                     if focus { INK } else { LINE },
                 );
-                let w = width(item.label, 13);
-                draw(
+                let face = Face::new(13, 550);
+                let w = face.width(item.label);
+                face.draw(
                     s,
                     r.x + (r.width.saturating_sub(w) / 2) as i32,
                     r.y + 8,
                     item.label,
-                    13,
                     INK,
                 );
                 if let Some(u) = self.blocked().nth(match item.target {
@@ -773,13 +792,14 @@ impl ChatScene {
                     };
                     let text = format!("{level}%");
                     let gap = Rect::new(r.x - 56, r.y, 56, r.height);
-                    let w = width(&text, 14);
-                    draw(
+                    // `.vad-value`: 13 px, tabular.
+                    let face = Face::regular(13).tabular();
+                    let w = face.width(&text);
+                    face.draw(
                         s,
                         gap.x + (gap.width.saturating_sub(w) / 2) as i32,
                         r.y + 7,
                         &text,
-                        14,
                         INK,
                     );
                 } else {
@@ -795,14 +815,14 @@ impl ChatScene {
                     v.quality()
                 };
                 let end = r.x + r.width as i32 - 44;
-                let w = width(value, 13).min(r.width / 2);
+                let w = width(value, 14).min(r.width / 2);
                 view::label(
                     s,
                     end - w as i32,
                     r.y + (r.height as i32 - 17) / 2,
                     end,
                     value,
-                    13,
+                    14,
                     BODY,
                 );
                 icon(
@@ -823,7 +843,7 @@ impl ChatScene {
                     Some(v) => v.keys.label(i as usize),
                     None => "—".into(),
                 };
-                let w = width(&text, 13) + 20;
+                let w = width(&text, 12) + 20;
                 let chip = if r.width < STACK {
                     Rect::new(r.x + 20, r.y + r.height as i32 - 46, w, 28)
                 } else {
@@ -836,7 +856,7 @@ impl ChatScene {
                 };
                 s.rounded(chip, 6, FIELD);
                 s.border(chip, 6, 1, if focus { INK } else { LINE });
-                draw(s, chip.x + 10, chip.y + 5, &text, 13, INK);
+                draw(s, chip.x + 10, chip.y + 6, &text, 12, INK);
             }
             _ => return false,
         }

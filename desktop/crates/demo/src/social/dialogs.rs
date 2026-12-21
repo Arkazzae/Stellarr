@@ -9,11 +9,20 @@
 use super::*;
 use stellarr_client::social::Moment;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 const SCRIM: Color = Color::rgba(0, 0, 0, 140);
 /// As `.enc-dialog .am-card` on web.
 const CARD: u32 = 448;
 const PIN: usize = 6;
+/// `.fld-lab`: 11/700, 0.09 em apart.
+fn field_label() -> Face {
+    Face::new(11, 700).tracking(90)
+}
+/// `.dlg-foot`'s buttons: 14 px at the button's own 600.
+fn foot_face() -> Face {
+    Face::new(14, 600)
+}
 
 /// What a card holds between its header and its foot.
 enum Body {
@@ -393,14 +402,17 @@ impl ChatScene {
             icon(s, "x", close.x + 8, close.y + 8, 16, BODY);
         }
         let centred = card.sticker;
-        let line = |s: &mut Surface, y: i32, t: &str, size: u32, color: Color| {
+        let line = |s: &mut Surface, y: i32, t: &str, face: Face, color: Color| {
             let left = if centred {
-                x + (inner - width(t, size) as i32) / 2
+                x + (inner - face.width(t) as i32) / 2
             } else {
                 x
             };
-            draw(s, left.max(x), y, t, size, color);
+            face.draw(s, left.max(x), y, t, color);
         };
+        // `.am-head`: the title is 20/700, kept at 18 here, its sentence
+        // 14/400; notes and errors are 13/400.
+        let (title, lead, note) = (Face::new(18, 700), Face::regular(14), Face::regular(13));
         if card.sticker {
             if let Some(s) = paint.as_mut() {
                 let (iw, ih, pixels) = Moment::Safety.rgba();
@@ -415,16 +427,16 @@ impl ChatScene {
             y += 92;
         }
         let title_w = if centred { inner } else { inner - 36 };
-        for t in wrap(&card.title, 18, title_w.max(40) as u32) {
+        for t in title.wrap(&card.title, title_w.max(40) as u32) {
             if let Some(s) = paint.as_mut() {
-                line(s, y, t, 18, INK);
+                line(s, y, t, title, INK);
             }
             y += 24;
         }
         y += 4;
-        for t in wrap(&card.detail, 13, inner as u32) {
+        for t in lead.wrap(&card.detail, inner as u32) {
             if let Some(s) = paint.as_mut() {
-                line(s, y, t, 13, BODY);
+                line(s, y, t, lead, BODY);
             }
             y += 20;
         }
@@ -433,7 +445,7 @@ impl ChatScene {
             Body::Field { label: name, pin } => {
                 if !*pin {
                     if let Some(s) = paint.as_mut() {
-                        draw(s, x, y, name, 12, DIM);
+                        field_label().draw(s, x, y, name, DIM);
                     }
                     y += 20;
                 }
@@ -469,10 +481,11 @@ impl ChatScene {
                         // The value is drawn as dots whatever it holds.
                         let dots = "•".repeat(p.field.body.chars().count());
                         let caret = p.field.body[..p.field.caret].chars().count() * '•'.len_utf8();
-                        let offset = width(&dots[..caret], 15) as i32;
+                        let offset = width(&dots[..caret], 14) as i32;
                         let start = r.x + 12 - (offset + 24 - r.width as i32).max(0);
+                        // `.set-input`, 14/400.
                         s.with_clip(r, |s| {
-                            draw(s, start, r.y + 10, &dots, 15, INK);
+                            draw(s, start, r.y + 11, &dots, 14, INK);
                             s.fill(Rect::new(start + offset, r.y + 10, 1, 21), INK);
                         });
                     }
@@ -501,11 +514,13 @@ impl ChatScene {
                 if let Some(s) = paint.as_mut() {
                     s.rounded(block, 10, FIELD);
                     let cell = inner / columns as i32;
+                    // `.enc-code`: 16/500, 0.06 em apart, in even figures.
+                    let face = Face::new(16, 500).tracking(60).tabular();
                     for (i, g) in groups.iter().enumerate() {
                         let cx = x + (i % columns) as i32 * cell;
                         let cy = y + 16 + (i / columns) as i32 * 32;
-                        let gw = width(g, 18) as i32;
-                        draw(s, cx + (cell - gw) / 2, cy, g, 18, INK);
+                        let gw = face.width(g) as i32;
+                        face.draw(s, cx + (cell - gw) / 2, cy + 1, g, INK);
                     }
                 }
                 y += block.height as i32;
@@ -513,7 +528,7 @@ impl ChatScene {
                     y += 12;
                     for t in wrap(web!("e2ee.safety.mismatch"), 13, inner as u32) {
                         if let Some(s) = paint.as_mut() {
-                            line(s, y, t, 13, RED);
+                            line(s, y, t, note, RED);
                         }
                         y += 20;
                     }
@@ -521,7 +536,7 @@ impl ChatScene {
             }
             Body::Recovery(code) => {
                 if let Some(s) = paint.as_mut() {
-                    draw(s, x, y, web!("e2ee.recovery.label"), 12, DIM);
+                    field_label().draw(s, x, y, web!("e2ee.recovery.label"), DIM);
                 }
                 y += 20;
                 let groups: Vec<&str> = code.split('-').collect();
@@ -531,13 +546,14 @@ impl ChatScene {
                 if let Some(s) = paint.as_mut() {
                     s.rounded(block, 9, FIELD);
                     s.border(block, 9, 1, LINE);
+                    // The code stands in a `.set-input`, 14/400.
                     for (i, chunk) in groups.chunks(per).enumerate() {
                         draw(
                             s,
                             x + 12,
-                            y + 12 + 24 * i as i32,
+                            y + 13 + 24 * i as i32,
                             &chunk.join("-"),
-                            15,
+                            14,
                             MINT,
                         );
                     }
@@ -563,7 +579,7 @@ impl ChatScene {
             Body::Note(text) => {
                 for t in wrap(text, 13, inner as u32) {
                     if let Some(s) = paint.as_mut() {
-                        line(s, y, t, 13, DIM);
+                        line(s, y, t, note, DIM);
                     }
                     y += 20;
                 }
@@ -574,7 +590,7 @@ impl ChatScene {
             y += 12;
             for t in wrap(&refusal, 13, inner as u32) {
                 if let Some(s) = paint.as_mut() {
-                    line(s, y, t, 13, RED);
+                    line(s, y, t, note, RED);
                 }
                 y += 20;
             }
@@ -584,7 +600,7 @@ impl ChatScene {
         let widths: Vec<i32> = card
             .foot
             .iter()
-            .map(|(_, t, ..)| width(t, 13) as i32 + 32)
+            .map(|(_, t, ..)| foot_face().width(t) as i32 + 32)
             .collect();
         let total = widths.iter().sum::<i32>() + 8 * (widths.len() as i32 - 1);
         let stacked = total > inner;
@@ -599,11 +615,11 @@ impl ChatScene {
             };
             if let Some(s) = paint.as_mut() {
                 if *ready {
-                    friends::button(s, r, t, *look, hot(b));
+                    friends::button_face(s, r, t, *look, hot(b), foot_face());
                 } else {
                     s.rounded(r, 8, OVER);
-                    let tw = width(t, 13) as i32;
-                    draw(s, r.x + (r.width as i32 - tw) / 2, r.y + 9, t, 13, DIM);
+                    let tw = foot_face().width(t) as i32;
+                    foot_face().draw(s, r.x + (r.width as i32 - tw) / 2, r.y + 9, t, DIM);
                 }
             }
             if *ready {

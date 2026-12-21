@@ -5,6 +5,7 @@
 use super::frame::mix;
 use super::*;
 use stellarr_client::chat_ops::admin::Room;
+use stellarr_ui::text::Face;
 
 /// How many of a group's channels the slice draws on each side of the one
 /// it shows.
@@ -184,8 +185,15 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
                         Shade::Dim => mix(DIM, SOFT, 45),
                         Shade::Plain => DIM,
                     };
+                    // The rail's `.group-caption`: 11/600, 0.08 em apart.
                     s.with_clip(Rect::new(x, y, w, 26), |s| {
-                        draw(s, x + 8, y + 7, &text.to_uppercase(), 12, color)
+                        Face::new(11, 600).tracking(80).draw(
+                            s,
+                            x + 8,
+                            y + 8,
+                            &text.to_uppercase(),
+                            color,
+                        )
                     });
                     y += 26;
                 }
@@ -202,11 +210,11 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
                     if *voice {
                         icon(s, "speaker", row.x + 8, row.y + 6, 14, mark);
                     } else {
-                        draw(s, row.x + 10, row.y + 6, "#", 14, mark);
+                        draw(s, row.x + 10, row.y + 6, "#", 13, mark);
                     }
                     s.with_clip(
                         Rect::new(row.x + 30, row.y, row.width.saturating_sub(34), 28),
-                        |s| draw(s, row.x + 30, row.y + 6, name, 14, text),
+                        |s| draw(s, row.x + 30, row.y + 6, name, 13, text),
                     );
                     y += 30;
                 }
@@ -233,9 +241,10 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
                 icon(s, "hash2", x, right.y + 17, 18, DIM);
             }
             x += 30;
-            let nw = width(name, 16).min(right.width.saturating_sub(60));
+            let head = Face::new(16, 550);
+            let nw = head.width(name).min(right.width.saturating_sub(60));
             s.with_clip(Rect::new(x, right.y, nw, 52), |s| {
-                draw(s, x, right.y + 16, name, 16, INK)
+                head.draw(s, x, right.y + 16, name, INK)
             });
             x += nw as i32 + 12;
             let end = right.x + right.width as i32 - 20;
@@ -260,7 +269,7 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
             let w = right.width.saturating_sub(56);
             let lines = wrap(detail, 13, w.max(1)).count() as i32;
             let mut y = right.y + (right.height as i32 - 24 - lines * 19) / 2;
-            draw(s, x, y, count, 15, INK);
+            Face::new(15, 600).draw(s, x, y, count, INK);
             y += 24;
             for line in wrap(detail, 13, w.max(1)) {
                 draw(s, x, y, line, 13, DIM);

@@ -4,7 +4,7 @@
 //! each group, as they do in the rail. The keyboard lifts a handle with Space
 //! or Enter, moves it with the arrows and drops it the same way. The
 //! soundboard pane's sounds are carried the same way, in one list.
-use super::frame::{Frame, Paint};
+use super::frame::{Frame, Paint, item_face};
 use super::panes::{Block, Mark, Tone, button, edit};
 use super::*;
 use stellarr_client::chat_ops::admin::{
@@ -588,9 +588,10 @@ impl ChatScene {
             && let Some((x, y)) = self.pointer
             && let Some(name) = self.carried_name(&d.sort)
         {
-            let w = width(&name, 14) + 52;
+            let face = item_face(Some(&d.sort));
+            let w = face.width(&name) + 52;
             f.paint
-                .push(Paint::Carried(Rect::new(x + 12, y - 18, w, 36), name));
+                .push(Paint::Carried(Rect::new(x + 12, y - 18, w, 36), name, face));
         }
     }
     fn carried_name(&self, sort: &Sort) -> Option<String> {

@@ -19,7 +19,7 @@ use super::*;
 use std::borrow::Cow;
 use stellarr_client::encryption::{Device, Keeping, Report, Status, Task};
 use stellarr_client::social::{Op as Social, Secret};
-use stellarr_ui::text::mono;
+use stellarr_ui::text::{Face, mono};
 
 const SET: u16 = 0;
 const CHANGE: u16 = 1;
@@ -227,15 +227,30 @@ fn recovery(s: &Status) -> (&'static str, Vec<(u16, &'static str)>) {
     (detail, controls)
 }
 
-fn button_width(label: &str) -> u32 {
-    width(label, 13) + 28
+/// A button's type: the pane's are settings `Button`s at 13/550; a step's
+/// are the web dialog's foot, 14/600, or 14/550 in the confirm dialog, and
+/// forgetting the code is its 13/500 link.
+fn button_face(step: &Step, id: u16) -> Face {
+    match step {
+        Step::Status => Face::new(13, 550),
+        Step::Unlock { .. } if id == FORGOT => Face::new(13, 500),
+        Step::Remove { .. } => Face::new(14, 550),
+        _ => Face::new(14, 600),
+    }
+}
+
+fn button_width(label: &str, face: Face) -> u32 {
+    face.width(label) + 28
 }
 
 /// Buttons in one line, at the end of the column or its start, or one under
 /// another where the line does not fit.
-fn controls(p: &mut Pane, list: &[(u16, &'static str)], end: bool) {
+fn controls(p: &mut Pane, list: &[(u16, &'static str)], end: bool, step: &Step) {
     let room = p.width.saturating_sub(40);
-    let widths: Vec<u32> = list.iter().map(|b| button_width(b.1)).collect();
+    let widths: Vec<u32> = list
+        .iter()
+        .map(|b| button_width(b.1, button_face(step, b.0)))
+        .collect();
     let total = widths.iter().sum::<u32>() + 8 * list.len().saturating_sub(1) as u32;
     if total <= room {
         let mut x = if end {
@@ -263,19 +278,21 @@ fn controls(p: &mut Pane, list: &[(u16, &'static str)], end: bool) {
     }
 }
 
-/// A paragraph inside a group.
-fn paragraph(p: &mut Pane, text: impl Into<Cow<'static, str>>, color: Color) {
+/// A paragraph inside a group: 14 px for a step's lead, as the dialog's
+/// head says it, 13 px otherwise.
+fn paragraph(p: &mut Pane, text: impl Into<Cow<'static, str>>, size: u32, color: Color) {
     let text = text.into();
     let w = p.width.saturating_sub(40);
-    let lines = wrap(&text, 13, w).count().max(1) as u32;
+    let line = size + 6;
+    let lines = wrap(&text, size, w).count().max(1) as u32;
     p.decor.push(Decor::Wrap(
-        Rect::new(p.x + 20, p.y, w, lines * 19),
+        Rect::new(p.x + 20, p.y, w, lines * line),
         text,
-        13,
-        19,
+        Face::regular(size),
+        line,
         color,
     ));
-    p.y += (lines * 19) as i32;
+    p.y += (lines * line) as i32;
 }
 
 /// A line above the sections, as the web's answer above the pane.
@@ -285,18 +302,19 @@ fn message(p: &mut Pane, text: &'static str, color: Color) {
     p.decor.push(Decor::Wrap(
         Rect::new(p.x + 4, p.y, w, lines * 19),
         text.into(),
-        13,
+        Face::regular(13),
         19,
         color,
     ));
     p.y += (lines * 19) as i32 + 16;
 }
 
-/// A field's name above it.
+/// A field's name above it, the web's `.fld-lab`: 11 px at 700, 0.09 em.
 fn caption(p: &mut Pane, text: &'static str) {
     let end = p.end() - 20;
+    let face = Face::new(11, 700).tracking(90);
     p.decor
-        .push(Decor::Text(p.x + 20, p.y, end, text.into(), 13, BODY));
+        .push(Decor::Text(p.x + 20, p.y, end, text.into(), face, BODY));
     p.y += 22;
 }
 
@@ -310,7 +328,7 @@ fn field(p: &mut Pane, label: &'static str) {
 /// The step's error inside its group.
 fn failure(p: &mut Pane, e: &Encryption) {
     if let Some(error) = e.error {
-        paragraph(p, language::worker_message(error), RED);
+        paragraph(p, language::worker_message(error), 13, RED);
         p.y += 12;
     }
 }
@@ -361,7 +379,7 @@ impl ChatScene {
                 p.heading(web!("e2ee.forgot.title"));
                 p.open();
                 p.y += 16;
-                paragraph(p, web!("e2ee.forgot.detail"), DIM);
+                paragraph(p, web!("e2ee.forgot.detail"), 14, DIM);
                 p.y += 20;
                 failure(p, e);
                 controls(
@@ -371,6 +389,7 @@ impl ChatScene {
                         (RESET, web!("e2ee.forgot.submit")),
                     ],
                     true,
+                    &e.step,
                 );
                 p.y += 20;
                 p.close();
@@ -384,7 +403,7 @@ impl ChatScene {
                     p.y + 16,
                     end,
                     name.clone().into(),
-                    14,
+                    Face::new(14, 600),
                     INK,
                 ));
                 p.decor.push(Decor::Text(
@@ -392,7 +411,7 @@ impl ChatScene {
                     p.y + 38,
                     end,
                     detail.clone().into(),
-                    13,
+                    Face::regular(13),
                     DIM,
                 ));
                 p.y += 70;
@@ -403,6 +422,7 @@ impl ChatScene {
                         "That device is signed out and can no longer read new encrypted messages.",
                         "Dieses Gerät wird abgemeldet und kann keine neuen verschlüsselten Nachrichten mehr lesen."
                     ),
+                    14,
                     DIM,
                 );
                 p.y += 20;
@@ -414,6 +434,7 @@ impl ChatScene {
                         (REMOVE, web!("e2ee.settings.remove")),
                     ],
                     true,
+                    &e.step,
                 );
                 p.y += 20;
                 p.close();
@@ -442,6 +463,7 @@ impl ChatScene {
                     } else {
                         web!("e2ee.setup.detail")
                     },
+                    14,
                     DIM,
                 );
                 p.y += 16;
@@ -474,6 +496,7 @@ impl ChatScene {
                     p,
                     &[(CANCEL, web!("common.cancel")), (SUBMIT, submit)],
                     true,
+                    &e.step,
                 );
                 p.y += 20;
                 p.close();
@@ -520,11 +543,17 @@ impl ChatScene {
             };
             p.open();
             let end = p.end() - 20;
-            p.decor
-                .push(Decor::Text(p.x + 20, p.y + 22, end, text.into(), 14, color));
+            p.decor.push(Decor::Text(
+                p.x + 20,
+                p.y + 22,
+                end,
+                text.into(),
+                Face::regular(13),
+                color,
+            ));
             p.y += 60;
             if self.live.is_some() && !loading {
-                controls(p, &[(RETRY, web!("common.retry"))], false);
+                controls(p, &[(RETRY, web!("common.retry"))], false, &e.step);
                 p.y += 20;
             }
             p.close();
@@ -554,7 +583,13 @@ impl ChatScene {
             )
             .into()
         };
-        p.described(web!("e2ee.settings.conversations"), conversations, None, 0);
+        p.described_face(
+            Face::new(14, 600),
+            web!("e2ee.settings.conversations"),
+            conversations,
+            None,
+            0,
+        );
         p.close();
         p.y -= 20;
         p.note(keeping(s.keeping));
@@ -910,14 +945,14 @@ impl ChatScene {
             s.rounded(r, 8, if hot { OVER } else { FIELD });
             s.border(r, 8, 1, LINE);
         }
-        let w = width(item.label, 13);
+        let face = button_face(&e.step, id);
+        let w = face.width(item.label);
         s.with_clip(r, |s| {
-            draw(
+            face.draw(
                 s,
                 r.x + (r.width.saturating_sub(w) / 2) as i32,
                 r.y + 8,
                 item.label,
-                13,
                 ink,
             )
         });
@@ -939,7 +974,7 @@ impl ChatScene {
         } else {
             s.border(mark, 5, 2, if hot { INK } else { LINE });
         }
-        s.with_clip(r, |s| draw(s, r.x + 28, r.y + 3, item.label, 14, INK));
+        s.with_clip(r, |s| draw(s, r.x + 28, r.y + 3, item.label, 15, INK));
         if focus {
             s.border(mark, 5, 2, INK);
         }
@@ -951,12 +986,12 @@ impl ChatScene {
         s.rounded(r, 8, FIELD);
         let dots = "•".repeat(d.body.chars().count());
         let at = d.body[..d.caret].chars().count() * '•'.len_utf8();
-        let caret = width(&dots[..at], 15) as i32;
+        let caret = width(&dots[..at], 14) as i32;
         let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
         let x = inner.x - (caret + 2 - inner.width as i32).max(0);
         let y = r.y + (r.height as i32 - 18) / 2;
         s.with_clip(inner, |s| {
-            draw(s, x, y, &dots, 15, INK);
+            draw(s, x, y, &dots, 14, INK);
             if focus {
                 s.fill(Rect::new(x + caret, y, 2, 18), LILAC);
             }
@@ -1004,10 +1039,14 @@ impl ChatScene {
 /// The recovery row: its sentence, then the controls at its end, or under
 /// the sentence where the column is narrow.
 fn recovery_row(p: &mut Pane, detail: &'static str, list: &[(u16, &'static str)]) {
-    let widths: Vec<u32> = list.iter().map(|b| button_width(b.1)).collect();
+    let widths: Vec<u32> = list
+        .iter()
+        .map(|b| button_width(b.1, button_face(&Step::Status, b.0)))
+        .collect();
     let total = widths.iter().sum::<u32>() + 8 * list.len().saturating_sub(1) as u32;
     let side = p.width >= total + 340;
-    let row = p.described(
+    let row = p.described_face(
+        Face::new(14, 600),
         web!("e2ee.settings.pin"),
         detail.into(),
         None,
@@ -1023,13 +1062,13 @@ fn recovery_row(p: &mut Pane, detail: &'static str, list: &[(u16, &'static str)]
         return;
     }
     p.y -= 4;
-    controls(p, list, false);
+    controls(p, list, false, &Step::Status);
     p.y += 18;
 }
 
 fn device_row(p: &mut Pane, i: usize, d: &Device) {
     let label = web!("e2ee.settings.remove");
-    let w = button_width(label);
+    let w = button_width(label, button_face(&Step::Status, DEVICE));
     let end = p.end() - 20;
     let side = p.width >= w + 340;
     let text = if side && !d.current {
@@ -1042,7 +1081,7 @@ fn device_row(p: &mut Pane, i: usize, d: &Device) {
         p.y + 12,
         text,
         d.label.clone().into(),
-        14,
+        Face::new(14, 600),
         INK,
     ));
     p.decor.push(Decor::Text(
@@ -1050,7 +1089,7 @@ fn device_row(p: &mut Pane, i: usize, d: &Device) {
         p.y + 32,
         text,
         device_detail(d).into(),
-        13,
+        Face::regular(13),
         DIM,
     ));
     let id = slot(DEVICE + i as u16);
@@ -1072,7 +1111,7 @@ fn empty(p: &mut Pane, text: &'static str, color: Color) {
     p.decor.push(Decor::Wrap(
         Rect::new(p.x + 20, p.y + 16, w, lines * 19),
         text.into(),
-        13,
+        Face::regular(13),
         19,
         color,
     ));
@@ -1090,6 +1129,7 @@ fn unlock_pane(p: &mut Pane, pin: bool, e: &Encryption) {
         } else {
             web!("e2ee.unlock.detail")
         },
+        14,
         DIM,
     );
     p.y += 16;
@@ -1110,9 +1150,10 @@ fn unlock_pane(p: &mut Pane, pin: bool, e: &Encryption) {
         p,
         &[(CANCEL, web!("common.cancel")), (SUBMIT, submit)],
         true,
+        &e.step,
     );
     p.y += 12;
-    controls(p, &[(FORGOT, web!("e2ee.unlock.forgot"))], false);
+    controls(p, &[(FORGOT, web!("e2ee.unlock.forgot"))], false, &e.step);
     p.y += 20;
     p.close();
 }

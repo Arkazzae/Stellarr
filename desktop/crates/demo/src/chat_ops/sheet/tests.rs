@@ -3234,7 +3234,7 @@ fn a_server_is_named_given_channels_and_access_then_made() {
         _ => None,
     });
     let row = f.paint.iter().find_map(|p| match p {
-        frame::Paint::Copy(r, t, _) if t == web!("shell.createServerVoiceChannelName") => Some(*r),
+        frame::Paint::Copy(r, t, ..) if t == web!("shell.createServerVoiceChannelName") => Some(*r),
         _ => None,
     });
     let (alert, row) = (alert.unwrap(), row.unwrap());

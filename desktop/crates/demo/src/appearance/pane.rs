@@ -2,6 +2,7 @@ use super::*;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Rail,
@@ -85,10 +86,10 @@ pub(super) enum Decor {
     /// A lifted box holding one section's rows.
     Group(Rect),
     Rule(Rect),
-    /// One line clipped at `end`: x, y, end, text, size, colour.
-    Text(i32, i32, i32, Cow<'static, str>, u32, Color),
-    /// A paragraph wrapped to the rectangle's width: size, line height.
-    Wrap(Rect, Cow<'static, str>, u32, u32, Color),
+    /// One line clipped at `end`: x, y, end, text, face, colour.
+    Text(i32, i32, i32, Cow<'static, str>, Face, Color),
+    /// A paragraph wrapped to the rectangle's width: face, line height.
+    Wrap(Rect, Cow<'static, str>, Face, u32, Color),
     /// A text box drawn behind the controls inside it.
     Input(Rect),
     /// An icon: x, y, size, name, colour.
@@ -128,6 +129,7 @@ impl Pane {
     pub fn end(&self) -> i32 {
         self.x + self.width as i32
     }
+    /// A section's `.sc-h`, 14 px at 600.
     pub fn heading(&mut self, text: &'static str) {
         let end = self.end();
         self.decor.push(Decor::Text(
@@ -135,7 +137,7 @@ impl Pane {
             self.y + 6,
             end,
             text.into(),
-            14,
+            Face::new(14, 600),
             INK,
         ));
         self.y += 38;
@@ -182,7 +184,8 @@ impl Pane {
         let width = self.width.saturating_sub(8);
         let lines = wrap(&text, 13, width).count().max(1) as u32;
         let r = Rect::new(self.x + 4, self.y, width, lines * 19);
-        self.decor.push(Decor::Wrap(r, text, 13, 19, DIM));
+        self.decor
+            .push(Decor::Wrap(r, text, Face::regular(13), 19, DIM));
         self.y += r.height as i32;
     }
 }
@@ -212,7 +215,7 @@ pub(super) struct Layout {
     /// The profile's save bar under the pane column.
     pub bar: Option<Rect>,
     sample: i32,
-    titles: Vec<(&'static str, i32)>,
+    titles: Vec<(&'static str, i32, Face)>,
     captions: Vec<(&'static str, i32)>,
 }
 impl Layout {
@@ -247,14 +250,14 @@ impl Layout {
         (self.offset + dy).clamp(0, self.max)
     }
 }
-fn center(s: &mut Surface, r: Rect, text: &str, size: u32, c: Color) {
-    let w = width(text, size);
-    draw(
+/// `text` centred in `r`; `size` is the face's, for the line box.
+fn center(s: &mut Surface, r: Rect, text: &str, size: u32, face: Face, c: Color) {
+    let w = face.width(text);
+    face.draw(
         s,
         r.x + r.width.saturating_sub(w) as i32 / 2,
         r.y + (r.height.saturating_sub(size + 3) / 2) as i32,
         text,
-        size,
         c,
     )
 }
@@ -358,7 +361,9 @@ impl ChatScene {
             for &page in pages {
                 let (title, _, icon) = page.labels();
                 let rect = if narrow {
-                    let len = width(title, 13) + 52;
+                    // `.sv-item` is 13 px here, 550 on the open pane.
+                    let weight = if page == a.page { 550 } else { 450 };
+                    let len = Face::new(13, weight).width(title) + 52;
                     let tab = Rect::new(nav.x + pos, nav.y + 5, len, 44);
                     pos += len as i32 + 4;
                     tab
@@ -534,7 +539,18 @@ impl ChatScene {
         let mut y = body.y + 10;
         let mut group =
             |name, labels: &[&'static str], n: u32, height: u32, kind: fn(usize) -> Target| {
-                titles.push((name, y));
+                // The web's palette and wallpaper are `.sc-h` sections, the
+                // colours a 13/550 summary, their groups 12/600 `h3`s and the
+                // rest `.frm-lab` rows.
+                let face = match kind(0) {
+                    Target::Preset(_) | Target::Picture(_) | Target::Unpicture(_) => {
+                        Face::new(14, 600)
+                    }
+                    Target::Edit => Face::new(13, 550),
+                    Target::Role(_) => Face::new(12, 600),
+                    _ => Face::new(14, 500),
+                };
+                titles.push((name, y, face));
                 y += 26;
                 let width = (content.saturating_sub((n - 1) * 8)) / n;
                 for (i, label) in labels.iter().enumerate() {
@@ -808,13 +824,13 @@ impl ChatScene {
             s.fill(Rect::new(r.x + l.rail as i32 - 1, r.y, 1, r.height), LINE);
             if l.rail > 100 {
                 let name = self.live.as_ref().map_or("", |live| live.me.as_str());
-                view::label(
+                view::label_face(
                     s,
                     r.x + 66,
                     r.y + 22,
                     r.x + l.rail as i32 - 12,
                     name,
-                    15,
+                    Face::new(15, 600),
                     INK,
                 );
                 draw(
@@ -827,7 +843,7 @@ impl ChatScene {
                 );
                 s.with_clip(nav, |s| {
                     for &(caption, y) in &l.captions {
-                        draw(s, nav.x + 10, nav.y + y, caption, 12, DIM);
+                        Face::new(12, 600).draw(s, nav.x + 10, nav.y + y, caption, DIM);
                     }
                 });
             }
@@ -897,7 +913,7 @@ impl ChatScene {
         } {
             let err = Rect::new(b.x, b.y + b.height as i32 - 28, b.width, 28);
             s.rounded(err, 6, PANEL);
-            center(s, err, error, 13, RED)
+            center(s, err, error, 13, Face::regular(13), RED)
         }
         self.draw_bio_emoji(s);
     }
@@ -911,19 +927,12 @@ impl ChatScene {
                     s.border(r, 12, 1, LINE);
                 }
                 Decor::Rule(r) => s.fill(Rect::new(r.x, r.y - dy, r.width, r.height), LINE),
-                Decor::Text(x, y, end, text, size, color) => {
-                    view::label(s, *x, y - dy, *end, text, *size, *color)
+                Decor::Text(x, y, end, text, face, color) => {
+                    view::label_face(s, *x, y - dy, *end, text, *face, *color)
                 }
-                Decor::Wrap(r, text, size, line, color) => {
-                    for (i, row) in wrap(text, *size, r.width).enumerate() {
-                        draw(
-                            s,
-                            r.x,
-                            r.y - dy + (*line * i as u32) as i32,
-                            row,
-                            *size,
-                            *color,
-                        );
+                Decor::Wrap(r, text, face, line, color) => {
+                    for (i, row) in face.wrap(text, r.width).enumerate() {
+                        face.draw(s, r.x, r.y - dy + (*line * i as u32) as i32, row, *color);
                     }
                 }
                 Decor::Input(r) => s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 8, FIELD),
@@ -964,8 +973,15 @@ impl ChatScene {
         self.wallpaper(s, Rect::new(b.x + 3, y + 3, b.width - 6, 82));
         let x = b.x + 56;
         stellarr_ui::icons::avatar(s, 3, b.x + 10, y + 12, 36);
-        draw(s, x, y + 10, "Alicja", 15, LILAC);
-        draw(s, x + 62, y + 12, "18:45", 12, DIM);
+        // `.msg-head`: the name, then the time on its baseline 8 px after it.
+        stellarr_ui::text::draw_author(s, x, y + 10, "Alicja", LILAC);
+        Face::new(12, 400).tabular().draw(
+            s,
+            x + stellarr_ui::text::author_width("Alicja") as i32 + 8,
+            y + 10 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12),
+            "18:45",
+            DIM,
+        );
         draw(
             s,
             x,
@@ -1004,10 +1020,10 @@ impl ChatScene {
                 (pair[1].rect.x - start).max(0) as u32,
                 left.height,
             );
-            center(s, area, &text, 14, BODY);
+            center(s, area, &text, 13, Face::regular(13).tabular(), BODY);
         }
-        for &(name, y) in &l.titles {
-            draw(s, b.x, y - l.offset, name, 14, BODY)
+        for &(name, y, face) in &l.titles {
+            face.draw(s, b.x, y - l.offset, name, BODY)
         }
     }
     fn paint_slot_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
@@ -1097,13 +1113,16 @@ impl ChatScene {
                     );
                 }
                 if !item.label.is_empty() {
-                    view::label(
+                    // `.sv-item`: 14 px at 450, 13 px narrow, 550 when open.
+                    let face =
+                        Face::new(if narrow { 13 } else { 14 }, if active { 550 } else { 450 });
+                    view::label_face(
                         s,
                         x + 39,
                         iy,
                         x + rect.width as i32 - 4,
                         item.label,
-                        if narrow { 13 } else { 14 },
+                        face,
                         if danger {
                             RED
                         } else if active || hot {
@@ -1153,10 +1172,11 @@ impl ChatScene {
                 }
                 let end = x + rect.width as i32 - 58;
                 let other = native_name(i);
+                let name = Face::new(14, 600);
                 if other.to_lowercase() == item.label.to_lowercase() {
-                    view::label(s, x + 20, y + 18, end, item.label, 14, INK);
+                    view::label_face(s, x + 20, y + 18, end, item.label, name, INK);
                 } else {
-                    view::label(s, x + 20, y + 9, end, item.label, 14, INK);
+                    view::label_face(s, x + 20, y + 9, end, item.label, name, INK);
                     view::label(s, x + 20, y + 30, end, other, 13, DIM);
                 }
                 let mark = Rect::new(x + rect.width as i32 - 42, y + 17, 22, 22);
@@ -1182,7 +1202,7 @@ impl ChatScene {
                     2,
                     color(ramp[6]),
                 );
-                draw(s, x + 10, y + 34, item.label, 14, color(ramp[4]));
+                Face::new(13, 550).draw(s, x + 10, y + 34, item.label, color(ramp[4]));
                 if active {
                     icon(
                         s,
@@ -1227,7 +1247,8 @@ impl ChatScene {
                     );
                     s.border(chip, 6, 1, LINE);
                     draw(s, x + 42, y + 5, role_label(i), 12, BODY);
-                    draw(s, x + 42, y + 24, &format!("#{shown}"), 13, INK);
+                    let code = Face::new(11, 400).tabular();
+                    code.draw(s, x + 42, y + 24, &format!("#{shown}"), INK);
                 }
             }
             Own => {
@@ -1235,7 +1256,7 @@ impl ChatScene {
                     s.rounded(rect, 8, fill);
                     s.rounded(Rect::new(x + 9, y + 8, 20, 20), 6, color(c.accent));
                     s.with_clip(rect, |s| {
-                        draw(
+                        Face::new(13, 550).draw(
                             s,
                             x + 39,
                             y + 8,
@@ -1244,7 +1265,6 @@ impl ChatScene {
                             } else {
                                 &c.name
                             },
-                            14,
                             INK,
                         )
                     });
@@ -1264,15 +1284,21 @@ impl ChatScene {
                 if active {
                     s.border(rect, 8, 1, LILAC);
                 }
+                // The sizes show themselves and contrast is a switch row on
+                // the web; the mode and spacing are its 12/600 pill items and
+                // the rest 13/550 buttons.
+                let (size, face) = match item.target {
+                    Size(i) => ((15 + i) as u32, Face::regular((15 + i) as u32)),
+                    Contrast => (14, Face::regular(14)),
+                    Scheme(_) | Density(_) => (12, Face::new(12, 600)),
+                    _ => (13, Face::new(13, 550)),
+                };
                 center(
                     s,
                     rect,
                     item.label,
-                    if let Size(i) = item.target {
-                        (15 + i) as u32
-                    } else {
-                        14
-                    },
+                    size,
+                    face,
                     if save {
                         ON_BRAND
                     } else if active {

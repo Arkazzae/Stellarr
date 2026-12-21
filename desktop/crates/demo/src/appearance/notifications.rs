@@ -7,6 +7,12 @@ use super::*;
 use stellarr_client::chat_ops::Op;
 use stellarr_client::chat_ops::admin::Request;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face as Font;
+
+/// The pane's `Button`s, 13 px at the settings' 550.
+fn button_face() -> Font {
+    Font::new(13, 550)
+}
 
 /// Whether this system shows Stellarr's notifications, as the app last found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -210,7 +216,8 @@ impl ChatScene {
         let width = p.width.saturating_sub(40);
         let lines = wrap(text, 13, width).count().max(1) as u32;
         let r = Rect::new(p.x + 20, p.y + 14, width, lines * 19);
-        p.decor.push(Decor::Wrap(r, text.into(), 13, 19, DIM));
+        p.decor
+            .push(Decor::Wrap(r, text.into(), Font::regular(13), 19, DIM));
         p.y += 30 + r.height as i32;
     }
     /// What reaches you: four everyday events and, for each, whether it makes
@@ -225,22 +232,25 @@ impl ChatScene {
         let top = p.y;
         p.open();
         // The first head names the table, so it reads as the group's title.
+        // The heads are `th`s: 14/600 first, then 12/500.
         let title = web!("notifications.stage.title");
-        let lines = wrap(title, 14, first).count().max(1) as u32;
+        let head_face = Font::new(14, 600);
+        let lines = head_face.wrap(title, first).count().max(1) as u32;
         p.decor.push(Decor::Wrap(
             Rect::new(x, top + 14, first, lines * 20),
             title.into(),
-            14,
+            head_face,
             20,
             INK,
         ));
+        let column_face = Font::new(12, 500);
         let heads = if roomy { 18 } else { 35 };
         let head = 26 + (lines * 20).max(heads);
         for k in 0..COLUMNS {
             let (glyph, name) = outcome(k);
             let left = p.end() - ((COLUMNS - k) as u32 * col) as i32;
             if roomy {
-                let w = 15 + 6 + width(name, 12);
+                let w = 15 + 6 + column_face.width(name);
                 let at = left + (col as i32 - w as i32) / 2;
                 p.decor.push(Decor::Icon(at, top + 15, 15, glyph, DIM));
                 p.decor.push(Decor::Text(
@@ -248,7 +258,7 @@ impl ChatScene {
                     top + 15,
                     left + col as i32,
                     name.into(),
-                    12,
+                    column_face,
                     DIM,
                 ));
             } else {
@@ -259,13 +269,13 @@ impl ChatScene {
                     glyph,
                     DIM,
                 ));
-                let w = width(name, 12).min(col - 4);
+                let w = column_face.width(name).min(col - 4);
                 p.decor.push(Decor::Text(
                     left + (col as i32 - w as i32) / 2,
                     top + 31,
                     left + col as i32 - 2,
                     name.into(),
-                    12,
+                    column_face,
                     DIM,
                 ));
             }
@@ -278,7 +288,9 @@ impl ChatScene {
             // The faces are decoration; narrow, the event's name needs their room.
             let text_x = if roomy { x + 44 } else { x };
             let text = first.saturating_sub(if roomy { 44 } else { 0 });
-            let names = wrap(name, 14, text).count().max(1) as u32;
+            // `.nt-who b` is 14/550, its `small` 12 px.
+            let who = Font::new(14, 550);
+            let names = who.wrap(name, text).count().max(1) as u32;
             let places = wrap(place, 12, text).count().max(1) as u32;
             let block = names * 20 + 2 + places * 17;
             let height = 24 + block.max(32);
@@ -294,14 +306,14 @@ impl ChatScene {
             p.decor.push(Decor::Wrap(
                 Rect::new(text_x, start, text, names * 20),
                 name.into(),
-                14,
+                who,
                 20,
                 INK,
             ));
             p.decor.push(Decor::Wrap(
                 Rect::new(text_x, start + (names * 20 + 2) as i32, text, places * 17),
                 place.into(),
-                12,
+                Font::regular(12),
                 17,
                 DIM,
             ));
@@ -325,7 +337,7 @@ impl ChatScene {
         // Under the table: how to read it, the sound to hear and what failed.
         p.decor.push(Decor::Rule(Rect::new(p.x, p.y, p.width, 1)));
         let play = web!("preference.messageSoundPlayLabel");
-        let button = 15 + 6 + width(play, 13) + 24;
+        let button = 15 + 6 + button_face().width(play) + 24;
         let sound = self.voice.is_some();
         let beside = sound && roomy && p.width >= button + 260;
         let hint_w = p
@@ -338,7 +350,7 @@ impl ChatScene {
         p.decor.push(Decor::Wrap(
             Rect::new(x, p.y + 12, hint_w, hint_h),
             hint.into(),
-            12,
+            Font::regular(12),
             17,
             DIM,
         ));
@@ -347,7 +359,7 @@ impl ChatScene {
             p.decor.push(Decor::Wrap(
                 Rect::new(x, p.y + 12 + hint_h as i32, hint_w, more * 17),
                 e.into(),
-                12,
+                Font::regular(12),
                 17,
                 RED,
             ));
@@ -389,10 +401,12 @@ impl ChatScene {
             Popups::Ready => web!("preference.desktopNotificationsAllowed"),
             Popups::Unknown => web!("preference.desktopNotificationsDetail"),
         };
+        // `.nt-state` is 13/500; the test is a settings `Button`.
+        let state_face = Font::new(13, 500);
         let control = match state {
             Popups::Missing => 0,
-            Popups::Blocked => 15 + 6 + width(blocked, 13),
-            Popups::Ready | Popups::Unknown => width(test, 13) + 28,
+            Popups::Blocked => 15 + 6 + state_face.width(blocked),
+            Popups::Ready | Popups::Unknown => button_face().width(test) + 28,
         };
         // Narrow, the control goes under the sentence instead of squeezing it.
         let stacked = control > 0 && p.width < STACK;
@@ -427,7 +441,7 @@ impl ChatScene {
                     cy + 8,
                     cx + control as i32 + 2,
                     blocked.into(),
-                    13,
+                    state_face,
                     RED,
                 ));
             }
@@ -546,12 +560,11 @@ impl ChatScene {
                     s.rounded(r, 8, OVER);
                 }
                 icon(s, "play", r.x + 12, r.y + 8, 15, BODY);
-                draw(
+                button_face().draw(
                     s,
                     r.x + 33,
                     r.y + 8,
                     item.label,
-                    13,
                     if hot { INK } else { BODY },
                 );
                 if focus {
@@ -561,13 +574,12 @@ impl ChatScene {
             Target::TestPopup => {
                 s.rounded(r, 8, if hot { OVER } else { FIELD });
                 s.border(r, 8, 1, if focus { LILAC } else { LINE });
-                let w = width(item.label, 13);
-                draw(
+                let w = button_face().width(item.label);
+                button_face().draw(
                     s,
                     r.x + (r.width as i32 - w as i32) / 2,
                     r.y + 8,
                     item.label,
-                    13,
                     INK,
                 );
             }

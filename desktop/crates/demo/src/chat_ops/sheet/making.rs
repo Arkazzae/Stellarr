@@ -9,6 +9,7 @@ use super::*;
 use crate::chat_ops::activities::initials;
 use stellarr_client::chat_ops::servers::{NewServer, Request as Servers, View as Directory};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 /// The form's fields, the pane's own drafts from `LOOSE` up.
 pub(super) const NAME: usize = LOOSE;
@@ -496,7 +497,7 @@ impl ChatScene {
             s.fill(Rect::new(r.x, r.y, 1, r.height), LINE);
             let (x, w) = (r.x + 24, r.width.saturating_sub(48));
             let mut y = r.y + 28;
-            draw(s, x, y, web!("shell.createServerPreview"), 12, DIM);
+            Face::new(12, 600).draw(s, x, y, web!("shell.createServerPreview"), DIM);
             y += 26;
             let (name, about) = match &m.made {
                 Some((name, about)) => (name.clone(), about.clone()),
@@ -537,8 +538,9 @@ impl ChatScene {
                     {
                         s.rounded(tile, 13, ROOM);
                         let mark = initials(other);
-                        let tw = width(&mark, 13) as i32;
-                        draw(s, tile.x + (40 - tw) / 2, tile.y + 12, &mark, 13, DIM);
+                        let face = Face::new(13, 700);
+                        let tw = face.width(&mark) as i32;
+                        face.draw(s, tile.x + (40 - tw) / 2, tile.y + 12, &mark, DIM);
                     }
                     ty += 48;
                     if ty + 40 > rail.y + rail.height as i32 {
@@ -557,26 +559,28 @@ impl ChatScene {
                     icon(s, "server", tile.x + 11, tile.y + 11, 18, ON_BRAND);
                 } else {
                     let mark = initials(&name);
-                    let tw = width(&mark, 13) as i32;
-                    draw(s, tile.x + (40 - tw) / 2, tile.y + 12, &mark, 13, ON_BRAND);
+                    let face = Face::new(13, 700);
+                    let tw = face.width(&mark) as i32;
+                    face.draw(s, tile.x + (40 - tw) / 2, tile.y + 12, &mark, ON_BRAND);
                 }
                 // The new server's channels.
                 let cx = rail.x + rail.width as i32 + 14;
                 let cw = (card.x + card.width as i32 - 14 - cx).max(0) as u32;
                 s.with_clip(Rect::new(cx, card.y, cw, card.height), |s| {
-                    draw(
+                    Face::new(14, 650).draw(
                         s,
                         cx,
                         card.y + 14,
                         &shown,
-                        14,
                         if name.is_empty() { DIM } else { INK },
                     );
                 });
                 s.fill(Rect::new(cx - 14, card.y + 42, cw + 28, 1), LINE);
                 let mut ry = card.y + 52;
                 for (glyph, caption, slug) in &rows {
-                    draw(s, cx, ry, caption, 12, DIM);
+                    Face::new(11, 600)
+                        .tracking(80)
+                        .draw(s, cx, ry, caption, DIM);
                     let row = Rect::new(cx - 6, ry + 18, cw + 12, 32);
                     if m.step == 2 {
                         s.rounded(row, 8, OVER);
@@ -604,7 +608,7 @@ impl ChatScene {
                 s.rounded(card, 14, ROOM);
                 s.border(card, 14, 1, LINE);
                 let (ix, iw) = (card.x + 18, card.width.saturating_sub(36));
-                draw(
+                Face::new(12, 600).draw(
                     s,
                     ix,
                     card.y + 16,
@@ -613,7 +617,6 @@ impl ChatScene {
                     } else {
                         web!("shell.createServerPreviewInvite")
                     },
-                    12,
                     DIM,
                 );
                 let tile = Rect::new(ix, card.y + 40, 48, 48);
@@ -621,16 +624,19 @@ impl ChatScene {
                 if name.is_empty() {
                     icon(s, "server", tile.x + 15, tile.y + 15, 18, ON_BRAND);
                 } else {
+                    // `ServerTile`: 16/700, 0.01 em apart.
                     let mark = initials(&name);
-                    let tw = width(&mark, 15) as i32;
-                    draw(s, tile.x + (48 - tw) / 2, tile.y + 15, &mark, 15, ON_BRAND);
+                    let face = Face::new(16, 700).tracking(10);
+                    let tw = face.width(&mark) as i32;
+                    face.draw(s, tile.x + (48 - tw) / 2, tile.y + 14, &mark, ON_BRAND);
                 }
                 let nx = tile.x + 60;
                 let nw = (card.x + card.width as i32 - 18 - nx).max(0) as u32;
                 s.with_clip(Rect::new(nx, card.y, nw, card.height), |s| {
-                    draw(s, nx, tile.y + 4, &shown, 15, INK);
+                    // `.cardName b` is 17/650, a size not baked.
+                    Face::new(15, 650).draw(s, nx, tile.y + 4, &shown, INK);
                     let one = tr!("1 osoba", "1 person", "1 Person");
-                    draw(s, nx, tile.y + 26, one, 12, DIM);
+                    draw(s, nx, tile.y + 26, one, 13, DIM);
                 });
                 let text = if about.is_empty() {
                     web!("shell.publicServerNoDescription").to_owned()
@@ -648,9 +654,10 @@ impl ChatScene {
                     );
                 }
                 let join = web!("shell.joinServer");
-                let jb = Rect::new(ix, card.y + 148, width(join, 13) + 28, 32);
+                let face = Face::new(14, 550);
+                let jb = Rect::new(ix, card.y + 148, face.width(join) + 28, 32);
                 s.rounded(jb, 8, BRAND);
-                draw(s, jb.x + 14, jb.y + 8, join, 13, ON_BRAND);
+                face.draw(s, jb.x + 14, jb.y + 7, join, ON_BRAND);
                 y = card.y + card.height as i32 + 14;
                 hint = if listed {
                     web!("shell.createServerPreviewDiscoverNote")

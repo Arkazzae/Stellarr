@@ -5,12 +5,16 @@ use crate::{
     BODY, BRAND, Color, DIM, FIELD, INK, LILAC, LINE, ON_BRAND, PANEL, Rect, Surface, draw, width,
     wrap,
 };
+use stellarr_ui::text::Face;
 
 enum Style {
     Value,
     Meter,
     Heading,
+    /// A field's label.
     Caption,
+    /// A group's legend.
+    Legend,
     Text,
     Link,
     Input,
@@ -43,6 +47,11 @@ struct Sheet {
 }
 
 const CHANNEL_BASE: usize = 3;
+/// The modal stands outside the settings sheet, so its buttons keep the
+/// `Button`'s own 13/600.
+fn button_type() -> Face {
+    Face::new(13, 600)
+}
 fn step(t: &Tools, index: usize) -> Option<Step> {
     match t.choices.get(index)?.1 {
         Pick::Import(s) => Some(s),
@@ -148,7 +157,7 @@ impl Sheet {
         self.item(Rect::new(x, 89, w, 44), Style::Input, &a.name.body, Some(0));
         self.item(
             Rect::new(x, 156, left, 20),
-            Style::Caption,
+            Style::Legend,
             tr!("Kanały", "Channels", "Kanäle"),
             None,
         );
@@ -258,7 +267,7 @@ impl Sheet {
         };
         self.item(
             Rect::new(right, top, area, 20),
-            Style::Caption,
+            Style::Legend,
             tr!(
                 "Historia wiadomości",
                 "Message history",
@@ -473,7 +482,7 @@ impl Sheet {
                 _ => &t.choices[primary_slot].0,
             }
         };
-        let bw = (width(primary, 13) + 36).min(inner);
+        let bw = (button_type().width(primary) + 36).min(inner);
         s.item(
             Rect::new(right - bw as i32, y, bw, 36),
             Style::Primary,
@@ -542,6 +551,7 @@ impl Item {
         let r = self.rect;
         let focused = self.target == Some(t.selected);
         let (mut x, mut size, mut color) = (r.x, 14, INK);
+        let mut face = None;
         match self.style {
             Value => {}
             Meter => {
@@ -556,9 +566,19 @@ impl Item {
                 s.border(r, 10, 1, LINE);
                 return;
             }
-            Heading => size = if self.pinned { 19 } else { 18 },
-            Caption => {
-                stellarr_ui::text::draw_author(s, x, r.y + 1, &self.text, INK);
+            // `.header h2` is 20/650, `.body h3` 18/650.
+            Heading => {
+                size = if self.pinned { 20 } else { 18 };
+                face = Some(Face::new(size, 650));
+            }
+            // A `.field` label is 14/550, a group's legend 14/650.
+            Caption | Legend => {
+                let weight = if matches!(self.style, Legend) {
+                    650
+                } else {
+                    550
+                };
+                Face::new(14, weight).draw(s, x, r.y + 1, &self.text, INK);
                 return;
             }
             Text => color = BODY,
@@ -657,11 +677,18 @@ impl Item {
                 if focused {
                     s.border(r, 18, 1, LILAC)
                 }
-                x += (r.width.saturating_sub(width(&self.text, size)) / 2) as i32;
+                let look = if matches!(self.style, Close) {
+                    Face::regular(size)
+                } else {
+                    button_type()
+                };
+                face = Some(look);
+                x += (r.width.saturating_sub(look.width(&self.text)) / 2) as i32;
             }
         }
         let y = r.y + (r.height as i32 - size as i32 - 5) / 2;
-        s.with_clip(r, |s| draw(s, x, y, &self.text, size, color));
+        let face = face.unwrap_or(Face::regular(size));
+        s.with_clip(r, |s| face.draw(s, x, y, &self.text, color));
     }
 }
 impl ChatScene {

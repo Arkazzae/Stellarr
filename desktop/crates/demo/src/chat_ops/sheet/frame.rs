@@ -5,7 +5,7 @@ use super::*;
 use panes::{Block, Control, Mark, Tone};
 use sorting::Sort;
 use stellarr_ui::icons::{avatar, avatar_index, draw as icon};
-use stellarr_ui::text::{draw_weighted, line_count, weighted_width};
+use stellarr_ui::text::{Face, draw_weighted, line_count, weighted_width};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Hit {
@@ -32,9 +32,13 @@ pub(super) enum Hit {
 pub(super) enum Paint {
     Card(Rect),
     Heading(i32, i32, String),
-    Copy(Rect, String, String),
+    /// A row's title in its web weight over its wrapped detail.
+    Copy(Rect, String, String, Face),
     Text(Rect, String, u32, Color),
-    Field(Rect, usize, bool, &'static str),
+    /// Text in a web weight, wrapped at the given line pitch.
+    Faced(Rect, String, Face, u32, Color),
+    /// A field; a few take their row's type for what is typed and the hint.
+    Field(Rect, usize, bool, &'static str, Option<(Face, Face)>),
     Search(Rect),
     Switch(Rect, bool, bool),
     Button(Rect, String, Tone),
@@ -58,7 +62,7 @@ pub(super) enum Paint {
     /// Where it lands: a line between rows, or the group it goes into.
     Landing(Rect, bool),
     /// Its name under the pointer.
-    Carried(Rect, String),
+    Carried(Rect, String, Face),
     /// A waveform's box and plot, its bars and the kept stretch.
     Wave(Rect, Rect, Vec<f32>, f32, f32),
     /// A sound's symbol as the button that changes it.
@@ -120,26 +124,33 @@ pub(super) fn mix(a: Color, b: Color, p: u32) -> Color {
     let f = |x: u8, y: u8| ((x as u32 * (100 - p) + y as u32 * p + 50) / 100) as u8;
     rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
-fn button_width(label: &str) -> u32 {
-    width(label, 14) + 30
+fn button_width(label: &str, face: Face) -> u32 {
+    face.width(label) + 30
 }
-/// A button's width with the web's padding for its tone.
-fn sized(b: &panes::Button) -> u32 {
+/// A button's width with the web's padding for its tone; other buttons
+/// are set in `face`.
+fn sized(b: &panes::Button, face: Face) -> u32 {
     match b.tone {
         // `.inv-send`: 13 px at 600, 14 px either side.
         Tone::Soft(_) => weighted_width(&b.label, 13, 600) + 28,
         // `.inv-send.sent`: the 14 px tick, a 6 px gap and 8 px either side.
         Tone::Sent => weighted_width(&b.label, 13, 600) + 36,
-        _ => button_width(&b.label),
+        _ => button_width(&b.label, face),
     }
 }
 /// Lays out buttons from the right edge, wrapping into rows of 34 px.
-fn row_of(buttons: &[panes::Button], right: i32, left: i32, y: i32) -> (Vec<Rect>, u32) {
+fn row_of(
+    buttons: &[panes::Button],
+    right: i32,
+    left: i32,
+    y: i32,
+    face: Face,
+) -> (Vec<Rect>, u32) {
     let mut rects = vec![];
     let mut x = right;
     let mut top = y;
     for b in buttons.iter().rev() {
-        let w = sized(b).min((right - left).max(60) as u32);
+        let w = sized(b, face).min((right - left).max(60) as u32);
         if x - (w as i32) < left && x != right {
             x = right;
             top += 42;
@@ -158,8 +169,72 @@ fn text_height(text: &str, size: u32, w: u32, leading: u32) -> u32 {
         line_count(text, size, w.max(1)) * leading
     }
 }
+fn faced_height(text: &str, face: Face, w: u32, leading: u32) -> u32 {
+    if text.is_empty() {
+        0
+    } else {
+        face.line_count(text, w.max(1)) * leading
+    }
+}
+/// A row's name: `.sec-copy b` and `.int-txt b` are 14/550, a sound's
+/// `.sound-name` 14/400.
+pub(super) fn item_face(sort: Option<&Sort>) -> Face {
+    match sort {
+        Some(Sort::Sound(_)) => Face::regular(14),
+        _ => Face::new(14, 550),
+    }
+}
+/// A row's label: `.sv-pane .frm-lab` is 14/500 and a permission row
+/// 14/550; the server dialog's field labels are 13/550 and its switch and
+/// option rows 14/550.
+fn row_face(scope: &Scope, control: &Control) -> Face {
+    match (scope, control) {
+        (_, Control::Tri(..)) => Face::new(14, 550),
+        (Scope::NewServer, Control::Input(..) | Control::Area(..) | Control::Buttons(_)) => {
+            Face::new(13, 550)
+        }
+        (Scope::NewServer, _) => Face::new(14, 550),
+        _ => Face::new(14, 500),
+    }
+}
+/// A pane in the nav: `.sv-item` is 450, the open one 550.
+fn tab_face(size: u32, on: bool) -> Face {
+    Face::new(size, if on { 550 } else { 450 })
+}
+/// A permission's segments: the control's `pill` variant, 12/600.
+fn segment_face() -> Face {
+    Face::new(12, 600)
+}
+/// `.ss-tag`: 11/650.
+fn tag_face() -> Face {
+    Face::new(11, 650)
+}
+/// The confirm dialog's title is 20/700, kept at 18 here, its buttons 14/550.
+fn card_title() -> Face {
+    Face::new(18, 700)
+}
+fn card_button() -> Face {
+    Face::new(14, 550)
+}
 
 impl ChatScene {
+    /// The web's buttons here: 13/550 in the settings sheet (`.sv`), 14/550
+    /// on the server dialog's sheet and 13/600 in the other dialogs, which
+    /// stand outside `.sv`.
+    fn button_face(&self) -> Face {
+        let scope = &self.sheet.scope;
+        if *scope == Scope::NewServer {
+            Face::new(14, 550)
+        } else if scope.dialog() {
+            Face::new(13, 600)
+        } else {
+            Face::new(13, 550)
+        }
+    }
+    /// The save bar's buttons; a create dialog's foot is `.ch-foot`, 14/550.
+    fn bar_face(&self) -> Face {
+        Face::new(if self.sheet.scope.creates() { 14 } else { 13 }, 550)
+    }
     pub(super) fn sheet_frame(&self) -> Frame {
         let g = &self.geometry;
         let inset = self.voice_inset();
@@ -315,8 +390,8 @@ impl ChatScene {
                     false,
                 ));
             } else {
-                let sw = button_width(save);
-                let rw = button_width(reset);
+                let sw = button_width(save, self.bar_face());
+                let rw = button_width(reset, self.bar_face());
                 let right = r.x + r.width as i32 - 10;
                 f.targets.push((
                     Rect::new(right - sw as i32 - 8 - rw as i32, r.y + 11, rw, 36),
@@ -339,14 +414,15 @@ impl ChatScene {
         let foot = self.making_footer();
         let main = f.main;
         let bottom = f.dialog.y + f.dialog.height as i32;
+        let face = self.button_face();
         let mut buttons = vec![];
         if let Some(back) = &foot.back {
-            buttons.push((Hit::Reset, button_width(back)));
+            buttons.push((Hit::Reset, button_width(back, face)));
         }
         if let Some(now) = foot.now {
-            buttons.push((Hit::Now, button_width(now)));
+            buttons.push((Hit::Now, button_width(now, face)));
         }
-        buttons.push((Hit::Save, button_width(foot.next)));
+        buttons.push((Hit::Save, button_width(foot.next, face)));
         if f.full {
             let h = buttons.len() as i32 * 52 + 16;
             let r = Rect::new(main.x, bottom - h, main.width, h as u32);
@@ -465,7 +541,7 @@ impl ChatScene {
             let mut x = d.x + 8;
             let mut tabs = vec![];
             for p in &offered {
-                let w = 13 + 18 + 8 + width(p.label(), 13) + 13;
+                let w = 13 + 18 + 8 + tab_face(13, *p == self.sheet.pane).width(p.label()) + 13;
                 tabs.push((Rect::new(x, f.strip.y + 5, w, 44), *p));
                 x += w as i32 + 4;
             }
@@ -534,6 +610,7 @@ impl ChatScene {
         let inner = if f.full { 16 } else { 20 };
         let ix = x0 + inner;
         let iw = w.saturating_sub(2 * inner as u32);
+        let pressed = self.button_face();
         let mut card: Option<(usize, i32)> = None;
         let mut rows_in_card = 0;
         let close = |paint: &mut Vec<Paint>, card: &mut Option<(usize, i32)>, y: &mut i32| {
@@ -567,15 +644,16 @@ impl ChatScene {
                 Block::Title(text) => {
                     close(&mut f.paint, &mut card, &mut y);
                     // A dialog's own page carries the web's larger title,
-                    // with its sentence right under it.
-                    let (size, gap) = if s.scope == Scope::NewServer {
-                        (20, 8)
+                    // with its sentence right under it: `.title` is 24/650,
+                    // a size not baked, and a sound's own 16/600.
+                    let (face, pitch, gap) = if s.scope == Scope::NewServer {
+                        (Face::new(20, 650), 26, 8)
                     } else {
-                        (16, 20)
+                        (Face::new(16, 600), 22, 20)
                     };
-                    let h = text_height(&text, size, w, size + 6);
+                    let h = faced_height(&text, face, w, pitch);
                     f.paint
-                        .push(Paint::Text(Rect::new(x0, y, w, h), text, size, INK));
+                        .push(Paint::Faced(Rect::new(x0, y, w, h), text, face, pitch, INK));
                     y += h as i32 + gap;
                 }
                 Block::Sticker(name) => {
@@ -591,7 +669,7 @@ impl ChatScene {
                         rows_in_card = 0;
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
-                    let need: u32 = buttons.iter().map(|b| sized(b) + 8).sum();
+                    let need: u32 = buttons.iter().map(|b| sized(b, pressed) + 8).sum();
                     let inline = buttons.is_empty() || iw >= need + 160;
                     let tw = if inline {
                         iw.saturating_sub(need + 8)
@@ -606,7 +684,7 @@ impl ChatScene {
                     } else {
                         y + 16 + th as i32 + 12
                     };
-                    let (rects, bh) = row_of(&buttons, ix + iw as i32, ix, by);
+                    let (rects, bh) = row_of(&buttons, ix + iw as i32, ix, by, pressed);
                     for (r, b) in rects.into_iter().zip(buttons) {
                         f.paint.push(Paint::Button(r, b.label, b.tone));
                         f.targets.push((r, Hit::Act(b.act), true));
@@ -619,29 +697,36 @@ impl ChatScene {
                 }
                 Block::Symbol(glyph, count) => {
                     close(&mut f.paint, &mut card, &mut y);
-                    f.paint.push(Paint::Text(
+                    // `.sound-label`, 12/600.
+                    let caption = Face::new(12, 600);
+                    f.paint.push(Paint::Faced(
                         Rect::new(x0, y, 120, 16),
                         web!("settings.soundSymbol").into(),
-                        12,
+                        caption,
+                        18,
                         DIM,
                     ));
-                    f.paint.push(Paint::Text(
+                    f.paint.push(Paint::Faced(
                         Rect::new(x0 + 56, y, w.saturating_sub(56), 16),
                         web!("settings.soundName").into(),
-                        12,
+                        caption,
+                        18,
                         DIM,
                     ));
                     let pick = Rect::new(x0, y + 24, 44, 40);
                     f.paint.push(Paint::Symbol(pick, glyph));
                     f.targets.push((pick, Hit::Act(Act::SoundGlyph), true));
                     let r = Rect::new(x0 + 56, y + 24, w.saturating_sub(56), 40);
-                    f.paint.push(Paint::Field(r, LOOSE, false, ""));
+                    f.paint.push(Paint::Field(r, LOOSE, false, "", None));
                     f.targets.push((r, Hit::Field(LOOSE), true));
-                    let cw = width(&count, 11);
-                    f.paint.push(Paint::Text(
+                    // `.sound-name-field small`: 11/400 in even figures.
+                    let small = Face::regular(11).tabular();
+                    let cw = small.width(&count);
+                    f.paint.push(Paint::Faced(
                         Rect::new(r.x + r.width as i32 - 12 - cw as i32, r.y + 13, cw, 14),
                         count,
-                        11,
+                        small,
+                        17,
                         DIM,
                     ));
                     y += 24 + 40 + 20;
@@ -654,9 +739,15 @@ impl ChatScene {
                 } => {
                     close(&mut f.paint, &mut card, &mut y);
                     let label = web!("settings.soundClip");
-                    let lw = width(label, 12) + 12;
-                    f.paint
-                        .push(Paint::Text(Rect::new(x0, y, lw, 16), label.into(), 12, DIM));
+                    let caption = Face::new(12, 600);
+                    let lw = caption.width(label) + 12;
+                    f.paint.push(Paint::Faced(
+                        Rect::new(x0, y, lw, 16),
+                        label.into(),
+                        caption,
+                        18,
+                        DIM,
+                    ));
                     let room = w.saturating_sub(lw);
                     let sw = width(&source, 12);
                     if sw <= room {
@@ -680,9 +771,11 @@ impl ChatScene {
                     close(&mut f.paint, &mut card, &mut y);
                     let mut x = x0;
                     let mut row = y + 8;
+                    // `.sound-times b`: 12/500 in even figures.
+                    let figures = Face::new(12, 500).tabular();
                     for (label, value) in times {
                         let lw = width(label, 12);
-                        let vw = width(&value, 12);
+                        let vw = figures.width(&value);
                         if x > x0 && x + (lw + 4 + vw) as i32 > x0 + w as i32 {
                             x = x0;
                             row += 22;
@@ -693,21 +786,23 @@ impl ChatScene {
                             12,
                             DIM,
                         ));
-                        f.paint.push(Paint::Text(
+                        f.paint.push(Paint::Faced(
                             Rect::new(x + lw as i32 + 4, row, vw, 16),
                             value,
-                            12,
+                            figures,
+                            18,
                             BODY,
                         ));
                         x += (lw + 4 + vw + 20) as i32;
                     }
-                    let bw = button_width(&b.label);
+                    let bw = button_width(&b.label, pressed);
                     let by = if x - 20 + bw as i32 + 12 > x0 + w as i32 {
                         row + 26
                     } else {
                         y
                     };
-                    let (rects, bh) = row_of(std::slice::from_ref(&b), x0 + w as i32, x0, by);
+                    let (rects, bh) =
+                        row_of(std::slice::from_ref(&b), x0 + w as i32, x0, by, pressed);
                     if let Some(r) = rects.first() {
                         f.paint.push(Paint::Button(*r, b.label.clone(), b.tone));
                         f.targets.push((*r, Hit::Act(b.act.clone()), true));
@@ -717,7 +812,7 @@ impl ChatScene {
                 Block::Sorted(..) => {}
                 Block::Head(buttons) => {
                     close(&mut f.paint, &mut card, &mut y);
-                    let (rects, h) = row_of(&buttons, x0 + w as i32, x0, y);
+                    let (rects, h) = row_of(&buttons, x0 + w as i32, x0, y, pressed);
                     for (r, b) in rects.into_iter().zip(buttons) {
                         f.paint.push(Paint::Button(r, b.label, b.tone));
                         f.targets.push((r, Hit::Act(b.act), true));
@@ -725,7 +820,7 @@ impl ChatScene {
                     y += h as i32 + 16;
                 }
                 Block::Back(label) => {
-                    let r = Rect::new(x0, y, width(&label, 14) + 40, 34);
+                    let r = Rect::new(x0, y, pressed.width(&label) + 40, 34);
                     f.paint
                         .push(Paint::Button(r, format!("←  {label}"), Tone::Plain));
                     f.targets.push((r, Hit::Back, true));
@@ -738,8 +833,9 @@ impl ChatScene {
                     y += h as i32 + 24;
                 }
                 Block::Server(name) => {
+                    // `.ch-place-server`, 16/600: the regular 16.
                     f.paint
-                        .push(Paint::Text(Rect::new(x0, y, w, 20), name, 15, INK));
+                        .push(Paint::Text(Rect::new(x0, y, w, 20), name, 16, INK));
                     y += 34;
                 }
                 Block::Caption(text, act) => {
@@ -764,15 +860,28 @@ impl ChatScene {
                     f.paint.push(Paint::Glyph(glyph, voice));
                     f.targets.push((glyph, Hit::Act(Act::Kind), true));
                     let r = Rect::new(x0 + 44, y + 3, w.saturating_sub(50), 38);
-                    f.paint
-                        .push(Paint::Field(r, 0, false, web!("channel.newPlaceholder")));
+                    // `.ch-place-input`: 15/550, its hint 15/400.
+                    f.paint.push(Paint::Field(
+                        r,
+                        0,
+                        false,
+                        web!("channel.newPlaceholder"),
+                        Some((Face::new(15, 550), Face::regular(15))),
+                    ));
                     f.targets.push((r, Hit::Field(0), true));
                     y += 50;
                 }
                 Block::FreshCaption => {
                     let r = Rect::new(x0, y, w, 38);
-                    f.paint
-                        .push(Paint::Field(r, 0, false, web!("section.name")));
+                    // Typed as the caption it becomes: 11/600, 0.08 em apart.
+                    let caption = Face::new(11, 600).tracking(80);
+                    f.paint.push(Paint::Field(
+                        r,
+                        0,
+                        false,
+                        web!("section.name"),
+                        Some((caption, caption)),
+                    ));
                     f.targets.push((r, Hit::Field(0), true));
                     y += 46;
                 }
@@ -819,6 +928,7 @@ impl ChatScene {
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
                     let switch = matches!(control, Control::Switch(..) | Control::Radio(..));
+                    let face = row_face(&s.scope, &control);
                     let wide = iw >= 400;
                     let lw = if switch {
                         iw.saturating_sub(64)
@@ -842,13 +952,13 @@ impl ChatScene {
                     let control_h = match &control {
                         Control::Input(i, hint) => {
                             let r = Rect::new(cx, cy, cw, 42);
-                            f.paint.push(Paint::Field(r, *i, false, hint));
+                            f.paint.push(Paint::Field(r, *i, false, hint, None));
                             f.targets.push((r, Hit::Field(*i), true));
                             42
                         }
                         Control::Area(i, hint) => {
                             let r = Rect::new(cx, cy, cw, 96);
-                            f.paint.push(Paint::Field(r, *i, true, hint));
+                            f.paint.push(Paint::Field(r, *i, true, hint, None));
                             f.targets.push((r, Hit::Field(*i), true));
                             96
                         }
@@ -867,7 +977,7 @@ impl ChatScene {
                             lh
                         }
                         Control::Buttons(buttons) => {
-                            let (rects, h) = row_of(buttons, cx + cw as i32, cx, cy);
+                            let (rects, h) = row_of(buttons, cx + cw as i32, cx, cy, pressed);
                             for (r, b) in rects.into_iter().zip(buttons) {
                                 f.paint.push(Paint::Button(r, b.label.clone(), b.tone));
                                 f.targets.push((r, Hit::Act(b.act.clone()), true));
@@ -914,7 +1024,7 @@ impl ChatScene {
                             ];
                             let mut x = cx;
                             for (n, label) in labels.into_iter().enumerate() {
-                                let r = Rect::new(x, cy, width(label, 13) + 24, 32);
+                                let r = Rect::new(x, cy, segment_face().width(label) + 24, 32);
                                 f.paint.push(Paint::Segment(
                                     r,
                                     label.into(),
@@ -945,6 +1055,7 @@ impl ChatScene {
                             Rect::new(ix, y + 16, lw, label_h),
                             title,
                             detail,
+                            face,
                         ));
                     }
                     let content = if below {
@@ -985,7 +1096,7 @@ impl ChatScene {
                             .push(Paint::Mark(Rect::new(mx, y + 14, 36, 36), mark));
                         mx + 48
                     };
-                    let need: u32 = buttons.iter().map(|b| sized(b) + 8).sum();
+                    let need: u32 = buttons.iter().map(|b| sized(b, pressed) + 8).sum();
                     let side = (ix + iw as i32 - tx) as u32;
                     let inline = buttons.is_empty() || side >= need + 140;
                     let text_w = if inline {
@@ -995,23 +1106,30 @@ impl ChatScene {
                     };
                     // Long details wrap and the row grows with them.
                     let copy = 22 + text_height(&detail, 13, text_w, 19).max(18);
+                    // The audit log's lines are `.ss-log-line`, 14/400.
+                    let face = if s.pane == Pane::Audit {
+                        Face::regular(14)
+                    } else {
+                        item_face(sort.as_ref())
+                    };
                     f.paint.push(Paint::Copy(
                         Rect::new(tx, y + 13, text_w, copy),
                         title.clone(),
                         detail,
+                        face,
                     ));
                     if let Some(tag) = tag {
-                        let tw = width(&title, 14).min(text_w.saturating_sub(40));
+                        let tw = face.width(&title).min(text_w.saturating_sub(40));
                         f.paint.push(Paint::Tag(
-                            Rect::new(tx + tw as i32 + 8, y + 13, width(&tag, 12) + 14, 20),
+                            Rect::new(tx + tw as i32 + 8, y + 13, tag_face().width(&tag) + 14, 20),
                             tag,
                         ));
                     }
                     let mut h = (copy as i32 + 26).max(64);
                     let (rects, bh) = if inline {
-                        row_of(&buttons, ix + iw as i32, tx, y + 15)
+                        row_of(&buttons, ix + iw as i32, tx, y + 15, pressed)
                     } else {
-                        row_of(&buttons, ix + iw as i32, tx, y + h - 6)
+                        row_of(&buttons, ix + iw as i32, tx, y + h - 6, pressed)
                     };
                     if !inline {
                         h += bh as i32 + 8;
@@ -1039,7 +1157,7 @@ impl ChatScene {
         let x = d.x + (d.width - w) as i32 / 2;
         let inner = w - 48;
         let mut h = 24
-            + text_height(&q.title, 18, inner, 24)
+            + faced_height(&q.title, card_title(), inner, 24)
             + 8
             + text_height(&q.detail, 14, inner, 20)
             + 20;
@@ -1072,7 +1190,7 @@ impl ChatScene {
             ));
         }
         let no = web!("common.cancel");
-        let nw = button_width(no);
+        let nw = button_width(no, card_button());
         if q.button.is_empty() {
             f.targets.push((
                 Rect::new(x + w as i32 - 24 - nw as i32, cy, nw, 36),
@@ -1080,7 +1198,7 @@ impl ChatScene {
                 false,
             ));
         } else {
-            let yw = button_width(&q.button);
+            let yw = button_width(&q.button, card_button());
             let right = x + w as i32 - 24;
             f.targets.push((
                 Rect::new(right - yw as i32 - 8 - nw as i32, cy, nw, 36),
@@ -1128,14 +1246,16 @@ impl ChatScene {
                 None => self.server_mark(s, mark),
             }
             s.with_clip(Rect::new(d.x + 66, d.y, f.side - 80, 64), |s| {
-                draw(s, d.x + 66, d.y + 20, &name, 15, INK);
+                Face::new(15, 600).draw(s, d.x + 66, d.y + 20, &name, INK);
                 draw(s, d.x + 66, d.y + 41, caption, 12, DIM);
             });
+            // `.sv-cap`, 12/600.
             let mut group = None;
             for (r, p) in &f.tabs {
                 if group != Some(p.group()) {
                     group = Some(p.group());
-                    draw(s, r.x + 10, r.y - 21, Pane::caption(p.group()), 12, DIM);
+                    let caption = Pane::caption(p.group());
+                    Face::new(12, 600).draw(s, r.x + 10, r.y - 21, caption, DIM);
                 }
             }
             if let Some(r) = target(&Hit::Delete) {
@@ -1145,7 +1265,7 @@ impl ChatScene {
                 }
                 icon(s, "trash", r.x + 10, r.y + 8, 18, RED);
                 let label = self.sheet_delete().map_or("", |d| d.0);
-                draw(s, r.x + 39, r.y + 8, label, 14, RED);
+                tab_face(14, false).draw(s, r.x + 39, r.y + 8, label, RED);
             }
         } else if let Some(r) = target(&Hit::Delete) {
             s.fill(Rect::new(r.x - 8, r.y, 1, r.height), LINE);
@@ -1180,12 +1300,11 @@ impl ChatScene {
                     18,
                     if on { LILAC } else { DIM },
                 );
-                draw(
+                tab_face(size, on).draw(
                     s,
                     ix + if f.full { 26 } else { 29 },
                     r.y + (r.height as i32 - size as i32) / 2 - 1,
                     p.label(),
-                    size,
                     if on { INK } else { BODY },
                 );
             }
@@ -1196,6 +1315,13 @@ impl ChatScene {
             (18, 12, b.x + 16, b.y + 14)
         } else {
             (20, 13, b.x + f.pad, b.y + 26)
+        };
+        // A dialog's head is `.am-head`: 20/700 over 14/400.
+        let dialog = sheet.scope.dialog();
+        let (title_weight, detail_size) = if dialog {
+            (700, 14)
+        } else {
+            (600, detail_size)
         };
         let room = (b.width as i32 - (tx - b.x) - 70).max(0) as u32;
         if !f.head.is_empty() {
@@ -1213,17 +1339,20 @@ impl ChatScene {
                         let bar = Rect::new(tx + 8 * i as i32, ty + 18 - height as i32, 5, height);
                         s.rounded(bar, 2, if i < lit { BRAND } else { LINE });
                     }
-                    draw(s, tx + 31, ty + 2, &label, 13, BODY);
-                    let after = tx + 31 + width(&label, 13) as i32;
+                    // `.steps strong` is 13/500, the rest 13/400.
+                    let strong = Face::new(13, 500);
+                    strong.draw(s, tx + 31, ty + 2, &label, BODY);
+                    let after = tx + 31 + strong.width(&label) as i32;
                     draw(s, after, ty + 2, &format!(" · {name}"), 13, DIM);
                     return;
                 }
                 // Settings cut them with an ellipsis on a narrow window, as the
                 // web's settings bar does, not mid-letter.
                 let (title, detail) = self.bar_text();
-                let title = crate::shell::ellipsize(&title, title_size, room);
+                let face = Face::new(title_size, title_weight);
+                let title = crate::shell::ellipsize_face(&title, face, room);
                 let detail = crate::shell::ellipsize(detail, detail_size, room);
-                draw(s, tx, ty, &title, title_size, INK);
+                face.draw(s, tx, ty, &title, INK);
                 draw(s, tx, ty + title_size as i32 + 6, &detail, detail_size, DIM);
             });
         }
@@ -1251,9 +1380,10 @@ impl ChatScene {
                         s.rounded(*r, 12, PANEL);
                         s.border(*r, 12, 1, LINE);
                     }
-                    Paint::Heading(x, y, t) => draw(s, *x, *y, t, 14, INK),
-                    Paint::Copy(r, title, detail) => s.with_clip(*r, |s| {
-                        draw(s, r.x, r.y, title, 14, INK);
+                    // `.sc-h`, 14/600.
+                    Paint::Heading(x, y, t) => Face::new(14, 600).draw(s, *x, *y, t, INK),
+                    Paint::Copy(r, title, detail, face) => s.with_clip(*r, |s| {
+                        face.draw(s, r.x, r.y, title, INK);
                         for (i, line) in wrap(detail, 13, r.width.max(1)).enumerate() {
                             draw(s, r.x, r.y + 22 + i as i32 * 19, line, 13, DIM);
                         }
@@ -1270,23 +1400,29 @@ impl ChatScene {
                             );
                         }
                     }
-                    Paint::Field(r, i, area, hint) => {
+                    Paint::Faced(r, text, face, pitch, color) => {
+                        for (i, line) in face.wrap(text, r.width.max(1)).enumerate() {
+                            face.draw(s, r.x, r.y + i as i32 * *pitch as i32, line, *color);
+                        }
+                    }
+                    Paint::Field(r, i, area, hint, faces) => {
                         let on = focus == Some(&Hit::Field(*i));
                         let draft = sheet.field(*i);
                         let body = draft.map_or("", |d| d.body.as_str());
                         let caret = draft.map_or(0, |d| d.caret);
-                        field(s, *r, body, caret, on, *area, hint);
+                        let faces = faces.unwrap_or((Face::regular(14), Face::regular(14)));
+                        field(s, *r, (body, caret), on, *area, hint, faces);
                     }
                     Paint::Search(r) => {
                         let on = focus == Some(&Hit::Query);
                         field(
                             s,
                             *r,
-                            &sheet.query.body,
-                            sheet.query.caret,
+                            (&sheet.query.body, sheet.query.caret),
                             on,
                             false,
                             self.search_hint(),
+                            (Face::regular(14), Face::regular(14)),
                         );
                     }
                     Paint::Switch(r, on, enabled) => {
@@ -1320,6 +1456,7 @@ impl ChatScene {
                         draw_weighted(s, x + 20, r.y + 8, label, 13, 600, DIM)
                     }),
                     Paint::Button(r, label, tone) => {
+                        let face = self.button_face();
                         let hot = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
                         let (bg, fg) = match tone {
                             Tone::Primary => (if hot { tint(c[7], 10) } else { BRAND }, ON_BRAND),
@@ -1329,13 +1466,12 @@ impl ChatScene {
                         };
                         s.rounded(*r, 8, bg);
                         s.with_clip(*r, |s| {
-                            let tw = width(label, 14) as i32;
-                            draw(
+                            let tw = face.width(label) as i32;
+                            face.draw(
                                 s,
                                 r.x + ((r.width as i32 - tw) / 2).max(10),
                                 r.y + (r.height as i32 - 18) / 2,
                                 label,
-                                14,
                                 fg,
                             )
                         });
@@ -1354,7 +1490,7 @@ impl ChatScene {
                     }
                     Paint::Tag(r, text) => {
                         s.rounded(*r, 10, SOFT);
-                        draw(s, r.x + 7, r.y + 3, text, 12, LILAC);
+                        tag_face().draw(s, r.x + 7, r.y + 2, text, LILAC);
                     }
                     Paint::Choice(r, label) => {
                         let on = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
@@ -1383,20 +1519,24 @@ impl ChatScene {
                             };
                             s.border(*r, 8, 1, edge);
                         }
-                        let tw = width(label, 13) as i32;
-                        draw(
+                        let tw = segment_face().width(label) as i32;
+                        segment_face().draw(
                             s,
                             r.x + (r.width as i32 - tw) / 2,
-                            r.y + (r.height as i32 - 17) / 2,
+                            r.y + (r.height as i32 - 16) / 2,
                             label,
-                            13,
                             fg,
                         );
                     }
+                    // The rail's `.group-caption`: 11/600, 0.08 em apart.
                     Paint::Caption(r, text) => {
                         s.with_clip(
                             Rect::new(r.x, r.y, r.width.saturating_sub(36), r.height),
-                            |s| draw(s, r.x + 8, r.y + 7, text, 12, DIM),
+                            |s| {
+                                Face::new(11, 600)
+                                    .tracking(80)
+                                    .draw(s, r.x + 8, r.y + 8, text, DIM)
+                            },
                         );
                     }
                     Paint::Plus(r) => {
@@ -1406,14 +1546,15 @@ impl ChatScene {
                         icon(s, "plus", r.x + 5, r.y + 5, 18, DIM);
                     }
                     Paint::Rail(r, voice, name) => {
+                        // `.ch-place-row`, 13/400, its mark too.
                         if *voice {
                             icon(s, "speaker", r.x + 10, r.y + 7, 16, DIM);
                         } else {
-                            draw(s, r.x + 13, r.y + 7, "#", 15, DIM);
+                            draw(s, r.x + 13, r.y + 8, "#", 13, DIM);
                         }
                         s.with_clip(
                             Rect::new(r.x + 36, r.y, r.width.saturating_sub(40), r.height),
-                            |s| draw(s, r.x + 36, r.y + 7, name, 14, BODY),
+                            |s| draw(s, r.x + 36, r.y + 8, name, 13, BODY),
                         );
                     }
                     Paint::Fresh(r) => {
@@ -1446,11 +1587,11 @@ impl ChatScene {
                             s.rounded(*r, 1, BRAND);
                         }
                     }
-                    Paint::Carried(r, name) => {
+                    Paint::Carried(r, name, face) => {
                         s.rounded(*r, 10, OVER);
                         s.border(*r, 10, 1, BRAND);
                         icon(s, "grip", r.x + 12, r.y + 10, 16, BODY);
-                        s.with_clip(*r, |s| draw(s, r.x + 36, r.y + 9, name, 14, INK));
+                        s.with_clip(*r, |s| face.draw(s, r.x + 36, r.y + 9, name, INK));
                     }
                     Paint::Wave(r, plot, peaks, start, end) => {
                         sounds::paint_wave(s, *r, *plot, peaks, (*start, *end), c[7])
@@ -1513,13 +1654,13 @@ impl ChatScene {
                     _ => (ROOM, BODY),
                 };
                 s.rounded(b, 8, bg);
-                let tw = width(&label, 14) as i32;
-                draw(
+                let face = self.button_face();
+                let tw = face.width(&label) as i32;
+                face.draw(
                     s,
                     b.x + (b.width as i32 - tw) / 2,
                     b.y + (b.height as i32 - 18) / 2,
                     &label,
-                    14,
                     fg,
                 );
             }
@@ -1553,8 +1694,14 @@ impl ChatScene {
             } else {
                 r.width.saturating_sub(320)
             };
+            // `.sv-save-txt b` is 14/600; a create dialog's hint 13/400.
+            let face = if hint.is_some() {
+                Face::regular(13)
+            } else {
+                Face::new(14, 600)
+            };
             s.with_clip(Rect::new(r.x + 18, r.y, text_w, r.height), |s| {
-                draw(
+                face.draw(
                     s,
                     r.x + 18,
                     r.y + if sheet.saved || hint.is_some() {
@@ -1563,7 +1710,6 @@ impl ChatScene {
                         10
                     },
                     title,
-                    if hint.is_some() { 13 } else { 14 },
                     color,
                 );
                 draw(s, r.x + 18, r.y + 30, detail, 13, DIM);
@@ -1597,13 +1743,13 @@ impl ChatScene {
                             OVER
                         },
                     );
-                    let tw = width(label, 14) as i32;
-                    draw(
+                    let face = self.bar_face();
+                    let tw = face.width(label) as i32;
+                    face.draw(
                         s,
                         b.x + (b.width as i32 - tw) / 2,
                         b.y + (b.height as i32 - 18) / 2,
                         label,
-                        14,
                         if primary { ON_BRAND } else { BODY },
                     );
                 }
@@ -1638,8 +1784,8 @@ impl ChatScene {
         s.border(card, 16, 1, LINE);
         let inner = card.width - 48;
         let mut y = card.y + 24;
-        for line in wrap(&q.title, 18, inner) {
-            draw(s, card.x + 24, y, line, 18, INK);
+        for line in card_title().wrap(&q.title, inner) {
+            card_title().draw(s, card.x + 24, y, line, INK);
             y += 24;
         }
         y += 8;
@@ -1656,8 +1802,7 @@ impl ChatScene {
                     field(
                         s,
                         *r,
-                        &q.field.body,
-                        q.field.caret,
+                        (&q.field.body, q.field.caret),
                         on,
                         false,
                         match q.act {
@@ -1669,6 +1814,7 @@ impl ChatScene {
                                 "Grund (optional)"
                             ),
                         },
+                        (Face::regular(14), Face::regular(14)),
                     );
                 }
                 Hit::Choice(i) => {
@@ -1712,13 +1858,12 @@ impl ChatScene {
                         bg
                     };
                     s.rounded(*r, 8, if hover_at(*r) { mix(bg, c[4], 10) } else { bg });
-                    let tw = width(label, 14) as i32;
-                    draw(
+                    let tw = card_button().width(label) as i32;
+                    card_button().draw(
                         s,
                         r.x + (r.width as i32 - tw) / 2,
                         r.y + 9,
                         label,
-                        14,
                         if yes { ON_BRAND } else { INK },
                     );
                 }
@@ -1751,13 +1896,14 @@ impl ChatScene {
             .take(2)
             .collect::<String>()
             .to_uppercase();
-        let tw = width(&initials, 14) as i32;
-        draw(
+        // `.sv-brand .ss-mark`, 13/700.
+        let face = Face::new(13, 700);
+        let tw = face.width(&initials) as i32;
+        face.draw(
             s,
             r.x + (r.width as i32 - tw) / 2,
             r.y + 9,
             &initials,
-            14,
             ON_BRAND,
         );
     }
@@ -1793,13 +1939,14 @@ impl ChatScene {
                     .take(2)
                     .collect::<String>()
                     .to_uppercase();
-                let tw = width(&initials, 14) as i32;
-                draw(
+                // A listed server's `.dlg-mark`: 12/700, 0.02 em apart.
+                let face = Face::new(12, 700).tracking(20);
+                let tw = face.width(&initials) as i32;
+                face.draw(
                     s,
                     r.x + (r.width as i32 - tw) / 2,
-                    r.y + 9,
+                    r.y + 10,
                     &initials,
-                    14,
                     ON_BRAND,
                 );
             }
@@ -2108,7 +2255,17 @@ impl ChatScene {
         }
     }
 }
-fn field(s: &mut Surface, r: Rect, body: &str, caret: usize, on: bool, area: bool, hint: &str) {
+/// A `.set-input`; `faces` sets the one-line text and the hint where the
+/// web types a field as the row it stands for.
+fn field(
+    s: &mut Surface,
+    r: Rect,
+    (body, caret): (&str, usize),
+    on: bool,
+    area: bool,
+    hint: &str,
+    (face, hint_face): (Face, Face),
+) {
     s.rounded(r, 10, FIELD);
     s.border(r, 10, 1, if on { LILAC } else { LINE });
     let inner = Rect::new(
@@ -2119,7 +2276,7 @@ fn field(s: &mut Surface, r: Rect, body: &str, caret: usize, on: bool, area: boo
     );
     s.with_clip(inner, |s| {
         if body.is_empty() {
-            draw(s, inner.x, r.y + 11, hint, 14, DIM);
+            hint_face.draw(s, inner.x, r.y + 11, hint, DIM);
             if on {
                 s.fill(Rect::new(inner.x, r.y + 11, 1, 19), LILAC);
             }
@@ -2149,9 +2306,9 @@ fn field(s: &mut Surface, r: Rect, body: &str, caret: usize, on: bool, area: boo
             }
             return;
         }
-        let at = width(&body[..caret.min(body.len())], 14);
+        let at = face.width(&body[..caret.min(body.len())]);
         let left = inner.x - at.saturating_sub(inner.width.saturating_sub(4)) as i32;
-        draw(s, left, r.y + (r.height as i32 - 18) / 2, body, 14, INK);
+        face.draw(s, left, r.y + (r.height as i32 - 18) / 2, body, INK);
         if on {
             s.fill(
                 Rect::new(left + at as i32, r.y + (r.height as i32 - 20) / 2, 1, 20),
