@@ -422,6 +422,30 @@ fn the_authors_list_is_read_at_connect_then_takes_each_row_the_hub_sends() {
     assert!(c.scheduled_heard.is_none());
 }
 #[test]
+fn a_lost_read_is_asked_again_when_a_list_opens() {
+    let mut c = sized(1280, 800);
+    let channels = ["general".to_string()];
+    let account = |c: &ChatScene| {
+        c.reads("me", "S", &channels, false)
+            .into_iter()
+            .find(|r| r.target == Target::AccountQueue && r.nonce.is_empty())
+    };
+    c.invalidate(Changes {
+        account_queue: true,
+        ..Default::default()
+    });
+    assert!(account(&c).is_some());
+    c.refresh_sent(c.pending_changes, false, false);
+    // The answer never comes; what the hub says meanwhile is kept.
+    heard(&mut c, row("b", MONDAY));
+    c.open_scheduled();
+    assert!(c.queue().unwrap().loading);
+    let read = account(&c).expect("asked again");
+    let rows = vec![row("a", TOMORROW)];
+    c.refreshed(&channels, read, Ok(Read::Agenda(View::AccountQueue(rows))));
+    assert_eq!(ids(&c), ["a", "b"]);
+}
+#[test]
 fn a_conversations_list_keeps_to_it_through_a_change() {
     let to = |id: &str, conversation: &str| {
         let mut r = row(id, TOMORROW);

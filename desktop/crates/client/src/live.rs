@@ -144,10 +144,13 @@ pub struct Read {
     pub target: Target,
 }
 impl Read {
+    /// The inbox and the author's scheduled messages belong to no channel,
+    /// so switching channels neither drops their reads nor their answers.
     pub(crate) fn matches(&self, s: &Scope) -> bool {
         self.user == s.user_id
             && self.server == s.server_id
-            && (matches!(self.target, Target::Inbox(_)) || self.channel == s.channel_id)
+            && (matches!(self.target, Target::Inbox(_) | Target::AccountQueue)
+                || self.channel == s.channel_id)
     }
     pub(crate) async fn fetch(&self, api: &Api, scope: &Scope) -> ResultWire<Page> {
         use Target::*;
@@ -326,6 +329,8 @@ fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
     read.channel = "other".into();
     assert!(!read.matches(&s));
     read.target = Target::Inbox(None);
+    assert!(read.matches(&s));
+    read.target = Target::AccountQueue;
     assert!(read.matches(&s));
     read.server = "other".into();
     assert!(!read.matches(&s));

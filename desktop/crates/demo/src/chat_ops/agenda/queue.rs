@@ -1478,11 +1478,13 @@ impl ChatScene {
         self.scheduled_stale = true;
         self.scheduled_heard = Some(vec![]);
     }
-    /// A list opened before the author's list was read: it is asked for,
-    /// unless a read is already on its way.
+    /// A list opened before the author's list was read: it is asked for
+    /// again, in case an earlier read was lost, keeping what the hub said
+    /// since that one went out.
     pub(super) fn need_scheduled(&mut self) {
-        if self.scheduled.is_none() && self.scheduled_heard.is_none() {
-            self.want_scheduled()
+        if self.scheduled.is_none() && !self.scheduled_stale {
+            self.scheduled_stale = true;
+            self.scheduled_heard.get_or_insert_with(Vec::new);
         }
     }
     /// The author's list as read, with what the hub said meanwhile applied
