@@ -65,9 +65,18 @@ Plik może mieć do 64 KiB i od 1 do 64 pytań. Każde pytanie ma do 300 bajtów
 
 ## Strony pakietów
 
-Pakiet HTML i JavaScript, czyli aktywność bez deklaracji `[native:…]`, działa w aplikacji tylko wtedy, gdy obok niej jest silnik aktywności: program `stellarr-engine-helper` i katalog `engine` z biblioteką `libcef.so`, a w Windows `stellarr-engine-helper.exe` i `libcef.dll`. Zmienne `STELLARR_ENGINE_HELPER` i `STELLARR_ENGINE_DIR` z bezwzględną ścieżką wskazują je w innym miejscu. Żadne wydanie aplikacji nie zawiera jeszcze silnika. Bez niego karta takiej aktywności mówi, że działa ona tylko w kliencie WWW, a quiz działa jak dotąd.
+Pakiet HTML i JavaScript, czyli aktywność bez deklaracji `[native:…]`, działa w aplikacji tylko wtedy, gdy obok niej jest silnik aktywności: program `stellarr-engine-helper` i katalog `engine` z biblioteką `libcef.so`, a w Windows `stellarr-engine-helper.exe` i `libcef.dll`. Zmienne `STELLARR_ENGINE_HELPER` i `STELLARR_ENGINE_DIR` z bezwzględną ścieżką wskazują je w innym miejscu. Instalator dla Windows, wersja przenośna, AppImage oraz pakiety deb i rpm mają silnik w sobie, w deb i rpm w katalogu `/usr/lib/stellarr/engine`. Bez silnika karta takiej aktywności mówi, że działa ona tylko w kliencie WWW, a quiz działa jak dotąd.
 
-Silnik to Chromium bez własnego okna, w osobnym procesie. Aplikacja uruchamia go przy otwarciu strony i zamyka razem z aktywnością, przy wylogowaniu i przy zamknięciu aplikacji. Strona wczytuje się pod adresem instancji, w ramce z tymi samymi `sandbox` i `allow` co w kliencie WWW. Aplikacja pokazuje jej obraz w oknie, w pokoju, na scenie rozmowy i na pełnym ekranie, a pasek, dok i stany rysuje nad nim sama. Schowana strona działa dalej, tylko nie jest rysowana. Odczyty i zapisy pokoju, wspólne pliki i GIF-y strona zleca aplikacji, która wykonuje je na Twojej sesji. Ciasteczka i tokeny konta nie trafiają do silnika. Pobrany plik trafia do folderu Pobrane, a aplikacja podaje jego nazwę. Strona może zająć dolną krawędź pełnego ekranu, jak w kliencie WWW.
+Silnik to Chromium bez własnego okna, w osobnym procesie. Aplikacja uruchamia go przy otwarciu strony i zamyka razem z aktywnością, przy wylogowaniu i przy zamknięciu aplikacji. Gdy aplikacja zostanie zamknięta siłą albo ulegnie awarii, silnik kończy pracę w ciągu sekundy. Strona wczytuje się pod adresem instancji, w ramce z tymi samymi `sandbox` i `allow` co w kliencie WWW. Aplikacja pokazuje jej obraz w oknie, w pokoju, na scenie rozmowy i na pełnym ekranie, a pasek, dok i stany rysuje nad nim sama. Schowana strona działa dalej, tylko nie jest rysowana. Odczyty i zapisy pokoju, wspólne pliki i GIF-y strona zleca aplikacji, która wykonuje je na Twojej sesji. Ciasteczka i tokeny konta nie trafiają do silnika. Pobrany plik trafia do folderu Pobrane, a aplikacja podaje jego nazwę. Strona może zająć dolną krawędź pełnego ekranu, jak w kliencie WWW.
+
+Piaskownica Chromium ogranicza, co mogą zrobić procesy strony, gdyby ktoś wykorzystał błąd w silniku. W pakietach deb i rpm silnik zawsze działa w piaskownicy. Tam, gdzie system ją ogranicza, jak Ubuntu 24.04, pakiet dodaje profil AppArmor, który na nią pozwala. Gdy system i tak jej nie da, silnik się nie uruchamia. AppImage przy każdym starcie silnika sprawdza, czy system pozwala na piaskownicę, i wtedy z niej korzysta. Gdy nie pozwala, jak Ubuntu 24.04 programom bez profilu AppArmor, silnik działa bez niej. W Windows silnik działa na razie bez piaskownicy.
+
+Z piaskownicą i bez niej silnik działa w osobnym procesie i nie ma portu zdalnego debugowania ani rozszerzeń, a strona:
+
+- trzyma ciasteczka, swoje dane i pamięć podręczną tylko w pamięci, więc nic z nich nie zostaje na dysku,
+- nie wyprowadzi głównego okna poza stronę instancji i nie otworzy nowego okna,
+- dostaje tylko te uprawnienia, które daje jej ramka w kliencie WWW, a mikrofonu, kamery ani obrazu ekranu w aplikacji nie dostaje,
+- nie czyta plików komputera, także przez adresy `file://`.
 
 Strona dostaje klawiaturę po kliknięciu w nią, po Tabie albo, na scenie, po Enterze na miejscu aktywności. Polskie znaki i metoda wprowadzania działają. Esc zawsze należy do aplikacji. Gdy silnik się nie uruchomi albo przestanie działać, w miejscu strony jest powód i **Wczytaj grę ponownie**.
 
@@ -77,7 +86,7 @@ Ta wersja ma granice:
 - Aplikacja wysyła każdy klawisz jako naciśnięcie i puszczenie naraz, więc gry, które liczą czas przytrzymania klawisza, nie działają.
 - Blokada wskaźnika, rozwijane listy `<select>` i pełny ekran, o który prosi sama strona, nie działają.
 - Obraz strony ma rozdzielczość logiczną, więc na ekranie ze skalą większą niż 1 jest rozciągany. Pole większe niż 1920 × 1080 pikseli też dostaje mniejszy obraz, rozciągnięty do pola.
-- Silnik działa na razie tylko na Linuksie, bez piaskownicy Chromium. W Windows jeszcze go nie uruchamiano.
+- Strony odtwarzają obraz i dźwięk w formatach VP8, VP9, AV1 i Opus, ale nie w H.264 ani AAC.
 
 ## Granice obsługi
 
