@@ -262,7 +262,7 @@ impl Chat<'_> {
     }
 
     /// Activity covers and icons, from this server like any asset.
-    fn queue_art(&self, library: &chat_ops::activities::Library) {
+    fn queue_art(&self, library: &crate::chat_ops::activities::Library) {
         for path in library.art() {
             crate::images::queue(&self.images, path, false);
         }

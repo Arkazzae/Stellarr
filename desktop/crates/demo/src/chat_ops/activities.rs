@@ -843,7 +843,7 @@ impl ChatScene {
     }
     /// The names of the others inside the activity that runs where the
     /// picker is, as the channel list has them.
-    pub(super) fn others_inside(&self, p: &picker::Picker) -> Vec<String> {
+    fn others_inside(&self, p: &picker::Picker) -> Vec<String> {
         let Some(s) = self
             .activity
             .session

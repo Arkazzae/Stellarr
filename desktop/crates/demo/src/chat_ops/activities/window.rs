@@ -784,7 +784,8 @@ impl ChatScene {
             }
             // Every other key the activity has is the body's.
             _ if mode != Mode::Hidden && parts.card.is_none() => {
-                if s.body.input(content, event, pointer, &s.handle) && s.body.focused() {
+                let used = s.body.input(content, event, pointer, &s.handle);
+                if used && s.body.focused() {
                     s.focus = Some(Target::Body);
                 }
             }
