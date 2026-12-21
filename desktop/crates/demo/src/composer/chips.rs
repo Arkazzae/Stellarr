@@ -655,7 +655,7 @@ impl ChatScene {
     }
     /// Whether anything waits in the channels' chips, which a server
     /// switch would lose.
-    pub(crate) fn chips_waiting(&self) -> bool {
+    pub fn chips_waiting(&self) -> bool {
         self.chips.anywhere()
     }
     /// Channels that left the list take their chips along.

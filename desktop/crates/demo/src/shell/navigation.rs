@@ -53,6 +53,13 @@ impl ChatScene {
     /// previous scene. Never reattach a draft by its old list position.
     pub fn restore_drafts(&mut self, old: Self, old_ids: &[String], ids: &[String]) {
         self.threads.restore(old.threads, old_ids, ids);
+        for ((i, root), at) in old.timing.threads {
+            if let Some(id) = old_ids.get(i)
+                && let Some(j) = ids.iter().position(|v| v == id)
+            {
+                self.timing.threads.insert((j, root), at);
+            }
+        }
         for (mut room, id) in old.rooms.into_iter().zip(old_ids) {
             if let Some(i) = ids.iter().position(|v| v == id)
                 && let Some(new) = self.rooms.get_mut(i)
@@ -60,6 +67,7 @@ impl ChatScene {
                 room.cancel();
                 new.draft = room.draft;
                 new.code = room.code;
+                new.send_at = room.send_at;
             }
         }
         self.relayout();
@@ -179,21 +187,17 @@ impl ChatScene {
         self.refresh();
     }
     /// Rooms the viewer can no longer read leave the scene in place, so a
-    /// call, open dialogs and every other draft stay: their rows, drafts and
-    /// unsent messages go. Losing the open room moves to the first one left
+    /// call, open dialogs and every draft stay: their rows and unsent
+    /// messages go. What was written in them waits for the room to come
+    /// back, as on the web. Losing the open room moves to the first one left
     /// in the rail.
     fn forget_lost_rooms(&mut self, lost: &[usize]) {
         let height = self.geometry.viewport.height;
         for &i in lost {
             if let Some(room) = self.rooms.get_mut(i) {
-                *room = Room {
-                    code: None,
-                    messages: Vec::new(),
-                    timeline: Timeline::new(&[], height),
-                    draft: Draft::default(),
-                    mode: None,
-                    send_at: None,
-                };
+                room.messages = Vec::new();
+                room.timeline = Timeline::new(&[], height);
+                room.cancel();
             }
             if let Some(l) = &mut self.live
                 && let Some(pending) = l.pending.get_mut(i)

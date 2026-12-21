@@ -1,3 +1,4 @@
+use crate::drafts::{Mirror, Rooms};
 use crate::{Cause, both};
 use std::env;
 use stellarr_client::tr;
@@ -270,6 +271,7 @@ pub struct Session {
     /// Updates the benchmark queued, read before the worker's.
     #[cfg(feature = "stage-bench")]
     bench: std::collections::VecDeque<Update>,
+    drafts: Mirror,
 }
 
 impl Session {
@@ -398,6 +400,7 @@ impl Session {
             clipboard: None,
             #[cfg(feature = "stage-bench")]
             bench: Default::default(),
+            drafts: Mirror::default(),
         };
         session.start_form();
         session
@@ -619,6 +622,9 @@ impl Session {
                     };
                     let wake = self.wake.clone();
                     let keep = login.keep_signed_in();
+                    if self.chat.is_none() {
+                        self.drafts = Mirror::fresh();
+                    }
                     match Client::connect_kept(credentials, access, keep, move || {
                         let _ = wake.send_event(crate::Wake::Client);
                     }) {
@@ -897,7 +903,7 @@ impl Session {
                 {
                     // Security changes rebuild the scene and may rotate the session.
                     // Never reset a pending draft or show secrets during capture.
-                    let reason = if chat.has_drafts()
+                    let reason = if chat.chips_waiting()
                         || self.attempts.iter().flatten().any(|a| a.pending)
                     {
                         Some(tr!(
@@ -928,7 +934,7 @@ impl Session {
                     stellarr_client::chat_ops::Op::Admin(
                         stellarr_client::chat_ops::admin::Request::Ownership(Some(_))
                     )
-                ) && (chat.has_drafts()
+                ) && (chat.chips_waiting()
                     || self.attempts.iter().flatten().any(|a| a.pending)
                     || chat
                         .voice
@@ -950,7 +956,7 @@ impl Session {
                     stellarr_client::chat_ops::Op::Moderate(
                         stellarr_client::chat_ops::moderation::Task::DeleteChannel(_)
                     )
-                ) && (chat.has_drafts() || self.attempts.iter().flatten().any(|a| a.pending))
+                ) && (chat.chips_waiting() || self.attempts.iter().flatten().any(|a| a.pending))
                 {
                     chat.chat_result(
                         i,
@@ -1001,7 +1007,7 @@ impl Session {
                         "Wait for sending to finish.",
                         "Warte auf Versandabschluss."
                     ));
-                } else if chat.has_drafts() {
+                } else if chat.chips_waiting() {
                     chat.notice(tr!(
                         "Przed zmianą serwera wyślij lub usuń szkice wiadomości.",
                         "Send or discard drafts before switching servers.",
@@ -1197,8 +1203,80 @@ impl Session {
         let action = login.restart(worker_message(reason));
         self.login_action(action);
     }
+    /// Has what changed in the fields since the last look kept.
+    pub fn keep_drafts(&mut self) {
+        self.mirror_drafts(|kept, chat, rooms| kept.compare(chat, rooms))
+    }
+    /// Brings back what is kept for the fields the scene has now.
+    fn fill_drafts(&mut self) {
+        self.mirror_drafts(|kept, chat, rooms| kept.fill(chat, rooms))
+    }
+    fn mirror_drafts(
+        &mut self,
+        look: impl FnOnce(&mut Mirror, &mut ChatScene, Rooms) -> Vec<crate::drafts::Change>,
+    ) {
+        let (Some(chat), false) = (&mut self.chat, self.me.is_empty()) else {
+            return;
+        };
+        let Some(server) = self.servers.get(chat.active_server()) else {
+            return;
+        };
+        let rooms = Rooms {
+            server,
+            ids: &self.ids,
+        };
+        let changes = look(&mut self.drafts, chat, rooms);
+        if let Some(ticket) = self.drafts.ticket() {
+            for (place, draft) in changes {
+                stellarr_client::drafts::save(ticket, place, draft)
+            }
+        }
+    }
+    /// What the drafts' keeper says. True when the scene changed.
+    fn draft_news(&mut self) -> bool {
+        let mut heard = false;
+        while let Some(news) = stellarr_client::drafts::news() {
+            heard = true;
+            if let Some(place) = self.drafts.hear(news)
+                && let Some(chat) = &mut self.chat
+                && let Some(server) = self.servers.get(chat.active_server())
+                && let Some(spot) = (Rooms {
+                    server,
+                    ids: &self.ids,
+                })
+                .spot(&place)
+            {
+                chat.draft_unsaved(spot)
+            }
+        }
+        if heard {
+            self.fill_drafts()
+        }
+        heard
+    }
+    /// The app is closing: a message on its way gets up to `patience` to be
+    /// confirmed, so its words do not come back at the next start, and what
+    /// waits in the fields is written.
+    pub fn close(&mut self, now: u64, patience: std::time::Duration) {
+        let end = std::time::Instant::now() + patience;
+        while self.chat.as_ref().is_some_and(ChatScene::sending)
+            && self.client.is_some()
+            && std::time::Instant::now() < end
+        {
+            if self.receive(now).is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(5))
+            }
+        }
+        self.keep_drafts();
+        stellarr_client::drafts::finish(
+            end.saturating_duration_since(std::time::Instant::now())
+                .max(patience / 3),
+        )
+    }
     /// Lets the session go with everything shown from it.
     fn drop_session(&mut self) {
+        self.keep_drafts();
+        self.drafts = Mirror::fresh();
         self.switching = false;
         self.open_after = None;
         self.created_after = None;
@@ -1232,7 +1310,7 @@ impl Session {
         let (theme, page) = self.chat.as_mut().map_or((false, false), |chat| {
             (chat.receive_theme_file(), chat.receive_activity(now))
         });
-        let own = if theme {
+        let own = if theme | self.draft_news() {
             Some(Cause::Update)
         } else {
             page.then_some(Cause::Room)
@@ -1419,12 +1497,14 @@ impl Session {
                 servers,
                 me_id,
             } => {
+                self.keep_drafts();
                 self.notices = Default::default();
                 self.switching = false;
                 self.live = false;
-                let previous = self.chat.take().filter(|chat| {
-                    self.me == me_id && self.servers.get(chat.active_server()) == Some(&server.id)
-                });
+                let mut previous = self.chat.take().filter(|_| self.me == me_id);
+                let same = previous
+                    .as_ref()
+                    .is_some_and(|chat| self.servers.get(chat.active_server()) == Some(&server.id));
                 let old_ids = std::mem::take(&mut self.ids);
                 self.me = me_id;
                 self.members = members;
@@ -1473,7 +1553,10 @@ impl Session {
                 }
                 chat.channels(details);
                 chat.navigation(layout, &self.ids);
-                if let Some(mut old) = previous {
+                if let Some(old) = &mut previous {
+                    chat.adopt_direct_drafts(old);
+                }
+                if let Some(mut old) = previous.filter(|_| same) {
                     chat.adopt_security(&mut old);
                     chat.restore_drafts(old, &old_ids, &self.ids);
                 }
@@ -1491,6 +1574,8 @@ impl Session {
                     chat.open_created_server(name, about);
                 }
                 self.chat = Some(chat);
+                self.drafts.replaced(&self.me);
+                self.fill_drafts();
                 self.roster(true);
             }
             Update::Direct(message) => {
@@ -1565,11 +1650,13 @@ impl Session {
                     }
                     chat.navigation(layout, &self.ids);
                     chat.unread(shown(&self.unread, self.open));
-                    // A message may already wait for a channel just learned.
+                    // A message or a draft may already wait for a channel
+                    // just learned.
                     if self.ids.len() > known {
                         let here = self.servers.get(chat.active_server());
                         let ids = &self.ids;
                         chat.place_scheduled_again(|row| place_scheduled(row, ids, here));
+                        self.fill_drafts();
                     }
                 }
             }

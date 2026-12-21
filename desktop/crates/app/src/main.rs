@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, feature = "windows-gui"), windows_subsystem = "windows")]
 mod accessibility;
+mod drafts;
 mod fatal;
 mod gpu;
 mod input;
@@ -1701,6 +1702,8 @@ impl ApplicationHandler<Wake> for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         // An activity's helper closes with the app rather than being cut off.
         if let Some(s) = &mut self.state {
+            let now = s.start.elapsed().as_millis() as u64;
+            s.scene.close(now, Duration::from_millis(1500));
             s.scene.stop_activities(Duration::from_millis(1500));
         }
     }
@@ -1721,6 +1724,7 @@ impl ApplicationHandler<Wake> for App {
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         let interactive = self.mode == Mode::Interactive;
         if let Some(s) = &mut self.state {
+            s.scene.keep_drafts();
             s.recover(&self.wake);
             if interactive {
                 s.scene
@@ -1869,6 +1873,12 @@ fn run(mode: Mode) -> Result<()> {
     }
     let events = EventLoop::<Wake>::with_user_event().build()?;
     events.set_control_flow(ControlFlow::Wait);
+    if matches!(mode, Mode::Interactive) {
+        let wake = events.create_proxy();
+        stellarr_client::drafts::start(move || {
+            let _ = wake.send_event(Wake::Client);
+        });
+    }
     if let Some(claim) = claim {
         let wake = events.create_proxy();
         claim.serve(move || {

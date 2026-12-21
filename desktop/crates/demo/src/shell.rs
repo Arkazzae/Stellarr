@@ -406,7 +406,8 @@ impl ChatScene {
     pub fn unread(&mut self, u: Vec<u32>) {
         self.shell.unread = u;
     }
-    pub fn has_drafts(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_drafts(&self) -> bool {
         self.chips_waiting()
             || self.threads.has_drafts()
             || self.rooms.iter().any(|room| !room.draft.body.is_empty())

@@ -39,8 +39,8 @@ pub(super) struct Panel {
     conversation: Option<(String, Page)>,
     field: Draft,
     /// The drafts of conversations not open now, by conversation, as the
-    /// web keeps one per conversation. Held in memory only; a field that
-    /// holds a code or a password is never kept here.
+    /// web keeps one per conversation. A field that holds a code or a
+    /// password is never kept here.
     parked: std::collections::HashMap<String, Parked>,
     unlocked: bool,
     history: bool,
@@ -628,9 +628,9 @@ impl ChatScene {
                 {
                     c.encryption = current.encryption.clone();
                 } else {
-                    // The conversation disappeared (e.g. a block). Never
-                    // reinterpret private input as a username or another DM.
-                    let gone = current.id.clone();
+                    // The conversation disappeared (e.g. a block). Its draft
+                    // waits for it to come back. Never reinterpret private
+                    // input as a username or another DM.
                     stellarr_ui::text::clear_cache();
                     if let Some(v) = self
                         .voice
@@ -639,8 +639,8 @@ impl ChatScene {
                     {
                         v.select(None)
                     }
+                    p.park_dm_draft();
                     drop(Secret::new(std::mem::take(&mut p.field).body));
-                    p.drop_dm_drafts(|id| id == gone);
                     self.images.gallery = None;
                     p.profile = None;
                     p.home.profile = None;
@@ -675,9 +675,6 @@ impl ChatScene {
         if matches!(view, View::AccountChanged) {
             // The account key changed: this device may keep the new one.
             p.keyless = false;
-            // What was written in an encrypted conversation goes with its
-            // keys, as the open one's draft does below.
-            p.drop_sealed_dm_drafts();
             if let Some(c) = p
                 .current()
                 .filter(|c| !c.plain() || p.history || p.unlocked)
@@ -685,8 +682,11 @@ impl ChatScene {
                 let changed = View::Changed(c.id.clone(), c.encryption.clone());
                 return self.social_result(changed);
             }
+            let code = p.backup_input();
             if p.security.take().is_some() {
-                drop(Secret::new(std::mem::take(&mut p.field).body));
+                if code {
+                    drop(Secret::new(std::mem::take(&mut p.field).body));
+                }
                 p.hover = None;
                 p.pressed = None;
                 p.confirm = None;
@@ -698,17 +698,19 @@ impl ChatScene {
             }
             return None;
         }
-        if let View::Changed(id, _) = &view {
-            // Its protection changed: what was written there goes, as the
-            // open conversation's field does below.
-            p.drop_dm_drafts(|kept| kept == id);
-            if let Some(v) = self
+        match &view {
+            // What was put aside there went out, wherever the reader is now.
+            View::Sent(message) => p.sent_from_parked(&message.channel_id),
+            View::Queued(id) => p.queued_from_parked(id),
+            _ => {}
+        }
+        if let View::Changed(id, _) = &view
+            && let Some(v) = self
                 .voice
                 .as_mut()
                 .filter(|v| v.direct() == Some(id.as_str()))
-            {
-                v.select(None);
-            }
+        {
+            v.select(None);
         }
         if !p.open {
             // An unblock from the settings answers with fresh lists; they wait
@@ -734,10 +736,8 @@ impl ChatScene {
             }
             if p.current().is_some_and(|c| c.id == id) {
                 self.images.gallery = None;
+                p.park_dm_draft();
                 drop(Secret::new(std::mem::take(&mut p.field).body));
-                // The keys lock together: no encrypted conversation's words
-                // stay behind in memory.
-                p.drop_sealed_dm_drafts();
                 if matches!(
                     self.action,
                     Some(Action::Social(_) | Action::Browse | Action::Photo(_))
@@ -760,6 +760,7 @@ impl ChatScene {
                 p.confirm = None;
                 p.home.focus = None;
                 p.seal_page();
+                p.resume_dm_draft();
                 p.notice = tr!(
                     "Zmiana zabezpieczeń rozmowy.",
                     "Chat security changed.",
@@ -1059,8 +1060,6 @@ impl ChatScene {
                     p.retry = None;
                     p.delivered.append(&mut p.files);
                     p.scroll = 0;
-                } else {
-                    p.sent_from_parked(&message.channel_id);
                 }
                 p.append(message);
             }
@@ -2541,6 +2540,11 @@ mod tests {
         assert!(scene.social.files.is_empty() && scene.social.retry.is_none());
         assert!(scene.social.field.body.is_empty());
         assert!(!scene.social.unlocked);
+        // The draft waits, out of the locked field, for the next unlock.
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert_eq!(scene.social.field.body, "draft");
+        assert_eq!(scene.social.files, [std::path::PathBuf::from("file")]);
+        scene.social_result(View::AccountChanged);
         scene.social_result(View::History("dm".into(), page(true)));
         scene.social_result(View::AccountChanged);
         assert!(!scene.social.history);
@@ -2990,6 +2994,8 @@ mod tests {
             current_epoch_id: None,
         });
         scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+        // What was written before encryption went off is still there.
+        assert_eq!(scene.social.field.body, ":wave:");
         scene.event(Event::Text("test".into()), 0);
         scene.event(Event::Drop("file.png".into()), 0);
         // The clock opens the time over the field; nothing is read.
@@ -2998,11 +3004,11 @@ mod tests {
         press(&mut scene, Button::When(later::Spot::Confirm));
         press(&mut scene, Button::Submit);
         assert!(
-            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan{content,paths,..}))) if paths.len()==1 && id=="dm"&&peer=="maja"&&content=="test")
+            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan{content,paths,..}))) if paths.len()==1 && id=="dm"&&peer=="maja"&&content==":wave:test")
         );
         scene.social_result(View::Error("błąd"));
         assert!(!scene.social.files.is_empty());
-        assert_eq!(scene.social.field.body, "test");
+        assert_eq!(scene.social.field.body, ":wave:test");
         // A refusal keeps the time with the words, as on the web.
         assert!(scene.social.later.at.is_some());
     }

@@ -125,8 +125,21 @@ impl Threads {
     pub(crate) fn sending_gif(&mut self, i: usize, id: String) {
         self.pending.insert(i, id);
     }
+    #[cfg(test)]
     pub(crate) fn has_drafts(&self) -> bool {
         self.drafts.values().any(|d| !d.body.is_empty())
+    }
+    pub(crate) fn drafts(&self) -> impl Iterator<Item = (&Target, &Draft)> {
+        self.drafts.iter()
+    }
+    /// Puts a kept draft back. False when words wait there already.
+    pub(crate) fn put_draft(&mut self, key: &Target, text: &str) -> bool {
+        let draft = self.drafts.entry(key.clone()).or_default();
+        let empty = draft.body.is_empty();
+        if empty {
+            *draft = Draft::kept(text)
+        }
+        empty
     }
     pub(crate) fn restore(&mut self, old: Self, old_ids: &[String], ids: &[String]) {
         for ((i, root), draft) in old.drafts {
@@ -165,9 +178,6 @@ impl Threads {
 impl ChatScene {
     pub(crate) fn retain_threads(&mut self) {
         let allowed = &self.shell.order;
-        self.threads.drafts.retain(|(i, _), _| allowed.contains(i));
-        // A draft's time goes with its words.
-        self.timing.threads.retain(|(i, _), _| allowed.contains(i));
         if self.threads.rail.is_some_and(|i| !allowed.contains(&i)) {
             self.threads.select(None)
         }

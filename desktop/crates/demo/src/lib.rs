@@ -41,6 +41,7 @@ mod channel_panel;
 mod chat_ops;
 mod code;
 mod composer;
+pub mod drafts;
 mod editor;
 mod embeds;
 mod fixture;
@@ -201,6 +202,16 @@ struct Draft {
     body: String,
     caret: usize,
     anchor: Option<usize>,
+}
+impl Draft {
+    /// Words brought back, to write on at their end.
+    fn kept(text: &str) -> Self {
+        Self {
+            body: text.into(),
+            caret: text.len(),
+            anchor: None,
+        }
+    }
 }
 
 struct Room {

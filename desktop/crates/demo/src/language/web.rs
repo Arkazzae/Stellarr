@@ -776,6 +776,7 @@ macro_rules! web {
     ("profile.declineTitle") => { tr!("Odrzuć zaproszenie", "Decline invite", "Einladung ablehnen") };
     ("profile.editTitle") => { tr!("Edytuj profil", "Edit profile", "Profil bearbeiten") };
     ("profile.sendTitle") => { tr!("Wyślij", "Send", "Senden") };
+    ("pwa.draftFailed") => { tr!("Nie udało się zapisać szkicu na tym urządzeniu.", "This device could not save the draft.", "Dieses Gerät konnte den Entwurf nicht speichern.") };
     ("pwa.shareFull") => { tr!("Jedna wiadomość może zawierać do 10 plików.", "A message can contain up to 10 files.", "Eine Nachricht kann bis zu 10 Dateien enthalten.") };
     ("room.cameraSettings") => { tr!("Ustawienia kamery", "Camera settings", "Kameraeinstellungen") };
     ("room.channelPanel") => { tr!("Panel kanału", "Channel panel", "Kanalleiste") };

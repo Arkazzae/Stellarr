@@ -183,7 +183,9 @@ fn inactive_catalogue_selects_before_loading_and_revocation_discards_results() {
     c.shell.order = vec![0];
     c.retain_threads();
     c.lookup_result(1, c.threads.revision, ResultView::Threads(vec![]));
-    assert!(c.threads.rail.is_none() && !c.panel.open && !c.has_drafts())
+    assert!(c.threads.rail.is_none() && !c.panel.open);
+    // What was written there waits for the channel to come back.
+    assert_eq!(c.threads.drafts[&(1, "0".into())].body, "private");
 }
 #[test]
 fn stale_refresh_does_not_restore_deleted_rows_and_anchor_survives_append() {
@@ -543,12 +545,11 @@ fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
     scene.shell.order = vec![1];
     scene.retain_threads();
     scene.retain_chips();
-    assert!(!scene.has_drafts() && !scene.tools.is_open() && !scene.panel.open);
+    assert!(!scene.tools.is_open() && !scene.panel.open);
     assert!(!scene.chips.anywhere());
-    assert!(
-        scene.timing.threads.is_empty(),
-        "the time goes with the draft"
-    );
+    // The words wait for the channel to come back, with their time.
+    assert_eq!(scene.threads.drafts[&(0, "0".into())].body, "secret");
+    assert_eq!(scene.timing.threads.len(), 1);
     scene.lookup_result(0, token, ResultView::Thread("0".into(), rows(2)));
     assert!(scene.panel.reader.is_none());
 }

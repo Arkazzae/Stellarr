@@ -110,6 +110,10 @@ fn only_visible_drafts_survive_scope_replacement() {
     let mut s = scene();
     s.rooms[0].draft.body = "Secret".into();
     s.rooms[1].draft.body = "Continue".into();
+    let at = stellarr_client::chat_ops::agenda::clock::parse("2026-12-24T18:00:00Z");
+    s.rooms[1].send_at = at;
+    assert!(s.threads.put_draft(&(1, "root".into()), "Reply"));
+    s.timing.threads.insert((1, "root".into()), at.unwrap());
     let mut new = scene();
     new.restore_drafts(
         s,
@@ -117,6 +121,8 @@ fn only_visible_drafts_survive_scope_replacement() {
         &["two".into(), "new".into()],
     );
     assert_eq!(new.rooms[0].draft.body, "Continue");
+    assert!(at.is_some() && new.rooms[0].send_at == at);
+    assert_eq!(new.timing.threads.get(&(0, "root".into())), at.as_ref());
     assert!(new.rooms[1].draft.body.is_empty());
 }
 #[test]
