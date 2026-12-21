@@ -8,7 +8,10 @@ use str0m::{
     bwe::BweKind,
     change::{SdpAnswer, SdpOffer, SdpPendingOffer},
     format::Codec,
-    media::{Direction, Frequency, MediaKind, MediaTime, Mid, Simulcast, SimulcastLayer},
+    media::{
+        Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid, Simulcast,
+        SimulcastLayer,
+    },
     net::{Protocol, Receive},
 };
 use tokio::{
@@ -741,7 +744,11 @@ pub(super) async fn run(
                     } else {
                         &data.data[..]
                     };
-                    remote.push(codec, packet);
+                    if remote.push(codec, packet)
+                        && let Some(mut writer) = peer.rtc.writer(data.mid)
+                    {
+                        let _ = writer.request_keyframe(data.rid, KeyframeRequestKind::Pli);
+                    }
                 }
                 // Only kept here; the tick shares it out among the layers.
                 RtcOutput::Event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {

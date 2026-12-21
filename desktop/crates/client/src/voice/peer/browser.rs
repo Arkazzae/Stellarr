@@ -175,7 +175,13 @@ fn chromium_stage() {
                             decoders.push(Remote::new(t.clone()))
                         }
                         let remote = decoders.iter_mut().find(|d| d.track == *t).unwrap();
-                        remote.push(data.params.spec().codec, &data.data);
+                        // As the call does: a track that starts between key
+                        // frames asks for one.
+                        if remote.push(data.params.spec().codec, &data.data)
+                            && let Some(mut writer) = peer.rtc.writer(data.mid)
+                        {
+                            let _ = writer.request_keyframe(data.rid, KeyframeRequestKind::Pli);
+                        }
                     }
                 }
                 _ => {}
