@@ -34,7 +34,9 @@ pub enum Fault {
     Off,
     /// The system has no keystore service.
     Missing,
-    /// The keystore is locked.
+    /// The Secret Service keyring is locked. Windows DPAPI has no locked
+    /// state and other systems no keystore, so only Linux builds it.
+    #[cfg(any(target_os = "linux", test))]
     Locked,
     /// Reading or writing failed.
     Failed,

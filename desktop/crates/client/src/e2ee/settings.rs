@@ -157,6 +157,7 @@ impl Vault {
                 Storage::System => Keeping::Device,
                 Storage::Session(Fault::Off) => Keeping::Session,
                 Storage::Session(Fault::Missing) => Keeping::Missing,
+                #[cfg(any(target_os = "linux", test))]
                 Storage::Session(Fault::Locked) => Keeping::Locked,
                 Storage::Session(Fault::Failed) => Keeping::Failed,
             },
