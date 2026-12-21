@@ -281,7 +281,7 @@ pub(super) fn tone(install: &str) -> u32 {
         % 360
 }
 /// An OKLCH colour in sRGB, for the tones the web client names that way.
-pub(super) fn oklch(l: f32, c: f32, hue: u32) -> Color {
+pub(crate) fn oklch(l: f32, c: f32, hue: u32) -> Color {
     let h = (hue as f32).to_radians();
     let (a, b) = (c * h.cos(), c * h.sin());
     let l_ = (l + 0.396_337_8 * a + 0.215_803_76 * b).powi(3);

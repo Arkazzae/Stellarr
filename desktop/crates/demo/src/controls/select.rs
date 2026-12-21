@@ -363,9 +363,9 @@ impl Select {
 const fn coming(from: &'static [(f32, Pose)]) -> Keyframes<Pose> {
     Keyframes::new(110, STANDARD, Pose::REST, from)
 }
-const FROM_ABOVE: Keyframes<Pose> =
+pub(super) const FROM_ABOVE: Keyframes<Pose> =
     coming(&[(0., Pose::faded(0.).moved(0., -4.)), (1., Pose::REST)]);
-const FROM_BELOW: Keyframes<Pose> =
+pub(super) const FROM_BELOW: Keyframes<Pose> =
     coming(&[(0., Pose::faded(0.).moved(0., 4.)), (1., Pose::REST)]);
 
 /// The height of a [`Kit::select`] field; it is at most 320 px wide, or as

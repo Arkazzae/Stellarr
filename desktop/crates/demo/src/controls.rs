@@ -12,6 +12,7 @@ use crate::appearance::{Tones, blend};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, baseline, centred, centred_in};
+mod colour;
 #[allow(dead_code, reason = "the panes with a list of choices take it next")]
 mod select;
 #[allow(dead_code, reason = "the voice and wallpaper panes take it next")]
@@ -20,6 +21,7 @@ mod slider;
 mod tests;
 #[allow(dead_code, reason = "the panes with a disabled control take it next")]
 mod tip;
+pub(crate) use colour::{Anchor, Colour, Tint};
 #[allow(unused_imports, reason = "as the modules above")]
 pub(crate) use {
     select::{Choice, Pick, Select, Spot, select_height},

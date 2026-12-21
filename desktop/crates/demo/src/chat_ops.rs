@@ -2,7 +2,7 @@
 use super::*;
 mod activities;
 pub(crate) use activities::{
-    Activities, ActivityPart, Layer as ActivityLayer, Stop as ActivityStop, initials,
+    Activities, ActivityPart, Layer as ActivityLayer, Stop as ActivityStop, initials, oklch,
 };
 mod admin;
 pub(crate) mod agenda;
