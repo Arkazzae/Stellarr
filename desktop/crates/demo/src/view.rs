@@ -459,15 +459,7 @@ impl ChatScene {
                 focus.height = focus.height.min(32);
                 s.with_clip(rail, |s| s.border(focus, 6, 2, LILAC));
             }
-            if self.focus.focused == Some(c)
-                && !self.dragging_rail()
-                && !matches!(
-                    c,
-                    Launch(_) | Invite | Manage | RailSettings(None) | RailMenu(_)
-                )
-            {
-                s.border(r, 6, 1, LILAC)
-            }
+            self.rail_focus(s, c, r);
         }
         self.paint_dock(s);
         self.paint_column_tip(s, list);

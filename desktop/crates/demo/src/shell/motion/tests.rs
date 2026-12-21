@@ -106,3 +106,27 @@ fn a_tile_sinks_while_held_and_rises_when_let_go() {
     assert!(!s.rail_tick(300));
     assert_eq!(s.rail_press(Server(1)), 0);
 }
+
+#[test]
+fn keys_show_focus_outlines_and_the_pointer_hides_them() {
+    let mut s = scene();
+    let accent = s.appearance.colors[7];
+    let r = rect(&s, Channel(1));
+    let ring = |s: &ChatScene| {
+        let mut surface = Surface::new(1280, 800);
+        s.draw(&mut surface);
+        let i = ((r.y as usize + 16) * 1280 + r.x as usize) * 4;
+        surface.pixels()[i..i + 3] == [accent.r, accent.g, accent.b]
+    };
+    let mut steps = 0;
+    while s.focus.focused != Some(Channel(1)) {
+        s.event(Event::Tab { reverse: false }, 0);
+        steps += 1;
+        assert!(steps < 100, "Tab reaches the channel row");
+    }
+    assert!(ring(&s), "the row's outline inside its edge");
+    s.event(Event::Move(r.x + 40, r.y + 10), 10);
+    s.event(Event::Down, 10);
+    s.event(Event::Up, 10);
+    assert!(!ring(&s), "a click leaves no outline");
+}

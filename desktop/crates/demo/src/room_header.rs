@@ -108,13 +108,14 @@ impl ChatScene {
             tool(Older, 64, 32);
         }
     }
-    /// `.pill-btn`: the overlay and the ink fade in over 90 ms.
+    /// `.pill-btn`: the overlay and the ink fade in over 90 ms, and keyboard
+    /// focus draws the page's outline two pixels out.
     fn pill(&self, s: &mut Surface, c: Control, r: Rect, name: &str, size: u32, pressed: bool) {
         let hover = self.rail_hover(c);
         let radius = if c == Menu { 6 } else { r.width / 2 };
         self.rail_wash(s, r, radius, OVER, if pressed { 255 } else { hover });
         if self.focus.focused == Some(c) {
-            s.border(r, radius, 1, LILAC);
+            self.rail_focus_ring(s, r, radius, 2, false);
         }
         let color = if pressed || c == Roster {
             self.rail_tone(LILAC)

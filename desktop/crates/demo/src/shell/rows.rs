@@ -79,9 +79,6 @@ impl ChatScene {
         let ink = self.rail_lit(DIM, if c == Invite { LILAC } else { INK }, hover);
         let at = (32 - size) / 2;
         icon(s, name, r.x + at, r.y + at, size as u32, ink);
-        if self.focus.focused == Some(c) {
-            s.border(Rect::new(r.x - 2, r.y - 2, 36, 36), 18, 2, BRAND);
-        }
     }
     /// Uppercase 11 px at 600 with the web's 0.08 em letter spacing.
     pub(crate) fn spaced(s: &mut Surface, x: i32, y: i32, end: i32, value: &str, color: Color) {

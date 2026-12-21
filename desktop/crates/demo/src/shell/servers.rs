@@ -299,7 +299,7 @@ impl ChatScene {
                     ink,
                 );
                 if self.focus.focused == Some(c) {
-                    s.border(Rect::new(t.x - 4, t.y - 4, 52, 52), 17, 2, BRAND);
+                    self.rail_focus_ring(s, t, 14, 2, true);
                 }
             }
             _ => {}

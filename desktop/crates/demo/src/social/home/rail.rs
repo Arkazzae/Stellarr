@@ -246,7 +246,8 @@ impl ChatScene {
             _ => return None,
         }
         if focused {
-            s.border(r, 16, 2, BRAND);
+            let tile = Rect::new(r.x, r.y + i32::from(pressed) * 3 / 255, r.width, r.height);
+            self.rail_ring(s, tile, 16, 2, false);
         }
         Some(true)
     }
@@ -281,8 +282,13 @@ impl ChatScene {
             Button::Run(Op::Read(id, None)) => self.paint_conversation(s, r, id, hot),
             _ => return None,
         }
+        // Friends is a channel row with its outline inside; the field and
+        // the conversations take the page's, two pixels out.
         if focused {
-            s.border(r, 6, 2, BRAND);
+            match b {
+                Button::Friends | Button::Run(Op::Refresh) => self.rail_ring(s, r, 6, -2, true),
+                _ => self.rail_ring(s, r, 6, 2, false),
+            }
         }
         Some(true)
     }

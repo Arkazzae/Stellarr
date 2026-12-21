@@ -1,7 +1,8 @@
-//! Motion for the rail and the room header, after the web's transitions:
-//! highlights fade in and out over 90 ms, column tiles sink in 100 ms and
-//! the channel menu rises in 110 ms. Everything settles at once with
-//! reduced motion, and an idle rail asks for no frames.
+//! Motion and focus for the rail and the room header, after the web's
+//! transitions: highlights fade in and out over 90 ms, column tiles sink in
+//! 100 ms, the channel menu rises in 110 ms, and keyboard focus draws the
+//! web's outlines. Everything settles at once with reduced motion, and an
+//! idle rail asks for no frames.
 use super::*;
 use stellarr_ui::animation::{Handoff, standard};
 
@@ -28,6 +29,8 @@ pub(in crate::shell) struct Motion {
     /// The messages rail's item under the pointer, and one held down.
     side: Handoff<SideKey>,
     side_press: Handoff<SideKey>,
+    /// The web's `:focus-visible`: keys show focus, the pointer hides it.
+    keyboard: bool,
 }
 impl Default for Motion {
     fn default() -> Self {
@@ -40,6 +43,7 @@ impl Default for Motion {
             menu: None,
             side: Handoff::new(FAST_MS),
             side_press: Handoff::new(PRESS_MS),
+            keyboard: false,
         }
     }
 }
@@ -121,6 +125,15 @@ impl ChatScene {
         }
         awake
     }
+    /// Keys show focus outlines and the pointer hides them, as the web's
+    /// `:focus-visible` does.
+    pub(in crate::shell) fn rail_note_input(&mut self, e: &Event) {
+        match e {
+            Event::Down | Event::Secondary => self.shell.motion.keyboard = false,
+            Event::Tab { .. } | Event::Key(_) => self.shell.motion.keyboard = true,
+            _ => {}
+        }
+    }
     /// How far `c` is lit by the pointer, out of 255.
     pub(crate) fn rail_hover(&self, c: Control) -> u8 {
         byte(self.shell.motion.hover.level(&c))
@@ -172,12 +185,102 @@ impl ChatScene {
             _ => s.rounded(r, radius, fade(self.rail_tone(c), level)),
         }
     }
+    /// `--accent-quiet`, the outline of most focused controls: the accent
+    /// 18% (30% on light themes) toward black in oklab.
+    fn rail_accent_quiet(&self) -> Color {
+        let black = Color::rgb(0, 0, 0);
+        mix(
+            self.rail_tone(BRAND),
+            black,
+            if self.appearance.light() { 97 } else { 61 },
+        )
+    }
     /// The web's `--elev-pop`, 0 4px 14px at 0.45 or 0.14 on light themes,
     /// at `level` out of 255 while its card fades in.
     pub(crate) fn rail_pop_shadow(&self, s: &mut Surface, r: Rect, radius: u32, level: u8) {
         let a: u32 = if self.appearance.light() { 36 } else { 115 };
         let a = (a * u32::from(level) / 255) as u8;
         s.shadow(r, radius, 4, 14, Color::rgba(0, 0, 0, a));
+    }
+    /// A focus outline while focus is visible: two pixels `offset` outside
+    /// the shape, inside it when negative, following its radius. `accent`
+    /// takes the accent itself instead of `--accent-quiet`.
+    pub(crate) fn rail_focus_ring(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        radius: u32,
+        offset: i32,
+        accent: bool,
+    ) {
+        if self.shell.motion.keyboard {
+            self.rail_ring(s, r, radius, offset, accent);
+        }
+    }
+    /// The outline itself, for sides that keep their own focus.
+    pub(crate) fn rail_ring(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        radius: u32,
+        offset: i32,
+        accent: bool,
+    ) {
+        let out = offset + 2;
+        let ring = Rect::new(
+            r.x - out,
+            r.y - out,
+            (r.width as i32 + 2 * out).max(0) as u32,
+            (r.height as i32 + 2 * out).max(0) as u32,
+        );
+        let color = if accent {
+            self.rail_tone(BRAND)
+        } else {
+            self.rail_accent_quiet()
+        };
+        s.border(ring, (radius as i32 + out).max(0) as u32, 2, color);
+    }
+    /// Each rail control's outline as the web draws it: the channel rows'
+    /// inside the row, the toggles' and seats' just outside, the rest the
+    /// page's default two pixels out.
+    pub(crate) fn rail_focus(&self, s: &mut Surface, c: Control, r: Rect) {
+        if self.focus.focused != Some(c) || self.dragging_rail() {
+            return;
+        }
+        let rail = self.geometry.rail;
+        match c {
+            Channel(_) | Voice(_) => {
+                let mut main = Rect::new(r.x, r.y, r.width, r.height.min(32));
+                if matches!(c, Channel(_)) && self.thread_controls() {
+                    main.width = main.width.saturating_sub(30);
+                }
+                s.with_clip(rail, |s| self.rail_focus_ring(s, main, 6, -2, true));
+            }
+            ThreadList(_) => {
+                let b = Rect::new(r.x + 5, r.y + 6, 20, 20);
+                s.with_clip(rail, |s| self.rail_focus_ring(s, b, 6, 1, true));
+            }
+            Occupant(..) => s.with_clip(rail, |s| self.rail_focus_ring(s, r, 6, 1, true)),
+            Group(_) | VoiceGroup => {
+                let caption = Rect::new(r.x, r.y + 2, r.width, 22);
+                s.with_clip(rail, |s| self.rail_focus_ring(s, caption, 6, 2, false));
+            }
+            RailSettings(Some(_)) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) | Level(_) => {
+                s.with_clip(rail, |s| self.rail_focus_ring(s, r, 6, 2, false))
+            }
+            Server(_) => s.with_clip(self.server_clip(), |s| {
+                let shift = i32::from(self.rail_press(c)) * 3 / 255;
+                let tile = Rect::new(r.x, r.y + shift, 46, 46);
+                self.rail_focus_ring(s, tile, 16, 2, false)
+            }),
+            Social | Directory => {
+                self.rail_focus_ring(s, Rect::new(r.x, r.y, 46, 46), 16, 2, false)
+            }
+            Invite | Manage | RailSettings(None) => self.rail_focus_ring(s, r, 16, 2, false),
+            AccountMenu => self.rail_focus_ring(s, r, 8, 2, false),
+            Launch(_) | RailMenu(_) => {}
+            _ => self.rail_focus_ring(s, r, 6, 2, false),
+        }
     }
 }
 
