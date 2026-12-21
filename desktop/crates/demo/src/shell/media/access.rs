@@ -514,7 +514,10 @@ mod tests {
                 .find(|i| i.node.label().is_some_and(|l| labels.contains(&l)));
             item.unwrap().node.supports_action(accesskit::Action::Click)
         };
-        assert!(!click(&["Włącz mikrofon", "Wycisz mikrofon"]) && !click(&["Podgląd kamery"]));
+        assert!(
+            !click(&[web!("voiceBar.unmute"), web!("voiceBar.mute")])
+                && !click(&["Podgląd kamery"])
+        );
         assert!(click(&["Rozłącz"]) && click(&[web!("stage.grid")]));
         // Names that look like secrets are not read out.
         let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
