@@ -2,6 +2,7 @@
 //! `DmProfilePanel` draws it. Below its breakpoint the profile is a drawer.
 //! Row menus and confirmation cards sit above everything else.
 use super::*;
+use beside::Side;
 use friends::{DANGER, button_face, custom, presence};
 use home::Tab;
 use stellarr_client::social::User;
@@ -30,7 +31,9 @@ impl ChatScene {
         if p.security.is_some() {
             return false;
         }
-        if p.conversation.is_some() {
+        if self.call_has_room() {
+            w >= 1024 && self.call_side() == Some(Side::Profile)
+        } else if p.conversation.is_some() {
             w >= 1024 && p.friends.wide.unwrap_or(w >= 1440)
         } else {
             w >= 1200
@@ -49,7 +52,7 @@ impl ChatScene {
         let p = &self.social;
         match (&p.home.profile, p.current()) {
             (Some(id), _) => p.user(id),
-            (None, Some(c)) if self.profile_width() > 0 => {
+            (None, Some(c)) if self.profile_width() > 0 || self.floating() => {
                 Some(p.user(&c.peer.id).unwrap_or(&c.peer))
             }
             _ => None,
@@ -58,7 +61,10 @@ impl ChatScene {
     pub(super) fn overlay_open(&self) -> bool {
         let p = &self.social;
         p.security.is_none()
-            && (p.friends.ask.is_some() || p.friends.menu.is_some() || self.floating())
+            && (p.friends.ask.is_some()
+                || p.friends.menu.is_some()
+                || self.floating()
+                || self.chat_drawer())
     }
     fn side_rect(&self) -> Rect {
         let w = self.geometry.w as i32;
@@ -263,6 +269,18 @@ impl ChatScene {
                     text,
                 ));
             }
+        } else if self.chat_drawer() {
+            self.chat_controls(&mut out);
+            if self.side_width() > 0 {
+                let (x, _) = self.dm_rail_span();
+                let mut rail = Controls::new();
+                self.rail_controls(&mut rail);
+                rail.retain(|(_, r, _)| r.x >= x);
+                out.extend(rail);
+            }
+            let scrim = self.chat_scrim().into_iter();
+            out.extend(scrim.map(|r| (Button::Scrim, r, "")));
+            return Some(out);
         } else {
             self.panel_controls(&mut out);
         }
@@ -513,6 +531,9 @@ impl ChatScene {
             return;
         };
         let h = self.geometry.h.saturating_sub(self.voice_inset());
+        if p.friends.ask.is_none() && self.chat_drawer() {
+            return;
+        }
         if p.friends.ask.is_some() || self.floating() {
             s.fill(Rect::new(0, 0, self.geometry.w, h), SCRIM);
         }
@@ -658,6 +679,7 @@ impl ChatScene {
         let w = self.geometry.w;
         let wide = self.profile_width() > 0;
         let in_dm = self.social.conversation.is_some();
+        let beside = self.call_has_room() && self.social.friends.ask.is_none();
         let p = &mut self.social;
         match b {
             Button::Menu(id) => {
@@ -670,6 +692,27 @@ impl ChatScene {
             Button::Ask(op) => {
                 p.friends.menu = None;
                 p.friends.ask = Some(op.clone());
+            }
+            Button::Chat => {
+                p.home.drawer = false;
+                self.toggle_side(Side::Chat);
+                self.social.hover = None;
+                return true;
+            }
+            Button::HideChat => {
+                self.close_side();
+                self.social.hover = None;
+                return true;
+            }
+            Button::Who | Button::HideProfile if beside => {
+                self.toggle_side(Side::Profile);
+                self.social.hover = None;
+                return true;
+            }
+            Button::Scrim if beside => {
+                self.close_side();
+                self.social.hover = None;
+                return true;
             }
             Button::Dismiss | Button::Scrim => {
                 if p.friends.ask.take().is_none() && p.friends.menu.take().is_none() {

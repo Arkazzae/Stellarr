@@ -254,7 +254,7 @@ impl ChatScene {
     pub fn typing(&self) -> bool {
         self.ime_position().is_some()
             || self.tools.is_open()
-            || self.social.open
+            || self.social_typing()
             || self.appearance.open
     }
     pub fn ime_position(&self) -> Option<(i32, i32)> {

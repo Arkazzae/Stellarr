@@ -174,9 +174,12 @@ impl ChatScene {
     }
     /// The profile as a drawer over the room.
     pub(super) fn floating(&self) -> bool {
-        self.profile_width() == 0
-            && self.social.home.profile.is_some()
-            && self.social.security.is_none()
+        let shown = if self.call_has_room() {
+            self.call_side() == Some(beside::Side::Profile)
+        } else {
+            self.social.home.profile.is_some()
+        };
+        self.profile_width() == 0 && shown && self.social.security.is_none()
     }
     pub(super) fn social_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, u: &User) {
         let at = Rect::new(x, y, size, size);
@@ -208,7 +211,12 @@ impl ChatScene {
             if self.profile_width() > 0 {
                 self.panel_controls(out)
             }
-            return false;
+            // The conversation beside its call; in a drawer it comes with
+            // what lies over the room (`overlay_controls`).
+            if self.talk_place() == beside::Place::Column {
+                self.chat_controls(out)
+            }
+            return self.talk_place() != beside::Place::Room;
         }
         out.drain(0..2);
         self.friends_controls(out);
@@ -492,6 +500,19 @@ impl ChatScene {
         let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
         let most = self.rail_max_scroll();
         let composing = self.dm_composing();
+        let keys = self.field_has_keys();
+        let beside = self.chat_open();
+        if matches!(event, Event::Key(Key::Escape))
+            && self.call_side().is_some()
+            && self.overlay_open()
+            && self.social.friends.ask.is_none()
+            && !self.social.pending
+        {
+            // The drawer over the call; a column stays, as on web.
+            self.close_side();
+            self.social.home.focus = None;
+            return None;
+        }
         let p = &mut self.social;
         match event {
             Event::Move(x, _) => {
@@ -515,9 +536,10 @@ impl ChatScene {
                     .into_iter()
                     .map(|i| stops[i])
                     .collect();
-                let i = stops
-                    .iter()
-                    .position(|(b, ..)| Some(b) == p.home.focus.as_ref());
+                // Beside a call the field holds the keyboard by itself.
+                let held = (beside && keys).then_some(&Button::Input);
+                let from = p.home.focus.as_ref().or(held);
+                let i = stops.iter().position(|(b, ..)| Some(b) == from);
                 let n = stops.len();
                 if n == 0 {
                     return None;
@@ -529,7 +551,9 @@ impl ChatScene {
                 };
                 let b = stops[next].0.clone();
                 p.home.find = b == Button::Find;
+                let field = b == Button::Input;
                 p.home.focus = Some(b);
+                self.give_field_keys(field);
                 return None;
             }
             Event::Key(Key::Escape)
@@ -606,6 +630,7 @@ impl ChatScene {
             {
                 if floating
                     || drawer && !p.home.find
+                    || !keys && !p.home.find
                     || p.friends.ask.is_some()
                     || p.friends.menu.is_some()
                 {
@@ -649,7 +674,7 @@ impl ChatScene {
                 p.home.focus = None;
             }
             Event::Key(Key::Enter) if p.security.is_none() && p.home.focus.is_none() => {
-                if floating || drawer && !p.home.find {
+                if floating || (drawer || !keys) && !p.home.find {
                     return None;
                 }
                 if p.home.find {
@@ -702,7 +727,13 @@ impl ChatScene {
         }
         p.home.find = false;
         match b {
-            Button::Drawer => p.home.drawer = true,
+            Button::Drawer => {
+                p.home.drawer = true;
+                self.close_side();
+                let p = &mut self.social;
+                (p.confirm, p.notice, p.hover) = (None, "", None);
+                return true;
+            }
             Button::Friends => {
                 p.home.drawer = false;
                 p.home.tab = Tab::Online;
@@ -740,7 +771,12 @@ impl ChatScene {
                 p.scroll = 0;
             }
             Button::Find => p.home.find = true,
-            Button::Input => {}
+            Button::Input => {
+                self.give_field_keys(true);
+                let p = &mut self.social;
+                (p.confirm, p.notice, p.hover) = (None, "", None);
+                return true;
+            }
             _ => return false,
         }
         p.confirm = None;

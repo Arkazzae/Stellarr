@@ -476,8 +476,12 @@ impl ChatScene {
         let landed = matches!(event, Event::Drop(_)) && std::mem::take(&mut self.chips.hover);
         self.note_input(&event);
         self.enter_field();
+        if matches!(event, Event::Down) {
+            self.leave_field();
+        }
         let redraw = self.handle_event(event, now_ms) || landed;
         self.follow_field();
+        self.settle_side();
         self.place_activity();
         redraw
     }

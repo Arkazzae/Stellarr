@@ -66,9 +66,12 @@ fn count_face() -> Face {
 fn count_width(n: u64) -> i32 {
     count_face().width(&n.min(99).to_string()).max(8) as i32 + 10
 }
+pub(super) fn pill_width(n: u64) -> u32 {
+    count_width(n) as u32 + if n > 99 { 8 } else { 0 }
+}
 pub(super) fn pill(s: &mut Surface, x: i32, y: i32, n: u64) {
     let t = if n > 99 { "99+".into() } else { n.to_string() };
-    let w = count_width(n) as u32 + if n > 99 { 8 } else { 0 };
+    let w = pill_width(n);
     s.rounded(Rect::new(x, y, w, 18), 9, BRAND);
     let face = count_face();
     face.draw(
@@ -164,11 +167,12 @@ impl ChatScene {
     pub(super) fn phone(&self) -> bool {
         self.geometry.w < 768
     }
-    /// The room between the rail and the side column.
-    pub(super) fn room_span(&self) -> (i32, i32) {
+    /// The room between the rail and the side column: the profile, or the
+    /// chat beside its call.
+    pub(crate) fn room_span(&self) -> (i32, i32) {
         (
             self.side_width(),
-            self.geometry.w as i32 - self.profile_width(),
+            self.geometry.w as i32 - self.profile_width() - self.chat_width(),
         )
     }
     fn tab_width(&self, tab: Tab) -> i32 {

@@ -105,6 +105,7 @@ impl ChatScene {
         p.home.focus = None;
         p.hover = None;
         p.pressed = None;
+        self.give_field_keys(true);
     }
     pub(super) fn dm_menu_layout(&self) -> Option<send_menu::Layout> {
         let menu = self.social.later.menu.as_deref()?;
@@ -179,6 +180,7 @@ impl ChatScene {
         p.home.focus = None;
         p.hover = None;
         p.pressed = None;
+        self.give_field_keys(true);
     }
     /// The menu's rows for the accessibility tree.
     pub(super) fn dm_menu_controls(&self) -> Option<Vec<(Button, Rect, &'static str)>> {

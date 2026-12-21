@@ -1,0 +1,554 @@
+use super::*;
+use crate::social::composer::dm_plain;
+use crate::social::tests::{page, person, state};
+use stellarr_client::voice::{Update, fixture};
+
+/// The conversation with Maja, open, with its call on the stage.
+fn call(w: u32, h: u32) -> ChatScene {
+    let mut scene = dm_plain(w, h);
+    ring(&mut scene);
+    scene
+}
+fn ring(scene: &mut ChatScene) {
+    let mut voice = fixture();
+    let plain = scene.social.current().is_some_and(Conversation::plain);
+    voice.call("dm", "Maja Nowak", "maja", !plain);
+    scene.voice = Some(voice);
+    scene.voice_update(Update::Connected(1));
+    scene.shell.media_open = true;
+    scene.settle_side();
+}
+fn arrival(id: &str) -> Message {
+    Message {
+        id: id.into(),
+        channel_id: "dm".into(),
+        author: person("maja"),
+        content: "Jesteś?".into(),
+        created_at: "2026-12-19T19:00:00Z".into(),
+        encrypted: None,
+        decrypted: false,
+        system: None,
+        attachments: vec![],
+    }
+}
+/// Input as the conversation gets it beside the stage.
+fn send(scene: &mut ChatScene, e: Event) {
+    if matches!(e, Event::Down) {
+        scene.leave_field();
+    }
+    scene.social_event(e);
+    scene.settle_side();
+}
+fn press(scene: &mut ChatScene, b: Button) {
+    let r = at(scene, &b).unwrap();
+    let (x, y) = (r.x + 3, r.y + 4);
+    for e in [Event::Move(x, y), Event::Down, Event::Up] {
+        send(scene, e);
+    }
+}
+fn at(scene: &ChatScene, b: &Button) -> Option<Rect> {
+    let mut all = scene.social_buttons().into_iter();
+    all.find(|c| c.0 == *b).map(|c| c.1)
+}
+fn unread(scene: &ChatScene) -> u64 {
+    scene.social.current().unwrap().unread
+}
+fn inside(outer: Rect, r: Rect) -> bool {
+    r.intersection(outer) == Some(r)
+}
+fn right(r: Rect) -> i32 {
+    r.x + r.width as i32
+}
+fn read_op(scene: &mut ChatScene) -> Option<String> {
+    match scene.take_action() {
+        Some(Action::Social(Op::Mark(id))) => Some(id),
+        None => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_chat_takes_a_column_from_1024_and_a_drawer_below() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    // Window, the panel's left edge, and the room the call keeps.
+    for (w, x, room_end) in [
+        (1280, 960, 960),
+        (1024, 704, 704),
+        (1023, 703, 1023),
+        (768, 448, 768),
+        (767, 447, 767),
+        (360, 56, 360),
+    ] {
+        let mut scene = call(w, 800);
+        // Shut, the call has the whole room and nothing of the conversation
+        // is under it.
+        assert_eq!(scene.talk_place(), Place::Away, "{w}");
+        assert_eq!(scene.room_span().1, w as i32, "{w}");
+        assert_eq!(scene.chat_rect(), None);
+        for b in [Button::Input, Button::Browse, Button::Emoji] {
+            assert_eq!(at(&scene, &b), None, "{w}");
+        }
+        assert!(at(&scene, &Button::Profile("maja".into())).is_none());
+        let toggle = at(&scene, &Button::Chat).expect("the header's button");
+        assert!(right(toggle) <= w as i32 && toggle.y + 32 <= room::HEAD);
+        press(&mut scene, Button::Chat);
+        let panel = scene.chat_rect().unwrap();
+        assert_eq!((panel.x, right(panel)), (x, w as i32), "{w}");
+        assert_eq!(scene.room_span().1, room_end, "{w}");
+        assert_eq!(scene.chat_drawer(), w < 1024, "{w}");
+        // The conversation's own field and its close button, all of them in
+        // the panel; the field keeps 12 px from the panel's edges.
+        for b in [
+            Button::Input,
+            Button::Browse,
+            Button::Emoji,
+            Button::HideChat,
+        ] {
+            let r = at(&scene, &b).unwrap();
+            assert!(inside(panel, r), "{w}: {r:?} in {panel:?}");
+        }
+        // From 768 px up the conversations stay in reach beside the drawer.
+        let other = Button::Run(Op::Read("dm".into(), None));
+        assert_eq!(at(&scene, &other).is_some(), w >= 768, "{w}");
+        let field = at(&scene, &Button::Input).unwrap();
+        let edge = i32::from(w >= 1024);
+        assert_eq!(field.x - panel.x, 12 + edge, "{w}");
+        assert_eq!(right(panel) - right(field), 12 - edge, "{w}");
+        // The panel lies over the room, so the header's button is only in
+        // reach beside a column.
+        assert_eq!(at(&scene, &Button::Chat).is_some(), w >= 1024, "{w}");
+        assert_eq!(at(&scene, &Button::Scrim).is_some(), w < 1024, "{w}");
+        press(&mut scene, Button::HideChat);
+        assert_eq!(scene.talk_place(), Place::Away, "{w}");
+    }
+}
+
+#[test]
+fn chat_and_profile_share_the_side_and_end_with_the_call() {
+    let mut scene = call(1280, 800);
+    scene.social.friends.wide = Some(true);
+    // The profile sits beside the conversation; the call starts without it.
+    assert_eq!((scene.call_side(), scene.profile_width()), (None, 0));
+    press(&mut scene, Button::Chat);
+    assert_eq!(scene.call_side(), Some(Side::Chat));
+    press(&mut scene, Button::Who);
+    assert_eq!(scene.call_side(), Some(Side::Profile));
+    assert_eq!(scene.room_span().1, 1280 - panel::COLUMN);
+    assert_eq!(scene.shown_person().unwrap().id, "maja");
+    press(&mut scene, Button::Chat);
+    assert_eq!((scene.profile_width(), scene.chat_width()), (0, CHAT));
+    // The call ends from the other side: the conversation has its room and
+    // the profile it kept.
+    scene.voice.as_mut().unwrap().select(None);
+    scene.settle_side();
+    assert_eq!(scene.talk_place(), Place::Room);
+    assert_eq!(scene.profile_width(), panel::COLUMN);
+    // The next call in the same conversation starts empty again.
+    ring(&mut scene);
+    assert_eq!(scene.call_side(), None);
+}
+
+#[test]
+fn a_drawer_shuts_with_the_rail_the_scrim_and_escape() {
+    let open = |scene: &mut ChatScene| {
+        press(scene, Button::Chat);
+        assert!(scene.chat_drawer());
+    };
+    let mut scene = call(700, 800);
+    open(&mut scene);
+    send(&mut scene, Event::Key(Key::Escape));
+    assert_eq!(scene.call_side(), None);
+    open(&mut scene);
+    send(&mut scene, Event::Move(20, 400));
+    send(&mut scene, Event::Down);
+    send(&mut scene, Event::Up);
+    assert_eq!(scene.call_side(), None, "a press on the scrim");
+    press(&mut scene, Button::Drawer);
+    assert!(scene.rail_only());
+    assert_eq!(scene.call_side(), None);
+    // What is under way in the conversation does not hold the chat.
+    scene.close_side();
+    scene.social.home.drawer = false;
+    scene.social.pending = true;
+    open(&mut scene);
+    press(&mut scene, Button::HideChat);
+    assert_eq!(scene.call_side(), None);
+    // Escape leaves a column where it is.
+    let mut scene = call(1280, 800);
+    press(&mut scene, Button::Chat);
+    send(&mut scene, Event::Key(Key::Escape));
+    assert!(scene.chat_open());
+}
+
+/// The drawer comes and goes in the web's 140 ms and the window rests
+/// before and after; a column stands at once.
+#[test]
+fn the_drawer_slides_and_a_column_does_not() {
+    use stellarr_ui::motion::Reduce;
+    let paint = |scene: &ChatScene, s: &mut Surface, at: u64| {
+        s.frame(at, Reduce::Off);
+        scene.draw_social(s);
+        s.next_frame()
+    };
+    let mut scene = call(700, 800);
+    let mut s = Surface::new(700, 800);
+    assert_eq!(paint(&scene, &mut s, 1000), None);
+    press(&mut scene, Button::Chat);
+    assert_eq!(paint(&scene, &mut s, 1000), Some(1000));
+    assert_eq!(paint(&scene, &mut s, 1070), Some(1070));
+    assert_eq!(paint(&scene, &mut s, 1140), None);
+    // Shut, nothing of it is in reach while it leaves.
+    press(&mut scene, Button::HideChat);
+    assert_eq!(scene.chat_rect(), None);
+    assert!(at(&scene, &Button::Input).is_none());
+    assert_eq!(paint(&scene, &mut s, 2000), Some(2000));
+    assert_eq!(paint(&scene, &mut s, 2140), None);
+    let mut scene = call(1280, 800);
+    let mut s = Surface::new(1280, 800);
+    assert_eq!(paint(&scene, &mut s, 1000), None);
+    press(&mut scene, Button::Chat);
+    // The pointer has left the header, whose buttons fade by themselves.
+    send(&mut scene, Event::Leave);
+    assert_eq!(paint(&scene, &mut s, 2000), None);
+}
+
+#[test]
+fn crossing_the_breakpoint_hides_the_side_and_coming_back_shows_it() {
+    let mut scene = call(1280, 800);
+    press(&mut scene, Button::Chat);
+    scene.resize(1000, 800);
+    scene.settle_side();
+    assert_eq!(scene.talk_place(), Place::Away);
+    scene.resize(1100, 800);
+    scene.settle_side();
+    assert_eq!(scene.talk_place(), Place::Column);
+}
+
+#[test]
+fn messages_wait_unread_until_the_chat_shows_them() {
+    crate::language::sign_in(crate::language::Locale::En);
+    let mut scene = call(1280, 800);
+    scene.social.read_local("dm");
+    assert_eq!(scene.incoming(arrival("a")), None);
+    assert_eq!(scene.incoming(arrival("b")), None);
+    assert_eq!(scene.incoming(arrival("b")), None, "the same one again");
+    assert_eq!(unread(&scene), 2);
+    assert_eq!(scene.chat_name(), "Chat, 2 unread");
+    // Opening reads them, once.
+    press(&mut scene, Button::Chat);
+    assert_eq!(read_op(&mut scene).as_deref(), Some("dm"));
+    assert_eq!((unread(&scene), scene.chat_name().as_str()), (0, "Chat"));
+    scene.settle_side();
+    assert_eq!(read_op(&mut scene), None);
+    // While it is open they are read as they come.
+    assert_eq!(scene.incoming(arrival("c")).as_deref(), Some("dm"));
+    assert_eq!(unread(&scene), 0);
+    // A fresh list says what it says while the chat is shut, and is read
+    // like a message while it is open.
+    let encryption = scene.social.current().unwrap().encryption.clone();
+    let fresh = || {
+        let mut list = state();
+        list.conversations[0].encryption = encryption.clone();
+        list.conversations[0].last_message = Some(arrival("c"));
+        list.conversations[0].unread = 1;
+        View::Sync(list)
+    };
+    assert_eq!(scene.social_result(fresh()).as_deref(), Some("dm"));
+    assert_eq!(unread(&scene), 0);
+    press(&mut scene, Button::Chat);
+    assert_eq!(scene.social_result(fresh()), None);
+    assert_eq!(unread(&scene), 1);
+    press(&mut scene, Button::Chat);
+    assert_eq!(read_op(&mut scene).as_deref(), Some("dm"));
+    // The stage on the whole screen covers the chat: nothing in it is seen.
+    scene.shell.stage_full = true;
+    assert_eq!(scene.incoming(arrival("d")), None);
+    assert_eq!(unread(&scene), 1);
+    scene.shell.stage_full = false;
+    scene.settle_side();
+    assert_eq!(read_op(&mut scene).as_deref(), Some("dm"));
+}
+
+#[test]
+fn a_conversation_opened_during_its_call_stays_unread_until_the_call_leaves_the_room() {
+    let mut scene = call(1280, 800);
+    let mut list = state();
+    let off = scene.social.current().unwrap().encryption.clone();
+    list.conversations[0].encryption = off;
+    let read = View::Conversation(list, "dm".into(), page(false));
+    assert_eq!(scene.social_result(read), None);
+    assert_eq!(unread(&scene), 2);
+    // An action already on its way is not lost to the mark; it goes after.
+    scene.voice.as_mut().unwrap().select(None);
+    scene.action = Some(Action::Browse);
+    scene.settle_side();
+    assert_eq!(scene.take_action(), Some(Action::Browse));
+    assert_eq!(unread(&scene), 2);
+    scene.settle_side();
+    assert_eq!(read_op(&mut scene).as_deref(), Some("dm"));
+}
+
+#[test]
+fn the_field_waits_for_a_press_before_it_takes_the_keyboard() {
+    let mut scene = call(1280, 800);
+    let typed = |scene: &ChatScene| scene.social.field.body.clone();
+    send(&mut scene, Event::Text("a".into()));
+    press(&mut scene, Button::Chat);
+    send(&mut scene, Event::Text("b".into()));
+    assert_eq!(typed(&scene), "", "opening the chat takes no keys");
+    assert!(!scene.typing() && !scene.dm_pastes());
+    press(&mut scene, Button::Input);
+    send(&mut scene, Event::Text("Hej".into()));
+    assert_eq!(typed(&scene), "Hej");
+    assert!(scene.typing() && scene.dm_pastes());
+    // Tab goes on to the buttons, and back to the field.
+    send(&mut scene, Event::Tab { reverse: false });
+    assert!(!scene.typing());
+    send(&mut scene, Event::Tab { reverse: true });
+    assert!(scene.typing());
+    // A press on the call lets go of it, and the draft stays.
+    scene.pointer = Some((500, 400));
+    scene.leave_field();
+    assert!(!scene.typing());
+    press(&mut scene, Button::Chat);
+    press(&mut scene, Button::Chat);
+    assert_eq!(typed(&scene), "Hej");
+}
+
+#[test]
+fn the_row_beside_a_call_is_the_phones() {
+    for w in [1280, 700] {
+        let mut scene = call(w, 800);
+        press(&mut scene, Button::Chat);
+        let row = |scene: &ChatScene| {
+            let (_, send, names, ..) = scene.dm_probe();
+            (names, send.is_some())
+        };
+        assert_eq!(row(&scene), (vec!["emoji", "mic"], false), "{w}");
+        press(&mut scene, Button::Input);
+        send(&mut scene, Event::Text("Już idę".into()));
+        assert_eq!(row(&scene), (vec!["emoji"], true), "{w}");
+        send(&mut scene, Event::Key(Key::Enter));
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Send { text, .. })) if text == "Już idę"
+        ));
+    }
+}
+
+#[test]
+fn the_emoji_grid_stands_on_the_field_inside_the_panel() {
+    for w in [1280, 700] {
+        let mut scene = call(w, 800);
+        press(&mut scene, Button::Chat);
+        let field = at(&scene, &Button::Input).unwrap();
+        assert_eq!(field.y + field.height as i32, 788, "{w}");
+        // On a phone the web's picker is a sheet over the field.
+        let bottom = if w < 768 { 788 } else { field.y };
+        press(&mut scene, Button::Emoji);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Emoji))
+        ));
+        scene.social_result(View::Emoji(vec![]));
+        let panel = scene.chat_rect().unwrap();
+        let grid = scene.dm_grid_buttons();
+        assert!(grid.iter().all(|(_, r, _)| inside(panel, *r)), "{w}");
+        // The web's picker is 438 px high.
+        let search = grid.iter().find(|b| b.0 == Button::Input).unwrap().1;
+        assert_eq!(search.y - 10 + 438, bottom, "{w}");
+        // Shut while the list was on its way, nothing opens over the call.
+        send(&mut scene, Event::Key(Key::Escape));
+        press(&mut scene, Button::Emoji);
+        scene.take_action();
+        scene.close_side();
+        scene.social_result(View::Emoji(vec![]));
+        assert!(!scene.social.extra.open());
+    }
+}
+
+/// A right click on the newest message, one on the send button, the time
+/// card and a row of files, in the panel's 296 px.
+#[test]
+fn menus_and_files_of_the_panel_stay_in_the_window() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    for w in [1280, 900, 360] {
+        let mut scene = call(w, 800);
+        press(&mut scene, Button::Chat);
+        let window = Rect::new(0, 0, w, 800);
+        let panel = scene.chat_rect().unwrap();
+        scene.incoming(arrival("a"));
+        let right_click = |scene: &mut ChatScene, x, y| {
+            send(scene, Event::Move(x, y));
+            send(scene, Event::Secondary);
+        };
+        // The message's words stand over the status line and the field.
+        let area = scene.social_area();
+        let foot = room::TOP + area.file_grid(0).2;
+        let raised = (0..6).map(|k| foot - 11 - 22 * k).any(|y| {
+            right_click(&mut scene, area.end - 20, y);
+            scene.dm_menu_open()
+        });
+        assert!(raised, "{w}: a message to copy");
+        let (card, items) = scene.message_menu_nodes().unwrap();
+        assert!(inside(window, card), "{w}: {card:?}");
+        assert!(items.iter().any(|i| i.2 == web!("message.action.copyText")));
+        send(&mut scene, Event::Key(Key::Escape));
+        assert!(!scene.dm_menu_open() && scene.chat_open());
+        press(&mut scene, Button::Input);
+        send(&mut scene, Event::Text("Do jutra".into()));
+        for n in 0..3 {
+            send(&mut scene, Event::Drop(format!("zdjęcie-{n}.png").into()));
+        }
+        // Files stand in the panel, over the field, and come off again.
+        let field = at(&scene, &Button::Input).unwrap();
+        for n in 0..3 {
+            let r = at(&scene, &Button::RemoveFile(n)).unwrap();
+            assert!(inside(panel, r) && r.y + r.height as i32 <= field.y, "{w}");
+        }
+        press(&mut scene, Button::RemoveFile(1));
+        assert_eq!(scene.social.files.len(), 2);
+        // The send button's menu, and the time it opens on.
+        let submit = at(&scene, &Button::Submit).unwrap();
+        right_click(&mut scene, submit.x + 4, submit.y + 4);
+        let menu = scene.dm_menu_layout().expect("send later");
+        assert!(inside(window, menu.card), "{w}: {:?}", menu.card);
+        send(&mut scene, Event::Key(Key::Up));
+        send(&mut scene, Event::Key(Key::Enter));
+        let when = scene.dm_when_card().expect("the time card").frame;
+        assert!(inside(window, when), "{w}: {when:?}");
+        send(&mut scene, Event::Key(Key::Escape));
+        assert!(scene.dm_when_card().is_none() && scene.chat_open());
+        assert!(scene.typing(), "the field has the keyboard back");
+    }
+}
+
+/// The encrypted conversation, opened with its key, in its call.
+fn sealed() -> ChatScene {
+    let mut scene = dm_plain(1280, 800);
+    scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+    scene.take_action();
+    scene.social_result(View::Unlocked("dm".into(), page(true)));
+    scene.take_action();
+    ring(&mut scene);
+    scene
+}
+
+#[test]
+fn an_encrypted_conversation_writes_sealed_beside_its_call() {
+    let mut scene = sealed();
+    press(&mut scene, Button::Chat);
+    press(&mut scene, Button::Input);
+    send(&mut scene, Event::Text("Zgoda".into()));
+    send(&mut scene, Event::Drop("/tmp/zdjecie.jpg".into()));
+    send(&mut scene, Event::Key(Key::Enter));
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Social(Op::Sealed { text, files, .. }))
+            if text == "Zgoda" && files.len() == 1
+    ));
+}
+
+#[test]
+fn a_changed_code_locks_the_chat_in_its_panel() {
+    let mut scene = sealed();
+    // Shut, there is no field for a file or a word to land in.
+    send(&mut scene, Event::Drop("/tmp/zdjecie.jpg".into()));
+    assert!(scene.social.files.is_empty());
+    press(&mut scene, Button::Chat);
+    scene.social_result(View::Error(stellarr_client::encryption::CODE_CHANGED));
+    scene.take_action();
+    assert_eq!(at(&scene, &Button::Input), None);
+    let (note, button) = scene.composer_off_layout().unwrap();
+    let panel = scene.chat_rect().unwrap();
+    assert!(inside(panel, note) && inside(note, button.unwrap()));
+    // What arrives and cannot be opened is not read.
+    let mut locked = arrival("x");
+    locked.encrypted = Some(Default::default());
+    assert_eq!(scene.incoming(locked), None);
+}
+
+#[test]
+#[ignore = "writes the chat beside a call to STELLARR_PREVIEW_DIR"]
+fn preview_the_chat_beside_a_call() {
+    use crate::room_header::preview;
+    crate::language::sign_in(crate::language::Locale::Pl);
+    for light in [false, true] {
+        for w in [1280, 900, 700, 360] {
+            let mut scene = call(w, 800);
+            let theme = stellarr_client::chat_ops::appearance::Theme {
+                light,
+                ..Default::default()
+            };
+            scene.receive_theme(Some(theme.clone()));
+            let shot = |scene: &ChatScene, name: &str| {
+                let mut s = Surface::new(w, 800);
+                s.with_palette(scene.appearance.colors, |s| scene.draw_social(s));
+                preview(&s, &format!("beside-{name}-{w}-{}", u8::from(light)));
+            };
+            scene.social.read_local("dm");
+            for id in ["a", "b", "c"] {
+                scene.incoming(arrival(id));
+            }
+            shot(&scene, "shut");
+            press(&mut scene, Button::Chat);
+            shot(&scene, "open");
+            press(&mut scene, Button::Input);
+            send(&mut scene, Event::Text("Już idę, daj mi chwilę".into()));
+            shot(&scene, "typed");
+            press(&mut scene, Button::Emoji);
+            scene.take_action();
+            scene.social_result(View::Emoji(vec![]));
+            shot(&scene, "emoji");
+            send(&mut scene, Event::Key(Key::Escape));
+            for n in 0..3 {
+                send(&mut scene, Event::Drop(format!("zdjęcie-{n}.png").into()));
+            }
+            shot(&scene, "files");
+            let r = at(&scene, &Button::Submit).unwrap();
+            send(&mut scene, Event::Move(r.x + 4, r.y + 4));
+            send(&mut scene, Event::Secondary);
+            shot(&scene, "later");
+            send(&mut scene, Event::Key(Key::Up));
+            send(&mut scene, Event::Key(Key::Enter));
+            shot(&scene, "when");
+            // The ordinary room, whose grid stands on the row too.
+            let mut scene = dm_plain(w, 800);
+            scene.receive_theme(Some(theme));
+            send(&mut scene, Event::Text("Raz\nDwa\nTrzy".into()));
+            press(&mut scene, Button::Emoji);
+            scene.take_action();
+            scene.social_result(View::Emoji(vec![]));
+            shot(&scene, "room");
+        }
+    }
+    for w in [900, 700] {
+        use stellarr_ui::motion::Reduce;
+        let mut scene = call(w, 800);
+        let mut s = Surface::new(w, 800);
+        for (at, name) in [
+            (0, ""),
+            (0, ""),
+            (45, "in"),
+            (200, ""),
+            (200, ""),
+            (245, "out"),
+        ] {
+            s.frame(1000 + at, Reduce::Off);
+            s.with_palette(scene.appearance.colors, |s| scene.draw_social(s));
+            if !name.is_empty() {
+                preview(&s, &format!("beside-slide-{name}-{w}-0"));
+            } else if at == 0 && !scene.chat_open() {
+                press(&mut scene, Button::Chat);
+            } else if at == 200 && scene.chat_open() {
+                press(&mut scene, Button::HideChat);
+            }
+        }
+    }
+    let mut scene = sealed();
+    press(&mut scene, Button::Chat);
+    scene.social_result(View::Error(stellarr_client::encryption::CODE_CHANGED));
+    let mut s = Surface::new(1280, 800);
+    s.with_palette(scene.appearance.colors, |s| scene.draw_social(s));
+    preview(&s, "beside-locked-1280-0");
+}

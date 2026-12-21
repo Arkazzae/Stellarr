@@ -506,6 +506,8 @@ macro_rules! web {
     ("dm.callPreview") => { tr!("Trwa rozmowa. Kliknij, aby dołączyć", "Call in progress. Click to join", "Call in progress. Klicken Sie, um beizutreten") };
     ("dm.calling") => { tr!("Dzwonię…", "Calling…", "Anruf läuft…") };
     ("dm.callingYou") => { tr!("Dzwoni do Ciebie", "Calling you", "Ruft Sie an") };
+    ("dm.chat") => { tr!("Czat", "Chat", "Chat") };
+    ("dm.closeChat") => { tr!("Zamknij czat", "Close chat", "Chat schließen") };
     ("dm.decline") => { tr!("Odrzuć", "Decline", "Ablehnen") };
     ("dm.firstMessage") => { tr!("Napisz pierwszą wiadomość", "Write the first message", "Schreibe die erste Nachricht") };
     ("dm.friendsSince") => { tr!("Znajomi od", "Friends since", "Freunde seit") };

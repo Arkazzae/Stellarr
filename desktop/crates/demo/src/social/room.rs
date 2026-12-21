@@ -73,7 +73,13 @@ impl ChatScene {
             pills.push((Button::Refused("phone"), "phone"));
             pills.push((Button::Refused("camera"), "camera"));
         }
-        pills.push((Button::Profile(c.peer.id.clone()), "channelPanel"));
+        // In its call the chat's button takes the profile's place, as in
+        // `DmRoom`; the name still opens the profile.
+        pills.push(if self.call_has_room() {
+            (Button::Chat, "thread")
+        } else {
+            (Button::Profile(c.peer.id.clone()), "channelPanel")
+        });
         pills
     }
     /// Encryption is on here and this device has not unlocked the
@@ -258,6 +264,7 @@ impl ChatScene {
             }
             let pressed = match b {
                 Button::Profile(_) => self.profile_open(),
+                Button::Chat => self.chat_open(),
                 Button::Call => self.in_this_call(),
                 Button::Camera => {
                     self.in_this_call() && self.voice.as_ref().is_some_and(|v| v.camera())
@@ -277,6 +284,9 @@ impl ChatScene {
                 _ => BODY,
             };
             icon(s, glyph, r.x + 8, r.y + 8, 16, ink);
+            if *b == Button::Chat {
+                self.draw_chat_count(s, *r)
+            }
         }
         let u = p.user(&c.peer.id).unwrap_or(&c.peer);
         let topic = match custom(u) {
@@ -452,7 +462,8 @@ impl ChatScene {
     pub(super) fn composer_off(&self) -> Option<(String, Option<(Button, &'static str)>)> {
         let p = &self.social;
         let c = p.current()?;
-        if p.editable() || p.history && !encrypted(c) || p.security.is_some() {
+        if p.editable() || p.history && !encrypted(c) || p.security.is_some() || !self.talk_shown()
+        {
             return None;
         }
         let name = c.peer.display_name.as_str();

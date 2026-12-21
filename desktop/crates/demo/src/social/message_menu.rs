@@ -26,7 +26,7 @@ impl ChatScene {
     /// The message under the pointer and what its menu works on.
     fn dm_message_at(&self, x: i32, y: i32) -> Option<(String, DmTarget)> {
         let p = &self.social;
-        if self.rail_only() || self.overlay_open() || p.security.is_some() {
+        if self.rail_only() || !self.talk_shown() || self.talk_covered() || p.security.is_some() {
             return None;
         }
         let (_, page) = p.conversation.as_ref()?;

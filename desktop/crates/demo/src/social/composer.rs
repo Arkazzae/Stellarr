@@ -124,7 +124,8 @@ impl ChatScene {
     }
     fn dm_grid(&self) -> Grid {
         let a = self.social_area();
-        let width = a.width + 28;
+        let pad = if self.chat_open() { 12 } else { 14 };
+        let width = a.width + 2 * pad;
         // The space a grid leaves under itself in an area this wide.
         let under = if width < 560 { 12 } else { 66 };
         // It stands on the row, however tall the draft is; on a phone the
@@ -134,7 +135,7 @@ impl ChatScene {
         } else {
             (self.dm_row(a.x, a.width).base().y + under).max(0) as u32
         };
-        Grid::new(&self.social, Rect::new(a.x - 14, 0, width, foot))
+        Grid::new(&self.social, Rect::new(a.x - pad as i32, 0, width, foot))
     }
     pub(super) fn dm_grid_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
         self.dm_grid().buttons
@@ -194,6 +195,7 @@ impl ChatScene {
                 p.field.insert(&v);
                 p.retry = None;
                 p.extra = Composer::default();
+                self.give_field_keys(true);
                 self.remember_emoji(&v);
                 return;
             }

@@ -1,4 +1,6 @@
 mod access;
+mod beside;
+pub(crate) use beside::Beside;
 mod composer;
 pub(crate) use composer::EmojiPicker;
 mod dialogs;
@@ -110,6 +112,9 @@ enum Button {
     Find,
     Profile(String),
     HideProfile,
+    /// The conversation beside its call.
+    Chat,
+    HideChat,
     /// "Pełny profil" in a conversation's profile: the person's card.
     FullProfile,
     Exit,
@@ -279,7 +284,9 @@ impl Panel {
             c.unread = 0
         }
     }
-    fn append(&mut self, message: Message) {
+    /// `shown` says whether the open conversation is on screen: beside its
+    /// call it may be shut away, and then what arrives in it is unread too.
+    fn append(&mut self, message: Message, shown: bool) {
         // Lines about someone's keys stay in the history but are not news:
         // they neither lift a conversation nor count. Of the other lines only
         // a request to switch encryption on counts, since it waits for an
@@ -299,16 +306,20 @@ impl Panel {
         if let Some((id, page)) = &mut self.conversation
             && *id == message.channel_id
         {
-            if !page.messages.iter().any(|m| m.id == message.id) {
-                page.messages.push(message)
+            if page.messages.iter().any(|m| m.id == message.id) {
+                return;
             }
-        } else if counts
-            && let Some(c) = self
-                .list
-                .conversations
-                .iter_mut()
-                .find(|c| c.id == message.channel_id)
-        {
+            let channel = message.channel_id.clone();
+            page.messages.push(message);
+            if counts && !shown {
+                self.count_unread(&channel)
+            }
+        } else if counts {
+            self.count_unread(&message.channel_id)
+        }
+    }
+    fn count_unread(&mut self, id: &str) {
+        if let Some(c) = self.list.conversations.iter_mut().find(|c| c.id == id) {
             c.unread = c.unread.saturating_add(1)
         }
     }
@@ -480,6 +491,7 @@ impl ChatScene {
     }
     pub fn incoming(&mut self, message: Message) -> Option<String> {
         let width = self.social_area().width;
+        let shown = self.talk_shown();
         let p = &mut self.social;
         if message.author.id == self.shell.me_id {
             return None;
@@ -488,20 +500,23 @@ impl ChatScene {
         // reads the open conversation whenever its newest message changes:
         // wherever the reader is in its history, and under the gallery, a
         // person's card, the drawer or a security card alike. Only a panel
-        // that is not on screen leaves it unread.
+        // that is not on screen leaves it unread, or a call that has the
+        // room while its chat is shut.
         let mark = p.open
+            && shown
             && p.current().is_some_and(|c| {
                 c.id == message.channel_id && c.peer.id == message.author.id && p.can_call(c)
             })
             && (message.encrypted.is_none() || message.decrypted);
         let id = message.channel_id.clone();
         let before = (p.scroll > 0).then(|| p.lines(width).len());
-        p.append(message);
+        p.append(message, shown);
         // A reader up in the history stays where they are; the web's list
         // follows the end only for a reader at it.
         if let Some(before) = before {
             p.scroll += 22 * p.lines(width).len().saturating_sub(before) as i32;
         }
+        self.settle_side();
         mark.then_some(id)
     }
     pub fn social_result(&mut self, view: View) -> Option<String> {
@@ -514,6 +529,7 @@ impl ChatScene {
             return None;
         }
         let read = self.social_view(view);
+        self.settle_side();
         // A security step that opens takes over from a person's card.
         if self.social.open && self.social.security.is_some() {
             self.shell.card = None;
@@ -598,6 +614,7 @@ impl ChatScene {
             }
             return None;
         }
+        let shown = self.talk_shown();
         let p = &mut self.social;
         if let View::Sync(mut list) = view {
             if p.profile
@@ -613,8 +630,10 @@ impl ChatScene {
             // A list read before the open conversation's own receipt still has
             // it unread. Its newest message is on screen, so it is read, as
             // the web reads the open conversation whenever its count changes.
+            // Beside its call it is so only while its chat is open.
             let mut seen = None;
-            if let Some((id, page)) = &p.conversation
+            if shown
+                && let Some((id, page)) = &p.conversation
                 && let Some(c) = list.conversations.iter_mut().find(|c| &c.id == id)
                 && c.unread > 0
                 && let (Some(newest), Some(last)) = (page.messages.last(), &c.last_message)
@@ -813,12 +832,14 @@ impl ChatScene {
                     );
                 }
             }
-            View::Emoji(values) => {
+            // The chat it was asked from may have been shut since.
+            View::Emoji(values) if shown => {
                 if p.current().is_some_and(|c| p.can_call(c)) && p.security.is_none() {
                     p.extra.emoji(values);
                     p.extra.recent(&self.entries.recent);
                 }
             }
+            View::Emoji(_) => {}
             View::Preview(room, file, picture) => {
                 if preview_allowed
                     && let Some((id, page)) = &p.conversation
@@ -976,7 +997,7 @@ impl ChatScene {
                         v.call(&c.id, &c.peer.display_name, &c.peer.id, !c.plain());
                     }
                     self.look_up();
-                    if mark {
+                    if mark && self.talk_shown() {
                         self.social.read_local(&id);
                         return Some(id);
                     }
@@ -1045,8 +1066,8 @@ impl ChatScene {
                 if p.kept.is_some() {
                     p.friends.call = call;
                 }
-                if mark {
-                    p.read_local(&id);
+                if mark && self.talk_shown() {
+                    self.social.read_local(&id);
                     return Some(id);
                 }
             }
@@ -1066,18 +1087,14 @@ impl ChatScene {
                     p.files.clear();
                     p.scroll = 0;
                 }
-                p.append(message);
+                p.append(message, true);
             }
             View::Marked(id) => p.read_local(&id),
         }
         None
     }
     fn social_area(&self) -> BoxArea {
-        let x = self.side_width() + 14;
-        let w = self
-            .geometry
-            .w
-            .saturating_sub((x + 14 + self.profile_width()) as u32);
+        let (x, w) = self.talk_span();
         // A taller message row lifts the transcript, file list and status.
         let lift = if self.dm_composing() {
             let row = self.dm_row(x, w);
@@ -1090,7 +1107,10 @@ impl ChatScene {
             x,
             width: w,
             end: x + w as i32,
-            bottom: self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 73 - lift,
+            bottom: self.geometry.h.saturating_sub(self.voice_inset()) as i32
+                - 57
+                - self.field_foot()
+                - lift,
         }
     }
     fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
@@ -1115,13 +1135,7 @@ impl ChatScene {
     }
     /// The room's controls under any menu, drawer or confirmation.
     fn social_layer(&self) -> Vec<(Button, Rect, &'static str)> {
-        let p = &self.social;
-        let BoxArea {
-            x,
-            width,
-            end,
-            bottom,
-        } = self.social_area();
+        let BoxArea { x, end, .. } = self.social_area();
 
         let mut controls = vec![
             (
@@ -1137,9 +1151,21 @@ impl ChatScene {
         ];
         // An open step's card takes the input (`dialog_controls`); this
         // layer is what it covers.
-        if self.home_controls(&mut controls) {
-            return controls;
+        if !self.home_controls(&mut controls) {
+            self.talk_controls(&mut controls);
         }
+        controls
+    }
+    /// The conversation's own controls, wherever it stands: its messages,
+    /// its field and the note in place of the field.
+    fn talk_controls(&self, controls: &mut Vec<(Button, Rect, &'static str)>) {
+        let p = &self.social;
+        let BoxArea {
+            x,
+            width,
+            end,
+            bottom,
+        } = self.social_area();
         // The encryption controls live in the profile's rows; with the
         // profile off screen, the note in place of the composer keeps the
         // one action that unblocks writing.
@@ -1281,7 +1307,6 @@ impl ChatScene {
                 ))
             }
         }
-        controls
     }
     pub(super) fn social_event(&mut self, event: Event) {
         if self.social.extra.picking() {
@@ -1308,6 +1333,12 @@ impl ChatScene {
         let controls = self.social_buttons();
         let composing = self.dm_composing();
         let text = composing.then(|| self.dm_row(area.x, area.width).text);
+        let over_talk = self.talk_place() == beside::Place::Room
+            || self
+                .chat_rect()
+                .zip(self.pointer)
+                .is_some_and(|(r, (x, y))| r.contains(x, y));
+        let shown = self.talk_shown() && !self.floating();
         let event = match self.home_event(event, &controls) {
             Some(e) => e,
             None => return,
@@ -1358,6 +1389,9 @@ impl ChatScene {
                 .clone()
                 .filter(|b| controls.iter().any(|(c, ..)| c == b))
                 .unwrap_or(Button::Submit),
+            // The wheel turns the conversation where it is; over its call it
+            // does nothing to it.
+            Event::Scroll(_) if !over_talk => return,
             Event::Scroll(delta) => {
                 let visible = area.file_grid(p.files.len()).2;
                 if let Some((_, page)) = &p.conversation {
@@ -1383,7 +1417,7 @@ impl ChatScene {
                     && p.editable()
                     && !p.home.drawer
                     && !p.home.find
-                    && p.home.profile.is_none() =>
+                    && shown =>
             {
                 p.add_file(Source::Path(path));
                 return;
@@ -1432,6 +1466,11 @@ impl ChatScene {
             && c != Control::RailActivity
         {
             self.dm_footer_press(c);
+            return;
+        }
+        // Nor does the chat beside the call wait for what is under way in it.
+        if matches!(action, Button::Chat | Button::HideChat) {
+            self.friends_nav(&action);
             return;
         }
         let p = &mut self.social;
@@ -1637,6 +1676,7 @@ impl ChatScene {
                 p.scroll = 0;
                 p.hover = None;
                 p.home.focus = None;
+                self.give_field_keys(true);
                 return;
             }
             Button::CloseNotice => {
@@ -1808,11 +1848,12 @@ impl ChatScene {
         let BoxArea {
             x,
             width: w,
-            end,
             bottom,
+            ..
         } = self.social_area();
+        let place = self.talk_place();
         s.clear(ROOM);
-        if !p.code() {
+        if !p.code() && place == beside::Place::Room {
             let top = room::TOP - 5;
             self.wallpaper(
                 s,
@@ -1824,6 +1865,32 @@ impl ChatScene {
             return;
         }
         self.draw_room_head(s);
+        self.draw_chat_column(s);
+        let controls = self.social_layer();
+        if matches!(place, beside::Place::Room | beside::Place::Column) {
+            self.draw_talk(s, controls);
+        } else {
+            self.draw_layer(s, controls);
+        }
+        self.draw_chat_drawer(s);
+        self.draw_overlays(s);
+        self.paint_dm_when(s);
+        self.paint_dm_send_menu(s);
+        if p.extra.picking() {
+            self.draw_composer_tool(s);
+        }
+        self.draw_dialog(s);
+    }
+    /// The conversation where it stands: its messages, the notices over
+    /// them, its field, and the controls of its layer.
+    fn draw_talk(&self, s: &mut Surface, controls: Vec<(Button, Rect, &'static str)>) {
+        let p = &self.social;
+        let BoxArea {
+            x,
+            width: w,
+            end,
+            bottom,
+        } = self.social_area();
         let visible = self.social_area().file_grid(p.files.len()).2;
         let clip = Rect::new(x, room::TOP, w, visible as u32);
         s.with_clip(clip, |s| {
@@ -1929,14 +1996,22 @@ impl ChatScene {
             13,
             LILAC,
         );
+        if self.dm_composing() {
+            self.paint_dm_row(s, &self.dm_row(x, w));
+        }
+        self.draw_layer(s, controls);
+    }
+    /// The controls that no part of the panel has painted by itself.
+    fn draw_layer(&self, s: &mut Surface, controls: Vec<(Button, Rect, &'static str)>) {
+        let p = &self.social;
+        let area = self.social_area();
+        let (x, w) = (area.x, area.width);
+        let visible = area.file_grid(p.files.len()).2;
         let head = p.current().is_some();
         let off = self.composer_off_layout().and_then(|(_, b)| b);
         let transcript = Rect::new(x, room::TOP + 1, w, (visible - 1).max(0) as u32);
         let composing = self.dm_composing();
-        if composing {
-            self.paint_dm_row(s, &self.dm_row(x, w));
-        }
-        for (button, r, text) in self.social_layer() {
+        for (button, r, text) in controls {
             if r.x >= self.geometry.w as i32 - self.profile_width() {
                 continue;
             }
@@ -1961,7 +2036,7 @@ impl ChatScene {
                 );
             if head && r.y < room::HEAD && r.x >= self.side_width()
                 || off == Some(r)
-                || button == Button::CloseNotice
+                || matches!(button, Button::CloseNotice | Button::Scrim)
                 || painted
                 || row
             {
@@ -2067,13 +2142,6 @@ impl ChatScene {
                 );
             }
         }
-        self.draw_overlays(s);
-        self.paint_dm_when(s);
-        self.paint_dm_send_menu(s);
-        if p.extra.picking() {
-            self.draw_composer_tool(s);
-        }
-        self.draw_dialog(s);
     }
 }
 

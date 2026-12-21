@@ -27,7 +27,7 @@ impl ChatScene {
             || p.later.when.is_some()
             || p.later.menu.is_some()
             || self.rail_only()
-            || self.overlay_open()
+            || self.talk_covered()
         {
             return None;
         }

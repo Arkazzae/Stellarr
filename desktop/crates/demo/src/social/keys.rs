@@ -57,11 +57,12 @@ impl ChatScene {
         let p = &self.social;
         self.dm_composing()
             && !p.extra.open()
+            && self.field_has_keys()
+            && !self.floating()
             && !p.pending
             && matches!(p.home.focus, None | Some(Button::Input))
             && !p.home.find
             && !p.home.drawer
-            && p.home.profile.is_none()
             && p.current().is_some_and(|c| p.can_call(c))
     }
 }

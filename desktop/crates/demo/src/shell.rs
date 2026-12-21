@@ -203,6 +203,8 @@ pub(super) struct Shell {
     pub share_warning: bool,
     pub media_focus: Option<Control>,
     pub stage: media::StageView,
+    /// What stands beside a conversation's call.
+    pub beside: crate::social::Beside,
     /// The stage in a window of its own.
     pub popout: Option<media::Popout>,
     /// The picture-in-picture window's pointer and size.

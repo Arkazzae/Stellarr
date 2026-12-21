@@ -50,11 +50,11 @@ impl ChatScene {
     }
     /// Whether something covers the rail and the call in its footer: a
     /// step's card, a composer tool, the scheduled list, an open picture or
-    /// the settings.
+    /// the settings. Beside a call the first two leave the call's own bar in
+    /// view.
     pub(crate) fn dm_rail_covered(&self) -> bool {
         let p = &self.social;
-        p.security.is_some()
-            || p.extra.open()
+        (p.security.is_some() || p.extra.open()) && !self.call_has_room()
             || self.conversation_list_open()
             || self.gallery_open()
             || self.appearance.open
@@ -177,7 +177,7 @@ impl ChatScene {
             .and_then(|b| self.side_key(b));
         (hover, held)
     }
-    pub(super) fn rail_controls(&self, out: &mut Controls) {
+    pub(in crate::social) fn rail_controls(&self, out: &mut Controls) {
         let p = &self.social;
         let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
         // The column keeps the server side's places, so switching sides

@@ -37,7 +37,11 @@ impl ChatScene {
     /// username field or a security step.
     pub(super) fn dm_composing(&self) -> bool {
         let p = &self.social;
-        p.conversation.is_some() && p.security.is_none() && !p.code() && p.editable()
+        p.conversation.is_some()
+            && self.talk_shown()
+            && p.security.is_none()
+            && !p.code()
+            && p.editable()
     }
     /// The conversation whose field can schedule: a plain one, outside its
     /// history. An encrypted one cannot hold a message for later.
@@ -61,10 +65,15 @@ impl ChatScene {
         let payload = !p.field.body.trim().is_empty() || !p.files.is_empty();
         let touch = self.compact_composer(&self.geometry);
         let plain = p.current().is_some_and(Conversation::plain);
+        // Beside a call the row is the phone's, at any window width: emoji
+        // and the microphone, with send in its place once there is something
+        // to send. The time for a draft is in the send button's menu.
+        let beside = self.chat_open();
+        let mic = if beside { !payload } else { !touch };
         let slots: Vec<Option<Button>> = [
             Some(Some(Button::Emoji)),
-            plain.then_some(Some(Button::Queue)),
-            (!touch).then_some(None),
+            (plain && !beside).then_some(Some(Button::Queue)),
+            mic.then_some(None),
         ]
         .into_iter()
         .flatten()
@@ -100,7 +109,8 @@ impl ChatScene {
                 t.height,
             )
         };
-        let bottom = self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 16;
+        let foot = self.field_foot();
+        let bottom = self.geometry.h.saturating_sub(self.voice_inset()) as i32 - foot;
         let room = (bottom - 54 - 95 - 120).max(0) as u32;
         let text = narrowed(probe.text).width;
         let count = if p.field.body.is_empty() && text > 0 && text < 220 {
@@ -146,7 +156,7 @@ impl ChatScene {
     pub(super) fn paint_dm_row(&self, s: &mut Surface, row: &Row) {
         let p = &self.social;
         // The emoji grid searches with the keyboard while it is open.
-        let keys = !p.extra.open();
+        let keys = self.field_has_keys() && !p.extra.open();
         let look = |b: &Button| Look {
             hover: p.hover.as_ref() == Some(b),
             focus: p.home.focus.as_ref() == Some(b),

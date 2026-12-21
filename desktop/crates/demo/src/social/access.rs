@@ -107,7 +107,11 @@ impl ChatScene {
             };
             // Typing goes to the field while nothing else holds the focus.
             let focused = match b {
-                Button::Input => matches!(p.home.focus, None | Some(Button::Input)) && !p.home.find,
+                Button::Input => {
+                    (p.home.focus.is_none() && self.field_has_keys()
+                        || p.home.focus == Some(Button::Input))
+                        && !p.home.find
+                }
                 Button::When(spot) => self.dm_when().is_some_and(|w| w.focus == *spot),
                 Button::SendLater(i) => self.dm_menu().is_some_and(|m| m.cursor == *i),
                 Button::Find => {
@@ -131,6 +135,7 @@ impl ChatScene {
                 Button::Profile(_) if *label == "channelPanel" => {
                     node.set_toggled(Toggled::from(self.profile_open()))
                 }
+                Button::Chat => node.set_toggled(Toggled::from(self.chat_open())),
                 Button::Call => node.set_toggled(Toggled::from(self.in_this_call())),
                 Button::Camera => node.set_toggled(Toggled::from(self.camera_on())),
                 Button::Saved => {
@@ -223,6 +228,8 @@ impl ChatScene {
                 }
             }
             Button::Back | Button::HideProfile => web!("common.close").into(),
+            Button::Chat => self.chat_name(),
+            Button::HideChat => web!("dm.closeChat").into(),
             Button::Exit => web!("shell.friendsAndMessages").into(),
             Button::Server(i) => {
                 let name = self.shell.servers.get(*i)?;
@@ -344,6 +351,7 @@ impl ChatScene {
         let Some((b, ..)) = self.social_buttons().into_iter().nth(i) else {
             return false;
         };
+        self.give_field_keys(b == Button::Input);
         let p = &mut self.social;
         match b {
             Button::Scrim | Button::Avatar(..) => return false,

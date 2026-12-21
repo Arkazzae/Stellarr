@@ -854,6 +854,10 @@ impl Session {
                     chat.photo_result(&source, stellarr_client::images::PhotoResult::Failed);
                 }
             }
+            // A chat opened beside its call reads it; nothing waits on this.
+            Action::Social(stellarr_client::social::Op::Mark(id)) => {
+                client.command(Command::MarkDirect(id));
+            }
             Action::Social(op) => {
                 if !client.command(Command::Social(op)) {
                     chat.social_result(stellarr_client::social::View::Error(busy()));
