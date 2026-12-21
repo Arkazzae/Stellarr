@@ -70,4 +70,19 @@ impl Surface {
     pub fn play_from<T: Animate>(&mut self, since: u64, frames: &Keyframes<T>) -> T {
         self.motion.play(since, frames)
     }
+
+    /// An overlay that has an exit, by what it shows: `value` and true while
+    /// it is open, and once that is None what it showed last and false until
+    /// `exit` milliseconds are over. Ask every frame, open or not. For
+    /// something the scene must own and that is dear to copy, see
+    /// [Held](super::Held).
+    pub fn linger<T: Clone + Send + Sync + 'static>(
+        &mut self,
+        name: &str,
+        id: impl Hash,
+        value: Option<T>,
+        exit: u32,
+    ) -> Option<(T, bool)> {
+        self.motion.linger((name, id), value, exit)
+    }
 }

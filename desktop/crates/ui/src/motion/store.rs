@@ -1,8 +1,10 @@
 //! What a window's elements are in the middle of, by name and element.
 use super::{Animate, Curve, Lanes, Next, Reduce, Timing, mix};
 use std::{
+    any::Any,
     collections::HashMap,
     hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher},
+    sync::Arc,
 };
 
 /// Keys are hashes already.
@@ -25,6 +27,8 @@ enum Track {
     Ease(Ease),
     /// When the element appeared.
     Play(u64),
+    /// What it last showed, and since when it has been leaving.
+    Linger(Arc<dyn Any + Send + Sync>, Option<u64>),
 }
 
 /// One transition, running or at rest at its target.
@@ -182,7 +186,7 @@ impl Store {
         });
         *seen = self.frame;
         let Track::Ease(ease) = track else {
-            debug_assert!(false, "{name:?} is an animation already");
+            debug_assert!(false, "{name:?} is something else already");
             return target;
         };
         if ease.target != raw {
@@ -207,13 +211,43 @@ impl Store {
             .entry(key(name, id))
             .or_insert((0, Track::Play(now)));
         *seen = self.frame;
-        match track {
-            Track::Play(since) => Some(*since),
-            Track::Ease(_) => {
-                debug_assert!(false, "{name:?} is a transition already");
-                None
-            }
+        let Track::Play(since) = track else {
+            debug_assert!(false, "{name:?} is something else already");
+            return None;
+        };
+        Some(*since)
+    }
+
+    /// `value` and true while there is one, then the last one and false for
+    /// `exit` milliseconds more.
+    pub(crate) fn linger<T: Clone + Send + Sync + 'static>(
+        &mut self,
+        (name, id): (&str, impl Hash),
+        value: Option<T>,
+        exit: u32,
+    ) -> Option<(T, bool)> {
+        let Some(now) = self.now else {
+            return value.map(|v| (v, true));
+        };
+        let key = key(name, id);
+        if let Some(value) = value {
+            let track = Track::Linger(Arc::new(value.clone()), None);
+            self.tracks.insert(key, (self.frame, track));
+            return Some((value, true));
         }
+        let (seen, Track::Linger(last, left)) = self.tracks.get_mut(&key)? else {
+            debug_assert!(false, "{name:?} is something else already");
+            return None;
+        };
+        let end = *left.get_or_insert(now) + u64::from(exit);
+        if now >= end {
+            self.tracks.remove(&key);
+            return None;
+        }
+        *seen = self.frame;
+        let last = last.downcast_ref::<T>()?.clone();
+        self.wake(end);
+        Some((last, false))
     }
 
     pub(crate) fn play<T: Animate>(&mut self, since: u64, frames: &super::Keyframes<T>) -> T {

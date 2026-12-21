@@ -9,7 +9,8 @@
 //! - `s.play(name, id, &KEYFRAMES)` is `animation`, once or for ever;
 //! - `s.group(pose, area, |s| …)` is `opacity` and `transform` on a whole
 //!   subtree;
-//! - [Held] keeps an overlay for painting until its exit has run.
+//! - `s.linger(name, id, value, exit)`, or [Held] for what the scene must
+//!   own, keeps an overlay for painting until its exit has run.
 //!
 //! Each window's surface keeps its own state and says when that window
 //! needs its next frame, so nothing else is drawn and nothing is once all

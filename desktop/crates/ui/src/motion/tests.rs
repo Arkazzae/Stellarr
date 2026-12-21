@@ -235,3 +235,24 @@ fn a_closed_overlay_is_painted_until_its_exit_ends() {
     held.open("two");
     assert_eq!(shown(&held, &mut s, 310), (Some(("two", true)), None));
 }
+
+#[test]
+fn an_overlay_lingers_with_what_it_showed_last() {
+    let mut s = window();
+    let mut at = |now, value: Option<&'static str>| {
+        s.frame(now, Reduce::Off);
+        (s.linger("card", (), value, 200), s.next_frame())
+    };
+    assert_eq!(at(0, None), (None, None));
+    assert_eq!(at(10, Some("one")), (Some(("one", true)), None));
+    assert_eq!(at(20, Some("two")), (Some(("two", true)), None));
+    assert_eq!(at(30, None), (Some(("two", false)), Some(230)));
+    assert_eq!(at(229, None), (Some(("two", false)), Some(230)));
+    assert_eq!(at(230, None), (None, None));
+    // Opened again while it leaves, it is simply open.
+    at(300, Some("one"));
+    at(310, None);
+    assert_eq!(at(320, Some("three")), (Some(("three", true)), None));
+    // Without a clock there is no exit to wait for.
+    assert_eq!(window().linger("card", (), None::<u8>, 200), None);
+}
