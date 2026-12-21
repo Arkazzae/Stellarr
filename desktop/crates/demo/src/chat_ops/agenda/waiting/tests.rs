@@ -189,6 +189,39 @@ fn show_opens_the_channels_list() {
 }
 
 #[test]
+fn a_message_that_did_not_go_out_is_found_in_the_inbox_tab() {
+    use stellarr_client::chat_ops::agenda::Inbox;
+    sign_in(Locale::Pl);
+    let mut c = scene();
+    // As on the web, the channel's menu has no list of its own.
+    c.open_attach();
+    assert!(!c.choice_labels().contains(&"Zaplanowane wiadomości"));
+    c.tools = Default::default();
+    let mut failed = row("f", "2026-11-26T09:00:00Z", Some(0));
+    failed.state = "failed".into();
+    c.take_scheduled(vec![failed]);
+    // Nothing waits, so the field has no bar...
+    assert_eq!(c.waiting_here(), None);
+    assert!(show(&c).is_none());
+    // ...and the inbox's tab counts and lists the failed one.
+    c.open_notifications();
+    c.take_action();
+    c.chat_result(
+        0,
+        ResultView::Agenda(View::Inbox(Inbox {
+            items: vec![],
+            unread_count: 0,
+            next_before_sequence: None,
+        })),
+    );
+    let inbox = c.tools.agenda.as_deref().and_then(|s| s.inbox.as_deref());
+    let inbox = inbox.expect("the inbox is open");
+    assert_eq!(super::super::inbox::tabs(inbox, 0, 0)[1].2, Some(1));
+    let listed = inbox.queue.as_ref().map(|q| q.rows[0].id.as_str());
+    assert_eq!(listed, Some("f"));
+}
+
+#[test]
 #[ignore = "writes preview images"]
 fn preview_waiting_bar() {
     use std::io::Write;

@@ -35,17 +35,12 @@ fn local(label: impl Into<String>, step: Step) -> Choice {
 fn request(label: impl Into<String>, req: Request) -> Choice {
     run(label, Op::Agenda(req))
 }
-pub(super) fn menu() -> [Choice; 3] {
+/// The channel menu's agenda entries. As on the web, scheduled messages are
+/// reached from the bar over the field and from the inbox's tab, which also
+/// lists the ones that did not go out.
+pub(super) fn menu() -> [Choice; 2] {
     [
         request(web!("channel.notifications"), Request::Inbox(None)),
-        local(
-            tr!(
-                "Zaplanowane wiadomości",
-                "Scheduled messages",
-                "Geplante Nachrichten"
-            ),
-            Step::Scheduled,
-        ),
         local(web!("event.list"), Step::Events(None)),
     ]
 }
