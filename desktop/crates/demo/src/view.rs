@@ -259,7 +259,7 @@ impl ChatScene {
             }
         });
     }
-    fn button(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
+    pub(super) fn button(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
         if self.focus.hovered == Some(c) {
             s.rounded(
                 r,
@@ -711,42 +711,7 @@ impl ChatScene {
         let compact = v.x == 0;
         let list = self.controls();
         s.clear(ROOM);
-        let left = v.x + if compact { 48 } else { 20 };
-        let name = if self.no_text() {
-            web!("srv.audit.kind.server")
-        } else {
-            self.channel(self.active)
-        };
-        let right = list
-            .iter()
-            .filter(|(c, r)| {
-                r.x >= v.x && matches!(c, Older | History | Search | Notifications | Roster)
-            })
-            .map(|(_, r)| r.x - 6)
-            .min()
-            .unwrap_or(end - 12);
-        icon(
-            s,
-            if self.no_text() { "server" } else { "hash" },
-            left,
-            17,
-            18,
-            DIM,
-        );
-        label(s, left + 30, 15, right, name, 16, INK);
-        let start = left + 42 + width(name, 16) as i32;
-        if !compact
-            && right - start > 60
-            && let Some((topic, _)) = self.shell.channels.get(self.active)
-            && !topic.is_empty()
-        {
-            s.fill(Rect::new(start, 17, 1, 18), LINE);
-            label(s, start + 12, 17, right, topic, 13, DIM);
-        }
-        s.fill(
-            Rect::new(v.x, 51, (self.header_end() - v.x) as u32, 1),
-            LINE,
-        );
+        self.paint_header(s, &list);
         if self.shell.search {
             s.fill(Rect::new(v.x, 52, v.width, 42), PANEL);
             self.paint_edit(
@@ -949,7 +914,6 @@ impl ChatScene {
                     },
                 ),
                 Attach => self.button(s, c, r, "plus"),
-                Menu => self.button(s, c, r, "list"),
                 Mute => self.button(
                     s,
                     c,
@@ -993,30 +957,6 @@ impl ChatScene {
                     s.rounded(r, 10, rgb(142, 47, 51));
                     self.button(s, c, r, "phoneX");
                 }
-                History => self.button(s, c, r, "channelPanel"),
-                Notifications => {
-                    self.button(s, c, r, "bell");
-                    if self.inbox_unread > 0 {
-                        let text = self.inbox_unread.min(99).to_string();
-                        let w = width(&text, 11) + 8;
-                        let x = r.x + r.width as i32 - w as i32;
-                        s.rounded(Rect::new(x, r.y, w, 15), 7, rgb(182, 38, 58));
-                        draw(s, x + 4, r.y + 1, &text, 11, WHITE);
-                    }
-                }
-                Search => self.button(s, c, r, "search"),
-                Older => {
-                    s.rounded(r, 6, OVER);
-                    draw(
-                        s,
-                        r.x + 10,
-                        r.y + 7,
-                        tr!("Starsze", "Older", "Ältere"),
-                        13,
-                        BODY,
-                    )
-                }
-                Roster if g.roster.width == 0 => self.button(s, c, r, "users"),
                 Prev => self.button(s, c, r, "arrowUp"),
                 Next => self.button(s, c, r, "arrowDown"),
                 Cancel | Close if r.height == 30 => self.button(s, c, r, "x"),

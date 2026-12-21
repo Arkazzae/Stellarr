@@ -46,6 +46,7 @@ mod gifs;
 mod images;
 mod inline;
 pub use inline::mentions;
+mod room_header;
 mod roster;
 mod shell;
 mod social;
