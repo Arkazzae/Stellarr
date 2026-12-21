@@ -219,13 +219,19 @@ fn quick_choices_keep_other_unsaved_tuning_out() {
         quality: 4,
         ..Default::default()
     };
-    (now.tuning.input_gain_db, now.tuning.noise) = (-3, 2);
+    (now.tuning.input_gain_db, now.tuning.noise) = (-3, audio::Noise::Speex);
     keep_choices(&path, &now).unwrap();
     let r = load(&path).unwrap();
     assert_eq!(r.selected[0].as_deref(), Some("USB"));
     assert_eq!(
         (r.quality, r.tuning.noise, r.tuning.input_gain_db),
-        (4, 2, 6)
+        (4, audio::Noise::Speex, 6)
+    );
+    // The mode is stored under the web's name for it.
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains(r#""noise":"speex""#)
     );
     fs::remove_file(&path).unwrap();
     keep_choices(&path, &now).unwrap();

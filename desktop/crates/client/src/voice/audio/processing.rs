@@ -6,6 +6,46 @@ use sonora::{
     config::{GainController2, NoiseSuppression, NoiseSuppressionLevel},
 };
 
+/// Noise suppression, as the web names and stores its modes.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::voice) enum Noise {
+    /// The web's "browser" mode: the suppressor built into the audio
+    /// processing, at the level Chrome runs its own for a page that asks for
+    /// noise suppression (WebRTC's kHigh, in Chromium's
+    /// media/webrtc/helpers.cc).
+    #[default]
+    Browser,
+    Rnnoise,
+    /// Listed as on the web, which runs GTCRN in a worklet. It has no engine
+    /// here yet, so choosing it runs the built-in suppressor.
+    Gtcrn,
+    Speex,
+    Off,
+}
+impl Noise {
+    /// The web's order: the built-in suppressor first, raw sound last.
+    pub const ORDER: [Self; 5] = [
+        Self::Browser,
+        Self::Rnnoise,
+        Self::Gtcrn,
+        Self::Speex,
+        Self::Off,
+    ];
+    /// The place in [`Noise::ORDER`], which the menus' indices follow.
+    pub fn index(self) -> u8 {
+        Self::ORDER.iter().position(|n| *n == self).unwrap_or(0) as u8
+    }
+    pub fn at(index: u8) -> Option<Self> {
+        Self::ORDER.get(usize::from(index)).copied()
+    }
+    /// Whether the built-in suppressor runs: for its own mode, and for GTCRN
+    /// in its place.
+    fn built_in(self) -> bool {
+        matches!(self, Self::Browser | Self::Gtcrn)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub(in crate::voice) struct Tuning {
@@ -15,7 +55,7 @@ pub(in crate::voice) struct Tuning {
     pub input_gate: bool,
     pub auto_gain_control: bool,
     pub echo_cancellation: bool,
-    pub noise: u8,
+    pub noise: Noise,
     pub opus: u8,
     pub profile: u8,
     // Half dB increments for warmth, mud, presence and air.
@@ -31,7 +71,7 @@ impl Default for Tuning {
             input_gate: false,
             auto_gain_control: false,
             echo_cancellation: false,
-            noise: 0,
+            noise: Noise::Browser,
             opus: 0,
             profile: 0,
             eq: [0; 4],
@@ -54,7 +94,6 @@ impl Tuning {
         self.output_volume <= 100
             && (-12..=24).contains(&self.input_gain_db)
             && self.vad_sensitivity <= 100
-            && self.noise <= 4
             && self.opus < 6
             && self.profile <= 4
             && self.compression <= 100
@@ -70,20 +109,15 @@ pub(super) struct Capture {
 impl Capture {
     pub fn new(t: Tuning, ptt: bool) -> Self {
         let mut processor = None;
-        if t.auto_gain_control || t.echo_cancellation || t.noise > 0 {
+        if t.auto_gain_control || t.echo_cancellation || t.noise.built_in() {
             let config = Config {
                 echo_canceller: t.echo_cancellation.then(Default::default),
                 gain_controller2: t.auto_gain_control.then(|| GainController2 {
                     adaptive_digital: Some(Default::default()),
                     ..Default::default()
                 }),
-                noise_suppression: (t.noise > 0).then(|| NoiseSuppression {
-                    level: match t.noise {
-                        1 => NoiseSuppressionLevel::Low,
-                        2 => NoiseSuppressionLevel::Moderate,
-                        3 => NoiseSuppressionLevel::High,
-                        _ => NoiseSuppressionLevel::VeryHigh,
-                    },
+                noise_suppression: t.noise.built_in().then(|| NoiseSuppression {
+                    level: NoiseSuppressionLevel::High,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -282,6 +316,7 @@ mod tests {
     fn speech_gate_holds_then_closes_and_ptt_bypasses() {
         let t = Tuning {
             input_gate: true,
+            noise: Noise::Off,
             ..Default::default()
         };
         let mut p = Capture::new(t, false);
@@ -297,7 +332,7 @@ mod tests {
         let mut t = Tuning {
             echo_cancellation: true,
             auto_gain_control: true,
-            noise: 2,
+            noise: Noise::Browser,
             ..Default::default()
         };
         t.preset(2);

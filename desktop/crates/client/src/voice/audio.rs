@@ -9,7 +9,7 @@ use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-pub(super) use processing::{RATES, Tuning};
+pub(super) use processing::{Noise, RATES, Tuning};
 pub(super) use share::Share;
 use std::{
     collections::{HashMap, VecDeque},

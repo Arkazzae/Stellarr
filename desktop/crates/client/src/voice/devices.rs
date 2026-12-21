@@ -166,14 +166,10 @@ impl Controller {
                     format!("{} kb/s", audio::RATES[t.opus as usize])
                 }
             }
-            4 => [
-                crate::tr!("Wył.", "Off", "Aus"),
-                "6 dB",
-                "12 dB",
-                "18 dB",
-                "21 dB",
-            ][t.noise as usize]
-                .into(),
+            // The web's names for the modes are the shell's to draw.
+            4 => {
+                ["browser", "rnnoise", "gtcrn", "speex", "off"][usize::from(t.noise.index())].into()
+            }
             5 => toggle(t.echo_cancellation),
             6 => toggle(t.auto_gain_control),
             7 => toggle(t.input_gate),
@@ -220,7 +216,7 @@ impl Controller {
             1 => t.output_volume = level(t.output_volume),
             2 => return self.toggle_talk_mode(),
             3 => t.opus = cycle(t.opus, 6),
-            4 => t.noise = cycle(t.noise, 5),
+            4 => t.noise = audio::Noise::at(cycle(t.noise.index(), 5)).unwrap_or_default(),
             5 => t.echo_cancellation = !t.echo_cancellation,
             6 => t.auto_gain_control = !t.auto_gain_control,
             7 => t.input_gate = !t.input_gate,
@@ -246,11 +242,12 @@ impl Controller {
 
 impl Controller {
     /// The current choice of a listed parameter: Opus target (3), noise
-    /// suppression level (4), camera (11) or screen (16) preset.
+    /// suppression mode in the web's order (4), camera (11) or screen (16)
+    /// preset.
     pub fn choice(&self, index: u8) -> u8 {
         match index {
             3 => self.routes.tuning.opus,
-            4 => self.routes.tuning.noise,
+            4 => self.routes.tuning.noise.index(),
             11 => self.routes.quality,
             16 => self.routes.screen_quality,
             _ => 0,
@@ -262,7 +259,7 @@ impl Controller {
         let t = &mut self.routes.tuning;
         match (index, value) {
             (3, 0..=5) => t.opus = value,
-            (4, 0..=4) => t.noise = value,
+            (4, 0..=4) => t.noise = audio::Noise::at(value).unwrap_or_default(),
             (11, 0..=5) => self.routes.quality = value,
             (16, 0..=5) => self.routes.screen_quality = value,
             _ => return,
@@ -312,7 +309,7 @@ fn menus_choose_listed_parameters_within_range() {
     assert_eq!(v.parameter(3), "256 kb/s");
     assert_eq!(
         (v.parameter(4), v.parameter(11)),
-        ("12 dB".into(), "480p/24".into())
+        ("gtcrn".into(), "480p/24".into())
     );
     v.choose(0, 1);
     assert_eq!(v.choice(0), 0);
