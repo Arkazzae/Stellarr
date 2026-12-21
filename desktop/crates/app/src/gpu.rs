@@ -297,10 +297,8 @@ impl Gpu {
         Ok(())
     }
 
-    /// Compares the canvas with the CPU's picture where both have pixels:
-    /// the window may show a little less than the view lays out.
-    pub fn verify(&self, reference: &Surface) -> Result<()> {
-        let width = self.image.width().min(reference.device_width());
+    /// The canvas as the GPU holds it: its size, and its pixels as RGBA.
+    pub fn read(&self) -> Result<(u32, u32, Vec<u8>)> {
         let row = self.image.width() * 4;
         let stride = row.next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.shared.device.create_buffer(&w::BufferDescriptor {
@@ -333,6 +331,20 @@ impl Gpu {
         self.wait()?;
         rx.recv()??;
         let bytes = slice.get_mapped_range();
+        let pixels = bytes
+            .chunks_exact(stride as usize)
+            .flat_map(|line| &line[..row as usize])
+            .copied()
+            .collect();
+        Ok((self.image.width(), self.image.height(), pixels))
+    }
+
+    /// Compares the canvas with the CPU's picture where both have pixels:
+    /// the window may show a little less than the view lays out.
+    pub fn verify(&self, reference: &Surface) -> Result<()> {
+        let (wide, _, bytes) = self.read()?;
+        let width = wide.min(reference.device_width());
+        let stride = wide * 4;
         let cpu = reference.device_width() as usize * 4;
         // The largest difference, and the first pixel that has it.
         let (max_delta, at) = bytes

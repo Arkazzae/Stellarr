@@ -22,6 +22,9 @@ rfd = "0.15"
 windows-gui = []
 # A detached call for `--benchmark`, placed by `STELLARR_BENCH_STAGE`.
 stage-bench = ["stellarr-demo/fixtures"]
+# Takes a script on the standard input and saves pictures, see `shots.rs`.
+# No package turns it on.
+shots = []
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }

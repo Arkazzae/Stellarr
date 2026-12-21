@@ -11,6 +11,8 @@ mod pasted;
 mod pointer;
 mod quads;
 mod session;
+#[cfg(feature = "shots")]
+mod shots;
 use session::Session;
 
 use std::{
@@ -134,6 +136,9 @@ enum Wake {
     Raise,
     /// A picture pasted into a conversation is on disk, ready to go in.
     Pasted(std::path::PathBuf),
+    /// A line of the picture harness's script.
+    #[cfg(feature = "shots")]
+    Shots(String),
 }
 
 /// Wakes the loop with [Wake::Gpu] from the thread a GPU callback runs on.
@@ -555,6 +560,8 @@ struct State {
     /// Pictures pasted into conversations, on disk while they wait.
     pasted: pasted::Pasted,
     wake: EventLoopProxy<crate::Wake>,
+    #[cfg(feature = "shots")]
+    shots: shots::Control,
 }
 
 impl State {
@@ -605,6 +612,8 @@ impl State {
             focused: None,
             holding: None,
             pasted: pasted::Pasted::default(),
+            #[cfg(feature = "shots")]
+            shots: Default::default(),
             wake,
         };
         state
@@ -612,6 +621,15 @@ impl State {
             .scheme(state.main.window.theme() == Some(winit::window::Theme::Light));
         state.main.resize(&mut state.scene)?;
         Ok(state)
+    }
+
+    /// The scene's clock, in milliseconds.
+    fn now(&self) -> u64 {
+        #[cfg(feature = "shots")]
+        if let Some(at) = self.shots.held() {
+            return at;
+        }
+        self.start.elapsed().as_millis() as u64
     }
 
     /// A conversation sends files from disk: the picture becomes a PNG
@@ -807,7 +825,7 @@ impl State {
             }
             _ => {}
         }
-        let now = self.start.elapsed().as_millis() as u64;
+        let now = self.now();
         if role == Role::Main {
             return self.handle_main(events, event, mode, now);
         }
@@ -1187,6 +1205,11 @@ impl State {
     /// keeps its clock and its typing line moving.
     fn schedule(&mut self, events: &ActiveEventLoop) {
         events.set_control_flow(ControlFlow::Wait);
+        // A held clock moves by the script's steps only.
+        #[cfg(feature = "shots")]
+        if self.shots.held().is_some() {
+            return;
+        }
         let main = &self.main;
         let main_due = (main.drawable && !main.hidden)
             .then(|| self.scene.next_frame())
@@ -1628,9 +1651,13 @@ impl ApplicationHandler<Wake> for App {
 
     fn user_event(&mut self, events: &ActiveEventLoop, event: Wake) {
         let Some(s) = &mut self.state else { return };
-        let now = s.start.elapsed().as_millis() as u64;
+        let now = s.now();
         match event {
             Wake::Client => {
+                #[cfg(feature = "shots")]
+                {
+                    s.shots.received += 1;
+                }
                 // A confirmed send's pasted pictures are no longer needed.
                 let changed = s.scene.receive(now);
                 if let Some(chat) = s.scene.shortcut_scene() {
@@ -1652,6 +1679,8 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             Wake::Pasted(path) => s.pasted_written(path, now),
+            #[cfg(feature = "shots")]
+            Wake::Shots(line) => s.shots(events, &line),
         }
     }
 
@@ -1832,6 +1861,8 @@ fn run(mode: Mode) -> Result<()> {
             let _ = wake.send_event(Wake::Raise);
         });
     }
+    #[cfg(feature = "shots")]
+    shots::listen(events.create_proxy());
     let mut app = App {
         wake: events.create_proxy(),
         mode,
