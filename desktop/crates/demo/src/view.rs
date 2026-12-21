@@ -376,7 +376,9 @@ impl ChatScene {
             tag_face().draw(s, r.x + 6, r.y + 1, tag, DIM);
             after = r.x + r.width as i32;
         }
-        time_face().draw(s, after + 8, top + 5, stamp, DIM);
+        // `.msg-head` sets its items on one baseline: the time on the name's.
+        let line = top + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12);
+        time_face().draw(s, after + 8, line, stamp, DIM);
     }
     pub(super) fn button(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
         if self.focus.hovered == Some(c) {

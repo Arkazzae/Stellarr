@@ -478,7 +478,9 @@ impl ChatScene {
         let mut name_end = right;
         if !time.is_empty() {
             let w = width(&time, 12) as i32;
-            draw(s, right - w, r.y + 6, &time, 12, DIM);
+            // `.dm-line` centres the time's line box on the name's, which
+            // puts its baseline a pixel above the name's.
+            draw(s, right - w, r.y + 4, &time, 12, DIM);
             name_end = right - w - 8;
         }
         let mut name_x = x;
