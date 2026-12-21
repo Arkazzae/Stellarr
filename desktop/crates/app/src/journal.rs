@@ -166,11 +166,21 @@ mod tests {
                     .map(|(_, v)| OsString::from(v))
             }
         };
-        // Absolute as this machine reads paths, as the real value would be.
+        // Absolute as this machine reads paths, as the real values would be.
         const LOCAL: &str = if cfg!(windows) {
             r"C:\Users\ola\AppData\Local"
         } else {
             "/c/Users/ola/AppData/Local"
+        };
+        const HOME: &str = if cfg!(windows) {
+            r"C:\home\ola"
+        } else {
+            "/home/ola"
+        };
+        const STATE: &str = if cfg!(windows) {
+            r"C:\home\ola\.state"
+        } else {
+            "/home/ola/.state"
         };
         assert_eq!(
             directory(true, env(&[("LOCALAPPDATA", LOCAL)])),
@@ -178,22 +188,18 @@ mod tests {
         );
         assert_eq!(directory(true, env(&[("LOCALAPPDATA", "Local")])), None);
         assert_eq!(
-            directory(
-                false,
-                env(&[
-                    ("XDG_STATE_HOME", "/home/ola/.state"),
-                    ("HOME", "/home/ola")
-                ])
-            ),
-            Some(PathBuf::from("/home/ola/.state/stellarr"))
+            directory(false, env(&[("XDG_STATE_HOME", STATE), ("HOME", HOME)])),
+            Some(PathBuf::from(STATE).join("stellarr"))
         );
         // A relative XDG value is ignored, as the specification asks.
         assert_eq!(
-            directory(
-                false,
-                env(&[("XDG_STATE_HOME", "state"), ("HOME", "/home/ola")])
-            ),
-            Some(PathBuf::from("/home/ola/.local/state/stellarr"))
+            directory(false, env(&[("XDG_STATE_HOME", "state"), ("HOME", HOME)])),
+            Some(
+                PathBuf::from(HOME)
+                    .join(".local")
+                    .join("state")
+                    .join("stellarr")
+            )
         );
         assert_eq!(directory(false, env(&[])), None);
     }
