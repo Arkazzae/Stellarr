@@ -212,6 +212,9 @@ macro_rules! web {
     ("preference.popups") => { tr!("Okienka", "Pop-ups", "Pop-ups") };
     ("preference.pushDetail") => { tr!("Wzmianki i wiadomości prywatne mogą przychodzić przez push, także gdy aplikacja jest zamknięta. To ustawienie działa na wszystkich urządzeniach; każde z nich zapisujesz osobno.", "Mentions and direct messages can arrive by push, even when the app is closed. This setting applies on every device; each device is enrolled separately.", "Erwähnungen und Direktnachrichten können per Push eintreffen, auch wenn die App geschlossen ist. Diese Einstellung gilt für jedes Gerät; jedes Gerät wird separat registriert.") };
     ("preference.pushNotifications") => { tr!("Powiadomienia push", "Push notifications", "Push-Benachrichtigungen") };
+    ("preference.reducedMotion") => { tr!("Ogranicz animacje", "Reduce motion", "Animationen reduzieren") };
+    ("preference.reducedMotionDetail") => { tr!("Wyłącza przejścia paneli i wjazd nowych wiadomości.", "Disables panel transitions and new-message entrances.", "Deaktiviert Panel-Übergänge und New-Message-Eingänge.") };
+    ("preference.reducedMotionNote") => { tr!("Ustawienie systemowe „ogranicz ruch” jest respektowane niezależnie od tego przełącznika.", "The system “reduce motion” setting is respected regardless of this switch.", "Die Einstellung „Bewegung reduzieren“ wird unabhängig von diesem Schalter respektiert.") };
     ("preference.showPresence") => { tr!("Pokazuj moją dostępność", "Show my availability", "Meine Verfügbarkeit anzeigen") };
     ("preference.showPresenceDetail") => { tr!("Gdy wyłączone, dla innych zawsze wyglądasz na „poza siecią”.", "When off, you always appear offline to others.", "Wenn Sie aus sind, erscheinen Sie immer offline für andere.") };
     ("preference.startup") => { tr!("Uruchamiaj Stellarr wraz z systemem", "Open Stellarr at system startup", "Öffnen Sie Stellarr beim System-Startup") };

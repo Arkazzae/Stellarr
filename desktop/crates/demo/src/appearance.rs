@@ -314,12 +314,16 @@ impl ChatScene {
         }
         // Typed profile changes hold the sheet, as the web's save bar does,
         // until they are saved or put back.
-        if (matches!(target, Close | Logout | Launch(_)) || matches!(target, Nav(p) if p != a.page))
-            && a.profile.dirty()
-        {
+        let leaving =
+            matches!(target, Close | Logout | Launch(_)) || matches!(target, Nav(p) if p != a.page);
+        if leaving && a.profile.dirty() {
             a.profile.blocked = true;
             return;
         }
+        if leaving && (self.security_dirty() || self.encryption_dirty()) {
+            return;
+        }
+        let a = &mut self.appearance;
         match target {
             Field(_) => return,
             Format(_) | Target::Picture(_) | Unpicture(_) | Revert | Commit | Reload => {
@@ -522,7 +526,11 @@ impl ChatScene {
         if matches!(e, Event::Move(..)) {
             self.settings_follow_up();
         }
-        if self.board_key(&e) || self.profile_key(&e) {
+        if self.board_key(&e)
+            || self.profile_key(&e)
+            || self.security_key(&e)
+            || self.encryption_key(&e)
+        {
             return;
         }
         let layout = self.settings_layout();

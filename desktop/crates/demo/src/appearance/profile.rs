@@ -211,6 +211,7 @@ impl ChatScene {
     /// Takes the answers meant for the sheet; everything else goes on to
     /// the dialogs.
     pub(crate) fn settings_result(&mut self, i: usize, result: ResultView) -> Option<ResultView> {
+        let result = self.security_result(i, result)?;
         let p = &mut self.appearance.profile;
         let switching = self.appearance.switches.asked.is_some();
         if p.waiting == Some(i) && super::switches::sheet_answer(&result, switching) {

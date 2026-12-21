@@ -69,7 +69,7 @@ fn preference(
 }
 impl Pane {
     /// A setting whose name and sentence sit beside a switch at the row's end.
-    fn switch(
+    pub(super) fn switch(
         &mut self,
         target: Target,
         title: &'static str,
@@ -77,11 +77,11 @@ impl Pane {
         failed: Option<&'static str>,
     ) {
         let row = self.described(title, detail.into(), failed, TRACK.0 + 16);
-        self.item(row, target, title);
+        self.item(switch_hit(row), target, title);
     }
     /// A row of the web's form: a name, a sentence under it and `room` pixels
     /// at the end for its control. Returns the row.
-    fn described(
+    pub(super) fn described(
         &mut self,
         title: &'static str,
         detail: Cow<'static, str>,
@@ -132,25 +132,34 @@ impl Pane {
         self.close();
     }
 }
-fn track(row: Rect) -> Rect {
+/// Where a row's switch answers: the track and 9 px above and below it, as
+/// the web's switch takes presses. The name and sentence beside it do not.
+pub(super) fn switch_hit(row: Rect) -> Rect {
     Rect::new(
         row.x + row.width as i32 - 20 - TRACK.0 as i32,
-        row.y + (row.height as i32 - TRACK.1 as i32) / 2,
+        row.y + (row.height as i32 - TRACK.1 as i32) / 2 - 9,
         TRACK.0,
-        TRACK.1,
+        TRACK.1 + 18,
     )
 }
 /// The stepper's two buttons at a row's end: quieter, then louder.
 fn steps(row: Rect) -> [Rect; 2] {
-    let y = row.y + (row.height as i32 - 32) / 2;
-    let end = row.x + row.width as i32 - 20;
+    // A narrow column puts the stepper under its sentence.
+    let (y, end) = if row.width < STACK {
+        (row.y + row.height as i32 - 46, row.x + 140)
+    } else {
+        (
+            row.y + (row.height as i32 - 32) / 2,
+            row.x + row.width as i32 - 20,
+        )
+    };
     [
         Rect::new(end - 120, y, 32, 32),
         Rect::new(end - 32, y, 32, 32),
     ]
 }
 impl ChatScene {
-    fn failed(&self, target: Target) -> Option<&'static str> {
+    pub(super) fn failed(&self, target: Target) -> Option<&'static str> {
         self.appearance
             .switches
             .failed
@@ -173,6 +182,10 @@ impl ChatScene {
         match target {
             Target::Switch(key) => match sw.asked {
                 Some(Ask::Preference(k, on)) if k == key => Some(on),
+                // The soundboard dialog changes it too; the call has the latest.
+                _ if key == "joinLeaveSound" && self.voice.is_some() => {
+                    self.voice.as_ref().map(|v| v.board_arrivals())
+                }
                 _ => self
                     .appearance
                     .profile
@@ -391,12 +404,21 @@ impl ChatScene {
             )
         };
         let failed = self.failed(Target::Volume(true));
-        let row = p.described(
+        let stacked = p.width < STACK;
+        let mut row = p.described(
             web!("voice.soundboardVolume"),
             detail.into(),
             failed,
-            if self.voice.is_some() { 136 } else { 0 },
+            if self.voice.is_some() && !stacked {
+                136
+            } else {
+                0
+            },
         );
+        if self.voice.is_some() && stacked {
+            row.height += 44;
+            p.y += 44;
+        }
         if self.voice.is_some() {
             let [down, up] = steps(row);
             let label = web!("voice.soundboardVolume");
@@ -653,6 +675,16 @@ impl ChatScene {
             }
             Target::Device(i) => {
                 let Some(v) = &mut self.voice else { return };
+                // Changing a source under live video would cut it, as the
+                // voice panel also refuses.
+                if v.source().is_some() {
+                    self.appearance.error = Some(tr!(
+                        "Najpierw zatrzymaj obraz.",
+                        "Stop video first.",
+                        "Zuerst Video stoppen."
+                    ));
+                    return;
+                }
                 match DEVICES.get(i as usize) {
                     Some(&kind) => v.cycle_device(kind),
                     None => v.cycle_quality(),
@@ -701,14 +733,18 @@ impl ChatScene {
             _ => {}
         }
     }
-    fn paint_track(&self, s: &mut Surface, r: Rect, on: Option<bool>, focus: bool) {
-        let t = track(r);
+    fn paint_track(&self, s: &mut Surface, r: Rect, on: Option<bool>, focus: bool, hot: bool) {
+        let t = Rect::new(r.x, r.y + 9, TRACK.0, TRACK.1);
         let known = on.is_some();
         let on = on.unwrap_or(false);
         let (fill, border, knob) = if on {
             (BRAND, BRAND, ON_BRAND)
         } else {
-            (OVER, LINE, if known { DIM } else { LINE })
+            (
+                OVER,
+                if hot { DIM } else { LINE },
+                if known { DIM } else { LINE },
+            )
         };
         s.rounded(t, TRACK.1 / 2, fill);
         s.border(t, TRACK.1 / 2, 1, border);
@@ -744,8 +780,7 @@ impl ChatScene {
         };
         match item.target {
             Target::Switch(_) | Target::Giphy | Target::Startup => {
-                tint(s);
-                self.paint_track(s, r, self.switch_value(item.target), focus);
+                self.paint_track(s, r, self.switch_value(item.target), focus, hot)
             }
             Target::Unblock(_) => {
                 s.rounded(r, 8, if hot { OVER } else { FIELD });
@@ -964,6 +999,48 @@ mod tests {
         let v = c.voice.as_ref().unwrap();
         assert!(v.board_arrivals());
         assert_eq!(v.board_volume(), 45);
+        // The soundboard dialog turns it off in the call; the row follows.
+        c.voice.as_mut().unwrap().board_settings(45, false);
+        assert_eq!(
+            c.switch_value(Target::Switch("joinLeaveSound")),
+            Some(false)
+        );
+    }
+    #[test]
+    fn voice_rows_cycle_the_call_devices() {
+        let mut c = sheet(Page::Voice, &[]);
+        assert_eq!(count(&c, |t| matches!(t, Target::Device(_))), 0);
+        assert_eq!(count(&c, |t| t == Target::Launch(Link::Media)), 1);
+        c.voice = Some(stellarr_client::voice::fixture());
+        assert_eq!(count(&c, |t| matches!(t, Target::Device(_))), 4);
+        let before = c.voice.as_ref().unwrap().quality();
+        c.activate_setting(Target::Device(3));
+        assert_ne!(c.voice.as_ref().unwrap().quality(), before);
+        assert_eq!(c.appearance.error, None);
+    }
+    #[test]
+    fn appearance_carries_the_reduced_motion_switch() {
+        let mut c = sheet(Page::Appearance, &["reducedMotion"]);
+        let target = Target::Switch("reducedMotion");
+        assert_eq!(count(&c, |t| t == target), 1);
+        assert_eq!(c.switch_value(target), Some(true));
+        c.activate_setting(target);
+        assert_eq!(
+            c.take_action(),
+            Some(Action::Chat(
+                0,
+                Op::Admin(Request::Preference("reducedMotion", false))
+            ))
+        );
+    }
+    #[test]
+    fn slot_controls_stay_with_their_panes() {
+        let mut c = sheet(Page::Security, &[]);
+        c.activate_setting(Target::Slot(Page::Security, 0));
+        c.activate_setting(Target::Slot(Page::Encryption, 0));
+        assert_eq!(c.take_action(), None);
+        assert!(!c.tools.is_open());
+        assert_eq!(c.appearance.page, Page::Security);
     }
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
@@ -1029,6 +1106,17 @@ mod tests {
         );
         assert_eq!(count(&c, |t| matches!(t, Target::Unblock(_))), 1);
         assert_eq!(c.blocked().next().map(|u| u.id.as_str()), Some("u1"));
+        // The answer carries the fresh lists even with the friends panel shut,
+        // so the person stays off the list when the settings open again.
+        let rest = c.social.list.blocked[..1].to_vec();
+        c.social_result(stellarr_client::social::View::List(
+            stellarr_client::social::State {
+                blocked: rest,
+                ..Default::default()
+            },
+        ));
+        c.appearance.switches.open();
+        assert_eq!(count(&c, |t| matches!(t, Target::Unblock(_))), 1);
     }
     #[test]
     fn shortcuts_open_the_binding_dialog_and_slots_default_to_launch_rows() {

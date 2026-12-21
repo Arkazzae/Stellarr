@@ -487,6 +487,11 @@ impl ChatScene {
             v.select(None);
         }
         if !p.open {
+            // An unblock from the settings answers with fresh lists; they wait
+            // here for the panel.
+            if let View::List(list) = view {
+                p.list = list;
+            }
             return None;
         }
         if matches!(

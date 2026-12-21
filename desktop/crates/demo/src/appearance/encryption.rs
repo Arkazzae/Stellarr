@@ -4,8 +4,10 @@
 //! The pane receives the content column as a `Pane` and pushes its own rows,
 //! controls and text. A control is a `Target::Slot(Page::Encryption, n)` with
 //! any `n` the pane chooses; pressing it calls `encryption_action` and drawing
-//! it calls `paint_encryption_item`. The sheet's navigation, guard and layout
-//! stay as they are.
+//! it calls `paint_encryption_item`. Keys reach `encryption_key` before the
+//! sheet's own handling and `encryption_dirty` holds the sheet open like
+//! unsaved profile changes. The sheet's navigation, guard and layout stay as
+//! they are.
 use super::pane::{Item, Pane};
 use super::*;
 
@@ -18,6 +20,14 @@ impl ChatScene {
     /// Draws a `Target::Slot` of the encryption pane; false leaves it to the
     /// sheet's own painting.
     pub(super) fn paint_encryption_item(&self, _s: &mut Surface, _item: &Item, _hot: bool) -> bool {
+        false
+    }
+    /// A key or typed text while the sheet is open; true when it was used.
+    pub(super) fn encryption_key(&mut self, _e: &Event) -> bool {
+        false
+    }
+    /// Unsaved input, such as a half-typed PIN, that should keep the sheet open.
+    pub(super) fn encryption_dirty(&self) -> bool {
         false
     }
 }

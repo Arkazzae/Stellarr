@@ -712,6 +712,32 @@ impl ChatScene {
                 |i| [Shade(-5), Shade(5), Blur(-4), Blur(4)][i],
             );
         }
+        // The account's reduced motion closes the web's readability section.
+        if self.live.is_some() && a.profile.account.is_some() {
+            let target = Switch("reducedMotion");
+            let mut p = Pane::new(x, y, content);
+            p.open();
+            let detail = format!(
+                "{} {}",
+                web!("preference.reducedMotionDetail"),
+                web!("preference.reducedMotionNote")
+            );
+            let row = p.described(
+                web!("preference.reducedMotion"),
+                detail.into(),
+                self.failed(target),
+                60,
+            );
+            p.item(
+                super::switches::switch_hit(row),
+                target,
+                web!("preference.reducedMotion"),
+            );
+            p.close();
+            items.append(&mut p.items);
+            l.decor.append(&mut p.decor);
+            y = p.y - 20;
+        }
         let max = (y + 102 - body.y - body.height as i32).max(0);
         let offset = a.scroll.clamp(0, max);
         for i in items.iter_mut() {
@@ -1259,7 +1285,8 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
                     14
                 };
                 let lead = if i.icon.is_empty() { 10 } else { 39 };
-                if !i.label.is_empty() && !matches!(i.target, Target::Nav(_)) {
+                // A switch names itself for the keyboard but draws no text.
+                if !i.label.is_empty() && !matches!(i.target, Target::Nav(_) | Target::Switch(_)) {
                     assert!(
                         width(i.label, size) + lead <= i.rect.width,
                         "{} at {}",
