@@ -198,26 +198,33 @@ fn orbita_runs_under_the_instance_headers_and_a_second_player_sees_its_answer() 
     stage(&run, 2.0, "orbita-stage-2x");
 
     // The account session never reached the engine: nothing in its profile
-    // holds the owner's cookie value.
+    // holds the owner's cookie value. Nor did the page's own data: no file
+    // names the instance, since its history and caches stay in memory.
     let cookie = instance.owner.cookie.to_str().unwrap().to_owned();
     let value = cookie.split_once('=').unwrap().1.as_bytes().to_vec();
     assert!(!value.is_empty());
     assert!(run.engine.close(Duration::from_secs(10)).is_some());
-    let mut leaked = Vec::new();
+    let (mut leaked, mut named) = (Vec::new(), Vec::new());
     let mut stack = vec![run.dir.join("profile")];
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-            } else if std::fs::read(&path)
-                .is_ok_and(|bytes| bytes.windows(value.len()).any(|w| w == value))
-            {
-                leaked.push(path);
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            let holds = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+            if holds(&value) {
+                leaked.push(path.clone());
+            }
+            if holds(b"chat.test") {
+                named.push(path);
             }
         }
     }
     assert!(leaked.is_empty(), "session found in {leaked:?}");
+    assert!(named.is_empty(), "the instance named in {named:?}");
 }
 
 /// The same frame under a host page at another origin: the instance's

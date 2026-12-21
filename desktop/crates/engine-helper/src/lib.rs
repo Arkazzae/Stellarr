@@ -253,10 +253,6 @@ fn browser_process(
         exe.display().to_string(),
         profile
             .as_ref()
-            .map(|p| p.join("default").display().to_string())
-            .unwrap_or_default(),
-        profile
-            .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
         dir.display().to_string(),
@@ -273,11 +269,13 @@ fn browser_process(
     settings.size = std::mem::size_of::<cef::cef_settings_t>();
     settings.no_sandbox = (!sandbox) as c_int;
     settings.browser_subprocess_path = paths[0].cef();
-    settings.cache_path = paths[1].cef();
-    settings.root_cache_path = paths[2].cef();
-    settings.resources_dir_path = paths[3].cef();
-    settings.locales_dir_path = paths[4].cef();
-    settings.log_file = paths[5].cef();
+    // No cache folder: the page's cookies, storage and cache stay in
+    // memory. The profile holds only the engine's own files, and the app
+    // removes it with the helper.
+    settings.root_cache_path = paths[1].cef();
+    settings.resources_dir_path = paths[2].cef();
+    settings.locales_dir_path = paths[3].cef();
+    settings.log_file = paths[4].cef();
     settings.log_severity = cef::LOGSEVERITY_WARNING;
     settings.windowless_rendering_enabled = 1;
     settings.persist_session_cookies = 0;

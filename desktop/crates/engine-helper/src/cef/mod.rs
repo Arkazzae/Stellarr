@@ -202,6 +202,7 @@ counted!(
     cef_post_data_element_t,
     cef_post_data_t,
     cef_render_handler_t,
+    cef_request_context_t,
     cef_request_handler_t,
     cef_request_t,
     cef_resource_handler_t,

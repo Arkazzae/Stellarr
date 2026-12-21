@@ -1041,8 +1041,19 @@ fn create(open: wire::Open) {
     settings.size = std::mem::size_of::<cef::cef_browser_settings_t>();
     settings.windowless_frame_rate = 60;
     settings.background_color = 0xff15_1327;
-    // SAFETY: on the UI thread after the context exists; the client's
-    // reference goes to CEF.
+    // A context without a folder of its own: the page's cookies, storage,
+    // history and caches stay in memory and go with the helper.
+    let mut memory: cef::cef_request_context_settings_t = zeroed();
+    memory.size = std::mem::size_of::<cef::cef_request_context_settings_t>();
+    // SAFETY: on the UI thread after the context exists; the settings are
+    // lent for the call and the new context's reference is ours.
+    let context = unsafe {
+        Ref::adopt((lib().cef_request_context_create_context)(
+            &memory,
+            std::ptr::null_mut(),
+        ))
+    };
+    // SAFETY: as above; the client's and the context's references go to CEF.
     let created = unsafe {
         (lib().cef_browser_host_create_browser)(
             &window,
@@ -1050,7 +1061,7 @@ fn create(open: wire::Open) {
             &url.cef(),
             &settings,
             std::ptr::null_mut(),
-            std::ptr::null_mut(),
+            context.map_or(std::ptr::null_mut(), Ref::into_raw),
         )
     };
     if created == 0 {

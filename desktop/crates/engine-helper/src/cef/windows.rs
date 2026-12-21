@@ -7947,6 +7947,10 @@ pub struct Library {
         value: *const cef_string_t,
     ) -> ::std::os::raw::c_int,
     pub cef_string_multimap_free: unsafe extern "C" fn(map: cef_string_multimap_t),
+    pub cef_request_context_create_context: unsafe extern "C" fn(
+        settings: *const _cef_request_context_settings_t,
+        handler: *mut _cef_request_context_handler_t,
+    ) -> *mut cef_request_context_t,
     pub cef_browser_host_create_browser: unsafe extern "C" fn(
         windowInfo: *const cef_window_info_t,
         client: *mut _cef_client_t,
@@ -8025,6 +8029,9 @@ impl Library {
         let cef_string_multimap_free = __library
             .get(b"cef_string_multimap_free\0")
             .map(|sym| *sym)?;
+        let cef_request_context_create_context = __library
+            .get(b"cef_request_context_create_context\0")
+            .map(|sym| *sym)?;
         let cef_browser_host_create_browser = __library
             .get(b"cef_browser_host_create_browser\0")
             .map(|sym| *sym)?;
@@ -8052,6 +8059,7 @@ impl Library {
             cef_string_multimap_value,
             cef_string_multimap_append,
             cef_string_multimap_free,
+            cef_request_context_create_context,
             cef_browser_host_create_browser,
             cef_currently_on,
             cef_post_task,
@@ -8133,6 +8141,13 @@ impl Library {
     }
     pub unsafe fn cef_string_multimap_free(&self, map: cef_string_multimap_t) {
         (self.cef_string_multimap_free)(map)
+    }
+    pub unsafe fn cef_request_context_create_context(
+        &self,
+        settings: *const _cef_request_context_settings_t,
+        handler: *mut _cef_request_context_handler_t,
+    ) -> *mut cef_request_context_t {
+        (self.cef_request_context_create_context)(settings, handler)
     }
     pub unsafe fn cef_browser_host_create_browser(
         &self,
