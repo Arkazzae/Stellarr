@@ -655,6 +655,15 @@ mod tests {
     #[test]
     fn the_send_button_offers_the_webs_presets_and_the_picker() {
         let mut scene = scene(1280);
+        // A reader hears that the button opens a menu, closed for now.
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let send = tree
+            .items
+            .iter()
+            .find(|i| *i.target() == Target::Shell(Control::Send));
+        let send = send.expect("the send button");
+        assert_eq!(send.node.has_popup(), Some(accesskit::HasPopup::Menu));
+        assert_eq!(send.node.is_expanded(), Some(false));
         let send = scene.geometry.send;
         scene.event(Event::Move(send.x + 4, send.y + 4), 0);
         scene.event(Event::Secondary, 0);

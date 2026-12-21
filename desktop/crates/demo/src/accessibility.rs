@@ -1,7 +1,7 @@
 //! An allowlist of semantics for the current foreground surface. Never scrape
 //! draw commands: they also contain background panels, secrets and drafts.
 use super::*;
-use accesskit::{Action as Request, Live, Node, Role, Toggled};
+use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use chat_ops::ActivityLayer;
 
 pub(super) fn fresh_scope() -> u64 {
@@ -739,6 +739,12 @@ impl ChatScene {
                     if let Some((count, rest)) = self.waiting_words() {
                         node.set_description(format!("{count} {rest}"))
                     }
+                }
+                // Web: the send button offers its menu wherever the field
+                // can schedule; open, the menu is all a reader is given.
+                Send if self.channel_schedules() => {
+                    node.set_has_popup(HasPopup::Menu);
+                    node.set_expanded(false);
                 }
                 _ => {}
             }

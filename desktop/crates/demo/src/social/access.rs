@@ -6,7 +6,7 @@ use super::*;
 use crate::accessibility::{Snapshot, Target, public_text};
 use crate::chat_ops::ActivityLayer;
 use crate::chat_ops::agenda::picker::Part;
-use accesskit::{Live, Node, Role, Toggled};
+use accesskit::{HasPopup, Live, Node, Role, Toggled};
 
 /// Icon buttons carry a glyph name where a label would be; it is never read.
 fn glyph(label: &str) -> bool {
@@ -137,6 +137,12 @@ impl ChatScene {
                     node.add_action(accesskit::Action::Click);
                 }
                 Button::Refused(_) => node.set_description(web!("voiceError.titleEncryption")),
+                // Web: the send button offers its menu wherever the field
+                // can schedule; open, the menu is all a reader is given.
+                Button::Submit if self.dm_schedule_place().is_some() => {
+                    node.set_has_popup(HasPopup::Menu);
+                    node.set_expanded(false);
+                }
                 Button::Footer(c) => {
                     if let Some((_, Some(about))) = self.footer_words(*c) {
                         node.set_description(about)

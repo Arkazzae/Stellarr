@@ -527,6 +527,15 @@ mod tests {
         scene.event(Event::Secondary, 0);
         assert!(scene.dm_menu().is_none());
         scene.event(Event::Text("Później".into()), 0);
+        // A reader hears that the button opens a menu, closed for now.
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let submit = tree
+            .items
+            .iter()
+            .find(|i| i.node.label() == Some(web!("composer.send")))
+            .expect("the send button");
+        assert_eq!(submit.node.has_popup(), Some(accesskit::HasPopup::Menu));
+        assert_eq!(submit.node.is_expanded(), Some(false));
         let send = row(&scene).send.unwrap();
         scene.event(Event::Move(send.x + 4, send.y + 4), 0);
         scene.event(Event::Secondary, 0);
