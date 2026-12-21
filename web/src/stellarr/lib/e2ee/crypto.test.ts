@@ -6,7 +6,7 @@ import { decryptFile, encryptFile, OPAQUE_TYPE, shownType } from "./attachment";
 import { bytesOf, concatBytes, fromBase64, toBase64, utf8 } from "./bytes";
 import { deriveFrameKey, keyIdOf, openFrame, parseFrame, sealFrame } from "@/lib/voice/e2ee/sframe";
 
-import { importEpochKey, newEpochKey, openEpochKey, unwrapEpochKey, wrapEpochKey } from "./epoch";
+import { deriveAccountEpoch, importEpochKey, newEpochKey, unwrapEpochMaterial, wrapEpochKey } from "./epoch";
 import { exportPrivateKey, exportPublicKey, generateKeyPair, privateKeyMatches } from "./keys";
 import { decryptPayload, encryptPayload, parsePayload, type MessagePayload } from "./message";
 import { derivePinKeys, openBackup, sealBackup, verifierOf } from "./pin";
@@ -17,6 +17,7 @@ const EPOCH = "4f2a8c7e-1b3d-4e5f-8a9b-0c1d2e3f4a5b";
 const RECIPIENT = "9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4";
 const AUTHOR = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const OTHER = "6f5e4d3c-2b1a-4f9e-8d7c-6b5a4f3e2d1c";
+const MESSAGE = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
 const FEW_ITERATIONS = 1_000;
 
 const flip = (bytes: Uint8Array, at = 0) => {
@@ -25,58 +26,67 @@ const flip = (bytes: Uint8Array, at = 0) => {
   return copy;
 };
 
-describe("epoch key wrapping", () => {
+describe("epochs", () => {
   const context = { conversationId: CONVERSATION, epochId: EPOCH, recipientKeyId: RECIPIENT };
 
-  it("opens for the recipient's private key and yields a key that decrypts what the raw key sealed", async () => {
-    const recipient = await generateKeyPair(false);
-    const raw = newEpochKey();
-    const envelope = await wrapEpochKey(raw, await exportPublicKey(recipient.publicKey), context);
-    const opened = await unwrapEpochKey(envelope, recipient.privateKey, context);
+  /** Both people, and the seed sealed with the other's public key to each, as a sender makes an epoch. */
+  async function epoch() {
+    const [left, right] = await Promise.all([generateKeyPair(false), generateKeyPair(false)]);
+    const people = await Promise.all(
+      [[left, AUTHOR], [right, OTHER]].map(async ([pair, userId]) => ({
+        userId: userId as string,
+        privateKey: (pair as CryptoKeyPair).privateKey,
+        publicKey: await exportPublicKey((pair as CryptoKeyPair).publicKey),
+      })),
+    );
+    const [a, b] = people as [(typeof people)[number], (typeof people)[number]];
+    const seed = newEpochKey();
+    const sealedTo = (to: typeof a, other: typeof a) =>
+      wrapEpochKey(concatBytes(seed, other.publicKey), to.publicKey, { ...context, recipientKeyId: to.userId });
+    return { a, b, seed, envelopes: [await sealedTo(a, b), await sealedTo(b, a)] as const };
+  }
+
+  it("gives both people the same key from the seed sealed to each, and neither form leaves", async () => {
+    const { a, b, envelopes } = await epoch();
+    const where = { conversationId: CONVERSATION, epochId: EPOCH };
+    const fromA = await unwrapEpochMaterial(envelopes[0], a.privateKey, where);
+    const fromB = await unwrapEpochMaterial(envelopes[1], b.privateKey, where);
+    expect(toBase64(fromA.slice(32))).toBe(toBase64(b.publicKey));
+    const forA = await deriveAccountEpoch(fromA.slice(0, 32), a, { userId: b.userId, publicKey: fromA.slice(32) }, CONVERSATION, EPOCH);
+    const forB = await deriveAccountEpoch(fromB.slice(0, 32), b, { userId: a.userId, publicKey: fromB.slice(32) }, CONVERSATION, EPOCH);
+    expect([forA.key.extractable, forA.callBase.extractable]).toEqual([false, false]);
 
     const payload: MessagePayload = { v: 1, text: "ok", attachments: [] };
-    const message = { conversationId: CONVERSATION, epochId: EPOCH, authorId: AUTHOR };
-    const sealed = await encryptPayload(await importEpochKey(raw), message, payload);
-    expect(await decryptPayload(opened.key, message, sealed.iv, sealed.ciphertext)).toEqual(payload);
-  });
-
-  it("yields the call base the raw key's call frames are keyed from, and neither form leaves", async () => {
-    const recipient = await generateKeyPair(false);
-    const raw = newEpochKey();
-    const envelope = await wrapEpochKey(raw, await exportPublicKey(recipient.publicKey), context);
-    const { key, callBase } = await unwrapEpochKey(envelope, recipient.privateKey, context);
-    expect([key.extractable, callBase.extractable]).toEqual([false, false]);
+    const message = { conversationId: CONVERSATION, epochId: EPOCH, authorId: AUTHOR, messageId: MESSAGE };
+    const sealed = await encryptPayload(forA.key, message, payload);
+    expect(await decryptPayload(forB.key, message, sealed.iv, sealed.ciphertext)).toEqual(payload);
 
     const kid = keyIdOf(1, new Uint8Array(6));
     const frame = { epochId: EPOCH, conversationId: CONVERSATION, senderId: AUTHOR };
-    const fromRaw = await deriveFrameKey((await openEpochKey(raw)).callBase, frame, kid, "encrypt");
-    const fromEnvelope = await deriveFrameKey(callBase, frame, kid, "decrypt");
-    expect([...fromEnvelope.salt]).toEqual([...fromRaw.salt]);
-    const sealed = await sealFrame(fromRaw, kid, 0, utf8("głos"), 0);
-    expect(new TextDecoder().decode(await openFrame(fromEnvelope, parseFrame(sealed)!, sealed))).toBe("głos");
+    const sending = await deriveFrameKey(forA.callBase, frame, kid, "encrypt");
+    const receiving = await deriveFrameKey(forB.callBase, frame, kid, "decrypt");
+    expect([...receiving.salt]).toEqual([...sending.salt]);
+    const sealedFrame = await sealFrame(sending, kid, 0, utf8("głos"), 0);
+    expect(new TextDecoder().decode(await openFrame(receiving, parseFrame(sealedFrame)!, sealedFrame))).toBe("głos");
   });
 
   it("does not open for another key, in another conversation or epoch, or once changed", async () => {
-    const recipient = await generateKeyPair(false);
-    const stranger = await generateKeyPair(false);
-    const envelope = await wrapEpochKey(newEpochKey(), await exportPublicKey(recipient.publicKey), context);
+    const { a, b, envelopes } = await epoch();
+    const [envelope] = envelopes;
+    const where = { conversationId: CONVERSATION, epochId: EPOCH };
 
-    await expect(unwrapEpochKey(envelope, stranger.privateKey, context)).rejects.toThrow();
+    await expect(unwrapEpochMaterial(envelope, b.privateKey, where)).rejects.toThrow();
+    await expect(unwrapEpochMaterial(envelope, a.privateKey, { ...where, conversationId: OTHER })).rejects.toThrow();
+    await expect(unwrapEpochMaterial(envelope, a.privateKey, { ...where, epochId: OTHER })).rejects.toThrow();
+    await expect(unwrapEpochMaterial({ ...envelope, recipientKeyId: OTHER }, a.privateKey, where)).rejects.toThrow();
     await expect(
-      unwrapEpochKey(envelope, recipient.privateKey, { ...context, conversationId: OTHER }),
-    ).rejects.toThrow();
-    await expect(unwrapEpochKey(envelope, recipient.privateKey, { ...context, epochId: OTHER })).rejects.toThrow();
-    await expect(
-      unwrapEpochKey({ ...envelope, recipientKeyId: OTHER }, recipient.privateKey, context),
-    ).rejects.toThrow();
-    await expect(
-      unwrapEpochKey({ ...envelope, ciphertext: flip(envelope.ciphertext) }, recipient.privateKey, context),
+      unwrapEpochMaterial({ ...envelope, ciphertext: flip(envelope.ciphertext) }, a.privateKey, where),
     ).rejects.toThrow();
   });
 });
 
 describe("message encryption", () => {
-  const context = { conversationId: CONVERSATION, epochId: EPOCH, authorId: AUTHOR };
+  const context = { conversationId: CONVERSATION, epochId: EPOCH, authorId: AUTHOR, messageId: MESSAGE };
   const payload: MessagePayload = {
     v: 1,
     text: "login: klub.kajakowy",
@@ -91,13 +101,36 @@ describe("message encryption", () => {
     expect(opened.attachments[0]).toMatchObject({ id: "u-1", name: "a_b.png", width: 2 });
   });
 
-  it("refuses another epoch key, another author or conversation, and changed bytes", async () => {
+  it("binds conversation|epoch|author|message as UTF-8, and nothing else opens it", async () => {
+    const raw = newEpochKey();
+    const key = await importEpochKey(raw);
+    const iv = new Uint8Array(12).fill(4);
+    const plain = utf8(JSON.stringify(payload));
+    // Sealed here without the module, with the associated data spelled out.
+    const ciphertext = bytesOf(
+      await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv, additionalData: utf8(`${CONVERSATION}|${EPOCH}|${AUTHOR}|${MESSAGE}`) },
+        key,
+        plain,
+      ),
+    );
+    expect((await decryptPayload(key, context, iv, ciphertext)).text).toBe(payload.text);
+    // The three parts it had before, without the message, open nothing.
+    const before = bytesOf(
+      await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8(`${CONVERSATION}|${EPOCH}|${AUTHOR}`) }, key, plain),
+    );
+    await expect(decryptPayload(key, context, iv, before)).rejects.toThrow();
+  });
+
+  it("refuses another epoch key, another author, message or conversation, and changed bytes", async () => {
     const key = await importEpochKey(newEpochKey());
     const sealed = await encryptPayload(key, context, payload);
     await expect(
       decryptPayload(await importEpochKey(newEpochKey()), context, sealed.iv, sealed.ciphertext),
     ).rejects.toThrow();
     await expect(decryptPayload(key, { ...context, authorId: OTHER }, sealed.iv, sealed.ciphertext)).rejects.toThrow();
+    await expect(decryptPayload(key, { ...context, messageId: OTHER }, sealed.iv, sealed.ciphertext)).rejects.toThrow();
+    await expect(decryptPayload(key, { ...context, epochId: OTHER }, sealed.iv, sealed.ciphertext)).rejects.toThrow();
     await expect(
       decryptPayload(key, { ...context, conversationId: OTHER }, sealed.iv, sealed.ciphertext),
     ).rejects.toThrow();

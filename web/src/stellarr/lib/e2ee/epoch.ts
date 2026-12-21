@@ -2,13 +2,14 @@ import { bytesOf, randomBytes, toBase64, utf8, type Bytes } from "./bytes";
 import { agree, exportPublicKey, generateKeyPair, importPublicKey } from "./keys";
 
 /**
- * Wrapping one epoch key for one recipient key (a device or an account).
+ * Epochs: a seed sealed to each of the two account keys, from which each side
+ * derives the epoch key with the other's public key.
  *
- * An ephemeral X25519 pair agrees a secret with the recipient's public key;
- * HKDF turns it into a key bound to the conversation, the epoch and the
- * recipient, and AES-GCM seals the epoch key with the same three as its
- * associated data. An envelope therefore opens only for the key it names, in
- * the conversation and epoch it names.
+ * An envelope: an ephemeral X25519 pair agrees a secret with the recipient's
+ * public key; HKDF turns it into a key bound to the conversation, the epoch
+ * and the recipient, and AES-GCM seals the material with the same three as
+ * its associated data. An envelope therefore opens only for the key it names,
+ * in the conversation and epoch it names.
  */
 
 export interface WrapContext {
@@ -95,7 +96,7 @@ export async function wrapEpochKey(
   };
 }
 
-/** Opens the envelope. Its caller validates the payload for the epoch version. */
+/** Opens the envelope. Its caller checks the material: the seed and the other person's public key. */
 export async function unwrapEpochMaterial(
   envelope: SealedEnvelope,
   privateKey: CryptoKey,
@@ -114,18 +115,7 @@ export async function unwrapEpochMaterial(
   return raw;
 }
 
-/** Legacy epochs carry their traffic key directly. Only used to read history. */
-export async function unwrapEpochKey(
-  envelope: SealedEnvelope,
-  privateKey: CryptoKey,
-  context: Omit<WrapContext, "recipientKeyId">,
-): Promise<OpenedEpoch> {
-  const raw = await unwrapEpochMaterial(envelope, privateKey, context);
-  if (raw.length !== EPOCH_KEY_LENGTH) throw new Error("An epoch key is 32 bytes.");
-  return openEpochKey(raw);
-}
-
-/** V2 envelopes carry a salt and the other participant's public key. Even a
+/** The envelope carries a salt and the other participant's public key. Even a
  * server supplying its own salt cannot know the traffic key of a verified pair. */
 export async function deriveAccountEpoch(
   seed: Bytes,

@@ -18,9 +18,11 @@ use crate::values::{Id, Timestamp};
 pub const ACCOUNT: &str = "account";
 pub const DEVICE: &str = "device";
 pub const X25519: &str = "x25519";
+/// The one kind of epoch there is: bound to both account keys.
+pub const EPOCH_VERSION: u8 = 2;
 
-/// The most devices an account holds keys in at once. Every epoch is wrapped
-/// for each of them, so the bound keeps an epoch within reach of a request.
+/// The most devices an account holds keys in at once. Every epoch names each
+/// of them, so the bound keeps an epoch within reach of a request.
 pub const MAX_ACTIVE_DEVICES: i64 = 100;
 /// Wrong PINs after which the backup is deleted.
 pub const MAX_FAILED_ATTEMPTS: i32 = 10;
@@ -449,9 +451,12 @@ impl Envelope {
     }
 }
 
+/// An epoch: a seed sealed to both account keys, from which each side derives
+/// the key with the other's public key, and the devices it was made for. A
+/// device's row carries no secret; it only says that the epoch was made while
+/// that device took part.
 #[derive(Debug, Clone)]
 pub struct Epoch {
-    pub version: u8,
     pub id: Id,
     pub conversation: Id,
     pub sequence: i32,
@@ -482,7 +487,7 @@ impl Epoch {
             ))
         });
         EpochDto {
-            version: self.version,
+            version: EPOCH_VERSION,
             id: self.id,
             sequence: self.sequence,
             previous_epoch_id: self.previous,
@@ -501,7 +506,6 @@ impl Epoch {
 
 fn read_epoch(row: &Row<'_>) -> rusqlite::Result<Epoch> {
     Ok(Epoch {
-        version: if row.get::<_, bool>(6)? { 2 } else { 1 },
         id: row.get(0)?,
         conversation: row.get(1)?,
         sequence: row.get(2)?,
@@ -513,7 +517,7 @@ fn read_epoch(row: &Row<'_>) -> rusqlite::Result<Epoch> {
 }
 
 const EPOCH_COLUMNS: &str =
-    "\"Id\", \"ConversationId\", \"Sequence\", \"PreviousEpochId\", \"CreatedById\", \"CreatedAt\", EXISTS(SELECT 1 FROM AccountBoundEpochs WHERE EpochId = EncryptionEpochs.Id)";
+    "\"Id\", \"ConversationId\", \"Sequence\", \"PreviousEpochId\", \"CreatedById\", \"CreatedAt\"";
 
 /// The envelopes of an epoch in the order the rows are keyed.
 fn envelopes_of(connection: &Connection, epoch: Id) -> rusqlite::Result<Vec<Envelope>> {
@@ -594,9 +598,6 @@ pub fn insert_epoch(connection: &Connection, epoch: &Epoch) -> rusqlite::Result<
             epoch.created_at
         ],
     )?;
-    if epoch.version == 2 {
-        connection.execute("INSERT INTO AccountBoundEpochs (EpochId) VALUES (?1)", [epoch.id])?;
-    }
     for envelope in &epoch.envelopes {
         connection.execute(
             "INSERT INTO \"EncryptionEnvelopes\" (\"EpochId\", \"RecipientKeyId\", \"RecipientUserId\", \"RecipientKind\",

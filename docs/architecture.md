@@ -65,7 +65,7 @@ flowchart LR
     Seed["Random 32-byte salt in two account envelopes"] --> KDF["HKDF-SHA256"]
     Shared --> KDF
     KDF --> Epoch["256-bit Conversation Epoch Key"]
-    Epoch -->|"AES-256-GCM (AAD: conv|epoch|author)"| DM["DM Text & File Keys"]
+    Epoch -->|"AES-256-GCM (AAD: conv|epoch|author|message)"| DM["DM Text & File Keys"]
     Epoch -->|"HKDF -> SFrame AES-256-GCM"| Call["Opus / VP8 / VP9 Frames"]
 ```
 
@@ -74,7 +74,9 @@ flowchart LR
 - **Mutual activation & safety codes:** Transitions `off` → `requested` → `on` only when both peers confirm. Participants verify identities via a 60-digit safety code (`SHA-256` over `stellarr/e2ee/safety/v1`, sorted user UUIDs, and account public keys).
 - **1:1 media encryption:** Calls seal Opus, VP8, and VP9 frames in a WebRTC Encoded Transform worker (`SFrame`) while `stellarr-media` forwards opaque ciphertext; see [End-to-end encrypted calls](./stellarr-media.md#end-to-end-encrypted-calls).
 
-For each v2 epoch the sender seals the salt and the other participant’s public key to each account with the existing ephemeral X25519 envelope. HKDF binds the shared account secret and salt to the protocol version, conversation, epoch and both user IDs and public keys. Clients compare the identities with the locally confirmed safety code before sending. New devices recover their account keys with their recovery code. Legacy epochs remain readable. Both participants must update their clients for all new encrypted traffic to use v2. Once a conversation has a v2 epoch, the API rejects new legacy epochs even after the participants toggle encryption. Verification is local to each browser. A previously authorized device that retains the account private key must be treated as an account-key compromise.
+For each epoch the sender seals the salt and the other participant’s public key to each account with an ephemeral X25519 envelope. HKDF binds the shared account secret and salt to the protocol version, conversation, epoch and both user IDs and public keys. Devices are named in the epoch without an envelope. The API accepts only this kind of epoch (`version: 2`), and clients open no other. Clients compare the identities with the locally confirmed safety code before sending. New devices recover their account keys with their recovery code. Verification is local to each browser.
+
+Each message's associated data is `conversationId|epochId|authorId|messageId` in UTF-8, all lowercase hyphenated UUIDs. The message ID is the `clientMessageId` the author picked before encrypting. The API requires it on encrypted posts in that spelling, keeps it as the message ID, and answers a repeat from the same author with the message stored first. Clients decrypt under the ID the API returns, so a ciphertext replayed under another ID does not open. Within a session a client reads one copy per ID and shows any other copy as unreadable. The server still controls which messages are delivered, their order and their timestamps. Direct messages have no edits or replies, and encrypted conversations do not accept scheduled messages. A previously authorized device that retains the account private key must be treated as an account-key compromise.
 
 This protects against a server that alters the device directory or supplies its own epoch material. It assumes trusted client code and private account keys. For a current backup, the database and instance recovery key still leave a randomly generated 256-bit user secret to guess. A legacy backup remains susceptible to offline PIN guessing if its holder also has the outer key, or if the backup predates outer encryption. Migration rotates the active account identity and retains its predecessor inside the new backup for historical decryption. Previously verified peers must compare the new safety code.
 

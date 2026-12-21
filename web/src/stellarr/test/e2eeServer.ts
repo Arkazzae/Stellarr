@@ -16,8 +16,10 @@ import { fromBase64, sameBytes, toBase64 } from "@/lib/e2ee/bytes";
 /**
  * The encryption routes of the contract, kept in memory for one conversation
  * between two people, with the checks the server makes: coverage of every
- * active key, the current epoch, the switch, the PIN attempts. Protocol tests
- * run real clients against it; `failNext` makes one call refuse once.
+ * active key, the current epoch, the switch, the PIN attempts, and a message
+ * kept under the id its author picked. Protocol tests run real clients against
+ * it; `failNext` makes one call refuse once, `loseNextAnswer` makes one go
+ * through and its answer never arrive.
  */
 
 const WHEN = "2026-11-18T10:00:00.000Z";
@@ -66,6 +68,7 @@ export class FakeEncryptionServer {
   readonly uploads = new Map<string, ArrayBuffer>();
   readonly calls: { method: Method; userId: string; input?: unknown }[] = [];
   private readonly failures = new Map<Method, ApiError[]>();
+  private readonly lost = new Set<Method>();
 
   constructor(first: string, second: string) {
     for (const [name, userId] of [[first, id()], [second, id()]] as const) {
@@ -80,6 +83,10 @@ export class FakeEncryptionServer {
 
   failNext(method: Method, error: ApiError): void {
     this.failures.set(method, [...(this.failures.get(method) ?? []), error]);
+  }
+
+  loseNextAnswer(method: Method): void {
+    this.lost.add(method);
   }
 
   turnOn(): void {
@@ -136,7 +143,9 @@ export class FakeEncryptionServer {
       const queued = this.failures.get(method);
       const failure = queued?.shift();
       if (failure !== undefined) throw failure;
-      return run();
+      const answer = await run();
+      if (this.lost.delete(method)) throw new ApiError("network", "network", 0);
+      return answer;
     };
     const person = () => this.person(userId);
     const ownDevice = (device: Person["devices"][number]): OwnDevice => ({
@@ -320,6 +329,13 @@ export class FakeEncryptionServer {
         }),
       sendEncryptedDirectMessage: (_conversationId, input) =>
         call("sendEncryptedDirectMessage", input, () => {
+          // A retry of a send that went through is answered with what was
+          // stored first; the id is nobody else's to take.
+          const sent = this.messages.find((message) => message.id === input.clientMessageId);
+          if (sent !== undefined) {
+            if (sent.author.id !== userId || sent.channelId !== this.conversationId) throw problem(409, "conflict");
+            return sent;
+          }
           if (this.encryption.state !== "on") throw problem(409, "encryption-off", { encryption: this.encryption });
           if (input.encrypted.epochId !== this.encryption.currentEpochId) {
             throw problem(409, "epoch-not-current", { currentEpochId: this.encryption.currentEpochId });
@@ -328,7 +344,7 @@ export class FakeEncryptionServer {
           const coverage = this.coverageOf(current?.epoch.recipients.map((key) => key.keyId) ?? []);
           if (coverage.missing.length > 0 || coverage.extra.length > 0) throw problem(409, "epoch-outdated", coverage);
           const message: Message = {
-            id: id(),
+            id: input.clientMessageId,
             channelId: this.conversationId,
             author: { id: userId, displayName: person().name },
             content: "",

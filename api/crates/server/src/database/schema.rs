@@ -78,6 +78,9 @@ const MIGRATIONS: &[Step] = &[
         include_str!("../activities/schema.sql"),
     )),
     Step::Sql(include_str!("../encryption/key_backups.sql")),
+    // Marked the epochs bound to both account keys while another kind could
+    // still be made. Every epoch is of that kind now and nothing reads or
+    // writes the table; the step stays because steps are counted by place.
     Step::Sql(
         "CREATE TABLE IF NOT EXISTS AccountBoundEpochs (
         EpochId TEXT PRIMARY KEY REFERENCES EncryptionEpochs(Id) ON DELETE CASCADE

@@ -675,6 +675,50 @@ async fn while_encryption_is_on_plain_text_is_refused_and_ciphertext_is_stored_a
 }
 
 #[tokio::test]
+async fn an_encrypted_message_is_read_everywhere_under_the_id_its_author_picked() {
+    let t = trio().await;
+    let conversation = open_with(&t.ada.client, &t.ben).await;
+    let sealed = seal(&t, &conversation);
+    let mut ben = HubClient::connect(t.server.address(), &cookie(&t.ben)).await;
+    ben.quiet_for(QUIET).await;
+
+    // Readers bind the id into what they decrypt, so it is the one the author
+    // sealed: the answer, the row, both histories and the event all carry it.
+    let client_id = Id::random();
+    let body = json!({ "clientMessageId": client_id, "encrypted": encrypted(sealed.epoch, 12, 40) });
+    let posted = send(&t.ada.client, &conversation, body.clone()).await;
+    assert_eq!(posted.status, 201, "{}", posted.text());
+    assert_eq!(posted.header("location"), Some(format!("/api/social/conversations/{conversation}/messages/{client_id}").as_str()));
+    let message: Value = posted.json();
+    assert_eq!(message["id"], client_id.to_string());
+    let stored: Id = t
+        .server
+        .database()
+        .query_row("SELECT \"Id\" FROM \"DirectMessages\" WHERE \"EncryptedEpochId\" IS NOT NULL", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored, client_id);
+    for reader in [&t.ada.client, &t.ben.client] {
+        let page = history(reader, &conversation, "").await;
+        let read: Vec<&Value> = page["messages"].as_array().unwrap().iter().filter(|m| !m["encrypted"].is_null()).collect();
+        assert_eq!(read, [&message]);
+    }
+    assert_eq!(ben.event("DirectMessageCreated").await, message);
+
+    // The id stays this one message's: a retry is answered with what was
+    // stored first, whatever it was encrypted with this time; another author,
+    // or the same author in another conversation, cannot take it.
+    let retry = send(&t.ada.client, &conversation, json!({ "clientMessageId": client_id, "encrypted": encrypted(sealed.epoch, 12, 64) })).await;
+    assert_eq!(retry.status, 200);
+    assert_eq!(retry.json::<Value>(), message);
+    let taken = |response: crate::support::Response| (response.status.as_u16(), response.text().is_empty());
+    assert_eq!(taken(send(&t.ben.client, &conversation, body.clone()).await), (409, true));
+    let other = open_with(&t.ada.client, &t.cyd).await;
+    assert_eq!(taken(send(&t.ada.client, &other, body.clone()).await), (409, true));
+    assert_eq!(count(&t.server, "SELECT COUNT(*) FROM \"DirectMessages\" WHERE \"EncryptedEpochId\" IS NOT NULL"), 1);
+    assert_eq!(events_named(&t.server, "DirectMessageCreated").iter().filter(|e| e["payload"]["id"] == client_id.to_string()).count(), 1);
+}
+
+#[tokio::test]
 async fn an_encrypted_message_is_bounded_at_every_length() {
     let t = trio().await;
     let conversation = open_with(&t.ada.client, &t.ben).await;
@@ -692,10 +736,12 @@ async fn an_encrypted_message_is_bounded_at_every_length() {
             assert_eq!(response.json::<Value>()["errors"]["encrypted"][0], "An encrypted message needs an identifier, a valid ciphertext and no plain text.");
         }
     }
-    // No identifier, plain text beside the ciphertext, a missing part.
+    // No identifier, one spelled otherwise than the server answers with,
+    // plain text beside the ciphertext, a missing part.
     let good = encrypted(sealed.epoch, 12, 40);
     for body in [
         json!({ "encrypted": good }),
+        json!({ "clientMessageId": Id::random().to_string().to_uppercase(), "encrypted": good }),
         json!({ "clientMessageId": Id::random(), "content": "x", "encrypted": good }),
         json!({ "clientMessageId": Id::random(), "encrypted": { "iv": b64(&[1u8; 12]), "ciphertext": b64(&[1u8; 40]) } }),
         json!({ "clientMessageId": Id::random(), "encrypted": { "epochId": sealed.epoch, "ciphertext": b64(&[1u8; 40]) } }),

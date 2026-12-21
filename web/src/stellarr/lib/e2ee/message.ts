@@ -41,15 +41,26 @@ export interface MessagePayload {
   attachments: PayloadAttachment[];
 }
 
+/**
+ * What a message is bound to besides its key. Each is an id in the lower-case
+ * hyphenated spelling the server answers with, and none can hold a `|`, so
+ * the four joined by `|` name one message and no other.
+ */
 export interface MessageContext {
   conversationId: string;
   epochId: string;
   /** The author's user id: a message cannot be replayed as someone else's. */
   authorId: string;
+  /**
+   * The id the author picked for the message, which the server keeps as its
+   * id: a message cannot be delivered again as another one.
+   */
+  messageId: string;
 }
 
+/** `conversation|epoch|author|message`, as UTF-8. */
 const messageData = (context: MessageContext) =>
-  utf8(`${context.conversationId}|${context.epochId}|${context.authorId}`);
+  utf8(`${context.conversationId}|${context.epochId}|${context.authorId}|${context.messageId}`);
 
 export async function encryptPayload(
   epochKey: CryptoKey,
