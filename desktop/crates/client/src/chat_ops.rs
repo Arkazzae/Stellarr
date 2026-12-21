@@ -99,6 +99,9 @@ pub enum Op {
     Emoji(String),
     React(String, String, bool),
     Pin(String, bool),
+    /// Deletes a message: your own, as a moderator anyone's, or a bot's
+    /// reply to your command. The server decides; the answer says.
+    Remove(String),
     Vote(String, Vec<u32>),
     End(String),
     Reply(String, String, String),
@@ -530,6 +533,7 @@ pub(crate) async fn run(
     let target = match &op {
         Op::React(id, ..)
         | Op::Pin(id, _)
+        | Op::Remove(id)
         | Op::Vote(id, _)
         | Op::End(id)
         | Op::Reply(id, ..)
@@ -693,6 +697,11 @@ pub(crate) async fn run(
                     .ok_or(INVALID)?,
                 Some(add),
             );
+            return Ok(ResultView::Done);
+        }
+        Op::Remove(id) => {
+            api.delete(&id).await?;
+            cache.delete(&id);
             return Ok(ResultView::Done);
         }
         Op::Pin(id, add) => {
