@@ -654,14 +654,18 @@ impl ChatScene {
         let mut f = Flow::new(x + 24, 24 - a.step_scroll, w.saturating_sub(48));
         let (fx, fw) = (f.x, f.w);
         let title = |f: &mut Flow, text: &str| {
+            f.list.push(Piece::Said(Said::Title, text.to_owned()));
             f.y = f.para(fx, f.y, fw, text, 18, INK) + 8;
         };
         let lead = |f: &mut Flow, text: &str| {
+            f.list.push(Piece::Said(Said::Lead, text.to_owned()));
             f.y = f.para(fx, f.y, fw, text, 14, BODY) + 14;
         };
         let error = |f: &mut Flow, text: Option<&'static str>| {
             if let Some(text) = text {
-                f.y = f.para(fx, f.y, fw, language::worker_message(text), 13, RED) + 10;
+                let text = language::worker_message(text);
+                f.list.push(Piece::Said(Said::Problem, text.to_owned()));
+                f.y = f.para(fx, f.y, fw, text, 13, RED) + 10;
             }
         };
         let field = |f: &mut Flow, i: usize, hint: &str| {

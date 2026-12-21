@@ -31,6 +31,9 @@ pub(super) enum Target {
     Social(usize),
     /// Words read beside the controls, never pressed.
     Read,
+    /// A step of a security change over the sheet, and its control by position.
+    SecurityStep,
+    SecurityStepControl(usize),
 }
 
 #[derive(PartialEq)]
@@ -152,6 +155,9 @@ impl Item {
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
             (Target::MenuStop(k), None, Some(chat)) => return chat.menu_focus(*k),
             (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
+            (Target::SecurityStepControl(k), None, Some(chat)) => {
+                return chat.security_step_focus(*k);
+            }
             (Target::Shell(c), None, Some(chat))
                 if chat.stage_panel() && chat.shell.menu.is_none() =>
             {

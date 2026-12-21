@@ -9,6 +9,10 @@ use accesskit::{Live, Role, Toggled};
 
 impl ChatScene {
     pub(crate) fn accessible_settings(&self, tree: &mut Snapshot) {
+        // A step of a security change holds the sheet; only the step is read.
+        if self.accessible_security_step(tree) {
+            return;
+        }
         let a = &self.appearance;
         let l = self.settings_layout();
         let mut dialog = accesskit::Node::new(Role::Dialog);
@@ -16,8 +20,20 @@ impl ChatScene {
         dialog.set_description(a.page.labels().0);
         tree.plain(Access::Settings, l.dialog, dialog);
         for (k, item) in l.items.iter().enumerate() {
-            let (role, name) = self.setting_role(item.target, item.label);
             let focused = a.focus == Some(item.target);
+            // The security panes name their controls from what they drew.
+            if let Target::Slot(Page::Security | Page::Sessions, id) = item.target
+                && self.accessible_security_control(
+                    tree,
+                    Access::Setting(k),
+                    item.rect,
+                    id,
+                    focused,
+                )
+            {
+                continue;
+            }
+            let (role, name) = self.setting_role(item.target, item.label);
             let node = tree.control(Access::Setting(k), item.rect, role, name, focused);
             match item.target {
                 Target::Nav(_) => node.set_selected(self.setting_active(item.target)),
@@ -83,9 +99,13 @@ impl ChatScene {
         } else {
             None
         };
-        if let Some(text) = a.error.or(a.profile.error).or(status) {
+        // The security panes say on top whether a change was done or refused.
+        let note = self.security_note();
+        let said = note.map(|(_, text)| text);
+        if let Some(text) = a.error.or(a.profile.error).or(status).or(said) {
             let mut node = accesskit::Node::new(Role::Status);
-            node.set_live(if a.error.is_some() || a.profile.blocked {
+            let refused = note.is_some_and(|(bad, _)| bad);
+            node.set_live(if a.error.is_some() || a.profile.blocked || refused {
                 Live::Assertive
             } else {
                 Live::Polite

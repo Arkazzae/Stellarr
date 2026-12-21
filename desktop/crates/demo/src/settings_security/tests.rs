@@ -468,6 +468,149 @@ fn secrets_stay_out_of_debug_output() {
     assert!(!format!("{action:?}").contains("pw-sample"));
 }
 
+fn tree(c: &ChatScene) -> crate::accessibility::Snapshot {
+    crate::accessibility::Snapshot::new(1., None, Some(c))
+}
+
+/// Everything the tree says, to check what it must never say.
+fn said(t: &crate::accessibility::Snapshot) -> String {
+    t.items
+        .iter()
+        .flat_map(|i| [i.node.label(), i.node.description(), i.node.value()])
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn named<'a>(t: &'a crate::accessibility::Snapshot, name: &str) -> &'a crate::accessibility::Item {
+    t.items
+        .iter()
+        .find(|i| i.node.label() == Some(name))
+        .unwrap_or_else(|| panic!("nothing named {name:?}"))
+}
+
+#[test]
+fn every_control_of_the_panes_has_a_name_and_typing_stays_out() {
+    use accesskit::Role;
+    for page in [Page::Login, Page::Sessions] {
+        let c = scene(1280, 800, page);
+        let t = tree(&c);
+        let controls: Vec<_> = t
+            .items
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.node.role(),
+                    Role::Button | Role::TextInput | Role::PasswordInput | Role::CheckBox
+                )
+            })
+            .collect();
+        assert!(controls.len() >= 4, "{page:?}");
+        for i in controls {
+            assert!(
+                i.node.label().is_some_and(|l| !l.is_empty()),
+                "a nameless {:?} on {page:?}",
+                i.node.role()
+            );
+        }
+    }
+    let mut c = scene(1280, 800, Page::Login);
+    let t = tree(&c);
+    // A button that repeats on every row says which row it acts on.
+    let remove = named(&t, web!("security.method.remove"));
+    assert!(
+        remove
+            .node
+            .description()
+            .is_some_and(|d| d.contains("Telefon"))
+    );
+    // The ways to add are read by the words drawn in them.
+    named(&t, pages::way_name(Way::Totp));
+    click(&mut c, Target::Edit(Editing::Password));
+    c.event(Event::Text("old-sample".into()), 0);
+    let t = tree(&c);
+    let field = named(&t, web!("account.currentPassword"));
+    assert_eq!(field.node.role(), Role::PasswordInput);
+    assert!(field.focused);
+    assert!(!said(&t).contains("old-sample"));
+    // What the pane says on top is read as it appears.
+    c.event(Event::Key(Key::Enter), 0);
+    let t = tree(&c);
+    let status = t.items.iter().find(|i| i.node.role() == Role::Status);
+    assert!(status.is_some_and(|s| s.node.label().is_some()));
+}
+
+#[test]
+fn a_step_is_read_as_a_dialog_without_the_key_or_the_codes() {
+    use accesskit::Role;
+    let mut c = scene(1280, 800, Page::Login);
+    click(&mut c, Target::Way(Way::Totp));
+    c.take_action();
+    c.security_enrollment(choose(true, true));
+    c.security_enrollment(enter());
+    let t = tree(&c);
+    assert_eq!(t.items[0].node.role(), Role::Dialog);
+    assert_eq!(t.items[0].node.label(), Some(web!("auth.enroll.totpName")));
+    assert!(t.items[0].node.is_modal());
+    // The sheet waits behind the step and is not read.
+    assert!(
+        !t.items
+            .iter()
+            .any(|i| i.node.label() == Some(web!("settings.userSettings")))
+    );
+    assert!(!said(&t).contains("AAAA") && !said(&t).contains("otpauth"));
+    assert_eq!(
+        named(&t, web!("auth.mfa.code")).node.role(),
+        Role::TextInput
+    );
+    named(&t, web!("auth.enroll.copy"));
+    // A screen reader's click focuses the control and presses it.
+    assert!(named(&t, web!("common.cancel")).focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.take_action(), Some(Action::Ceremony(Ceremony::Cancel)));
+    assert!(tree(&c).items[0].node.is_busy());
+    // Recovery codes: named controls, never the codes.
+    let codes = (0..10)
+        .map(|i| Secret::new(format!("sample-{i:04}")))
+        .collect();
+    c.security_enrollment(Enrollment::Save(codes));
+    let t = tree(&c);
+    assert_eq!(t.items[0].node.label(), Some(web!("auth.codes.title")));
+    assert!(!said(&t).contains("sample-"));
+    let saved = named(&t, web!("auth.codes.saved"));
+    assert_eq!(saved.node.role(), Role::CheckBox);
+    assert!(named(&t, web!("security.codesDone")).node.is_disabled());
+    assert!(saved.focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 0);
+    let t = tree(&c);
+    assert_eq!(
+        named(&t, web!("auth.codes.saved")).node.toggled(),
+        Some(accesskit::Toggled::True)
+    );
+    assert!(!named(&t, web!("security.codesDone")).node.is_disabled());
+}
+
+#[test]
+fn a_confirmation_is_an_alert_with_its_buttons() {
+    use accesskit::Role;
+    let mut c = scene(1280, 800, Page::Sessions);
+    click(&mut c, Target::Revoke(1));
+    let t = tree(&c);
+    assert_eq!(t.items[0].node.role(), Role::AlertDialog);
+    assert!(
+        t.items[0]
+            .node
+            .label()
+            .is_some_and(|l| l.contains("Firefox"))
+    );
+    let cancel = named(&t, web!("common.cancel"));
+    assert!(cancel.focused);
+    assert!(cancel.focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.account.step.is_none() && c.take_action().is_none());
+    assert_eq!(tree(&c).items[0].node.role(), Role::Dialog);
+}
+
 #[test]
 #[ignore = "writes synthetic security previews to STELLARR_PREVIEW_DIR"]
 fn preview_security() {

@@ -24,6 +24,18 @@ pub(crate) enum Piece {
     Meter(Rect, u8),
     Check(Rect, Target, bool, String),
     Qr(Rect),
+    /// Words for a screen reader that are not drawn as one: see [`Said`].
+    Said(Said, String),
+}
+/// What a [`Piece::Said`] tells a screen reader.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Said {
+    /// A step's title, its lead, or the problem shown in red.
+    Title,
+    Lead,
+    Problem,
+    /// The row a control acts on, such as the method a button removes.
+    About(Target),
 }
 impl Piece {
     pub fn target(&self) -> Option<(Rect, Target)> {
@@ -139,6 +151,8 @@ pub(super) fn row(
             Rect::new(x + w as i32 - button as i32, top - 2, button, 32)
         };
         f.button(r, target, label, tone);
+        f.list
+            .push(Piece::Said(Said::About(target), title.to_owned()));
         y = y.max(top + 30);
     }
     f.y = y.max(top + 22);
@@ -205,6 +219,7 @@ impl ChatScene {
                 s.border(*r, 12, 1, LINE);
             }
             Piece::Rule(r) => s.fill(*r, LINE),
+            Piece::Said(..) => {}
             Piece::Text(x, y, text, size, color) => draw(s, *x, *y, text, *size, *color),
             Piece::Icon(name, x, y, size, color) => icon(s, name, *x, *y, *size, *color),
             Piece::Button(r, _, label, t) => {

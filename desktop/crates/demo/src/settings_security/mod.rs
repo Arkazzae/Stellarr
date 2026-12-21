@@ -11,13 +11,14 @@ use stellarr_client::chat_ops::security::{Op as Task, View, say};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::social::Secret;
 use stellarr_client::{Enrollment, Qr, WayKind};
+mod access;
 mod layout;
 mod pages;
 mod rules;
 #[cfg(test)]
 mod tests;
 use layout::Flow;
-pub(crate) use layout::{Piece, meter};
+pub(crate) use layout::{Piece, Said, meter};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -207,6 +208,7 @@ pub(super) fn shift(list: &mut [Piece], dy: i32) {
             | Piece::Check(r, ..)
             | Piece::Qr(r) => r.y += dy,
             Piece::Text(_, y, ..) | Piece::Icon(_, _, y, ..) => *y += dy,
+            Piece::Said(..) => {}
         }
     }
 }
