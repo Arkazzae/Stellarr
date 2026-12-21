@@ -249,7 +249,9 @@ fi
 find "$deb/DEBIAN" -type f ! -perm 755 -exec chmod 644 {} +
 date_tree "$deb"
 deb_file=$out/${name}_${version}_amd64.deb
-dpkg-deb --root-owner-group -Zxz --build "$deb" "$deb_file" >/dev/null
+# xz at level 9: the engine makes up most of the bytes, and level 9 takes
+# a few per cent more off it than the default 6 for a minute more.
+dpkg-deb --root-owner-group -Zxz -z9 --build "$deb" "$deb_file" >/dev/null
 rm -rf "$deb"
 
 # The rpm, from the shared tree itself, which %install moves into place.
@@ -287,8 +289,9 @@ spec=$tmp/$name.spec
     echo '%global __os_install_post %{nil}'
     echo '%global debug_package %{nil}'
     echo '%define _build_id_links none'
-    # Four xz threads, a fixed number, so the payload stays the same bytes.
-    echo '%define _binary_payload w6T4.xzdio'
+    # xz at level 9, as for the deb, on four threads: a fixed number, so the
+    # payload stays the same bytes.
+    echo '%define _binary_payload w9T4.xzdio'
     echo
     echo '%description'
     echo "$description"
