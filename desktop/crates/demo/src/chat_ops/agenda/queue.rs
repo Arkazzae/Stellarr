@@ -10,7 +10,7 @@
 use super::*;
 use event_card::elide;
 use event_sheet::{area_box, put};
-use picker::{Hit, Part};
+use picker::{Hit, Part, button, button_width};
 use stellarr_client::chat_ops::agenda::{
     Scheduled,
     account::Change,
@@ -480,29 +480,6 @@ impl Layout {
     fn rect(&self, spot: Spot) -> Option<Rect> {
         self.spots.iter().find(|(s, _)| *s == spot).map(|(_, r)| *r)
     }
-}
-fn button_width(label: &str) -> u32 {
-    width(label, 13) + 28
-}
-fn button(s: &mut Surface, r: Rect, label: &str, style: u8, focused: bool, dim: bool) {
-    // 0 primary, 1 secondary, 2 danger.
-    let (bg, ink) = match style {
-        0 => (BRAND, ON_BRAND),
-        2 => (RED, CANVAS),
-        _ => (OVER, INK),
-    };
-    s.rounded(r, 8, bg);
-    if style == 1 {
-        s.border(r, 8, 1, LINE)
-    }
-    if focused {
-        s.border(r, 8, 1, LILAC)
-    }
-    let x = r.x + (r.width.saturating_sub(width(label, 13)) / 2) as i32;
-    let ink = if dim { DIM } else { ink };
-    s.with_clip(r, |s| {
-        draw(s, x, r.y + (r.height as i32 - 18) / 2, label, 13, ink)
-    });
 }
 impl ChatScene {
     pub(in crate::chat_ops) fn queue(&self) -> Option<&Queue> {

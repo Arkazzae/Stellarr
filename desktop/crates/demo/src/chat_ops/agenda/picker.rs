@@ -104,6 +104,80 @@ pub(crate) fn when_phrase(at: Timestamp, now: Timestamp, zone: &TimeZone) -> Str
         }
     }
 }
+/// A button of the picker's card and the lists around it: the label with
+/// 14 px either side.
+pub(crate) fn button_width(label: &str) -> u32 {
+    width(label, 13) + 28
+}
+/// Paints a card's button: 0 primary, 1 secondary, 2 danger; `dim` while it
+/// cannot be pressed.
+pub(crate) fn button(s: &mut Surface, r: Rect, label: &str, style: u8, focused: bool, dim: bool) {
+    // 0 primary, 1 secondary, 2 danger.
+    let (bg, ink) = match style {
+        0 => (BRAND, ON_BRAND),
+        2 => (RED, CANVAS),
+        _ => (OVER, INK),
+    };
+    s.rounded(r, 8, bg);
+    if style == 1 {
+        s.border(r, 8, 1, LINE)
+    }
+    if focused {
+        s.border(r, 8, 1, LILAC)
+    }
+    let x = r.x + (r.width.saturating_sub(width(label, 13)) / 2) as i32;
+    let ink = if dim { DIM } else { ink };
+    s.with_clip(r, |s| {
+        draw(s, x, r.y + (r.height as i32 - 18) / 2, label, 13, ink)
+    });
+}
+/// "Dziś, 18:00", "Jutro, 9:00", "Poniedziałek, 9:00", "12 gru, 9:00": the
+/// chosen time in the field, as the web's chip names it.
+pub(crate) fn when_label(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
+    let time = clock::clock_label(at, zone);
+    let day = clock::wall(at, zone).date;
+    let ahead = clock::ordinal(day) - clock::ordinal(clock::wall(now, zone).date);
+    match ahead {
+        0 => tr_fmt!("Dziś, {}", "Today, {}", "Heute, {}", time),
+        1 => tr_fmt!("Jutro, {}", "Tomorrow, {}", "Morgen, {}", time),
+        2..7 => {
+            let i = clock::weekday(day);
+            let name = match language::current() {
+                language::Locale::Pl => clock::PL_WEEKDAYS[i],
+                language::Locale::En => clock::EN_WEEKDAYS[i],
+                language::Locale::De => clock::DE_WEEKDAYS[i],
+            };
+            let mut chars = name.chars();
+            let first: String = chars
+                .next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .collect();
+            format!("{first}{}, {time}", chars.as_str())
+        }
+        _ => format!("{}, {time}", short_date(day)),
+    }
+}
+/// "30 lis", "30 Nov", "30. Nov.": the day and the short month, as the
+/// browser writes them in each language.
+fn short_date(day: Date) -> String {
+    const PL: [&str; 12] = [
+        "sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru",
+    ];
+    const EN: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec",
+    ];
+    const DE: [&str; 12] = [
+        "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.",
+        "Dez.",
+    ];
+    let i = (day.month().clamp(1, 12) - 1) as usize;
+    match language::current() {
+        language::Locale::Pl => format!("{} {}", day.day(), PL[i]),
+        language::Locale::En => format!("{} {}", day.day(), EN[i]),
+        language::Locale::De => format!("{}. {}", day.day(), DE[i]),
+    }
+}
 impl Picker {
     /// Opens on `initial`, or tomorrow at 9:00.
     pub(crate) fn schedule(
@@ -138,6 +212,10 @@ impl Picker {
             time: None,
         }
     }
+    /// "Grudzień 2026": the month on show, which names the dialog around it.
+    pub(crate) fn month(&self) -> String {
+        clock::month_title(self.view.year(), self.view.month(), language::current())
+    }
     pub(crate) fn now(&self) -> Timestamp {
         self.fixed.unwrap_or_else(Timestamp::now)
     }
@@ -154,10 +232,10 @@ impl Picker {
         let d = clock::ordinal(day);
         clock::ordinal(self.today()) <= d && d <= clock::ordinal(self.last())
     }
-    fn can_back(&self) -> bool {
+    pub(crate) fn can_back(&self) -> bool {
         clock::ordinal(self.view) > clock::ordinal(first_of(self.today()))
     }
-    fn can_on(&self) -> bool {
+    pub(crate) fn can_on(&self) -> bool {
         clock::ordinal(self.view) < clock::ordinal(first_of(self.last()))
     }
     pub(crate) fn shift(&mut self, by: i64) {
@@ -323,14 +401,7 @@ impl Picker {
             .map(|(day, _)| Hit::Day(day))
     }
     pub(crate) fn draw(&self, s: &mut Surface, r: Rect, focus: Option<Part>) {
-        draw(
-            s,
-            r.x,
-            r.y + 6,
-            &clock::month_title(self.view.year(), self.view.month(), language::current()),
-            15,
-            INK,
-        );
+        draw(s, r.x, r.y + 6, &self.month(), 15, INK);
         for (part, rect, icon, on) in [
             (Part::Prev, Self::prev_rect(r), "caretL", self.can_back()),
             (Part::Next, Self::next_rect(r), "caretR", self.can_on()),
@@ -458,6 +529,25 @@ mod tests {
             p.note().0,
             "Wyjdzie w poniedziałek 30 listopada o 9:00. Najpóźniej za 30 dni."
         );
+    }
+    #[test]
+    fn the_chip_names_the_time_as_the_web_does() {
+        // Thursday 26 November 2026, 16:30 in Warsaw.
+        let now = at("2026-11-26T15:30:00Z");
+        let label = |utc: &str| when_label(at(utc), now, &warsaw());
+        crate::language::sign_in(crate::language::Locale::Pl);
+        assert_eq!(label("2026-11-26T17:00:00Z"), "Dziś, 18:00");
+        assert_eq!(label("2026-11-27T08:00:00Z"), "Jutro, 9:00");
+        assert_eq!(label("2026-11-30T08:05:00Z"), "Poniedziałek, 9:05");
+        assert_eq!(label("2026-12-03T08:00:00Z"), "3 gru, 9:00");
+        crate::language::sign_in(crate::language::Locale::En);
+        assert_eq!(label("2026-11-27T08:00:00Z"), "Tomorrow, 9:00");
+        assert_eq!(label("2026-12-01T08:00:00Z"), "Tuesday, 9:00");
+        assert_eq!(label("2026-12-24T08:00:00Z"), "24 Dec, 9:00");
+        crate::language::sign_in(crate::language::Locale::De);
+        assert_eq!(label("2026-11-26T17:00:00Z"), "Heute, 18:00");
+        assert_eq!(label("2026-12-24T08:00:00Z"), "24. Dez., 9:00");
+        crate::language::sign_in(crate::language::Locale::Pl);
     }
     fn jiff_date(y: i16, m: i8, d: i8) -> Date {
         Date::new(y, m, d).unwrap()

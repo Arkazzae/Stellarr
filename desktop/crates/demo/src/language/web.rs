@@ -444,9 +444,14 @@ macro_rules! web {
     ("composer.schedule.confirm") => { tr!("Zaplanuj", "Schedule", "Planen") };
     ("composer.schedule.limit") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };
     ("composer.schedule.menu") => { tr!("Wyślij później", "Send later", "Später senden") };
+    ("composer.schedule.nextMonth") => { tr!("Następny miesiąc", "Next month", "Nächster Monat") };
     ("composer.schedule.noTime") => { tr!("Wpisz godzinę.", "Enter a time.", "Geben Sie eine Uhrzeit ein.") };
     ("composer.schedule.passed") => { tr!("Ten termin już minął. Wybierz nowy.", "That time has passed. Choose another.", "Dieser Zeitpunkt ist vorbei. Wählen Sie einen neuen.") };
+    ("composer.schedule.previousMonth") => { tr!("Poprzedni miesiąc", "Previous month", "Vorheriger Monat") };
     ("composer.schedule.refused.content") => { tr!("Wiadomość jest pusta albo za długa.", "The message is empty or too long.", "Die Nachricht ist leer oder zu lang.") };
+    ("composer.schedule.remove") => { tr!("Usuń termin", "Remove send time", "Sendezeit entfernen") };
+    ("composer.schedule.send") => { tr!("Zaplanuj", "Schedule", "Planen") };
+    ("composer.schedule.time") => { tr!("Godzina", "Time", "Uhrzeit") };
     ("composer.schedule.tooFar") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };
     ("composer.send") => { tr!("Wyślij", "Send", "Senden") };
     ("composer.sendAsCode") => { tr!("Wyślij jako kod", "Send as code", "Als Code senden") };

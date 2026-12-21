@@ -5,6 +5,7 @@
 use super::*;
 use crate::accessibility::{Snapshot, Target, public_text};
 use crate::chat_ops::ActivityLayer;
+use crate::chat_ops::agenda::picker::Part;
 use accesskit::{Live, Node, Role, Toggled};
 
 /// Icon buttons carry a glyph name where a label would be; it is never read.
@@ -67,6 +68,14 @@ impl ChatScene {
                 tree.push(Target::Read, window, node, false);
             }
         }
+        // The time popover over the field is a modal dialog named by its
+        // month, as on the web; its controls follow.
+        if let (Some(when), Some(card)) = (self.dm_when(), self.dm_when_card()) {
+            let mut node = Node::new(Role::Dialog);
+            node.set_label(when.picker.month());
+            node.set_modal();
+            tree.push(Target::Read, card.frame, node, false);
+        }
         let controls = self.social_buttons();
         let buttons: Vec<_> = controls.iter().map(|(b, ..)| b).collect();
         for i in super::keys::field_order(&buttons, self.dm_composing()) {
@@ -83,7 +92,7 @@ impl ChatScene {
                 Button::Input if p.conversation.is_none() && p.home.tab != Tab::Add => {
                     Role::SearchInput
                 }
-                Button::Input => Role::TextInput,
+                Button::Input | Button::When(later::Spot::Pick(Part::Time)) => Role::TextInput,
                 Button::Find => Role::SearchInput,
                 Button::Saved => Role::CheckBox,
                 _ => Role::Button,
@@ -91,6 +100,7 @@ impl ChatScene {
             // Typing goes to the field while nothing else holds the focus.
             let focused = match b {
                 Button::Input => matches!(p.home.focus, None | Some(Button::Input)) && !p.home.find,
+                Button::When(spot) => self.dm_when().is_some_and(|w| w.focus == *spot),
                 Button::Find => {
                     p.home.find && p.home.focus.as_ref().is_none_or(|f| *f == Button::Find)
                 }
@@ -225,7 +235,10 @@ impl ChatScene {
                     "Nachricht an @{name}"
                 )
             }
+            Button::Submit if self.dm_later_at().is_some() => web!("composer.schedule.send").into(),
             Button::Submit => web!("composer.send").into(),
+            Button::DropTime => web!("composer.schedule.remove").into(),
+            Button::When(later::Spot::Pick(Part::Grid)) => self.dm_when_day()?,
             Button::Emoji => web!("emoji.open").into(),
             Button::Queue => web!("composer.schedule.menu").into(),
             Button::ShowScheduled => web!("scheduled.bar.show").into(),
@@ -318,6 +331,11 @@ impl ChatScene {
         let p = &mut self.social;
         match b {
             Button::Scrim | Button::Avatar(..) => return false,
+            Button::When(spot) => {
+                if let Some(when) = p.later.when.as_deref_mut() {
+                    when.focus = spot;
+                }
+            }
             Button::Input => {
                 p.home.find = false;
                 p.home.focus = None;

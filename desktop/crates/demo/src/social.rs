@@ -9,6 +9,7 @@ mod friends;
 mod home;
 mod incoming;
 mod keys;
+mod later;
 mod notices;
 mod panel;
 mod profile;
@@ -25,6 +26,8 @@ pub(super) struct Panel {
     pub open: bool,
     home: Home,
     extra: composer::Composer,
+    /// The draft's time and the popover choosing it.
+    later: later::Later,
     pub unread: bool,
     call_pointer: Option<(i32, i32)>,
     call_press: Option<(String, bool)>,
@@ -122,7 +125,10 @@ enum Button {
     /// **Pokaż** on the bar of scheduled messages over the field.
     ShowScheduled,
     Cancel,
-    Time,
+    /// The × on the draft's time: it goes out at once again.
+    DropTime,
+    /// A control of the time popover over the field.
+    When(later::Spot),
     Item(usize),
     Confirm,
     Refresh,
@@ -613,6 +619,7 @@ impl ChatScene {
                     p.kept = None;
                     p.changed = false;
                     p.extra = Default::default();
+                    p.later = Default::default();
                     p.files.clear();
                     p.retry = None;
                     p.notice = tr!(
@@ -710,6 +717,7 @@ impl ChatScene {
                 p.kept = None;
                 p.changed = false;
                 p.extra = Default::default();
+                p.later = Default::default();
                 p.hover = None;
                 p.pressed = None;
                 p.confirm = None;
@@ -751,6 +759,7 @@ impl ChatScene {
             View::Queued(id) => {
                 if p.current().is_some_and(|c| c.id == id && c.plain()) {
                     p.extra = Default::default();
+                    p.later = Default::default();
                     p.field = Draft::default();
                     p.retry = None;
                     p.files.clear();
@@ -941,6 +950,7 @@ impl ChatScene {
                 p.list = list;
                 p.conversation = None;
                 p.extra = Default::default();
+                p.later = Default::default();
                 p.scroll = 0;
                 p.field = Draft::default();
                 p.retry = None;
@@ -961,6 +971,7 @@ impl ChatScene {
                 p.kept = None;
                 p.changed = false;
                 p.field = Draft::default();
+                p.later = Default::default();
                 p.retry = None;
                 p.files.clear();
                 p.list = list;
@@ -1027,7 +1038,8 @@ impl ChatScene {
             .saturating_sub((x + 14 + self.profile_width()) as u32);
         // A taller message row lifts the transcript, file list and status.
         let lift = if self.dm_composing() {
-            self.dm_row(x, w).frame.height as i32 - 42 + self.dm_waiting_reserve()
+            let row = self.dm_row(x, w);
+            row.frame.height as i32 - 42 + row.strip + self.dm_waiting_reserve()
         } else {
             // A note whose button label wraps.
             self.composer_off_lift(w)
@@ -1043,8 +1055,8 @@ impl ChatScene {
         if self.social.extra.picking() {
             return self.dm_grid_buttons();
         }
-        if self.social.extra.open() {
-            return self.social.extra.buttons(&self.social_area());
+        if let Some(list) = self.dm_when_controls() {
+            return list;
         }
         if self.social.security.is_some() {
             return self.dialog_controls();
@@ -1093,10 +1105,13 @@ impl ChatScene {
         }
         if self.dm_composing() {
             let row = self.dm_row(x, width);
-            if let Some(r) = self.dm_waiting_show(row.frame) {
+            if let Some(r) = self.dm_waiting_show(row.base()) {
                 controls.push((Button::ShowScheduled, r, web!("scheduled.bar.show")));
             }
             controls.push((Button::Browse, row.lead, "plus"));
+            if let Some((_, remove)) = row.chip {
+                controls.push((Button::DropTime, remove, "x"));
+            }
             for (button, r) in row.slots {
                 if let Some(button) = button {
                     let icon = if button == Button::Emoji {
@@ -1225,11 +1240,14 @@ impl ChatScene {
             self.dm_picker_event(&event);
             return;
         }
+        if self.social.later.when.is_some() && self.dm_when_event(&event) {
+            return;
+        }
         let area = self.social_area();
         let controls = self.social_buttons();
         let composing = self.dm_composing();
         let text = composing.then(|| self.dm_row(area.x, area.width).text);
-        let event = match self.composer_event(event, &controls) {
+        let event = match self.home_event(event, &controls) {
             Some(e) => e,
             None => return,
         };
@@ -1379,6 +1397,16 @@ impl ChatScene {
         }
         if action == Button::ShowScheduled {
             self.show_dm_scheduled();
+            return;
+        }
+        if action == Button::DropTime {
+            let p = &mut self.social;
+            p.later.at = None;
+            p.home.focus = None;
+            p.notice = "";
+            return;
+        }
+        if action == Button::Submit && self.schedule_dm_draft() {
             return;
         }
         if self.social.extra.open() || matches!(action, Button::Queue | Button::Emoji) {
@@ -1546,6 +1574,7 @@ impl ChatScene {
                     let op = op.clone();
                     p.security = None;
                     p.extra = Default::default();
+                    p.later = Default::default();
                     op
                 }
                 Some(Security::Replacement(_, ticket, true)) => {
@@ -1763,10 +1792,6 @@ impl ChatScene {
             bottom,
         } = self.social_area();
         s.clear(ROOM);
-        if p.extra.open() && !p.extra.picking() {
-            self.draw_composer_tool(s);
-            return;
-        }
         if !p.code() {
             let top = room::TOP - 5;
             self.wallpaper(
@@ -1917,6 +1942,7 @@ impl ChatScene {
                         | Button::Submit
                         | Button::Input
                         | Button::ShowScheduled
+                        | Button::DropTime
                 );
             if head && r.y < room::HEAD && r.x >= self.side_width()
                 || off == Some(r)
@@ -2018,6 +2044,7 @@ impl ChatScene {
             }
         }
         self.draw_overlays(s);
+        self.paint_dm_when(s);
         if p.extra.picking() {
             self.draw_composer_tool(s);
         }
@@ -2886,9 +2913,10 @@ mod tests {
         scene.social_result(View::Conversation(list, "dm".into(), page(false)));
         scene.event(Event::Text("test".into()), 0);
         scene.event(Event::Drop("file.png".into()), 0);
-        // The clock takes the draft to the calendar; nothing is read.
+        // The clock opens the time over the field; nothing is read.
         press(&mut scene, Button::Queue);
         assert!(scene.take_action().is_none());
+        press(&mut scene, Button::When(later::Spot::Confirm));
         press(&mut scene, Button::Submit);
         assert!(
             matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan{content,paths,..}))) if paths.len()==1 && id=="dm"&&peer=="maja"&&content=="test")
@@ -2896,6 +2924,8 @@ mod tests {
         scene.social_result(View::Error("błąd"));
         assert!(!scene.social.files.is_empty());
         assert_eq!(scene.social.field.body, "test");
+        // A refusal keeps the time with the words, as on the web.
+        assert!(scene.social.later.at.is_some());
     }
     #[test]
     fn background_updates_preserve_unlock_inputs_and_presence() {

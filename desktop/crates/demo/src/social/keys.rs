@@ -1,6 +1,7 @@
 //! The conversation field's keyboard, as the web's composer has it: Tab
-//! goes from the plus to the field and on to the field's buttons and Send,
-//! and a paste brings files when the field has the keyboard.
+//! goes from the plus, and the draft's time when it has one, to the field
+//! and on to the field's buttons and Send, and a paste brings files when the
+//! field has the keyboard.
 use super::*;
 
 /// The places of `buttons` in the web's order for the conversation field:
@@ -14,8 +15,15 @@ pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
         && let Some(plus) = buttons.iter().position(|b| **b == Button::Browse)
         && plus < field
     {
+        // The draft's time stands between the plus and the words, as the
+        // web's chip does.
+        let lead = buttons
+            .iter()
+            .position(|b| **b == Button::DropTime)
+            .filter(|&chip| plus < chip && chip < field)
+            .unwrap_or(plus);
         order.remove(field);
-        order.insert(plus + 1, field);
+        order.insert(lead + 1, field);
     }
     order
 }

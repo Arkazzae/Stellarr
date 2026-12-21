@@ -5,12 +5,13 @@
 use super::*;
 
 /// A conversation's draft while another one, or none, is open: its words,
-/// its files, the key its send goes out with again, and whether it was
-/// written in a plain conversation.
+/// its files, the key its send goes out with again, the time it was given
+/// to go out at, and whether it was written in a plain conversation.
 pub(super) struct Parked {
     field: Draft,
     files: Vec<std::path::PathBuf>,
     retry: Option<String>,
+    at: Option<stellarr_client::chat_ops::agenda::clock::Timestamp>,
     plain: bool,
 }
 
@@ -29,13 +30,15 @@ impl Panel {
         let field = std::mem::take(&mut self.field);
         let files = std::mem::take(&mut self.files);
         let retry = self.retry.take();
-        if !field.body.is_empty() || !files.is_empty() {
+        let at = self.later.at.take();
+        if !field.body.is_empty() || !files.is_empty() || at.is_some() {
             self.parked.insert(
                 id,
                 Parked {
                     field,
                     files,
                     retry,
+                    at,
                     plain,
                 },
             );
@@ -65,6 +68,7 @@ impl Panel {
             self.field = parked.field;
             self.files = parked.files;
             self.retry = parked.retry;
+            self.later.at = parked.at;
         }
     }
     /// Forgets the kept drafts of the conversations `gone` picks, their
