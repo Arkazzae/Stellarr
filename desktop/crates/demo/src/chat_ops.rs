@@ -754,6 +754,11 @@ impl ChatScene {
             return;
         }
         if !self.matches_import(&result) || self.active != i || !self.tools.busy {
+            // Files scheduled before the sheet closed or the channel changed
+            // still leave the composer once saved, and a refusal is told.
+            if self.chips.scheduling_in(i) {
+                self.chips_scheduled_away(&result);
+            }
             return;
         }
         // A delayed appearance acknowledgement must not dismiss a different dialog.

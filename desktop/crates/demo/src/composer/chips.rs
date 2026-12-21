@@ -262,6 +262,10 @@ impl Chips {
     pub(crate) fn scheduling(&self) -> bool {
         self.scheduling.is_some()
     }
+    /// Whether a scheduled message with chips of `room` waits for its answer.
+    pub(crate) fn scheduling_in(&self, room: usize) -> bool {
+        self.scheduling.as_ref().is_some_and(|(r, ..)| *r == room)
+    }
 }
 
 /// One chip on screen.

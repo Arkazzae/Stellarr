@@ -296,6 +296,17 @@ impl ChatScene {
             self.relayout();
         }
     }
+    /// The same answer once its sheet is gone: nothing shows it, so the
+    /// notice says how it went.
+    pub(super) fn chips_scheduled_away(&mut self, result: &ResultView) {
+        let said = match result {
+            ResultView::Agenda(View::Changed(label, _)) => *label,
+            ResultView::Error(e) => *e,
+            _ => return,
+        };
+        self.chips_scheduled(result);
+        self.notice(language::worker_message(said));
+    }
 }
 fn schedule_picker() -> Picker {
     Picker::schedule(clock::zone(), None, None)
@@ -481,6 +492,53 @@ fn scheduled_chips_keep_caption_and_channel() {
     );
     assert!(!scene.chips.any(0));
     assert!(scene.room().draft.body.is_empty());
+}
+
+#[test]
+fn a_late_schedule_answer_still_settles_the_chips() {
+    use crate::composer::chips::uploaded;
+    use stellarr_client::chat_ops::ResultView;
+    let mut scene = ChatScene::connected(
+        320,
+        580,
+        "S".into(),
+        "Me".into(),
+        vec!["general".into(), "other".into()],
+    );
+    let schedule = |scene: &mut ChatScene, name: &str, file: &str| {
+        scene.event(Event::Drop(name.into()), 0);
+        let Some((0, Op::Attach(chip, _))) = scene.take_uploads().pop() else {
+            panic!()
+        };
+        scene.chat_result(0, uploaded(chip, file));
+        scene.schedule_chips();
+        scene.choose(0);
+        assert!(scene.take_action().is_some());
+        // The sheet closes and another channel opens before the answer.
+        scene.tools = Tools::default();
+        scene.active = 1;
+    };
+    scene.focus.focused = Some(Control::Input);
+    scene.event(Event::Text("Lunch".into()), 0);
+    schedule(&mut scene, "a.png", "f1");
+    scene.chat_result(0, ResultView::Error("offline"));
+    assert!(scene.chips.any(0));
+    assert!(!scene.chips.scheduling());
+    assert_eq!(scene.rooms[0].draft.body, "Lunch");
+    assert_eq!(
+        scene.live.as_ref().unwrap().notice,
+        language::worker_message("offline")
+    );
+    scene.active = 0;
+    scene.chips.remove(0, 0);
+    schedule(&mut scene, "b.png", "f2");
+    scene.chat_result(
+        0,
+        ResultView::Agenda(View::Changed("Zaplanowano", Request::Schedule)),
+    );
+    assert!(!scene.chips.any(0));
+    assert!(scene.rooms[0].draft.body.is_empty());
+    assert_eq!(scene.live.as_ref().unwrap().notice, "Zaplanowano");
 }
 
 #[test]
