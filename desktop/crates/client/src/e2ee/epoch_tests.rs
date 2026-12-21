@@ -1279,3 +1279,66 @@ async fn a_plain_call_follows_with_the_epoch_the_web_would_take() {
     let refused = chat.vault.follow_call(&api, &id, &peer).await.0;
     assert_eq!(refused.err(), Some(CHANGED));
 }
+
+#[tokio::test]
+async fn the_chat_task_answers_each_thing_a_call_asks() {
+    // What the voice task sends over its channel, as the worker's loop
+    // hands it to `answer_call`: each answer goes back on its own reply,
+    // and only a decision that locked the conversation leaves a view.
+    use crate::e2ee::CallKeys;
+    use tokio::sync::oneshot;
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
+    let pair = || (id.clone(), peer.clone());
+
+    let (reply, started) = oneshot::channel();
+    let (i, p) = pair();
+    let answered = crate::worker::answer_call(&mut chat.vault, &api, CallKeys::Epoch(i, p, reply));
+    assert!(matches!(answered.await, Ok(None)));
+    let started = started.await.unwrap().unwrap();
+
+    // Encrypted and open here: a plain call follows with the same epoch.
+    let (reply, followed) = oneshot::channel();
+    let (i, p) = pair();
+    let answered = crate::worker::answer_call(&mut chat.vault, &api, CallKeys::Follow(i, p, reply));
+    assert!(matches!(answered.await, Ok(None)));
+    assert_eq!(followed.await.unwrap().unwrap().id(), started.id());
+
+    // A frame under the other side's new epoch: looked up and opened.
+    let theirs = chat.stand.lock().unwrap().theirs();
+    let named = theirs["sequence"].as_u64().unwrap() as u16;
+    let (reply, found) = oneshot::channel();
+    let (i, p) = pair();
+    let asked = CallKeys::Lookup(i, p, named, reply);
+    let answered = crate::worker::answer_call(&mut chat.vault, &api, asked);
+    assert!(matches!(answered.await, Ok(None)));
+    assert_eq!(found.await.unwrap().unwrap().id(), theirs["id"]);
+    // One nobody made: refused on the reply, and the task goes on.
+    let (reply, missing) = oneshot::channel();
+    let (i, p) = pair();
+    let asked = CallKeys::Lookup(i, p, named.wrapping_add(7), reply);
+    let answered = crate::worker::answer_call(&mut chat.vault, &api, asked);
+    assert!(matches!(answered.await, Ok(None)));
+    assert!(missing.await.unwrap().is_err());
+
+    // A plain call in an encrypted conversation is refused.
+    let (reply, plain) = oneshot::channel();
+    let (i, p) = pair();
+    let answered = crate::worker::answer_call(&mut chat.vault, &api, CallKeys::Plain(i, p, reply));
+    assert!(matches!(answered.await, Ok(None)));
+    assert_eq!(plain.await.unwrap(), Err(crate::e2ee::PLAIN_REFUSED));
+
+    // Switched off meanwhile: the call start that finds it locks the
+    // conversation, and the view that says so comes back.
+    chat.stand.lock().unwrap().keys["encryption"]["state"] = json!("off");
+    let (reply, refused) = oneshot::channel();
+    let (i, p) = pair();
+    let answered = crate::worker::answer_call(&mut chat.vault, &api, CallKeys::Epoch(i, p, reply));
+    let view = answered.await;
+    assert!(
+        matches!(&view, Ok(Some(View::Changed(changed, None))) if *changed == id),
+        "{view:?}"
+    );
+    assert_eq!(refused.await.unwrap().err(), Some(LOCKED));
+}

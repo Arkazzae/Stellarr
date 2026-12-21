@@ -266,6 +266,55 @@ struct Chat<'a> {
     authorized: bool,
 }
 
+/// Answers what a direct call asks the chat task, as the web's call key
+/// source does (adapters/encryption.ts 24–37): the epoch an encrypted call
+/// starts or goes on with, the one a plain call follows into encryption
+/// with, the one a frame names, or whether a plain call may start. The view
+/// a decision that locked the conversation leaves comes back; an ended
+/// session ends the worker.
+pub(crate) async fn answer_call(
+    vault: &mut crate::e2ee::Vault,
+    api: &Api,
+    ask: crate::e2ee::CallKeys,
+) -> ResultWire<Option<crate::social::View>> {
+    use crate::e2ee::CallKeys;
+    let (id, peer, reply, follow) = match ask {
+        CallKeys::Epoch(id, peer, reply) => (id, peer, reply, false),
+        CallKeys::Follow(id, peer, reply) => (id, peer, reply, true),
+        CallKeys::Lookup(id, peer, named, reply) => {
+            let result = vault.call_epoch(api, &id, &peer, named).await;
+            let _ = reply.send(result.clone());
+            return if matches!(result, Err(SESSION)) {
+                Err(SESSION)
+            } else {
+                Ok(None)
+            };
+        }
+        CallKeys::Plain(id, peer, reply) => {
+            let result = if vault.plain_for(&id, &peer) {
+                crate::social::plain_call(api, &id, &peer).await
+            } else {
+                Err(crate::e2ee::PLAIN_REFUSED)
+            };
+            let _ = reply.send(result);
+            return if matches!(result, Err(SESSION)) {
+                Err(SESSION)
+            } else {
+                Ok(None)
+            };
+        }
+    };
+    let (result, locked) = if follow {
+        vault.follow_call(api, &id, &peer).await
+    } else {
+        vault.call_keys(api, &id, &peer).await
+    };
+    let _ = reply.send(result.clone());
+    if matches!(result, Err(SESSION)) {
+        return Err(SESSION);
+    }
+    Ok(locked)
+}
 impl Chat<'_> {
     fn channel(&self) -> &str {
         &self.cache.scope().channel_id
@@ -1038,40 +1087,7 @@ impl Chat<'_> {
                     continue;
                 }
                 Some(ask) = call_keys.recv() => {
-                    let (id, peer, reply, follow) = match ask {
-                        crate::e2ee::CallKeys::Epoch(id, peer, reply) => (id, peer, reply, false),
-                        crate::e2ee::CallKeys::Follow(id, peer, reply) => (id, peer, reply, true),
-                        crate::e2ee::CallKeys::Lookup(id, peer, named, reply) => {
-                            let result = self.vault.call_epoch(&self.api, &id, &peer, named).await;
-                            let _ = reply.send(result.clone());
-                            if matches!(result, Err(SESSION)) {
-                                return Err(SESSION);
-                            }
-                            continue;
-                        }
-                        crate::e2ee::CallKeys::Plain(id, peer, reply) => {
-                            let result = if self.vault.plain_for(&id, &peer) {
-                                social::plain_call(&self.api, &id, &peer).await
-                            } else {
-                                Err(crate::e2ee::PLAIN_REFUSED)
-                            };
-                            let _ = reply.send(result);
-                            if matches!(result, Err(SESSION)) {
-                                return Err(SESSION);
-                            }
-                            continue;
-                        }
-                    };
-                    let (result, locked) = if follow {
-                        self.vault.follow_call(&self.api, &id, &peer).await
-                    } else {
-                        self.vault.call_keys(&self.api, &id, &peer).await
-                    };
-                    let _ = reply.send(result.clone());
-                    if matches!(result, Err(SESSION)) {
-                        return Err(SESSION);
-                    }
-                    if let Some(locked) = locked {
+                    if let Some(locked) = answer_call(&mut self.vault, &self.api, ask).await? {
                         self.out.emit(Event::Social(locked)).await;
                     }
                     continue;
