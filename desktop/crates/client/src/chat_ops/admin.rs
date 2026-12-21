@@ -369,6 +369,13 @@ impl Account {
         }))
         .unwrap()
     }
+    /// The same account with these preferences on and every other one off.
+    pub fn with_preferences(mut self, on: &[&str]) -> Self {
+        let on: serde_json::Map<String, Value> =
+            on.iter().map(|k| (k.to_string(), true.into())).collect();
+        self.preferences = serde_json::from_value(Value::Object(on)).unwrap();
+        self
+    }
 }
 pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> ResultWire<Panel> {
     use Request::*;

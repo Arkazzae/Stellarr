@@ -195,7 +195,7 @@ impl ChatScene {
         p.waiting = Some(self.active);
         self.action = Some(Action::Chat(self.active, Op::Admin(Request::Account)));
     }
-    fn take_account(&mut self, a: Account) {
+    pub(super) fn take_account(&mut self, a: Account) {
         let p = &mut self.appearance.profile;
         // A change saved elsewhere, or this save coming back, resets the
         // fields; a picture or a preference does not touch what is typed.
@@ -212,14 +212,14 @@ impl ChatScene {
     /// the dialogs.
     pub(crate) fn settings_result(&mut self, i: usize, result: ResultView) -> Option<ResultView> {
         let p = &mut self.appearance.profile;
-        if p.waiting == Some(i)
-            && matches!(
-                result,
-                ResultView::Admin(Panel::Account(_) | Panel::UpdatedProfile(_))
-                    | ResultView::Error(_)
-            )
-        {
+        let switching = self.appearance.switches.asked.is_some();
+        if p.waiting == Some(i) && super::switches::sheet_answer(&result, switching) {
             p.waiting = None;
+            if let Some(ask) = self.appearance.switches.asked.take() {
+                self.switch_answer(ask, result);
+                return None;
+            }
+            let p = &mut self.appearance.profile;
             let saving = std::mem::take(&mut p.saving);
             match result {
                 ResultView::Admin(Panel::UpdatedProfile(a)) => {
@@ -561,9 +561,11 @@ impl ChatScene {
         })
         .collect()
     }
-    pub(super) fn profile_pane(&self, p: &mut Pane, narrow: bool) {
+    /// The loading or failed state of a pane drawn from the account. False
+    /// once the account is here.
+    pub(super) fn account_missing(&self, p: &mut Pane) -> bool {
         let pr = &self.appearance.profile;
-        let Some(a) = &pr.account else {
+        if pr.account.is_none() {
             let failed = pr.waiting.is_none();
             p.open();
             let text = match pr.error {
@@ -599,8 +601,15 @@ impl ChatScene {
                 p.y += 56;
             }
             p.close();
+        }
+        pr.account.is_none()
+    }
+    pub(super) fn profile_pane(&self, p: &mut Pane, narrow: bool) {
+        let pr = &self.appearance.profile;
+        if self.account_missing(p) {
             return;
-        };
+        }
+        let Some(a) = &pr.account else { return };
         let (x, w, end) = (p.x, p.width, p.end());
         let top = p.y;
         p.open();

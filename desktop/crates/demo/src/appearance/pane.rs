@@ -38,6 +38,22 @@ pub(super) enum Target {
     Revert,
     Commit,
     Reload,
+    /// An account preference by its key.
+    Switch(&'static str),
+    Giphy,
+    Startup,
+    /// The n-th person on the blocked list.
+    Unblock(u16),
+    /// Microphone, speakers, camera, then video quality.
+    Device(u8),
+    /// The soundboard volume, louder or quieter.
+    Volume(bool),
+    /// A voice shortcut by its place in the call's bindings.
+    Shortcut(u8),
+    /// A control of a pane drawn in its own file: see `security.rs` and
+    /// `encryption.rs`. The number is the pane's to give out.
+    #[allow(dead_code)]
+    Slot(Page, u16),
 }
 pub(super) struct Item {
     pub rect: Rect,
@@ -420,8 +436,17 @@ impl ChatScene {
         let mut pane = Pane::new(x, body.y + lead, content);
         match a.page {
             Page::Account => self.profile_pane(&mut pane, narrow),
+            Page::Security => self.security_pane(&mut pane, narrow),
+            Page::Sessions => self.sessions_pane(&mut pane, narrow),
+            Page::Encryption => self.encryption_pane(&mut pane, narrow),
+            Page::Privacy => self.privacy_pane(&mut pane),
             Page::Language => self.language_pane(&mut pane),
-            _ => self.link_pane(&mut pane),
+            Page::Notifications => self.notifications_pane(&mut pane),
+            Page::Sounds => self.sounds_pane(&mut pane),
+            Page::Voice => self.voice_pane(&mut pane),
+            Page::Shortcuts => self.shortcuts_pane(&mut pane),
+            Page::Advanced => self.advanced_pane(&mut pane),
+            Page::Appearance => {}
         }
         layout.max = (pane.y + tail - body.y - body.height as i32).max(0);
         layout.offset = a.scroll.clamp(0, layout.max);
@@ -448,15 +473,9 @@ impl ChatScene {
         p.y -= 20;
         p.note(web!("language.interface.description"));
     }
-    fn link_pane(&self, p: &mut Pane) {
-        p.open();
-        for (i, link) in self.page_links().into_iter().enumerate() {
-            if i > 0 {
-                p.rule();
-            }
-            p.row(Target::Launch(link), link.label(), 64);
-        }
-        p.close();
+    /// The pane as rows that open the native dialogs holding its settings.
+    pub(super) fn link_pane(&self, p: &mut Pane) {
+        p.links(&self.page_links());
         p.y -= 20;
         p.note(tr!(
             "Ten panel otwiera osobne okno aplikacji. Esc wraca do ustawień.",
@@ -920,6 +939,13 @@ impl ChatScene {
             draw(s, b.x, y - l.offset, name, 14, BODY)
         }
     }
+    fn paint_slot_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
+        match item.target {
+            Target::Slot(Page::Encryption, _) => self.paint_encryption_item(s, item, hot),
+            Target::Slot(..) => self.paint_security_item(s, item, hot),
+            _ => false,
+        }
+    }
     fn paint_item(&self, s: &mut Surface, l: &Layout, item: &Item) {
         use Target::*;
         let a = &self.appearance;
@@ -948,7 +974,10 @@ impl ChatScene {
         } else {
             FIELD
         };
-        if self.paint_profile_item(s, item, hot) {
+        if self.paint_profile_item(s, item, hot)
+            || self.paint_switch_item(s, l, item, hot)
+            || self.paint_slot_item(s, item, hot)
+        {
             return;
         }
         match item.target {

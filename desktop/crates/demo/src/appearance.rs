@@ -6,9 +6,12 @@ use stellarr_client::chat_ops::appearance::Custom;
 use stellarr_client::chat_ops::appearance::{Change, Theme};
 mod presets;
 use presets::PRESETS;
+mod encryption;
 mod pages;
 mod pane;
 mod profile;
+mod security;
+mod switches;
 use pages::{Link, Page};
 use pane::Target;
 
@@ -148,6 +151,7 @@ pub(super) struct Appearance {
     reset: bool,
     error: Option<&'static str>,
     profile: profile::Profile,
+    switches: switches::Switches,
 }
 impl Appearance {
     pub fn initial() -> Self {
@@ -261,6 +265,7 @@ impl ChatScene {
             Page::Appearance
         });
         a.profile.open(&self.shell.me_id);
+        a.switches.open();
         a.nav_scroll = 0;
         a.scroll = 0;
         a.focus = None;
@@ -278,6 +283,7 @@ impl ChatScene {
         {
             self.appearance.nav_scroll = l.reveal(tab.rect);
         }
+        self.entered_page();
     }
     /// Closing cancels an unsaved appearance preview, as Escape always has.
     pub(super) fn close_settings(&mut self) {
@@ -318,6 +324,19 @@ impl ChatScene {
             Field(_) => return,
             Format(_) | Target::Picture(_) | Unpicture(_) | Revert | Commit | Reload => {
                 self.profile_action(target);
+                return;
+            }
+            Switch(_) | Giphy | Startup | Unblock(_) | Device(_) | Volume(_) | Shortcut(_) => {
+                a.error = None;
+                self.switch_action(target);
+                return;
+            }
+            Slot(Page::Encryption, id) => {
+                self.encryption_action(id);
+                return;
+            }
+            Slot(page, id) => {
+                self.security_action(page, id);
                 return;
             }
             Import => {
@@ -392,6 +411,7 @@ impl ChatScene {
                 a.pressed = None;
                 a.scroll = 0;
                 a.error = None;
+                self.entered_page();
                 return;
             }
             Close => {
@@ -498,6 +518,9 @@ impl ChatScene {
                 "CSS anwenden oder verwerfen"
             ));
             return;
+        }
+        if matches!(e, Event::Move(..)) {
+            self.settings_follow_up();
         }
         if self.board_key(&e) || self.profile_key(&e) {
             return;
@@ -1088,9 +1111,29 @@ mod tests {
                     "ada",
                     "on/jego",
                     "Lubię fotografię i nocne spacery.",
-                );
+                )
+                .with_preferences(&[
+                    "allowDirectMessages",
+                    "showPresence",
+                    "callRingtone",
+                    "messageSound",
+                    "mentionsOnly",
+                    "mentionPopups",
+                    "joinLeaveSound",
+                ]);
                 c.chat_result(0, ResultView::Admin(Panel::Account(ada)));
+                c.appearance.switches.startup = Some(true);
+                c.social.list.blocked.push(stellarr_client::social::User {
+                    id: "nils".into(),
+                    username: "nils".into(),
+                    display_name: "Nils".into(),
+                    ..Default::default()
+                });
                 let mut shots = vec![(format!("{page:?}"), c.picture(w, h))];
+                if matches!(page, Page::Voice | Page::Sounds | Page::Shortcuts) {
+                    c.voice = Some(stellarr_client::voice::fixture());
+                    shots.push((format!("{page:?}-call"), c.picture(w, h)));
+                }
                 if page == Page::Account {
                     c.appearance.focus = Some(Target::Field(2));
                     c.event(Event::Text(" Też góry.".into()), 0);

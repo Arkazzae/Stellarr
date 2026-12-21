@@ -120,11 +120,9 @@ impl Page {
 /// A native dialog that holds a pane's function until it is drawn inline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Link {
-    Account,
     Security,
     Activity,
     Notices,
-    Server,
     Media,
     Direct,
     Keys,
@@ -133,11 +131,6 @@ pub(super) enum Link {
 impl Link {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Account => tr!(
-                "Mój profil i preferencje",
-                "My profile and preferences",
-                "Profil und Einstellungen"
-            ),
             Self::Security => tr!(
                 "Bezpieczeństwo i sesje",
                 "Security and sessions",
@@ -152,11 +145,6 @@ impl Link {
                 "Moje wyciszenia kanałów",
                 "My channel mutes",
                 "Meine Kanalstummschaltungen"
-            ),
-            Self::Server => tr!(
-                "Ustawienia serwera",
-                "Server settings",
-                "Servereinstellungen"
             ),
             Self::Media => tr!(
                 "Urządzenia i jakość rozmowy",
@@ -179,11 +167,6 @@ impl Link {
     /// One sentence on what the dialog does, so the row is not a bare name.
     pub fn detail(self) -> &'static str {
         match self {
-            Self::Account => tr!(
-                "Nazwa, status, opis, obrazy i przełączniki konta",
-                "Name, status, bio, pictures and account switches",
-                "Name, Status, Profiltext, Bilder und Kontoschalter"
-            ),
             Self::Security => tr!(
                 "Hasło, e-mail, MFA, zaufane urządzenia i sesje",
                 "Password, email, MFA, trusted devices and sessions",
@@ -198,11 +181,6 @@ impl Link {
                 "Kanały tego serwera, które nie powiadamiają",
                 "Channels on this server that stay quiet",
                 "Kanäle dieses Servers ohne Benachrichtigung"
-            ),
-            Self::Server => tr!(
-                "Profil, kanały i role bieżącego serwera",
-                "Profile, channels and roles of this server",
-                "Profil, Kanäle und Rollen dieses Servers"
             ),
             Self::Media => tr!(
                 "Mikrofon, odtwarzanie, kamera i zapis lokalny",
@@ -235,16 +213,14 @@ impl ChatScene {
     pub(super) fn page_links(&self) -> Vec<Link> {
         use Page::*;
         match self.appearance.page {
-            Privacy => vec![Link::Account],
             Security => vec![Link::Security],
             Sessions => vec![Link::Security, Link::Activity],
             Encryption => vec![Link::Direct],
-            Notifications => vec![Link::Account, Link::Notices],
+            Notifications => vec![Link::Notices],
             Sounds => vec![Link::Sounds],
             Voice => vec![Link::Media],
             Shortcuts => vec![Link::Keys],
-            Advanced => vec![Link::Account, Link::Server],
-            Account | Appearance | Language => vec![],
+            Account | Privacy | Appearance | Language | Advanced => vec![],
         }
     }
     /// Opens a dialog above the sheet. Conversations replace the scene, so
@@ -259,10 +235,8 @@ impl ChatScene {
             return;
         }
         match link {
-            Link::Account => self.setting_request(0),
             Link::Security => self.setting_request(1),
             Link::Notices => self.setting_request(2),
-            Link::Server => self.setting_request(3),
             Link::Media => self.setting_request(4),
             Link::Activity => self.setting_request(5),
             Link::Keys => self.sound_menu(true),
