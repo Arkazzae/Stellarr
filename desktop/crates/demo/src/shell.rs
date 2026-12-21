@@ -1,4 +1,5 @@
 mod navigation;
+mod servers;
 use super::*;
 use Control::*;
 
@@ -69,6 +70,7 @@ pub(super) enum Control {
     History,
     Notifications,
     Directory,
+    Launch(u8),
     Manage,
     Query,
     Prev,
@@ -132,6 +134,7 @@ pub(super) struct Shell {
     pub coarse: bool,
     pub drag_result: Option<&'static str>,
     navigation: Option<navigation::Navigation>,
+    launcher: servers::Launcher,
     pub media_open: bool,
     pub clock: media::Clock,
     pub pop: media::Pop,
@@ -579,6 +582,10 @@ impl ChatScene {
             });
         }
         if !self.overlay() && (self.shell.drawer || v.x > 0) {
+            let tile = (g.servers.width as i32 - 46) / 2;
+            if self.live.is_some() {
+                list.push((Social, Rect::new(tile, 12, 46, 46)));
+            }
             for i in 0..self.shell.servers.len() {
                 let r = Rect::new(
                     (g.servers.width as i32 - 46) / 2,
@@ -593,7 +600,9 @@ impl ChatScene {
             if self.live.is_some() {
                 let end = g.rail.x + g.rail.width as i32;
                 let bottom = g.rail.y + g.rail.height as i32 + 78 + self.dock_height() as i32;
-                let tile = (g.servers.width as i32 - 46) / 2;
+                let launcher = Rect::new(tile, bottom - 62, 46, 46);
+                list.push((Directory, launcher));
+                self.launcher_controls(launcher, |c, r| list.push((c, r)));
                 if ["manageChannels", "manageServer", "administrator"]
                     .iter()
                     .any(|key| self.suggestions.allowed(key))
@@ -603,8 +612,6 @@ impl ChatScene {
                         list.push((RailSettings(None), Rect::new(end - 80, 10, 32, 32)));
                     }
                 }
-                list.push((Social, Rect::new(tile, 12, 46, 46)));
-                list.push((Directory, Rect::new(tile, bottom - 62, 46, 46)));
                 list.push((Admin, Rect::new(end - 46, bottom - 55, 32, 32)));
                 list.push((
                     AccountMenu,
@@ -982,13 +989,11 @@ impl ChatScene {
             Welcome(false) => self.activate(Social),
             Notifications => self.open_notifications(),
             RailSettings(group) => self.rail_settings(group),
-            Directory | Manage => {
+            Directory => self.toggle_launcher(),
+            Launch(k) => self.launch_item_run(k),
+            Manage => {
                 self.shell.drawer = false;
-                if c == Directory {
-                    self.open_directory();
-                } else {
-                    self.open_admin();
-                }
+                self.open_admin();
             }
             Admin => {
                 self.shell.drawer = false;

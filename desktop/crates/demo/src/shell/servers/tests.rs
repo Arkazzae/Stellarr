@@ -1,0 +1,183 @@
+use super::*;
+use stellarr_client::chat_ops::{Op, activities, servers::Request};
+use stellarr_client::social::{Conversation, User};
+
+fn scene() -> ChatScene {
+    let mut s = ChatScene::connected(
+        1280,
+        800,
+        "Test".into(),
+        "Ja".into(),
+        vec!["one".into(), "two".into()],
+    );
+    s.servers(vec!["Test".into(), "Klub Nocny".into()], 0);
+    s
+}
+fn rect(s: &ChatScene, c: Control) -> Option<Rect> {
+    s.controls()
+        .into_iter()
+        .find(|(row, _)| *row == c)
+        .map(|(_, r)| r)
+}
+fn hover(s: &mut ChatScene, c: Control, now: u64) {
+    let r = rect(s, c).unwrap();
+    s.event(Event::Move(r.x + 20, r.y + 20), now);
+    s.tick(now);
+}
+fn click(s: &mut ChatScene, c: Control, now: u64) {
+    hover(s, c, now);
+    s.event(Event::Down, now);
+    s.event(Event::Up, now);
+    s.tick(now);
+}
+
+#[test]
+fn column_reads_conversations_servers_then_launcher() {
+    let s = scene();
+    let order: Vec<_> = s
+        .controls()
+        .into_iter()
+        .map(|(c, _)| c)
+        .filter(|c| matches!(c, Social | Server(_) | Directory | Launch(_)))
+        .collect();
+    assert_eq!(order, [Social, Server(0), Server(1), Directory]);
+    assert_eq!(rect(&s, Social), Some(Rect::new(11, 12, 46, 46)));
+    assert_eq!(rect(&s, Server(1)), Some(Rect::new(11, 135, 46, 46)));
+    assert_eq!(rect(&s, Directory), Some(Rect::new(11, 738, 46, 46)));
+}
+
+#[test]
+fn launcher_rises_on_hover_and_closes_when_the_pointer_leaves() {
+    let mut s = scene();
+    hover(&mut s, Directory, 0);
+    assert!(s.launcher_open());
+    let items: Vec<_> = s
+        .controls()
+        .into_iter()
+        .filter(|(c, _)| matches!(c, Launch(_)))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            (Launch(0), Rect::new(11, 686, 46, 52)),
+            (Launch(1), Rect::new(11, 634, 46, 52)),
+            (Launch(2), Rect::new(11, 582, 46, 52)),
+        ]
+    );
+    assert!(s.launcher_tick(100), "tiles still rising");
+    assert!(!s.launcher_tick(1000));
+    // Crossing the gap above the tile lands on the first item, not on a server.
+    s.event(Event::Move(30, 732), 1000);
+    s.tick(1000);
+    assert_eq!(s.focus.hovered, Some(Launch(0)));
+    assert!(s.launcher_open());
+    s.event(Event::Move(600, 400), 1000);
+    s.tick(1000);
+    assert!(!s.launcher_open());
+    assert!(rect(&s, Launch(0)).is_none());
+    s.images.reduce = true;
+    hover(&mut s, Directory, 2000);
+    assert!(!s.launcher_tick(2001), "reduced motion skips the rise");
+}
+
+#[test]
+fn launcher_click_pins_and_second_click_closes() {
+    let mut s = scene();
+    click(&mut s, Directory, 0);
+    assert!(s.launcher_open());
+    click(&mut s, Directory, 10);
+    assert!(!s.launcher_open(), "a pinned card toggles closed");
+    // Leaving and coming back opens it again.
+    s.event(Event::Move(600, 400), 20);
+    s.tick(20);
+    s.focus.focused = None;
+    s.tick(20);
+    hover(&mut s, Directory, 30);
+    assert!(s.launcher_open());
+}
+
+#[test]
+fn launcher_opens_on_focus_and_escape_returns_to_the_tile() {
+    let mut s = scene();
+    s.focus.focused = Some(Directory);
+    s.tick(0);
+    assert!(s.launcher_open());
+    s.event(Event::Tab { reverse: false }, 0);
+    s.tick(0);
+    assert_eq!(s.focus.focused, Some(Launch(0)));
+    s.event(Event::Key(Key::Escape), 0);
+    s.tick(0);
+    assert!(!s.launcher_open());
+    assert_eq!(s.focus.focused, Some(Directory));
+    assert!(!s.tools.is_open(), "Escape only closed the card");
+}
+
+#[test]
+fn launcher_items_open_create_discover_and_activities() {
+    let mut s = scene();
+    hover(&mut s, Directory, 0);
+    s.activate(Launch(1));
+    assert!(!s.launcher_open());
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Servers(Request::Discover)))
+    ));
+    s.tools = Default::default();
+    s.activate(Launch(2));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Activity(activities::Request::List(place)))) if place == "personal"
+    ));
+    s.tools = Default::default();
+    s.activate(Launch(0));
+    assert!(s.tools.is_open());
+    assert!(s.take_action().is_none(), "create asks for a name first");
+}
+
+#[test]
+fn conversations_badge_sums_unread_messages() {
+    let mut s = scene();
+    assert_eq!(s.direct_unread(), 0);
+    for (id, unread) in [("a", 2), ("b", 0), ("c", 5)] {
+        s.social.list.conversations.push(Conversation {
+            id: id.into(),
+            peer: User::default(),
+            unread,
+            encryption: None,
+        });
+    }
+    assert_eq!(s.direct_unread(), 7);
+    let mut quiet = Surface::new(1280, 800);
+    scene().draw(&mut quiet);
+    let mut loud = Surface::new(1280, 800);
+    s.draw(&mut loud);
+    // The badge sits on the tile's lower right corner.
+    let at = |surface: &Surface| surface.pixels()[(52 * 1280 + 50) * 4..][..3].to_vec();
+    assert_ne!(at(&quiet), at(&loud));
+}
+
+#[test]
+fn hovering_a_server_shows_its_name_beside_the_column() {
+    let mut s = scene();
+    let mut before = Surface::new(1280, 800);
+    s.draw(&mut before);
+    hover(&mut s, Server(1), 0);
+    let mut after = Surface::new(1280, 800);
+    s.draw(&mut after);
+    let changed = |y: i32| {
+        (80..150).any(|x| {
+            let i = ((y as usize) * 1280 + x) * 4;
+            before.pixels()[i..i + 3] != after.pixels()[i..i + 3]
+        })
+    };
+    assert!(changed(135 + 23), "tooltip drawn right of the tile");
+}
+
+#[test]
+fn server_tiles_follow_the_palette_edges() {
+    let mut s = scene();
+    let dark = (s.accent_edge(), s.rail_edge());
+    s.appearance.colors[7] = Color::rgb(200, 40, 40);
+    assert_ne!(s.accent_edge(), dark.0);
+    assert_eq!(s.rail_edge(), dark.1);
+}

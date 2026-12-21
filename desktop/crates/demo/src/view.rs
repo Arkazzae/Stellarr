@@ -373,47 +373,7 @@ impl ChatScene {
                 });
             }
             match c {
-                Server(i) => s.with_clip(self.server_clip(), |s| {
-                    let on = i == self.shell.server;
-                    if on {
-                        s.rounded(Rect::new(0, r.y + 8, 4, 30), 2, BRAND)
-                    }
-                    s.rounded(
-                        Rect::new(r.x, r.y + 3, 46, 46),
-                        16,
-                        if on { BRAND } else { LINE },
-                    );
-                    s.rounded(
-                        r,
-                        16,
-                        if on {
-                            SOFT
-                        } else if self.focus.hovered == Some(c) {
-                            OVER
-                        } else {
-                            PANEL
-                        },
-                    );
-                    if let Some(path) = self.shell.server_icons.get(&i)
-                        && self.draw_server_icon(s, path, r)
-                    {
-                        return;
-                    }
-                    let initials = self.shell.servers[i]
-                        .split_whitespace()
-                        .filter_map(|s| s.chars().next())
-                        .take(2)
-                        .collect::<String>()
-                        .to_uppercase();
-                    draw(
-                        s,
-                        r.x + (46 - width(&initials, 16) as i32) / 2,
-                        r.y + 12,
-                        &initials,
-                        16,
-                        INK,
-                    );
-                }),
+                Server(i) => self.paint_server(s, c, r, i),
                 RailSettings(None) => self.button(s, c, r, "plus"),
                 RailSettings(Some(i)) => s.with_clip(rail, |s| {
                     if self.focus.hovered == Some(c)
@@ -635,22 +595,7 @@ impl ChatScene {
                 }),
                 Admin => self.button(s, c, r, "gear"),
                 Manage => self.button(s, c, r, "edit"),
-                Social | Directory => {
-                    let hover = self.focus.hovered == Some(c);
-                    s.rounded(Rect::new(r.x, r.y + 3, 46, 46), 16, ROOM);
-                    s.rounded(r, 16, if hover { OVER } else { PANEL });
-                    icon(
-                        s,
-                        if c == Social { "thread" } else { "apps" },
-                        r.x + 13,
-                        r.y + 13,
-                        20,
-                        BODY,
-                    );
-                    if c == Social && self.social.unread {
-                        s.rounded(Rect::new(r.x + 34, r.y + 3, 10, 10), 5, MINT);
-                    }
-                }
+                Social | Directory | Launch(_) => self.paint_column_tile(s, c, r),
                 AccountMenu => {
                     if self.focus.hovered == Some(c) {
                         s.border(r, 8, 1, LINE);
@@ -669,11 +614,12 @@ impl ChatScene {
                 focus.height = focus.height.min(32);
                 s.with_clip(rail, |s| s.border(focus, 6, 2, LILAC));
             }
-            if self.focus.focused == Some(c) && !self.dragging_rail() {
+            if self.focus.focused == Some(c) && !self.dragging_rail() && !matches!(c, Launch(_)) {
                 s.border(r, 6, 1, LILAC)
             }
         }
         self.paint_dock(s);
+        self.paint_column_tip(s, list);
         self.paint_rail_drag(s);
     }
     pub fn draw(&self, s: &mut Surface) {

@@ -77,6 +77,7 @@ macro_rules! web {
     ("activities.serverDown") => { tr!("Serwer nie odpowiada", "The server is not responding", "Der Server reagiert nicht") };
     ("activities.settings") => { tr!("Ustawienia aktywności", "Activity settings", "Aktivitätseinstellungen") };
     ("activities.settingsDetail") => { tr!("Tylko u Ciebie, inni mają swoje", "Only for you; everyone keeps their own", "Nur für dich, alle anderen behalten ihre eigenen") };
+    ("activities.solo") => { tr!("Aktywności solo", "Solo activities", "Solo-Aktivitäten") };
     ("activities.soloPill") => { tr!("Solo", "Solo", "Solo") };
     ("activities.swap") => { tr!("Zamień", "Swap", "Tauschen") };
     ("activities.title") => { tr!("Aktywności", "Activities", "Aktivitäten") };
@@ -827,11 +828,17 @@ macro_rules! web {
     ("share.stopWatching") => { tr!("Przestań oglądać", "Stop watching", "Wiedergabe beenden") };
     ("share.watch") => { tr!("Oglądaj", "Watch", "Ansehen") };
     ("share.yourScreen") => { tr!("Twój ekran", "Your screen", "Ihr Bildschirm") };
+    ("shell.addServerMore") => { tr!("Dodaj serwer i więcej", "Add a server and more", "Einen Server und mehr hinzufügen") };
+    ("shell.browsePublic") => { tr!("Przeglądaj publiczne serwery", "Browse public servers", "Durchsuchen Sie öffentliche Server") };
+    ("shell.createServer") => { tr!("Utwórz serwer", "Create a server", "Server erstellen") };
     ("shell.createServerNext") => { tr!("Dalej", "Next", "Weiter") };
     ("shell.findConversation") => { tr!("Znajdź rozmowę", "Find a conversation", "Gespräch suchen") };
+    ("shell.findServers") => { tr!("Znajdź serwery", "Find servers", "Server finden") };
+    ("shell.friendsAndMessages") => { tr!("Znajomi i wiadomości prywatne", "Friends and direct messages", "Freunde und direkte Nachrichten") };
     ("shell.joinServer") => { tr!("Dołącz", "Join", "Beitreten") };
     ("shell.micOff") => { tr!("Mikrofon wyłączony", "Microphone off", "Mikrofon aus") };
     ("shell.muteSound") => { tr!("Wycisz dźwięk", "Mute sound", "Ton stummschalten") };
+    ("shell.newSpace") => { tr!("Nowa przestrzeń, tylko Twoja", "A new space, just for you", "Ein neuer Bereich nur für Sie") };
     ("shell.publicServers") => { tr!("Publiczne serwery", "Public servers", "Öffentliche Server") };
     ("shell.returnToChannel") => { tr!("Wróć do kanału", "Return to channel", "Zurück zum Kanal") };
     ("shell.searchServersPlaceholder") => { tr!("Nazwa serwera", "Server name", "Servername") };
@@ -839,6 +846,7 @@ macro_rules! web {
     ("shell.stopSharing") => { tr!("Zakończ udostępnianie", "Stop sharing", "Freigabe beenden") };
     ("shell.textChannels") => { tr!("Tekstowe", "Text", "Text") };
     ("shell.unmuteSound") => { tr!("Włącz dźwięk", "Turn sound on", "Ton einschalten") };
+    ("shell.unreadMessages") => { tr!(" nieprzeczytanych wiadomości", " unread messages", " ungelesene Nachrichten") };
     ("shell.voiceChannels") => { tr!("Głosowe", "Voice", "Stimme") };
     ("shell.voiceConnecting") => { tr!("Łączenie…", "Connecting…", "Verbindung wird hergestellt…") };
     ("shell.voiceDegraded") => { tr!("Połączenie niestabilne", "Unstable connection", "Instabile Verbindung") };

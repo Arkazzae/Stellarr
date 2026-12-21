@@ -435,8 +435,9 @@ impl ChatScene {
                 Admin => tr!("Ustawienia", "Settings", "Einstellungen"),
                 Manage => tr!("Serwer", "Server", "Server"),
                 AccountMenu => tr!("Konto", "Account", "Konto"),
-                Social => tr!("Rozmowy", "Conversations", "Gespräche"),
-                Directory => tr!("Serwery", "Servers", "Server"),
+                Social => web!("shell.friendsAndMessages"),
+                Directory => web!("shell.addServerMore"),
+                Launch(k) => Self::launch_item(k).1,
                 History => web!("room.channelPanel"),
                 Notifications if self.inbox_unread > 0 => {
                     bell = tr_fmt!(
@@ -517,6 +518,17 @@ impl ChatScene {
                 Menu => node.set_expanded(self.shell.drawer),
                 History => node.set_toggled(Toggled::from(self.panel_pressed())),
                 Roster if g.roster.width == 0 => node.set_toggled(Toggled::from(self.overlay())),
+                Directory => node.set_expanded(self.launcher_open()),
+                Social if self.direct_unread() > 0 => node.set_description(format!(
+                    "{}{}",
+                    self.direct_unread(),
+                    web!("shell.unreadMessages")
+                )),
+                Launch(k) => {
+                    if let Some(hint) = Self::launch_item(k).2 {
+                        node.set_description(hint)
+                    }
+                }
                 _ => {}
             }
             if focused && hint {

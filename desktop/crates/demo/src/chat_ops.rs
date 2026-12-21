@@ -13,6 +13,7 @@ mod live;
 mod memo;
 mod moderation;
 pub(crate) mod person;
+mod rail;
 mod security;
 mod servers;
 mod settings;
@@ -439,9 +440,6 @@ impl ChatScene {
                 (web!("common.logout").into(), Pick::SignOut),
             ],
         );
-    }
-    pub(super) fn open_directory(&mut self) {
-        servers::choose(&mut self.tools, servers::Step::Menu)
     }
     /// The one way into the inbox: the card opens at once and fills when
     /// the first page arrives.

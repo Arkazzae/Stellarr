@@ -394,6 +394,26 @@ fn rail_preview() {
             .1;
         s.event(Event::Move(r.x + 20, r.y + 10), 0);
         shot(&s, &dir, "hover");
+        s.social
+            .list
+            .conversations
+            .push(stellarr_client::social::Conversation {
+                id: "dm".into(),
+                peer: Default::default(),
+                unread: 3,
+                encryption: None,
+            });
+        for (c, name) in [(Directory, "launcher"), (Server(1), "tip")] {
+            let r = s
+                .controls()
+                .into_iter()
+                .find(|(row, _)| *row == c)
+                .unwrap()
+                .1;
+            s.event(Event::Move(r.x + 20, r.y + 20), 0);
+            s.tick(1000);
+            shot(&s, &dir, name);
+        }
     }
 }
 

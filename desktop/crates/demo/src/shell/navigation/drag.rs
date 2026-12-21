@@ -376,6 +376,9 @@ impl ChatScene {
     }
 
     pub(crate) fn rail_tick(&mut self, now: u64) -> bool {
+        self.launcher_tick(now) | self.drag_tick(now)
+    }
+    fn drag_tick(&mut self, now: u64) -> bool {
         let Some(d) = self
             .shell
             .navigation
@@ -415,6 +418,9 @@ impl ChatScene {
     }
 
     pub(crate) fn rail_drag(&mut self, e: &Event, now: u64) -> bool {
+        if self.launcher_event(e) {
+            return true;
+        }
         let Some(nav) = &self.shell.navigation else {
             return false;
         };
