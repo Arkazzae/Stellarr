@@ -417,6 +417,7 @@ macro_rules! web {
     ("dm.attachment") => { tr!("Załącznik", "Attachment", "Anhang") };
     ("dm.callEncrypted") => { tr!("Szyfrowane end-to-end", "End-to-end encrypted", "Ende-zu-Ende verschlüsselt") };
     ("dm.calling") => { tr!("Dzwonię…", "Calling…", "Anruf läuft…") };
+    ("dm.callingYou") => { tr!("Dzwoni do Ciebie", "Calling you", "Ruft Sie an") };
     ("dm.friendsSince") => { tr!("Znajomi od", "Friends since", "Freunde seit") };
     ("dm.intro") => { tr!("To początek Waszej rozmowy. Wiadomości są zapisane na serwerze bez szyfrowania, więc ma do nich dostęp jego administrator.", "This is the start of your conversation. Messages are stored on the server without encryption, so its administrator can read them.", "Das ist der Beginn Ihres Gesprächs. Nachrichten werden auf dem Server ohne Verschlüsselung gespeichert, so dass der Administrator sie lesen kann.") };
     ("dm.messages") => { tr!("Wiadomości", "Messages", "Nachrichten") };

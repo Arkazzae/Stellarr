@@ -2158,13 +2158,14 @@ mod tests {
             }
             std::fs::write(path, data).unwrap();
         }
-        scene.event(Event::Move(220, 70), 0);
+        scene.event(Event::Move(270, 45), 0);
         scene.event(Event::Down, 0);
         scene.incoming_call(&update(3, None));
         scene.incoming_call(&update(4, Some("maja")));
         scene.event(Event::Up, 0);
         assert!(scene.take_action().is_none());
-        click(&mut scene, Rect::new(40, 64, 20, 20));
+        // Locked, answering opens the conversation to unlock it first.
+        click(&mut scene, Rect::new(212, 36, 20, 20));
         assert_eq!(
             scene.take_action(),
             Some(Action::Social(Op::Read("dm".into(), None)))

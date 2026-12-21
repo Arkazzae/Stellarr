@@ -59,6 +59,14 @@ impl Fx {
         })
     }
 }
+/// The web's incoming-call ring, one two-second turn at its level.
+pub(super) fn ring() -> &'static [f32] {
+    static RING: OnceLock<Vec<f32>> = OnceLock::new();
+    RING.get_or_init(|| {
+        let bytes = include_bytes!("../../../../../web/public/sounds/calling.wav");
+        wav(bytes).into_iter().map(|s| s * 0.72).collect()
+    })
+}
 /// 16-bit PCM at 48 kHz from a RIFF file, its channels folded to one. Anything
 /// else gives silence: the sound is optional, as on the web.
 fn wav(bytes: &[u8]) -> Vec<f32> {
@@ -258,6 +266,9 @@ mod tests {
             assert!(peak > 0.01 && peak <= fx.file().1 + 1e-3, "{fx:?} {peak}");
         }
         assert!(wav(b"RIFF\0\0\0\0WAVEdata").is_empty());
+        // The ring is two seconds a turn at the web's 0.72.
+        let peak = ring().iter().fold(0f32, |m, s| m.max(s.abs()));
+        assert!(ring().len() == 96_000 && peak > 0.01 && peak <= 0.721);
     }
     #[test]
     fn a_clip_played_again_starts_over_and_each_plays_once() {
