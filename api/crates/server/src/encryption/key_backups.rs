@@ -180,6 +180,8 @@ pub(crate) fn initialize(db: &mut Connection, root: &Path) -> Result<Sealer, DbE
                 .map_err(|e| DbError::Task(e.to_string()))?;
             let key = Sealer::load_or_create(&folder).map_err(|e| DbError::Task(e.to_string()))?;
             // Persist both directory entries before committing records that need this key.
+            // Windows opens no folder as a file and keeps its entries without being asked.
+            #[cfg(unix)]
             for dir in [folder.as_path(), root] {
                 std::fs::File::open(dir)
                     .and_then(|f| f.sync_all())

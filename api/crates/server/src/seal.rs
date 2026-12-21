@@ -21,6 +21,7 @@
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -124,10 +125,7 @@ impl Sealer {
             rand::fill(&mut key)
                 .map_err(|_| KeyError("the system random number generator failed".into()))?;
             let draft = keys_folder.join(format!("{KEY_FILE}.{}", crate::values::Id::random()));
-            let written = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
+            let written = owner_only(OpenOptions::new().write(true).create_new(true))
                 .open(&draft)
                 .and_then(|mut file| file.write_all(&key).and_then(|()| file.sync_all()));
             let linked = written.and_then(|()| {
@@ -155,10 +153,13 @@ impl Sealer {
     }
 
     fn read(path: &PathBuf) -> Result<Sealer, String> {
-        let permissions = fs::metadata(path).map_err(|e| e.to_string())?.permissions();
-        if permissions.mode() & 0o077 != 0 {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-                .map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            let permissions = fs::metadata(path).map_err(|e| e.to_string())?.permissions();
+            if permissions.mode() & 0o077 != 0 {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+                    .map_err(|e| e.to_string())?;
+            }
         }
         let mut bytes = Vec::new();
         fs::File::open(path)
@@ -276,6 +277,15 @@ impl Sealer {
     }
 }
 
+/// Options that make a file only its owner can read and write. Windows has no
+/// such mode bits; the server is not offered there, and the desktop tests
+/// build it there only to run a disposable instance.
+fn owner_only(options: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    options.mode(0o600);
+    options
+}
+
 /// Puts the finished draft in place on a volume that makes no hard links: the
 /// starter that makes a lock file by exclusive creation is the only one that
 /// renames its draft to the name, which appears whole in one step, and the
@@ -287,12 +297,7 @@ fn place_under_lock(draft: &Path, path: &Path) -> std::io::Result<()> {
         if path.exists() {
             return Ok(());
         }
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&lock)
-        {
+        match owner_only(OpenOptions::new().write(true).create_new(true)).open(&lock) {
             Ok(_) => {
                 let placed = if path.exists() {
                     Ok(())
