@@ -1,6 +1,6 @@
 pub(super) mod import;
 use super::*;
-use stellarr_client::chat_ops::servers::{Request, View};
+use stellarr_client::chat_ops::servers::{NewServer, Request, View};
 #[derive(Clone)]
 pub(super) enum Step {
     Menu,
@@ -140,7 +140,7 @@ pub(super) fn choose(t: &mut Tools, step: Step) {
                         "Create private server “{text}”?",
                         "Privaten Server „{text}“ erstellen?"
                     ),
-                    Request::Create(text.into()),
+                    Request::Create(Box::new(NewServer::named(text))),
                 )
             } else {
                 (

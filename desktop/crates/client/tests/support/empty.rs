@@ -124,13 +124,18 @@ async fn voice_only_login_switch_and_access() {
         .await;
     let other = std::cell::RefCell::new(None);
     reader
-        .operation(Op::Servers(servers::Request::Create("Other".into())), |v| {
-            let ResultView::Servers(servers::View::Joined(other_server)) = v else {
-                return false;
-            };
-            other.replace(Some(other_server.id.clone()));
-            true
-        })
+        .operation(
+            Op::Servers(servers::Request::Create(Box::new(
+                servers::NewServer::named("Other"),
+            ))),
+            |v| {
+                let ResultView::Servers(servers::View::Joined(other_server)) = v else {
+                    return false;
+                };
+                other.replace(Some(other_server.id.clone()));
+                true
+            },
+        )
         .await;
     let other = other.into_inner().unwrap();
     for target in [other.as_str(), hidden, other.as_str()] {

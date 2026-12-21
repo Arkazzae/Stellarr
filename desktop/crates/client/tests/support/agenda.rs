@@ -453,7 +453,9 @@ async fn live_agenda() {
     let second = std::cell::RefCell::new(None);
     writer
         .operation(
-            Op::Servers(servers::Request::Create("Second".into())),
+            Op::Servers(servers::Request::Create(Box::new(
+                servers::NewServer::named("Second"),
+            ))),
             |v| {
                 let ResultView::Servers(servers::View::Joined(entry)) = v else {
                     return false;

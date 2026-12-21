@@ -79,11 +79,34 @@ async fn discover_join_and_create() {
     reader
         .wait(|e, _| matches!(e, Event::Chat(_, ResultView::Error(e)) if *e == servers::INVITE_INVALID))
         .await;
+    // Starter channels sharing a name are refused before anything is made.
+    let clash = servers::NewServer {
+        text_channel_name: Some("lobby".into()),
+        voice_channel_name: Some("lobby".into()),
+        ..servers::NewServer::named("Clash")
+    };
+    assert!(reader.client.command(Command::Chat(
+        reader.channel.clone(),
+        Op::Servers(Request::Create(Box::new(clash)))
+    )));
+    reader
+        .wait(|e, _| matches!(e, Event::Chat(_, ResultView::Error(_))))
+        .await;
+    // Every field of the web's create dialog reaches the server.
+    let made = servers::NewServer {
+        description: "Crew room".into(),
+        is_public: true,
+        text_channel_name: Some("lobby".into()),
+        voice_channel_name: Some(String::new()),
+        mentions_only: false,
+        voice_join_sound: false,
+        ..servers::NewServer::named("Crew")
+    };
     let crew = std::cell::RefCell::new(None);
     for (op, name) in [
         (Request::Join(ids[0].clone()), "Public"),
         (Request::Invite(format!("  {link}  ")), "Private"),
-        (Request::Create("Crew".into()), "Crew"),
+        (Request::Create(Box::new(made)), "Crew"),
     ] {
         reader
             .operation(Op::Servers(op), |v| {
@@ -98,11 +121,39 @@ async fn discover_join_and_create() {
             .await;
     }
     let crew = crew.into_inner().unwrap();
+    let listed = writer
+        .get(format!("{origin}/api/servers/discover"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == crew.as_str() && s["description"] == "Crew room"),
+        "a public server with its description: {listed}"
+    );
     assert!(reader.client.command(Command::Server(crew.clone())));
     reader
-        .wait(|e, _| matches!(e,Event::Bootstrap{server,..} if server.id==crew))
+        .wait(|e, _| matches!(e,Event::Bootstrap{server,layout,..} if server.id==crew
+            && layout.rooms.len()==1 && layout.rooms[0].name=="lobby" && layout.rooms[0].kind=="text"))
         .await;
     reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
+    {
+        use stellarr_client::chat_ops::admin::{Panel, Request as Admin, notices::Source};
+        reader
+            .operation(Op::Admin(Admin::Notices(Source::Defaults, None)), |v| {
+                matches!(v, ResultView::Admin(Panel::Notices(view))
+                    if view.defaults.as_ref().is_some_and(|d| !d.mentions_only && d.all_messages && !d.voice_join_sound))
+            })
+            .await;
+    }
     friend_invite(&mut reader, &writer, origin, &crew).await;
     ownership(&mut reader, &writer, origin, &crew).await;
     assert!(reader.client.command(Command::Server(ids[0].clone())));
@@ -246,13 +297,18 @@ async fn ownership(reader: &mut Reader, host: &Http, origin: &str, crew: &str) {
     reader.wait(|e, _| matches!(e, Event::Status("Live"))).await;
     let doomed = std::cell::RefCell::new(None);
     reader
-        .operation(Op::Servers(Request::Create("Disposable".into())), |v| {
-            let ResultView::Servers(View::Joined(s)) = v else {
-                return false;
-            };
-            doomed.replace(Some(s.id.clone()));
-            true
-        })
+        .operation(
+            Op::Servers(Request::Create(Box::new(servers::NewServer::named(
+                "Disposable",
+            )))),
+            |v| {
+                let ResultView::Servers(View::Joined(s)) = v else {
+                    return false;
+                };
+                doomed.replace(Some(s.id.clone()));
+                true
+            },
+        )
         .await;
     let doomed = doomed.take().unwrap();
     assert!(reader.client.command(Command::Server(doomed.clone())));
