@@ -517,7 +517,7 @@ impl ChatScene {
         if matches!(event, Event::Down) {
             self.leave_field();
         }
-        let spot = self.spot();
+        let spot = self.row_spot();
         // The members list shows how far it is scrolled under the pointer.
         let listed = self.over_people();
         // What the pointer leaves in the channel panel goes out.
@@ -529,7 +529,7 @@ impl ChatScene {
         self.follow_field();
         self.settle_side();
         self.settle_call_view();
-        let redraw = redraw || spot != self.spot();
+        let redraw = redraw || spot != self.row_spot();
         self.place_activity();
         self.follow_voice_pane();
         self.settle_voice();

@@ -1,6 +1,22 @@
 //! Typing is ephemeral and scoped to the visible text channel. It never
 //! participates in draft persistence, send retries or message snapshots.
 use super::*;
+use stellarr_ui::motion::{BASE, EASE, Keyframes, Pose};
+use stellarr_ui::text::centred;
+
+/// `.typing.show`.
+const HEIGHT: u32 = 22;
+/// `blink`, a frame every 33 ms: enough for three small dots.
+const BLINK: Keyframes<f32> = Keyframes::new(
+    1200,
+    EASE,
+    1.,
+    &[(0., 0.25), (0.3, 1.), (0.6, 0.25), (1., 0.25)],
+)
+.forever()
+.every(33);
+/// Each dot trails the one before by 0.2 s, from the first frame on.
+const DOTS: [Keyframes<f32>; 3] = [BLINK.after(-1200), BLINK.after(-1000), BLINK.after(-800)];
 
 struct Typist {
     id: String,
@@ -19,31 +35,23 @@ impl Typing {
         self.people.iter().map(|p| p.until).min()
     }
     pub(super) fn height(&self) -> u32 {
-        if self.people.is_empty() { 0 } else { 24 }
+        if self.people.is_empty() { 0 } else { HEIGHT }
     }
     pub(super) fn clear(&mut self) {
         self.people.clear();
         self.pending = None
     }
-    /// Who is typing, as the web's line says it: every name, the last after
-    /// "and".
+    /// The web's `typing.one` and `typing.many`: "Ada", "Ada i Bo" or
+    /// "Ada, Bo i Cy" with the verb in number.
     pub(super) fn sentence(&self) -> Option<String> {
         let (last, others) = self.people.split_last()?;
+        let last = &last.name;
         if others.is_empty() {
-            let name = &last.name;
-            return Some(tr_fmt!(
-                "{name} pisze…",
-                "{name} is typing…",
-                "{name} schreibt…"
-            ));
+            return Some(tr_fmt!("{} pisze…", "{} is typing…", "{} tippt…", last));
         }
-        let others: Vec<&str> = others.iter().map(|p| p.name.as_str()).collect();
-        let names = format!("{} {} {}", others.join(", "), web!("common.and"), last.name);
-        Some(tr_fmt!(
-            "{names} piszą…",
-            "{names} are typing…",
-            "{names} schreiben…"
-        ))
+        let others: Vec<_> = others.iter().map(|p| p.name.as_str()).collect();
+        let names = format!("{} {} {last}", others.join(", "), web!("common.and"));
+        Some(tr_fmt!("{} piszą…", "{} are typing…", "{} tippen…", names))
     }
 }
 
@@ -114,30 +122,30 @@ impl ChatScene {
         }
     }
     pub(super) fn draw_typing(&self, s: &mut Surface) {
-        let p = &self.typing.people;
-        if p.is_empty() {
+        let Some(sentence) = self.typing.sentence() else {
             return;
-        }
+        };
         let v = self.geometry.viewport;
-        let y = v.y + v.height as i32;
-        let x = self.geometry.field.x;
-        let end = x + self.geometry.field.width as i32;
-        let suffix = if p.len() == 1 {
-            tr!("pisze…", "is typing…", "schreibt…")
-        } else {
-            tr!("piszą…", "are typing…", "schreiben…")
-        };
-        let name = if p.len() == 1 {
-            p[0].name.clone()
-        } else if p.len() == 2 {
-            format!("{} {} {}", p[0].name, tr!("i", "and", "und"), p[1].name)
-        } else {
-            format!("{} +{}", p[0].name, p.len() - 1)
-        };
-        let right = end - width(suffix, 12) as i32 - 8;
-        view::label(s, x + 6, y + 3, right, &name, 12, LILAC);
-        let at = (x + 6 + width(&name, 12) as i32).min(right) + 5;
-        view::label(s, at, y + 3, end, suffix, 12, BODY)
+        let row = Rect::new(v.x, v.y + v.height as i32, v.width, HEIGHT);
+        let pad = if self.geometry.w < 768 { 18 } else { 22 };
+        let left = row.x + pad;
+        let shown = s.ease_in("typing", (), 0., 1., BASE);
+        s.group(Pose::faded(shown), row, |s| {
+            for (i, blink) in DOTS.iter().enumerate() {
+                let lit = s.play("typing-dot", i, blink);
+                let dot = Rect::new(left + 7 * i as i32, row.y + 9, 4, 4);
+                s.rounded(dot, 2, self.role_tint(6, (255. * lit).round() as u8));
+            }
+            view::label(
+                s,
+                left + 24,
+                row.y + centred(12, HEIGHT),
+                row.x + row.width as i32 - pad,
+                &sentence,
+                12,
+                DIM,
+            )
+        });
     }
 }
 
@@ -175,6 +183,35 @@ mod tests {
         assert!(c.take_typing().is_none());
     }
     #[test]
+    fn the_row_names_everyone_who_types() {
+        let mut c = scene();
+        let mut said = |id: &str, name: &str| {
+            c.on_typing(0, id.into(), name.into(), 100);
+            c.typing.sentence().unwrap()
+        };
+        assert_eq!(said("a", "Ada"), "Ada pisze…");
+        assert_eq!(said("b", "Bo"), "Ada i Bo piszą…");
+        assert_eq!(said("c", "Cy"), "Ada, Bo i Cy piszą…");
+    }
+    #[test]
+    fn the_dots_ask_for_frames_only_while_someone_types() {
+        let mut c = scene();
+        let mut s = Surface::new(320, 600);
+        let mut frame = |c: &mut ChatScene, now| {
+            c.tick(now);
+            s.frame(now, stellarr_ui::motion::Reduce::Off);
+            c.draw(&mut s);
+            s.next_frame()
+        };
+        frame(&mut c, 0);
+        assert_eq!(frame(&mut c, 1000), None);
+        c.on_typing(0, "a".into(), "Ada".into(), 5000);
+        assert_eq!(frame(&mut c, 1100), Some(1100), "it fades in");
+        frame(&mut c, 1240);
+        assert_eq!(frame(&mut c, 1300), Some(1333));
+        assert_eq!(frame(&mut c, 5000), None);
+    }
+    #[test]
     fn duplicate_names_refresh_by_id_and_stop_scheduling_at_expiry() {
         let mut c = scene();
         c.me_id("me".into());
@@ -188,7 +225,7 @@ mod tests {
         ] {
             assert_eq!(c.on_typing(room, id.into(), "Mira".into(), until), changed)
         }
-        assert_eq!(c.geometry.viewport.height, h - 24);
+        assert_eq!(c.geometry.viewport.height, h - HEIGHT);
         assert_eq!(c.next_frame(), Some(200));
         c.tick(200);
         assert_eq!(c.next_frame(), Some(300));
