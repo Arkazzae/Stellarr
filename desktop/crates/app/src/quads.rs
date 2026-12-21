@@ -93,7 +93,7 @@ impl Quads {
         device: &w::Device,
         queue: &w::Queue,
         encoder: &mut w::CommandEncoder,
-        target: &w::TextureView,
+        (target, target_width, target_height): (&w::TextureView, u32, u32),
         list: &Surface,
     ) {
         self.uploaded = 0;
@@ -225,8 +225,10 @@ impl Quads {
             );
         }
         self.instances.clear();
-        let sx = 2. / list.width() as f32;
-        let sy = -2. / list.height() as f32;
+        // One command pixel to a pixel of the target; what lies past its
+        // edges is cut off.
+        let sx = 2. / target_width as f32;
+        let sy = -2. / target_height as f32;
         for cmd in list.commands() {
             let r = cmd.rect;
             let Some(c) = r.intersection(cmd.clip) else {

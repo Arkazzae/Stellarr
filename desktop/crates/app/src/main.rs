@@ -147,7 +147,8 @@ enum Role {
 }
 
 impl Role {
-    /// The smallest canvas the window's view lays out at.
+    /// The smallest size the window's view lays out at. A smaller window
+    /// shows its top left part, see [Win::resize].
     fn floor(self) -> (u32, u32) {
         match self {
             Role::Main | Role::Popout => (320, 300),
@@ -346,14 +347,23 @@ impl Win {
         let size = self.window.inner_size();
         self.drawable = size.width > 0 && size.height > 0;
         if self.drawable {
-            let logical = size.to_logical::<u32>(self.window.scale_factor());
+            // The canvas holds the part of the view the window shows, within
+            // the GPU's texture limit, at the view's own pixels. A window
+            // under the view's smallest size, which a tiling window manager
+            // may make, shows the top left part undistorted and the pointer
+            // still lands where it points.
+            let shown = self.gpu.as_ref().map_or(size, |gpu| gpu.fit(size));
+            let logical = shown.to_logical::<u32>(self.window.scale_factor());
             let (fw, fh) = self.role.floor();
             let (w, h) = (logical.width.max(fw), logical.height.max(fh));
             if let Some(gpu) = &mut self.gpu {
-                gpu.resize(size, w, h)?;
+                gpu.resize(size, logical.width.max(1), logical.height.max(1));
             }
             if (self.canvas.width(), self.canvas.height()) != (w, h) {
                 self.canvas = Surface::recorder(w, h);
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.forget_atlas();
+                }
                 match (self.role, scene.shortcut_scene()) {
                     (Role::Main, _) => scene.resize(w, h),
                     (Role::Popout, Some(chat)) => chat.popout_resize(w, h),

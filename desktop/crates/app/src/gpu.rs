@@ -180,27 +180,43 @@ impl Gpu {
         })
     }
 
-    pub fn resize(&mut self, size: PhysicalSize<u32>, width: u32, height: u32) -> Result<()> {
-        if size.width.max(size.height).max(width).max(height)
-            > self.shared.device.limits().max_texture_dimension_2d
-        {
-            return Err("Window exceeds GPU texture limit".into());
-        }
+    /// The GPU's largest texture side.
+    pub fn largest_texture(&self) -> u32 {
+        self.shared.device.limits().max_texture_dimension_2d
+    }
+
+    /// The device pixels this window draws, `size` within the GPU's
+    /// texture limit: a larger window shows the part that fits rather than
+    /// closing.
+    pub fn fit(&self, size: PhysicalSize<u32>) -> PhysicalSize<u32> {
+        let limit = self.largest_texture();
+        PhysicalSize::new(size.width.clamp(1, limit), size.height.clamp(1, limit))
+    }
+
+    /// Sets the surface to the window's device pixels and the canvas to
+    /// `width` × `height`, the part of the view the window shows.
+    pub fn resize(&mut self, size: PhysicalSize<u32>, width: u32, height: u32) {
         self.configure(size);
+        let limit = self.largest_texture();
+        let (width, height) = (width.clamp(1, limit), height.clamp(1, limit));
         if (width, height) != (self.image.width(), self.image.height()) {
-            self.quads.reset();
             (self.image, self.view) =
                 canvas(&self.shared.device, self.config.format, width, height);
         }
-        Ok(())
+    }
+
+    /// Forgets the glyph atlas the GPU holds, for a new recorder whose own
+    /// starts over.
+    pub fn forget_atlas(&mut self) {
+        self.quads.reset();
     }
 
     /// Sets the surface to `size`. A refusal is reported, not fatal: the
     /// next acquire fails and tries again.
     fn configure(&mut self, size: PhysicalSize<u32>) -> bool {
-        let limit = self.shared.device.limits().max_texture_dimension_2d;
-        self.config.width = size.width.clamp(1, limit);
-        self.config.height = size.height.clamp(1, limit);
+        let size = self.fit(size);
+        self.config.width = size.width;
+        self.config.height = size.height;
         let device = &self.shared.device;
         device.push_error_scope(w::ErrorFilter::Validation);
         self.surface.configure(device, &self.config);
@@ -254,7 +270,7 @@ impl Gpu {
             &self.shared.device,
             &self.shared.queue,
             &mut encoder,
-            &target,
+            (&target, self.image.width(), self.image.height()),
             list,
         );
         let output = frame.texture.create_view(&Default::default());
@@ -282,12 +298,15 @@ impl Gpu {
         Ok(())
     }
 
+    /// Compares the canvas with the CPU's picture where both have pixels:
+    /// the window may show a little less than the view lays out.
     pub fn verify(&self, reference: &Surface) -> Result<()> {
-        let row = reference.width() * 4;
+        let width = self.image.width().min(reference.width());
+        let row = self.image.width() * 4;
         let stride = row.next_multiple_of(w::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.shared.device.create_buffer(&w::BufferDescriptor {
             label: Some("Smoke test readback"),
-            size: u64::from(stride) * u64::from(reference.height()),
+            size: u64::from(stride) * u64::from(self.image.height()),
             usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -315,10 +334,11 @@ impl Gpu {
         self.wait()?;
         rx.recv()??;
         let bytes = slice.get_mapped_range();
+        let cpu = reference.width() as usize * 4;
         let max_delta = bytes
             .chunks_exact(stride as usize)
-            .flat_map(|line| &line[..row as usize])
-            .zip(reference.pixels())
+            .zip(reference.pixels().chunks_exact(cpu))
+            .flat_map(|(gpu, cpu)| gpu[..width as usize * 4].iter().zip(cpu))
             .map(|(a, b)| a.abs_diff(*b))
             .max()
             .unwrap_or_default();
