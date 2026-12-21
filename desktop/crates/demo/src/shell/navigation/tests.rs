@@ -6,6 +6,7 @@ use stellarr_client::chat_ops::{
         order::{Change, Target},
     },
 };
+use stellarr_ui::motion::{Reduce, STANDARD};
 
 fn scene() -> ChatScene {
     scene_at(1280, 800)
@@ -1006,17 +1007,32 @@ fn row_cog_and_header_invite_follow_permissions() {
     );
 }
 
+/// A frame of the window at `now`: the opacity of the menu's group while it
+/// comes in, and when the window needs its next frame.
+fn window_frame(
+    window: &mut Surface,
+    s: &ChatScene,
+    now: u64,
+    reduce: Reduce,
+) -> (Option<f32>, Option<u64>) {
+    window.frame(now, reduce);
+    window.reset();
+    s.draw(window);
+    let group = window.layers().last().map(|l| l.opacity);
+    (group, window.next_frame())
+}
+
 #[test]
 fn the_channel_menu_rises_and_its_highlight_fades() {
     let mut s = scene();
+    let mut window = Surface::recorder(1280, 800);
+    let mut frame = |s: &ChatScene, now| window_frame(&mut window, s, now, Reduce::Off);
+    assert_eq!(frame(&s, 900), (None, None));
     open_menu(&mut s, Channel(1));
-    assert!(s.rail_tick(1000));
-    assert_eq!(s.menu_rise(), 0.0);
-    s.rail_tick(1055);
-    let half = s.menu_rise();
-    assert!(half > 0.0 && half < 1.0, "{half}");
-    s.rail_tick(1110);
-    assert_eq!(s.menu_rise(), 1.0);
+    // Not there yet, then half its time gone, then at rest.
+    assert_eq!(frame(&s, 1000), (None, Some(1000)));
+    assert_eq!(frame(&s, 1055), (Some(STANDARD.at(0.5)), Some(1055)));
+    assert_eq!(frame(&s, 1110), (None, None));
     let item = s
         .controls()
         .into_iter()
@@ -1024,21 +1040,22 @@ fn the_channel_menu_rises_and_its_highlight_fades() {
         .unwrap()
         .1;
     s.event(Event::Move(item.x + 10, item.y + 5), 1200);
-    assert!(s.rail_tick(1200));
-    s.rail_tick(1245);
-    let lit = s.menu_item_level(0);
-    assert!(lit > 0 && lit < 255, "{lit}");
-    assert!(!s.rail_tick(1290));
-    assert_eq!(s.menu_item_level(0), 255);
+    assert_eq!(frame(&s, 1200), (None, Some(1200)));
+    assert_eq!(frame(&s, 1245), (None, Some(1245)));
+    assert_eq!(frame(&s, 1290), (None, None));
+    // Opened somewhere else it comes in again.
+    s.event(Event::Key(Key::Escape), 1300);
+    open_menu(&mut s, Channel(0));
+    assert_eq!(frame(&s, 1300), (None, Some(1300)));
 }
 
 #[test]
 fn reduced_motion_opens_the_channel_menu_at_once() {
     let mut s = scene();
-    s.images.reduce = true;
     open_menu(&mut s, Channel(1));
-    assert!(!s.rail_tick(20));
-    assert_eq!(s.menu_rise(), 1.0);
+    let mut window = Surface::recorder(1280, 800);
+    let frame = window_frame(&mut window, &s, 20, Reduce::Setting);
+    assert_eq!(frame, (None, None));
 }
 
 #[test]

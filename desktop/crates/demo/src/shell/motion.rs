@@ -1,20 +1,16 @@
 //! Motion and focus for the rail and the room header, after the web's
 //! transitions: highlights fade in and out over 90 ms, column tiles sink in
-//! 100 ms, the channel menu rises in 110 ms, and keyboard focus draws the
-//! web's outlines. Everything settles at once with reduced motion, and an
-//! idle rail asks for no frames.
+//! 100 ms, and keyboard focus draws the web's outlines. Everything settles
+//! at once with reduced motion, and an idle rail asks for no frames.
 use super::*;
-use stellarr_ui::animation::{Handoff, standard};
+use stellarr_ui::animation::Handoff;
 
 /// `--dur-fast`, for backgrounds and colours.
 pub(crate) const FAST_MS: u64 = 90;
 /// A tile pressing onto its edge.
 const PRESS_MS: u64 = 100;
-/// `ctxIn`, the channel menu's entrance.
-const MENU_MS: u64 = 110;
 
 pub(in crate::shell) struct Motion {
-    now: u64,
     /// The control under the pointer: buttons, tiles and seats.
     hover: Handoff<Control>,
     /// The rail row it belongs to, so a row stays lit while the pointer is
@@ -22,10 +18,6 @@ pub(in crate::shell) struct Motion {
     row: Handoff<Control>,
     /// A column tile held down.
     press: Handoff<Control>,
-    /// The channel menu's highlighted item.
-    item: Handoff<u8>,
-    /// When the channel menu opened.
-    menu: Option<u64>,
     /// The messages rail's item under the pointer, and one held down.
     side: Handoff<SideKey>,
     side_press: Handoff<SideKey>,
@@ -35,12 +27,9 @@ pub(in crate::shell) struct Motion {
 impl Default for Motion {
     fn default() -> Self {
         Self {
-            now: 0,
             hover: Handoff::new(FAST_MS),
             row: Handoff::new(FAST_MS),
             press: Handoff::new(PRESS_MS),
-            item: Handoff::new(FAST_MS),
-            menu: None,
             side: Handoff::new(FAST_MS),
             side_press: Handoff::new(PRESS_MS),
             keyboard: false,
@@ -91,37 +80,25 @@ fn rail_row_of(c: Control) -> Control {
 }
 
 impl ChatScene {
-    /// Follows the pointer, a held tile and the channel menu; true while a
-    /// highlight is still moving.
+    /// Follows the pointer and a held tile; true while a highlight is still
+    /// moving.
     pub(in crate::shell) fn rail_motion_tick(&mut self, now: u64) -> bool {
         let hovered = self.shell_hover();
         let held = self.focus.pressed.filter(|&c| hovered == Some(c));
-        let item = self.channel_menu_lit();
-        let open = self.shell.channel_menu.is_some();
         let (side, side_held) = self.dm_rail_hot();
         let reduce = self.images.reduce;
         let m = &mut self.shell.motion;
-        m.now = m.now.max(now);
         let mut awake = m.hover.follow(hovered.as_ref(), now);
         awake |= m.row.follow(hovered.map(rail_row_of).as_ref(), now);
         awake |= m.press.follow(held.as_ref(), now);
-        awake |= m.item.follow(item.as_ref(), now);
         awake |= m.side.follow(side.as_ref(), now);
         awake |= m.side_press.follow(side_held.as_ref(), now);
-        match (open, m.menu) {
-            (true, None) => m.menu = Some(now),
-            (false, Some(_)) => m.menu = None,
-            _ => {}
-        }
-        awake |= m.menu.is_some_and(|t| now < t + MENU_MS);
         if reduce {
             m.hover.finish();
             m.row.finish();
             m.press.finish();
-            m.item.finish();
             m.side.finish();
             m.side_press.finish();
-            m.menu = None;
             return false;
         }
         awake
@@ -172,16 +149,6 @@ impl ChatScene {
     /// How far a messages rail tile has sunk onto its edge.
     pub(crate) fn side_press(&self, k: SideKey) -> u8 {
         byte(self.shell.motion.side_press.level(&k))
-    }
-    pub(in crate::shell) fn menu_item_level(&self, k: u8) -> u8 {
-        byte(self.shell.motion.item.level(&k))
-    }
-    /// The channel menu's entrance, from 0 to 1.
-    pub(in crate::shell) fn menu_rise(&self) -> f32 {
-        let m = &self.shell.motion;
-        m.menu.map_or(1.0, |t| {
-            standard(m.now.saturating_sub(t) as f32 / MENU_MS as f32)
-        })
     }
     /// A palette role as this scene paints it, so it can be mixed.
     pub(crate) fn rail_tone(&self, c: Color) -> Color {
