@@ -191,6 +191,9 @@ pub(super) struct Shell {
     pub stage_full: bool,
     pub sound_page: Option<u8>,
     pub devices_open: bool,
+    /// When a running device test or device scan is next looked at, in
+    /// scene time.
+    pub probe_due: Option<u64>,
     pub share_warning: bool,
     pub media_focus: Option<Control>,
     pub stage: media::StageView,

@@ -775,7 +775,11 @@ impl ChatScene {
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);
+        // A device test's meter and a device scan's list change as they
+        // run, and the window looks at them this often meanwhile.
+        const PROBE_MS: u64 = 50;
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
+        self.shell.probe_due = busy.then_some(now_ms + PROBE_MS);
         self.sound_tick(now_ms);
         self.invite_tick(now_ms);
         self.memo_tick(now_ms);
@@ -790,7 +794,6 @@ impl ChatScene {
             | self.stage_tick(now_ms)
             | self.clip_tick(now_ms)
             | self.toolbar_tick(now_ms)
-            || busy
             || scrolling
     }
 }
