@@ -56,14 +56,12 @@ impl ChatScene {
     fn events_shown(&self) -> bool {
         !self.shell.events.meetings.is_empty() || self.suggestions.allowed("createEvents")
     }
-    /// How much of the rail the row takes, and the row itself.
-    pub(super) fn events_row(&self, y: i32, visit: &mut impl FnMut(Control, Rect)) -> i32 {
+    /// How much of the rail the row takes, and the row itself at `r`.
+    pub(super) fn events_row(&self, r: Rect, visit: &mut impl FnMut(Control, Rect)) -> i32 {
         if !self.events_shown() {
             return 0;
         }
-        let r = self.geometry.rail;
-        let top = r.y + y - self.shell.rail_y;
-        visit(Events, Rect::new(r.x + 8, top, r.width - 16, 32));
+        visit(Events, r);
         HEIGHT
     }
     /// Opens the list past the rail's edge, level with the row.

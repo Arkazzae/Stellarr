@@ -1,0 +1,296 @@
+//! The web's scrollbar beside the rail's list and the servers: 8 px of the
+//! width, taken only while the content overflows, with a mark 3 px wide and
+//! at most 48 px long in the middle of the thumb. The whole thumb can be
+//! dragged, and a press past it moves a page.
+use super::*;
+
+const WIDTH: u32 = 8;
+
+/// What scrolls beside the room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scrolled {
+    Rail,
+    Servers,
+}
+/// What the pointer does to the bars.
+#[derive(Default)]
+pub(super) struct Bars {
+    /// The thumb held, and how far below its top.
+    held: Option<(Scrolled, i32)>,
+    seen: Option<(Scrolled, bool)>,
+}
+
+/// One bar: the box it scrolls, the height of what is in it and how far
+/// down that is.
+#[derive(Clone, Copy, Debug)]
+struct Bar {
+    view: Rect,
+    tall: i32,
+    at: i32,
+}
+impl Bar {
+    fn most(&self) -> i32 {
+        self.tall - self.view.height as i32
+    }
+    fn track(&self) -> Rect {
+        let v = self.view;
+        Rect::new(v.x + (v.width - WIDTH) as i32, v.y, WIDTH, v.height)
+    }
+    /// As long as the share in view.
+    fn thumb(&self) -> Rect {
+        let track = self.track();
+        let high = track.height as f32;
+        let long = (high * high / self.tall as f32).round().max(1.);
+        let down = self.at as f32 * (high - long) / self.most() as f32;
+        Rect::new(track.x, track.y + down as i32, WIDTH, long as u32)
+    }
+    fn mark(&self) -> Rect {
+        let thumb = self.thumb();
+        let long = thumb.height.min(48);
+        let down = (thumb.height - long) as i32 / 2;
+        Rect::new(thumb.x + 3, thumb.y + down, 3, long)
+    }
+    /// How far the content is scrolled with the thumb's top at `y`.
+    fn under(&self, y: i32) -> i32 {
+        let (track, thumb) = (self.track(), self.thumb());
+        let run = (track.height - thumb.height).max(1) as f32;
+        let at = (y - track.y) as f32 * self.most() as f32 / run;
+        (at.round() as i32).clamp(0, self.most())
+    }
+    /// A page towards `y`: seven eighths of the view.
+    fn paged(&self, y: i32) -> i32 {
+        let page = self.view.height as i32 * 7 / 8;
+        let by = if y < self.thumb().y { -page } else { page };
+        (self.at + by).clamp(0, self.most())
+    }
+}
+
+impl ChatScene {
+    /// The rail's list inside its edge line, which the drawer does not have.
+    fn rail_box(&self) -> Rect {
+        let g = &self.geometry;
+        let line = u32::from(g.w >= 768);
+        Rect::new(
+            g.rail.x,
+            g.rail.y,
+            g.rail.width.saturating_sub(line),
+            g.rail.height,
+        )
+    }
+    /// Where the rail's rows stand across it, and the height 0 of its
+    /// content on the screen. `tall` rows leave room for the scrollbar.
+    pub(super) fn rail_column(&self, tall: i32) -> Rect {
+        let v = self.rail_box();
+        let bar = if tall > v.height as i32 { WIDTH } else { 0 };
+        let y = v.y - self.shell.rail_y;
+        Rect::new(v.x + 8, y, v.width.saturating_sub(16 + bar), 0)
+    }
+    /// How far left the server tiles move for their scrollbar.
+    pub(super) fn servers_shift(&self) -> i32 {
+        i32::from(self.scroll_bar(Scrolled::Servers).is_some()) * WIDTH as i32 / 2
+    }
+    /// None while everything fits.
+    fn scroll_bar(&self, what: Scrolled) -> Option<Bar> {
+        let (view, tall, at) = match what {
+            Scrolled::Rail => (self.rail_box(), self.nav(|_, _| {}), self.shell.rail_y),
+            Scrolled::Servers => {
+                let clip = self.server_clip();
+                (
+                    Rect::new(clip.x, clip.y, clip.width.saturating_sub(1), clip.height),
+                    self.shell.servers.len() as i32 * 56,
+                    self.shell.server_y,
+                )
+            }
+        };
+        let bar = Bar { view, tall, at };
+        (bar.most() > 0 && view.width > WIDTH && view.height > 0).then_some(bar)
+    }
+    fn scroll_to(&mut self, what: Scrolled, at: i32) {
+        match what {
+            Scrolled::Rail => self.shell.rail_y = at,
+            Scrolled::Servers => self.shell.server_y = at,
+        }
+    }
+    /// The bar under the pointer, and whether that is its thumb.
+    fn pointed_bar(&self) -> Option<(Scrolled, bool)> {
+        let shown = !self.overlay() && (self.shell.drawer || self.geometry.viewport.x > 0);
+        let (x, y) = self.pointer.filter(|_| shown)?;
+        [Scrolled::Rail, Scrolled::Servers]
+            .into_iter()
+            .find_map(|what| {
+                let bar = self.scroll_bar(what)?;
+                bar.view
+                    .contains(x, y)
+                    .then(|| (what, bar.thumb().contains(x, y)))
+            })
+    }
+    /// After a move of the pointer: whether a bar looks different now.
+    pub(crate) fn bars_changed(&mut self) -> bool {
+        let seen = self.pointed_bar();
+        std::mem::replace(&mut self.shell.bars.seen, seen) != seen
+    }
+    /// Drags the thumb and turns pages.
+    pub(super) fn bar_event(&mut self, e: &Event) -> bool {
+        if let Some((what, grab)) = self.shell.bars.held {
+            match e {
+                Event::Move(x, y) => {
+                    self.pointer = Some((*x, *y));
+                    if let Some(bar) = self.scroll_bar(what) {
+                        self.scroll_to(what, bar.under(y - grab));
+                    }
+                    return true;
+                }
+                Event::Up | Event::Down | Event::Blur | Event::Key(Key::Escape) => {
+                    self.shell.bars.held = None;
+                    self.focus.hovered = self.hit();
+                    self.bars_changed();
+                    return matches!(e, Event::Up);
+                }
+                _ => return false,
+            }
+        }
+        if !matches!(e, Event::Down) || self.hit().is_some() {
+            return false;
+        }
+        let (Some((what, on_thumb)), Some((x, y))) = (self.pointed_bar(), self.pointer) else {
+            return false;
+        };
+        let Some(bar) = self.scroll_bar(what).filter(|b| b.track().contains(x, y)) else {
+            return false;
+        };
+        if on_thumb {
+            self.shell.bars.held = Some((what, y - bar.thumb().y));
+        } else {
+            self.scroll_to(what, bar.paged(y));
+        }
+        true
+    }
+    /// The rail's mark shows under the pointer or while the keyboard is in
+    /// the list, as `:hover` and `:focus-within` have it; the servers' always.
+    pub(super) fn paint_scroll_bar(&self, s: &mut Surface, what: Scrolled) {
+        let held = self.shell.bars.held.is_some_and(|h| h.0 == what);
+        let over = self.pointed_bar().filter(|p| p.0 == what);
+        let inside = matches!(
+            self.focus.focused,
+            Some(
+                Events
+                    | Group(_)
+                    | Channel(_)
+                    | Voice(_)
+                    | VoiceGroup
+                    | ThreadList(_)
+                    | ThreadRow(..)
+                    | Occupant(..)
+                    | ChannelCog(_)
+                    | VoiceCog(_)
+                    | RailSettings(Some(_))
+            )
+        );
+        if what == Scrolled::Rail && !held && over.is_none() && !inside {
+            return;
+        }
+        let Some(bar) = self.scroll_bar(what) else {
+            return;
+        };
+        let ink = if held || over.is_some_and(|p| p.1) {
+            self.appearance.tones.line_strong
+        } else {
+            LINE
+        };
+        s.fill(bar.mark(), ink);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(at: i32) -> Bar {
+        Bar {
+            view: Rect::new(68, 52, 247, 670),
+            tall: 808,
+            at,
+        }
+    }
+
+    #[test]
+    fn the_thumb_and_its_mark_stand_where_the_browser_puts_them() {
+        assert_eq!(bar(0).thumb(), Rect::new(307, 52, 8, 556));
+        assert_eq!(bar(0).mark(), Rect::new(310, 306, 3, 48));
+        assert_eq!(bar(37).mark().y, 336);
+        assert_eq!(bar(138).mark().y, 420);
+        // A thumb shorter than the mark is all mark.
+        let long = Bar {
+            tall: 20_000,
+            ..bar(0)
+        };
+        assert_eq!(long.mark().height, long.thumb().height);
+    }
+
+    #[test]
+    fn a_thumb_let_go_where_it_was_taken_scrolls_nothing() {
+        for at in [0, 37, 138] {
+            let b = bar(at);
+            assert!((b.under(b.thumb().y) - at).abs() <= 1);
+        }
+        assert_eq!(bar(0).under(9999), 138);
+        assert_eq!(bar(100).under(-9999), 0);
+        assert_eq!((bar(0).paged(700), bar(138).paged(52)), (138, 0));
+    }
+
+    /// A rail longer than its window, with a channel for every name.
+    fn scene(count: usize) -> ChatScene {
+        let names: Vec<_> = (0..count).map(|i| format!("kanał-{i}")).collect();
+        let mut s = ChatScene::connected(1280, 600, "Test".into(), "Ja".into(), names);
+        s.channels(vec![Default::default(); count]);
+        s
+    }
+    fn row(s: &ChatScene) -> Rect {
+        let mut found = None;
+        s.nav(|c, r| {
+            if c == Channel(0) {
+                found = Some(r)
+            }
+        });
+        found.unwrap()
+    }
+
+    #[test]
+    fn rows_give_up_eight_pixels_once_the_rail_scrolls() {
+        assert_eq!(
+            row(&scene(2)),
+            Rect {
+                width: 231,
+                ..row(&scene(2))
+            }
+        );
+        assert_eq!(row(&scene(40)).width, 223);
+        assert!(scene(2).scroll_bar(Scrolled::Rail).is_none());
+    }
+
+    #[test]
+    fn the_thumb_drags_the_rail_and_a_press_past_it_turns_a_page() {
+        let mut s = scene(40);
+        let bar = s.scroll_bar(Scrolled::Rail).unwrap();
+        let (thumb, track) = (bar.thumb(), bar.track());
+        let x = thumb.x + 4;
+        s.event(Event::Move(x, thumb.y + 10), 0);
+        s.event(Event::Down, 0);
+        s.event(Event::Move(x + 300, thumb.y + 60), 10);
+        assert_eq!(s.shell.rail_y, bar.under(thumb.y + 50));
+        assert!(s.shell.rail_y > 0);
+        s.event(Event::Up, 20);
+        // The pointer lets go: moving on scrolls nothing.
+        let at = s.shell.rail_y;
+        s.event(Event::Move(x, thumb.y + 90), 30);
+        assert_eq!(s.shell.rail_y, at);
+        s.shell.rail_y = 0;
+        s.event(Event::Move(x, track.y + track.height as i32 - 2), 40);
+        s.event(Event::Down, 40);
+        s.event(Event::Up, 41);
+        assert_eq!(
+            s.shell.rail_y,
+            bar.most().min(bar.view.height as i32 * 7 / 8)
+        );
+    }
+}

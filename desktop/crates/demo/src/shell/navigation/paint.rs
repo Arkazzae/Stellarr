@@ -2,6 +2,7 @@
 //! threads that fold, rows that make way for a carried one, and someone
 //! carried onto a voice channel.
 use super::*;
+use crate::shell::scroll_bar::Scrolled;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose, SLOW, STANDARD, Timing};
 use stellarr_ui::text::{Face, centred_in};
@@ -136,17 +137,21 @@ impl ChatScene {
         open: &mut dyn FnMut(Fold) -> (f32, f32),
         visit: &mut dyn FnMut(Spot),
     ) -> i32 {
-        let r = self.geometry.rail;
-        let row = |y, h| {
-            Rect::new(
-                r.x + 8,
-                r.y + y - self.shell.rail_y,
-                r.width.saturating_sub(16),
-                h,
-            )
-        };
+        // Its height at rest says whether the scrollbar takes its room.
+        let column = self.rail_column(0);
+        let tall = self.walk_rows(nav, column, &mut self.at_rest(nav), &mut |_| {});
+        self.walk_rows(nav, self.rail_column(tall), open, visit)
+    }
+    fn walk_rows(
+        &self,
+        nav: &Navigation,
+        column: Rect,
+        open: &mut dyn FnMut(Fold) -> (f32, f32),
+        visit: &mut dyn FnMut(Spot),
+    ) -> i32 {
+        let row = |y, h| Rect::new(column.x, column.y + y, column.width, h);
         let mut y = 12;
-        let events = self.events_row(y, &mut |c, r| visit(Spot::Row(c, r)));
+        let events = self.events_row(row(y, 32), &mut |c, r| visit(Spot::Row(c, r)));
         y += events;
         for (i, g) in nav.groups.iter().enumerate() {
             if i > 0 || matches!(g.key, SectionKey::Section(_)) {
@@ -169,7 +174,9 @@ impl ChatScene {
             }
             for &(c, _) in &g.rows {
                 match c {
-                    Voice(n) => y += self.voice_row(n, y, &mut |c, r| visit(Spot::Row(c, r))),
+                    Voice(n) => {
+                        y += self.voice_row(n, row(y, 32), &mut |c, r| visit(Spot::Row(c, r)))
+                    }
                     Channel(n) => {
                         visit(Spot::Row(c, row(y, 32)));
                         if let Some(r) = self.thread_toggle(n, row(y, 32)) {
@@ -188,7 +195,9 @@ impl ChatScene {
             }
         }
         if let Some(words) = &self.shell.move_error {
-            let lines = Face::regular(12).wrap(words, r.width - 40).count() as u32;
+            let lines = Face::regular(12)
+                .wrap(words, column.width.saturating_sub(24))
+                .count() as u32;
             // 7 px over and under lines of 16.2 px.
             let at = row(y + 6, 14 + (lines * 81).div_ceil(5));
             visit(Spot::Failed(Rect::new(
@@ -238,6 +247,13 @@ impl ChatScene {
         let shown = all.min((count as f32 * THREAD_ROOM * height).round() as u32);
         visit(Spot::Shut(Rect::new(at.x, at.y, at.width, shown), level));
         shown as i32
+    }
+    /// How far each fold is open once nothing moves.
+    pub(super) fn at_rest(&self, nav: &Navigation) -> impl FnMut(Fold) -> (f32, f32) {
+        move |fold| {
+            let open = f32::from(u8::from(self.unfolded(nav, &fold)));
+            (open, open)
+        }
     }
     /// Whether what folds is open once it is at rest.
     pub(super) fn unfolded(&self, nav: &Navigation, fold: &Fold) -> bool {
@@ -343,7 +359,8 @@ impl ChatScene {
             // `[data-drag="carried"]`: a ground of its own, so its threads
             // and people read over what they cross.
             let (top, tall) = lift.rest();
-            let at = Rect::new(rail.x + 8, flow.origin + top, rail.width - 16, tall);
+            let column = self.rail_column(self.nav(|_, _| {}));
+            let at = Rect::new(column.x, flow.origin + top, column.width, tall);
             let Some(card) = flow.place(s, (8, 0, 0), at, true) else {
                 return;
             };
@@ -353,6 +370,8 @@ impl ChatScene {
             s.rounded(card, 6, PANEL);
             self.paint_spots(s, &spots, &flow, true);
         });
+        self.paint_scroll_bar(s, Scrolled::Rail);
+        self.paint_scroll_bar(s, Scrolled::Servers);
     }
     /// Draws the list without what is carried, or only that.
     fn paint_spots(&self, s: &mut Surface, spots: &[Spot], flow: &Flow, over: bool) {

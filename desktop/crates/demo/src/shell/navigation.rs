@@ -334,11 +334,7 @@ impl ChatScene {
         nav: &Navigation,
         mut visit: impl FnMut(Control, Rect),
     ) -> i32 {
-        let mut open = |fold: paint::Fold| {
-            let open = f32::from(u8::from(self.unfolded(nav, &fold)));
-            (open, open)
-        };
-        self.walk_rail(nav, &mut open, &mut |spot| {
+        self.walk_rail(nav, &mut self.at_rest(nav), &mut |spot| {
             if let paint::Spot::Row(c, r) = spot {
                 visit(c, r)
             }

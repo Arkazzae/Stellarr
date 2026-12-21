@@ -295,7 +295,8 @@ impl ChatScene {
                 // Loose channels keep their place while there are none.
                 let above = of(&SectionKey::Text).map(|s| s.end(false));
                 lists.push(List {
-                    end: above.unwrap_or_else(|| 12 + self.events_row(12, &mut |_, _| {})),
+                    end: above
+                        .unwrap_or_else(|| 12 + self.events_row(Rect::default(), &mut |_, _| {})),
                     ..Default::default()
                 });
                 held.push(Held::default());
@@ -596,7 +597,7 @@ impl ChatScene {
     }
 
     pub(crate) fn rail_drag(&mut self, e: &Event, now: u64) -> bool {
-        if self.channel_menu_event(e) || self.launcher_event(e) {
+        if self.channel_menu_event(e) || self.launcher_event(e) || self.bar_event(e) {
             return true;
         }
         let Some(nav) = &self.shell.navigation else {

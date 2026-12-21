@@ -701,8 +701,9 @@ impl ChatScene {
                     return true;
                 }
                 let hit = self.hit();
+                let bars = self.bars_changed();
                 if self.focus.hovered == hit {
-                    return false;
+                    return bars;
                 }
                 self.focus.hovered = hit;
                 // A rail row shows its cog under the pointer and moves its

@@ -3,6 +3,7 @@ mod events_row;
 mod motion;
 mod navigation;
 mod rows;
+mod scroll_bar;
 mod servers;
 use super::*;
 use Control::*;
@@ -193,6 +194,7 @@ pub(super) struct Shell {
     scrolled_from: Option<(i32, Option<u64>)>,
     navigation: Option<navigation::Navigation>,
     launcher: servers::Launcher,
+    bars: scroll_bar::Bars,
     motion: motion::Motion,
     channel_menu: Option<navigation::ChannelMenu>,
     pub muted: std::collections::HashSet<String>,
@@ -586,11 +588,16 @@ impl ChatScene {
         }
         r
     }
-    fn nav(&self, mut visit: impl FnMut(Control, Rect)) -> i32 {
+    fn nav(&self, visit: impl FnMut(Control, Rect)) -> i32 {
         if let Some(nav) = &self.shell.navigation {
             return self.section_rows(nav, visit);
         }
-        let r = self.geometry.rail;
+        let tall = self.plain_rows(self.rail_column(0), |_, _| {});
+        self.plain_rows(self.rail_column(tall), visit)
+    }
+    /// The rail without the server's own layout.
+    fn plain_rows(&self, column: Rect, mut visit: impl FnMut(Control, Rect)) -> i32 {
+        let row = |y, h| Rect::new(column.x, column.y + y, column.width, h);
         let mut y = 12;
         let mut folded = false;
         let mut previous = None;
@@ -608,17 +615,11 @@ impl ChatScene {
                     y += 16;
                 }
                 folded = self.shell.collapsed.contains(&i);
-                visit(
-                    Group(i),
-                    Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, 26),
-                );
+                visit(Group(i), row(y, 26));
                 y += 26;
             }
             if !folded {
-                visit(
-                    Channel(i),
-                    Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, 32),
-                );
+                visit(Channel(i), row(y, 32));
                 y += 32;
             }
         }
@@ -628,22 +629,19 @@ impl ChatScene {
             if count > 0 {
                 y += 16;
             }
-            visit(
-                VoiceGroup,
-                Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, 26),
-            );
+            visit(VoiceGroup, row(y, 26));
             y += 26;
             if self.shell.voice_folded {
                 return y + 12;
             }
             for i in 0..voice.rooms.len() {
-                y += self.voice_row(i, y, &mut visit);
+                y += self.voice_row(i, row(y, 32), &mut visit);
             }
         }
         y + 12
     }
-    fn voice_row(&self, i: usize, y: i32, visit: &mut impl FnMut(Control, Rect)) -> i32 {
-        let r = self.geometry.rail;
+    /// A voice channel at `r` and the people in it under it.
+    fn voice_row(&self, i: usize, r: Rect, visit: &mut impl FnMut(Control, Rect)) -> i32 {
         let Some(voice) = &self.voice else {
             return 0;
         };
@@ -652,24 +650,15 @@ impl ChatScene {
         };
         let count = voice.members.get(&c.id).map_or(0, Vec::len) as u32;
         let height = 32 + if count > 0 { 6 + 30 * count } else { 0 };
-        visit(
-            Voice(i),
-            Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
-        );
+        visit(Voice(i), Rect::new(r.x, r.y, r.width, height));
         if let Some(members) = voice.members.get(&c.id) {
             // Every seat is a control so its person menu can open, with or
             // without a server layout; dragging stays limited to yourself
             // and moderators.
             for n in 0..members.len() {
-                visit(
-                    Occupant(i, n),
-                    Rect::new(
-                        r.x + 36,
-                        r.y + y + 34 + 30 * n as i32 - self.shell.rail_y,
-                        r.width.saturating_sub(48),
-                        30,
-                    ),
-                );
+                let top = r.y + 34 + 30 * n as i32;
+                let seat = Rect::new(r.x + 28, top, r.width.saturating_sub(32), 30);
+                visit(Occupant(i, n), seat);
             }
         }
         height as i32
@@ -708,9 +697,10 @@ impl ChatScene {
             if self.live.is_some() {
                 list.push((Social, Rect::new(tile, 12, 46, 46)));
             }
+            let shift = self.servers_shift();
             for i in 0..self.shell.servers.len() {
                 let r = Rect::new(
-                    (g.servers.width as i32 - 46) / 2,
+                    tile - shift,
                     79 + i as i32 * 56 - self.shell.server_y,
                     46,
                     46,
