@@ -101,18 +101,28 @@ impl ChatScene {
         }
         let (x, end) = self.head_span();
         let close_w = width_of(web!("common.close")) + 24;
-        let text_w = (end - x - 44 - close_w - 24).max(80) as u32;
-        let lines: Vec<String> = wrap(web!("voiceError.encryption"), 13, text_w)
+        // A narrow card puts its button under the words, as `ErrorNotice`.
+        let narrow = end - x < 420;
+        let text_w = (end - x - 44 - 16 - if narrow { 0 } else { close_w + 12 }).max(80) as u32;
+        let mut lines: Vec<String> = wrap(web!("voiceError.titleEncryption"), 15, text_w)
             .map(str::to_owned)
             .collect();
-        let height = (40 + 18 * lines.len() as i32).max(56);
-        let card = Rect::new(x, TOP, (end - x).max(0) as u32, height as u32);
-        let close = Rect::new(
-            end - close_w - 12,
-            TOP + (height - 32) / 2,
-            close_w as u32,
-            32,
-        );
+        // An empty line parts the title from the reason.
+        lines.push(String::new());
+        lines.extend(wrap(web!("voiceError.encryption"), 13, text_w).map(str::to_owned));
+        let text_h = 20 * (lines.len() as i32 - 1) + 2;
+        let height = 24 + text_h + if narrow { 44 } else { 0 };
+        let card = Rect::new(x, TOP, (end - x).max(0) as u32, height.max(56) as u32);
+        let close = if narrow {
+            Rect::new(x + 44, TOP + 12 + text_h + 8, close_w as u32, 32)
+        } else {
+            Rect::new(
+                end - close_w - 12,
+                TOP + (height - 32) / 2,
+                close_w as u32,
+                32,
+            )
+        };
         Some((card, close, lines))
     }
     pub(super) fn draw_refusal(&self, s: &mut Surface) {
@@ -123,17 +133,18 @@ impl ChatScene {
         s.rounded(card, 12, PANEL);
         s.border(card, 12, 1, RED);
         icon(s, "lock", card.x + 14, card.y + 14, 18, RED);
-        label(
-            s,
-            card.x + 44,
-            card.y + 10,
-            close.x - 12,
-            web!("voiceError.titleEncryption"),
-            14,
-            INK,
-        );
+        let split = lines.iter().position(String::is_empty).unwrap_or(0);
+        let mut y = card.y + 12;
         for (i, line) in lines.iter().enumerate() {
-            draw(s, card.x + 44, card.y + 30 + 18 * i as i32, line, 13, BODY);
+            if i < split {
+                draw(s, card.x + 44, y, line, 15, INK);
+                y += 20;
+            } else if i > split {
+                draw(s, card.x + 44, y, line, 13, BODY);
+                y += 20;
+            } else {
+                y += 2;
+            }
         }
         let hot = p.hover.as_ref() == Some(&Button::CloseNotice)
             || p.home.focus.as_ref() == Some(&Button::CloseNotice);

@@ -254,10 +254,12 @@ impl Panel {
     fn intro(&self) -> Option<(String, Option<(Button, &'static str)>)> {
         let c = self.current()?;
         let on = c.encryption.as_ref().filter(|e| e.state == "on");
-        let text = match on
+        // A date the clock cannot read is shown as sent rather than calling
+        // an encrypted conversation plain.
+        let since = on
             .and_then(|e| e.enabled_at.as_deref())
-            .and_then(profile_date)
-        {
+            .map(|at| profile_date(at).unwrap_or_else(|| at.to_owned()));
+        let text = match since {
             Some(date) => tr_fmt!(
                 "To początek Waszej rozmowy. Od {date} jest szyfrowana end-to-end; wcześniejsze wiadomości są zapisane na serwerze bez szyfrowania.",
                 "This is the beginning of your conversation. Since {date} it is end-to-end encrypted; earlier messages are stored on the server without encryption.",
@@ -321,11 +323,11 @@ impl Panel {
                 }
                 at += 84;
                 if let Some((_, s)) = paint.as_mut() {
-                    label(s, x, at, x + w, &c.peer.display_name, 24, INK);
+                    label(s, x, at, x + w, &c.peer.display_name, 25, INK);
                     label(
                         s,
                         x,
-                        at + 30,
+                        at + 32,
                         x + w,
                         &format!("@{}", c.peer.username),
                         14,
@@ -560,7 +562,20 @@ mod tests {
         assert!(
             matches!(note(&scene, 1), Some(Note::Card { title }) if title.contains("Maja Nowak"))
         );
-        paint(&scene);
+        // The card paints its own confirm button in the brand colour; the
+        // room's generic buttons leave it alone. The note under the
+        // transcript has the same button lower down.
+        let yes = scene
+            .social_buttons()
+            .into_iter()
+            .filter(|(b, ..)| *b == Button::Run(Op::Prepare))
+            .map(|(_, r, _)| r)
+            .min_by_key(|r| r.y)
+            .unwrap();
+        let mut s = Surface::new(1280, 720);
+        scene.draw(&mut s);
+        let at = ((yes.y + yes.height as i32 / 2) as usize * 1280 + yes.x as usize + 3) * 4;
+        assert_eq!(s.pixels()[at..at + 3], [111, 101, 209]);
         press(&mut scene, Button::Run(Op::Prepare));
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Prepare)));
         scene.social_result(View::Error("x"));

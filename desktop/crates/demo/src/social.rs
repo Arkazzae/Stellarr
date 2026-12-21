@@ -1795,15 +1795,22 @@ impl ChatScene {
         );
         let head = p.current().is_some() && p.security.is_none();
         let off = self.composer_off_layout().and_then(|(_, b)| b);
+        let transcript = Rect::new(x, room::TOP + 1, w, (visible - 1).max(0) as u32);
         for (button, r, text) in self.social_layer() {
             if r.x >= self.geometry.w as i32 - self.profile_width() {
                 continue;
             }
-            // The header, its notice and the note under the transcript draw
-            // their own.
+            // The header, its notice, the notices in the history and the
+            // note under the transcript draw their own.
+            let painted = !matches!(
+                button,
+                Button::Preview(_)
+                    | Button::Run(Op::Preview(..) | Op::Download(..) | Op::SaveFile(_))
+            ) && r.intersection(transcript) == Some(r);
             if head && r.y < room::HEAD && r.x >= self.side_width()
                 || off == Some(r)
                 || button == Button::CloseNotice
+                || painted
             {
                 continue;
             }
