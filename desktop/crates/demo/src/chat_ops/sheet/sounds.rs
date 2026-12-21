@@ -4,7 +4,7 @@
 //! the recording that plays; and the two playback rules. The page opens once
 //! the recording is decoded, so the waveform is there from the start.
 use super::frame::{Frame, Paint};
-use super::panes::{Block, Button, Control, Mark, Tone, button, edit, loading};
+use super::panes::{Block, Button, Control, Mark, Tone, button, edit};
 use super::sorting::Sort;
 use super::*;
 use stellarr_client::voice::board::{
@@ -123,7 +123,7 @@ impl ChatScene {
     }
     pub(super) fn soundboard_pane(&self, b: &mut Vec<Block>) {
         let Some(board) = self.sound_board() else {
-            return b.push(loading());
+            return self.sheet.unread(web!("srv.sounds.title"), b);
         };
         let manage = board.can_manage;
         if !manage {

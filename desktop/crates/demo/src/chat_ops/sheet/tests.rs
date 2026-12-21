@@ -65,10 +65,10 @@ fn context(perms: &[&str], roles: &[&str]) -> Box<Context> {
         paces: from_json(r#"[{"id":"c1","slowModeSeconds":30}]"#),
     })
 }
-fn full(perms: &[&str]) -> Box<Context> {
+pub(super) fn full(perms: &[&str]) -> Box<Context> {
     context(perms, &["r-owner", "r-mod", "r-member"])
 }
-fn scene(w: u32, h: u32, perms: &[&str], me: &str) -> ChatScene {
+pub(super) fn scene(w: u32, h: u32, perms: &[&str], me: &str) -> ChatScene {
     let mut s = ChatScene::connected(w, h, "Ognisko".into(), "Ja".into(), vec!["ogólny".into()]);
     s.me_id(me.into());
     s.composer_permissions(perms.iter().map(|p| (*p).to_owned()).collect());
@@ -166,7 +166,7 @@ fn hooks_listed(n: usize) -> ResultView {
     )))
 }
 /// Everything the pane says, to check what is and is not on screen.
-fn shown(s: &ChatScene) -> String {
+pub(super) fn shown(s: &ChatScene) -> String {
     let mut out = String::new();
     for b in s.blocks() {
         let b = match b {
@@ -1892,7 +1892,8 @@ fn webhooks_channel_is_picked_from_text_channels() {
                 {"id":"c3","name":"ogłoszenia","topic":"","kind":"text"}]"#,
         ),
     )));
-    s.sheet_act(Act::Webhooks);
+    s.refresh_hooks();
+    s.flush_sheet();
     s.take_action();
     s.chat_result(0, two);
     click(&mut s, Hit::Act(Act::Pick(panes::HOOK_ROOM)));

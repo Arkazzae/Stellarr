@@ -156,6 +156,11 @@ fn a_line_opens_to_what_changed() {
     assert_eq!(row.node.description(), Some(detail.as_str()));
     click(&mut s, hit);
     assert_eq!(s.sheet_frame().max, closed);
+    let named = &lines(&s)[2].name;
+    assert!(
+        named.starts_with("Adam") && named.contains("ogólny"),
+        "{named}"
+    );
     // Lines that say all there is do not open.
     let targets = s.sheet_frame().targets;
     let rows = targets.iter();

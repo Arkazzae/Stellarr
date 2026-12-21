@@ -3,7 +3,7 @@
 //! to what changed. An older one, written before the server kept its parts,
 //! stays the sentence it was written as.
 use super::frame::{Frame, Paint};
-use super::panes::{Block, Tone, button, hex, loading, permission_name};
+use super::panes::{Block, Tone, button, hex, permission_name};
 use super::piece::{Drawn, Piece, Said};
 use super::*;
 use crate::controls::Place;
@@ -90,6 +90,12 @@ pub(super) struct Log {
     failed: bool,
 }
 
+impl Log {
+    /// Why the last page asked for is not here.
+    pub(super) fn refusal(&self) -> Option<&'static str> {
+        self.failed.then(|| web!("srv.audit.olderFailed"))
+    }
+}
 impl Sheet {
     /// Takes the newest page, read again. What was already read below it
     /// stays, unless more was done since than one page holds.
@@ -666,7 +672,7 @@ impl Drawn for Laid {
             })
             .collect();
         Said {
-            name: format!("{sentence}, {}", line.meta),
+            name: format!("{sentence}, {}", line.meta.replace(" · ", ", ")),
             open: Some(line.open),
             detail: detail.join(". "),
         }
@@ -777,7 +783,7 @@ impl ChatScene {
     pub(super) fn audit_pane(&self, b: &mut Vec<Block>) {
         let s = &self.sheet;
         let Some(rows) = &s.audit else {
-            return b.push(loading());
+            return s.unread(web!("srv.nav.audit"), b);
         };
         if rows.is_empty() {
             b.push(Block::Section(web!("srv.nav.audit").into()));
@@ -820,8 +826,8 @@ impl ChatScene {
             more: s.audit_more,
             waiting: s.waiting(Wait::Older),
         })));
-        if log.failed {
-            b.push(Block::Alert(web!("srv.audit.olderFailed").into()));
+        if let Some(why) = log.refusal() {
+            b.push(Block::Alert(why.into()));
         }
     }
     /// What a filter offers: everyone who did something, by name, or the

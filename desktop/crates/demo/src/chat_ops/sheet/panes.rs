@@ -13,7 +13,8 @@ pub(super) enum Act {
     Transfer,
     /// The transfer card's pick: who the server goes to.
     HandOver(Option<String>),
-    Webhooks,
+    /// Asks again for a list that did not come.
+    Reread,
     CreateHook,
     RenameHook(String),
     SaveRename,
@@ -30,7 +31,6 @@ pub(super) enum Act {
     BotAcceptVersion,
     BotAcceptOperator,
     BotUninstall,
-    Bots,
     NewChannel(&'static str),
     EditChannel(String),
     NewSection,
@@ -360,9 +360,6 @@ pub(super) fn permission_name(key: &str) -> &str {
 fn date(at: &str) -> &str {
     at.get(..10).unwrap_or(at)
 }
-pub(super) fn loading() -> Block {
-    Block::Note(web!("common.loading").into())
-}
 pub(super) fn edit() -> &'static str {
     web!("settings.permission.edit")
 }
@@ -379,10 +376,12 @@ impl ChatScene {
         if s.scope == Scope::NewServer {
             return self.making_blocks();
         }
-        let Some(c) = &s.context else {
-            return vec![loading()];
-        };
         let mut b = vec![];
+        let Some(c) = &s.context else {
+            let dialog = s.scope.creates();
+            s.unread(if dialog { "" } else { s.pane.label() }, &mut b);
+            return b;
+        };
         if !s.error.is_empty() {
             b.push(Block::Alert(s.error.clone()));
         }
@@ -477,18 +476,7 @@ impl ChatScene {
     fn webhooks_pane(&self, b: &mut Vec<Block>) {
         let s = &self.sheet;
         let Some(h) = &s.hooks else {
-            if s.waiting(Wait::List(Pane::Webhooks)) {
-                b.push(Block::Section(web!("srv.webhooks.title").into()));
-                b.push(Block::Note(web!("srv.webhooks.loading").into()));
-            } else {
-                b.push(Block::Alert(web!("srv.webhooks.loadFailed").into()));
-                b.push(Block::Head(vec![button(
-                    web!("common.retry"),
-                    Act::Webhooks,
-                    Tone::Plain,
-                )]));
-            }
-            return;
+            return s.unread(web!("srv.webhooks.title"), b);
         };
         let channel = |id: &str| {
             h.rooms.iter().find(|r| r.id == id).map_or_else(
@@ -673,7 +661,6 @@ impl ChatScene {
             )
         };
         match act {
-            Act::Webhooks => self.refresh_hooks(),
             Act::CreateHook if !busy => {
                 let Some(h) = &self.sheet.hooks else { return };
                 let Some(room) = h.rooms.get(self.sheet.hook_room).map(|r| r.id.clone()) else {
@@ -775,7 +762,7 @@ impl ChatScene {
     }
     fn emoji_pane(&self, b: &mut Vec<Block>) {
         let Some(list) = &self.sheet.emoji else {
-            return b.push(loading());
+            return self.sheet.unread(web!("srv.nav.emoji"), b);
         };
         b.push(Block::Section(tr_fmt!(
             "Emoji · {}",
@@ -986,7 +973,7 @@ impl ChatScene {
     }
     fn invites(&self, b: &mut Vec<Block>) {
         let Some(list) = &self.sheet.invites else {
-            return b.push(loading());
+            return self.sheet.unread(web!("srv.invites.title"), b);
         };
         b.push(Block::Head(vec![button(
             web!("settings.newInvite"),
@@ -1219,16 +1206,15 @@ impl ChatScene {
                 });
                 self.sheet.focus = Some(Hit::Typed);
             }
-            Act::Webhooks
-            | Act::CreateHook
+            Act::Reread => self.reread_sheet(),
+            Act::CreateHook
             | Act::RenameHook(_)
             | Act::SaveRename
             | Act::CancelRename
             | Act::CopyHook
             | Act::CloseIssued => self.hook_acts(act),
             Act::RotateHook(_) | Act::DeleteHook(_) if !busy => self.hook_acts(act),
-            Act::Bots
-            | Act::BotOpen(_)
+            Act::BotOpen(_)
             | Act::BotBack
             | Act::BotRoom(_)
             | Act::BotInstall

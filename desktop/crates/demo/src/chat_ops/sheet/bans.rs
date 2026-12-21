@@ -1,11 +1,11 @@
 //! The people banned from the server.
-use super::panes::{Block, Mark, Tone, button, loading};
+use super::panes::{Block, Mark, Tone, button};
 use super::*;
 
 impl ChatScene {
     pub(super) fn bans_pane(&self, b: &mut Vec<Block>) {
         match &self.sheet.bans {
-            None => b.push(loading()),
+            None => self.sheet.unread(web!("srv.bans.title"), b),
             Some(list) => {
                 b.push(Block::Section(web!("srv.bans.title").into()));
                 if list.is_empty() {

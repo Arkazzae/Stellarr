@@ -2,7 +2,7 @@
 //! same sheet as server settings. The rail, its menus and the channels pane
 //! open them through the entry points below.
 use super::*;
-use panes::{Block, Control, Mark, Tone, button, edit, hex, loading, permission};
+use panes::{Block, Control, Mark, Tone, button, edit, hex, permission};
 use stellarr_client::chat_ops::admin::{ChannelChange, Pace, Role, Room, access::Section};
 
 /// The slow mode steps, in seconds; 0 is off.
@@ -412,19 +412,20 @@ impl ChatScene {
                 ));
             }
             (_, Pane::Alerts) => {
-                b.push(Block::Section(web!("channel.notifications").into()));
-                match s.muted {
-                    None => b.push(loading()),
-                    Some(muted) => b.push(Block::Row(
-                        web!("channel.muteNotifications").into(),
-                        web!("channel.muteNotificationsDetail").into(),
-                        Control::Switch(muted, Some(Act::Mute(!muted))),
-                    )),
-                }
+                let title = web!("channel.notifications");
+                let Some(muted) = s.muted else {
+                    return s.unread(title, b);
+                };
+                b.push(Block::Section(title.into()));
+                b.push(Block::Row(
+                    web!("channel.muteNotifications").into(),
+                    web!("channel.muteNotificationsDetail").into(),
+                    Control::Switch(muted, Some(Act::Mute(!muted))),
+                ));
             }
             (scope, Pane::Access) => {
                 let Some((roles, rules)) = &s.rules else {
-                    return b.push(loading());
+                    return s.unread(web!("channel.channelPermissions"), b);
                 };
                 if let Some(Some(id)) = &s.role
                     && let Some(r) = roles.iter().find(|r| &r.id == id)

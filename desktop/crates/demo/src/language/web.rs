@@ -1118,6 +1118,7 @@ macro_rules! web {
     ("server.settings") => { tr!("Ustawienia serwera", "Server settings", "Servereinstellungen") };
     ("session.forbidden") => { tr!("Nie masz do tego dostępu.", "You do not have access to this.", "Sie haben keinen Zugang dazu.") };
     ("session.invalid") => { tr!("Serwer odrzucił te dane. Popraw je i spróbuj ponownie.", "The server rejected this data. Fix it and try again.", "Der Server hat diese Daten abgelehnt. Reparieren Sie es und versuchen Sie es erneut.") };
+    ("session.loadFailed") => { tr!("Nie udało się wczytać serwera.", "The server could not be loaded.", "Der Server konnte nicht geladen werden.") };
     ("session.malformed") => { tr!("Serwer odesłał odpowiedź, której ten klient nie potrafi odczytać.", "The server returned a response this client could not read.", "Der Server gab eine Antwort zurück, die dieser Client nicht lesen konnte.") };
     ("session.network") => { tr!("Nie można połączyć się z serwerem. Sprawdź połączenie i spróbuj ponownie.", "Could not connect to the server. Check your connection and try again.", "Die Verbindung zum Server konnte nicht möglich. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.") };
     ("session.notFound") => { tr!("To już nie jest dostępne.", "This is no longer available.", "Das ist nicht mehr verfügbar.") };
@@ -1315,6 +1316,7 @@ macro_rules! web {
     ("shell.voiceQualityMeasuringDetail") => { tr!("Trwa pomiar jakości połączenia.", "Measuring connection quality.", "Messung der Verbindungsqualität.") };
     ("shell.voiceQualityPoor") => { tr!("słaba", "poor", "schlecht") };
     ("shell.voiceScreen") => { tr!("Twój ekran", "Your screen", "Ihr Bildschirm") };
+    ("soundboard.loadFailed") => { tr!("Nie udało się pobrać dźwięków serwera.", "Could not load the server's sounds.", "Die Sounds des Servers konnten nicht geladen werden.") };
     ("soundboard.playFailed") => { tr!("Nie udało się odtworzyć dźwięku.", "Could not play the sound.", "Ich konnte den Sound nicht spielen.") };
     ("sounds.inCall") => { tr!("W rozmowie", "In a call", "In einem Anruf") };
     ("sounds.soundboardVolumeDetail") => { tr!("Jak głośno grają klipy z soundboardu, Twoje i cudze. Głośności rozmowy nie zmienia.", "How loud soundboard clips play, yours and others'. The call volume stays as it is.", "Wie laute Tantantantrinschen spielen, Ihre und andere. Das Anrufvolumen bleibt so, wie es ist.") };

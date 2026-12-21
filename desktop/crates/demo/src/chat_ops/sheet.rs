@@ -20,6 +20,7 @@ mod sorting;
 mod sounds;
 #[cfg(test)]
 mod tests;
+mod unread;
 use frame::Hit;
 use panes::Act;
 use stellarr_client::chat_ops::admin::{
@@ -925,8 +926,10 @@ impl ChatScene {
                 self.reload_sheet();
             }
             (Wait::Older, ResultView::Error(_)) => s.older_failed(),
-            // What was read of the log before stays.
-            (Wait::List(Pane::Audit), ResultView::Error(_)) if s.audit.is_some() => {}
+            // The pane says so where its list would be. What was read of the
+            // log before stays.
+            (Wait::Load, ResultView::Error(_)) if s.context.is_none() => {}
+            (Wait::List(pane), ResultView::Error(_)) if pane == Pane::Audit || s.missing(pane) => {}
             (_, ResultView::Error(e)) => {
                 s.error = language::worker_message(e).into();
                 if matches!(wait, Wait::Save | Wait::Write) {

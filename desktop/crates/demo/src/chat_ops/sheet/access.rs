@@ -201,9 +201,7 @@ impl ChatScene {
                 (Hit::Act(_), Some(Paint::Choice(..))) => {
                     (Role::ComboBox, title.clone().unwrap_or_default(), true)
                 }
-                (Hit::Act(_), Some(Paint::Own(_, own))) => {
-                    (Role::Button, own.said().name, true)
-                }
+                (Hit::Act(_), Some(Paint::Own(_, own))) => (Role::Button, own.said().name, true),
                 (Hit::Act(_), Some(Paint::Glyph(_, voice))) => (
                     Role::Button,
                     if *voice {
@@ -262,7 +260,7 @@ impl ChatScene {
                         node.set_expanded(open);
                     }
                     if !own.detail.is_empty() {
-                        node.set_description(own.detail.as_str());
+                        node.set_description(own.detail);
                     }
                 }
                 _ => {}
@@ -287,6 +285,8 @@ impl ChatScene {
         // A refusal is read at once, a save as it lands.
         let status = if !s.error.is_empty() {
             Some((s.error.clone(), Live::Assertive))
+        } else if let Some(why) = s.failure().or(s.log.refusal()) {
+            Some((why.to_owned(), Live::Assertive))
         } else if s.saved {
             Some((web!("common.saved").to_owned(), Live::Polite))
         } else {

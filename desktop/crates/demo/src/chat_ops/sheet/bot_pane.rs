@@ -136,18 +136,7 @@ impl ChatScene {
             b.push(Block::Note(done.clone()));
         }
         let Some(list) = &v.list else {
-            b.push(Block::Section(web!("srv.bots.title").into()));
-            if self.sheet.waiting(Wait::List(Pane::Bots)) {
-                b.push(Block::Note(web!("srv.bots.loading").into()));
-            } else {
-                b.push(Block::Alert(web!("srv.bots.loadFailed").into()));
-                b.push(Block::Head(vec![button(
-                    web!("common.retry"),
-                    Act::Bots,
-                    Tone::Plain,
-                )]));
-            }
-            return;
+            return self.sheet.unread(web!("srv.bots.title"), b);
         };
         if let Some(entry) = v.open.as_deref().and_then(|id| self.bot(id)) {
             b.push(Block::Back(web!("srv.bots.back").into()));
@@ -443,7 +432,6 @@ impl ChatScene {
     pub(super) fn bot_acts(&mut self, act: Act) {
         let busy = self.sheet.busy();
         match act {
-            Act::Bots => self.refresh_bots(),
             Act::BotOpen(id) => {
                 let rooms = self
                     .bot(&id)
