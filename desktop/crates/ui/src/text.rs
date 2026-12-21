@@ -72,6 +72,9 @@ const fn source(size: u32) -> u32 {
         _ => 2,
     }
 }
+/// Every baked cut above is one glyph cache source: the regular sizes 0 to
+/// 9 and the heavier cuts 10 to 13. Icons take the sources after them.
+pub(crate) const FONT_CUTS: u32 = 14;
 
 // Eight bytes per character followed by tightly packed 8-bit coverage masks.
 // Keeping the advance in 1/64 pixels avoids accumulating rounding errors.
@@ -501,7 +504,7 @@ mod tests {
         sources.extend([11, 13, 14, 15].map(|size| heavy(size).0));
         sources.sort();
         sources.dedup();
-        assert_eq!(sources.len(), 14);
+        assert_eq!(sources, (0..FONT_CUTS).collect::<Vec<_>>());
         assert!(sources.iter().all(|&s| s < crate::paint::ICON_SOURCE));
         assert!(CHARACTERS.chars().count() as u32 <= PER_SOURCE);
         let white = Color::rgb(255, 255, 255);
