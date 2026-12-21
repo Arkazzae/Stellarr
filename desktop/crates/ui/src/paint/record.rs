@@ -1,5 +1,6 @@
-//! Painter's-order draw list for an opaque target. Mask coordinates are in
-//! a persistent, tightly packed R8 texture. Reset only clears the command list.
+//! Painter's-order draw list for an opaque target, in device pixels. Mask
+//! coordinates are in a persistent, tightly packed R8 texture. Reset only
+//! clears the command list.
 use super::{Color, Rect, Surface};
 use std::{collections::HashMap, ops::Range};
 
@@ -18,6 +19,18 @@ pub struct Command {
 /// `every_baked_mask_fits_the_atlas_at_once`, with the rest left to masks
 /// a frame packs for itself.
 pub(crate) const SIDE: u32 = 2048;
+
+/// Atlas rows for a scale: masks drawn at the device size take the square
+/// of the scale's room, which the baked ones, unused off scale 1, leave.
+/// The atlas stays within `largest`, the GPU's largest texture side.
+fn atlas_rows(scale: f32, largest: u32) -> u32 {
+    let share = (f64::from(scale) * f64::from(scale) / 2.).ceil();
+    (SIDE * share.clamp(1., 4.) as u32).min(largest).max(SIDE)
+}
+
+/// A mask made while drawing, by whatever made it: its maker's tag and the
+/// rest of what tells it apart. See [Surface::device_mask].
+pub(crate) type MaskKey = (u64, u64);
 /// Every baked mask has its own hot slot, numbered by its source and its
 /// place there: the four phases of each font cut come first, cut by cut,
 /// and the eight icon sizes after them. Hits then follow from what is
@@ -35,6 +48,12 @@ struct CachedGlyph {
 }
 
 pub(super) struct Recorder {
+    /// Atlas rows, [SIDE] bytes each.
+    rows: u32,
+    /// Masks made while drawing, by key, where the atlas holds them.
+    keyed: HashMap<MaskKey, (u32, u32)>,
+    /// A mask found no room this frame; see [Surface::atlas_overflowed].
+    overflowed: bool,
     pub(super) images: Vec<u8>,
     /// Pictures this frame left out because the sprite space was full.
     pub(super) refused: usize,
@@ -56,12 +75,16 @@ pub(super) struct Recorder {
 }
 
 impl Recorder {
-    fn new() -> Self {
+    fn new(scale: f32, largest: u32) -> Self {
+        let rows = atlas_rows(scale, largest);
         Self {
+            rows,
+            keyed: HashMap::new(),
+            overflowed: false,
             images: Vec::new(),
             refused: 0,
             commands: Vec::with_capacity(1024),
-            atlas: vec![0; (SIDE * SIDE) as usize],
+            atlas: vec![0; (SIDE * rows) as usize],
             hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
             filled: Vec::new(),
             glyphs: HashMap::with_capacity(768),
@@ -87,12 +110,12 @@ impl Recorder {
         key: (usize, u32, u32),
         rect: Rect,
         alpha: &[u8],
-    ) -> (u32, u32) {
+    ) -> Option<(u32, u32)> {
         self.lookups += 1;
         let at = if let Some(&cached) = self.glyphs.get(&key) {
             cached
         } else {
-            let at = self.insert(rect, alpha);
+            let at = self.insert(rect, alpha)?;
             self.glyphs.insert(key, at);
             at
         };
@@ -100,24 +123,27 @@ impl Recorder {
             self.filled.push(slot as u32);
         }
         self.hot[slot] = CachedGlyph { key, at };
-        at
+        Some(at)
     }
 
-    pub(super) fn custom(&mut self, rect: Rect, alpha: &[u8]) -> (u32, u32) {
+    pub(super) fn custom(&mut self, rect: Rect, alpha: &[u8]) -> Option<(u32, u32)> {
         self.has_custom_masks = true;
         self.insert(rect, alpha)
     }
 
-    fn insert(&mut self, rect: Rect, alpha: &[u8]) -> (u32, u32) {
+    /// Packs a mask on the current shelf, or on a new one. With no room
+    /// left the frame goes on without it and says so, see
+    /// [Surface::atlas_overflowed].
+    fn insert(&mut self, rect: Rect, alpha: &[u8]) -> Option<(u32, u32)> {
         let Rect { width, height, .. } = rect;
         if width > SIDE - self.x {
             self.x = 0;
             self.y = self.bottom;
         }
-        assert!(
-            width <= SIDE && height <= SIDE - self.y,
-            "mask atlas exhausted"
-        );
+        if width > SIDE || height > self.rows - self.y {
+            self.overflowed = true;
+            return None;
+        }
         let at = (self.x, self.y);
         for (dy, line) in alpha
             .chunks_exact(width as usize)
@@ -136,23 +162,52 @@ impl Recorder {
         self.x += width;
         self.bottom = self.bottom.max(self.y + height);
         self.revision += 1;
-        at
+        Some(at)
+    }
+
+    /// Forgets where every mask was packed; the next frame packs what it
+    /// draws from the top.
+    fn repack(&mut self) {
+        self.glyphs.clear();
+        self.keyed.clear();
+        for slot in self.filled.drain(..) {
+            self.hot[slot as usize] = CachedGlyph::default();
+        }
+        self.x = 0;
+        self.y = 0;
+        self.bottom = 0;
+        self.has_custom_masks = false;
+        self.overflowed = false;
     }
 }
 
 impl Surface {
     /// Record opaque clears, fills, shapes and masks without a CPU framebuffer.
     /// Every baked glyph and icon fits the atlas at once. Additional custom
-    /// masks use frame-local space and panic if masks exceed the atlas within
-    /// one frame.
+    /// masks use frame-local space; a frame whose masks exceed the atlas
+    /// says so, see [Surface::atlas_overflowed].
     pub fn recorder(width: u32, height: u32) -> Self {
+        Self::scaled_recorder(width, height, 1., SIDE)
+    }
+
+    /// A recorder for a view laid out at `width` × `height` logical pixels
+    /// and drawn at `scale` device pixels to each, for a GPU whose largest
+    /// texture side is `largest`.
+    pub fn scaled_recorder(width: u32, height: u32, scale: f32, largest: u32) -> Self {
+        let scale = super::usable(scale);
+        let (dw, dh) = (
+            super::device_length(width, scale),
+            super::device_length(height, scale),
+        );
         Self {
-            width,
-            height,
+            width: dw,
+            height: dh,
+            scale,
+            logical: (width, height),
             pixels: Vec::new(),
-            clip: Rect::new(0, 0, width, height),
+            clip: Rect::new(0, 0, dw, dh),
             palette: None,
-            recording: Some(Box::new(Recorder::new())),
+            recording: Some(Box::new(Recorder::new(scale, largest))),
         }
     }
 
@@ -167,14 +222,21 @@ impl Surface {
         // Arbitrary caller-owned mask slices cannot serve as persistent keys.
         // Repack after these frames to avoid accumulating stale custom masks.
         if rec.has_custom_masks {
-            rec.glyphs.clear();
-            for slot in rec.filled.drain(..) {
-                rec.hot[slot as usize] = CachedGlyph::default();
-            }
-            rec.x = 0;
-            rec.y = 0;
-            rec.bottom = 0;
-            rec.has_custom_masks = false;
+            rec.repack();
+        }
+    }
+
+    /// Whether a mask found no room in the atlas since the last repack, so
+    /// the frame lacks it. Drawing the frame again after [Surface::repack]
+    /// packs only what it shows.
+    pub fn atlas_overflowed(&self) -> bool {
+        self.recording.as_ref().is_some_and(|rec| rec.overflowed)
+    }
+
+    /// Empties the atlas; the next frame packs only what it draws.
+    pub fn repack(&mut self) {
+        if let Some(rec) = self.recording.as_mut() {
+            rec.repack();
         }
     }
 
@@ -183,11 +245,8 @@ impl Surface {
     }
 
     pub fn atlas(&self) -> (&[u8], u32, u32) {
-        (
-            &self.recording.as_ref().expect("requires recorder").atlas,
-            SIDE,
-            SIDE,
-        )
+        let rec = self.recording.as_ref().expect("requires recorder");
+        (&rec.atlas, SIDE, rec.rows)
     }
 
     pub fn atlas_revision(&self) -> u64 {
@@ -266,8 +325,23 @@ impl Surface {
         }
     }
 
-    /// `id` is the mask's slot number, see [PER_SOURCE].
+    /// `id` is the mask's slot number, see [PER_SOURCE]. Off scale 1 the
+    /// mask is stretched to the device size: a stand-in for masks made at
+    /// that size.
     pub(crate) fn glyph(&mut self, rect: Rect, id: u32, alpha: &'static [u8], color: Color) {
+        if self.scale != 1. {
+            let device = self.device(rect);
+            let key = (
+                alpha.as_ptr() as u64,
+                u64::from(rect.width)
+                    | u64::from(rect.height) << 16
+                    | u64::from(device.width) << 32
+                    | u64::from(device.height) << 48,
+            );
+            return self.device_mask(device, key, color, || {
+                super::resample(alpha, rect.width, rect.height, device.width, device.height)
+            });
+        }
         let Some(rec) = self.recording.as_mut() else {
             return self.mask(rect, alpha, color);
         };
@@ -286,10 +360,60 @@ impl Surface {
         let at = if hit.key == key {
             hit.at
         } else {
-            rec.miss(slot, key, rect, alpha)
+            let Some(at) = rec.miss(slot, key, rect, alpha) else {
+                return;
+            };
+            at
         };
         // The text run already resolved the role and clipping above
         // rejected invisible glyphs before touching the mask atlas.
+        rec.commands.push(Command {
+            rect,
+            clip,
+            color,
+            radius: 0,
+            stroke: None,
+            picture: None,
+            mask: Some(at),
+        });
+    }
+}
+
+impl Surface {
+    /// A mask at a rectangle in device pixels, made by `make` only when the
+    /// atlas lacks the one `key` names. The key must tell apart every mask
+    /// its maker can make; the maker's tag keeps makers apart.
+    pub(crate) fn device_mask(
+        &mut self,
+        rect: Rect,
+        key: MaskKey,
+        color: Color,
+        make: impl FnOnce() -> Vec<u8>,
+    ) {
+        let color = self.resolve(color);
+        if color.a == 0 {
+            return;
+        }
+        let Some(clip) = self.clip.intersection(rect) else {
+            return;
+        };
+        let Some(rec) = self.recording.as_mut() else {
+            return self.mask_device(rect, &make(), color);
+        };
+        let at = match rec.keyed.get(&key) {
+            Some(&at) => at,
+            None => {
+                let alpha = make();
+                if alpha.len() < rect.width as usize * rect.height as usize {
+                    return;
+                }
+                let Some(at) = rec.insert(rect, &alpha) else {
+                    return;
+                };
+                rec.keyed.insert(key, at);
+                at
+            }
+        };
         rec.commands.push(Command {
             rect,
             clip,

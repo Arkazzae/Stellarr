@@ -1,5 +1,8 @@
-//! CPU reference renderer. Coordinates are physical pixels, with a top-left origin.
-//! Compositing operates directly on straight RGBA8 channel values.
+//! CPU reference renderer. Drawing takes logical coordinates with a
+//! top-left origin and lands on device pixels, `scale` of them to a logical
+//! one, as a browser lays a page out in CSS pixels and paints it at the
+//! display's own resolution. Compositing operates directly on straight
+//! RGBA8 channel values.
 
 use std::ops::Range;
 mod record;
@@ -83,32 +86,114 @@ pub const ART_HEIGHT: u32 = 600;
 pub static ART: &[u8; (ART_WIDTH * ART_HEIGHT * 4) as usize] = include_bytes!("art/mascot.rgba");
 
 pub struct Surface {
+    /// The size in device pixels, of the framebuffer or the recording.
     width: u32,
     height: u32,
+    /// Device pixels to a logical one.
+    scale: f32,
+    /// The size the view lays out at, in logical pixels.
+    logical: (u32, u32),
     pixels: Vec<u8>,
     recording: Option<Box<record::Recorder>>,
+    /// In device pixels.
     clip: Rect,
     palette: Option<[Color; 16]>,
+}
+
+/// A scale the surface can draw at: positive and finite, else 1.
+fn usable(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    }
+}
+
+/// A logical length in whole device pixels, the nearest.
+fn device_length(length: u32, scale: f32) -> u32 {
+    if scale == 1. {
+        return length;
+    }
+    (f64::from(length) * f64::from(scale))
+        .round()
+        .min(f64::from(u32::MAX)) as u32
 }
 
 impl Surface {
     /// Allocates a transparent framebuffer. Its byte count must fit in isize.
     pub fn new(width: u32, height: u32) -> Self {
-        let size = (width as usize)
-            .checked_mul(height as usize)
+        Self::scaled(width, height, 1.)
+    }
+
+    /// A framebuffer for a view laid out at `width` × `height` logical
+    /// pixels and drawn at `scale` device pixels to each.
+    pub fn scaled(width: u32, height: u32, scale: f32) -> Self {
+        let scale = usable(scale);
+        let (dw, dh) = (device_length(width, scale), device_length(height, scale));
+        let size = (dw as usize)
+            .checked_mul(dh as usize)
             .and_then(|n| n.checked_mul(4))
             .expect("surface size overflow");
         Self {
-            width,
-            height,
+            width: dw,
+            height: dh,
+            scale,
+            logical: (width, height),
             pixels: vec![0; size],
             recording: None,
             palette: None,
-            clip: Rect::new(0, 0, width, height),
+            clip: Rect::new(0, 0, dw, dh),
         }
     }
 
+    /// Device pixels to a logical one.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    /// The width in device pixels.
+    pub fn device_width(&self) -> u32 {
+        self.width
+    }
+
+    /// The height in device pixels.
+    pub fn device_height(&self) -> u32 {
+        self.height
+    }
+
+    /// Where a logical rectangle lands in device pixels. Each edge goes to
+    /// the nearest device pixel, as the browser snaps a box, so boxes that
+    /// touch still touch and never overlap.
+    pub fn device(&self, r: Rect) -> Rect {
+        if self.scale == 1. {
+            return r;
+        }
+        let scale = f64::from(self.scale);
+        let edge = |v: i64| {
+            ((v as f64 * scale + 0.5).floor() as i64).clamp(i32::MIN.into(), i32::MAX.into())
+        };
+        let (x, y) = (edge(r.x.into()), edge(r.y.into()));
+        let right = edge(i64::from(r.x) + i64::from(r.width));
+        let bottom = edge(i64::from(r.y) + i64::from(r.height));
+        Rect::new(x as i32, y as i32, (right - x) as u32, (bottom - y) as u32)
+    }
+
+    /// A logical length, such as a radius or a blur, in device pixels.
+    pub(crate) fn device_length(&self, length: u32) -> u32 {
+        device_length(length, self.scale)
+    }
+
+    /// A line's thickness in whole device pixels and never thinner than
+    /// one, as the browser draws borders, so equal lines stay equal.
+    pub(crate) fn device_stroke(&self, thickness: u32) -> u32 {
+        if self.scale == 1. || thickness == 0 {
+            return thickness;
+        }
+        ((f64::from(thickness) * f64::from(self.scale) + 1e-3).floor() as u32).max(1)
+    }
+
     pub(crate) fn picture(&mut self, rect: Rect, source: Rect) {
+        let rect = self.device(rect);
         if self.recording.is_some() {
             return self.record_picture(rect, source);
         }
@@ -133,6 +218,19 @@ impl Surface {
     }
 
     pub fn bitmap(&mut self, r: Rect, w: u32, h: u32, rgba: &[u8], round: bool) -> bool {
+        let r = self.device(r);
+        self.device_bitmap(r, w, h, rgba, round)
+    }
+
+    /// [Surface::bitmap] at a rectangle already in device pixels.
+    pub(crate) fn device_bitmap(
+        &mut self,
+        r: Rect,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+        round: bool,
+    ) -> bool {
         if w == 0 || h == 0 || w > 2048 || h > 2048 || rgba.len() != (4 * w * h) as usize {
             return false;
         }
@@ -180,6 +278,7 @@ impl Surface {
         if w == 0 || h == 0 || w > 2048 || h > 2048 || rgba.len() != (4 * w * h) as usize {
             return false;
         }
+        let (r, radius) = (self.device(r), self.device_length(radius));
         if r.width == 0 || r.height == 0 || r.intersection(self.clip).is_none() {
             return true;
         }
@@ -240,15 +339,18 @@ impl Surface {
         true
     }
 
+    /// The width the view lays out at, in logical pixels.
     pub fn width(&self) -> u32 {
-        self.width
+        self.logical.0
     }
 
+    /// The height the view lays out at, in logical pixels.
     pub fn height(&self) -> u32 {
-        self.height
+        self.logical.1
     }
 
-    /// Tightly packed, row-major RGBA8. Empty for recorders.
+    /// Tightly packed, row-major RGBA8 at the device size. Empty for
+    /// recorders.
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
@@ -263,7 +365,7 @@ impl Surface {
             }
         }
         let previous = self.clip;
-        self.clip = previous.intersection(rect).unwrap_or_default();
+        self.clip = previous.intersection(self.device(rect)).unwrap_or_default();
         let guard = Restore(self, previous);
         draw(guard.0)
     }
@@ -307,7 +409,7 @@ impl Surface {
     pub fn clear(&mut self, color: Color) {
         if self.recording.is_some() {
             assert_eq!(color.a, 255, "recorders require opaque clears");
-            return self.fill(self.clip, color);
+            return self.fill_device(self.clip, color);
         }
         let color = self.resolve(color);
         self.rows(self.clip, |_, _, row| row.fill(color.bytes()));
@@ -317,6 +419,12 @@ impl Surface {
     /// The returned strip retains its old pixels until the caller repaints it.
     #[must_use]
     pub fn scroll_y(&mut self, rect: Rect, delta: i32) -> Option<Rect> {
+        if self.scale != 1. {
+            // A logical step is no whole number of device rows: the
+            // caller repaints the whole rectangle.
+            self.clip.intersection(self.device(rect))?;
+            return (delta != 0).then_some(rect);
+        }
         let area = self.clip.intersection(rect)?;
         let distance = delta.unsigned_abs();
         if distance == 0 {
@@ -362,6 +470,11 @@ impl Surface {
     }
 
     pub fn fill(&mut self, rect: Rect, color: Color) {
+        let rect = self.device(rect);
+        self.fill_device(rect, color)
+    }
+
+    fn fill_device(&mut self, rect: Rect, color: Color) {
         if color.a != 0 {
             if self.recording.is_some() {
                 return self.record(rect, color, 0, None, None);
@@ -372,8 +485,13 @@ impl Surface {
     }
 
     pub fn rounded(&mut self, rect: Rect, radius: u32, color: Color) {
+        let (rect, radius) = (self.device(rect), self.device_length(radius));
+        self.rounded_device(rect, radius, color)
+    }
+
+    fn rounded_device(&mut self, rect: Rect, radius: u32, color: Color) {
         if radius == 0 {
-            self.fill(rect, color);
+            self.fill_device(rect, color);
         } else {
             self.shape(rect, radius, None, color);
         }
@@ -384,14 +502,22 @@ impl Surface {
     /// recorder draws it with the same commands as the CPU. The colour is a
     /// literal: a role would replace its alpha.
     pub fn shadow(&mut self, rect: Rect, radius: u32, dy: i32, blur: u32, color: Color) {
+        // As many layers as at scale 1: the same steps, each wider, so a
+        // shadow looks the same and costs no more on a HiDPI display.
+        let layers = (blur / 2).clamp(2, 10);
+        let (rect, radius, blur) = (
+            self.device(rect),
+            self.device_length(radius),
+            self.device_length(blur),
+        );
+        let dy = (f64::from(dy) * f64::from(self.scale)).round() as i32;
         if color.a == 0 || blur == 0 {
-            return self.rounded(
+            return self.rounded_device(
                 Rect::new(rect.x, rect.y + dy, rect.width, rect.height),
                 radius,
                 color,
             );
         }
-        let layers = (blur / 2).clamp(2, 10);
         let sigma = blur as f32 / 2.0;
         let total = f32::from(color.a) / 255.0;
         let mut drawn = 0.0f32;
@@ -409,7 +535,7 @@ impl Surface {
             }
             let layer = Rect::new(rect.x - grow, rect.y + dy - grow, w as u32, h as u32);
             let a = (alpha * 255.0).round() as u8;
-            self.rounded(
+            self.rounded_device(
                 layer,
                 (radius as i32 + grow).max(0) as u32,
                 Color { a, ..color },
@@ -420,7 +546,8 @@ impl Surface {
     /// Draws an inward stroke. An oversized stroke fills the entire shape.
     pub fn border(&mut self, rect: Rect, radius: u32, thickness: u32, color: Color) {
         if thickness != 0 {
-            self.shape(rect, radius, Some(thickness), color);
+            let (rect, radius) = (self.device(rect), self.device_length(radius));
+            self.shape(rect, radius, Some(self.device_stroke(thickness)), color);
         }
     }
 
@@ -484,14 +611,28 @@ impl Surface {
         });
     }
 
-    /// Tightly packed, one coverage byte per pixel. Incomplete masks are ignored.
+    /// Tightly packed, one coverage byte per pixel. Incomplete masks are
+    /// ignored. Off scale 1 the mask is resampled to the device size.
     pub fn mask(&mut self, rect: Rect, alpha: &[u8], color: Color) {
         if color.a == 0 || rect.width as u64 * rect.height as u64 > alpha.len() as u64 {
             return;
         }
+        if self.scale != 1. {
+            let device = self.device(rect);
+            if self.clip.intersection(device).is_none() {
+                return;
+            }
+            let alpha = resample(alpha, rect.width, rect.height, device.width, device.height);
+            return self.mask_device(device, &alpha, color);
+        }
+        self.mask_device(rect, alpha, color)
+    }
+
+    fn mask_device(&mut self, rect: Rect, alpha: &[u8], color: Color) {
         if let Some(rec) = self.recording.as_mut() {
-            if self.clip.intersection(rect).is_some() {
-                let at = rec.custom(rect, alpha);
+            if self.clip.intersection(rect).is_some()
+                && let Some(at) = rec.custom(rect, alpha)
+            {
                 self.record(rect, color, 0, None, Some(at));
             }
             return;
@@ -504,6 +645,29 @@ impl Surface {
             }
         });
     }
+}
+
+/// A coverage mask `w` × `h` stretched to `dw` × `dh`, sampled at pixel
+/// centres between the four nearest.
+pub(crate) fn resample(alpha: &[u8], w: u32, h: u32, dw: u32, dh: u32) -> Vec<u8> {
+    let at = |x: i64, y: i64| {
+        let (x, y) = (x.clamp(0, i64::from(w) - 1), y.clamp(0, i64::from(h) - 1));
+        f32::from(alpha[(y * i64::from(w) + x) as usize])
+    };
+    let mut out = Vec::with_capacity(dw as usize * dh as usize);
+    for y in 0..dh {
+        let sy = (y as f32 + 0.5) * h as f32 / dh as f32 - 0.5;
+        let (y0, fy) = (sy.floor(), sy - sy.floor());
+        for x in 0..dw {
+            let sx = (x as f32 + 0.5) * w as f32 / dw as f32 - 0.5;
+            let (x0, fx) = (sx.floor(), sx - sx.floor());
+            let (x0, y0) = (x0 as i64, y0 as i64);
+            let top = at(x0, y0) * (1. - fx) + at(x0 + 1, y0) * fx;
+            let bottom = at(x0, y0 + 1) * (1. - fx) + at(x0 + 1, y0 + 1) * fx;
+            out.push((top * (1. - fy) + bottom * fy).round() as u8);
+        }
+    }
+    out
 }
 
 // Each corner scanline has a transparent prefix, a short transition and a
