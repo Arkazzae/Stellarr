@@ -77,6 +77,52 @@ fn toggles_hand_the_call_their_sounds_once_each() {
 }
 
 #[test]
+fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
+    use std::time::Instant;
+    use talk::{TAIL, Talk};
+    let (mut ui, rx) = controls();
+    let target = |rx: &Receiver| rx.borrow().clone().unwrap();
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    ui.toggle_talk_mode();
+    let epoch = target(&rx).routes.input_epoch;
+    let (at, mut talk) = (Instant::now(), Talk::default());
+    // Nothing opens the microphone before the first press.
+    assert!(!Talk::microphone(&target(&rx)));
+    ui.talk(true);
+    let down = target(&rx);
+    talk.follow(true, &down, at);
+    assert!(Talk::microphone(&down) && talk.hold(&down, at) == Some(true));
+    ui.talk(false);
+    let up = target(&rx);
+    talk.follow(false, &up, at);
+    // The microphone stays open; the gate stays open for the tail, then holds.
+    assert!(Talk::microphone(&up));
+    assert_eq!(talk.hold(&up, at + TAIL / 2), Some(true));
+    assert_eq!(talk.hold(&up, at + TAIL), Some(false));
+    assert!(!talk.transmits(&up, at + TAIL));
+    // Presses never reopen the device.
+    assert_eq!(up.routes.input_epoch, epoch);
+    // Leaving the window lets go at once, tail and all.
+    ui.talk(true);
+    talk.follow(true, &target(&rx), at);
+    ui.stop_talking();
+    let cut = target(&rx);
+    talk.follow(false, &cut, at);
+    assert!(cut.muted && talk.hold(&cut, at) == Some(false));
+    // Voice activity holds nothing, and its mute closes the microphone.
+    ui.toggle_talk_mode();
+    let open = target(&rx);
+    assert_eq!(talk.hold(&open, at), None);
+    assert!(!Talk::microphone(&open));
+    // A new seat waits for a press again.
+    ui.toggle_talk_mode();
+    ui.talk(true);
+    ui.select(Some(1));
+    assert!(!Talk::microphone(&target(&rx)));
+}
+
+#[test]
 fn a_failed_seat_keeps_its_problem_until_tried_again() {
     use problem::{Kind, Seat};
     let (mut ui, rx) = controls();

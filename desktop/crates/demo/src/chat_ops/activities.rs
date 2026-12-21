@@ -471,7 +471,7 @@ impl ChatScene {
             return;
         }
         if let Some(v) = self.voice.as_mut() {
-            v.talk(false);
+            v.stop_talking();
             v.monitor(false);
         }
         self.shell.stage_full = false;

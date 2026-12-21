@@ -224,7 +224,7 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
                 let silence = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
                     [0.; audio::N],
                 )));
-                let opus = peer.mixer.encode(&silence).unwrap();
+                let opus = peer.mixer.encode(&silence, None).unwrap();
                 peer.send(ms, Instant::now(), opus, false).unwrap();
                 if let Some(frame) = &frame {
                     peer.video(Source::Camera, ms, Instant::now(), frame.clone())

@@ -8,6 +8,7 @@ mod people;
 mod preferences;
 pub mod problem;
 mod stage;
+mod talk;
 mod video;
 pub use devices::DeviceKind;
 pub use fx::Fx;
@@ -122,6 +123,11 @@ pub(super) struct Target {
     generation: u64,
     id: String,
     muted: bool,
+    /// Push to talk opened the microphone in this seat: it stays open
+    /// between presses, behind the held gate.
+    talk_open: bool,
+    /// The talk key was let go without the tail a release keeps.
+    cut: bool,
     deaf: bool,
     /// How each person with a preference sounds to you.
     people: HashMap<String, people::Preference>,
@@ -153,6 +159,8 @@ pub struct Controller {
     /// Smoothed round trip (ms) and loss of the current seat's media link.
     link: Option<(f32, f32)>,
     opened_mic: bool,
+    talk_open: bool,
+    cut: bool,
     board: board::Controls,
     board_next: Option<Instant>,
     playing: Vec<(String, Instant, Duration)>,
@@ -221,6 +229,8 @@ fn fresh_controller(
             problem: None,
             link: None,
             opened_mic: false,
+            talk_open: false,
+            cut: false,
             activity: None,
             board: Default::default(),
             board_next: None,
@@ -457,6 +467,7 @@ impl Controller {
         self.playing.clear();
         self.fx.clear();
         self.opened_mic = false;
+        (self.talk_open, self.cut) = (false, false);
         self.board = board::Controls::fresh(self.board.volume, self.board.arrivals);
         self.current = room.filter(|i| *i < self.rooms.len());
         self.muted = true;
@@ -471,12 +482,25 @@ impl Controller {
         self.routes.ptt = !self.routes.ptt;
         self.routes.input_epoch += 1;
         self.muted = true;
+        (self.talk_open, self.cut) = (false, false);
         self.send();
     }
+    /// The talk key went down or came up. The first press opens the
+    /// microphone; from then on a press only opens the gate, as on the web,
+    /// and a release keeps it open for the tail.
     pub fn talk(&mut self, down: bool) {
         if self.connected && self.routes.ptt && !self.deaf && self.muted == down {
-            self.routes.input_epoch += 1;
             self.muted = !down;
+            self.talk_open |= down;
+            self.cut = false;
+            self.send();
+        }
+    }
+    /// Lets go of the talk key at once, without the tail: the window lost
+    /// the keyboard, or a menu took it.
+    pub fn stop_talking(&mut self) {
+        if self.connected && self.routes.ptt && !(self.muted && self.cut) {
+            (self.muted, self.cut) = (true, true);
             self.send();
         }
     }
@@ -488,6 +512,7 @@ impl Controller {
         if self.connected && !self.deaf && !(self.routes.ptt && self.muted) {
             self.routes.input_epoch += 1;
             self.muted = !self.muted;
+            self.cut = self.muted;
             self.opened_mic |= !self.muted;
             self.sound(if self.muted { Fx::Mute } else { Fx::Unmute });
             self.send();
@@ -497,7 +522,7 @@ impl Controller {
         if self.connected {
             self.deaf = !self.deaf;
             self.playing.clear();
-            self.muted = true;
+            (self.muted, self.cut) = (true, true);
             self.sound(if self.deaf { Fx::Mute } else { Fx::Unmute });
             self.send();
         }
@@ -631,6 +656,8 @@ impl Controller {
             generation: self.generation,
             id: self.rooms[i].id.clone(),
             muted: self.muted,
+            talk_open: self.talk_open,
+            cut: self.cut,
             deaf: self.deaf,
             people: self.people.all(),
             direct: self.direct,
@@ -675,7 +702,7 @@ impl Controller {
                 self.playing.push((id, start, len));
             }
             Update::Account(account) => {
-                self.talk(false);
+                self.stop_talking();
                 self.me = account.me;
                 let kept = self.file.as_deref();
                 self.people

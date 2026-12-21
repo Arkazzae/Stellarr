@@ -322,6 +322,7 @@ pub(super) async fn run(
     let mut buf = [0; 4096];
     let mut active = false;
     let mut muted = true;
+    let mut talk = talk::Talk::default();
     let mut deaf = false;
     let mut last_message = Instant::now();
     let mut media_ms = 0;
@@ -380,7 +381,7 @@ pub(super) async fn run(
                     {
                         sounds.play(sound)
                     }
-                    devices.update(muted, deaf, sounds.active())?;
+                    devices.update(!talk::Talk::microphone(&current), deaf, sounds.active())?;
                     active = true;
                     relay.connected();
                     out.emit(Event::Voice(Update::Connected(target.generation)))
@@ -497,6 +498,7 @@ pub(super) async fn run(
                 result.map_err(|_|LOST)?;
                 let old=[current.capture.clone(),current.sharing.clone()];
                 let requested=current.routes.scan;
+                let was_muted=current.muted;
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
                 devices.route(&current.routes);
@@ -524,6 +526,7 @@ pub(super) async fn run(
                     link.signal("subscriptions",peer.subscriptions()).await?;
                     changed=true;
                 }
+                talk.follow(was_muted,&current,Instant::now());
                 muted=current.muted;
                 deaf=current.deaf;
                 link.deaf=deaf;
@@ -534,7 +537,7 @@ pub(super) async fn run(
                 for (n,sound) in &current.fx{
                     if *n>sounds_seen{sounds_seen= *n;sounds.play(*sound);}
                 }
-                if active {devices.update(muted || (target.direct && !link.directory.ready()),deaf,sounds.active())?;}
+                if active {devices.update(!talk::Talk::microphone(&current) || (target.direct && !link.directory.ready()),deaf,sounds.active())?;}
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
@@ -593,19 +596,22 @@ pub(super) async fn run(
                 }
                 if active{
                     if let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
-                    devices.update(muted,deaf,sounds.active())?;
+                    devices.update(!talk::Talk::microphone(&current),deaf,sounds.active())?;
                     if !deaf || sounds.active() {
                         peer.mixer.room_audio(&devices.playback,&mut link.board,&mut sounds);
                         for (id,start,len) in link.board.started.drain(..){
                             if out.events.capacity()>=8{out.emit(Event::Voice(Update::RoomClip(target.generation,id,start,len))).await;}
                         }
                     }
-                    if !muted && !deaf && let Some(data)=peer.mixer.encode(&devices.capture){
+                    // Push to talk keeps the microphone and its chain running
+                    // between presses; the key holds the gate.
+                    let now=Instant::now();
+                    if talk::Talk::microphone(&current) && !deaf && let Some(data)=peer.mixer.encode(&devices.capture,talk.hold(&current,now)){
                         if peer.mixer.speaking{active_voices.insert(String::new(),Instant::now());}peer.send(media_ms,Instant::now(),data,false)?;
                     }
                     if voice_tick.elapsed()>=Duration::from_millis(100){
                         voice_tick=Instant::now();
-                        active_voices.retain(|id,t| !deaf && (!id.is_empty() || !muted) && t.elapsed()<Duration::from_millis(320));
+                        active_voices.retain(|id,t| !deaf && (!id.is_empty() || talk.transmits(&current,now)) && t.elapsed()<Duration::from_millis(320));
                         let mut voices=active_voices.keys().cloned().collect::<Vec<_>>();
                         voices.sort();
                         if last_voices!=voices && out.events.capacity()>=8{
@@ -798,7 +804,7 @@ mod tests {
                     let samples = Arc::new(std::sync::Mutex::new(
                         std::collections::VecDeque::from([0.; audio::N]),
                     ));
-                    let packet = peer.mixer.encode(&samples).unwrap();
+                    let packet = peer.mixer.encode(&samples, None).unwrap();
                     if with_sound {
                         peer.send(ms, now, packet.clone(), true).unwrap();
                     }

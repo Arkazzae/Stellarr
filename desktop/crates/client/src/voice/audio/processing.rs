@@ -180,7 +180,7 @@ fn run(p: &mut AudioProcessing, frame: &mut [f32; N]) -> bool {
     true
 }
 impl Capture {
-    pub fn new(t: Tuning, ptt: bool) -> Self {
+    pub fn new(t: Tuning) -> Self {
         let front = (t.echo_cancellation || t.noise.built_in()).then(|| {
             processor(Config {
                 echo_canceller: t.echo_cancellation.then(Default::default),
@@ -213,7 +213,7 @@ impl Capture {
             threshold: 0.,
             hold: 0,
         };
-        capture.retune(t, ptt);
+        capture.retune(t);
         capture
     }
     /// Whether a change from `a` to `b` needs new processors; the gain and the
@@ -222,9 +222,9 @@ impl Capture {
         (a.noise, a.echo_cancellation, a.auto_gain_control)
             != (b.noise, b.echo_cancellation, b.auto_gain_control)
     }
-    pub fn retune(&mut self, t: Tuning, ptt: bool) {
+    pub fn retune(&mut self, t: Tuning) {
         self.gain = 10f32.powf(t.input_gain_db as f32 / 20.);
-        self.threshold = if t.input_gate && !ptt {
+        self.threshold = if t.input_gate {
             10f32.powf((-24. - 0.42 * t.vad_sensitivity as f32) / 20.)
         } else {
             0.
@@ -238,7 +238,10 @@ impl Capture {
             }
         }
     }
-    pub fn process(&mut self, frame: &mut [f32; N]) -> bool {
+    /// Cleans a frame, and says whether the gate lets it out. `held` is push
+    /// to talk's hold on the gate: the key decides then, not the level, as
+    /// the web holds its detector's gate rather than closing the microphone.
+    pub fn process(&mut self, frame: &mut [f32; N], held: Option<bool>) -> bool {
         for x in frame.iter_mut() {
             if !x.is_finite() {
                 *x = 0.;
@@ -272,14 +275,16 @@ impl Capture {
             *x = x.clamp(-1., 1.);
         }
         let rms = (frame.iter().map(|x| x * x).sum::<f32>() / N as f32).sqrt();
-        if rms >= self.threshold {
+        let heard = if rms >= self.threshold {
             self.hold = 10;
+            true
         } else if self.hold > 0 {
             self.hold -= 1;
+            true
         } else {
-            return false;
-        }
-        true
+            false
+        };
+        held.unwrap_or(heard)
     }
 }
 
@@ -440,19 +445,23 @@ mod tests {
         assert_eq!((t.input_gain_db, t.vad_sensitivity, t.opus), (0, 60, 0));
     }
     #[test]
-    fn speech_gate_holds_then_closes_and_ptt_bypasses() {
+    fn speech_gate_holds_then_closes_and_push_to_talk_holds_it() {
         let t = Tuning {
             input_gate: true,
             ..bare(Noise::Off)
         };
-        let mut p = Capture::new(t, false);
-        assert!(!p.process(&mut [0.; N]));
-        assert!(p.process(&mut [0.12; N]));
+        let mut p = Capture::new(t);
+        assert!(!p.process(&mut [0.; N], None));
+        assert!(p.process(&mut [0.12; N], None));
         for _ in 0..10 {
-            assert!(p.process(&mut [0.; N]));
+            assert!(p.process(&mut [0.; N], None));
         }
-        assert!(!p.process(&mut [0.; N]));
-        assert!(Capture::new(t, true).process(&mut [0.; N]));
+        assert!(!p.process(&mut [0.; N], None));
+        // The key decides, whatever the level.
+        assert!(p.process(&mut [0.; N], Some(true)));
+        assert!(!p.process(&mut [0.12; N], Some(false)));
+        let mut open = Capture::new(bare(Noise::Off));
+        assert!(!open.process(&mut [0.12; N], Some(false)));
     }
     fn full() -> Tuning {
         let mut t = Tuning {
@@ -465,7 +474,7 @@ mod tests {
     }
     #[test]
     fn full_processing_handles_48k_mono() {
-        let mut p = Capture::new(full(), false);
+        let mut p = Capture::new(full());
         let mut playback = Playback::new(full());
         for _ in 0..5 {
             let mut out = [0.; N];
@@ -473,7 +482,7 @@ mod tests {
             playback.process(&mut out);
             assert!(out[1] != 0.);
             p.reference(&out, 30);
-            assert!(p.process(&mut out));
+            assert!(p.process(&mut out, None));
             assert!(out.iter().all(|v| v.is_finite()));
         }
     }
@@ -491,19 +500,19 @@ mod tests {
     #[test]
     fn every_mode_cleans_20ms_frames() {
         for noise in Noise::ORDER {
-            let mut p = Capture::new(Tuning { noise, ..full() }, false);
+            let mut p = Capture::new(Tuning { noise, ..full() });
             for chunk in signal(10).as_chunks::<N>().0 {
                 let mut frame = *chunk;
                 p.reference(&frame, 30);
-                assert!(p.process(&mut frame), "{noise:?}");
+                assert!(p.process(&mut frame, None), "{noise:?}");
                 assert!(frame.iter().all(|v| v.is_finite() && v.abs() <= 1.));
             }
         }
-        assert!(Capture::new(Tuning::default(), false).front.is_some());
-        let off = Capture::new(bare(Noise::Off), false);
+        assert!(Capture::new(Tuning::default()).front.is_some());
+        let off = Capture::new(bare(Noise::Off));
         assert!(off.front.is_none() && off.engine.is_none() && off.level.is_none());
         // GTCRN has no engine here: it runs the built-in suppressor.
-        let gtcrn = Capture::new(bare(Noise::Gtcrn), false);
+        let gtcrn = Capture::new(bare(Noise::Gtcrn));
         assert!(gtcrn.front.is_some() && gtcrn.engine.is_none());
     }
     #[test]
@@ -528,11 +537,11 @@ mod tests {
             cleaned.extend(block.map(|v| v.clamp(-1., 1.)));
         }
         for (noise, expected) in [(Noise::Speex, expected), (Noise::Rnnoise, cleaned)] {
-            let mut p = Capture::new(only(noise), false);
+            let mut p = Capture::new(only(noise));
             let mut out = vec![];
             for chunk in input.as_chunks::<N>().0 {
                 let mut frame = *chunk;
-                assert!(p.process(&mut frame));
+                assert!(p.process(&mut frame, None));
                 out.extend(frame);
             }
             assert!(
@@ -548,7 +557,7 @@ mod tests {
     fn bench_voice_dsp() {
         for noise in Noise::ORDER {
             let tuning = Tuning { noise, ..full() };
-            let mut c = Capture::new(tuning, false);
+            let mut c = Capture::new(tuning);
             let mut eq = Playback::new(tuning);
             let mut pcm = [0.; N];
             let mut seed = 79u32;
@@ -561,7 +570,7 @@ mod tests {
                 let start = std::time::Instant::now();
                 eq.process(&mut pcm);
                 c.reference(&pcm, 30);
-                assert!(c.process(std::hint::black_box(&mut pcm)));
+                assert!(c.process(std::hint::black_box(&mut pcm), None));
                 if i >= 50 {
                     times.push(start.elapsed().as_micros())
                 }

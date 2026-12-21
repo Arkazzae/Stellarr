@@ -64,14 +64,14 @@ impl Devices {
             self.routes[1].clone_from(&routes.selected[1]);
         }
     }
-    /// Opens and closes the devices for the seat's state. A deafened seat
-    /// keeps the speaker only while a call sound plays, as the web's sounds
-    /// ignore deafening.
-    pub fn update(&mut self, muted: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
+    /// Opens and closes the devices for the seat's state: the microphone
+    /// unless `closed` or deafened. A deafened seat keeps the speaker only
+    /// while a call sound plays, as the web's sounds ignore deafening.
+    pub fn update(&mut self, closed: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
         if self.failed.load(Ordering::Relaxed) {
             return Err(DEVICE);
         }
-        if muted || deaf {
+        if closed || deaf {
             self.microphone = None;
             self.capture.lock().unwrap().clear();
         }
@@ -89,7 +89,7 @@ impl Devices {
                 self.failed.clone(),
             )?);
         }
-        if !deaf && !muted && self.microphone.is_none() {
+        if !deaf && !closed && self.microphone.is_none() {
             self.microphone = Some(start(
                 self.routes[0].as_deref(),
                 true,
@@ -227,7 +227,6 @@ const NOISE_SETTLE: Duration = Duration::from_millis(700);
 pub(super) struct Mixer {
     pub speaking: bool,
     tuning: Tuning,
-    ptt: bool,
     /// The noise mode the capture runs, and a newer choice while it settles.
     noise: Noise,
     pending: Option<(Noise, Instant)>,
@@ -243,11 +242,10 @@ impl Mixer {
         Ok(Self {
             speaking: false,
             tuning: Tuning::default(),
-            ptt: false,
             noise: Noise::default(),
             pending: None,
             input: None,
-            capture: processing::Capture::new(Tuning::default(), false),
+            capture: processing::Capture::new(Tuning::default()),
             epoch: u64::MAX,
             encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip)
                 .map_err(|_| DEVICE)?,
@@ -272,10 +270,9 @@ impl Mixer {
         }
         self.settle();
         let reopened = self.epoch != r.input_epoch;
-        if self.tuning != r.tuning || reopened || self.ptt != r.ptt {
+        if self.tuning != r.tuning || reopened {
             self.tuning = r.tuning;
             self.epoch = r.input_epoch;
-            self.ptt = r.ptt;
             self.encoder.reset_state().map_err(|_| DEVICE)?;
             self.encoder
                 .set_bitrate(match RATES[self.tuning.opus as usize] {
@@ -288,17 +285,16 @@ impl Mixer {
             }
         }
         // Another microphone starts the chain afresh, as the web builds a new
-        // capture for it. A mute or a press of the talk key closes and
-        // reopens the same one, and the chain carries on with what it has
-        // learnt of the room, as the web's runs on behind its track switch
-        // and its gate. Otherwise only a change of processors rebuilds it;
-        // gain and gate change in place.
+        // capture for it. A mute closes and reopens the same one, and the
+        // chain carries on with what it has learnt of the room, as the web's
+        // runs on behind its track switch. Otherwise only a change of
+        // processors rebuilds it; gain and gate change in place.
         let now = self.capture_tuning();
         if self.input != r.selected[0] || processing::Capture::rebuilds(before, now) {
             self.input.clone_from(&r.selected[0]);
-            self.capture = processing::Capture::new(now, self.ptt);
+            self.capture = processing::Capture::new(now);
         } else {
-            self.capture.retune(now, self.ptt);
+            self.capture.retune(now);
         }
         Ok(())
     }
@@ -401,7 +397,9 @@ impl Mixer {
                 .reference(if sent { &out } else { &[0.; N] }, delay);
         }
     }
-    pub fn encode(&mut self, input: &Samples) -> Option<Vec<u8>> {
+    /// Cleans the next frame of the microphone and encodes it when the gate
+    /// lets it out; `held` is push to talk's hold on that gate.
+    pub fn encode(&mut self, input: &Samples, held: Option<bool>) -> Option<Vec<u8>> {
         let mut pcm = [0.; N];
         let mut q = input.lock().unwrap();
         if q.len() < N {
@@ -414,9 +412,9 @@ impl Mixer {
         let before = self.capture_tuning();
         self.settle();
         if before.noise != self.noise {
-            self.capture = processing::Capture::new(self.capture_tuning(), self.ptt);
+            self.capture = processing::Capture::new(self.capture_tuning());
         }
-        if !self.capture.process(&mut pcm) {
+        if !self.capture.process(&mut pcm, held) {
             return None;
         }
         self.speaking = active_voice(&pcm);
@@ -440,7 +438,7 @@ fn silent_opus_round_trip_without_hardware() {
     let mut mix = Mixer::ungated();
     let input = queue();
     input.lock().unwrap().resize(N, 0.);
-    let packet = mix.encode(&input).unwrap();
+    let packet = mix.encode(&input, None).unwrap();
     mix.decode("mic", &packet, Default::default(), false);
     let output = queue();
     mix.play(&output);
@@ -554,7 +552,7 @@ fn a_noise_choice_reaches_the_capture_once_it_settles() {
     mix.pending = Some((Noise::Off, since));
     let input = queue();
     input.lock().unwrap().resize(N, 0.);
-    mix.encode(&input);
+    mix.encode(&input, None);
     assert_eq!((mix.noise, mix.pending), (Noise::Off, None));
 }
 
@@ -565,16 +563,16 @@ fn a_reopened_microphone_carries_the_chain_on() {
     r.tuning.noise = Noise::Speex;
     mix.configure(&r).unwrap();
     // What the chain makes of the frames with the microphone never closed.
-    let mut straight = processing::Capture::new(mix.capture_tuning(), false);
+    let mut straight = processing::Capture::new(mix.capture_tuning());
     let mut same = |mix: &mut Mixer, i: usize| {
         let mut a: [f32; N] = std::array::from_fn(|j| ((i * N + j) as f32 * 0.05).sin() * 0.3);
         let mut b = a;
-        mix.capture.process(&mut a);
-        straight.process(&mut b);
+        mix.capture.process(&mut a, None);
+        straight.process(&mut b, None);
         a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits())
     };
     assert!((0..3).all(|i| same(&mut mix, i)));
-    // Unmuting, or pressing the talk key, reopens the same microphone.
+    // Unmuting, or a switch to push to talk, reopens the same microphone.
     r.input_epoch += 1;
     r.ptt = true;
     mix.configure(&r).unwrap();
@@ -590,7 +588,7 @@ fn a_reopened_microphone_carries_the_chain_on() {
 fn bench_silent_voice() {
     use std::{hint::black_box, time::Instant};
     for streams in [1, 4, 8] {
-        let mut mix = Mixer::new().unwrap();
+        let mut mix = Mixer::ungated();
         let input = queue();
         let output = queue();
         let mut times = Vec::new();
@@ -598,7 +596,7 @@ fn bench_silent_voice() {
         for i in 0..550 {
             input.lock().unwrap().resize(N, 0.);
             let start = Instant::now();
-            let packet = mix.encode(&input).unwrap();
+            let packet = mix.encode(&input, None).unwrap();
             for mid in &mids {
                 mix.decode(mid, black_box(&packet), Default::default(), false);
             }

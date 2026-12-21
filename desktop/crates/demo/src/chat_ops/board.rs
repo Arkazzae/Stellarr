@@ -46,7 +46,7 @@ impl ChatScene {
         self.shell.pop.board = false;
         let Some(v) = self.voice.as_mut() else { return };
         v.stop_probe();
-        v.talk(false);
+        v.stop_talking();
         v.monitor(false);
         self.shell.media_open = false;
         self.shell.sound_page = None;
@@ -193,7 +193,7 @@ impl ChatScene {
                 Err(e) => t.error = language::worker_message(e).into(),
             },
             View::Keys(keys) => {
-                v.talk(false);
+                v.stop_talking();
                 v.keys = keys.clone();
                 t.bindings(keys);
                 t.hint = tr!(

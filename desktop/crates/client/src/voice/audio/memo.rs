@@ -175,7 +175,7 @@ impl Controller {
                 let samples = queue();
                 let failed = Flag::default();
                 let mut writer = Recorder::new()?;
-                let mut processor = processing::Capture::new(routes.tuning, true);
+                let mut processor = processing::Capture::new(routes.tuning);
                 if aborted.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
                     return Err(SHORT);
                 }
@@ -208,7 +208,8 @@ impl Controller {
                         *s = x;
                     }
                     drop(q);
-                    if !processor.process(&mut frame) {
+                    // A voice message keeps every frame: the gate is held open.
+                    if !processor.process(&mut frame, Some(true)) {
                         return Err(DEVICE);
                     }
                     writer.push(&frame)?;

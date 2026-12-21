@@ -1451,7 +1451,7 @@ impl ChatScene {
                     return true;
                 }
                 Event::Blur => {
-                    v.talk(false);
+                    v.stop_talking();
                     v.stop_probe();
                 }
                 _ => {}
