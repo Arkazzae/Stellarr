@@ -1,5 +1,6 @@
 //! Markdown fences follow web's fencedCode. Never execute or load language code.
 use super::*;
+use stellarr_ui::text::{Face, baseline};
 
 pub(super) const LANGUAGES: &[&str] = &[
     "", "rust", "ts", "js", "python", "json", "sql", "html", "css", "bash", "go", "java", "cpp",
@@ -46,17 +47,19 @@ impl ChatScene {
     pub(super) fn paint_code_header(&self, s: &mut Surface, r: Rect) {
         let lang = self.room().language().unwrap_or_default();
         s.rounded(r, 7, SOFT);
-        view::label(
+        // The quiet picker's label is 13 px at 550 and the key hint 12 px,
+        // each on the baseline the larger text had.
+        view::label_face(
             s,
             r.x + 10,
-            r.y + 5,
+            r.y + 5 + baseline(14) - baseline(13),
             r.x + r.width as i32 - 5,
             if lang.is_empty() {
                 tr!("Kod  ▾", "Code  ▾", "Code  ▾")
             } else {
                 lang
             },
-            14,
+            Face::new(13, 550),
             LILAC,
         );
         let right = self.geometry.field.x + self.geometry.field.width as i32 - 10;
@@ -68,14 +71,14 @@ impl ChatScene {
         view::label(
             s,
             r.x + r.width as i32 + 10,
-            r.y + 6,
+            r.y + 6 + baseline(13) - baseline(12),
             right,
             &tr_fmt!(
                 "{key} + Enter · Wyślij",
                 "{key} + Enter · Send",
                 "{key} + Enter · Senden"
             ),
-            13,
+            12,
             DIM,
         );
     }

@@ -5,6 +5,7 @@
 //! rows or a third of the window, as `useAutosizedField` does.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 pub(crate) mod chips;
 mod intake;
 pub(crate) mod later;
@@ -192,12 +193,13 @@ impl ChatScene {
             DIM
         };
         if name == "GIF" {
-            draw(
+            // `.gif-trigger`: 10 px at 700, 0.01 em apart.
+            let face = Face::new(10, 700).tracking(10);
+            face.draw(
                 s,
-                c.x + (c.width as i32 - width(name, 12) as i32) / 2,
-                c.y + (c.height as i32 - 16) / 2,
+                c.x + (c.width as i32 - face.width(name) as i32) / 2,
+                c.y + (c.height as i32 - 14) / 2,
                 name,
-                12,
                 color,
             )
         } else {
@@ -243,16 +245,22 @@ impl ChatScene {
     }
     /// The bar over the field while replying, editing or deleting: web
     /// `.comp-reply`, with the verb faint and the author in ink.
-    pub(crate) fn paint_bar(&self, s: &mut Surface, r: Rect, parts: [(&str, Color); 3], end: i32) {
+    pub(crate) fn paint_bar(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        parts: [(&str, Face, Color); 3],
+        end: i32,
+    ) {
         s.rounded(r, 10, PANEL);
         s.border(r, 10, 1, self.role_tint(4, 15));
         let mut x = r.x + 13;
-        for (text, color) in parts {
+        for (text, face, color) in parts {
             if text.is_empty() || x >= end {
                 continue;
             }
-            view::label(s, x, r.y + 9, end, text, 13, color);
-            x += width(text, 13) as i32 + 5;
+            view::label_face(s, x, r.y + 9, end, text, face, color);
+            x += face.width(text) as i32 + 5;
         }
     }
     /// Web `.comp-lead`: the plus, faint at rest and muted while the field
@@ -531,10 +539,12 @@ impl ChatScene {
             let Mode::Reply(_, excerpt) = mode;
             let (author, preview) = excerpt.split_once(" · ").unwrap_or(("", excerpt.as_str()));
             let flat = preview.replace('\n', " ");
+            // `.comp-reply-txt` is 13 px, its `b` (the author) at 600.
+            let plain = Face::regular(13);
             let parts = [
-                (web!("composer.replyingTo"), DIM),
-                (author, INK),
-                (flat.as_str(), DIM),
+                (web!("composer.replyingTo"), plain, DIM),
+                (author, Face::new(13, 600), INK),
+                (flat.as_str(), plain, DIM),
             ];
             self.paint_bar(s, bar, parts, end);
             if let Some(r) = control(Cancel) {

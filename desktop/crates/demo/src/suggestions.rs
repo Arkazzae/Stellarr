@@ -18,7 +18,8 @@ enum Pick {
     Person(bool),
 }
 
-use view::label;
+use stellarr_ui::text::{Face, baseline};
+use view::label_face;
 
 fn groups() -> [(&'static str, &'static str, &'static str); 2] {
     [
@@ -481,18 +482,38 @@ impl ChatScene {
                     SOFT,
                 )
             }
+            // `.mention-copy`: the name 13 px at 600 over an 11 px line; the
+            // command list's `.name` is 14 px at 550 beside a 13 px summary.
+            // Both stay on the line the 15 px title had.
+            let ((title, high), (detail, low)) = if matches!(
+                item.pick,
+                Pick::Mention | Pick::Command(Command::Moderate(..))
+            ) {
+                ((Face::new(13, 600), 13), (Face::regular(11), 11))
+            } else {
+                ((Face::new(14, 550), 14), (Face::regular(13), 13))
+            };
+            let line = y + 8 + baseline(15);
             let split =
-                (r.x + 26 + width(&item.title, 15) as i32).min(r.x + r.width as i32 * 3 / 5);
-            label(
+                (r.x + 26 + title.width(&item.title) as i32).min(r.x + r.width as i32 * 3 / 5);
+            label_face(
                 s,
                 r.x + 14,
-                y + 8,
+                line - baseline(high),
                 split - 6,
                 &item.title,
-                15,
+                title,
                 if selected { LILAC } else { INK },
             );
-            label(s, split, y + 10, right, &item.detail, 13, BODY);
+            label_face(
+                s,
+                split,
+                line - baseline(low),
+                right,
+                &item.detail,
+                detail,
+                BODY,
+            );
         }
     }
 }

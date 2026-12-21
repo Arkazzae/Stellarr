@@ -8,11 +8,16 @@ use stellarr_client::chat_ops::agenda::{
     Scheduled,
     clock::{TimeZone, Timestamp},
 };
+use stellarr_ui::text::Face;
 
 /// Web `.bar`: 36 px tall, its last pixel over the box's border.
 const HEIGHT: i32 = 36;
 /// What the bar takes from the conversation above the field.
 const RESERVE: i32 = HEIGHT - 1;
+/// Web `.barText b` and `.barShow`: 13 px at 550.
+fn strong() -> Face {
+    Face::new(13, 550)
+}
 
 /// What waits for one place: how many, and when the soonest goes out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +67,7 @@ pub(crate) fn frame(field: Rect) -> Rect {
 }
 /// **Pokaż** at the bar's right end: 30 px tall, 10 px either side.
 pub(crate) fn show_button(bar: Rect) -> Rect {
-    let w = width(web!("scheduled.bar.show"), 13) + 20;
+    let w = strong().width(web!("scheduled.bar.show")) + 20;
     Rect::new(bar.x + bar.width as i32 - 6 - w as i32, bar.y + 3, w, 30)
 }
 /// Paints the bar: the raised surface with its top corners rounded and no
@@ -87,11 +92,13 @@ pub(crate) fn paint(
     let end = show.x - 8;
     let room = (end - x).max(0) as u32;
     let lead = format!("{count} ");
-    if width(&lead, 13) >= room {
-        draw(s, x, bar.y + 9, &elide(count, 13, room), 13, INK);
+    if strong().width(&lead) >= room {
+        // `elide` measures the regular cut; the clip holds the heavier one.
+        let cut = elide(count, 13, room);
+        crate::view::label_face(s, x, bar.y + 9, end, &cut, strong(), INK);
     } else {
-        draw(s, x, bar.y + 9, count, 13, INK);
-        let at = x + width(&lead, 13) as i32;
+        strong().draw(s, x, bar.y + 9, count, INK);
+        let at = x + strong().width(&lead) as i32;
         let rest = elide(rest, 13, (end - at).max(0) as u32);
         draw(s, at, bar.y + 9, &rest, 13, BODY);
     }
@@ -103,7 +110,7 @@ pub(crate) fn paint(
     }
     let label = web!("scheduled.bar.show");
     let color = if hover { INK } else { BODY };
-    draw(s, show.x + 10, show.y + 7, label, 13, color);
+    strong().draw(s, show.x + 10, show.y + 7, label, color);
 }
 
 impl ChatScene {
