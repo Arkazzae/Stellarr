@@ -2,7 +2,7 @@
 # Package the release binary with the upstream Type 2 runtime.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-binary=${1:-target/release/stellarr-desktop}
+binary=${1:-target/ship/stellarr-desktop}
 out=${2:-target/dist}
 file -L "$binary" | grep -q 'ELF 64-bit.*x86-64' || {
     echo 'Expected a Linux x86-64 executable' >&2

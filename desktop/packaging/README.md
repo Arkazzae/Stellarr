@@ -49,7 +49,7 @@ The [development media guide](../docs/media.md) covers the optional Linux GStrea
 
 ## Build packages
 
-Run the commands below from `desktop/` with stable Rust on an x86-64 host for the target OS. Output goes to `target/dist/`. These packages are unsigned. The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically. Keep [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), the Outfit license and the project license with the executable. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
+Run the commands below from `desktop/` on an x86-64 host for the target OS. Output goes to `target/dist/`. Packages use the `ship` profile: one link-time optimised unit for all crates, without symbols. It builds several minutes slower than `--release`, which tests and everyday builds keep. These packages are unsigned. The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically. Keep [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), the Outfit license and the project license with the executable. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
 
 ### Linux
 
@@ -69,8 +69,8 @@ The script downloads the [AppImage Type 2 runtime](https://github.com/AppImage/t
 export OPUS_NO_PKG=1
 export CMAKE_POLICY_VERSION_MINIMUM=3.5
 cargo clean -p audiopus_sys --locked
-cargo clean -p audiopus_sys --locked --release
-cargo build --locked --release -p stellarr-desktop -p stellarr-monitor
+cargo clean -p audiopus_sys --locked --profile ship
+cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor
 bash packaging/appimage.sh
 chmod +x target/dist/Stellarr-x86_64.AppImage
 target/dist/Stellarr-x86_64.AppImage --smoke-test
@@ -86,9 +86,9 @@ Install the Visual Studio C++ build tools, Windows SDK, CMake and NSIS 3. Use th
 
 ```powershell
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"
-cargo build --locked --release -p stellarr-desktop --features windows-gui
+cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
 New-Item -ItemType Directory -Force target/dist
-Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/TURN.txt,packaging/ACCESSKIT.txt,packaging/SONORA.txt,packaging/SPEEXDSP.txt,packaging/RNNOISE.txt,packaging/GTCRN.txt,packaging/PFFFT.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
+Copy-Item target/ship/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/TURN.txt,packaging/ACCESSKIT.txt,packaging/SONORA.txt,packaging/SPEEXDSP.txt,packaging/RNNOISE.txt,packaging/GTCRN.txt,packaging/PFFFT.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
 Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt,target/dist/TURN.txt,target/dist/ACCESSKIT.txt,target/dist/SONORA.txt,target/dist/SPEEXDSP.txt,target/dist/RNNOISE.txt,target/dist/GTCRN.txt,target/dist/PFFFT.txt,target/dist/OGG.txt,target/dist/SYMPHONIA.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
 & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
 ```

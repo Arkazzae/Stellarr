@@ -191,6 +191,7 @@ jobs:
           # Discard any cached build-script output that selected system Opus.
           cargo clean -p audiopus_sys --locked
           cargo clean -p audiopus_sys --locked --release
+          cargo clean -p audiopus_sys --locked --profile ship
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - name: Check libfido2 ABI without opening any security keys
@@ -206,19 +207,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y squashfs-tools xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0
-          cargo build --locked --release -p stellarr-desktop -p stellarr-monitor
+          cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor
           set -o pipefail
-          test -x target/release/stellarr-monitor
-          if target/release/stellarr-monitor </dev/null; then
+          test -x target/ship/stellarr-monitor
+          file target/ship/stellarr-desktop | grep -q ', stripped'
+          if target/ship/stellarr-monitor </dev/null; then
             echo '::error::The monitor must reject an empty request.'
             exit 1
           fi
-          dynamic=$(readelf -d target/release/stellarr-desktop)
+          dynamic=$(readelf -d target/ship/stellarr-desktop)
           if grep -Eq 'NEEDED.*\[lib(opus|pulse)\.so(\.[0-9]+)*\]' <<< "$dynamic"; then
             echo '::error::The AppImage executable requires a system Opus or PulseAudio library.'
             exit 1
           fi
-          required=$(readelf --version-info target/release/stellarr-desktop target/release/stellarr-monitor |
+          required=$(readelf --version-info target/ship/stellarr-desktop target/ship/stellarr-monitor |
             grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
           echo "Highest required glibc symbol version: $required"
           dpkg --compare-versions "${required#GLIBC_}" le 2.35
@@ -228,7 +230,7 @@ jobs:
             cd target/verify
             ../dist/Stellarr-x86_64.AppImage --appimage-extract >/dev/null
             test -x squashfs-root/usr/bin/stellarr-monitor
-            cmp ../release/stellarr-monitor squashfs-root/usr/bin/stellarr-monitor
+            cmp ../ship/stellarr-monitor squashfs-root/usr/bin/stellarr-monitor
             cmp ../../packaging/PULSE.txt squashfs-root/usr/share/doc/stellarr/PULSE.txt
             cmp ../../packaging/TURN.txt squashfs-root/usr/share/doc/stellarr/TURN.txt
             cmp ../../packaging/ACCESSKIT.txt squashfs-root/usr/share/doc/stellarr/ACCESSKIT.txt
@@ -239,10 +241,10 @@ jobs:
         run: |
           choco install nsis -y --no-progress
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo build --locked --release -p stellarr-desktop --features windows-gui
+          cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force target/dist
-          Copy-Item target/release/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/TURN.txt,packaging/ACCESSKIT.txt,packaging/SONORA.txt,packaging/SPEEXDSP.txt,packaging/RNNOISE.txt,packaging/GTCRN.txt,packaging/PFFFT.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
+          Copy-Item target/ship/stellarr-desktop.exe,../LICENSE,../web/public/fonts/OFL.txt,packaging/OPUS.txt,packaging/TURN.txt,packaging/ACCESSKIT.txt,packaging/SONORA.txt,packaging/SPEEXDSP.txt,packaging/RNNOISE.txt,packaging/GTCRN.txt,packaging/PFFFT.txt,packaging/OGG.txt,packaging/SYMPHONIA.txt target/dist
           Compress-Archive -Path target/dist/stellarr-desktop.exe,target/dist/LICENSE,target/dist/OFL.txt,target/dist/OPUS.txt,target/dist/TURN.txt,target/dist/ACCESSKIT.txt,target/dist/SONORA.txt,target/dist/SPEEXDSP.txt,target/dist/RNNOISE.txt,target/dist/GTCRN.txt,target/dist/PFFFT.txt,target/dist/OGG.txt,target/dist/SYMPHONIA.txt -DestinationPath target/dist/Stellarr-Portable-x64.zip -Force
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
