@@ -517,6 +517,82 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_waits_under_the_history_and_encryption_cards() {
+        let press = |scene: &mut ChatScene, button: Button| {
+            let mut all = scene.social_buttons().into_iter();
+            let hit = all.find(|b| b.0 == button);
+            click(scene, hit.expect("the button is on screen").1);
+        };
+        // The rows about encryption stand in the profile, open when wide.
+        let wide = || {
+            let mut scene = chat();
+            scene.resize(1440, 900);
+            social(&mut scene);
+            scene
+        };
+        // The history's code takes the field: the draft and its file wait.
+        for end in 0..3 {
+            let mut scene = wide();
+            open(&mut scene, "a");
+            scene.event(Event::Drop("mapa.png".into()), 0);
+            scene.event(Event::Text("do Leona".into()), 0);
+            press(&mut scene, Button::History);
+            assert!(matches!(scene.social.security, Some(Security::History)));
+            assert!(scene.social.field.body.is_empty());
+            scene.event(Event::Text("KOD".into()), 0);
+            assert_eq!(held(&scene), [pair("a", "do Leona")]);
+            assert_eq!(held_files(&scene, "a"), ["mapa.png"]);
+            match end {
+                0 => press(&mut scene, Button::Back),
+                1 => drop(scene.social_result(View::AccountChanged)),
+                _ => {
+                    press(&mut scene, Button::Submit);
+                    scene.social_result(View::History("a".into(), page(false)));
+                    assert!(scene.social.field.body.is_empty());
+                    assert_eq!(held(&scene), [pair("a", "do Leona")]);
+                    open(&mut scene, "a");
+                }
+            }
+            assert_eq!(scene.social.field.body, "do Leona");
+            assert_eq!(scene.social.file_names(), ["mapa.png"]);
+        }
+        // Encryption goes off with the draft in the field, which keeps it.
+        let mut scene = wide();
+        scene.social_result(View::Conversation(three(), "dm".into(), page(false)));
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        scene.event(Event::Text("szkic".into()), 0);
+        press(&mut scene, Button::Disable);
+        assert!(matches!(scene.social.security, Some(Security::Disable(_))));
+        press(&mut scene, Button::Back);
+        assert_eq!(scene.social.field.body, "szkic");
+        press(&mut scene, Button::Disable);
+        press(&mut scene, Button::Confirm);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Disable(..)))
+        ));
+        scene.social_result(View::Changed("dm".into(), None));
+        assert_eq!(held(&scene), [pair("dm", "szkic")]);
+        // Neither card opens over a message on its way, so none comes back.
+        for (id, button) in [("a", Button::History), ("dm", Button::Disable)] {
+            let mut scene = wide();
+            scene.social_result(View::Conversation(three(), id.into(), page(false)));
+            if id == "dm" {
+                scene.social_result(View::Unlocked("dm".into(), page(true)));
+            }
+            scene.event(Event::Text("raz".into()), 0);
+            scene.event(Event::Key(Key::Enter), 0);
+            assert!(scene.social.pending);
+            press(&mut scene, button);
+            assert!(scene.social.security.is_none());
+            let mut sent = page(false).messages.remove(0);
+            sent.channel_id = id.into();
+            scene.social_result(View::Sent(sent));
+            assert!(held(&scene).is_empty() && scene.social.field.body.is_empty());
+        }
+    }
+
+    #[test]
     fn a_lost_channel_leaves_the_drafts_the_dialog_and_the_call() {
         use crate::chat_ops::sheet::{Pane, Scope};
         use std::sync::Arc;

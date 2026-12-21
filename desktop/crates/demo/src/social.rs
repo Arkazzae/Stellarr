@@ -705,6 +705,7 @@ impl ChatScene {
                     "Account security changed.",
                     "Kontosicherheit geändert."
                 );
+                p.resume_dm_draft();
             }
             return None;
         }
@@ -950,6 +951,8 @@ impl ChatScene {
                 p.keyless = false;
                 if p.code() && !p.history {
                     self.unlock_kept(Kept::Open);
+                } else {
+                    p.resume_dm_draft();
                 }
             }
             View::Unlocked(id, page) => {
@@ -1498,14 +1501,6 @@ impl ChatScene {
                 let Some(c) = p.current().filter(|c| !c.plain()) else {
                     return;
                 };
-                if !p.field.body.is_empty() || !p.files.is_empty() {
-                    p.notice = tr!(
-                        "Najpierw wyczyść szkic.",
-                        "Clear the draft first.",
-                        "Erst den Entwurf löschen."
-                    );
-                    return;
-                }
                 if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
                     p.notice = tr!(
                         "Zakończ połączenie przed zmianą.",
@@ -1524,16 +1519,16 @@ impl ChatScene {
                 return;
             }
             Button::History => {
-                if !p.field.body.is_empty()
-                    || self.voice.as_ref().is_some_and(|v| v.current.is_some())
-                {
+                if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
                     p.notice = tr!(
-                        "Wyczyść szkic i zakończ rozmowę.",
-                        "Clear draft and end call.",
-                        "Entwurf löschen und auflegen."
+                        "Zakończ połączenie przed otwarciem historii.",
+                        "End the call before opening the history.",
+                        "Vor dem Öffnen des Verlaufs auflegen."
                     );
                     return;
                 }
+                // The card's code takes the field; the draft waits.
+                p.park_dm_draft();
                 p.security = Some(Security::History);
                 p.notice = "";
                 p.hover = None;
@@ -1602,6 +1597,7 @@ impl ChatScene {
                     drop(Secret::new(std::mem::take(&mut p.field).body));
                 }
                 p.security = None;
+                p.resume_dm_draft();
                 p.notice = "";
                 return;
             }
@@ -2705,12 +2701,9 @@ mod tests {
         );
         press(&mut scene, Button::Who);
         press(&mut scene, Button::Disable);
-        assert!(scene.social.security.is_none());
-        assert_eq!(scene.social.field.body, "draft");
-        scene.social.field = Draft::default();
-        press(&mut scene, Button::Disable);
         assert!(scene.take_action().is_none());
         assert!(!scene.social.editable());
+        assert_eq!(scene.social.field.body, "draft");
         press(&mut scene, Button::Confirm);
         assert!(
             matches!(scene.take_action(),Some(Action::Social(Op::Disable(id,peer,Some(e)))) if id=="dm" && peer=="maja" && e.state=="on")
