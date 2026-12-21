@@ -1054,6 +1054,7 @@ impl Session {
                 chat.composer_permissions(permissions);
                 chat.me_id(self.me.clone());
                 chat.voice = Some(*voice);
+                chat.activity_dock(stellarr_client::chat_ops::activities::dock::location());
                 chat.servers(names, current);
                 for (i, path) in icons.into_iter().enumerate() {
                     chat.server_icon(i, path);

@@ -259,6 +259,11 @@ impl ChatScene {
     pub(super) fn open_user_settings(&mut self) {
         self.open_settings(None)
     }
+    /// The voice and video pane, which the web opens from an activity's
+    /// settings.
+    pub(crate) fn open_voice_settings(&mut self) {
+        self.open_settings(Some(Page::Voice))
+    }
     fn open_settings(&mut self, page: Option<Page>) {
         let live = self.live.is_some();
         let a = &mut self.appearance;

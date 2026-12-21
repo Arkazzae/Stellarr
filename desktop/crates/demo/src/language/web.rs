@@ -46,6 +46,7 @@ macro_rules! web {
     ("account.setPassword") => { tr!("Ustaw hasło", "Set a password", "Passwort festlegen") };
     ("account.showPreview") => { tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen") };
     ("activities.back") => { tr!("Wróć", "Back", "Zurück") };
+    ("activities.callVolume") => { tr!("Głośność rozmowy", "Call volume", "Lautstärke des Anrufs") };
     ("activities.categories") => { tr!("Kategorie", "Categories", "Kategorien") };
     ("activities.category.all") => { tr!("Wszystkie", "All", "Alle") };
     ("activities.category.drawing") => { tr!("Rysowanie", "Drawing", "Zeichnen") };
@@ -58,6 +59,8 @@ macro_rules! web {
     ("activities.change") => { tr!("Zmień aktywność", "Change activity", "Aktivität ändern") };
     ("activities.clearSearch") => { tr!("Wyczyść wyszukiwanie", "Clear search", "Suche zurücksetzen") };
     ("activities.close") => { tr!("Zamknij", "Close", "Schließen") };
+    ("activities.dockAlways") => { tr!("Zawsze wysuwaj dok przy krawędzi", "Always bring up the dock at the edge", "Dock am Rand immer einblenden") };
+    ("activities.dockAlwaysDetail") => { tr!("Na pełnym ekranie gra nie zajmie wtedy dolnej krawędzi. Esc zawsze wraca do zwykłego widoku.", "In full screen the game can no longer keep the bottom edge. Esc always returns to the normal view.", "Im Vollbild kann das Spiel den unteren Rand dann nicht für sich behalten. Esc führt immer zur normalen Ansicht zurück.") };
     ("activities.emptyOther") => { tr!("Dodaje je właściciel instancji.", "The instance owner adds them.", "Der Instanzbesitzer fügt sie hinzu.") };
     ("activities.emptyOwner") => { tr!("Aktywności to gry i wspólne oglądanie, które osoby na kanale uruchamiają razem. Dodajesz je w Cockpicie.", "Activities are games and shared viewing that people in a channel run together. You add them in Cockpit.", "Aktivitäten sind Spiele und gemeinsame Betrachtung, die Menschen in einem Kanal zusammenlaufen. Sie fügen sie im Cockpit hinzu.") };
     ("activities.emptySolo") => { tr!("Brak włączonych aktywności solo", "No solo activities are enabled", "Keine Solo-Aktivitäten aktiviert") };
@@ -97,6 +100,7 @@ macro_rules! web {
     ("activities.swap") => { tr!("Zamień", "Swap", "Tauschen") };
     ("activities.title") => { tr!("Aktywności", "Activities", "Aktivitäten") };
     ("activities.unsupported.desktop") => { tr!("Nie działa na komputerze", "Does not work on a computer", "Funktioniert nicht auf einem Computer") };
+    ("activities.voiceSettings") => { tr!("Ustawienia głosu i wideo", "Voice and video settings", "Sprach- und Videoeinstellungen") };
     ("activities.window.maximize") => { tr!("Powiększ", "Enlarge", "Vergrößern") };
     ("activities.window.minimize") => { tr!("Zminimalizuj", "Minimise", "Minimieren") };
     ("activities.window.restore") => { tr!("Zmniejsz do okna", "Back to a window", "Zurück ins Fenster") };

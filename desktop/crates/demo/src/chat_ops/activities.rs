@@ -52,6 +52,10 @@ pub(crate) struct Activities {
     clock: u64,
     /// The display scale; None until the window says.
     scale: Option<f32>,
+    /// The full-screen dock comes up at the edge even where the activity
+    /// keeps it, and the file that keeps this answer.
+    dock_always: bool,
+    dock_file: Option<std::path::PathBuf>,
 }
 struct Notice {
     text: String,
@@ -668,9 +672,11 @@ impl ChatScene {
                 _ => {}
             }
         }
+        let always = a.dock_always;
         if let Some(s) = a.session.as_mut()
             && s.dock_until > 0
-            && s.dock_until <= now
+            // An activity that keeps the edge ends the dock's moment at once.
+            && (s.dock_until <= now || (s.body.holds_edge() && !always))
         {
             s.dock_until = 0;
             let dock = s.near || s.focus.is_some_and(window::Target::docked);
@@ -685,6 +691,14 @@ impl ChatScene {
             .is_some_and(|t| (before..=now).contains(&(t + LOAD_MS)));
         self.sync_body();
         redraw
+    }
+    /// Where the player's answer about the full-screen dock is kept, read
+    /// once; none keeps it only while the app runs.
+    pub fn activity_dock(&mut self, file: Option<std::path::PathBuf>) {
+        self.activity.dock_always = file
+            .as_deref()
+            .is_some_and(stellarr_client::chat_ops::activities::dock::always);
+        self.activity.dock_file = file;
     }
     /// The display scale changed, or the window said it for the first time.
     pub fn rescale(&mut self, scale: f32) {

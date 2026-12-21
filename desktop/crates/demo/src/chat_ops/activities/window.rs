@@ -3,6 +3,8 @@
 //! about the connection, loading or a failure. What runs inside is a
 //! `Body`; this module only gives it a box and the input that is its own.
 use super::*;
+use stellarr_client::chat_ops::activities::dock;
+use stellarr_client::voice::Controller;
 use stellarr_ui::text::line_count;
 
 const MIN: (u32, u32) = (360, 260);
@@ -41,10 +43,14 @@ pub(super) enum Target {
     /// The bar's game sound switch and the activity's settings.
     Sound,
     Settings,
-    /// In the settings: the game's volume, its mute, and a reload.
+    /// In the settings: the game's volume and its mute, the call's volume,
+    /// the dock's rule, a reload and the way to the voice settings.
     Volume,
     Mute,
+    CallVolume,
+    DockAlways,
     Reload,
+    VoiceSettings,
     /// Over content that failed: load it again, or leave.
     Retry,
     Quit,
@@ -52,6 +58,16 @@ pub(super) enum Target {
 impl Target {
     pub(super) fn docked(self) -> bool {
         matches!(self, Self::Exit | Self::Leave)
+    }
+    pub(super) fn slider(self) -> bool {
+        matches!(self, Self::Volume | Self::CallVolume)
+    }
+    /// What the settings keep open when pressed.
+    fn setting(self) -> bool {
+        matches!(
+            self,
+            Self::Settings | Self::Volume | Self::Mute | Self::CallVolume | Self::DockAlways
+        )
     }
 }
 
@@ -79,8 +95,15 @@ pub(super) fn fit_box(r: Rect, area: Rect) -> Rect {
     let y = r.y.clamp(area.y, area.y + (area.height - h) as i32);
     Rect::new(x, y, w, h)
 }
-fn settings_height() -> u32 {
-    12 + 44 + 22 + 20 + 8 + 32 + 7 + 36 + 6
+/// The dock rule's explanation, wrapped to the settings of a width.
+fn dock_detail(w: u32) -> Vec<&'static str> {
+    wrap(
+        web!("activities.dockAlwaysDetail"),
+        12,
+        w.saturating_sub(12 + 30 + 10),
+    )
+    .filter(|l| !l.is_empty())
+    .collect()
 }
 pub(super) fn leave_label(s: &Session) -> &'static str {
     if s.voice() {
@@ -345,7 +368,9 @@ impl ChatScene {
         }
         parts.card = Some((r, lines));
     }
-    /// The activity's settings, over its bar: the game's sound and a reload.
+    /// The activity's settings, over its bar, in the web client's order:
+    /// the game's sound, the call's volume, the dock's rule, a reload and
+    /// the voice settings. The call's rows are there only in a call.
     fn settings_box(&self, s: &Session, parts: &mut Parts) {
         let Some(button) = parts
             .targets
@@ -358,27 +383,43 @@ impl ChatScene {
         };
         let f = parts.frame;
         let w = 288.min(f.width.saturating_sub(16));
-        let h = settings_height();
+        let row = w.saturating_sub(12);
+        // Each row from the box's top; the game's sound is under its words.
+        let mut rows = vec![
+            (Target::Volume, Rect::new(12, 78, w.saturating_sub(24), 20)),
+            (Target::Mute, Rect::new(6, 106, row, 32)),
+        ];
+        let mut y = 138;
+        if s.voice() && self.voice.is_some() {
+            let track = Rect::new(12, y + 32, w.saturating_sub(24), 20);
+            rows.push((Target::CallVolume, track));
+            y += 56;
+        }
+        let dock = 8 + 18 + dock_detail(w).len() as u32 * 16 + 8;
+        rows.push((Target::DockAlways, Rect::new(6, y + 7, row, dock)));
+        y += 7 + dock as i32;
+        rows.push((Target::Reload, Rect::new(6, y + 7, row, 36)));
+        y += 7 + 36;
+        if s.voice() {
+            rows.push((Target::VoiceSettings, Rect::new(6, y, row, 36)));
+            y += 36;
+        }
+        let h = (y + 6) as u32;
         let x = button
             .x
             .clamp(f.x + 8, (f.x + f.width as i32 - 8 - w as i32).max(f.x + 8));
-        // Under the window's title bar, over the room's bar.
+        // Under the window's title bar, over the room's bar; always on screen.
         let y = if parts.bar.is_some() {
             button.y + button.height as i32 + 6
         } else {
             button.y - 8 - h as i32
         };
-        let r = Rect::new(x, y, w, h);
-        let top = r.y + 12 + 44;
-        parts
-            .targets
-            .push((Target::Volume, Rect::new(r.x + 12, top + 22, w - 24, 20)));
-        parts
-            .targets
-            .push((Target::Mute, Rect::new(r.x + 6, top + 50, w - 12, 32)));
-        parts
-            .targets
-            .push((Target::Reload, Rect::new(r.x + 6, top + 89, w - 12, 36)));
+        let bottom = self.geometry.h as i32 - 8 - h as i32;
+        let r = Rect::new(x, y.clamp(8, bottom.max(8)), w, h);
+        for (t, at) in rows {
+            let at = Rect::new(r.x + at.x, r.y + at.y, at.width, at.height);
+            parts.targets.push((t, at));
+        }
         parts.settings = Some(r);
     }
     /// What happens to the hosting when you leave.
@@ -586,11 +627,8 @@ impl ChatScene {
         let order = self.session_order(&parts);
         let area = self.window_area();
         let g_h = self.geometry.h as i32;
-        let slider = parts
-            .targets
-            .iter()
-            .find(|(t, _)| *t == Target::Volume)
-            .map(|(_, r)| *r);
+        let track = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
+        let always = self.activity.dock_always;
         let s = self.activity.session.as_mut().unwrap();
         let content = parts.content;
         let within = |xy: Option<(i32, i32)>| {
@@ -604,9 +642,9 @@ impl ChatScene {
                 if let Some((t, (sx, sy), start)) = s.drag {
                     let (dx, dy) = (x - sx, y - sy);
                     match t {
-                        Target::Volume => {
-                            if let Some(r) = slider {
-                                set_volume(s, volume_at(r, *x));
+                        t if t.slider() => {
+                            if let Some(r) = track(t) {
+                                slide(s, &mut self.voice, t, volume_at(r, *x));
                             }
                         }
                         Target::Size => {
@@ -631,7 +669,17 @@ impl ChatScene {
                     return true;
                 }
                 if mode == Mode::Full {
-                    s.near = *y >= g_h - 96;
+                    // An activity may keep the edge for itself: then only
+                    // the dock already under the pointer stays.
+                    let held = s.body.holds_edge() && !always;
+                    if held {
+                        s.dock_until = 0;
+                    }
+                    s.near = if held {
+                        parts.dock.is_some_and(|d| d.contains(*x, *y))
+                    } else {
+                        *y >= g_h - 96
+                    };
                     s.dock = s.near || s.dock_until > now || s.focus.is_some_and(Target::docked);
                 }
                 if !within(pointer) {
@@ -679,12 +727,12 @@ impl ChatScene {
                     (Some(t @ (Target::Grab | Target::Size)), Some(xy)) if mode == Mode::Window => {
                         s.drag = Some((t, xy, s.frame));
                     }
-                    (Some(Target::Volume), Some(xy)) => {
-                        if let Some(r) = slider {
-                            set_volume(s, volume_at(r, xy.0));
+                    (Some(t), Some(xy)) if t.slider() => {
+                        if let Some(r) = track(t) {
+                            slide(s, &mut self.voice, t, volume_at(r, xy.0));
                         }
-                        s.drag = Some((Target::Volume, xy, s.frame));
-                        s.focus = Some(Target::Volume);
+                        s.drag = Some((t, xy, s.frame));
+                        s.focus = Some(t);
                     }
                     _ => {}
                 }
@@ -693,7 +741,7 @@ impl ChatScene {
             }
             Event::Up => {
                 if let Some((t, ..)) = s.drag.take() {
-                    if t != Target::Volume {
+                    if !t.slider() {
                         self.activity.frame = Some(s.frame);
                     }
                     s.pressed = None;
@@ -748,9 +796,15 @@ impl ChatScene {
             Event::Text(t) if t == " " && s.focus.is_some_and(|f| f != Target::Body) => {
                 fire = s.focus
             }
-            Event::Key(k @ (Key::Left | Key::Right)) if s.focus == Some(Target::Volume) => {
+            Event::Key(k @ (Key::Left | Key::Right)) if s.focus.is_some_and(Target::slider) => {
                 let step = if *k == Key::Left { -5 } else { 5 };
-                set_volume(s, (i32::from(s.volume) + step).clamp(0, 100) as u8);
+                let t = s.focus.unwrap();
+                let level = match t {
+                    Target::Volume => s.volume,
+                    _ => self.voice.as_ref().map_or(0, |v| v.position(1)),
+                };
+                let level = (i32::from(level) + step).clamp(0, 100) as u8;
+                slide(s, &mut self.voice, t, level);
             }
             Event::Key(k @ (Key::Left | Key::Right | Key::Up | Key::Down))
                 if s.focus == Some(Target::Grab) =>
@@ -838,18 +892,36 @@ impl ChatScene {
             self.change_activity();
             return;
         }
+        // The voice settings take the screen: full screen ends first.
+        if t == Target::VoiceSettings {
+            if let Some(s) = self.activity.session.as_mut() {
+                s.settings = false;
+                if s.mode == Mode::Full {
+                    s.mode = s.before;
+                }
+            }
+            self.open_voice_settings();
+            return;
+        }
         let wide = self.geometry.w >= 768;
+        let always = self.activity.dock_always;
         let Some(s) = self.activity.session.as_mut() else {
             return;
         };
         if !matches!(t, Target::More | Target::End) {
             s.menu = false;
         }
-        if !matches!(t, Target::Settings | Target::Volume | Target::Mute) {
+        if !t.setting() {
             s.settings = false;
         }
         match t {
-            Target::Body | Target::Grab | Target::Size | Target::Volume | Target::Change => {}
+            Target::Body
+            | Target::Grab
+            | Target::Size
+            | Target::Volume
+            | Target::CallVolume
+            | Target::Change
+            | Target::VoiceSettings => {}
             Target::Cancel => {
                 if !s.ending {
                     s.confirm = false
@@ -880,14 +952,24 @@ impl ChatScene {
             Target::Full => {
                 s.before = s.mode;
                 s.mode = Mode::Full;
-                s.dock = true;
-                s.dock_until = now + 2500;
+                // The dock shows a moment, unless the activity keeps the edge.
+                let held = s.body.holds_edge() && !always;
+                s.dock = !held;
+                s.dock_until = if held { 0 } else { now + 2500 };
                 s.focus = None;
             }
             Target::Exit => s.mode = s.before,
             Target::Close | Target::Leave | Target::Quit => self.leave_activity(),
             Target::More => s.menu = !s.menu,
             Target::Settings => s.settings = !s.settings,
+            Target::DockAlways => {
+                // A refused write keeps the answer until the app closes.
+                let always = !always;
+                self.activity.dock_always = always;
+                if let Some(path) = &self.activity.dock_file {
+                    let _ = dock::keep(path, always);
+                }
+            }
             Target::Sound | Target::Mute => {
                 s.muted = !s.muted;
                 let level = s.level();
@@ -1123,7 +1205,7 @@ impl ChatScene {
         lit: &dyn Fn(Target) -> bool,
         focus: &dyn Fn(&mut Surface, Target, Rect, u32),
     ) {
-        let at = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).unwrap().1;
+        let at = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
         s.rounded(
             Rect::new(r.x - 1, r.y + 2, r.width + 2, r.height + 4),
             13,
@@ -1136,58 +1218,106 @@ impl ChatScene {
         view::label(s, r.x + 12, r.y + 12, end, title, 14, INK);
         let detail = web!("activities.settingsDetail");
         view::label(s, r.x + 12, r.y + 32, end, detail, 12, DIM);
-        let top = r.y + 12 + 44;
-        draw(s, r.x + 12, top, web!("activities.gameAudio"), 13, BODY);
+        // A slider with its name and value over it.
+        let slider =
+            |s: &mut Surface, t: Target, track: Rect, name: &str, value: &str, level: u8| {
+                draw(s, r.x + 12, track.y - 22, name, 13, BODY);
+                draw(
+                    s,
+                    end - width(value, 13) as i32,
+                    track.y - 22,
+                    value,
+                    13,
+                    DIM,
+                );
+                let fill = track.width * u32::from(level) / 100;
+                let line = Rect::new(track.x, track.y + 8, track.width, 4);
+                s.rounded(line, 2, FIELD);
+                let tint = if t == Target::Volume && session.muted {
+                    DIM
+                } else {
+                    BRAND
+                };
+                s.rounded(Rect::new(line.x, line.y, fill, 4), 2, tint);
+                let knob = Rect::new(track.x + fill as i32 - 7, track.y + 3, 14, 14);
+                s.rounded(knob, 7, if lit(t) { WHITE } else { INK });
+                focus(s, t, knob, 7);
+            };
+        // A box to tick, its name, and what it means under it.
+        let check =
+            |s: &mut Surface, t: Target, row: Rect, on: bool, name: &str, lines: &[&str]| {
+                if lit(t) {
+                    s.rounded(row, 8, SOFT)
+                }
+                let tick = Rect::new(row.x + 6, row.y + 8, 16, 16);
+                if on {
+                    s.rounded(tick, 4, BRAND);
+                    icon(s, "check", tick.x + 2, tick.y + 2, 12, ON_BRAND);
+                } else {
+                    s.border(tick, 4, 1, DIM);
+                }
+                draw(s, row.x + 30, row.y + 8, name, 13, INK);
+                for (i, line) in lines.iter().enumerate() {
+                    draw(s, row.x + 30, row.y + 28 + i as i32 * 16, line, 12, DIM);
+                }
+                focus(s, t, row, 8);
+            };
+        let rule = |s: &mut Surface, y: i32| s.fill(Rect::new(r.x + 1, y, r.width - 2, 1), LINE);
+        let item = |s: &mut Surface, t: Target, row: Rect, name: &str, label: &str| {
+            if lit(t) {
+                s.rounded(row, 8, SOFT)
+            }
+            icon(s, name, row.x + 8, row.y + 10, 15, BODY);
+            draw(s, row.x + 32, row.y + 10, label, 13, INK);
+            focus(s, t, row, 8);
+        };
         let value = if session.muted {
             web!("activities.gameMuted").to_owned()
         } else {
             format!("{}%", session.volume)
         };
-        draw(s, end - width(&value, 13) as i32, top, &value, 13, DIM);
-        let track = at(Target::Volume);
-        let fill = track.width * u32::from(session.volume) / 100;
-        let line = Rect::new(track.x, track.y + 8, track.width, 4);
-        s.rounded(line, 2, FIELD);
-        let tint = if session.muted { DIM } else { BRAND };
-        s.rounded(Rect::new(line.x, line.y, fill, 4), 2, tint);
-        let knob = Rect::new(track.x + fill as i32 - 7, track.y + 3, 14, 14);
-        s.rounded(knob, 7, if lit(Target::Volume) { WHITE } else { INK });
-        focus(s, Target::Volume, knob, 7);
-        let mute = at(Target::Mute);
-        if lit(Target::Mute) {
-            s.rounded(mute, 8, SOFT)
+        if let Some(track) = at(Target::Volume) {
+            let name = web!("activities.gameAudio");
+            slider(s, Target::Volume, track, name, &value, session.volume);
         }
-        let check = Rect::new(mute.x + 6, mute.y + 8, 16, 16);
-        if session.muted {
-            s.rounded(check, 4, BRAND);
-            icon(s, "check", check.x + 2, check.y + 2, 12, ON_BRAND);
-        } else {
-            s.border(check, 4, 1, DIM);
+        if let Some(row) = at(Target::Mute) {
+            let name = web!("activities.gameMute");
+            check(s, Target::Mute, row, session.muted, name, &[]);
         }
-        draw(
-            s,
-            mute.x + 30,
-            mute.y + 8,
-            web!("activities.gameMute"),
-            13,
-            INK,
-        );
-        focus(s, Target::Mute, mute, 8);
-        let reload = at(Target::Reload);
-        s.fill(Rect::new(r.x + 1, reload.y - 4, r.width - 2, 1), LINE);
-        if lit(Target::Reload) {
-            s.rounded(reload, 8, SOFT)
+        if let (Some(track), Some(v)) = (at(Target::CallVolume), self.voice.as_ref()) {
+            rule(s, track.y - 29);
+            let level = v.position(1);
+            let name = web!("activities.callVolume");
+            slider(
+                s,
+                Target::CallVolume,
+                track,
+                name,
+                &format!("{level}%"),
+                level,
+            );
         }
-        icon(s, "refresh", reload.x + 8, reload.y + 10, 15, BODY);
-        draw(
-            s,
-            reload.x + 32,
-            reload.y + 10,
-            web!("activities.reload"),
-            13,
-            INK,
-        );
-        focus(s, Target::Reload, reload, 8);
+        if let Some(row) = at(Target::DockAlways) {
+            rule(s, row.y - 4);
+            let name = web!("activities.dockAlways");
+            let always = self.activity.dock_always;
+            check(
+                s,
+                Target::DockAlways,
+                row,
+                always,
+                name,
+                &dock_detail(r.width),
+            );
+        }
+        if let Some(row) = at(Target::Reload) {
+            rule(s, row.y - 4);
+            item(s, Target::Reload, row, "refresh", web!("activities.reload"));
+        }
+        if let Some(row) = at(Target::VoiceSettings) {
+            let label = web!("activities.voiceSettings");
+            item(s, Target::VoiceSettings, row, "gear", label);
+        }
     }
     fn paint_foot(
         &self,
@@ -1430,6 +1560,18 @@ fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
 /// The volume a point on the slider stands for.
 fn volume_at(track: Rect, x: i32) -> u8 {
     ((x - track.x).clamp(0, track.width as i32) as u32 * 100 / track.width.max(1)) as u8
+}
+/// Sets what a slider stands for: the game's volume, or the call's, which
+/// is the voice settings' own and is kept as they keep it, with their save.
+fn slide(s: &mut Session, voice: &mut Option<Controller>, t: Target, level: u8) {
+    match t {
+        Target::Volume => set_volume(s, level),
+        _ => {
+            if let Some(v) = voice {
+                v.set_position(1, level)
+            }
+        }
+    }
 }
 /// A new volume unmutes, as on the web.
 fn set_volume(s: &mut Session, volume: u8) {

@@ -12,7 +12,9 @@
 //! - `volume` is the game audio level with mute applied, `{op:"volume"}`;
 //! - `ready` is the page's own load, which the app waits for with a timeout;
 //! - `reload` is "Wczytaj grę ponownie", a fresh frame;
-//! - `presence` is the room's people and host, pushed on every change.
+//! - `presence` is the room's people and host, pushed on every change;
+//! - `holds_edge` is `shell.dock.hold()`: the activity keeps full screen's
+//!   bottom edge, unless the player wants the dock there always.
 //!
 //! Leaving, ending and the lease stay with the app and the room task. The
 //! keyboard rule is fixed: Esc is always the app's, and a body sees Tab only
@@ -48,6 +50,11 @@ pub(crate) trait Body: Send {
     }
     /// Load again from the start.
     fn reload(&mut self) {}
+    /// It keeps full screen's bottom edge for itself, so the pointer there
+    /// does not bring the dock up; the keyboard still does.
+    fn holds_edge(&self) -> bool {
+        false
+    }
     /// Moves the focus to its next or previous stop. Coming from outside it
     /// enters at its first stop, or at its last going back.
     fn tab(&mut self, area: Rect, reverse: bool) -> Tab;

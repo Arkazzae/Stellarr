@@ -4,6 +4,7 @@ use super::*;
 use crate::Event;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+pub mod dock;
 #[cfg(test)]
 mod probe;
 mod quiz;

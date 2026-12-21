@@ -306,11 +306,19 @@ impl ChatScene {
                 Bar::More => node.set_expanded(s.menu),
                 Bar::Settings => node.set_expanded(s.settings),
                 Bar::Sound | Bar::Mute => node.set_toggled(Toggled::from(s.muted)),
-                Bar::Volume => {
-                    node.set_numeric_value(f64::from(s.volume));
+                Bar::Volume | Bar::CallVolume => {
+                    let level = match t {
+                        Bar::Volume => s.volume,
+                        _ => self.voice.as_ref().map_or(0, |v| v.position(1)),
+                    };
+                    node.set_numeric_value(f64::from(level));
                     node.set_min_numeric_value(0.);
                     node.set_max_numeric_value(100.);
                     node.set_numeric_value_step(5.);
+                }
+                Bar::DockAlways => {
+                    node.set_toggled(Toggled::from(self.activity.dock_always));
+                    node.set_description(web!("activities.dockAlwaysDetail"));
                 }
                 _ => {}
             }
@@ -388,6 +396,9 @@ fn bar_label(s: &Session, t: Bar, title: &str) -> Option<(Role, String)> {
         Bar::Settings => button(web!("activities.settings")),
         Bar::Volume => Some((Role::Slider, web!("activities.gameAudio").to_owned())),
         Bar::Mute => Some((Role::CheckBox, web!("activities.gameMute").to_owned())),
+        Bar::CallVolume => Some((Role::Slider, web!("activities.callVolume").to_owned())),
+        Bar::DockAlways => Some((Role::CheckBox, web!("activities.dockAlways").to_owned())),
         Bar::Reload | Bar::Retry => button(web!("activities.reload")),
+        Bar::VoiceSettings => button(web!("activities.voiceSettings")),
     }
 }

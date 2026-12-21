@@ -906,12 +906,19 @@ fn tones_and_initials_match_the_web_client() {
     assert_eq!(picker::players(None, Some(5)), "Do 5 graczy");
 }
 
-/// What the app told a stand-in body, in order.
+/// What the app told a stand-in body, in order, and whether the body keeps
+/// full screen's bottom edge.
 #[derive(Clone, Default)]
-struct Log(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+struct Log(
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
 impl Log {
     fn push(&self, line: String) {
         self.0.lock().unwrap().push(line)
+    }
+    fn hold(&self, hold: bool) {
+        self.1.store(hold, std::sync::atomic::Ordering::Relaxed)
     }
     fn has(&self, line: &str) -> bool {
         self.0.lock().unwrap().iter().any(|l| l == line)
@@ -954,6 +961,9 @@ impl Body for Probe {
     }
     fn reload(&mut self) {
         self.log.push("reload".into())
+    }
+    fn holds_edge(&self) -> bool {
+        self.log.1.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn tab(&mut self, _: Rect, reverse: bool) -> Tab {
         self.focus = match (self.focus, reverse) {
@@ -1083,6 +1093,158 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     assert_eq!(c.activity_mode(), Some(Mode::Room));
     assert!(!log.has("input Key(Escape)"));
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
+    use accesskit::Role;
+    use window::Target as T;
+    let mut c = scene(1280);
+    c.voice = Some(stellarr_client::voice::fixture());
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    let settings = session_target(&c, T::Settings).unwrap();
+    click(&mut c, settings);
+    // The web client's rows in its order, inside the box and on screen.
+    let parts = c.session_parts().unwrap();
+    let r = parts.settings.unwrap();
+    assert!(
+        r.y >= 8 && r.y + r.height as i32 <= c.geometry.h as i32 - 8,
+        "{r:?}"
+    );
+    let rows: Vec<_> = parts
+        .targets
+        .iter()
+        .filter(|(t, _)| {
+            matches!(
+                t,
+                T::Volume | T::Mute | T::CallVolume | T::DockAlways | T::Reload | T::VoiceSettings
+            )
+        })
+        .collect();
+    let order: Vec<_> = rows.iter().map(|(t, _)| *t).collect();
+    assert_eq!(
+        order,
+        [
+            T::Volume,
+            T::Mute,
+            T::CallVolume,
+            T::DockAlways,
+            T::Reload,
+            T::VoiceSettings
+        ]
+    );
+    for (t, at) in rows {
+        assert_eq!(at.intersection(r), Some(*at), "{t:?}");
+    }
+    shot(&c, "settings-call-1280");
+    // The call's volume is the voice settings' own; the game's stays.
+    let track = session_target(&c, T::CallVolume).unwrap();
+    click(
+        &mut c,
+        Rect::new(track.x + track.width as i32 / 2 - 1, track.y, 2, 20),
+    );
+    assert_eq!(c.voice.as_ref().unwrap().position(1), 50);
+    c.event(Event::Key(Key::Right), 0);
+    assert_eq!(c.voice.as_ref().unwrap().position(1), 55);
+    let s = c.activity.session.as_ref().unwrap();
+    assert!(s.settings && s.volume == 100 && !s.muted);
+    let tree = read(&c);
+    let call = tree
+        .items
+        .iter()
+        .find(|i| i.node.label() == Some("Głośność rozmowy"));
+    let call = call.unwrap();
+    assert_eq!(call.node.role(), Role::Slider);
+    assert_eq!(call.node.numeric_value(), Some(55.));
+    // The dock's rule is a box to tick, and the settings stay open.
+    let rule = session_target(&c, T::DockAlways).unwrap();
+    click(&mut c, rule);
+    assert!(c.activity.dock_always && c.activity.session.as_ref().unwrap().settings);
+    press(&mut c, "Zawsze wysuwaj dok przy krawędzi");
+    assert!(!c.activity.dock_always);
+    // The voice settings take the screen, over the activity.
+    let voice = session_target(&c, T::VoiceSettings).unwrap();
+    click(&mut c, voice);
+    assert!(c.appearance.open && !c.activity.session.as_ref().unwrap().settings);
+    assert!(c.activity_covered(Mode::Room));
+    // Your own window has no call: only the game's sound and the rest.
+    let mut c = scene(1280);
+    c.voice = Some(stellarr_client::voice::fixture());
+    let (handle, _rx) = Handle::fixture("room-2", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    let settings = session_target(&c, T::Settings).unwrap();
+    click(&mut c, settings);
+    assert!(session_target(&c, T::CallVolume).is_none());
+    assert!(session_target(&c, T::VoiceSettings).is_none());
+    let r = c.session_parts().unwrap().settings.unwrap();
+    assert!(r.y + r.height as i32 <= c.geometry.h as i32 - 8, "{r:?}");
+    assert!(session_target(&c, T::DockAlways).is_some());
+    shot(&c, "settings-window-1280");
+}
+
+#[test]
+fn full_screen_leaves_a_held_edge_unless_the_dock_always_comes() {
+    use stellarr_client::chat_ops::activities::dock;
+    let dir = std::env::temp_dir().join(format!(
+        "stellarr-dock-{}",
+        stellarr_client::new_message_id()
+    ));
+    let file = dir.join("activity-dock-v1.json");
+    let mut c = scene(1280);
+    c.activity_dock(Some(file.clone()));
+    assert!(!c.activity.dock_always);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    let log = install(&mut c, 1, true);
+    let bottom = c.geometry.h as i32 - 10;
+    let edge = |c: &mut ChatScene| {
+        c.event(Event::Move(640, bottom), 0);
+        c.activity.session.as_ref().unwrap().dock
+    };
+    let dock = |c: &ChatScene| c.activity.session.as_ref().unwrap().dock;
+    // Full screen shows the dock a moment; an activity that holds the edge
+    // ends it at once, and the pointer there does not bring it back.
+    let full = session_target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    assert!(dock(&c));
+    log.hold(true);
+    c.tick(100);
+    assert!(!dock(&c));
+    assert!(!edge(&mut c));
+    c.event(Event::Key(Key::Escape), 0);
+    // Entering again with the edge held shows nothing.
+    let full = session_target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    assert!(!dock(&c));
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    // The player's answer brings the dock over a held edge, and is kept.
+    let settings = session_target(&c, window::Target::Settings).unwrap();
+    click(&mut c, settings);
+    let rule = session_target(&c, window::Target::DockAlways).unwrap();
+    click(&mut c, rule);
+    assert!(c.activity.dock_always && dock::always(&file));
+    c.event(Event::Key(Key::Escape), 0);
+    let full = session_target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    assert!(dock(&c));
+    c.tick(3000);
+    assert!(!dock(&c));
+    assert!(edge(&mut c));
+    // A new start reads it back; taking it back removes the file.
+    let mut again = scene(1280);
+    again.activity_dock(Some(file.clone()));
+    assert!(again.activity.dock_always);
+    c.event(Event::Key(Key::Escape), 0);
+    let settings = session_target(&c, window::Target::Settings).unwrap();
+    click(&mut c, settings);
+    let rule = session_target(&c, window::Target::DockAlways).unwrap();
+    click(&mut c, rule);
+    assert!(!c.activity.dock_always && !file.exists());
+    std::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
@@ -1321,6 +1483,11 @@ fn screen_readers_read_and_press_a_room_activity_and_its_bar() {
     assert_eq!(slider.unwrap().node.numeric_value(), Some(100.));
     press(&mut c, "Wycisz dźwięk gry");
     assert!(c.activity.session.as_ref().unwrap().muted);
+    // The dock's rule and the voice settings; no call volume without a
+    // voice connection to set it on.
+    assert!(named(&c, "Zawsze wysuwaj dok przy krawędzi"));
+    assert!(named(&c, "Ustawienia głosu i wideo"));
+    assert!(!named(&c, "Głośność rozmowy"));
     // Something drawn over the activity hides it, and the chat is not read
     // through it either.
     c.appearance.open = true;
