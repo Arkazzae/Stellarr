@@ -163,7 +163,7 @@ impl Drawn for Body {
         let (at, w) = (self.at, self.at.width);
         if let Some((id, here)) = &self.face {
             let y = at.y + (at.height as i32 - 32) / 2;
-            face(c, s, Rect::new(row.x, y, 32, 32), id, *here);
+            c.bare_face(s, Rect::new(row.x, y, 32, 32), id, *here);
         }
         // Lines are set in tenths of a pixel, as their pitch is.
         let mut y = at.y * 10;
@@ -186,18 +186,6 @@ impl Drawn for Body {
             DETAIL.draw(s, at.x, (y + 5) / 10 + lead, line, DIM);
             y += 174;
         }
-    }
-}
-/// A person's picture or mascot in `r`, drained of colour when they are not
-/// here.
-pub(super) fn face(c: &ChatScene, s: &mut Surface, r: Rect, id: &str, here: bool) {
-    if here {
-        return crate::view::avatar(c, s, r.x, r.y, r.width, id, None);
-    }
-    s.rounded(r, r.width / 2, c.appearance.tones.face_away);
-    if !c.draw_avatar(s, id, r) {
-        let mascot = stellarr_ui::icons::avatar_index(id);
-        stellarr_ui::icons::avatar(s, mascot, r.x, r.y, r.width);
     }
 }
 struct Tag(String);

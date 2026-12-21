@@ -25,14 +25,19 @@ impl ChatScene {
         presence: Option<&str>,
         ground: Color,
     ) {
-        let tones = &self.appearance.tones;
-        if presence.is_some_and(away) {
-            self.drained_face(s, at, id);
-        } else {
-            view::avatar(self, s, at.x, at.y, at.width, id, None);
-        }
+        self.bare_face(s, at, id, !presence.is_some_and(away));
         if let Some(presence) = presence {
+            let tones = &self.appearance.tones;
             view::presence_dot(s, at.x, at.y, at.width, presence, ground, tones);
+        }
+    }
+    /// A face with no presence on it, as in the lists of settings, drained of
+    /// colour for somebody who is not here.
+    pub(crate) fn bare_face(&self, s: &mut Surface, at: Rect, id: &str, here: bool) {
+        if here {
+            view::avatar(self, s, at.x, at.y, at.width, id, None);
+        } else {
+            self.drained_face(s, at, id);
         }
     }
     /// The face of somebody away, or of a blocked person, whose presence is

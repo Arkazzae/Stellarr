@@ -486,7 +486,7 @@ impl Drawn for Faces {
         for (i, id) in self.0.iter().enumerate() {
             let (x, y) = (r.x + i as i32 * 24, r.y + (r.height as i32 - 32) / 2);
             s.rounded(Rect::new(x - 2, y - 2, 36, 36), 18, PANEL);
-            rows::face(c, s, Rect::new(x, y, 32, 32), id, true);
+            c.bare_face(s, Rect::new(x, y, 32, 32), id, true);
         }
     }
 }
