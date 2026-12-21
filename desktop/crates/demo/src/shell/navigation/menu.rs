@@ -478,7 +478,7 @@ impl ChatScene {
             let on = lit == Some(k as u8);
             let danger = item == Item::Delete;
             let (wash, ink, mark) = match (danger, on) {
-                (true, true) => (Color::rgba(250, 60, 67, 36), RED, RED),
+                (true, true) => (self.appearance.tones.danger_soft, RED, RED),
                 (true, false) => (Color::default(), RED, RED),
                 (false, true) => (OVER, INK, BODY),
                 (false, false) => (Color::default(), BODY, DIM),

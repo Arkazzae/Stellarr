@@ -818,6 +818,8 @@ macro_rules! web {
     ("pwa.draftFailed") => { tr!("Nie udało się zapisać szkicu na tym urządzeniu.", "This device could not save the draft.", "Dieses Gerät konnte den Entwurf nicht speichern.") };
     ("pwa.prepare") => { tr!("Przygotuj plik", "Prepare file", "Datei vorbereiten") };
     ("pwa.shareFull") => { tr!("Jedna wiadomość może zawierać do 10 plików.", "A message can contain up to 10 files.", "Eine Nachricht kann bis zu 10 Dateien enthalten.") };
+    ("rail.reorderFailed") => { tr!("Nie udało się zapisać kolejności kanałów.", "The channel order could not be saved.", "Die Kanalreihenfolge konnte nicht gespeichert werden.") };
+    ("rail.sectionOrderFailed") => { tr!("Nie udało się zapisać kolejności sekcji.", "The section order could not be saved.", "Die Reihenfolge der Bereiche konnte nicht gespeichert werden.") };
     ("room.cameraSettings") => { tr!("Ustawienia kamery", "Camera settings", "Kameraeinstellungen") };
     ("room.channelPanel") => { tr!("Panel kanału", "Channel panel", "Kanalleiste") };
     ("room.closePanel") => { tr!("Zamknij panel", "Close panel", "Seitenleiste schließen") };
@@ -1110,6 +1112,9 @@ macro_rules! web {
     ("shell.createVoiceChannel") => { tr!("Utwórz kanał głosowy", "Create voice channel", "Sprachkanal erstellen") };
     ("shell.creatingServer") => { tr!("Tworzenie serwera…", "Creating server…", "Server wird erstellt…") };
     ("shell.defaultNotificationsDetail") => { tr!("Ustawienie startowe; każdy zmieni je u siebie.", "The starting value; everyone can change it for themselves.", "Der Startwert; jeder kann ihn für sich selbst ändern.") };
+    ("shell.dragCancelled") => { tr!("Anulowano przenoszenie.", "Move cancelled.", "Verschieben abgebrochen.") };
+    ("shell.dragInstructions") => { tr!("Naciśnij spację, aby rozpocząć. Strzałkami wybierz kanał, spacją zatwierdź, Escape anuluje.", "Press Space to start. Use the arrows to choose a channel, Space to confirm, Escape to cancel.", "Drücken Sie Space, um zu starten. Verwenden Sie die Pfeile, um einen Kanal auszuwählen, Space zu bestätigen, Escape zum Abbrechen.") };
+    ("shell.dragSelfLifted") => { tr!("Podniesiono Cię.", "Picked you up.", "Eigene Position zum Verschieben ausgewählt.") };
     ("shell.editServer") => { tr!("Edytuj serwer", "Edit server", "Server bearbeiten") };
     ("shell.findConversation") => { tr!("Znajdź rozmowę", "Find a conversation", "Gespräch suchen") };
     ("shell.findServers") => { tr!("Znajdź serwery", "Find servers", "Server finden") };
@@ -1137,8 +1142,11 @@ macro_rules! web {
     ("shell.privateMessages") => { tr!("Wiadomości prywatne", "Direct messages", "Direktnachrichten") };
     ("shell.publicServerNoDescription") => { tr!("Bez opisu", "No description", "Keine Beschreibung") };
     ("shell.publicServers") => { tr!("Publiczne serwery", "Public servers", "Öffentliche Server") };
+    ("shell.reorderCancelled") => { tr!("Anulowano przestawianie kanału.", "Channel reordering cancelled.", "Umsortieren der Kanäle abgebrochen.") };
+    ("shell.reorderInstructions") => { tr!("Naciśnij spację, aby podnieść kanał. Strzałkami przesuń go, spacją upuść, Escape anuluje.", "Press Space to pick up the channel. Use the arrows to move it, Space to drop it, Escape to cancel.", "Drücken Sie Space, um den Kanal aufzunehmen. Verwenden Sie die Pfeile, um es zu bewegen, Leerzeichen, um es fallen zu lassen, Escape, um es abzubrechen.") };
     ("shell.returnToChannel") => { tr!("Wróć do kanału", "Return to channel", "Zurück zum Kanal") };
     ("shell.searchServersPlaceholder") => { tr!("Nazwa serwera", "Server name", "Servername") };
+    ("shell.sectionCancelled") => { tr!("Anulowano przestawianie sekcji.", "Section reordering cancelled.", "Sortieren der Bereiche abgebrochen.") };
     ("shell.serverCreateFailed") => { tr!("Nie udało się utworzyć serwera. Sprawdź dane i spróbuj ponownie.", "Could not create the server. Check the details and try again.", "Der Server konnte nicht erstellt werden. Überprüfen Sie die Details und versuchen Sie es erneut.") };
     ("shell.serverDescription") => { tr!("Opis", "Description", "Beschreibung") };
     ("shell.serverDescriptionPlaceholder") => { tr!("Dla kogo jest ten serwer?", "Who is this server for?", "Für wen ist dieser Server?") };

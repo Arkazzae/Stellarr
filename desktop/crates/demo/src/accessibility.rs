@@ -337,7 +337,7 @@ impl ChatScene {
         node.set_live_atomic();
         if let Some(status) = self
             .rail_drag_status()
-            .or_else(|| self.shell.drag_result.map(str::to_owned))
+            .or_else(|| self.shell.drag_result.clone())
         {
             node.set_label(status);
         }
@@ -564,9 +564,6 @@ impl ChatScene {
             return;
         }
         if self.tools.is_open() {
-            if self.tools.rail_move {
-                self.accessible_drag(tree);
-            }
             return;
         }
         // The schedule popover and the send-later menu are modal.
@@ -586,7 +583,7 @@ impl ChatScene {
         let window = Rect::new(0, 0, g.w, g.h);
         let controls = self.controls();
         let shifted = self.shifted_rail(&controls);
-        let list = shifted.as_ref().map_or(controls.as_slice(), |p| &p.rows);
+        let list = shifted.as_deref().unwrap_or(&controls);
         let hint = self.drag_hint();
         // An activity in the room column lies over the room's own controls;
         // the drawer lies over it, the rail's footer included.
@@ -849,12 +846,8 @@ impl ChatScene {
             if let Some(about) = about {
                 node.set_description(about);
             }
-            if focused && hint {
-                node.set_description(tr!(
-                    "Spacja podnosi, strzałki przesuwają, Enter upuszcza, Escape anuluje",
-                    "Space picks up, arrows move, Enter drops, Escape cancels",
-                    "Leertaste hebt an, Pfeile verschieben, Eingabe legt ab, Escape bricht ab"
-                ));
+            if let Some(hint) = hint.filter(|_| focused) {
+                node.set_description(hint);
             }
             tree.items.last_mut().unwrap().identity = identity;
             match c {

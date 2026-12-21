@@ -182,7 +182,15 @@ impl Row {
 pub(super) struct Shell {
     pub access_scope: u64,
     pub coarse: bool,
-    pub drag_result: Option<&'static str>,
+    /// What the rail's last drag or move came to, for a screen reader.
+    pub drag_result: Option<String>,
+    moves: Vec<navigation::Move>,
+    move_error: Option<String>,
+    settle: Option<navigation::Settle>,
+    seat: navigation::Seat,
+    /// How far the rail was scrolled before its list got shorter, and since
+    /// when: folding takes the scroll back as it goes.
+    scrolled_from: Option<(i32, Option<u64>)>,
     navigation: Option<navigation::Navigation>,
     launcher: servers::Launcher,
     motion: motion::Motion,
@@ -500,10 +508,11 @@ impl ChatScene {
     }
     /// Keeps the rail's scroll within its list once the rail grew.
     pub(super) fn clamp_rail_scroll(&mut self) {
-        self.shell.rail_y = self
-            .shell
-            .rail_y
-            .min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
+        let end = (self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0);
+        if self.shell.rail_y > end {
+            self.shell.scrolled_from = Some((self.shell.rail_y, None));
+            self.shell.rail_y = end;
+        }
     }
     pub(super) fn refresh(&mut self) {
         self.focus.hovered = self.hit();
@@ -748,14 +757,10 @@ impl ChatScene {
                     if cogs && let Some(cog) = self.row_cog(c, r) {
                         list.push(cog);
                     }
-                    if let Group(i) = c
-                        && self.shell.navigation.is_some()
-                        && self.suggestions.allowed("manageChannels")
+                    if let Some((button, r)) = self.caption_button(c, r)
+                        && r.intersection(g.rail).is_some()
                     {
-                        let action = Rect::new(r.x + r.width as i32 - 46, r.y, 22, 22);
-                        if action.intersection(g.rail).is_some() {
-                            list.push((RailSettings(Some(i)), action));
-                        }
+                        list.push((button, r));
                     }
                 }
             });
@@ -1194,10 +1199,7 @@ impl ChatScene {
                         self.shell.collapsed.push(i)
                     }
                 }
-                self.shell.rail_y = self
-                    .shell
-                    .rail_y
-                    .min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
+                self.clamp_rail_scroll();
             }
             Server(i) => {
                 if i != self.shell.server {

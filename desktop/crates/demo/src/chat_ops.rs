@@ -174,7 +174,6 @@ pub(super) struct Tools {
     first: usize,
     down: Option<usize>,
     busy: bool,
-    pub(super) rail_move: bool,
     deed: bool,
     transferring: bool,
     cancel_down: bool,
@@ -707,17 +706,14 @@ impl ChatScene {
     pub(crate) fn events_listed(&self) -> bool {
         self.tools.watch == Some(stellarr_client::live::Target::Events)
     }
-    pub(super) fn submit_rail_move(&mut self, req: stellarr_client::chat_ops::admin::Request) {
-        self.tools
-            .show(tr!("Przenoszenie…", "Moving…", "Verschiebe…"), "", vec![]);
-        self.tools.busy = true;
-        self.tools.rail_move = true;
-        self.action = Some(Action::Chat(self.active, Op::Admin(req)));
-    }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
-        // A message for later is settled by its own answer and no other.
+        // A message for later and a move in the rail are settled by their own
+        // answers and no other.
         if let ResultView::Tagged(tag, view) = result {
-            return self.channel_later_answer(tag, *view);
+            if !self.rail_move_answer(tag, &view) {
+                self.channel_later_answer(tag, *view);
+            }
+            return;
         }
         if self.chip_result(&result) {
             return;
@@ -775,13 +771,6 @@ impl ChatScene {
                 Some((_, Pick::Run(Op::Appearance(Some(_)))))
             )
         {
-            return;
-        }
-        if self.tools.rail_move {
-            self.tools = Tools::default();
-            if let ResultView::Error(e) = result {
-                self.notice(language::worker_message(e));
-            }
             return;
         }
         self.tools.transferring = false;

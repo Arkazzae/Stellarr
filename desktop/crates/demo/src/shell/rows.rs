@@ -3,7 +3,8 @@
 //! cog, and voice rooms with who is speaking, muted, on camera or live.
 use super::*;
 use crate::channel_panel::{replies, snippet};
-use stellarr_client::voice::Source;
+use navigation::{LIFTED, Look};
+use stellarr_client::voice::{Member, Source};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox, centred, centred_in, draw_heavy, heavy_width};
 use view::label_face;
@@ -16,6 +17,11 @@ const ON_LIVE: Color = Color::rgb(0, 28, 11);
 /// 5 px. The browser rounds where each one starts.
 pub(super) const fn threads_height(n: usize) -> u32 {
     (83 * n as u32).div_ceil(2)
+}
+
+/// `button.group-caption` in its row: a line of 17.6 px in the middle of 22.
+pub(super) fn caption_box(r: Rect) -> Rect {
+    Rect::new(r.x, r.y + 2, r.width, 18)
 }
 
 /// The marks on a seat in the rail.
@@ -137,36 +143,52 @@ impl ChatScene {
             }
         });
     }
-    pub(crate) fn paint_caption(&self, s: &mut Surface, c: Control, r: Rect) {
+    /// The button over a group's caption, before its caret.
+    pub(super) fn caption_button(&self, c: Control, r: Rect) -> Option<(Control, Rect)> {
+        let Group(i) = c else { return None };
+        let shown = self.shell.navigation.is_some() && self.suggestions.allowed("manageChannels");
+        let at = Rect::new(r.x + r.width as i32 - 46, r.y, 22, 22);
+        shown.then_some((RailSettings(Some(i)), at))
+    }
+    /// `.rail-add` and `.rail-section-cog`: they come in with the caption's
+    /// hover.
+    pub(super) fn paint_caption_button(&self, s: &mut Surface, c: Control, r: Rect) {
+        let RailSettings(Some(i)) = c else { return };
+        let shown = if self.focus.focused == Some(c) {
+            255
+        } else {
+            self.rail_row(Group(i))
+        };
+        if shown == 0 {
+            return;
+        }
+        let hover = self.rail_hover(c);
+        self.rail_wash(s, r, 6, OVER, hover.min(shown));
+        let name = if self.section_heading(i) {
+            "gear"
+        } else {
+            "plus"
+        };
+        let ink = fade(self.rail_lit(DIM, INK, hover), shown);
+        icon(s, name, r.x + 4, r.y + 4, 14, ink);
+    }
+    pub(super) fn paint_caption(&self, s: &mut Surface, c: Control, r: Rect, look: Look) {
         let end = r.x + r.width as i32;
         let (title, folded, i) = match c {
             Group(i) => (self.group(i), self.shell.collapsed.contains(&i), Some(i)),
             _ => (web!("shell.voiceChannels"), self.shell.voice_folded, None),
         };
-        if let Some(i) = i
-            && self.empty_section(i)
-        {
-            view::label(
-                s,
-                r.x + 8,
-                r.y + 32,
-                end - 8,
-                web!("section.empty"),
-                12,
-                DIM,
-            );
-        }
         let hover = self.focus.hovered == Some(c)
             || i.is_some_and(|i| self.focus.hovered == Some(RailSettings(Some(i))));
-        let ink = if hover { BODY } else { DIM };
-        icon(
-            s,
-            if folded { "caretR" } else { "caret" },
-            end - 18,
-            r.y + 6,
-            10,
-            ink,
-        );
+        let ink = match (look.taking, hover) {
+            (true, _) => INK,
+            (_, true) => BODY,
+            _ => DIM,
+        };
+        if look.taking {
+            s.rounded(caption_box(r), 6, OVER);
+        }
+        self.paint_caret(s, c, (end - 18, r.y + 6), folded, ink);
         let room = if i.is_some() && self.suggestions.allowed("manageChannels") {
             54
         } else {
@@ -184,15 +206,20 @@ impl ChatScene {
     pub(crate) fn paint_thread_toggle(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         let hover = self.rail_hover(c);
         self.rail_wash(s, r, 6, self.appearance.tones.surface_pop, hover);
-        let open = self.listed_threads(i) > 0;
-        icon(
-            s,
-            if open { "caret" } else { "caretR" },
-            r.x + 5,
-            r.y + 5,
-            10,
-            self.rail_lit(DIM, INK, hover),
-        );
+        let folded = self.listed_threads(i) == 0;
+        let ink = self.rail_lit(DIM, INK, hover);
+        self.paint_caret(s, c, (r.x + 5, r.y + 5), folded, ink);
+    }
+    /// The ground of a channel's row.
+    fn paint_row_ground(&self, s: &mut Surface, r: Rect, on: bool, hover: u8, look: Look) {
+        if look.carried {
+            s.shadow(r, 6, 4, 14, LIFTED);
+            s.rounded(r, 6, OVER);
+        } else if on {
+            s.rounded(r, 6, ROOM);
+        } else {
+            self.rail_wash(s, r, 6, OVER, hover);
+        }
     }
     pub(crate) fn paint_cog(&self, s: &mut Surface, c: Control, r: Rect) {
         let hover = self.rail_hover(c);
@@ -210,14 +237,10 @@ impl ChatScene {
         let ink = self.rail_lit(DIM, INK, if active { 255 } else { hover });
         icon(s, "gear", r.x + 4, r.y + 4, 13, ink);
     }
-    pub(crate) fn paint_channel(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
+    pub(super) fn paint_channel(&self, s: &mut Surface, c: Control, r: Rect, i: usize, look: Look) {
         let on = self.channel_shown(i);
         let hover = self.rail_row(c);
-        if on {
-            s.rounded(r, 6, ROOM);
-        } else {
-            self.rail_wash(s, r, 6, OVER, hover);
-        }
+        self.paint_row_ground(s, r, on, hover, look);
         let unread = if i == self.active {
             0
         } else {
@@ -339,104 +362,104 @@ impl ChatScene {
         }
     }
     /// A voice room and its occupants, with the marks of `occupant_marks`.
-    pub(crate) fn paint_voice(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
+    pub(super) fn paint_voice(&self, s: &mut Surface, c: Control, r: Rect, i: usize, look: Look) {
         let Some(v) = &self.voice else { return };
-        let rail = self.geometry.rail;
         let room = &v.rooms[i];
+        let members = v.members.get(&room.id).map_or(&[][..], Vec::as_slice);
+        self.paint_zone(s, &room.id, r, look.taking, |s| {
+            let head = Rect::new(r.x, r.y, r.width, 32);
+            self.paint_voice_head(s, c, head, (i, &room.name, members.len()), look);
+            for (n, m) in members.iter().enumerate() {
+                let row = Rect::new(r.x + 28, r.y + 34 + 30 * n as i32, r.width - 32, 30);
+                let pose = self.seat_pose(s, &m.user_id);
+                if row.intersection(self.geometry.rail).is_some() {
+                    s.group(pose, row, |s| self.paint_occupant(s, row, (i, n), m));
+                }
+            }
+        });
+    }
+    fn paint_voice_head(
+        &self,
+        s: &mut Surface,
+        c: Control,
+        r: Rect,
+        (i, name, seated): (usize, &str, usize),
+        look: Look,
+    ) {
         let on = self.call_shown(i);
         let hover = self.rail_row(c);
-        let head = Rect::new(r.x, r.y, r.width, 32);
-        if on {
-            s.rounded(head, 6, ROOM);
-        } else {
-            self.rail_wash(s, head, 6, OVER, hover);
-        }
+        self.paint_row_ground(s, r, on, hover, look);
         let quiet = if on { INK } else { DIM };
         icon(s, "speaker", r.x + 9, r.y + 9, 14, quiet);
-        let members = v.members.get(&room.id).filter(|m| !m.is_empty());
-        let main = self.row_main(c, head);
+        let main = self.row_main(c, r);
         let mut end = main.x + main.width as i32 - 8;
-        if let Some(members) = members
-            && !self.rail_row_hot(c)
-        {
+        if seated > 0 && !self.rail_row_hot(c) {
             // `.channel .count`: 11 px at 500, tabular.
+            let count = seated.to_string();
             let face = Face::new(11, 500).tabular();
-            let count = members.len().to_string();
             end -= face.width(&count) as i32;
-            let y = LineBox::centred(11, r.y, head.height);
+            let y = LineBox::centred(11, r.y, r.height);
             face.draw(s, end, y, &count, quiet);
             end -= 8;
         }
-        let ink = self.rail_lit(BODY, INK, if on { 255 } else { hover });
-        let y = r.y + centred(13, head.height);
-        view::label(s, r.x + 32, y, end, &room.name, 13, ink);
-        let Some(members) = members else { return };
-        let row_end = r.x + r.width as i32;
-        for (n, m) in members.iter().enumerate() {
-            let y = r.y + 34 + 30 * n as i32;
-            if y + 30 < rail.y || y > rail.y + rail.height as i32 {
-                continue;
-            }
-            let me = m.user_id == self.shell.me_id;
-            let seat = Occupant(i, n);
-            let lit = self.rail_hover(seat);
-            let wash = if self.occupant_movable(&m.user_id) {
-                lit
-            } else {
-                0
-            };
-            self.rail_wash(s, Rect::new(r.x + 28, y, r.width - 32, 30), 6, OVER, wash);
-            let face = Rect::new(r.x + 32, y + 3, 24, 24);
-            let marks = self.occupant_marks(i, n);
-            self.speaking_ring(s, "rail", face, &m.user_id, marks.speaking);
-            self.person_face(s, face, &m.user_id, None, PANEL);
-            if m.muted {
-                s.fill(face, self.role_tint(1, 89));
-            }
-            let mut end = row_end - 8;
-            if m.muted {
-                end -= 13;
-                icon(s, "micSlash", end, y + 8, 13, RED);
-                end -= 8;
-            }
-            if marks.live {
-                // `.live-badge`: 10 px at 650, spaced 0.02 em.
-                let face = Face::new(10, 650).tracking(20);
-                let words = web!("share.live");
-                let w = face.width(words) + 10;
-                end -= w as i32;
-                let badge = Rect::new(end, y + 7, w, 16);
-                s.rounded(badge, 4, self.appearance.tones.live_line);
-                face.draw(s, end + 5, badge.y + centred(10, 16), words, ON_LIVE);
-                end -= 8;
-            }
-            if marks.camera {
-                end -= 13;
-                icon(s, "camera", end, y + 8, 13, DIM);
-                end -= 8;
-            }
-            let ink = if m.muted {
-                self.rail_tone(DIM)
-            } else {
-                self.rail_lit(BODY, INK, if me { 255 } else { lit })
-            };
-            view::label(
-                s,
-                r.x + 64,
-                y + centred(13, 30),
-                end,
-                &m.display_name,
-                13,
-                ink,
-            );
+        let lit = if on || look.taking { 255 } else { hover };
+        let ink = self.rail_lit(BODY, INK, lit);
+        let y = r.y + centred(13, r.height);
+        view::label(s, r.x + 32, y, end, name, 13, ink);
+    }
+    /// `VoiceOccupantRow`: someone's face, name and marks.
+    fn paint_occupant(&self, s: &mut Surface, r: Rect, (i, n): (usize, usize), m: &Member) {
+        let me = m.user_id == self.shell.me_id;
+        let lit = self.rail_hover(Occupant(i, n));
+        let wash = if self.occupant_movable(&m.user_id) {
+            lit
+        } else {
+            0
+        };
+        self.rail_wash(s, r, 6, OVER, wash);
+        let face = Rect::new(r.x + 4, r.y + 3, 24, 24);
+        let marks = self.occupant_marks(i, n);
+        self.speaking_ring(s, "rail", face, &m.user_id, marks.speaking);
+        self.person_face(s, face, &m.user_id, None, PANEL);
+        if m.muted {
+            s.fill(face, self.role_tint(1, 89));
         }
+        let mut end = r.x + r.width as i32 - 4;
+        if m.muted {
+            end -= 13;
+            icon(s, "micSlash", end, r.y + 8, 13, RED);
+            end -= 8;
+        }
+        if marks.live {
+            // `.live-badge`: 10 px at 650, spaced 0.02 em.
+            let face = Face::new(10, 650).tracking(20);
+            let words = web!("share.live");
+            let w = face.width(words) + 10;
+            end -= w as i32;
+            let badge = Rect::new(end, r.y + 7, w, 16);
+            s.rounded(badge, 4, self.appearance.tones.live_line);
+            face.draw(s, end + 5, badge.y + centred(10, 16), words, ON_LIVE);
+            end -= 8;
+        }
+        if marks.camera {
+            end -= 13;
+            icon(s, "camera", end, r.y + 8, 13, DIM);
+            end -= 8;
+        }
+        let ink = if m.muted {
+            self.rail_tone(DIM)
+        } else {
+            self.rail_lit(BODY, INK, if me { 255 } else { lit })
+        };
+        let y = r.y + centred(13, r.height);
+        view::label(s, r.x + 36, y, end, &m.display_name, 13, ink);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_client::voice::{Member, Roster, Update, fixture};
+    use stellarr_client::voice::{Roster, Update, fixture};
 
     fn seat(id: &str, camera: bool, sharing: bool) -> Member {
         Member {

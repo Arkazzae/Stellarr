@@ -431,6 +431,9 @@ impl ChatScene {
         self.social.open && !self.appearance.open
     }
     pub fn cursor(&self) -> Cursor {
+        if self.dragging_rail() {
+            return Cursor::Grabbing;
+        }
         if let Some(cursor) = self.activity_cursor() {
             return cursor;
         }
@@ -465,6 +468,10 @@ impl ChatScene {
         match self.focus.hovered {
             Some(Control::Input | Control::Query) => Cursor::Text,
             Some(Control::RowAt(_)) => Cursor::Default,
+            Some(c) if self.carriable(c) => match self.focus.pressed {
+                Some(pressed) if pressed == c => Cursor::Grabbing,
+                _ => Cursor::Grab,
+            },
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }

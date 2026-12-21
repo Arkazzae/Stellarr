@@ -1,8 +1,14 @@
 //! Server order is separate from stable transcript, draft and voice indices.
 mod drag;
 mod menu;
+mod moves;
+mod paint;
+mod slots;
 use super::*;
+use drag::Lift;
 pub(super) use menu::ChannelMenu;
+pub(super) use moves::Move;
+pub(super) use paint::{LIFTED, Look, Seat, Settle};
 use std::sync::Arc;
 use stellarr_client::{Channel as RoomInfo, chat_ops::admin::order::Layout};
 
@@ -16,7 +22,7 @@ struct Section {
     key: SectionKey,
     rows: Vec<(Control, usize)>,
 }
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum SectionKey {
     Text,
     Voice,
@@ -74,7 +80,13 @@ impl ChatScene {
         self.relayout();
     }
 
+    /// The server's channels in its order.
     pub fn navigation(&mut self, layout: Arc<Layout>, ids: &[String]) {
+        if !self.moved_past(&layout) {
+            self.arrange(layout, ids);
+        }
+    }
+    fn arrange(&mut self, layout: Arc<Layout>, ids: &[String]) {
         self.shell.access_scope = crate::accessibility::fresh_scope();
         // Rooms listed before and missing now were deleted or hidden.
         let listed = if self.shell.navigation.is_some() {
@@ -165,10 +177,13 @@ impl ChatScene {
             self.focus.focused = self.focus.focused.and_then(remap);
         }
         let offset = self.shell.rail_y;
+        // The same channels in the same order leave a drag be.
+        let old = self.shell.navigation.take();
+        let drag = old.filter(|old| old.layout == layout).and_then(|n| n.drag);
         self.shell.navigation = Some(Navigation {
             groups,
             layout,
-            drag: None,
+            drag,
         });
         self.channel_order(order, voice);
         self.retain_threads();
@@ -243,8 +258,21 @@ impl ChatScene {
         let nav = self.shell.navigation.as_ref()?;
         nav.room(c).map(|j| nav.layout.rooms[j].id.as_str())
     }
+    /// Whether you can carry someone to another voice channel: yourself, and
+    /// as staff anyone who isn't on the way already.
     pub(in crate::shell) fn occupant_movable(&self, user: &str) -> bool {
-        user == self.shell.me_id || self.suggestions.allowed("moderateMembers")
+        user == self.shell.me_id
+            || self.suggestions.allowed("moderateMembers") && !self.person_moving(user)
+    }
+    /// Someone in the rail the pointer can pick up.
+    pub(crate) fn carriable(&self, c: Control) -> bool {
+        let Occupant(i, n) = c else { return false };
+        let calls = self
+            .voice
+            .as_ref()
+            .filter(|_| self.shell.navigation.is_some());
+        let seat = calls.and_then(|v| v.members.get(&v.rooms.get(i)?.id)?.get(n));
+        seat.is_some_and(|m| self.occupant_movable(&m.user_id))
     }
     /// Account mutes for the rail's bell marks.
     pub fn muted_channels<'a>(&mut self, ids: impl IntoIterator<Item = &'a String>) {
@@ -306,56 +334,15 @@ impl ChatScene {
         nav: &Navigation,
         mut visit: impl FnMut(Control, Rect),
     ) -> i32 {
-        let r = self.geometry.rail;
-        let row = |y, h| {
-            Rect::new(
-                r.x + 8,
-                r.y + y - self.shell.rail_y,
-                r.width.saturating_sub(16),
-                h,
-            )
+        let mut open = |fold: paint::Fold| {
+            let open = f32::from(u8::from(self.unfolded(nav, &fold)));
+            (open, open)
         };
-        let mut y = 12;
-        let events = self.events_row(y, &mut visit);
-        y += events;
-        for (i, g) in nav.groups.iter().enumerate() {
-            if i > 0 || matches!(g.key, SectionKey::Section(_)) {
-                // The space under the events row runs into the caption's own.
-                y += if i == 0 && events > 0 { 12 } else { 16 };
+        self.walk_rail(nav, &mut open, &mut |spot| {
+            if let paint::Spot::Row(c, r) = spot {
+                visit(c, r)
             }
-            let empty = self.empty_section(i);
-            visit(Group(i), row(y, if empty { 55 } else { 26 }));
-            y += 26;
-            if self.shell.collapsed.contains(&i) {
-                continue;
-            }
-            if empty {
-                y += 29;
-            }
-            for &(c, _) in &g.rows {
-                if let Voice(n) = c {
-                    y += self.voice_row(n, y, &mut visit);
-                } else {
-                    visit(c, row(y, 32));
-                    if let Channel(i) = c {
-                        if let Some(r) = self.thread_toggle(i, row(y, 32)) {
-                            visit(ThreadList(i), r);
-                        }
-                        y += 32;
-                        let shown = self.listed_threads(i);
-                        for n in 0..shown {
-                            let at = threads_height(n);
-                            let r = row(y + at as i32, threads_height(n + 1) - at);
-                            visit(ThreadRow(i, n), r);
-                        }
-                        y += threads_height(shown) as i32;
-                    } else {
-                        y += 32
-                    }
-                }
-            }
-        }
-        y + 12
+        })
     }
 }
 

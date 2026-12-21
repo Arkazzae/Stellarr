@@ -1,10 +1,7 @@
 use super::*;
 use stellarr_client::chat_ops::{
-    Op,
-    admin::{
-        self, Request,
-        order::{Change, Target},
-    },
+    Op, ResultView,
+    admin::{self, Request, order::Target},
 };
 use stellarr_ui::motion::{Reduce, STANDARD};
 
@@ -60,6 +57,49 @@ fn point(s: &ChatScene, c: Control, dy: i32) -> Event {
 }
 fn drag(s: &mut ChatScene, from: Control, dy: i32, to: Control) {
     for e in [point(s, from, dy), Event::Down, point(s, to, 23), Event::Up] {
+        s.event(e, 0);
+    }
+}
+/// The number and the content of the move just asked for.
+fn asked(s: &mut ChatScene) -> Option<(u64, Request)> {
+    match s.take_action()? {
+        Action::Chat(0, Op::Tagged(tag, op)) => match *op {
+            Op::Admin(request) => Some((tag, request)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+fn target(s: &mut ChatScene) -> Option<(usize, Target)> {
+    match asked(s)?.1 {
+        Request::Order(Some(change)) => Some((change.index, change.target)),
+        _ => None,
+    }
+}
+fn answer(s: &mut ChatScene, tag: u64, view: ResultView) {
+    s.chat_result(0, ResultView::Tagged(tag, Box::new(view)));
+}
+/// The channels of each kind in the order the rail shows, by name.
+fn shown(s: &ChatScene) -> Vec<String> {
+    let nav = s.shell.navigation.as_ref().unwrap();
+    let mut out = vec![];
+    for (i, g) in nav.groups.iter().enumerate() {
+        out.push(format!("[{}]", nav.title(i)));
+        out.extend(g.rows.iter().map(|r| nav.layout.rooms[r.1].name.clone()));
+    }
+    out
+}
+/// Picks up `from` by its top and lets it go `by` px lower.
+fn carry_by(s: &mut ChatScene, from: Control, by: i32) {
+    let Event::Move(x, y) = point(s, from, 4) else {
+        unreachable!()
+    };
+    for e in [
+        Event::Move(x, y),
+        Event::Down,
+        Event::Move(x, y + by),
+        Event::Up,
+    ] {
         s.event(e, 0);
     }
 }
@@ -127,45 +167,131 @@ fn only_visible_drafts_survive_scope_replacement() {
     assert!(new.rooms[1].draft.body.is_empty());
 }
 #[test]
-fn room_moves_require_permission_and_track_snapshot() {
+fn a_channel_lands_at_the_nearest_place_among_its_kind() {
     let mut s = scene();
     drag(&mut s, Channel(0), 4, Channel(1));
-    assert!(s.take_action().is_none());
-    s.composer_permissions(vec!["manageChannels".into()]);
-    drag(&mut s, Channel(0), 4, Voice(1));
-    assert!(s.take_action().is_none());
-    drag(&mut s, Channel(0), 4, Channel(1));
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(
+    assert!(asked(&mut s).is_none(), "members sort nothing");
+
+    let moved = |from, by| {
+        let mut s = scene();
+        s.composer_permissions(vec!["manageChannels".into()]);
+        carry_by(&mut s, from, by);
+        (target(&mut s), shown(&s))
+    };
+    let beside = |other, after| Some((0, Target::Beside { other, after }));
+    // One stands at 54, two at 256 and the empty section's list at 362.
+    assert_eq!(moved(Channel(0), 5).0, None, "still a click");
+    assert_eq!(moved(Channel(0), 60).0, None, "nearest to where it was");
+    assert_eq!(moved(Channel(0), 170).0, beside(2, false));
+    assert_eq!(moved(Channel(0), 200).0, beside(2, true));
+    let (target, rail) = moved(Channel(0), 900);
+    assert_eq!(target, Some((0, Target::Section(Some("c".into())))));
+    assert_eq!(
+        rail,
+        [
+            "[a]",
+            "Przy ognisku",
+            "[b]",
+            "two",
+            "Planowanie",
+            "[c]",
+            "one"
+        ]
+    );
+    // Over the sections, where loose channels go while there are none.
+    let (target, rail) = moved(Channel(0), -500);
+    assert_eq!(target, Some((0, Target::Section(None))));
+    assert_eq!(
+        &rail[..3],
+        [&format!("[{}]", web!("shell.textChannels")), "one", "[a]"]
+    );
+
+    // A section goes with all it holds and takes the space under it along.
+    let after = |other| Some((0, Target::SectionBeside { other, after: true }));
+    let before = |other| {
+        Some((
             0,
-            Op::Admin(Request::Order(Some(Change {
-                index: 0,
-                target: Target::Beside {
-                    other: 2,
-                    after: true
-                },
-                ..
-            })))
+            Target::SectionBeside {
+                other,
+                after: false,
+            },
         ))
-    ));
+    };
+    assert_eq!(moved(Group(0), 40).0, None);
+    let (target, rail) = moved(Group(0), 106);
+    assert_eq!(target, before(2));
+    assert_eq!(&rail[..3], ["[b]", "two", "Planowanie"]);
+    assert_eq!(moved(Group(0), 300).0, after(2));
+}
+#[test]
+fn a_folded_section_takes_a_channel_at_its_end() {
     let mut s = scene();
     s.composer_permissions(vec!["manageChannels".into()]);
-    drag(&mut s, Group(0), 4, Group(1));
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(
-            0,
-            Op::Admin(Request::Order(Some(Change {
-                index: 0,
-                target: Target::SectionBeside {
-                    other: 1,
-                    after: true
-                },
-                ..
-            })))
-        ))
-    ));
+    s.activate(Group(1));
+    s.focus.focused = Some(Channel(0));
+    s.event(Event::Text(" ".into()), 0);
+    s.event(Event::Key(Key::Down), 1);
+    let lift = s.rail_lift().unwrap();
+    assert_eq!(lift.into, Some(1), "its caption lights up");
+    s.event(Event::Text(" ".into()), 2);
+    let after = Target::Beside {
+        other: 2,
+        after: true,
+    };
+    assert_eq!(target(&mut s), Some((0, after)));
+    // The row is out of sight, so the caption that shows it has the focus.
+    assert_eq!(s.focus.focused, Some(Group(1)));
+    assert!(s.shell.settle.is_none());
+}
+#[test]
+fn a_new_order_shows_at_once_and_goes_back_when_refused() {
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    let first = shown(&s);
+    let start = s.shell.navigation.as_ref().unwrap().layout.clone();
+    let ids = ["one".to_string(), "two".to_string()];
+    carry_by(&mut s, Channel(0), 200);
+    let once = shown(&s);
+    let (a, _) = asked(&mut s).unwrap();
+    // As far as the section under it is tall now.
+    carry_by(&mut s, Group(0), 138);
+    let twice = shown(&s);
+    let (b, _) = asked(&mut s).unwrap();
+    assert!(first != once && once != twice && !s.tools.is_open());
+
+    // The first change comes back from the server while the second is on its
+    // way: the rail stays ahead of it.
+    let middle = {
+        let mut moves = s.shell.moves.iter();
+        moves.next();
+        assert!(moves.next().is_some());
+        let place = Target::Beside {
+            other: 2,
+            after: true,
+        };
+        Arc::new(start.moved(0, &place).unwrap())
+    };
+    s.navigation(middle, &ids);
+    assert_eq!(shown(&s), twice);
+
+    // Neither went through: the rail is where it began, and says so.
+    let refusal = || ResultView::Error("nie");
+    answer(&mut s, a, refusal());
+    assert_eq!(shown(&s), twice);
+    answer(&mut s, b, refusal());
+    assert_eq!(shown(&s), first);
+    let failed = web!("rail.sectionOrderFailed");
+    assert_eq!(s.shell.move_error.as_deref(), Some(failed));
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&s));
+    assert!(tree.items.iter().any(|i| i.node.label() == Some(failed)));
+
+    // The next move clears it, and one that goes through says nothing.
+    carry_by(&mut s, Channel(0), 200);
+    assert!(s.shell.move_error.is_none());
+    let (c, _) = asked(&mut s).unwrap();
+    answer(&mut s, c, ResultView::Done);
+    assert_eq!(shown(&s), once);
+    assert!(s.shell.move_error.is_none() && s.shell.moves.is_empty());
 }
 #[test]
 fn staff_move_checks_identity_at_release_and_self_uses_join() {
@@ -186,9 +312,15 @@ fn staff_move_checks_identity_at_release_and_self_uses_join() {
     s.event(Event::Up, 0);
     assert!(s.take_action().is_none());
     drag(&mut s, Voice(0), 44, Voice(1));
+    let (tag, request) = asked(&mut s).unwrap();
     assert!(
-        matches!(s.take_action(),Some(Action::Chat(0,Op::Admin(Request::VoiceMembers(Some(change))))) if change.member.user_id=="Norbert Rak" && change.to.as_ref().unwrap().id=="Planowanie")
+        matches!(request, Request::VoiceMembers(Some(change)) if change.member.user_id == "Norbert Rak" && change.to.as_ref().unwrap().id == "Planowanie")
     );
+    // On the way there, nobody picks them up again; the rest can be moved.
+    assert!(!s.occupant_movable("Norbert Rak") && s.occupant_movable("Stefan Król"));
+    answer(&mut s, tag, ResultView::Error("nie"));
+    assert!(s.occupant_movable("Norbert Rak"));
+    assert!(s.shell.move_error.as_ref().unwrap().contains("Norbert Rak"));
     let mut s = scene();
     s.me_id("Mira Lis".into());
     let v = s.voice.as_mut().unwrap();
@@ -282,23 +414,15 @@ fn keyboard_drop_cancel_revoke_and_resize() {
         let mut s = scene();
         s.composer_permissions(vec!["manageChannels".into()]);
         carry(&mut s, Channel(0));
-        assert!(s.rail_drag_status().unwrap().contains("two"));
+        let status = s.rail_drag_status().unwrap();
+        assert!(status.contains("1 z 2") && status.contains('b'), "{status}");
         assert!(s.event(finish, 2));
         assert_eq!(s.focus.focused, Some(Channel(0)));
-        assert!(matches!(
-            s.take_action(),
-            Some(Action::Chat(
-                0,
-                Op::Admin(Request::Order(Some(Change {
-                    index: 0,
-                    target: Target::Beside {
-                        other: 2,
-                        after: false
-                    },
-                    ..
-                })))
-            ))
-        ));
+        let place = Target::Beside {
+            other: 2,
+            after: false,
+        };
+        assert_eq!(target(&mut s), Some((0, place)));
     }
     let mut s = scene();
     s.composer_permissions(vec!["manageChannels".into()]);
@@ -307,7 +431,6 @@ fn keyboard_drop_cancel_revoke_and_resize() {
     assert_eq!(s.focus.focused, Some(Voice(0)));
     carry(&mut s, Voice(0));
     s.resize(980, 710);
-    s.event(Event::Key(Key::Enter), 3);
     assert!(s.rail_drag_status().is_none());
     carry(&mut s, Voice(0));
     s.composer_permissions(vec![]);
@@ -322,12 +445,16 @@ fn keyboard_drop_cancel_revoke_and_resize() {
 
 #[test]
 fn keyboard_section_and_voice_restore_by_id() {
-    for (before, after) in [(Group(0), Group(1)), (Voice(0), Voice(1))] {
+    for (row, moved, after) in [
+        (Group(0), Group(1), Group(0)),
+        (Voice(0), Voice(0), Voice(1)),
+    ] {
         let mut s = scene();
         s.composer_permissions(vec!["manageChannels".into()]);
-        carry(&mut s, before);
+        carry(&mut s, row);
         s.event(Event::Key(Key::Enter), 2);
-        assert!(s.take_action().is_some());
+        assert!(target(&mut s).is_some());
+        assert_eq!(s.focus.focused, Some(moved));
         let mut next = (*s.shell.navigation.as_ref().unwrap().layout).clone();
         next.sections.swap(0, 1);
         next.rooms.reverse();
@@ -339,9 +466,68 @@ fn keyboard_section_and_voice_restore_by_id() {
     s.composer_permissions(vec!["moderateMembers".into()]);
     carry(&mut s, Occupant(0, 0));
     s.event(Event::Key(Key::Enter), 2);
+    let (_, request) = asked(&mut s).unwrap();
     assert!(
-        matches!(s.take_action(),Some(Action::Chat(0,Op::Admin(Request::VoiceMembers(Some(change))))) if change.member.user_id=="Mira Lis" && change.to.as_ref().unwrap().id=="Planowanie")
+        matches!(request, Request::VoiceMembers(Some(change)) if change.member.user_id == "Mira Lis" && change.to.as_ref().unwrap().id == "Planowanie")
     );
+}
+
+#[test]
+fn sitting_down_is_an_arrival_and_changing_channels_is_not() {
+    let mut s = scene();
+    s.me_id("Mira Lis".into());
+    let sit = |s: &mut ChatScene, room: Option<&str>, now| {
+        let v = s.voice.as_mut().unwrap();
+        let mut me = None;
+        for list in v.members.values_mut() {
+            if let Some(n) = list.iter().position(|m| m.user_id == "Mira Lis") {
+                me = Some(list.remove(n));
+            }
+        }
+        if let Some(room) = room {
+            let me = me.unwrap_or_else(|| stellarr_client::voice::Member {
+                user_id: "Mira Lis".into(),
+                ..Default::default()
+            });
+            v.members.entry(room.into()).or_default().push(me);
+        }
+        s.rail_tick(now);
+        s.shell.seat.arrived
+    };
+    assert_eq!(sit(&mut s, Some("Przy ognisku"), 100), Some(100));
+    // A move comes as two frames, a moment apart and in either order.
+    assert_eq!(sit(&mut s, Some("Planowanie"), 5000), Some(100));
+    assert_eq!(sit(&mut s, None, 6000), Some(100));
+    assert_eq!(sit(&mut s, Some("Przy ognisku"), 7400), Some(100));
+    assert_eq!(sit(&mut s, None, 8000), Some(100));
+    assert_eq!(sit(&mut s, Some("Przy ognisku"), 9600), Some(9600));
+}
+
+#[test]
+fn a_group_folds_over_two_hundred_ms_and_then_rests() {
+    use stellarr_ui::motion::Reduce;
+    let mut s = scene();
+    let mut r = Surface::new(1280, 800);
+    let mut heights = |s: &ChatScene, now| {
+        r.frame(now, Reduce::Off);
+        let (spots, _) = s.rail_spots(&mut r);
+        let at = spots.iter().find_map(|spot| match spot {
+            paint::Spot::Row(Group(1), rect) => Some(rect.y),
+            _ => None,
+        });
+        (at.unwrap(), r.next_frame())
+    };
+    let (open, still) = heights(&s, 1000);
+    assert_eq!(still, None);
+    s.activate(Group(0));
+    assert_eq!(heights(&s, 1100).0, open, "it starts where it was");
+    let (half, moving) = heights(&s, 1150);
+    assert!(half < open && moving.is_some());
+    let (folded, still) = heights(&s, 1300);
+    // Hit-testing goes by the list at rest from the start.
+    let rest = s.rail_rect(Group(1)).unwrap().y;
+    assert_eq!((folded, still), (rest, None));
+    assert!(folded < half);
 }
 
 #[test]
@@ -781,10 +967,8 @@ fn channel_menu_runs_existing_operations() {
     let _ = s.take_action();
     open_menu(&mut s, Channel(1));
     s.activate(RailMenu(index_of(&s, Move(0))));
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Order(Some(Change { index: 2, target: Target::Section(Some(id)), .. }))))) if id == "a"
-    ));
+    let into = Target::Section(Some("a".into()));
+    assert_eq!(target(&mut s), Some((2, into)));
     s.tools = Default::default();
     open_menu(&mut s, Channel(1));
     s.activate(RailMenu(index_of(&s, Delete)));

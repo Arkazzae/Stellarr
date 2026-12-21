@@ -90,6 +90,9 @@ pub enum Cursor {
     Default,
     Pointer,
     Text,
+    /// Over something to carry, and carrying it.
+    Grab,
+    Grabbing,
 }
 
 #[derive(Default, Debug)]

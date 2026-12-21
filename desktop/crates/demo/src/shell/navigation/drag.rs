@@ -1,44 +1,147 @@
+//! The rail's drags, as the web's `lib/drag`: a channel or a section sorted
+//! among all lists of its kind, folded ones included, and a person carried
+//! onto a voice channel. The pointer carries up and down only.
+use super::slots::{self, Carried, List, Slot};
 use super::*;
 use stellarr_client::chat_ops::admin::{
     Request,
     order::{Change, Target},
     voice_members as people,
 };
-use stellarr_ui::text::centred;
-
-pub(crate) struct Preview {
-    pub rows: Vec<(Control, Rect)>,
-    pub rect: Rect,
-    pub handle: Control,
-    pub keyboard: bool,
-}
+use stellarr_ui::text::{Face, centred};
 
 pub(super) struct Drag {
+    /// Where the pointer pressed.
     start: (i32, i32),
+    /// The box of what was picked up, as it stood then.
+    from: Rect,
     active: bool,
     source: Source,
     handle: Control,
-    offset: i32,
     tick: u64,
-    keys: Option<Keys>,
+    /// Carried by keys: over which slot, or over which voice channel.
+    keys: Option<usize>,
 }
-struct Keys {
-    slots: Vec<(Control, bool)>,
-    index: usize,
-}
-
 enum Source {
-    Section(usize),
-    Room(usize),
+    Section,
+    Room,
+    /// Someone seated in the voice channel of that index.
     Person(usize, people::Participant),
 }
-enum DropAction {
-    Join(usize),
-    Submit(Request),
+/// A group of the rail as it stands at rest, in pixels of its content.
+struct Stand {
+    group: usize,
+    top: i32,
+    rows: Vec<(Control, i32, i32)>,
 }
-struct Destination {
-    mark: Rect,
-    action: DropAction,
+impl Stand {
+    fn body(&self) -> i32 {
+        self.top + 26
+    }
+    /// Where its last row of either kind ends, or its last text channel.
+    fn end(&self, text: bool) -> i32 {
+        let mut rows = self.rows.iter().rev();
+        rows.find(|(c, ..)| !text || matches!(c, Channel(_)))
+            .map_or(self.body(), |(_, top, height)| top + height)
+    }
+}
+/// What one list of a sort holds: indices into the server's layout.
+#[derive(Default)]
+struct Held {
+    section: Option<String>,
+    /// The group to light up, if it is folded.
+    group: Option<usize>,
+    items: Vec<usize>,
+}
+/// A channel or a section being carried, measured with the rail at rest.
+struct Sort {
+    lists: Vec<Held>,
+    carried: Carried,
+    /// Its own height, without the gap a section keeps below it.
+    tall: u32,
+    slots: Vec<Slot>,
+    home: usize,
+}
+/// Where what is carried is now.
+pub(super) struct Lift {
+    sort: Sort,
+    slot: Slot,
+    pub handle: Control,
+    /// Its top, in pixels of the rail's content.
+    pub top: i32,
+    pub keys: bool,
+    /// The folded group that would take it.
+    pub into: Option<usize>,
+}
+impl Lift {
+    /// Whether what starts `y` px down the content goes along.
+    pub fn holds(&self, y: i32) -> bool {
+        let own = &self.sort.carried;
+        (own.top..own.top + own.height).contains(&y)
+    }
+    /// How far what starts `y` px down the content moves.
+    pub fn moves(&self, y: i32) -> i32 {
+        if self.holds(y) {
+            self.top - self.sort.carried.top
+        } else {
+            slots::shift(y, self.sort.carried, self.slot)
+        }
+    }
+    /// Where it was picked up: its top, and its height without the gap.
+    pub fn rest(&self) -> (i32, u32) {
+        (self.sort.carried.top, self.sort.tall)
+    }
+    /// What is carried, as an index into the server's layout.
+    fn item(&self) -> usize {
+        let Sort { lists, carried, .. } = &self.sort;
+        lists[carried.list].items[carried.index]
+    }
+    /// What dropping it there asks the server for; nothing at home.
+    fn change(&self, nav: &Navigation) -> Option<Change> {
+        let Sort { lists, carried, .. } = &self.sort;
+        let slot = self.slot;
+        if (slot.list, slot.index) == (carried.list, carried.index) {
+            return None;
+        }
+        let index = self.item();
+        let list = &lists[slot.list];
+        let others: Vec<_> = list.items.iter().copied().filter(|i| *i != index).collect();
+        let beside = match others.get(slot.index) {
+            Some(&other) => Some((other, false)),
+            None => others.last().map(|&other| (other, true)),
+        };
+        let target = match beside {
+            Some((other, after)) if matches!(self.handle, Group(_)) => {
+                Target::SectionBeside { other, after }
+            }
+            Some((other, after)) => Target::Beside { other, after },
+            None => Target::Section(list.section.clone()),
+        };
+        Some(Change {
+            index,
+            target,
+            seen: nav.layout.clone(),
+        })
+    }
+    /// Its name, its place counted from one, and a channel's group.
+    fn words(&self, nav: &Navigation) -> Option<(String, usize, usize, Option<String>)> {
+        let Sort { lists, carried, .. } = &self.sort;
+        let list = &lists[self.slot.list];
+        let count = list.items.len() + usize::from(self.slot.list != carried.list);
+        let position = self.slot.index + 1;
+        if matches!(self.handle, Group(_)) {
+            let name = nav.layout.sections.get(self.item())?.name.clone();
+            return Some((name, position, count, None));
+        }
+        let room = nav.layout.rooms.get(self.item())?;
+        let mut sections = nav.layout.sections.iter();
+        let group = match &list.section {
+            Some(id) => sections.find(|s| s.id == *id)?.name.clone(),
+            None if room.kind == "voice" => web!("shell.voiceChannels").into(),
+            None => web!("shell.textChannels").into(),
+        };
+        Some((room.name.clone(), position, count, Some(group)))
+    }
 }
 
 impl Navigation {
@@ -55,27 +158,20 @@ impl Navigation {
         };
         self.layout.sections.iter().position(|s| s.id == *id)
     }
+    /// The row of a channel or the caption of a section, by its id.
+    fn row_of(&self, id: &str) -> Option<Control> {
+        let section = |g: &Section| matches!(&g.key, SectionKey::Section(s) if s == id);
+        if let Some(i) = self.groups.iter().position(section) {
+            return Some(Group(i));
+        }
+        let mut rows = self.groups.iter().flat_map(|g| &g.rows);
+        rows.find(|(_, j)| self.layout.rooms[*j].id == id)
+            .map(|&(c, _)| c)
+    }
 }
 
 impl ChatScene {
-    fn rail_at(&self) -> Option<(Control, Rect)> {
-        let (x, y) = self.pointer?;
-        if self.overlay()
-            || (self.geometry.viewport.x == 0 && !self.shell.drawer)
-            || !self.geometry.rail.contains(x, y)
-        {
-            return None;
-        }
-        let mut row = None;
-        self.nav(|c, r| {
-            if r.contains(x, y) && !matches!(c, Occupant(..)) {
-                row = Some((c, r))
-            }
-        });
-        row
-    }
-
-    fn rail_rect(&self, handle: Control) -> Option<Rect> {
+    pub(super) fn rail_rect(&self, handle: Control) -> Option<Rect> {
         let mut rect = None;
         self.nav(|c, r| {
             if c == handle {
@@ -84,6 +180,33 @@ impl ChatScene {
         });
         rect
     }
+    /// Where the rail's content starts on the screen.
+    pub(super) fn rail_origin(&self) -> i32 {
+        self.geometry.rail.y - self.shell.rail_y
+    }
+    fn stands(&self) -> Vec<Stand> {
+        let origin = self.rail_origin();
+        let mut out: Vec<Stand> = vec![];
+        self.nav(|c, r| {
+            let top = r.y - origin;
+            match (c, out.last_mut()) {
+                (Group(group), _) => out.push(Stand {
+                    group,
+                    top,
+                    rows: vec![],
+                }),
+                (Channel(_) | Voice(_), Some(stand)) => stand.rows.push((c, top, r.height as i32)),
+                // A channel's open threads are part of its item.
+                (ThreadRow(..), Some(stand)) => {
+                    if let Some((_, y, height)) = stand.rows.last_mut() {
+                        *height = top + r.height as i32 - *y
+                    }
+                }
+                _ => {}
+            }
+        });
+        out
+    }
 
     fn lift(&self, nav: &Navigation, keyboard: bool, now: u64) -> Option<Drag> {
         let handle = if keyboard {
@@ -91,16 +214,18 @@ impl ChatScene {
         } else {
             self.hit()?
         };
-        let r = self.rail_rect(handle)?;
-        let start = if keyboard { (r.x, r.y) } else { self.pointer? };
+        let from = self.rail_rect(handle)?;
+        let start = if keyboard {
+            (from.x, from.y)
+        } else {
+            self.pointer?
+        };
         let sort = self.suggestions.allowed("manageChannels");
         let source = match handle {
             Occupant(i, n) => {
                 let v = self.voice.as_ref()?;
                 let person = v.members.get(&v.rooms.get(i)?.id)?.get(n)?;
-                if person.user_id != self.shell.me_id
-                    && !self.suggestions.allowed("moderateMembers")
-                {
+                if !self.occupant_movable(&person.user_id) {
                     return None;
                 }
                 Source::Person(
@@ -111,193 +236,224 @@ impl ChatScene {
                     },
                 )
             }
-            Group(i) if sort => Source::Section(nav.section(i)?),
-            Voice(_) | Channel(_) if sort => Source::Room(nav.room(handle)?),
+            Group(i) if sort => nav.section(i).map(|_| Source::Section)?,
+            Voice(_) | Channel(_) if sort => nav.room(handle).map(|_| Source::Room)?,
             _ => return None,
+        };
+        let keys = match &source {
+            _ if !keyboard => None,
+            Source::Person(i, _) => Some(*i),
+            _ => Some(self.measure(nav, handle)?.home),
         };
         Some(Drag {
             start,
+            from,
             source,
-            offset: start.1 - r.y,
             handle,
             tick: now,
             active: keyboard,
-            keys: if keyboard {
-                Some(self.keys(nav, handle)?)
-            } else {
-                None
-            },
+            keys,
         })
     }
 
-    fn destination(&self, nav: &Navigation, drag: &Drag) -> Option<Destination> {
-        let source = &drag.source;
-        let (c, mut r, after) = if let Some(keys) = &drag.keys {
-            let (c, after) = keys.slots[keys.index];
-            (c, self.rail_rect(c)?, after)
+    /// Every list what `handle` names can go to, and its slots.
+    fn measure(&self, nav: &Navigation, handle: Control) -> Option<Sort> {
+        let stands = self.stands();
+        let mut lists = vec![];
+        let mut held = vec![];
+        let mut gap = 0;
+        let item = if let Group(i) = handle {
+            let bottom =
+                |s: &Stand| s.end(false) + if self.empty_section(s.group) { 29 } else { 0 };
+            let named = stands.iter().filter(|s| nav.section(s.group).is_some());
+            let named: Vec<_> = named.collect();
+            // A section takes the space under it along.
+            gap = if named.len() > 1 { 16 } else { 0 };
+            lists.push(List {
+                items: named
+                    .iter()
+                    .map(|s| (s.top, bottom(s) - s.top + gap))
+                    .collect(),
+                end: bottom(named.last()?) + gap,
+                closed: false,
+            });
+            held.push(Held {
+                items: named.iter().filter_map(|s| nav.section(s.group)).collect(),
+                ..Default::default()
+            });
+            nav.section(i)?
         } else {
-            let (c, r) = self.rail_at()?;
-            let height = if matches!(c, Voice(_)) { 32 } else { r.height };
-            (c, r, self.pointer?.1 - r.y >= height as i32 / 2)
+            let text = matches!(handle, Channel(_));
+            let kind = |c: &Control| matches!(c, Channel(_)) == text;
+            let loose = if text {
+                SectionKey::Text
+            } else {
+                SectionKey::Voice
+            };
+            let of = |key: &SectionKey| stands.iter().find(|s| nav.groups[s.group].key == *key);
+            if of(&loose).is_none() {
+                // Loose channels keep their place while there are none.
+                let above = of(&SectionKey::Text).map(|s| s.end(false));
+                lists.push(List {
+                    end: above.unwrap_or_else(|| 12 + self.events_row(12, &mut |_, _| {})),
+                    ..Default::default()
+                });
+                held.push(Held::default());
+            }
+            for s in &stands {
+                let g = &nav.groups[s.group];
+                let section = match &g.key {
+                    SectionKey::Section(id) => Some(id.clone()),
+                    key if *key == loose => None,
+                    _ => continue,
+                };
+                let items: Vec<_> = g.rows.iter().filter(|(c, _)| kind(c)).collect();
+                let closed = self.shell.collapsed.contains(&s.group);
+                let rows = s.rows.iter().filter(|(c, ..)| kind(c));
+                lists.push(List {
+                    items: if closed {
+                        vec![(s.body(), 0); items.len()]
+                    } else {
+                        rows.map(|&(_, top, height)| (top, height)).collect()
+                    },
+                    end: s.end(text),
+                    closed,
+                });
+                held.push(Held {
+                    section,
+                    group: closed.then_some(s.group),
+                    items: items.into_iter().map(|r| r.1).collect(),
+                });
+            }
+            nav.room(handle)?
         };
-        if matches!(c, Voice(_)) {
-            r.height = 32;
+        let (list, index) = held.iter().enumerate().find_map(|(n, h)| {
+            let at = h.items.iter().position(|i| *i == item)?;
+            Some((n, at))
+        })?;
+        if lists[list].closed {
+            return None;
         }
-
-        let line = Rect::new(
-            r.x,
-            r.y + if after { r.height as i32 - 1 } else { 0 },
-            r.width,
-            2,
-        );
-        let order = |index, target| {
-            DropAction::Submit(Request::Order(Some(Change {
-                index,
-                target,
-                seen: nav.layout.clone(),
-            })))
+        let &(top, height) = lists[list].items.get(index)?;
+        let carried = Carried {
+            list,
+            index,
+            top,
+            height,
         };
-        let sort = self.suggestions.allowed("manageChannels");
-        match *source {
-            Source::Section(i) if sort => {
-                let Group(n) = c else {
-                    return None;
-                };
-                let other = nav.section(n)?;
-                if i == other || (after && other + 1 == i) || (!after && i + 1 == other) {
-                    return None;
-                }
-                Some(Destination {
-                    mark: line,
-                    action: order(i, Target::SectionBeside { other, after }),
-                })
-            }
-            Source::Room(i) if sort => {
-                let room = nav.layout.rooms.get(i)?;
-                let (target, mark) = if let Group(n) = c {
-                    let section = match &nav.groups[n].key {
-                        SectionKey::Section(id) => Some(id.clone()),
-                        SectionKey::Text if room.kind == "text" => None,
-                        SectionKey::Voice if room.kind == "voice" => None,
-                        _ => return None,
-                    };
-                    if room.section_id == section {
-                        return None;
-                    }
-                    (Target::Section(section), r)
-                } else {
-                    let other = nav.room(c)?;
-                    let dest = &nav.layout.rooms[other];
-                    if i == other || room.kind != dest.kind {
-                        return None;
-                    }
-                    if room.section_id == dest.section_id
-                        && (after == (other < i))
-                        && !nav.layout.rooms[i.min(other) + 1..i.max(other)]
-                            .iter()
-                            .any(|r| r.kind == room.kind && r.section_id == room.section_id)
-                    {
-                        return None;
-                    }
-                    (Target::Beside { other, after }, line)
-                };
-                Some(Destination {
-                    mark,
-                    action: order(i, target),
-                })
-            }
-            Source::Person(i, ref member) => {
-                let Voice(j) = c else {
-                    return None;
-                };
-                if i == j {
-                    return None;
-                }
-                let v = self.voice.as_ref()?;
-                let from = v.rooms.get(i)?;
-                let to = v.rooms.get(j)?;
-                if nav.layout.rooms[nav.room(Voice(i))?].id != from.id
-                    || nav.layout.rooms[nav.room(c)?].id != to.id
-                {
-                    return None;
-                }
-                v.members.get(&from.id)?.iter().find(|p| {
-                    p.user_id == member.user_id && p.display_name == member.display_name
-                })?;
-                let action = if member.user_id == self.shell.me_id {
-                    let limit = nav.layout.rooms[nav.room(c)?].user_limit;
-                    if limit > 0
-                        && v.members
-                            .get(&to.id)
-                            .is_some_and(|group| group.len() >= limit)
-                    {
-                        return None;
-                    }
-                    DropAction::Join(j)
-                } else if self.suggestions.allowed("moderateMembers") {
-                    let channel = |room: &RoomInfo| people::Channel {
-                        id: room.id.clone(),
-                        name: room.name.clone(),
-                    };
-                    DropAction::Submit(Request::VoiceMembers(Some(Box::new(people::Change {
-                        member: member.clone(),
-                        from: channel(from),
-                        to: Some(channel(to)),
-                    }))))
-                } else {
-                    return None;
-                };
-                Some(Destination { mark: r, action })
-            }
-            _ => None,
+        let slots = slots::slots(&lists, carried);
+        let home = |s: &Slot| (s.list, s.index) == (list, index);
+        Some(Sort {
+            home: slots.iter().position(home)?,
+            lists: held,
+            carried,
+            tall: (height - gap).max(0) as u32,
+            slots,
+        })
+    }
+    /// The part of the content that a channel or a section takes, by its id.
+    pub(super) fn rail_span(&self, id: &str) -> Option<(i32, i32)> {
+        let nav = self.shell.navigation.as_ref()?;
+        let own = self.measure(nav, nav.row_of(id)?)?.carried;
+        Some((own.top, own.height))
+    }
+    /// Where a channel or a section is over, and where it is drawn.
+    fn lifted(&self, nav: &Navigation, d: &Drag) -> Option<Lift> {
+        let sort = self.measure(nav, d.handle)?;
+        // Where it was grabbed stays under the pointer.
+        let held = self.pointer.map_or(sort.carried.top, |(_, y)| {
+            y - d.start.1 + d.from.y - self.rail_origin()
+        });
+        let at = match d.keys {
+            Some(k) => k.min(sort.slots.len() - 1),
+            None => slots::nearest(&sort.slots, held),
+        };
+        let slot = sort.slots[at];
+        // Over a folded group, which opens no room, it docks right under
+        // the caption that lights up.
+        let top = if d.keys.is_some() || slot.room == 0 {
+            slot.lands
+        } else {
+            let lands = || sort.slots.iter().map(|s| s.lands);
+            held.clamp(lands().min()?, lands().max()?)
+        };
+        Some(Lift {
+            top,
+            into: sort.lists[slot.list].group,
+            slot,
+            sort,
+            handle: d.handle,
+            keys: d.keys.is_some(),
+        })
+    }
+    /// The channel or section being carried, if one is.
+    pub(super) fn rail_lift(&self) -> Option<Lift> {
+        let nav = self.shell.navigation.as_ref()?;
+        let d = nav.drag.as_ref().filter(|d| d.active)?;
+        match d.source {
+            Source::Person(..) => None,
+            _ => self.lifted(nav, d),
         }
     }
 
-    // Each list contributes one slot before each remaining item and one at
-    // its end. The source itself represents the unchanged position.
-    fn keys(&self, nav: &Navigation, handle: Control) -> Option<Keys> {
-        let mut slots = vec![];
-        let source = match handle {
-            Occupant(i, _) => Voice(i),
-            _ => handle,
-        };
-        for (i, g) in nav.groups.iter().enumerate() {
-            let closed = self.shell.collapsed.contains(&i);
-            match handle {
-                Group(n) if nav.section(i).is_some() => slots.push((Group(i), i > n)),
-                Occupant(..) if !closed => slots.extend(
-                    g.rows
-                        .iter()
-                        .filter(|(c, _)| matches!(c, Voice(_)))
-                        .map(|&(c, _)| (c, false)),
-                ),
-                Channel(_) | Voice(_) => {
-                    let text = matches!(handle, Channel(_));
-                    if matches!(g.key, SectionKey::Text) && !text
-                        || matches!(g.key, SectionKey::Voice) && text
-                    {
-                        continue;
-                    }
-                    let rows: Vec<_> = g
-                        .rows
-                        .iter()
-                        .map(|&(c, _)| c)
-                        .filter(|c| matches!(c, Channel(_)) == text)
-                        .collect();
-                    if closed || rows.is_empty() {
-                        slots.push((Group(i), false));
-                    } else if let Some(at) = rows.iter().position(|c| *c == source) {
-                        slots.extend(rows.iter().enumerate().map(|(n, &c)| (c, n > at)));
-                    } else {
-                        slots.extend(rows.iter().map(|&c| (c, false)));
-                        slots.push((*rows.last()?, true));
-                    }
-                }
-                _ => {}
+    /// The open voice channels that take the person being carried, in the
+    /// rail's order, each with its top and height. Staff carry people
+    /// anywhere; you go only where a click would take you.
+    fn zones(&self, nav: &Navigation, from: usize, user: &str) -> Vec<(usize, i32, i32)> {
+        let takes = |i: usize| {
+            if i == from || user != self.shell.me_id {
+                return true;
             }
+            let Some(room) = nav.room(Voice(i)).map(|j| &nav.layout.rooms[j]) else {
+                return false;
+            };
+            let v = self.voice.as_ref();
+            let inside = v.and_then(|v| v.members.get(&room.id)).map_or(0, Vec::len);
+            room.user_limit == 0 || inside < room.user_limit
+        };
+        let rows = self.stands().into_iter().flat_map(|s| s.rows);
+        rows.filter_map(|(c, top, height)| match c {
+            Voice(i) if takes(i) => Some((i, top, height)),
+            _ => None,
+        })
+        .collect()
+    }
+    /// The voice channel the person being carried is over, found by the
+    /// pointer's height alone, as what it carries can't move sideways.
+    fn zone(&self, nav: &Navigation, d: &Drag) -> Option<usize> {
+        let Source::Person(from, m) = &d.source else {
+            return None;
+        };
+        let zones = self.zones(nav, *from, &m.user_id);
+        let over = match d.keys {
+            Some(i) => zones.iter().find(|z| z.0 == i),
+            None => {
+                let y = self.pointer?.1 - self.rail_origin();
+                zones.iter().find(|z| (z.1..z.1 + z.2).contains(&y))
+            }
+        };
+        over.map(|z| z.0)
+    }
+    /// Who is being carried, and the voice channel under them.
+    pub(super) fn rail_carry(&self) -> Option<(&str, Option<usize>)> {
+        let nav = self.shell.navigation.as_ref()?;
+        let d = nav.drag.as_ref().filter(|d| d.active)?;
+        let Source::Person(_, m) = &d.source else {
+            return None;
+        };
+        Some((&m.user_id, self.zone(nav, d)))
+    }
+    /// What is carried is still there and may still be moved.
+    fn drag_holds(&self, d: &Drag) -> bool {
+        match &d.source {
+            Source::Person(i, m) => {
+                let v = self.voice.as_ref();
+                let seats = v.and_then(|v| v.members.get(&v.rooms.get(*i)?.id));
+                self.occupant_movable(&m.user_id)
+                    && seats.is_some_and(|s| s.iter().any(|p| p.user_id == m.user_id))
+            }
+            _ => self.suggestions.allowed("manageChannels"),
         }
-        let index = slots.iter().position(|&(c, _)| c == source)?;
-        Some(Keys { slots, index })
     }
 
     pub fn rail_key_focus(&self) -> bool {
@@ -314,105 +470,126 @@ impl ChatScene {
             && (self.geometry.viewport.x > 0 || self.shell.drawer)
     }
 
-    pub(crate) fn drag_hint(&self) -> bool {
-        self.rail_key_focus()
-            && !self.dragging_rail()
-            && self
-                .shell
-                .navigation
-                .as_ref()
-                .is_some_and(|nav| self.lift(nav, true, 0).is_some())
+    /// How the focused row is carried with the keyboard, if it can be.
+    pub(crate) fn drag_hint(&self) -> Option<&'static str> {
+        if !self.rail_key_focus() || self.dragging_rail() {
+            return None;
+        }
+        let nav = self.shell.navigation.as_ref()?;
+        Some(match self.lift(nav, true, 0)?.source {
+            Source::Section => tr!(
+                "Naciśnij spację, aby podnieść sekcję. Strzałkami przesuń ją, spacją upuść, Escape anuluje.",
+                "Press Space to pick up the section. Use the arrows to move it, Space to drop it, Escape to cancel.",
+                "Drücken Sie die Leertaste, um den Bereich anzuheben. Verschieben Sie ihn mit den Pfeiltasten, legen Sie ihn mit der Leertaste ab, Escape bricht ab."
+            ),
+            Source::Room => web!("shell.reorderInstructions"),
+            Source::Person(..) => web!("shell.dragInstructions"),
+        })
     }
 
+    /// What a screen reader hears of what is being carried, and where.
     pub fn rail_drag_status(&self) -> Option<String> {
         let nav = self.shell.navigation.as_ref()?;
         let d = nav.drag.as_ref().filter(|d| d.active)?;
-        let name = match &d.source {
-            Source::Room(i) => &nav.layout.rooms[*i].name,
-            Source::Section(i) => &nav.layout.sections[*i].name,
-            Source::Person(_, m) => &m.display_name,
-        };
-        let verb = tr!("Przenoszenie", "Moving", "Verschieben");
-        if let Some(k) = &d.keys {
-            let (c, after) = k.slots[k.index];
-            let target = match c {
-                Group(i) => nav.title(i),
-                _ => &nav.layout.rooms[nav.room(c)?].name,
-            };
-            let relation = if matches!(d.source, Source::Person(..))
-                || matches!((&d.source, c), (Source::Room(_), Group(_)))
-            {
-                tr!("do", "to", "nach")
-            } else if after {
-                tr!("za", "after", "nach")
-            } else {
-                tr!("przed", "before", "vor")
-            };
-            if c != d.handle && !matches!(d.handle,Occupant(i,_) if c==Voice(i)) {
-                return Some(format!("{name} → {relation} {target}"));
-            }
+        if let Source::Person(from, m) = &d.source {
+            let over = self.zone(nav, d);
+            return Some(match over.filter(|i| d.keys.is_none() || i != from) {
+                Some(i) => {
+                    let name = &nav.layout.rooms[nav.room(Voice(i))?].name;
+                    tr_fmt!(
+                        "Nad kanałem {name}.",
+                        "Over channel {name}.",
+                        "Über Kanal {name}."
+                    )
+                }
+                None if m.user_id == self.shell.me_id => web!("shell.dragSelfLifted").into(),
+                None => {
+                    let name = &m.display_name;
+                    tr_fmt!(
+                        "Podniesiono użytkownika {name}.",
+                        "Picked up user {name}.",
+                        "{name} ausgewählt."
+                    )
+                }
+            });
         }
-        Some(format!("{verb} · {name}"))
+        let lift = self.lifted(nav, d)?;
+        let (name, position, count, group) = lift.words(nav)?;
+        Some(match (group, lift.change(nav).is_none()) {
+            (None, true) => tr_fmt!(
+                "Podniesiono sekcję {name}, pozycja {position} z {count}.",
+                "Picked up section {name}, position {position} of {count}.",
+                "Bereich {name} ausgewählt, Position {position} von {count}."
+            ),
+            (None, false) => tr_fmt!(
+                "Sekcja {name}, pozycja {position} z {count}.",
+                "Section {name}, position {position} of {count}.",
+                "Bereich {name}, Position {position} von {count}."
+            ),
+            (Some(group), true) => tr_fmt!(
+                "Podniesiono kanał {name}, pozycja {position} z {count} w grupie {group}.",
+                "Picked up channel {name}, position {position} of {count} in {group}.",
+                "Kanal {name} ausgewählt, Position {position} von {count} in {group}."
+            ),
+            (Some(group), false) => tr_fmt!(
+                "Kanał {name}, pozycja {position} z {count} w grupie {group}.",
+                "Channel {name}, position {position} of {count} in {group}.",
+                "Kanal {name}, Position {position} von {count} in {group}."
+            ),
+        })
     }
 
     pub(crate) fn cancel_rail_drag(&mut self) {
         if let Some(nav) = &mut self.shell.navigation {
-            if nav.drag.as_ref().is_some_and(|d| d.active) {
-                self.focus.focused = None;
-            }
             nav.drag = None;
         }
         self.focus.pressed = None;
     }
 
     pub(super) fn reveal_rail(&mut self, c: Control) {
-        let Some(r) = self.rail_rect(c) else { return };
+        if let Some(r) = self.rail_rect(c) {
+            self.reveal_box(r.y, r.height.min(32) as i32);
+        }
+    }
+    /// Scrolls just far enough for a box of the screen to be in the rail.
+    fn reveal_box(&mut self, top: i32, height: i32) {
         let rail = self.geometry.rail;
-        let delta = if r.y < rail.y {
-            r.y - rail.y
+        let delta = if top < rail.y {
+            top - rail.y
         } else {
-            (r.y + r.height.min(32) as i32 - rail.y - rail.height as i32).max(0)
+            (top + height - rail.y - rail.height as i32).max(0)
         };
-        self.shell.rail_y = (self.shell.rail_y + delta).max(0);
+        let max = (self.nav(|_, _| {}) - rail.height as i32).max(0);
+        self.shell.rail_y = (self.shell.rail_y + delta).clamp(0, max);
     }
 
     pub(crate) fn rail_tick(&mut self, now: u64) -> bool {
+        self.list_tick(now);
         self.launcher_tick(now) | self.drag_tick(now) | self.rail_motion_tick(now)
     }
+    /// Scrolls the rail under what the pointer holds near its edges.
     fn drag_tick(&mut self, now: u64) -> bool {
-        let Some(d) = self
-            .shell
-            .navigation
-            .as_ref()
-            .and_then(|n| n.drag.as_ref())
-            .filter(|d| d.active && d.keys.is_none())
-        else {
+        let nav = self.shell.navigation.as_ref();
+        let Some(d) = nav.and_then(|n| n.drag.as_ref()).filter(|d| d.active) else {
             return false;
         };
-        let Some((x, y)) = self.pointer else {
+        if !self.drag_holds(d) {
+            self.end_drag(false, now);
+            return true;
+        }
+        let (Some((_, y)), None) = (self.pointer, d.keys) else {
             return false;
         };
         let r = self.geometry.rail;
-        let band = (r.height as i32 / 5).clamp(1, 72);
-        if x < r.x || x >= r.x + r.width as i32 {
-            return false;
-        }
-        let distance = (y - r.y - r.height as i32 + band).max(0) - (r.y + band - y).max(0);
-        let speed = distance.clamp(-band, band) * 14 / band;
-        let speed = if speed == 0 { distance.signum() } else { speed };
+        let speed = slots::edge_speed(y - r.y, r.height as i32);
         let frames = (now.saturating_sub(d.tick) / 16).min(4);
         let old = self.shell.rail_y;
         let max = (self.nav(|_, _| {}) - r.height as i32).max(0);
         let next = (old + speed * frames as i32).clamp(0, max);
-        if frames > 0 {
-            self.shell
-                .navigation
-                .as_mut()
-                .unwrap()
-                .drag
-                .as_mut()
-                .unwrap()
-                .tick = now;
+        if frames > 0
+            && let Some(d) = self.shell.navigation.as_mut().and_then(|n| n.drag.as_mut())
+        {
+            d.tick = now;
         }
         self.shell.rail_y = next;
         old != next || speed < 0 && next > 0 || speed > 0 && next < max
@@ -425,71 +602,50 @@ impl ChatScene {
         let Some(nav) = &self.shell.navigation else {
             return false;
         };
-        self.shell.drag_result = None;
-        let space = matches!(e,Event::Text(s) if s==" ");
+        let space = matches!(e, Event::Text(s) if s == " ");
         let Some(d) = nav.drag.as_ref() else {
             let keyboard = space
                 || matches!(e, Event::Key(Key::Enter))
                     && matches!(self.focus.focused, Some(Occupant(..)));
-            if matches!(e, Event::Down) || keyboard && self.rail_key_focus() {
-                let Some(d) = self.lift(nav, keyboard, now) else {
-                    return false;
-                };
-                self.shell.navigation.as_mut().unwrap().drag = Some(d);
-                if keyboard {
-                    self.focus.hovered = None;
-                }
-                return keyboard;
+            if !matches!(e, Event::Down) && !(keyboard && self.rail_key_focus()) {
+                return false;
             }
-            return false;
+            let Some(d) = self.lift(nav, keyboard, now) else {
+                return false;
+            };
+            if keyboard {
+                self.shell.settle = None;
+                self.focus.hovered = None;
+            }
+            self.shell.navigation.as_mut().unwrap().drag = Some(d);
+            return keyboard;
         };
         let keyboard = d.keys.is_some();
-        let handle = d.handle;
         match e {
-            Event::Move(x, y) if !keyboard => {
-                if !d.active && x.abs_diff(d.start.0).max(y.abs_diff(d.start.1)) < 5 {
-                    return false;
-                }
-                let d = self
-                    .shell
-                    .navigation
-                    .as_mut()
-                    .unwrap()
-                    .drag
-                    .as_mut()
-                    .unwrap();
+            Event::Move(..) | Event::Leave if keyboard => false,
+            Event::Move(x, y) => {
                 if !d.active {
+                    // `ACTIVATION_DISTANCE`: up to 6 px it is still a click.
+                    let (dx, dy) = (x - d.start.0, y - d.start.1);
+                    if dx * dx + dy * dy <= 36 {
+                        return false;
+                    }
+                    let nav = self.shell.navigation.as_mut().unwrap();
+                    let d = nav.drag.as_mut().unwrap();
                     d.tick = now;
+                    d.active = true;
+                    self.shell.settle = None;
+                    self.focus.pressed = None;
+                    self.focus.hovered = None;
                 }
-                d.active = true;
-                self.focus.pressed = None;
-                self.focus.hovered = None;
                 self.pointer = Some((*x, *y));
                 true
             }
-            Event::Key(Key::Up | Key::Down) if keyboard => {
-                let k = self
-                    .shell
-                    .navigation
-                    .as_mut()
-                    .unwrap()
-                    .drag
-                    .as_mut()
-                    .unwrap()
-                    .keys
-                    .as_mut()
-                    .unwrap();
-                k.index = if matches!(e, Event::Key(Key::Up)) {
-                    k.index.saturating_sub(1)
-                } else {
-                    (k.index + 1).min(k.slots.len() - 1)
-                };
-                let c = k.slots[k.index].0;
-                self.reveal_rail(c);
+            Event::Key(key @ (Key::Up | Key::Down)) if keyboard => {
+                self.step_drag(matches!(key, Key::Down));
                 true
             }
-            Event::Move(..) | Event::Leave if keyboard => false,
-            Event::Scroll(delta) if !keyboard && d.active => {
+            Event::Scroll(delta) if d.active => {
                 let max = (self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0);
                 self.shell.rail_y = i64::from(self.shell.rail_y)
                     .saturating_add(*delta)
@@ -502,115 +658,179 @@ impl ChatScene {
                 } else {
                     matches!(e, Event::Up)
                 };
-                if !drop
-                    && !matches!(
-                        e,
-                        Event::Key(Key::Escape)
-                            | Event::Leave
-                            | Event::Blur
-                            | Event::Down
-                            | Event::Tab { .. }
-                    )
-                {
+                let cancel = matches!(
+                    e,
+                    Event::Key(Key::Escape)
+                        | Event::Leave
+                        | Event::Blur
+                        | Event::Down
+                        | Event::Tab { .. }
+                );
+                if !drop && !cancel {
                     return d.active;
                 }
-                let active = d.active;
-                let dest = if active && drop {
-                    self.destination(nav, d)
-                } else {
-                    None
-                };
-                self.shell.navigation.as_mut().unwrap().drag = None;
-                if !active {
+                if !d.active {
+                    self.shell.navigation.as_mut().unwrap().drag = None;
                     return false;
                 }
-                self.focus.pressed = None;
-                if keyboard {
-                    self.focus.focused = Some(handle);
-                    self.reveal_rail(handle);
-                }
-                self.shell.drag_result = Some(if dest.is_some() {
-                    tr!(
-                        "Zlecono przeniesienie",
-                        "Move requested",
-                        "Verschieben angefordert"
-                    )
-                } else {
-                    tr!(
-                        "Anulowano przenoszenie",
-                        "Move cancelled",
-                        "Verschieben abgebrochen"
-                    )
-                });
-                if let Some(dest) = dest {
-                    match dest.action {
-                        DropAction::Join(i) => self.activate(Voice(i)),
-                        DropAction::Submit(req) => self.submit_rail_move(req),
-                    }
-                }
-                self.refresh();
+                self.end_drag(drop, now);
                 !matches!(e, Event::Blur | Event::Leave)
             }
         }
     }
-    fn span(&self, c: Control) -> Option<Rect> {
-        let mut r = self.rail_rect(c)?;
-        match c {
-            Channel(i) => r.height += threads_height(self.listed_threads(i)),
-            Group(i) => {
-                let bottom = self.rail_rect(Group(i + 1)).map_or_else(
-                    || self.geometry.rail.y - self.shell.rail_y + self.nav(|_, _| {}) - 12,
-                    |next| next.y,
-                );
-                r.height = (bottom - r.y).max(0) as u32;
+    /// One step of what the keyboard carries, which stays in view.
+    fn step_drag(&mut self, down: bool) {
+        let Some(nav) = &self.shell.navigation else {
+            return;
+        };
+        let Some(d) = &nav.drag else { return };
+        let step = |at: usize, count: usize| {
+            if down {
+                (at + 1).min(count - 1)
+            } else {
+                at.saturating_sub(1)
             }
-            _ => {}
+        };
+        let (key, top, height) = if let Source::Person(from, m) = &d.source {
+            let zones = self.zones(nav, *from, &m.user_id);
+            let Some(at) = zones.iter().position(|z| Some(z.0) == d.keys) else {
+                return;
+            };
+            zones[step(at, zones.len())]
+        } else {
+            let Some(sort) = self.measure(nav, d.handle) else {
+                return;
+            };
+            let at = step(d.keys.unwrap_or(sort.home), sort.slots.len());
+            (at, sort.slots[at].lands, sort.tall as i32)
+        };
+        let nav = self.shell.navigation.as_mut().unwrap();
+        nav.drag.as_mut().unwrap().keys = Some(key);
+        let tall = height.min(self.geometry.rail.height as i32);
+        self.reveal_box(top + self.rail_origin(), tall);
+    }
+    /// Lets go: what was dropped moves at once and eases into its place, or
+    /// back to where it was.
+    fn end_drag(&mut self, dropped: bool, now: u64) {
+        let nav = self.shell.navigation.as_mut();
+        let Some(d) = nav.and_then(|nav| nav.drag.take()) else {
+            return;
+        };
+        let dropped = dropped && self.drag_holds(&d);
+        self.focus.pressed = None;
+        if d.keys.is_some() {
+            self.focus.focused = Some(d.handle);
         }
-        Some(r)
+        let nav = self.shell.navigation.as_ref().unwrap();
+        if let Source::Person(from, m) = &d.source {
+            let to = self.zone(nav, &d).filter(|i| dropped && i != from);
+            self.carried_onto(*from, to, m);
+        } else if let Some(mut lift) = self.lifted(nav, &d) {
+            if !dropped {
+                (lift.slot, lift.into) = (lift.sort.slots[lift.sort.home], None);
+            }
+            self.set_down(&lift, dropped, now);
+        }
+        if d.keys.is_some()
+            && let Some(c) = self.focus.focused
+        {
+            self.reveal_rail(c);
+        }
+        self.refresh();
+    }
+    /// A channel or a section let go, over its own place if it was not
+    /// dropped.
+    fn set_down(&mut self, lift: &Lift, dropped: bool, now: u64) {
+        let Some(nav) = &self.shell.navigation else {
+            return;
+        };
+        let section = matches!(lift.handle, Group(_));
+        let id = if section {
+            nav.layout.sections[lift.item()].id.clone()
+        } else {
+            nav.layout.rooms[lift.item()].id.clone()
+        };
+        let change = lift.change(nav);
+        self.shell.drag_result = Some(match lift.words(nav).filter(|_| dropped) {
+            Some((name, position, count, None)) => tr_fmt!(
+                "Upuszczono sekcję {name} na pozycji {position} z {count}.",
+                "Dropped section {name} at position {position} of {count}.",
+                "Bereich {name} auf Position {position} von {count} abgelegt."
+            ),
+            Some((name, position, count, Some(group))) => tr_fmt!(
+                "Upuszczono kanał {name} na pozycji {position} z {count} w grupie {group}.",
+                "Dropped channel {name} at position {position} of {count} in {group}.",
+                "Kanal {name} auf Position {position} von {count} in {group} abgelegt."
+            ),
+            None if section => web!("shell.sectionCancelled").into(),
+            None => web!("shell.reorderCancelled").into(),
+        });
+        if let Some(change) = change {
+            self.submit_rail_move(Request::Order(Some(change)));
+        }
+        // Into a folded group it goes unseen.
+        if lift.into.is_none()
+            && let Some((top, _)) = self.rail_span(&id)
+        {
+            self.shell.settle = Some(paint::Settle {
+                id,
+                from: lift.top - top,
+                at: now,
+            });
+        }
+    }
+    /// A person let go over the channel `to`: you join it as a click would,
+    /// anyone else is moved by the server.
+    fn carried_onto(&mut self, from: usize, to: Option<usize>, member: &people::Participant) {
+        let (Some(nav), Some(v)) = (&self.shell.navigation, &self.voice) else {
+            return;
+        };
+        // The row and the call must still name the same channel.
+        let channel = |i: usize| {
+            let room = v.rooms.get(i)?;
+            let listed = &nav.layout.rooms[nav.room(Voice(i))?];
+            (listed.id == room.id).then(|| people::Channel {
+                id: room.id.clone(),
+                name: room.name.clone(),
+            })
+        };
+        let there = to.and_then(|i| Some((i, channel(from)?, channel(i)?)));
+        let Some((i, from, to)) = there else {
+            self.shell.drag_result = Some(web!("shell.dragCancelled").into());
+            return;
+        };
+        let name = &to.name;
+        if member.user_id == self.shell.me_id {
+            self.shell.drag_result = Some(tr_fmt!(
+                "Przenosimy Cię na kanał {name}.",
+                "Moving you to channel {name}.",
+                "Sie werden in den Kanal {name} verschoben."
+            ));
+            self.activate(Voice(i));
+            return;
+        }
+        let user = &member.display_name;
+        self.shell.drag_result = Some(tr_fmt!(
+            "Upuszczono użytkownika {user} na kanale {name}.",
+            "Dropped user {user} on channel {name}.",
+            "{user} auf Kanal {name} abgelegt."
+        ));
+        let change = people::Change {
+            member: member.clone(),
+            from,
+            to: Some(to),
+        };
+        self.submit_rail_move(Request::VoiceMembers(Some(Box::new(change))));
     }
 
-    pub(crate) fn shifted_rail(&self, list: &[(Control, Rect)]) -> Option<Preview> {
-        let nav = self.shell.navigation.as_ref()?;
-        let d = nav.drag.as_ref().filter(|d| d.active)?;
-        if matches!(d.source, Source::Person(..)) {
-            return None;
-        }
-        let source = self.span(d.handle)?;
-        let h = source.height as i32;
-        let mut slot = source.y;
-        let mut gap = h;
-        if let Some(dest) = self.destination(nav, d) {
-            slot = dest.mark.y;
-            if dest.mark.height > 2 {
-                slot += 26;
-                if self.shell.collapsed.iter().any(|i| {
-                    self.rail_rect(Group(*i))
-                        .is_some_and(|r| r.y == dest.mark.y)
-                }) {
-                    gap = 0;
-                }
-            } else {
-                let target = if let Some(k) = &d.keys {
-                    k.slots[k.index].0
-                } else {
-                    self.rail_at()?.0
-                };
-                let r = self.span(target)?;
-                if slot != r.y {
-                    slot = r.y + r.height as i32;
-                }
-            }
-        }
-        let landing = slot - if slot > source.y { h } else { 0 };
-        let top = if d.keys.is_some() || self.images.reduce {
-            landing
-        } else {
-            self.pointer?.1 - d.offset
-        };
-        let mut rows = vec![];
-        let mut carried = vec![];
-        for &(c, mut r) in list {
-            if !matches!(
+    /// The rows where they are drawn while a channel or a section is
+    /// carried, for whoever reads the window instead of looking at it.
+    pub(crate) fn shifted_rail(&self, list: &[(Control, Rect)]) -> Option<Vec<(Control, Rect)>> {
+        let lift = self.rail_lift()?;
+        let origin = self.rail_origin();
+        let mut rows = list.to_vec();
+        for (c, r) in &mut rows {
+            if matches!(
                 c,
                 Group(_)
                     | Channel(_)
@@ -618,38 +838,28 @@ impl ChatScene {
                     | ThreadList(_)
                     | ThreadRow(..)
                     | Occupant(..)
+                    | ChannelCog(_)
+                    | VoiceCog(_)
                     | RailSettings(Some(_))
             ) {
-                rows.push((c, r));
-                continue;
-            }
-            if (source.y..source.y + h).contains(&r.y) {
-                r.y += top - source.y;
-                carried.push((c, r));
-            } else {
-                r.y += if r.y >= slot { gap } else { 0 } - if r.y >= source.y + h { h } else { 0 };
-                if r.intersection(self.geometry.rail).is_some() {
-                    rows.push((c, r));
-                }
+                r.y += lift.moves(r.y - origin);
             }
         }
-        rows.extend(carried);
-        Some(Preview {
-            rows,
-            rect: Rect::new(source.x, top, source.width, source.height),
-            handle: d.handle,
-            keyboard: d.keys.is_some(),
-        })
+        Some(rows)
     }
 
     pub(crate) fn dragging_rail(&self) -> bool {
-        self.shell
-            .navigation
-            .as_ref()
-            .and_then(|n| n.drag.as_ref())
-            .is_some_and(|d| d.active)
+        let nav = self.shell.navigation.as_ref();
+        nav.and_then(|n| n.drag.as_ref()).is_some_and(|d| d.active)
+    }
+    /// What the keyboard carries, which keeps its outline.
+    pub(crate) fn carried_by_keys(&self) -> Option<Control> {
+        let d = self.shell.navigation.as_ref()?.drag.as_ref()?;
+        d.keys.map(|_| d.handle)
     }
 
+    /// `.voice-occupant-overlay`: the copy of a person that follows the
+    /// pointer up and down, over everything. Their own row stays.
     pub(crate) fn paint_rail_drag(&self, s: &mut Surface) {
         let Some(nav) = &self.shell.navigation else {
             return;
@@ -657,61 +867,32 @@ impl ChatScene {
         let Some(d) = nav.drag.as_ref().filter(|d| d.active) else {
             return;
         };
-        let rail = self.geometry.rail;
-        s.with_clip(rail, |s| {
-            if let Source::Person(_, m) = &d.source {
-                let dest = self.destination(nav, d);
-                if let Some(dest) = &dest {
-                    s.border(dest.mark, 6, 2, LILAC);
-                }
-                let y = if d.keys.is_some() || self.images.reduce {
-                    dest.map(|d| d.mark.y + 32)
-                        .or_else(|| self.rail_rect(d.handle).map(|r| r.y))
-                } else {
-                    self.pointer.map(|p| p.1 - d.offset)
-                };
-                if let Some(y) = y {
-                    let r = Rect::new(rail.x + 36, y, rail.width.saturating_sub(44), 30);
-                    s.rounded(r, 6, SOFT);
-                    view::label(
-                        s,
-                        r.x + 8,
-                        y + centred(13, r.height),
-                        r.x + r.width as i32 - 8,
-                        &m.display_name,
-                        13,
-                        INK,
-                    );
-                }
+        let Source::Person(from, m) = &d.source else {
+            return;
+        };
+        let y = match d.keys {
+            Some(i) if i == *from => d.from.y,
+            Some(i) => {
+                let zones = self.zones(nav, *from, &m.user_id);
+                let at = zones.iter().find(|z| z.0 == i);
+                at.map_or(d.from.y, |z| z.1 + self.rail_origin())
             }
-        });
-        if d.keys.is_some()
-            && let Some(status) = self.rail_drag_status()
-        {
-            let y = rail.y + rail.height as i32;
-            s.fill(Rect::new(rail.x, y, rail.width, 64), PANEL);
-            view::label(
-                s,
-                rail.x + 10,
-                y + 9,
-                rail.x + rail.width as i32 - 8,
-                &status,
-                12,
-                LILAC,
-            );
-            view::label(
-                s,
-                rail.x + 10,
-                y + 30,
-                rail.x + rail.width as i32 - 8,
-                tr!(
-                    "↑↓ · Enter przenieś · Esc anuluj",
-                    "↑↓ · Enter drop · Esc cancel",
-                    "↑↓ · Enter ablegen · Esc abbrechen"
-                ),
-                12,
-                BODY,
-            );
-        }
+            None => d.from.y + self.pointer.map_or(0, |p| p.1 - d.start.1),
+        };
+        let card = Rect::new(d.from.x, y, 190, 34);
+        let tones = &self.appearance.tones;
+        s.shadow(card, 6, 8, 24, tones.elev_drawer);
+        s.rounded(card, 6, tones.surface_pop);
+        s.border(card, 6, 1, LINE);
+        view::avatar(self, s, card.x + 9, card.y + 5, 24, &m.user_id, None);
+        view::label_face(
+            s,
+            card.x + 41,
+            card.y + centred(13, card.height),
+            card.x + 181,
+            &m.display_name,
+            Face::regular(13),
+            INK,
+        );
     }
 }

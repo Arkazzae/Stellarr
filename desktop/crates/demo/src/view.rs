@@ -447,71 +447,13 @@ impl ChatScene {
         let rule = self.appearance.tones.line_subtle;
         s.fill(Rect::new(x, 51, inside, 1), rule);
         self.paint_account(s);
-        let shifted = self.shifted_rail(list);
-        let list = shifted
-            .as_ref()
-            .map_or(list, |preview| preview.rows.as_slice());
+        self.paint_rail_list(s);
         for &(c, r) in list {
-            if let Some(preview) = &shifted
-                && c == preview.handle
-            {
-                // `.drag-chosen`: lifted on the overlay with a soft shadow.
-                let rect = preview.rect;
-                s.with_clip(rail, |s| {
-                    s.shadow(rect, 6, 4, 14, Color::rgba(0, 0, 0, 115));
-                    s.rounded(rect, 6, OVER);
-                });
-            }
             match c {
                 Server(i) => self.paint_server(s, c, r, i),
                 RailSettings(None) | Manage | Invite => self.paint_header_button(s, c, r),
-                // `.rail-add`: fades in with its caption's hover.
-                RailSettings(Some(i)) => s.with_clip(rail, |s| {
-                    let shown = if self.focus.focused == Some(c) {
-                        255
-                    } else {
-                        self.rail_row(Group(i))
-                    };
-                    if shown == 0 {
-                        return;
-                    }
-                    let hover = self.rail_hover(c);
-                    self.rail_wash(s, r, 6, OVER, hover.min(shown));
-                    icon(
-                        s,
-                        if self.section_heading(i) {
-                            "gear"
-                        } else {
-                            "plus"
-                        },
-                        r.x + 4,
-                        r.y + 4,
-                        14,
-                        crate::shell::fade(self.rail_lit(DIM, INK, hover), shown),
-                    );
-                }),
-                Group(_) | VoiceGroup => s.with_clip(rail, |s| self.paint_caption(s, c, r)),
-                Events => s.with_clip(rail, |s| self.paint_events_row(s, r)),
-                ThreadList(i) => s.with_clip(rail, |s| self.paint_thread_toggle(s, c, r, i)),
-                ThreadRow(i, n) => s.with_clip(rail, |s| self.paint_thread_row(s, r, i, n)),
-                Channel(i) => s.with_clip(rail, |s| self.paint_channel(s, c, r, i)),
-                Voice(i) => s.with_clip(rail, |s| self.paint_voice(s, c, r, i)),
-                ChannelCog(_) | VoiceCog(_) => s.with_clip(rail, |s| self.paint_cog(s, c, r)),
-                RailMenu(_) => {}
-                Occupant(..) => {}
                 Social | Directory | Launch(_) => self.paint_column_tile(s, c, r),
                 _ => continue,
-            }
-            if let Some(preview) = &shifted
-                && preview.keyboard
-                && preview.handle == c
-            {
-                let mut focus = r;
-                if matches!(c, Channel(_)) {
-                    focus.width = focus.width.saturating_sub(30);
-                }
-                focus.height = focus.height.min(32);
-                s.with_clip(rail, |s| s.border(focus, 6, 2, LILAC));
             }
             self.rail_focus(s, c, r);
         }

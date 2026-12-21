@@ -418,11 +418,15 @@ impl ChatScene {
         self.field_notice(&place, "");
         self.send_later(place, chips, words, op);
     }
+    /// The number of the next operation whose answer comes back under one.
+    pub(crate) fn next_tag(&mut self) -> u64 {
+        self.timing.tag += 1;
+        self.timing.tag
+    }
     /// Sends `op` under a new number and keeps what it took from the field
     /// at `place` until its answer comes back under that number.
     fn send_later(&mut self, place: Place, chips: Vec<u64>, words: String, op: Op) {
-        self.timing.tag += 1;
-        let tag = self.timing.tag;
+        let tag = self.next_tag();
         let room = place.room;
         self.timing.out = Some(Out {
             tag,

@@ -179,16 +179,6 @@ impl ChatScene {
             _ => s.rounded(r, radius, fade(self.rail_tone(c), level)),
         }
     }
-    /// `--accent-quiet`, the outline of most focused controls: the accent
-    /// 18% (30% on light themes) toward black in oklab.
-    fn rail_accent_quiet(&self) -> Color {
-        let black = Color::rgb(0, 0, 0);
-        mix(
-            self.rail_tone(BRAND),
-            black,
-            if self.appearance.light() { 97 } else { 61 },
-        )
-    }
     /// The web's `--elev-pop` at `level` out of 255 while its card fades in.
     pub(crate) fn rail_pop_shadow(&self, s: &mut Surface, r: Rect, radius: u32, level: u8) {
         s.shadow(
@@ -234,7 +224,7 @@ impl ChatScene {
         let color = if accent {
             self.rail_tone(BRAND)
         } else {
-            self.rail_accent_quiet()
+            self.appearance.tones.accent_quiet
         };
         s.border(ring, (radius as i32 + out).max(0) as u32, 2, color);
     }
@@ -248,7 +238,9 @@ impl ChatScene {
     /// inside the row, the toggles' and seats' just outside, the rest the
     /// page's default two pixels out.
     pub(crate) fn rail_focus(&self, s: &mut Surface, c: Control, r: Rect) {
-        if self.shell_focus() != Some(c) || self.dragging_rail() {
+        // What the pointer carries has no outline, what keys carry keeps it.
+        let hidden = self.dragging_rail() && self.carried_by_keys() != Some(c);
+        if self.shell_focus() != Some(c) || hidden {
             return;
         }
         let rail = self.geometry.rail;
@@ -261,7 +253,7 @@ impl ChatScene {
                 s.with_clip(rail, |s| self.rail_focus_ring(s, r, 6, 1, true))
             }
             Group(_) | VoiceGroup => {
-                let caption = Rect::new(r.x, r.y + 2, r.width, 22);
+                let caption = rows::caption_box(r);
                 s.with_clip(rail, |s| self.rail_focus_ring(s, caption, 6, 2, false));
             }
             RailSettings(Some(_)) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) => {
