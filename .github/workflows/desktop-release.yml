@@ -1,0 +1,105 @@
+name: Desktop release
+
+# A desktop-vX.Y.Z tag builds the packages from the tagged commit, without the
+# shared Rust cache, and opens a draft release with the AppImage, the Windows
+# installer and portable ZIP, and SHA256SUMS. The draft stays unpublished
+# until the owner reads it and publishes it by hand. Every crate in desktop/
+# must carry version X.Y.Z, and desktop/releases/X.Y.Z.md holds the notes.
+# A tag that already has a release, a draft included, fails instead of
+# replacing its files: raise the versions and push a new tag.
+on:
+  push:
+    tags: ["desktop-v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Match the tag to the crate versions and the release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#desktop-v}
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not desktop-vX.Y.Z."
+            exit 1
+          fi
+          status=0
+          for manifest in desktop/crates/*/Cargo.toml; do
+            found=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
+            if [[ $found != "$version" ]]; then
+              echo "::error file=$manifest::The crate is at ${found:-no version}, the tag at $version."
+              status=1
+            fi
+          done
+          if [[ ! -s desktop/releases/$version.md ]]; then
+            echo "::error::desktop/releases/$version.md, the release notes, is missing."
+            status=1
+          fi
+          exit "$status"
+
+  packages:
+    needs: check
+    uses: ./.github/workflows/desktop-packages.yml
+    with:
+      release: true
+
+  draft:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Stellarr-*-x64
+          path: built
+      - name: Collect the three packages and sum them
+        run: |
+          mkdir release
+          cp built/Stellarr-Linux-x64/Stellarr-x86_64.AppImage \
+            built/Stellarr-Windows-x64/Stellarr-Setup-x64.exe \
+            built/Stellarr-Windows-x64/Stellarr-Portable-x64.zip release/
+          cd release
+          sha256sum Stellarr-x86_64.AppImage Stellarr-Setup-x64.exe Stellarr-Portable-x64.zip > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: release/Stellarr-*
+      - name: Open the draft release
+        run: |
+          version=${TAG#desktop-v}
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .html_url")
+          if [[ -n $existing ]]; then
+            echo "::error::$TAG already has a release: $existing. Its files stay as they are; raise the versions and push a new tag."
+            exit 1
+          fi
+          # The server releases keep the Latest label; publishing the draft
+          # can move it.
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false \
+            --title "Stellarr Desktop $version" --notes-file "desktop/releases/$version.md" \
+            release/Stellarr-x86_64.AppImage release/Stellarr-Setup-x64.exe \
+            release/Stellarr-Portable-x64.zip release/SHA256SUMS
+          echo "Draft release for $TAG is ready for review on the Releases page." >> "$GITHUB_STEP_SUMMARY"
