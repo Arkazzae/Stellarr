@@ -556,7 +556,6 @@ impl ChatScene {
         let mut list = Vec::new();
         if !self.shell.drawer && !self.overlay() {
             self.header_controls(&mut list);
-            self.strip_controls(&mut list);
             if self.shell.search {
                 list.push((Query, g.query));
                 list.push((Prev, Rect::new(end - 106, TOP + 4, 30, 30)));

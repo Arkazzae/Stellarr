@@ -1,12 +1,13 @@
 //! The call in progress above the account row, as on the web: who else is in
-//! it, where, how it goes, then the controls in the bar's two groups. While
-//! the rail is hidden a one-line strip keeps the status and the way out.
+//! it, where, how it goes, then the controls in the bar's two groups. Below
+//! 768 px it sits in the drawer with the rail, and the conversation keeps
+//! its full height, as the web's does.
 use super::menus::Menu;
 use super::*;
 use stellarr_client::voice::{Controller, Quality};
 use stellarr_ui::icons::draw as icon;
 
-/// One control of the dock, the strip or the call's bar.
+/// One control of the dock or the call's bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Call {
     Mic,
@@ -17,8 +18,6 @@ pub(crate) enum Call {
     Hang,
     /// The status line, the way to the call's own view.
     Status,
-    /// Stops outbound video and shared system audio.
-    Stop,
     /// A caret or More: opens or closes that panel.
     Menu(Menu),
     /// A row of a quality panel; see `menus::pick`.
@@ -37,7 +36,6 @@ const WARN: Color = rgb(232, 179, 76);
 const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 40);
 const DOCK: u32 = 96;
 const DOCK_COARSE: u32 = 176;
-pub(crate) const STRIP: u32 = 42;
 
 /// The call's clock, read once per tick so painting never asks the time.
 #[derive(Default)]
@@ -66,7 +64,6 @@ impl Call {
             Call::Board => web!("voice.soundboard"),
             Call::Hang => web!("voiceBar.disconnect"),
             Call::Status => web!("shell.returnToChannel"),
-            Call::Stop => tr!("Zatrzymaj nadawanie", "Stop sending", "Senden beenden"),
             Call::Menu(m) => m.label(),
             Call::Pick(id) => super::menus::pick_label(id),
             Call::More(id) => super::menus::action_label(id),
@@ -151,17 +148,6 @@ impl ChatScene {
     }
     pub(crate) fn dock_height(&self) -> u32 {
         self.dock_height_at(self.geometry.w)
-    }
-    /// The strip above the conversation, only where the rail is a drawer.
-    pub(crate) fn voice_strip_at(&self, w: u32) -> u32 {
-        if self.in_call().is_some() && w < 768 {
-            STRIP
-        } else {
-            0
-        }
-    }
-    pub(crate) fn voice_strip(&self) -> u32 {
-        self.voice_strip_at(self.geometry.w)
     }
     pub(super) fn dock_rect(&self) -> Rect {
         let r = self.geometry.rail;
@@ -253,39 +239,7 @@ impl ChatScene {
                 .map(|(c, r)| (Control::Call(c), r)),
         );
     }
-    /// The strip's controls: status, a capture stop, microphone, sound and hang up.
-    pub(crate) fn strip_controls(&self, list: &mut Vec<(Control, Rect)>) {
-        let Some(v) = self.in_call() else { return };
-        if self.voice_strip() == 0 {
-            return;
-        }
-        let g = &self.geometry;
-        let y = g.viewport.y - STRIP as i32 + 4;
-        let mut x = g.end() - 8;
-        let mut add = |c: Call, w: u32| {
-            x -= w as i32;
-            list.push((Control::Call(c), Rect::new(x, y, w, 34)));
-            x -= 4;
-        };
-        add(Call::Hang, 40);
-        if v.connected {
-            add(Call::Sound, 34);
-            add(Call::Mic, 34);
-            if v.source().is_some() {
-                add(Call::Stop, 58);
-            }
-        }
-        list.push((
-            Control::Call(Call::Status),
-            Rect::new(
-                g.viewport.x + 4,
-                y,
-                (x - g.viewport.x - 4).max(0) as u32,
-                34,
-            ),
-        ));
-    }
-    /// Pressing a control of the dock, the strip or the bar.
+    /// Pressing a control of the dock or the bar.
     pub(crate) fn call_action(&mut self, c: Call) {
         if let Call::Fix(fix) = c {
             return self.problem_action(fix);
@@ -318,7 +272,6 @@ impl ChatScene {
             _ if !v.connected => {}
             Call::Mic => v.mute(),
             Call::Sound => v.deafen(),
-            Call::Stop => v.capture(None),
             // Capture keeps its consent: a private preview first, a confirmed share.
             Call::Camera if v.camera() => v.stop(Source::Camera),
             Call::Screen if v.sharing() => v.stop(Source::Screen),
@@ -537,46 +490,6 @@ impl ChatScene {
             s.border(b, 10, 1, LILAC);
         }
     }
-    pub(crate) fn paint_strip(&self, s: &mut Surface) {
-        let Some(v) = self.in_call() else { return };
-        if self.voice_strip() == 0 {
-            return;
-        }
-        let g = &self.geometry;
-        let r = Rect::new(
-            g.viewport.x,
-            g.viewport.y - STRIP as i32,
-            g.viewport.width,
-            STRIP,
-        );
-        s.fill(r, PANEL);
-        s.fill(Rect::new(r.x, r.y + STRIP as i32 - 1, r.width, 1), LINE);
-        let mut list = vec![];
-        self.strip_controls(&mut list);
-        for (c, b) in list {
-            let Control::Call(c) = c else { continue };
-            match c {
-                Call::Status => self.paint_status(s, v, b),
-                Call::Stop => {
-                    s.rounded(b, 9, rgb(160, 44, 55));
-                    label(
-                        s,
-                        b.x + (b.width as i32 - width("STOP", 14) as i32) / 2,
-                        b.y + 8,
-                        b.x + b.width as i32,
-                        "STOP",
-                        14,
-                        INK,
-                    );
-                    if self.focus.focused == Some(Control::Call(c)) {
-                        s.border(b, 9, 1, LILAC);
-                    }
-                }
-                Call::Hang => self.paint_hang(s, b, 16),
-                _ => self.call_button(s, v, c, b, 16),
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -602,20 +515,24 @@ pub(super) mod tests {
         }
     }
     #[test]
-    fn voice_dock_sits_above_the_account_row_and_strip_only_without_rail() {
+    fn voice_dock_sits_above_the_account_row_or_in_the_drawer() {
         for w in [1280, 680, 320] {
             let mut scene = call(w, 800);
             let g = &scene.geometry;
+            // The conversation keeps its full height at every width.
+            assert_eq!(g.viewport.y, TOP);
             if w >= 768 {
-                assert_eq!(scene.voice_strip(), 0);
-                assert_eq!(g.viewport.y, TOP);
                 let d = scene.dock_rect();
                 assert_eq!(d.y + d.height as i32, 800 - 78);
                 assert_eq!(g.rail.y + g.rail.height as i32, d.y);
             } else {
-                assert_eq!(scene.voice_strip(), STRIP);
-                assert_eq!(g.viewport.y, TOP + STRIP as i32);
                 assert_eq!(scene.dock_height(), 0);
+                assert!(
+                    !scene
+                        .controls()
+                        .iter()
+                        .any(|(c, _)| matches!(c, Control::Call(_)))
+                );
                 scene.activate(Menu);
                 assert_eq!(scene.dock_height(), DOCK);
                 assert!(scene.voice_overlay().is_none());
@@ -636,7 +553,7 @@ pub(super) mod tests {
                 }
             }
             scene.leave_voice();
-            assert_eq!(scene.dock_height() + scene.voice_strip(), 0);
+            assert_eq!(scene.dock_height(), 0);
             assert!(
                 !scene
                     .controls()
@@ -678,17 +595,23 @@ pub(super) mod tests {
         assert!(scene.voice.as_ref().unwrap().current.is_none());
     }
     #[test]
-    fn voice_strip_keeps_stop_and_opens_the_stage_from_its_status() {
+    fn voice_phone_window_reaches_mute_sound_and_hang_up_in_the_drawer() {
         let mut scene = call(320, 700);
+        scene.activate(Menu);
         press(&mut scene, Call::Mic);
         assert!(!scene.voice.as_ref().unwrap().muted);
+        press(&mut scene, Call::Sound);
+        assert!(scene.voice.as_ref().unwrap().deaf);
+        press(&mut scene, Call::Sound);
+        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+        press(&mut scene, Call::Screen);
+        assert!(scene.voice.as_ref().unwrap().source().is_none());
         press(&mut scene, Call::Status);
         assert!(scene.stage_panel());
-        scene.media_action(Camera);
         scene.event(Event::Key(Key::Escape), 0);
-        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
-        press(&mut scene, Call::Stop);
-        assert!(scene.voice.as_ref().unwrap().source().is_none());
+        scene.activate(Menu);
+        press(&mut scene, Call::Hang);
+        assert!(scene.voice.as_ref().unwrap().current.is_none());
     }
     #[test]
     fn voice_status_name_ellipsizes_within_its_space() {
@@ -777,7 +700,7 @@ pub(super) mod tests {
         file.flush().unwrap();
     }
     #[test]
-    #[ignore = "writes synthetic dock and strip snapshots to STELLARR_PREVIEW_DIR"]
+    #[ignore = "writes synthetic dock snapshots to STELLARR_PREVIEW_DIR"]
     fn voice_dock_preview() {
         use crate::language::{Locale, sign_in};
         for (w, h) in [(1280, 800), (680, 680), (320, 700)] {
@@ -787,11 +710,10 @@ pub(super) mod tests {
             scene.call_tick(0);
             scene.call_tick(83_000);
             shot(&scene, "dock-muted");
-            press(&mut scene, Call::Mic);
             if w < 768 {
-                shot(&scene, "strip-open");
                 scene.activate(Menu);
             }
+            press(&mut scene, Call::Mic);
             shot(&scene, "dock-open");
             scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
             scene.voice.as_mut().unwrap().deafen();

@@ -651,6 +651,7 @@ mod tests {
     #[test]
     fn voice_consent_keyboard_and_stop() {
         let mut scene = call(320, 300);
+        scene.activate(Menu);
         enter(&mut scene, Control::Call(Call::Status));
         enter(&mut scene, Share);
         assert!(scene.shell.share_warning);
@@ -677,10 +678,12 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().sharing_audio());
         assert_eq!(scene.voice.as_ref().unwrap().source(), Some(Source::Screen));
         scene.event(Event::Key(Key::Escape), 0);
+        // The drawer's dock stops the share, its system sound with it.
+        scene.activate(Menu);
         let stop = scene
             .controls()
             .into_iter()
-            .find(|b| b.0 == Control::Call(Call::Stop))
+            .find(|b| b.0 == Control::Call(Call::Screen))
             .unwrap()
             .1;
         assert!(stop.x >= 0);
@@ -689,6 +692,7 @@ mod tests {
         }
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());
+        scene.activate(Menu);
         enter(&mut scene, Control::Call(Call::Status));
         enter(&mut scene, Share);
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());

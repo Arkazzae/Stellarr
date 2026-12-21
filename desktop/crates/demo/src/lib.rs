@@ -241,9 +241,6 @@ impl ChatScene {
             self.shell.search,
             self.room().mode.is_some(),
         );
-        let inset = self.voice_strip_at(width);
-        next.viewport.y += inset as i32;
-        next.viewport.height = next.viewport.height.saturating_sub(inset);
         // The call's dock sits between the room list and the account row.
         next.rail.height = next.rail.height.saturating_sub(self.dock_height_at(width));
         next.compact_actions = self.live.is_some() && width < 768;

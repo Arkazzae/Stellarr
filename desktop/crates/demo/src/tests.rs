@@ -490,7 +490,9 @@ fn voice_pointer_controls_and_compact_drawer() {
     press(&mut scene, Call(shell::Call::Sound));
     assert!(scene.voice.as_ref().is_some_and(|v| v.deaf && v.muted));
     scene.resize(420, 620);
-    assert_eq!(scene.geometry.viewport.y, TOP + 42);
+    // A phone-sized window keeps the conversation whole; the drawer has the dock.
+    assert_eq!(scene.geometry.viewport.y, TOP);
+    scene.activate(Menu);
     press(&mut scene, Call(shell::Call::Sound));
     assert!(scene.voice.as_ref().is_some_and(|v| !v.deaf && v.muted));
     press(&mut scene, Call(shell::Call::Hang));

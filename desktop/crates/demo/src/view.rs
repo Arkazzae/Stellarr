@@ -725,7 +725,6 @@ impl ChatScene {
                 icon(s, "warning", end - 125, 62, 18, RED)
             }
         }
-        self.paint_strip(s);
         self.draw_messages(s);
         self.paint_latest(s, list.iter().find(|(c, _)| *c == Latest).map(|&(_, r)| r));
         self.draw_typing(s);
