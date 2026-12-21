@@ -3355,3 +3355,129 @@ fn invite_rows_copy_and_revoke_as_on_the_web() {
     assert!(labels.contains(&web!("settings.revoke").to_owned()));
     assert!(!labels.contains(&web!("common.inviteFriends").to_owned()));
 }
+
+#[test]
+fn a_reader_has_the_sheet_alone_and_acts_only_inside_it() {
+    use crate::accessibility::{Snapshot, Target as Access};
+    use accesskit::{Action as Ask, Role};
+    let tree = |s: &ChatScene| Snapshot::new(1., None, Some(s));
+    let opens: [fn(&mut ChatScene); 8] = [
+        |s| assert!(s.open_server_settings(Pane::Overview)),
+        |s| assert!(s.open_channel_settings("c1")),
+        |s| assert!(s.open_section_settings("g1")),
+        |s| assert!(s.open_channel_create("text", None)),
+        |s| assert!(s.open_section_create()),
+        |s| assert!(s.open_invite()),
+        |s| s.open_discover(),
+        |s| s.open_new_server(),
+    ];
+    for open in opens {
+        let mut s = scene(1280, 800, ADMIN, "me");
+        // What a reader held before the sheet opened.
+        let before = tree(&s);
+        let field = before
+            .items
+            .iter()
+            .find(|i| *i.target() == Access::Shell(crate::shell::Control::Input))
+            .unwrap();
+        open(&mut s);
+        if let Some(Action::Chat(0, Op::Admin(Request::Sheet))) = s.take_action() {
+            s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+        }
+        let scope = s.sheet.scope.clone();
+        assert!(s.sheet.open, "{scope:?}");
+        let t = tree(&s);
+        assert_eq!(t.items[0].node.role(), Role::Dialog, "{scope:?}");
+        assert!(
+            t.items.iter().all(|i| !matches!(
+                i.target(),
+                Access::Shell(_)
+                    | Access::Message(_)
+                    | Access::Panel(_)
+                    | Access::Social(_)
+                    | Access::Activity(_)
+            )),
+            "{scope:?}"
+        );
+        let stops: Vec<_> = t
+            .items
+            .iter()
+            .filter(|i| matches!(i.target(), Access::SheetStop(_)))
+            .collect();
+        assert!(!stops.is_empty(), "{scope:?}");
+        for stop in &stops {
+            let role = stop.node.role();
+            assert!(
+                stop.node.label().is_some_and(|l| !l.trim().is_empty()),
+                "{scope:?} {role:?} has no name"
+            );
+            // Enter in a field saves, joins or creates: no click there.
+            if matches!(
+                role,
+                Role::TextInput | Role::MultilineTextInput | Role::SearchInput
+            ) {
+                assert!(!stop.node.supports_action(Ask::Click), "{scope:?}");
+            }
+        }
+        // The keyboard's place in the sheet is the reader's.
+        s.event(Event::Tab { reverse: false }, 0);
+        let focused: Vec<_> = tree(&s).items.into_iter().filter(|i| i.focused).collect();
+        assert_eq!(focused.len(), 1, "{scope:?}");
+        // A control behind the sheet takes no focus, so no click follows.
+        assert!(!field.focus(None, Some(&mut s)), "{scope:?}");
+        assert_eq!(s.focus.focused, Some(crate::shell::Control::Input));
+        // The sheet's own close, reached and pressed by the reader.
+        let close = stops
+            .iter()
+            .find(|i| i.node.label() == Some(web!("common.close")))
+            .unwrap_or_else(|| panic!("{scope:?} has no close"));
+        assert!(close.focus(None, Some(&mut s)));
+        assert_eq!(s.sheet.focus, Some(Hit::Close));
+        s.event(Event::Key(Key::Enter), 0);
+        assert!(!s.sheet.open, "{scope:?}");
+        assert!(
+            tree(&s)
+                .items
+                .iter()
+                .any(|i| *i.target() == Access::Shell(crate::shell::Control::Input)),
+            "{scope:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reader_in_a_delete_question_cannot_confirm_it_from_behind() {
+    use crate::accessibility::{Snapshot, Target as Access};
+    use accesskit::Role;
+    let tree = |s: &ChatScene| Snapshot::new(1., None, Some(s));
+    let mut s = scene(1280, 800, ADMIN, "me");
+    let before = tree(&s);
+    assert!(s.open_channel_settings("c1"));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    click(&mut s, Hit::Delete);
+    // The question is read, with its two answers and nothing under it.
+    let t = tree(&s);
+    assert!(t.items.iter().any(|i| i.node.role() == Role::AlertDialog));
+    let answers: Vec<_> = t
+        .items
+        .iter()
+        .filter(|i| matches!(i.target(), Access::SheetStop(_)))
+        .map(|i| i.node.label().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    while s.sheet.focus != Some(Hit::Yes) {
+        s.event(Event::Tab { reverse: false }, 0);
+    }
+    // Everything a reader held before the sheet opened is refused, so the
+    // click that would follow never becomes the sheet's Enter.
+    for item in &before.items {
+        assert!(!item.focus(None, Some(&mut s)));
+    }
+    assert!(s.take_action().is_none());
+    assert_eq!(s.sheet.focus, Some(Hit::Yes));
+    assert!(s.sheet.confirm.is_some());
+}

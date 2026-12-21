@@ -4,6 +4,7 @@
 //! client operations as the member menu and the list dialogs, and the API
 //! checks permissions and role hierarchy again.
 use super::*;
+mod access;
 mod bot_pane;
 mod directory;
 mod frame;

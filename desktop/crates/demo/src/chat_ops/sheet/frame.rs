@@ -449,7 +449,7 @@ impl ChatScene {
         )
     }
     /// The save bar's two buttons; a create dialog cancels and creates.
-    fn bar_labels(&self) -> (&'static str, &'static str) {
+    pub(super) fn bar_labels(&self) -> (&'static str, &'static str) {
         if self.sheet.scope.creates() {
             (web!("common.cancel"), self.create_footer().1)
         } else {
@@ -1901,23 +1901,7 @@ impl ChatScene {
                     (Some(i), true) => (i + n - 1) % n,
                 };
                 let (r, h, scrolls) = order[next].clone();
-                if let Hit::Nav(_) = h {
-                    self.sheet.strip = -1;
-                }
-                self.sheet.focus = Some(h);
-                if scrolls {
-                    let (top, bottom) = (
-                        f.body.y + 8,
-                        f.body.y + f.body.height as i32
-                            - f.save.map_or(16, |s| s.height as i32 + 32),
-                    );
-                    if r.y < top {
-                        self.sheet.scroll = (self.sheet.scroll - (top - r.y)).max(0);
-                    } else if r.y + r.height as i32 > bottom {
-                        self.sheet.scroll =
-                            (self.sheet.scroll + (r.y + r.height as i32 - bottom)).min(f.max);
-                    }
-                }
+                self.reach_sheet_stop(&f, r, h, scrolls);
             }
             Event::Key(Key::Escape) => self.sheet_close_requested(),
             Event::Key(Key::Enter | Key::Submit) => match self.sheet.focus.clone() {
@@ -1962,6 +1946,26 @@ impl ChatScene {
                 self.sheet.scroll = (self.sheet.scroll + f.body.height as i32 - 80).min(f.max)
             }
             _ => {}
+        }
+    }
+    /// Focuses a control, from Tab or assistive technology, and scrolls the
+    /// pane to show it.
+    pub(super) fn reach_sheet_stop(&mut self, f: &Frame, r: Rect, h: Hit, scrolls: bool) {
+        if let Hit::Nav(_) = h {
+            self.sheet.strip = -1;
+        }
+        self.sheet.focus = Some(h);
+        if scrolls {
+            let (top, bottom) = (
+                f.body.y + 8,
+                f.body.y + f.body.height as i32 - f.save.map_or(16, |s| s.height as i32 + 32),
+            );
+            if r.y < top {
+                self.sheet.scroll = (self.sheet.scroll - (top - r.y)).max(0);
+            } else if r.y + r.height as i32 > bottom {
+                self.sheet.scroll =
+                    (self.sheet.scroll + (r.y + r.height as i32 - bottom)).min(f.max);
+            }
         }
     }
     fn sheet_area(&self, i: usize) -> bool {

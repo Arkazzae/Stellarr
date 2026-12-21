@@ -308,6 +308,8 @@ macro_rules! web {
     ("channel.hideAfterInactivity") => { tr!("Ukryj po nieaktywności", "Hide after inactivity", "Nach Inaktivität ausblenden") };
     ("channel.hideAfterInactivityDetail") => { tr!("Cichy kanał znika z railu, dopóki ktoś się w nim nie odezwie. Nieprzeczytane zawsze go przywracają.", "A quiet channel disappears from the rail until someone speaks in it. Unread messages always bring it back.", "Ein ruhiger Kanal verschwindet aus der Schiene, bis jemand darin spricht. Ungelesene Nachrichten bringen sie immer zurück.") };
     ("channel.lowercaseAndHyphens") => { tr!("Małe litery i myślniki.", "Lowercase letters and hyphens.", "Kleinbuchstaben und Bindestriche.") };
+    ("channel.makeText") => { tr!("Zmień na kanał tekstowy", "Make it a text channel", "Machen Sie es zu einem Textkanal") };
+    ("channel.makeVoice") => { tr!("Zmień na kanał głosowy", "Make it a voice channel", "Machen Sie es zu einem Sprachkanal") };
     ("channel.muteNotifications") => { tr!("Wycisz powiadomienia kanału", "Mute channel notifications", "Kanalbenachrichtigungen stummschalten") };
     ("channel.muteNotificationsDetail") => { tr!("Kanał i licznik nieprzeczytanych pozostaną widoczne, ale nowe wiadomości nie odtworzą dźwięku.", "The channel and unread count stay visible, but new messages will not play a sound.", "Der Kanal und die ungelesene Zählung bleiben sichtbar, aber neue Nachrichten werden keinen Ton abspielen.") };
     ("channel.name") => { tr!("Nazwa", "Name", "Name") };

@@ -36,6 +36,10 @@ pub(super) enum Target {
     /// A step of a security change over the sheet, and its control by position.
     SecurityStep,
     SecurityStepControl(usize),
+    /// Server, channel or section settings or one of their dialogs, and a
+    /// control of it by its place in the Tab order.
+    ServerSheet,
+    SheetStop(usize),
 }
 
 #[derive(PartialEq)]
@@ -159,6 +163,10 @@ impl Item {
     pub fn focus(&self, login: Option<&mut Login>, chat: Option<&mut ChatScene>) -> bool {
         match (&self.target, login, chat) {
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
+            (Target::SheetStop(k), None, Some(chat)) => return chat.server_sheet_focus(*k),
+            // Nothing behind the sheet takes a reader's focus, or the click
+            // that follows it, while the sheet holds the input.
+            (_, None, Some(chat)) if chat.server_sheet_in_front() => return false,
             (Target::MenuStop(k), None, Some(chat)) => return chat.menu_focus(*k),
             (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
             (Target::SecurityStepControl(k), None, Some(chat)) => {
@@ -421,6 +429,11 @@ impl ChatScene {
             && self.banner().is_none()
         {
             return self.accessible_settings(tree);
+        }
+        // Server, channel and section settings and their dialogs are all
+        // there is while their events reach them.
+        if self.server_sheet_in_front() {
+            return self.accessible_server_sheet(tree);
         }
         if matches!(layer, ActivityLayer::Room | ActivityLayer::Beside) {
             self.accessible_activity(tree);
