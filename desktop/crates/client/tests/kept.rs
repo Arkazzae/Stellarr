@@ -1,18 +1,23 @@
 //! The web's "keep me signed in" through the public client, against a
 //! stand-in instance over real HTTP and WebSocket connections: a kept session
 //! opens the next run, one not kept asks again, and signing out, the hub
-//! closing with 4401 or the server refusing a kept session deletes it.
+//! closing with 4401 or the server refusing a kept session deletes it. The
+//! drafts written in a session last as long as it does.
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
+        Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
-use stellarr_client::{Access, Client, Command, Credentials, Event, Recovery};
+use stellarr_client::{
+    Access, Client, Command, Credentials, Event, Recovery,
+    drafts::{self, Draft, News, Place},
+};
 use tokio_tungstenite::tungstenite::{
     Message, WebSocket, accept_hdr,
     handshake::server::{Request, Response},
@@ -347,8 +352,17 @@ fn restart(stand: &Stand, refuse: bool) -> bool {
     }
 }
 
+/// One test at a time: a device has one session, and one keeper of drafts.
+fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[test]
 fn a_session_kept_by_choice_opens_the_next_run() {
+    let _alone = alone();
     let stand = Stand::new();
     // Without the choice the next start asks again.
     drop(signed_in(&stand, false));
@@ -364,6 +378,7 @@ fn a_session_kept_by_choice_opens_the_next_run() {
 
 #[test]
 fn signing_out_or_the_hub_ending_the_session_deletes_it() {
+    let _alone = alone();
     let stand = Stand::new();
     let (client, rx, hubs) = signed_in(&stand, true);
     assert!(client.command(Command::Logout));
@@ -392,4 +407,102 @@ fn signing_out_or_the_hub_ending_the_session_deletes_it() {
     );
     drop((client, hubs));
     assert!(!restart(&stand, false));
+}
+
+/// The next word of the drafts' keeper.
+fn heard() -> News {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        if let Some(news) = drafts::news() {
+            return news;
+        }
+        assert!(Instant::now() < deadline, "the keeper says nothing");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+/// The ticket of the sign-in that just happened and what is kept for it.
+fn opened() -> (u64, Vec<String>) {
+    let News::Kept {
+        ticket,
+        user,
+        drafts,
+    } = heard()
+    else {
+        panic!("not a sign-in")
+    };
+    assert_eq!(user, "user");
+    let mut words: Vec<_> = drafts.iter().map(|(_, d)| d.text.to_string()).collect();
+    words.sort();
+    (ticket, words)
+}
+fn write(ticket: u64) {
+    let place = |server: &str| Place::Channel {
+        server: server.into(),
+        channel: "general".into(),
+        thread: None,
+    };
+    for (place, text) in [
+        (place("srv"), "here"),
+        (place("other"), "there"),
+        (Place::Direct("dm".into()), "to you"),
+    ] {
+        let draft = Draft {
+            text: text.to_owned().into(),
+            ..Draft::default()
+        };
+        drafts::save(ticket, place, Some(draft));
+    }
+}
+
+#[test]
+fn drafts_last_as_long_as_the_session_they_were_written_in() {
+    let _alone = alone();
+    // What the other tests' sign-ins would have said went nowhere.
+    drafts::start(|| {});
+    let stand = Stand::new();
+    let run = signed_in(&stand, true);
+    let (ticket, none) = opened();
+    assert!(none.is_empty());
+    write(ticket);
+    drop(run);
+    // The session opens again, with everything written in it.
+    assert!(restart(&stand, false));
+    assert_eq!(opened().1, ["here", "there", "to you"]);
+    // A server lost takes its own drafts, one not on screen too.
+    let (client, rx, mut hubs) = signed_in(&stand, true);
+    opened();
+    let lost = json!({"type":"event","name":"ServerAccessRevoked","data":{"serverId":"other"}});
+    hubs[0].send(Message::text(lost.to_string())).unwrap();
+    assert!(matches!(heard(), News::Lost(server) if server == "other"));
+    drop((client, rx, hubs));
+    assert!(restart(&stand, false));
+    assert_eq!(opened().1, ["here", "to you"]);
+    // A session the server no longer takes ends them all.
+    assert!(!restart(&stand, true));
+    let (client, rx, _hubs) = signed_in(&stand, true);
+    let (ticket, none) = opened();
+    assert!(none.is_empty());
+    // So does signing out.
+    write(ticket);
+    assert!(client.command(Command::Logout));
+    served_until(&stand, false, &client, &rx, |e| {
+        matches!(e, Event::Ended(_))
+    });
+    let (client, rx, mut hubs) = signed_in(&stand, true);
+    let (ticket, none) = opened();
+    assert!(none.is_empty());
+    // And the server ending the session under the app.
+    write(ticket);
+    hubs[0]
+        .close(Some(CloseFrame {
+            code: CloseCode::from(4401),
+            reason: "".into(),
+        }))
+        .unwrap();
+    let _ = hubs[0].flush();
+    served_until(&stand, false, &client, &rx, |e| {
+        matches!(e, Event::Ended(_))
+    });
+    let _run = signed_in(&stand, true);
+    assert!(opened().1.is_empty());
 }

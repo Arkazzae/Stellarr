@@ -4,6 +4,7 @@ pub mod attention;
 mod auth;
 pub use auth::{Access, CODE_SENT, Enroll, Enrollment, Qr, Recovery, Way, WayKind};
 pub mod chat_ops;
+pub mod drafts;
 mod e2ee;
 pub use e2ee::keep_on_device;
 pub mod encryption;

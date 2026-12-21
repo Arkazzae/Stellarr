@@ -45,6 +45,7 @@ pub async fn run(
         Err(error) if restoring && error != NETWORK => {
             if error == SESSION {
                 crate::kept::forget(&api.origin).await;
+                crate::drafts::forget(&api.origin).await;
             }
             let facts = crate::entry::facts(&api.client, &api.origin).await?;
             out.emit(Event::Recovery(crate::Recovery::Instance(facts)))
@@ -59,6 +60,7 @@ pub async fn run(
     } else {
         crate::kept::signed_in(&api, keep).await;
     }
+    crate::drafts::open(&api.origin, &data.user.id, keep);
     let mut kept = api.cookie.clone();
     let mut selected = None;
     // Calls run on a thread of their own, so the chat never holds up a frame.
@@ -117,6 +119,7 @@ pub async fn run(
             user_id: data.user.id,
             channel_id: ids.first().cloned().unwrap_or_default(),
         };
+        crate::drafts::enter(&api.origin, &api.server);
         let pruned = retain(dir.as_deref(), &scope, &ids);
         if ids.is_empty() && pruned.is_err() {
             return Err(DISK_ERROR);
@@ -203,11 +206,12 @@ pub async fn run(
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
         };
-        // An ended session takes this device's encryption keys and its kept
-        // session with it.
+        // An ended session takes this device's encryption keys, its kept
+        // session and its drafts with it.
         if matches!(result, Err(SESSION)) {
             chat.vault.forget().await;
             crate::kept::forget(&chat.api.origin).await;
+            crate::drafts::forget(&chat.api.origin).await;
         }
         if matches!(result, Err(ACCESS | SESSION))
             && retain(chat.dir.as_deref(), chat.cache.scope(), &[]).is_err()
@@ -671,6 +675,12 @@ impl Chat<'_> {
     }
 
     async fn event(&mut self, name: &str, data: Value, joined: bool) -> ResultWire<()> {
+        // Told of every server, not only the one shown.
+        if name == "ServerAccessRevoked"
+            && let Some(server) = data["serverId"].as_str()
+        {
+            crate::drafts::lose_server(&self.api.origin, server);
+        }
         if data
             .get("serverId")
             .is_some_and(|id| id != &self.api.server)
@@ -1670,10 +1680,11 @@ impl Chat<'_> {
                 Some(Command::Logout) => {
                     drop(transfer);
                     drop(direct);
-                    // This device's encryption keys and kept session go before
-                    // the session does.
+                    // This device's encryption keys, kept session and drafts
+                    // go before the session does.
                     self.vault.forget().await;
                     crate::kept::forget(&self.api.origin).await;
+                    crate::drafts::forget(&self.api.origin).await;
                     // The sign-out screen only consumes Ended. Report both
                     // outcomes there, even when local cleanup failed first.
                     let cleared = retain(self.dir.as_deref(), self.cache.scope(), &[]).is_ok();
