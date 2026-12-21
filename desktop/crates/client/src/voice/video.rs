@@ -11,6 +11,8 @@ mod picture;
 mod portal;
 pub mod profile;
 mod screen;
+#[cfg(test)]
+pub(super) use capture::Limit;
 pub(super) use capture::{Capture, Encoded, Layer, Plan};
 pub(super) use decode::Viewer;
 pub use picture::Picture;

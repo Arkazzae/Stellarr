@@ -7,8 +7,9 @@ mod turn;
 use super::*;
 use std::net::SocketAddr;
 use str0m::{
-    Candidate, Event as RtcEvent, IceConnectionState, Input, Output as RtcOutput, Rtc,
-    bwe::BweKind,
+    Candidate, Event as RtcEvent, IceConnectionState, Input, Output as RtcOutput, Reason, Rtc,
+    RtcError,
+    bwe::{Bitrate, BweKind},
     change::{SdpAnswer, SdpOffer, SdpPendingOffer},
     format::Codec,
     media::{
@@ -21,9 +22,15 @@ use tokio::{
     net::UdpSocket,
     time::{MissedTickBehavior, interval, sleep_until},
 };
+use video::allocator::{Ask, Change};
 
-// Off: with an estimate, str0m 0.25 pads every call to its 50 kbit/s floor, video or not.
-const UPLINK_ESTIMATE: bool = false;
+/// How often str0m reports its figures. The estimate it paces by is among
+/// them, and the pictures have to follow it closely.
+const STATS: Duration = Duration::from_millis(250);
+/// How often the call's own figures of the link follow them.
+const LINK: Duration = Duration::from_secs(2);
+/// The least between two looks str0m takes at its estimate alone.
+const REST: Duration = Duration::from_millis(10);
 
 struct Peer {
     wanted: Vec<Track>,
@@ -46,9 +53,12 @@ struct Peer {
     /// media server gives each receiver the one that fits: only where it
     /// says it takes them and the call is not encrypted, as on the web.
     simulcast: bool,
-    /// What of the uplink each layer may take, from str0m's estimate of it,
-    /// in a call with layers once `UPLINK_ESTIMATE` is on.
+    /// What of the uplink each layer may take, from str0m's estimate of it.
     uplink: video::allocator::Allocator,
+    /// Whether the camera's and the screen's streams can resend.
+    resends: [bool; 2],
+    /// When str0m was last handed the time.
+    looked: Instant,
 }
 impl Peer {
     fn new(local: SocketAddr, now: Instant, simulcast: bool) -> ResultWire<(Self, Value)> {
@@ -74,6 +84,8 @@ impl Peer {
                 mixer: audio::Mixer::new()?,
                 simulcast,
                 uplink: Default::default(),
+                resends: [true; 2],
+                looked: now,
             },
             offer,
         ))
@@ -88,8 +100,10 @@ impl Peer {
         (self.rtc, self.mic, self.sound, self.camera, self.screen) =
             (rtc, mic, sound, camera, screen);
         self.pending = Some(pending);
-        // The new connection measures its uplink afresh.
-        self.uplink = Default::default();
+        // The new connection measures its uplink afresh; the captures go on
+        // as they were held.
+        self.uplink.renew();
+        self.resends = [true; 2];
         if let Some(session) = &mut self.crypto {
             session.unbind();
         }
@@ -265,6 +279,9 @@ impl Peer {
             )?,
             None => packet.data,
         };
+        if let Some(estimate) = self.uplink.sending(captured, data.len()) {
+            self.measure_afresh(estimate)
+        }
         let mut writer = self.rtc.writer(mid).ok_or(video::ERROR)?;
         let pt = writer
             .payload_params()
@@ -277,6 +294,91 @@ impl Peer {
         writer
             .write(pt, captured, MediaTime::from_micros(packet.at_us), data)
             .map_err(|_| video::ERROR)
+    }
+    /// When str0m is to be handed the time, which asks for it at `t`.
+    ///
+    /// While it hears no feedback, as through a silence, str0m 0.25 goes
+    /// back to its estimate once a round trip: without a pause when the
+    /// media server is near.
+    fn due(&self, t: Instant) -> Instant {
+        if self.rtc.last_timeout_reason() == Reason::BweDelayControl {
+            t.max(self.looked + REST)
+        } else {
+            t
+        }
+    }
+    fn look(&mut self, now: Instant) -> Result<(), RtcError> {
+        self.looked = now;
+        self.rtc.handle_input(Input::Timeout(now))
+    }
+    /// Gives one layer of a source a new stream, which can resend or not and
+    /// has nothing queued. The media server follows the new SSRC by section
+    /// and layer. False while the connection waits for its answer and has no
+    /// streams.
+    fn restream(&mut self, source: Source, layer: Option<video::Layer>, resends: bool) -> bool {
+        let mid = [self.camera, self.screen][usize::from(source == Source::Screen)];
+        let rid = layer.map(|l| l.rid().into());
+        let mut direct = self.rtc.direct_api();
+        let Some(old) = direct.stream_tx_by_mid(mid, rid).map(|s| s.ssrc()) else {
+            return false;
+        };
+        // str0m 0.25 loses the feedback to a stream whose SSRC it changes,
+        // so the stream is another one.
+        direct.remove_stream_tx(old);
+        let (ssrc, resend) = (direct.new_ssrc(), direct.new_ssrc());
+        direct.declare_stream_tx(ssrc, resends.then_some(resend), mid, rid);
+        true
+    }
+    /// Lets a source's streams resend lost packets, or not.
+    ///
+    /// str0m 0.25 pads a connection whose uplink it estimates to 50 kbit/s
+    /// for as long as any stream can resend, sending or not, and has no
+    /// switch for it. So a camera or screen that is off cannot, and a call
+    /// without video costs what its voice does.
+    fn resend(&mut self, source: Source, on: bool) {
+        let i = usize::from(source == Source::Screen);
+        if self.resends[i] == on {
+            return;
+        }
+        let layers: &[Option<video::Layer>] = if self.simulcast {
+            &[Some(video::Layer::Thumb), Some(video::Layer::Main)]
+        } else {
+            &[None]
+        };
+        if layers.iter().all(|layer| self.restream(source, *layer, on)) {
+            self.resends[i] = on
+        }
+    }
+    /// Has str0m measure the uplink from the start, taking it to carry
+    /// `estimate`. It does not probe until it is asked to.
+    fn measure_afresh(&mut self, estimate: u64) {
+        let mut bwe = self.rtc.bwe();
+        bwe.set_bitrate(Bitrate::ZERO, Bitrate::ZERO);
+        bwe.reset(Bitrate::bps(estimate));
+    }
+    /// Shares the uplink among the camera (first) and the screen while they
+    /// send; the limits that changed, for their captures.
+    fn share_uplink(
+        &mut self,
+        now: Instant,
+        sending: [Option<video::allocator::Sending>; 2],
+    ) -> Vec<Change> {
+        for (source, sending) in [Source::Camera, Source::Screen].into_iter().zip(&sending) {
+            self.resend(source, sending.is_some());
+        }
+        let changes = self.uplink.update(now, sending);
+        for change in changes.iter().filter(|change| change.clear) {
+            self.restream(change.source, self.simulcast.then_some(change.layer), true);
+        }
+        match self.uplink.ask(now) {
+            Some(Ask::Restart(estimate)) => self.measure_afresh(estimate),
+            Some(Ask::Desire(rate)) => self
+                .rtc
+                .bwe()
+                .set_bitrate(Bitrate::ZERO, Bitrate::bps(rate)),
+            None => {}
+        }
+        changes
     }
     fn send(&mut self, ms: u64, now: Instant, packet: Vec<u8>, sound: bool) -> ResultWire<()> {
         self.write_sound(MediaTime::from_millis(ms), now, packet, sound)
@@ -332,7 +434,7 @@ fn connection(
     simulcast: bool,
 ) -> ResultWire<(Rtc, [Mid; 4], SdpPendingOffer, Value)> {
     let mut rtc = Rtc::builder()
-        .set_stats_interval(Some(Duration::from_secs(2)))
+        .set_stats_interval(Some(STATS))
         // Each voice's jitter buffer puts packets in order itself, so
         // they reach it as they arrive.
         .set_reordering_size_audio(0)
@@ -340,10 +442,7 @@ fn connection(
         .enable_opus(true, false)
         .enable_vp8(true)
         .enable_vp9(true)
-        .enable_bwe(
-            (simulcast && UPLINK_ESTIMATE)
-                .then(|| str0m::bwe::Bitrate::bps(video::allocator::INITIAL_ESTIMATE)),
-        )
+        .enable_bwe(Some(Bitrate::bps(video::allocator::INITIAL_ESTIMATE)))
         .build(now);
     candidates(&mut rtc, local)?;
     let mut changes = rtc.sdp_api();
@@ -506,6 +605,7 @@ pub(super) async fn run(
     // The call is up once its first session was; each session's own
     // connection may be down meanwhile, while its replacement is made.
     let mut session_up = false;
+    let mut link_due = start;
     let mut lost = false;
     let mut replacements = renewal::Renewal::new(renewal::PAUSE);
     // The next session's offer, until the hub opens that session.
@@ -641,7 +741,7 @@ pub(super) async fn run(
                 break Instant::now();
             };
             match output {
-                RtcOutput::Timeout(t) => break t,
+                RtcOutput::Timeout(t) => break peer.due(t),
                 RtcOutput::Transmit(t) => {
                     if t.proto == Protocol::Tcp {
                         tcp.send(t, session_up)
@@ -655,18 +755,26 @@ pub(super) async fn run(
                     }
                 }
                 RtcOutput::Event(RtcEvent::PeerStats(stats)) if session_up => {
-                    if let Some(pair) = stats.selected_candidate_pair {
-                        relay.selected(pair.local.addr)
+                    if let Some(estimate) = stats.bwe_tx {
+                        let loss = stats.egress_loss_fraction.unwrap_or(0.);
+                        peer.uplink
+                            .estimate(stats.timestamp, estimate.as_u64(), stats.rtt, loss)
                     }
-                    peer.mixer
-                        .link_loss(stats.egress_loss_fraction.unwrap_or(0.));
-                    let loss = stats
-                        .egress_loss_fraction
-                        .unwrap_or(0.)
-                        .max(stats.ingress_loss_fraction.unwrap_or(0.));
-                    let rtt = stats.rtt.map(|d| d.as_millis().min(60_000) as u32);
-                    out.emit(Event::Voice(Update::Link(target.generation, rtt, loss)))
-                        .await;
+                    if stats.timestamp >= link_due {
+                        link_due = stats.timestamp + LINK;
+                        if let Some(pair) = stats.selected_candidate_pair {
+                            relay.selected(pair.local.addr)
+                        }
+                        peer.mixer
+                            .link_loss(stats.egress_loss_fraction.unwrap_or(0.));
+                        let loss = stats
+                            .egress_loss_fraction
+                            .unwrap_or(0.)
+                            .max(stats.ingress_loss_fraction.unwrap_or(0.));
+                        let rtt = stats.rtt.map(|d| d.as_millis().min(60_000) as u32);
+                        out.emit(Event::Voice(Update::Link(target.generation, rtt, loss)))
+                            .await;
+                    }
                 }
                 RtcOutput::Event(RtcEvent::Connected) => {
                     if !active
@@ -767,11 +875,9 @@ pub(super) async fn run(
                 }
                 // Only kept here; the tick shares it out among the layers.
                 RtcOutput::Event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
-                    estimate,
                     can_probe,
-                })) => peer
-                    .uplink
-                    .estimate(Instant::now(), estimate.as_u64(), can_probe),
+                    ..
+                })) => peer.uplink.ready(can_probe),
                 _ => {}
             }
         };
@@ -931,7 +1037,7 @@ pub(super) async fn run(
                     link.signal("offer",offer).await?;
                 }
             }
-            _=sleep_until(deadline.into())=>lost|=peer.rtc.handle_input(Input::Timeout(Instant::now())).is_err(),
+            _=sleep_until(deadline.into())=>lost|=peer.look(Instant::now()).is_err(),
             answer=async{asked.as_mut().unwrap().await}, if asked.is_some()=>{
                 asked=None;
                 // Keys that cannot be had leave the call on the epoch it has.
@@ -1118,19 +1224,14 @@ pub(super) async fn run(
                     }
                     // The uplink's estimate shared out among the layers
                     // sent, each capture known by its permit.
-                    if UPLINK_ESTIMATE && peer.simulcast {
-                        let plans=[Source::Camera,Source::Screen].map(|kind|video::Plan::new(kind,&current.routes,peer.crypto.is_some(),true));
-                        let permits=[&current.capture,&current.sharing];
-                        let sending=[0,1].map(|i|{
-                            captures[i].as_ref()?;
-                            Some(video::allocator::Sending{id:Arc::as_ptr(permits[i].as_ref()?) as usize,plan:&plans[i]})
-                        });
-                        for (kind,layer,limit) in peer.uplink.update(now,sending){
-                            if let Some(capture)=captures[usize::from(kind==Source::Screen)].as_mut(){capture.limit(layer,limit)}
-                        }
-                        if let Some((minimum,desired))=peer.uplink.probe(){
-                            peer.rtc.bwe().set_bitrate(str0m::bwe::Bitrate::bps(minimum),str0m::bwe::Bitrate::bps(desired));
-                        }
+                    let plans=[Source::Camera,Source::Screen].map(|kind|video::Plan::new(kind,&current.routes,peer.crypto.is_some(),peer.simulcast));
+                    let permits=[&current.capture,&current.sharing];
+                    let sending=[0,1].map(|i|{
+                        captures[i].as_ref()?;
+                        Some(video::allocator::Sending{id:Arc::as_ptr(permits[i].as_ref()?) as usize,plan:&plans[i]})
+                    });
+                    for change in peer.share_uplink(now,sending){
+                        if let Some(capture)=captures[usize::from(change.source==Source::Screen)].as_mut(){capture.limit(change.layer,change.limit)}
                     }
                     for remote in &mut decoders{
                         if let Some(picture)=remote.picture(){
@@ -1371,9 +1472,7 @@ mod tests {
                 }
                 loop {
                     match peer.rtc.poll_output().unwrap() {
-                        RtcOutput::Timeout(t) if t <= now => {
-                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
-                        }
+                        RtcOutput::Timeout(t) if peer.due(t) <= now => peer.look(now).unwrap(),
                         RtcOutput::Timeout(_) => break,
                         RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
                         RtcOutput::Event(RtcEvent::MediaData(data)) => {
@@ -1546,9 +1645,7 @@ mod tests {
                 }
                 loop {
                     match peer.rtc.poll_output().unwrap() {
-                        RtcOutput::Timeout(t) if t <= now => {
-                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
-                        }
+                        RtcOutput::Timeout(t) if peer.due(t) <= now => peer.look(now).unwrap(),
                         RtcOutput::Timeout(_) => break,
                         RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
                         RtcOutput::Event(RtcEvent::MediaData(data))
@@ -1705,9 +1802,7 @@ mod tests {
                 }
                 loop {
                     match peer.rtc.poll_output().unwrap() {
-                        RtcOutput::Timeout(t) if t <= now => {
-                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
-                        }
+                        RtcOutput::Timeout(t) if peer.due(t) <= now => peer.look(now).unwrap(),
                         RtcOutput::Timeout(_) => break,
                         RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
                         RtcOutput::Event(RtcEvent::MediaData(data))
@@ -1772,100 +1867,11 @@ mod tests {
         assert_eq!(checked, 80, "{name}");
     }
 
-    /// A call with layers measures no uplink, so str0m sends no padding: a
-    /// voice that went quiet costs as little as in a call without them.
-    #[test]
-    fn layers_send_no_padding() {
-        let server = "192.0.2.1:49000".parse().unwrap();
-        let mut core = Core::new(
-            CoreConfig {
-                candidates: vec![server],
-                receive_label: None,
-            },
-            "test".into(),
-        );
-        let start = Instant::now();
-        let user = |n: u64| format!("00000000-0000-4000-8000-{n:012x}");
-        let room = "00000000-0000-4000-8000-000000000001";
-        let mut peers = Vec::new();
-        for n in 2..4 {
-            let client: SocketAddr = format!("192.0.2.{n}:45000").parse().unwrap();
-            let id = core
-                .create_session(start, room, &user(n))
-                .unwrap()
-                .session_id;
-            let (mut peer, offer) = Peer::new(client, start, true).unwrap();
-            peer.mixer = audio::Mixer::ungated();
-            core.offer(start, &id, offer["sdp"].as_str().unwrap())
-                .unwrap();
-            peers.push((client, id, peer));
-        }
-        let directory = Directory::default();
-        let mut seq = 0;
-        let mut quiet = 0;
-        for ms in 0..15_000u64 {
-            let now = start + Duration::from_millis(ms);
-            for e in core.events(Some("test"), seq).events {
-                seq = e.seq;
-                let v = serde_json::to_value(&*e).unwrap();
-                let (_, id, peer) = peers.iter_mut().find(|p| p.1 == v["sessionId"]).unwrap();
-                let kind = v["kind"].as_str().unwrap();
-                for (kind, data) in peer.signal(&directory, kind, v["payload"].clone()).unwrap() {
-                    if kind == "answer" {
-                        let sdp = data["sdp"].as_str().unwrap();
-                        let negotiation = data["negotiationId"].as_u64().unwrap();
-                        core.answer(now, id, sdp, negotiation).unwrap()
-                    }
-                }
-            }
-            if core.poll_timeout().is_some_and(|t| t <= now) {
-                core.handle_timeout(now);
-            }
-            for (n, (addr, _, peer)) in peers.iter_mut().enumerate() {
-                // The first speaks for five seconds, then goes quiet.
-                if n == 0 && ms % 20 == 0 && ms < 5_000 && peer.rtc.is_connected() {
-                    let packet = peer
-                        .mixer
-                        .encode_frame(&mut [0.; audio::N], None, now)
-                        .unwrap();
-                    peer.send(ms, now, packet, false).unwrap();
-                }
-                let mut due = 0;
-                loop {
-                    match peer.rtc.poll_output().unwrap() {
-                        RtcOutput::Timeout(t) if t <= now && due < 8 => {
-                            due += 1;
-                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
-                        }
-                        RtcOutput::Timeout(_) => break,
-                        RtcOutput::Transmit(t) => {
-                            if n == 0 && ms >= 10_000 {
-                                quiet += t.contents.len();
-                            }
-                            core.handle_datagram(now, *addr, &t.contents)
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            for t in core.take_outgoing() {
-                let (addr, _, peer) = peers.iter_mut().find(|p| p.0 == t.destination).unwrap();
-                let r = Receive::new(Protocol::Udp, server, *addr, &t.contents).unwrap();
-                peer.rtc.handle_input(Input::Receive(now, r)).unwrap();
-            }
-        }
-        // Reports and keep-alives only, about 2 kbit/s, where an estimate
-        // pads to over a hundred.
-        let kbps = quiet * 8 / 5 / 1000;
-        assert!(kbps < 10, "{kbps} kbit/s sent while quiet");
-    }
-
     /// One sender in two layers and two receivers through the media
     /// server's core: one with the camera on a large tile, one on a small
     /// one. Each gets its layer, and while the sender's uplink estimate
     /// keeps main paused the large one falls back to the thumb, and returns
-    /// to main once it comes back. The estimate is given here as str0m
-    /// gives it once `UPLINK_ESTIMATE` is on.
+    /// to main once it comes back. The estimate is given, not measured.
     #[test]
     fn layers_over_sfu() {
         use video::{Layer, Plan, profile::thumb};
@@ -1963,16 +1969,18 @@ mod tests {
             if core.poll_timeout().is_some_and(|t| t <= now) {
                 core.handle_timeout(now);
             }
-            // The sender's uplink: wide, 400 kbps from 4 s, wide from 9 s.
+            // The sender's uplink: wide, 400 kbps and dropping packets from
+            // 4 s, wide from 9 s.
             let sender = &mut peers[0].2;
-            let estimate = if (4_000..9_000).contains(&ms) {
-                400_000
+            let (estimate, loss) = if (4_000..9_000).contains(&ms) {
+                (400_000, 0.3)
             } else {
-                5_000_000
+                (5_000_000, 0.)
             };
-            sender.uplink.estimate(now, estimate, true);
+            sender.uplink.ready(true);
+            sender.uplink.estimate(now, estimate, None, loss);
             let sending = [Some(video::allocator::Sending { id: 1, plan: &plan }), None];
-            for (_, layer, limit) in sender.uplink.update(now, sending) {
+            for Change { layer, limit, .. } in sender.share_uplink(now, sending) {
                 if layer == Layer::Main && limit.paused != !main_on {
                     main_on = !limit.paused;
                     paused.push((ms, limit.paused));
@@ -1995,16 +2003,9 @@ mod tests {
                 }
             }
             for (n, (addr, _, peer)) in peers.iter_mut().enumerate() {
-                // With no delay between the peers, the estimator's next
-                // look is always the moment it is handled; the next
-                // millisecond takes it up.
-                let mut due = 0;
                 loop {
                     match peer.rtc.poll_output().unwrap() {
-                        RtcOutput::Timeout(t) if t <= now && due < 8 => {
-                            due += 1;
-                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
-                        }
+                        RtcOutput::Timeout(t) if peer.due(t) <= now => peer.look(now).unwrap(),
                         RtcOutput::Timeout(_) => break,
                         RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
                         RtcOutput::Event(RtcEvent::MediaData(data))
@@ -2060,3 +2061,5 @@ mod tests {
 
 #[cfg(test)]
 mod browser;
+#[cfg(test)]
+mod shaped;

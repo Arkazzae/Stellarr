@@ -279,10 +279,6 @@ impl Capture {
         }
     }
     /// What the bandwidth allows `layer` from now on.
-    #[allow(
-        dead_code,
-        reason = "the call's bandwidth estimate limits the layers once simulcast is on"
-    )]
     pub fn limit(&mut self, layer: Layer, limit: Limit) {
         let _ = self.orders.send(Order::Limit(layer, limit));
     }

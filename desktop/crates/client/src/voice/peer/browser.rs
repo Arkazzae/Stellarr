@@ -156,9 +156,7 @@ fn chromium_stage() {
         }
         loop {
             match peer.rtc.poll_output().unwrap() {
-                RtcOutput::Timeout(t) if t <= now => {
-                    peer.rtc.handle_input(Input::Timeout(now)).unwrap()
-                }
+                RtcOutput::Timeout(t) if peer.due(t) <= now => peer.look(now).unwrap(),
                 RtcOutput::Timeout(_) => break,
                 RtcOutput::Transmit(t) => core.handle_datagram(now, local, &t.contents),
                 RtcOutput::Event(RtcEvent::MediaData(data)) => {
