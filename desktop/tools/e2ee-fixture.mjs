@@ -20,11 +20,14 @@ let conversationId = crypto.randomUUID();
 // and the devices an epoch must cover.
 let ids = {};
 const epochId = crypto.randomUUID();
+const messageId = crypto.randomUUID();
 const wire=obj=>Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,v instanceof Uint8Array?b64(v):v]));
 const live=process.argv.includes('--interop');
 const input=live ? createInterface({input:process.stdin})[Symbol.asyncIterator]() : null;
 const receive=async()=>JSON.parse((await input.next()).value);
 const respond=obj=>process.stdout.write(JSON.stringify(obj)+'\n');
+const open=(key,context,sealed)=>messages.decryptPayload(key,context,bytes.fromBase64(sealed.iv),bytes.fromBase64(sealed.ciphertext));
+const refused=promise=>promise.then(()=>false,()=>true);
 async function account(){
   const pair=await keys.generateKeyPair(true);
   return {userId:crypto.randomUUID(),publicKey:await keys.exportPublicKey(pair.publicKey),keyId:crypto.randomUUID(), privateKey:pair.privateKey};
@@ -32,7 +35,19 @@ async function account(){
 const [self,peer] = await Promise.all([account(),account()]);
 const seed=epoch.newEpochKey();
 const backup=await pin.sealBackup(recovery.encodeKeyBackup(await keys.exportPrivateKey(self.privateKey)),recovery.recoveryCredential(code));
-if (process.argv.includes('--legacy')) {
+if (process.argv.includes('--messages')) {
+  // A message the desktop client sealed, opened here under its id and under
+  // others, and one sealed here as the other person for it to open.
+  const chunks=[];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const c=JSON.parse(Buffer.concat(chunks).toString());
+  const key=await epoch.importEpochKey(bytes.fromBase64(c.key));
+  const context={conversationId:c.conversationId,epochId:c.epochId,authorId:c.authorId,messageId:c.messageId};
+  const attempt=other=>open(key,{...context,...other},c.sealed).then(p=>p.text,()=>null);
+  const elsewhere=[{messageId:crypto.randomUUID()},{authorId:c.peerId},{messageId:c.messageId.toUpperCase()}];
+  const reply=await messages.encryptPayload(key,{...context,authorId:c.peerId,messageId},{v:1,text:'web → Rust',attachments:[]});
+  respond({opened:await attempt({}),elsewhere:await Promise.all(elsewhere.map(attempt)),reply:{messageId,encrypted:{epochId:c.epochId,...wire(reply)}}});
+} else if (process.argv.includes('--legacy')) {
   const legacy=await pin.sealBackup(await keys.exportPrivateKey(self.privateKey),'046809');
   respond({setup:{algorithm:'x25519',publicKey:b64(self.publicKey),backup:{version:2,...wire(backup)}},legacy:wire(legacy)});
   process.exitCode = 0;
@@ -53,13 +68,16 @@ if (live) {
 const {authKey}=await pin.derivePinKeys(recovery.recoveryCredential(code),backup.salt,backup.iterations);
 const envelope=await epoch.wrapEpochKey(bytes.concatBytes(seed,peer.publicKey),self.publicKey,{conversationId,epochId,recipientKeyId:self.keyId});
 const {key}=await epoch.deriveAccountEpoch(seed,peer,self,conversationId,epochId);
-const encrypted=await messages.encryptPayload(key,{conversationId,epochId,authorId:peer.userId},{v:1,text:'Zażółć 🌌',attachments:[]});
+const encrypted=await messages.encryptPayload(key,{conversationId,epochId,authorId:peer.userId,messageId},{v:1,text:'Zażółć 🌌',attachments:[]});
 if (live) {
   const other=await epoch.wrapEpochKey(bytes.concatBytes(seed,self.publicKey),peer.publicKey,{conversationId,epochId,recipientKeyId:peer.keyId});
-  respond({epoch:{epochId,version:2,previousEpochId:null,envelopes:[wire(envelope),wire(other)],deviceKeyIds:ids.devices??[]},message:{epochId,...wire(encrypted)}});
+  respond({epoch:{epochId,version:2,previousEpochId:null,envelopes:[wire(envelope),wire(other)],deviceKeyIds:ids.devices??[]},message:{epochId,...wire(encrypted)},messageId});
+  // Each message is read under the id the server gave it, and under no other.
   const reply=await receive();
-  const plain=await messages.decryptPayload(key,{conversationId,epochId,authorId:self.userId},bytes.fromBase64(reply.iv),bytes.fromBase64(reply.ciphertext));
+  const replyContext={conversationId,epochId,authorId:self.userId,messageId:reply.id};
+  const plain=await open(key,replyContext,reply.encrypted);
   if (plain.text!=='Rust → web' || plain.attachments.length!==0) throw new Error('Invalid desktop payload');
+  if (!await refused(open(key,{...replyContext,messageId},reply.encrypted))) throw new Error('Desktop message opens under another id');
   const rotated=await receive();
   const {safetyCode}=await load('safetyCode');
   if ((await safetyCode(self,peer)).join(' ')!==rotated.safety) throw new Error('Safety code differs');
@@ -71,7 +89,7 @@ if (live) {
   },peer.privateKey,context);
   if (b64(material.slice(32))!==b64(self.publicKey)) throw new Error('Invalid peer');
   const opened=await epoch.deriveAccountEpoch(material.slice(0,32),peer,self,conversationId,context.epochId);
-  const second=await messages.decryptPayload(opened.key,{...context,authorId:self.userId},bytes.fromBase64(rotated.reply.iv),bytes.fromBase64(rotated.reply.ciphertext));
+  const second=await open(opened.key,{...context,authorId:self.userId,messageId:rotated.reply.id},rotated.reply.encrypted);
   if (second.text!=='rotated') throw new Error('Rotated message invalid');
   const {decryptFile}=await load('attachment');
   const [file]=second.attachments;
@@ -85,7 +103,7 @@ const fixture={
   code,params:{salt:b64(backup.salt),iterations:backup.iterations,version:2},proof:b64(authKey),
   answer:{accountKeyId:self.keyId,iv:b64(backup.iv),ciphertext:b64(backup.ciphertext)},
   keys:{conversationId,self:person(self),peer:person(peer),recipients,encryption:{state:'on',currentEpochId:epochId},currentEpoch:{version:2,id:epochId,recipients,envelopes:[wire(envelope)]}},
-  message:{epochId,...wire(encrypted)}
+  message:{epochId,...wire(encrypted)},messageId
 };
 writeFileSync(new URL('../crates/client/tests/support/web-epoch.json',import.meta.url),JSON.stringify(fixture,null,2)+'\n');
 }
