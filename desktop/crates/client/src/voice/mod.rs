@@ -924,6 +924,8 @@ struct Link {
     directory: Directory,
     channel: String,
     session: String,
+    /// The media server takes the camera and the screen in two layers.
+    simulcast: bool,
     id: u64,
     /// Members whose own join sound the server announced; the call's
     /// generic join sound skips them, as the web does.
@@ -1141,6 +1143,7 @@ async fn join(
             directory: Directory::new(target.peer_id.clone(), target.encrypted),
             channel: target.id.clone(),
             session: String::new(),
+            simulcast: false,
             id: 0,
             announced: Vec::new(),
         };
@@ -1178,10 +1181,9 @@ async fn join(
             }
         }
         link.invoke("JoinVoice").await?;
-        link.session = link.invoke("OpenMediaSession").await?["sessionId"]
-            .as_str()
-            .ok_or(INVALID)?
-            .to_string();
+        let opened = link.invoke("OpenMediaSession").await?;
+        link.session = opened["sessionId"].as_str().ok_or(INVALID)?.to_string();
+        link.simulcast = opened["cameraSimulcast"] == true;
         link.directory.joined = false;
         link.state(true, [false; 2], None).await?;
         Ok((link, crypto))

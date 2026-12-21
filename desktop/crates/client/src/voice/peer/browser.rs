@@ -50,7 +50,7 @@ fn chromium_stage() {
     let sender = "00000000-0000-4000-8000-000000000003";
     let native = core.create_session(start, room, viewer).unwrap().session_id;
     let web = core.create_session(start, room, sender).unwrap().session_id;
-    let (mut peer, local_offer) = Peer::new(local, start).unwrap();
+    let (mut peer, local_offer) = Peer::new(local, start, false).unwrap();
     let mut directory = Directory::default();
     directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":room,"sequence":1,"participants":[{"userId":sender,"displayName":"Chromium","muted":true}]}})).unwrap();
     directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":sender,"kind":"state","protocolVersion":1,"payload":offer["tracks"].to_string()}})).unwrap();

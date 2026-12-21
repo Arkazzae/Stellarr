@@ -138,7 +138,7 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
         } else {
             addr
         };
-        let (mut peer, offer) = Peer::new(local, Instant::now()).unwrap();
+        let (mut peer, offer) = Peer::new(local, Instant::now(), false).unwrap();
         peer.mixer = audio::Mixer::ungated();
         assert!(offer["sdp"].as_str().unwrap().contains("tcptype active"));
         peer.crypto = Some(sframe::fixture(user, other));

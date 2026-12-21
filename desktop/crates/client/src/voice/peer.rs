@@ -4,15 +4,19 @@ use super::*;
 use std::net::SocketAddr;
 use str0m::{
     Candidate, Event as RtcEvent, IceConnectionState, Input, Output as RtcOutput, Rtc,
+    bwe::BweKind,
     change::{SdpAnswer, SdpOffer, SdpPendingOffer},
     format::Codec,
-    media::{Direction, Frequency, MediaKind, MediaTime, Mid},
+    media::{Direction, Frequency, MediaKind, MediaTime, Mid, Simulcast, SimulcastLayer},
     net::{Protocol, Receive},
 };
 use tokio::{
     net::UdpSocket,
     time::{MissedTickBehavior, interval, sleep_until},
 };
+
+// Off: with an estimate, str0m 0.25 pads every call to its 50 kbit/s floor, video or not.
+const UPLINK_ESTIMATE: bool = false;
 
 struct Peer {
     wanted: Vec<Track>,
@@ -31,9 +35,16 @@ struct Peer {
     tracks: HashMap<String, (String, String)>,
     entries: Vec<Value>,
     mixer: audio::Mixer,
+    /// The camera and the screen go in two layers, main and thumb, and the
+    /// media server gives each receiver the one that fits: only where it
+    /// says it takes them and the call is not encrypted, as on the web.
+    simulcast: bool,
+    /// What of the uplink each layer may take, from str0m's estimate of it,
+    /// in a call with layers once `UPLINK_ESTIMATE` is on.
+    uplink: video::allocator::Allocator,
 }
 impl Peer {
-    fn new(local: SocketAddr, now: Instant) -> ResultWire<(Self, Value)> {
+    fn new(local: SocketAddr, now: Instant, simulcast: bool) -> ResultWire<(Self, Value)> {
         let mut rtc = Rtc::builder()
             .set_stats_interval(Some(Duration::from_secs(2)))
             // Each voice's jitter buffer puts packets in order itself, so
@@ -43,6 +54,10 @@ impl Peer {
             .enable_opus(true, false)
             .enable_vp8(true)
             .enable_vp9(true)
+            .enable_bwe(
+                (simulcast && UPLINK_ESTIMATE)
+                    .then(|| str0m::bwe::Bitrate::bps(video::allocator::INITIAL_ESTIMATE)),
+            )
             .build(now);
         if local.port() != 0 {
             rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|_| CONNECT)?);
@@ -65,19 +80,29 @@ impl Peer {
             None,
             None,
         );
+        // The web's two encodings, thumb first (webrtcLocalVideo.ts).
+        let layers = || {
+            simulcast.then(|| {
+                let mut layers = Simulcast::new();
+                for layer in [video::Layer::Thumb, video::Layer::Main] {
+                    layers.add_send_layer(SimulcastLayer::new(layer.rid()));
+                }
+                layers
+            })
+        };
         let camera = changes.add_media(
             MediaKind::Video,
             Direction::SendOnly,
             Some(Source::Camera.stream().into()),
             None,
-            None,
+            layers(),
         );
         let screen = changes.add_media(
             MediaKind::Video,
             Direction::SendOnly,
             Some(Source::Screen.stream().into()),
             None,
-            None,
+            layers(),
         );
         let (offer, pending) = changes.apply().ok_or(CONNECT)?;
         Ok((
@@ -98,6 +123,8 @@ impl Peer {
                 tracks: HashMap::new(),
                 entries: Vec::new(),
                 mixer: audio::Mixer::new()?,
+                simulcast,
+                uplink: Default::default(),
             },
             json!({"type":"offer","sdp":offer.to_sdp_string()}),
         ))
@@ -136,6 +163,9 @@ impl Peer {
         true
     }
     fn subscriptions(&self) -> Value {
+        if self.simulcast {
+            return self.ranked_subscriptions();
+        }
         let mut mids: Vec<_> = self.tracks.keys().collect();
         mids.sort();
         let mut thumbnails = vec![];
@@ -149,6 +179,49 @@ impl Peer {
                 thumbnails.push(&track.mid)
             }
         }
+        let mut request = json!({"mids":mids});
+        if !thumbnails.is_empty() {
+            request["thumbnailMids"] = json!(thumbnails);
+        }
+        request
+    }
+    /// The web's list (webrtcSfuDirectory.ts, `subscriptions`), most
+    /// important first: every voice, the watched screen's picture, its
+    /// sound, the large cameras, then the small ones, each in the order of
+    /// the directory. The media server takes the pictures in this order
+    /// while they fit, and gives the small cameras their thumb layer.
+    fn ranked_subscriptions(&self) -> Value {
+        let mut ranked = vec![];
+        let mut thumbnails = vec![];
+        for mid in self
+            .entries
+            .iter()
+            .filter_map(|entry| entry["mid"].as_str())
+        {
+            if let Some((user, stream)) = self.tracks.get(mid) {
+                let shared = self.watching.as_ref().is_some_and(|t| {
+                    t.source == Source::Screen && &t.user == user && &t.stream == stream
+                });
+                ranked.push((if shared { 2 } else { 0 }, mid));
+            } else if let Some(track) = self.wanted.iter().find(|t| t.mid == mid) {
+                let small = track.source == Source::Camera
+                    && !self.large
+                    && Some(track) != self.watching.as_ref()
+                    && Some(track) != self.focus.as_ref();
+                if small {
+                    thumbnails.push(mid);
+                }
+                let rank = match track.source {
+                    Source::Screen => 1,
+                    Source::Camera if small => 4,
+                    Source::Camera => 3,
+                };
+                ranked.push((rank, mid));
+            }
+        }
+        // The sort is stable: within a rank the directory's order stands.
+        ranked.sort_by_key(|(rank, _)| *rank);
+        let mids: Vec<_> = ranked.into_iter().map(|(_, mid)| mid).collect();
         let mut request = json!({"mids":mids});
         if !thumbnails.is_empty() {
             request["thumbnailMids"] = json!(thumbnails);
@@ -386,10 +459,10 @@ pub(super) async fn run(
     let mut tcp = tcp::Fallback::new(ip, hub);
     let mut relay = turn::Relay::new();
     let start = Instant::now();
-    let (mut peer, offer) = Peer::new(local, start)?;
     if target.encrypted != crypto.is_some() {
         return Err(INVALID);
     }
+    let (mut peer, offer) = Peer::new(local, start, link.simulcast && crypto.is_none())?;
     peer.crypto = crypto;
     link.signal("offer", offer).await?;
     let mut devices = audio::Devices::default();
@@ -595,6 +668,13 @@ pub(super) async fn run(
                     };
                     remote.push(codec, packet);
                 }
+                // Only kept here; the tick shares it out among the layers.
+                RtcOutput::Event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
+                    estimate,
+                    can_probe,
+                })) => peer
+                    .uplink
+                    .estimate(Instant::now(), estimate.as_u64(), can_probe),
                 _ => {}
             }
         };
@@ -847,7 +927,7 @@ pub(super) async fn run(
                         let mut failed=false;
                         // The preset follows the menu while the camera or
                         // share goes on.
-                        let plan=video::Plan::new(kind,&current.routes,peer.crypto.is_some(),false);
+                        let plan=video::Plan::new(kind,&current.routes,peer.crypto.is_some(),peer.simulcast);
                         match captures[i].as_mut(){
                             Some(capture)=>capture.retune(plan),
                             None=>captures[i]=video::Capture::start(kind,permit.clone(),&current.routes,plan,clock).ok(),
@@ -888,6 +968,22 @@ pub(super) async fn run(
                             out.emit(Event::Voice(Update::VideoError(target.generation,epoch,kind))).await;
                         }
                     }
+                    // The uplink's estimate shared out among the layers
+                    // sent, each capture known by its permit.
+                    if UPLINK_ESTIMATE && peer.simulcast {
+                        let plans=[Source::Camera,Source::Screen].map(|kind|video::Plan::new(kind,&current.routes,peer.crypto.is_some(),true));
+                        let permits=[&current.capture,&current.sharing];
+                        let sending=[0,1].map(|i|{
+                            captures[i].as_ref()?;
+                            Some(video::allocator::Sending{id:Arc::as_ptr(permits[i].as_ref()?) as usize,plan:&plans[i]})
+                        });
+                        for (kind,layer,limit) in peer.uplink.update(now,sending){
+                            if let Some(capture)=captures[usize::from(kind==Source::Screen)].as_mut(){capture.limit(layer,limit)}
+                        }
+                        if let Some((minimum,desired))=peer.uplink.probe(){
+                            peer.rtc.bwe().set_bitrate(str0m::bwe::Bitrate::bps(minimum),str0m::bwe::Bitrate::bps(desired));
+                        }
+                    }
                     for remote in &mut decoders{
                         let large=peer.large || [&peer.watching,&peer.focus].into_iter().any(|t|t.as_ref()==Some(&remote.track));
                         if let Some(frame)=remote.read(large){
@@ -905,6 +1001,65 @@ pub(super) async fn run(
 mod tests {
     use super::*;
     use stellarr_media::core::{Core, CoreConfig};
+
+    #[test]
+    fn layered_subscriptions_are_the_webs() {
+        let local = "192.0.2.9:45000".parse().unwrap();
+        let (mut peer, _) = Peer::new(local, Instant::now(), true).unwrap();
+        let track = |mid: &str, user: &str, source: Source| Track {
+            mid: mid.into(),
+            user: user.into(),
+            stream: source.stream().into(),
+            source,
+        };
+        peer.entries = [
+            ("a1", "u1", "voice", "audio"),
+            ("c1", "u1", "camera", "video"),
+            ("a2", "u2", "voice", "audio"),
+            ("c2", "u2", "camera", "video"),
+            ("s2", "u2", "screen", "video"),
+            ("sa2", "u2", "screen", "audio"),
+        ]
+        .map(|(mid, user, stream, kind)| {
+            json!({"mid":mid,"userId":user,"streamId":stream,"kind":kind})
+        })
+        .to_vec();
+        peer.tracks = [
+            ("a1", "u1", "voice"),
+            ("a2", "u2", "voice"),
+            ("sa2", "u2", "screen"),
+        ]
+        .map(|(mid, user, stream)| (mid.into(), (user.into(), stream.into())))
+        .into();
+        let (c1, c2) = (
+            track("c1", "u1", Source::Camera),
+            track("c2", "u2", Source::Camera),
+        );
+        let s2 = track("s2", "u2", Source::Screen);
+        peer.watching = Some(s2.clone());
+        peer.focus = Some(c2.clone());
+        peer.wanted = vec![s2, c1, c2];
+        // What encodeMediaSubscriptions (protocol.ts) makes of the web's
+        // list: voices, the watched screen, its sound, the focused camera,
+        // then the small one, which alone is a thumbnail.
+        assert_eq!(
+            peer.subscriptions().to_string(),
+            r#"{"mids":["a1","a2","s2","sa2","c2","c1"],"thumbnailMids":["c1"]}"#
+        );
+        // Two tiles are both large: no thumbnails, and the field is left out.
+        peer.large = true;
+        assert_eq!(
+            peer.subscriptions().to_string(),
+            r#"{"mids":["a1","a2","s2","sa2","c1","c2"]}"#
+        );
+        // A call without layers asks as it always has.
+        peer.simulcast = false;
+        peer.large = false;
+        assert_eq!(
+            peer.subscriptions().to_string(),
+            r#"{"mids":["a1","a2","sa2","s2","c1","c2"],"thumbnailMids":["c1"]}"#
+        );
+    }
 
     // No OS sockets or device handles. Relay SDP and datagrams in memory through
     // the same SFU core used by the server, advancing a deterministic clock.
@@ -949,7 +1104,7 @@ mod tests {
                 )
                 .unwrap()
                 .session_id;
-            let (mut peer, offer) = Peer::new(client, start).unwrap();
+            let (mut peer, offer) = Peer::new(client, start, false).unwrap();
             peer.mixer = audio::Mixer::ungated();
             let user = |n| format!("00000000-0000-4000-8000-{n:012x}");
             if encrypted {
@@ -1142,7 +1297,7 @@ mod tests {
                 .create_session(start, "00000000-0000-4000-8000-000000000001", &user(n))
                 .unwrap()
                 .session_id;
-            let (peer, offer) = Peer::new(client, start).unwrap();
+            let (peer, offer) = Peer::new(client, start, false).unwrap();
             core.offer(start, &id, offer["sdp"].as_str().unwrap())
                 .unwrap();
             peers.push((client, id, peer));
