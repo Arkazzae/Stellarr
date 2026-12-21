@@ -1610,15 +1610,84 @@ mod tests {
         assert_eq!(redraws(Cause::Input, false), [true, true, true]);
     }
 
+    /// The libraries a 64-bit PE image imports, lower-cased, as its import
+    /// directory lists them.
+    fn imports(image: &[u8]) -> Vec<String> {
+        let u16_at = |at: usize| usize::from(u16::from_le_bytes([image[at], image[at + 1]]));
+        let u32_at = |at: usize| {
+            u32::from_le_bytes([image[at], image[at + 1], image[at + 2], image[at + 3]]) as usize
+        };
+        let pe = u32_at(0x3c);
+        assert_eq!(&image[pe..pe + 4], b"PE\0\0");
+        let optional = pe + 24;
+        assert_eq!(u16_at(optional), 0x20b, "a 64-bit image");
+        let sections = optional + u16_at(pe + 20);
+        // Where an address in the loaded image sits in the file.
+        let offset = |rva: usize| {
+            (0..u16_at(pe + 6))
+                .map(|i| sections + i * 40)
+                .find_map(|s| {
+                    let (size, start, raw) = (u32_at(s + 8), u32_at(s + 12), u32_at(s + 20));
+                    if (start..start + size).contains(&rva) {
+                        Some(rva - start + raw)
+                    } else {
+                        None
+                    }
+                })
+                .expect("an address inside a section")
+        };
+        // The import directory is the second data directory. Each entry
+        // names one library; an empty entry ends the list.
+        let mut entry = offset(u32_at(optional + 120));
+        let mut names = Vec::new();
+        while u32_at(entry + 12) != 0 {
+            let name = &image[offset(u32_at(entry + 12))..];
+            let end = name
+                .iter()
+                .position(|&b| b == 0)
+                .expect("a terminated name");
+            names.push(String::from_utf8_lossy(&name[..end]).to_ascii_lowercase());
+            entry += 20;
+        }
+        names
+    }
+
+    #[test]
+    fn imports_are_read_from_the_import_directory() {
+        let mut image = vec![0u8; 0x400];
+        let mut put = |at: usize, bytes: &[u8]| image[at..at + bytes.len()].copy_from_slice(bytes);
+        put(0x3c, &0x40u32.to_le_bytes());
+        put(0x40, b"PE\0\0");
+        // One section, after an optional header of 240 bytes.
+        put(0x46, &1u16.to_le_bytes());
+        put(0x54, &240u16.to_le_bytes());
+        put(0x58, &0x20bu16.to_le_bytes());
+        put(0x58 + 120, &0x1000u32.to_le_bytes());
+        let section = 0x58 + 240;
+        put(section + 8, &0x200u32.to_le_bytes());
+        put(section + 12, &0x1000u32.to_le_bytes());
+        put(section + 20, &0x200u32.to_le_bytes());
+        // Two entries, then the empty one.
+        put(0x200 + 12, &0x1100u32.to_le_bytes());
+        put(0x200 + 32, &0x1120u32.to_le_bytes());
+        put(0x300, b"KERNEL32.dll\0");
+        put(0x320, b"VCRUNTIME140.dll\0");
+        assert_eq!(imports(&image), ["kernel32.dll", "vcruntime140.dll"]);
+    }
+
     /// `.cargo/config.toml` links the C runtime into the executable, so it
-    /// imports no Visual C++ runtime library.
+    /// imports no Visual C++ runtime library. This reads the test's own
+    /// executable, built with the same setting; the package job checks the
+    /// shipped one with dumpbin.
     #[cfg(all(windows, target_env = "msvc"))]
     #[test]
     fn the_c_runtime_is_inside_the_executable() {
-        let image = std::fs::read(std::env::current_exe().unwrap())
-            .unwrap()
-            .to_ascii_lowercase();
-        assert!(!image.windows(16).any(|name| name == b"vcruntime140.dll"));
+        let names = imports(&std::fs::read(std::env::current_exe().unwrap()).unwrap());
+        assert!(names.iter().any(|name| name == "kernel32.dll"), "{names:?}");
+        let runtime = names
+            .iter()
+            .any(|name| name.starts_with("vcruntime") || name.starts_with("msvcp"));
+        assert!(!runtime, "{names:?}");
     }
 
     #[test]
