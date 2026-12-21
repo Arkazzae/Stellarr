@@ -660,11 +660,15 @@ impl ChatScene {
                     };
                     s.dock = s.near || s.dock_until > now || s.focus.is_some_and(Target::docked);
                 }
+                // A press the body holds follows the pointer off it; a
+                // pointer off the body leaves it.
+                if hit == Some(Target::Body) || s.pressed == Some(Target::Body) {
+                    s.body.input(content, event, pointer, &s.handle);
+                } else {
+                    s.body.input(content, &Event::Leave, None, &s.handle);
+                }
                 if !within(pointer) {
                     return false;
-                }
-                if hit == Some(Target::Body) {
-                    s.body.input(content, event, pointer, &s.handle);
                 }
                 self.pointer = Some((*x, *y));
                 self.focus.hovered = None;
@@ -672,6 +676,7 @@ impl ChatScene {
             }
             Event::Leave => {
                 s.near = false;
+                s.body.input(content, event, None, &s.handle);
                 return mode == Mode::Full;
             }
             Event::Down => {
