@@ -141,13 +141,26 @@ async fn recurring(reader: &mut Reader) {
     draft.original = latest.take();
     draft.name = "Weekly revised".into();
     draft.announce = None;
+    // A zone picked with an unchanged time stays unsaved, as on the web.
+    draft.zone = "America/New_York".into();
+    reader
+        .operation(op(Action::Save(Box::new(draft.clone()))), |r| {
+            let ResultView::Agenda(View::Meeting(e)) = r else {
+                return false;
+            };
+            latest.replace(Some(e.version()));
+            e.name == "Weekly revised" && e.time_zone == "Europe/Warsaw"
+        })
+        .await;
+    draft.original = latest.take();
+    draft.start = utc_after(160);
     reader
         .operation(op(Action::Save(Box::new(draft))), |r| {
             let ResultView::Agenda(View::Meeting(e)) = r else {
                 return false;
             };
             latest.replace(Some(e.version()));
-            e.name == "Weekly revised"
+            e.time_zone == "America/New_York"
         })
         .await;
     reader

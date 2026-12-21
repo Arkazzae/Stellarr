@@ -1,26 +1,14 @@
 use super::*;
+use event_sheet::EventSheet;
 use stellarr_client::chat_ops::agenda::{
     Meeting,
-    events::{Draft as Data, Editor, Page, Version},
+    clock::{TimeZone, Timestamp},
+    events::{Editor, Page, Version},
 };
 #[derive(Clone)]
 pub(in crate::chat_ops) enum Step {
     Cancel(String, Version),
-    Edit(Arc<Options>, ChoiceKind),
-}
-#[derive(Clone)]
-pub(in crate::chat_ops) struct Options {
-    editor: Arc<Editor>,
-    repeat: usize,
-    voice: Option<String>,
-    announce: Option<String>,
-}
-#[derive(Clone)]
-pub(in crate::chat_ops) enum ChoiceKind {
-    Repeat,
-    Voice,
-    Announce,
-    Submit,
+    Save,
 }
 fn repeat_choices() -> [(&'static str, &'static str); 4] {
     [
@@ -139,235 +127,54 @@ pub(super) fn people(t: &mut Tools, page: Page) {
     t.show(web!("stage.activityPlayers"), "", rows)
 }
 pub(super) fn editor(t: &mut Tools, editor: Editor) {
-    let event = editor.event.as_ref();
-    let options = Options {
-        repeat: event
-            .and_then(|e| repeat_choices().iter().position(|r| r.0 == e.repeat))
-            .unwrap_or(0),
-        voice: event.and_then(|e| e.place.channel_id.clone()),
-        announce: None,
-        editor: Arc::new(editor),
-    };
-    let fields = if let Some(e) = &options.editor.event {
-        vec![
-            e.name.clone(),
-            e.place.text.clone().unwrap_or_default(),
-            clock::stamp_in(&e.starts_at, &e.time_zone),
-            e.ends_at
-                .as_deref()
-                .map(|end| clock::stamp_in(end, &e.time_zone))
-                .unwrap_or_default(),
-            e.description.clone().unwrap_or_default(),
-            e.time_zone.clone(),
-            e.seats.map(|s| s.to_string()).unwrap_or_default(),
-        ]
-    } else {
-        vec![
-            String::new(),
-            String::new(),
-            clock::after(120),
-            clock::after(180),
-            String::new(),
-            clock::name().into(),
-            String::new(),
-        ]
-    };
-    render(t, options, fields, 0);
+    editor_at(t, editor, clock::zone(), None)
 }
-fn render(t: &mut Tools, options: Options, fields: Vec<String>, selected: usize) {
-    let opts = Arc::new(options);
-    let mut items: Vec<_> = [
-        web!("srv.audit.f.name"),
-        tr!(
-            "Miejsce poza głosem",
-            "Location outside voice",
-            "Ort außerhalb des Sprachkanals"
-        ),
-        tr!(
-            "Od · w strefie IANA",
-            "Start · in IANA zone",
-            "Von · in IANA-Zeitzone"
-        ),
-        tr!(
-            "Do · w strefie IANA",
-            "End · in IANA zone",
-            "Bis · in IANA-Zeitzone"
-        ),
-        web!("srv.audit.f.description"),
-        tr!("Strefa IANA", "IANA time zone", "IANA-Zeitzone"),
-        tr!("Limit miejsc", "Seat limit", "Platzlimit"),
-    ]
-    .iter()
-    .enumerate()
-    .map(|(i, name)| ((*name).into(), Pick::Field(i)))
-    .collect();
-    let action = |label: String, kind| item(label, Step::Edit(opts.clone(), kind));
-    let name = |id: &Option<String>, default: &str| {
-        opts.editor
-            .rooms
-            .iter()
-            .find(|r| Some(&r.id) == id.as_ref())
-            .map(|r| r.name.clone())
-            .unwrap_or_else(|| default.into())
+/// Opens the event sheet; tests hold the clock still with `fixed`.
+pub(super) fn editor_at(t: &mut Tools, editor: Editor, zone: TimeZone, fixed: Option<Timestamp>) {
+    let form = EventSheet::new(&editor, zone, fixed);
+    let (title, save) = if editor.event.is_some() {
+        (
+            web!("composer.event.editTitle"),
+            web!("composer.event.save"),
+        )
+    } else {
+        (web!("composer.event.title"), web!("composer.event.create"))
     };
-    items.push(action(
-        tr_fmt!(
-            "Powtarzanie · {}",
-            "Repeat · {}",
-            "Wiederholung · {}",
-            repeat_choices()[opts.repeat].1
-        ),
-        ChoiceKind::Repeat,
-    ));
-    items.push(action(
-        tr_fmt!(
-            "Głos · {}",
-            "Voice · {}",
-            "Sprachkanal · {}",
-            name(
-                &opts.voice,
-                tr!("poza kanałem", "outside channel", "außerhalb des Kanals")
-            )
-        ),
-        ChoiceKind::Voice,
-    ));
-    if opts
-        .editor
-        .event
-        .as_ref()
-        .is_none_or(|e| e.announce_message_id.is_none())
-    {
-        items.push(action(
-            tr_fmt!(
-                "Ogłoszenie · {}",
-                "Announcement · {}",
-                "Ankündigung · {}",
-                name(
-                    &opts.announce,
-                    tr!("bez ogłoszenia", "no announcement", "keine Ankündigung")
-                )
-            ),
-            ChoiceKind::Announce,
-        ))
-    }
-    items.push(action(
-        tr!("Zapisz wydarzenie", "Save event", "Veranstaltung speichern").into(),
-        ChoiceKind::Submit,
-    ));
-    items.push(request(web!("activities.back"), Request::Events));
-    t.show(
-        tr!(
-            "Wydarzenie · RRRR-MM-DD GG:MM",
-            "Event · YYYY-MM-DD HH:MM",
-            "Termin · JJJJ-MM-TT HH:MM"
-        ),
-        "",
-        items,
-    );
-    t.selected = selected;
-    t.form.fields = fields
-        .into_iter()
-        .map(|body| Draft {
-            caret: body.len(),
-            body,
-            anchor: None,
-        })
-        .collect();
+    t.show(title, "", vec![item(save, Step::Save)]);
+    t.agenda = Some(Box::new(Sheet::event(form)));
 }
 pub(super) fn choose(t: &mut Tools, step: Step, w: u32) -> Option<Op> {
-    let Step::Edit(options, choice) = step else {
-        let Step::Cancel(name, v) = step else {
-            return None;
-        };
-        let mut rows = vec![call(web!("activities.back"), Calendar::Get(v.id.clone()))];
-        admin::bots::info(
-            &mut rows,
-            &tr_fmt!(
-                "Odwołać wydarzenie „{name}” wraz z kolejnymi terminami?",
-                "Cancel “{name}” and all future dates?",
-                "„{name}“ und alle Folgetermine absagen?"
-            ),
-            w,
-        );
-        rows.push(call(web!("event.cancel"), Calendar::Cancel(v)));
-        t.show(
-            tr!("Potwierdzenie", "Confirmation", "Bestätigung"),
-            "",
-            rows,
-        );
-        return None;
-    };
-    let mut opts = (*options).clone();
-    let fields: Vec<_> = t.form.fields.iter().map(|f| f.body.clone()).collect();
-    let cycle = |id: &Option<String>, kind: &str| {
-        let mut rooms = opts.editor.rooms.iter().filter(|r| r.kind == kind);
-        if let Some(current) = id {
-            rooms.find(|r| r.id == *current)?;
+    match step {
+        Step::Save => {
+            let form = t.agenda.as_ref()?.event.as_ref()?;
+            let data = form.data()?;
+            Some(Op::Agenda(Request::Calendar(Calendar::Save(Box::new(
+                data,
+            )))))
         }
-        rooms.next().map(|r| r.id.clone())
-    };
-    match choice {
-        ChoiceKind::Voice => opts.voice = cycle(&opts.voice, "voice"),
-        ChoiceKind::Announce => opts.announce = cycle(&opts.announce, "text"),
-        ChoiceKind::Repeat => opts.repeat = (opts.repeat + 1) % repeat_choices().len(),
-        ChoiceKind::Submit => {
-            let mut it = fields.into_iter().map(|s| s.trim().to_owned());
-            let (name, place, start, end, description, zone, limit) = (
-                it.next()?,
-                it.next()?,
-                it.next()?,
-                it.next()?,
-                it.next()?,
-                it.next()?,
-                it.next()?,
+        Step::Cancel(name, v) => {
+            let mut rows = vec![call(web!("activities.back"), Calendar::Get(v.id.clone()))];
+            admin::bots::info(
+                &mut rows,
+                &tr_fmt!(
+                    "Odwołać wydarzenie „{name}” wraz z kolejnymi terminami?",
+                    "Cancel “{name}” and all future dates?",
+                    "„{name}“ und alle Folgetermine absagen?"
+                ),
+                w,
             );
-            let start = clock::to_utc_in(&start, &zone)
-                .map_err(|e| t.error = language::worker_message(e).into())
-                .ok()?;
-            let end = if end.is_empty() {
-                end
-            } else {
-                clock::to_utc_in(&end, &zone)
-                    .map_err(|e| t.error = language::worker_message(e).into())
-                    .ok()?
-            };
-            let seats = if limit.is_empty() {
-                None
-            } else if let Ok(n) = limit.parse::<u32>()
-                && n > 0
-            {
-                Some(n)
-            } else {
-                t.error = tr!(
-                    "Wpisz dodatnią liczbę miejsc lub pozostaw puste pole.",
-                    "Enter a positive seat count or leave blank.",
-                    "Positive Platzzahl eingeben oder leer lassen."
-                )
-                .into();
-                return None;
-            };
-            return Some(Op::Agenda(Request::Calendar(Calendar::Save(Box::new(
-                Data {
-                    original: opts.editor.event.as_ref().map(Meeting::version),
-                    name,
-                    place,
-                    voice: opts.voice,
-                    start,
-                    end,
-                    description,
-                    zone,
-                    seats,
-                    repeat: repeat_choices()[opts.repeat].0.into(),
-                    announce: opts.announce,
-                },
-            )))));
+            rows.push(call(web!("event.cancel"), Calendar::Cancel(v)));
+            t.show(
+                tr!("Potwierdzenie", "Confirmation", "Bestätigung"),
+                "",
+                rows,
+            );
+            None
         }
     }
-    render(t, opts, fields, t.selected);
-    None
 }
 #[test]
-fn narrow_calendar_preserves_fields_and_defaults_to_safe_cancel() {
+fn event_sheet_opens_and_cancel_defaults_to_safe_back() {
     let mut t = Tools::default();
     editor(
         &mut t,
@@ -376,13 +183,16 @@ fn narrow_calendar_preserves_fields_and_defaults_to_safe_cancel() {
             rooms: vec![],
         },
     );
-    t.form.fields[0].body = "Lunch".into();
-    let Pick::Agenda(step) = t.choices[7].1.clone() else {
+    assert_eq!(t.title, web!("composer.event.title"));
+    let form = t.agenda.as_ref().unwrap().event.as_ref().unwrap();
+    assert!(!form.voice, "no voice channels: somewhere else");
+    let Pick::Agenda(step) = t.choices[0].1.clone() else {
         panic!()
     };
-    super::choose(&mut t, *step, 320);
-    assert_eq!(t.form.fields[0].body, "Lunch");
-    assert!(t.choices[7].0.contains("Co tydzień"));
+    assert!(
+        super::choose(&mut t, *step, 320).is_none(),
+        "nothing to save yet"
+    );
     choose(
         &mut t,
         Step::Cancel(
@@ -395,6 +205,7 @@ fn narrow_calendar_preserves_fields_and_defaults_to_safe_cancel() {
         ),
         320,
     );
+    assert!(t.agenda.is_none());
     assert!(matches!(
         t.choices[t.selected].1,
         Pick::Run(Op::Agenda(Request::Calendar(Calendar::Get(_))))

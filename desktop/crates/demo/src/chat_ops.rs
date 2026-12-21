@@ -140,6 +140,7 @@ pub(super) struct Tools {
     watch: Option<stellarr_client::live::Target>,
     page: Option<stellarr_client::live::Target>,
     import: Option<Box<servers::import::Wizard>>,
+    agenda: Option<Box<agenda::Sheet>>,
     memo: memo::Memo,
     board: board::State,
     game: Option<activities::Game>,
@@ -1092,7 +1093,7 @@ impl ChatScene {
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
                     if new_thread_schedule {
                         let text = self.thread_caption().to_owned();
-                        if let Some(d) = self.tools.form.fields.first_mut() {
+                        if let Some(d) = self.tools.agenda.as_mut().and_then(|s| s.text.as_mut()) {
                             d.insert(&text)
                         }
                     }
@@ -1466,6 +1467,9 @@ impl ChatScene {
             }
             return true;
         }
+        if self.agenda_event(e) {
+            return true;
+        }
         let (r, top, count) = self.tools_rect();
         let t = &mut self.tools;
         if t.field_input(e) {
@@ -1555,7 +1559,7 @@ impl ChatScene {
         true
     }
     pub(super) fn draw_tools(&self, s: &mut Surface) {
-        if self.draw_import_sheet(s) || self.draw_pads(s) {
+        if self.draw_import_sheet(s) || self.draw_pads(s) || self.draw_agenda(s) {
             return;
         }
         let t = &self.tools;

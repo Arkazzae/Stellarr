@@ -123,23 +123,22 @@ fn body(d: &Draft, old: Option<&Meeting>) -> ResultWire<Value> {
         let map = data.as_object_mut().ok_or(INVALID)?;
         let same =
             |at: &str, input: &str| at.get(..16).is_some_and(|s| s.replace('T', " ") == input);
-        if same(&old.starts_at, &d.start) {
-            map.remove("startsAt");
-        }
-        if old
-            .ends_at
-            .as_deref()
-            .map_or(d.end.is_empty(), |at| same(at, &d.end))
+        // The time travels whole, as the web sends it: a new start or end
+        // brings the zone it was picked in, an unchanged one keeps the saved zone.
+        if same(&old.starts_at, &d.start)
+            && old
+                .ends_at
+                .as_deref()
+                .map_or(d.end.is_empty(), |at| same(at, &d.end))
         {
-            map.remove("endsAt");
+            for k in ["startsAt", "endsAt", "timeZone"] {
+                map.remove(k);
+            }
         }
         if old.place.channel_id == d.voice
             && (d.voice.is_some() || old.place.text.as_deref() == Some(&d.place))
         {
             map.remove("place");
-        }
-        if old.time_zone == d.zone {
-            map.remove("timeZone");
         }
         if old.name == d.name {
             map.remove("name");
@@ -237,4 +236,49 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
             View::People(page)
         }
     })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn saved() -> Meeting {
+        serde_json::from_value(json!({
+            "revision": 2, "timeZone": "Europe/Warsaw", "repeat": "none", "seats": null,
+            "announceMessageId": null, "myPosition": null, "id": "e1", "serverId": "s1",
+            "occurrenceId": "o1", "name": "Raid", "description": null,
+            "place": {"channelId": null, "text": "Park"},
+            "startsAt": "2026-11-27T19:00:00.000Z", "endsAt": "2026-11-27T21:00:00.000Z",
+            "mine": null, "signedUp": 0, "waiting": 0, "state": "upcoming"
+        }))
+        .unwrap()
+    }
+    fn draft(start: &str, zone: &str) -> Draft {
+        Draft {
+            original: None,
+            name: "Raid".into(),
+            description: String::new(),
+            place: "Park".into(),
+            voice: None,
+            start: start.into(),
+            end: "2026-11-27 21:00".into(),
+            zone: zone.into(),
+            repeat: "none".into(),
+            seats: None,
+            announce: None,
+        }
+    }
+    #[test]
+    fn an_edit_sends_start_end_and_zone_together_or_not_at_all() {
+        let old = saved();
+        let kept = body(&draft("2026-11-27 19:00", "America/New_York"), Some(&old)).unwrap();
+        assert_eq!(kept, json!({}), "the same time keeps the saved zone");
+        let moved = body(&draft("2026-11-27 18:30", "America/New_York"), Some(&old)).unwrap();
+        assert_eq!(
+            moved,
+            json!({
+                "startsAt": "2026-11-27T18:30:00Z",
+                "endsAt": "2026-11-27T21:00:00Z",
+                "timeZone": "America/New_York"
+            })
+        );
+    }
 }

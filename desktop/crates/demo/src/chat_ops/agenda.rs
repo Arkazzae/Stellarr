@@ -1,5 +1,10 @@
+mod event_sheet;
 mod events;
+mod picker;
+mod sheet;
 use super::*;
+use picker::Picker;
+pub(super) use sheet::Sheet;
 use stellarr_client::chat_ops::agenda::events::Action as Calendar;
 use stellarr_client::chat_ops::agenda::{Request, Scheduled, View, clock};
 use stellarr_client::{
@@ -394,11 +399,51 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
     };
     t.show(title, "", items)
 }
+/// Opens the schedule sheet: a message, the month grid and the time.
+fn compose(
+    t: &mut Tools,
+    title: impl Into<String>,
+    notes: Vec<String>,
+    text: Option<String>,
+    picker: Option<Picker>,
+    choices: Vec<Choice>,
+) {
+    let primary = picker.is_some();
+    t.show(title, "", choices);
+    t.agenda = Some(Box::new(Sheet::new(notes, text, picker, primary)));
+}
+fn schedule_picker(initial: Option<&str>) -> Picker {
+    Picker::schedule(clock::zone(), None, initial.and_then(clock::parse))
+}
+/// The sheet's text and its UTC minute, or why it cannot be scheduled yet.
+fn composed(t: &mut Tools, files: bool) -> Option<(String, String)> {
+    let sheet = t.agenda.as_deref()?;
+    let text = sheet
+        .text
+        .as_ref()
+        .map_or(String::new(), |d| d.body.trim().to_owned());
+    let when = sheet.picker.as_ref()?.checked();
+    match when {
+        Ok(_) if text.is_empty() && !files => {
+            t.error = web!("composer.schedule.refused.content").into();
+            None
+        }
+        Ok(at) => Some((text, clock::utc_minute(at))),
+        Err(problem) => {
+            t.error = problem.into();
+            None
+        }
+    }
+}
+fn attachments(row: &Scheduled) -> Vec<String> {
+    row.attachments
+        .iter()
+        .map(|f| format!("{} · {} B", f.name, f.size))
+        .collect()
+}
 pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
-    let mut fields = vec![];
-    let mut actions = vec![];
-    let title = match step {
-        Step::Channel(_) => return None,
+    match step {
+        Step::Channel(_) => None,
         Step::Invite(code, name) => {
             let mut rows = vec![request(web!("friends.cancel"), Request::Inbox(None))];
             admin::bots::info(
@@ -415,7 +460,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 Op::Servers(stellarr_client::chat_ops::servers::Request::Invite(code)),
             ));
             t.show(web!("auth.setup.stepInvite"), "", rows);
-            return None;
+            None
         }
         Step::Delete(id) => {
             t.show(
@@ -430,76 +475,63 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                     request(web!("common.remove"), Request::DeleteNotice(id)),
                 ],
             );
-            return None;
+            None
         }
         Step::Files(index) => {
-            fields.extend([
-                (web!("srv.audit.f.description"), t.edit.body.clone()),
-                (tr!("Termin", "Time", "Zeit"), clock::after(60)),
-            ]);
-            for path in &t.files {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                admin::bots::info(&mut actions, &name, width);
-            }
-            actions.push(local(
+            let notes = t
+                .files
+                .iter()
+                .map(|path| {
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into()
+                })
+                .collect();
+            let caption = t.edit.body.clone();
+            let upload = local(
+                web!("composer.schedule.confirm"),
+                Step::Upload(index, t.files.clone()),
+            );
+            compose(
+                t,
                 tr!(
                     "Zaplanuj z plikami",
                     "Schedule with files",
                     "Mit Dateien planen"
                 ),
-                Step::Upload(index, t.files.clone()),
-            ));
-            tr!(
-                "Załączniki · RRRR-MM-DD GG:MM",
-                "Attachments · YYYY-MM-DD HH:MM",
-                "Anhänge · JJJJ-MM-TT HH:MM"
-            )
+                notes,
+                Some(caption),
+                Some(schedule_picker(None)),
+                vec![upload],
+            );
+            None
         }
         Step::Upload(_, files) => {
-            let mut fields = t.form.fields.iter().map(|f| f.body.trim().to_owned());
-            return Some(Op::Agenda(Request::Upload(
-                files,
-                fields.next()?,
-                clock::to_utc(&fields.next()?)
-                    .map_err(|e| t.error = language::worker_message(e).into())
-                    .ok()?,
-            )));
+            let (text, at) = composed(t, true)?;
+            Some(Op::Agenda(Request::Upload(files, text, at)))
         }
         Step::Manage(row, target) => {
             let version = row.version();
-            let at = stamp(&row.send_at);
-            let content = row.content.unwrap_or_default();
-            if row.state == "pending" {
-                fields.extend([
-                    (web!("composer.commands.group.message"), content),
-                    (tr!("Termin", "Time", "Zeit"), at),
-                ]);
+            let pending = row.state == "pending";
+            let mut notes = vec![target.clone()];
+            if !pending {
+                notes.push(tr_fmt!(
+                    "Błąd wysyłki · {}",
+                    "Send failed · {}",
+                    "Versandfehler · {}",
+                    stamp(&row.send_at)
+                ));
+                notes.extend(row.content.clone());
+            }
+            notes.extend(row.failure.as_ref().map(|f| f.code.clone()));
+            notes.extend(attachments(&row));
+            let mut actions = vec![];
+            if pending {
                 actions.push(local(
-                    tr!("Zapisz termin", "Save time", "Zeit speichern"),
+                    web!("common.save"),
                     Step::EditAccount(version.clone()),
                 ));
-            } else {
-                admin::bots::info(
-                    &mut actions,
-                    &tr_fmt!(
-                        "Błąd wysyłki · {at}",
-                        "Send failed · {at}",
-                        "Versandfehler · {at}"
-                    ),
-                    width,
-                );
-                actions.extend(copy(&content, width));
-            }
-            admin::bots::info(&mut actions, &target, width);
-            if let Some(failure) = row.failure {
-                admin::bots::info(&mut actions, &failure.code, width);
-            }
-            for file in row.attachments {
-                admin::bots::info(
-                    &mut actions,
-                    &format!("{} · {} B", file.name, file.size),
-                    width,
-                );
             }
             for (title, action) in [
                 (
@@ -531,61 +563,49 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 tr!("Powrót", "Back", "Zurück"),
                 Request::AccountQueue,
             ));
-            tr!(
-                "Zaplanowane na koncie",
-                "Scheduled on account",
-                "Im Konto geplant"
-            )
+            compose(
+                t,
+                tr!(
+                    "Zaplanowane na koncie",
+                    "Scheduled on account",
+                    "Im Konto geplant"
+                ),
+                notes,
+                pending.then(|| row.content.clone().unwrap_or_default()),
+                pending.then(|| schedule_picker(Some(&row.send_at))),
+                actions,
+            );
+            None
         }
         Step::EditAccount(version) => {
-            let mut fields = t.form.fields.iter().map(|f| f.body.trim().to_owned());
-            return Some(Op::Agenda(Request::Manage(
-                version,
-                Change::Edit(
-                    fields.next()?,
-                    clock::to_utc(&fields.next()?)
-                        .map_err(|e| t.error = language::worker_message(e).into())
-                        .ok()?,
-                ),
-            )));
+            let (text, at) = composed(t, false)?;
+            Some(Op::Agenda(Request::Manage(version, Change::Edit(text, at))))
         }
         Step::Message(row) => {
             let content = row
                 .as_ref()
                 .and_then(|m| m.content.clone())
                 .unwrap_or_default();
-            let at = row
-                .as_ref()
-                .map(|m| stamp(&m.send_at))
-                .unwrap_or_else(|| clock::after(60));
-            fields.extend([
-                (web!("composer.commands.group.message"), content),
-                (tr!("Termin", "Time", "Zeit"), at),
-            ]);
-            actions.push(local(
-                tr!("Zapisz termin", "Save time", "Zeit speichern"),
+            let mut notes = vec![];
+            let mut actions = vec![local(
+                if row.is_some() {
+                    web!("common.save")
+                } else {
+                    web!("composer.schedule.confirm")
+                },
                 Step::Submit(row.as_ref().map(|m| m.id.clone())),
-            ));
+            )];
+            let initial = row.as_ref().map(|m| m.send_at.clone());
             if let Some(m) = row {
-                if let Some(failure) = m.failure {
-                    admin::bots::info(
-                        &mut actions,
-                        &tr_fmt!(
-                            "Błąd wysyłki · {}",
-                            "Send failed · {}",
-                            "Versandfehler · {}",
-                            failure.code
-                        ),
-                        width,
-                    );
+                if let Some(failure) = &m.failure {
+                    notes.push(tr_fmt!(
+                        "Błąd wysyłki · {}",
+                        "Send failed · {}",
+                        "Versandfehler · {}",
+                        failure.code
+                    ));
                 }
-                for file in m.attachments {
-                    admin::bots::info(
-                        &mut actions,
-                        &format!("{} · {} B", file.name, file.size),
-                        width,
-                    );
-                }
+                notes.extend(attachments(&m));
                 for (title, action) in [
                     (
                         tr!(
@@ -606,15 +626,23 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                 ] {
                     actions.push(local(title, Step::Confirm(title.into(), action)));
                 }
+                actions.push(request(tr!("Powrót", "Back", "Zurück"), Request::Schedule));
             }
-            actions.push(request(tr!("Powrót", "Back", "Zurück"), Request::Schedule));
-            tr!(
-                "Zaplanuj · RRRR-MM-DD GG:MM",
-                "Schedule · YYYY-MM-DD HH:MM",
-                "Planen · JJJJ-MM-TT HH:MM"
-            )
+            compose(
+                t,
+                if initial.is_some() {
+                    web!("scheduled.reschedule")
+                } else {
+                    tr!("Zaplanuj wiadomość", "Schedule message", "Nachricht planen")
+                },
+                notes,
+                Some(content),
+                Some(schedule_picker(initial.as_deref())),
+                actions,
+            );
+            None
         }
-        Step::Calendar(step) => return events::choose(t, *step, width),
+        Step::Calendar(step) => events::choose(t, *step, width),
         Step::Confirm(label, req) => {
             t.show(
                 format!("{label}?"),
@@ -631,53 +659,23 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
                     request(web!("e2ee.card.confirm"), req),
                 ],
             );
-            return None;
+            None
         }
         Step::Submit(id) => {
-            let mut fields = t.form.fields.iter().map(|f| f.body.trim().to_owned());
-            return Some(Op::Agenda(Request::Save(
-                id,
-                fields.next()?,
-                clock::to_utc(&fields.next()?)
-                    .map_err(|e| t.error = language::worker_message(e).into())
-                    .ok()?,
-            )));
+            let (text, at) = composed(t, false)?;
+            Some(Op::Agenda(Request::Save(id, text, at)))
         }
-    };
-    let mut choices = fields
-        .iter()
-        .enumerate()
-        .map(|(i, (key, _))| {
-            (
-                if i == 1 {
-                    tr_fmt!("Termin · {}", "Time · {}", "Zeit · {}", clock::name())
-                } else {
-                    (*key).into()
-                },
-                Pick::Field(i),
-            )
-        })
-        .collect::<Vec<_>>();
-    choices.extend(actions);
-    t.show(title, "", choices);
-    t.form.fields = fields
-        .into_iter()
-        .map(|(_, body)| Draft {
-            caret: body.len(),
-            body,
-            anchor: None,
-        })
-        .collect();
-    None
+    }
 }
 #[test]
 fn scheduled_editor_submits_and_refreshes() {
     let mut scene = ChatScene::new(420, 640, 8);
     let t = &mut scene.tools;
     assert!(choose(t, Step::Message(None), 420).is_none());
-    t.form.fields[0].body = "Lunch".into();
-    let at = clock::to_utc(&t.form.fields[1].body).unwrap();
-    scene.choose(2);
+    let sheet = t.agenda.as_deref_mut().unwrap();
+    sheet.text.as_mut().unwrap().insert("Lunch");
+    let at = clock::utc_minute(sheet.picker.as_ref().unwrap().checked().unwrap());
+    scene.choose(0);
     assert!(
         matches!(scene.take_action(), Some(Action::Chat(_,Op::Agenda(Request::Save(None,body,time)))) if body=="Lunch" && time==at)
     );
@@ -685,6 +683,7 @@ fn scheduled_editor_submits_and_refreshes() {
         scene.active,
         ResultView::Agenda(View::Changed("OK", Request::Schedule)),
     );
+    assert!(scene.tools.agenda.is_none());
     assert!(matches!(
         scene.take_action(),
         Some(Action::Chat(_, Op::Agenda(Request::Schedule)))
@@ -703,8 +702,9 @@ fn scheduled_files_keep_caption_and_channel() {
     scene.event(Event::Drop("test.png".into()), 0);
     scene.event(Event::Text("Lunch".into()), 0);
     scene.choose(scene.tools.choices.len() - 2);
-    assert_eq!(scene.tools.form.fields[0].body, "Lunch");
-    let submit = scene.tools.choices.len() - 2;
+    let sheet = scene.tools.agenda.as_deref().unwrap();
+    assert_eq!(sheet.text.as_ref().unwrap().body, "Lunch");
+    let submit = 0;
     scene.active = 1;
     scene.choose(submit);
     assert!(scene.take_action().is_none());
@@ -714,4 +714,5 @@ fn scheduled_files_keep_caption_and_channel() {
         matches!(scene.take_action(),Some(Action::Chat(0,Op::Agenda(Request::Upload(paths,text,_)))) if paths==[PathBuf::from("test.png")] && text=="Lunch")
     );
     assert!(scene.tools.transferring);
+    scene.draw(&mut Surface::new(320, 580));
 }
