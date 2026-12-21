@@ -1290,6 +1290,7 @@ macro_rules! web {
     ("voice.echoCancellation") => { tr!("Usuwanie echa", "Echo cancellation", "Echounterdrückung") };
     ("voice.eq.compression") => { tr!("Kompresja", "Compression", "Kompression") };
     ("voice.inputMode") => { tr!("Tryb mikrofonu", "Input mode", "Eingabemodus") };
+    ("voice.manageSounds") => { tr!("Zarządzaj dźwiękami", "Manage sounds", "Sounds verwalten") };
     ("voice.mediaSessionChannel") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
     ("voice.microphone") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
     ("voice.noise.activeBrowser") => { tr!("redukcja przeglądarki", "browser noise reduction", "Browser-Rauschunterdrückung") };

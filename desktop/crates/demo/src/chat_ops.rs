@@ -1048,10 +1048,8 @@ impl ChatScene {
                 return;
             }
             Pick::Board(step) => {
-                let Some(req) = self.board_pick(*step) else {
-                    return;
-                };
-                Op::Board(Box::new(req))
+                self.board_pick(*step);
+                return;
             }
             Pick::Memo(step) => {
                 let Some(op) = self.memo_choose(step) else {
@@ -1440,7 +1438,7 @@ impl ChatScene {
         if !self.tools.busy && self.pads_event(e) {
             return true;
         }
-        if !self.tools.busy && self.board_drop(e) {
+        if !self.tools.busy && self.board_event(e) {
             return true;
         }
         if !self.tools.busy

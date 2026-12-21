@@ -13,11 +13,22 @@ enum Hit {
     Pad(usize),
     Details(usize),
     Arrival,
-    Options,
+    /// The web's last row for those who manage the server's sounds.
+    Manage,
     Previous,
     Next,
 }
 use Hit::*;
+/// The height the manage row and the line over it add to the board.
+const MANAGE: u32 = 44;
+/// The manage row's words: adding the first sound on an empty board.
+fn manage_label(b: &Board) -> &'static str {
+    if b.sounds.is_empty() {
+        web!("settings.addSound")
+    } else {
+        web!("voice.manageSounds")
+    }
+}
 #[derive(Default)]
 pub(super) struct Pads {
     focus: Hit,
@@ -25,7 +36,6 @@ pub(super) struct Pads {
     search: Draft,
     row: usize,
     level: Option<u8>,
-    hidden: bool,
 }
 impl Pads {
     pub(super) fn refreshed(&mut self) {
@@ -39,6 +49,8 @@ impl Pads {
 }
 struct Layout {
     r: Rect,
+    /// The foot of the pads' own controls, over the manage row if any.
+    bottom: i32,
     /// Hung over the dock as a popover rather than a sheet over the window.
     popover: bool,
     volume: Rect,
@@ -68,9 +80,11 @@ impl Layout {
         // The web offers a search from 13 sounds; the sheet always has one.
         let search = anchor.is_none() || b.sounds.len() >= 13;
         let top = if search { 118 } else { 78 };
+        // Managers get the web's row to the server's sounds under the rest.
+        let manage = if b.can_manage { MANAGE } else { 0 };
         let (r, cols, rows, pitch) = if let Some((x, w, bottom)) = anchor {
             // Two columns of one-line pads, as many lines as fit over the dock.
-            let fixed = top + 63;
+            let fixed = top + 63 + manage;
             let lines = b.sounds.len().div_ceil(2).max(1) as u32;
             let rows = lines
                 .min(((bottom - 8).max(0) as u32).saturating_sub(fixed) / 44)
@@ -81,12 +95,11 @@ impl Layout {
             let w = scene.geometry.w.saturating_sub(16).clamp(280, 564);
             let cols = ((w - 16) / 122).clamp(2, 4) as usize;
             let visible = b.sounds.len().div_ceil(cols).clamp(1, 4);
-            let h = scene
-                .geometry
-                .h
-                .saturating_sub(inset + 12)
-                .clamp(224, (181 + visible as u32 * 88).min(512));
-            let room = h.saturating_sub(181);
+            let h = scene.geometry.h.saturating_sub(inset + 12).clamp(
+                224 + manage,
+                (181 + manage + visible as u32 * 88).min(512 + manage),
+            );
+            let room = h.saturating_sub(181 + manage);
             let rows = (room / 82).max(1);
             (
                 Rect::new(
@@ -104,7 +117,7 @@ impl Layout {
         let x = r.x + 12;
         let y = r.y;
         let right = r.x + w as i32 - 12;
-        let bottom = y + r.height as i32;
+        let bottom = y + r.height as i32 - manage as i32;
         let volume = Rect::new(x + 23, y + top as i32 - 34, w - 99, 34);
         let mut items = vec![
             (Volume, volume),
@@ -147,10 +160,10 @@ impl Layout {
                 Rect::new(pad.x + pad.width as i32 - 32, pad.y, 32, 32),
             ));
         }
-        items.extend([
-            (Arrival, Rect::new(x, bottom - 45, 83, 34)),
-            (Options, Rect::new(x + 88, bottom - 45, 80, 34)),
-        ]);
+        items.push((Arrival, Rect::new(x, bottom - 45, 83, 34)));
+        if b.can_manage {
+            items.push((Manage, Rect::new(x - 4, bottom + 2, w - 16, 34)));
+        }
         if first > 0 {
             items.push((Previous, Rect::new(right - 76, bottom - 45, 35, 34)))
         }
@@ -159,6 +172,7 @@ impl Layout {
         }
         Self {
             r,
+            bottom,
             popover: anchor.is_some(),
             items,
             volume,
@@ -173,7 +187,7 @@ impl Layout {
 
 impl ChatScene {
     pub fn pad_touch(&mut self, x: i32, y: i32) -> bool {
-        if self.tools.busy || self.tools.board.board.is_none() || self.tools.board.pads.hidden {
+        if self.tools.busy || self.tools.board.board.is_none() {
             return false;
         }
         self.pointer = Some((x, y));
@@ -183,9 +197,6 @@ impl ChatScene {
         let Some(b) = self.tools.board.board.clone() else {
             return false;
         };
-        if self.tools.board.pads.hidden {
-            return false;
-        }
         let l = Layout::new(self, &b, &self.tools.board.pads);
         let p = &mut self.tools.board.pads;
         let hit = l.at(self.pointer);
@@ -314,13 +325,10 @@ impl ChatScene {
             Pad(i) | Details(i) => {
                 self.board_pick(Step::Room(b, i));
             }
-            Options => {
-                p.hidden = true;
-                self.tools.selected = if b.can_manage {
-                    2
-                } else {
-                    self.tools.choices.len().saturating_sub(3)
-                };
+            Manage => {
+                // As on the web: the server's settings, on its sounds.
+                self.tools = Tools::default();
+                self.open_server_settings(crate::chat_ops::sheet::Pane::Sounds);
             }
             Arrival => self.choose(1),
             Volume => {
@@ -348,9 +356,6 @@ impl ChatScene {
             return false;
         };
         let p = &self.tools.board.pads;
-        if p.hidden {
-            return false;
-        }
         let Some(v) = self.voice.as_ref() else {
             return false;
         };
@@ -358,7 +363,7 @@ impl ChatScene {
         let r = l.r;
         let x = r.x + 12;
         let right = r.x + r.width as i32 - 12;
-        let bottom = r.y + r.height as i32;
+        let bottom = l.bottom;
         let can = v.connected && v.direct().is_none() && b.can_play;
         if !l.popover {
             s.fill(
@@ -477,12 +482,32 @@ impl ChatScene {
                     }
                     draw(s, rect.x + 8, rect.y + 4, "⋯", 18, BODY);
                 }
+                Manage => {
+                    s.fill(Rect::new(r.x + 1, rect.y - 6, r.width - 2, 1), LINE);
+                    if over {
+                        s.rounded(rect, 8, OVER)
+                    }
+                    let mark = if b.sounds.is_empty() {
+                        "plus"
+                    } else {
+                        "sliders"
+                    };
+                    icon(s, mark, rect.x + 8, rect.y + 8, 16, BODY);
+                    label(
+                        s,
+                        rect.x + 32,
+                        rect.y + 8,
+                        rect.x + rect.width as i32 - 8,
+                        manage_label(b),
+                        14,
+                        BODY,
+                    );
+                }
                 _ => {
                     let name = match hit {
                         Close => "×",
                         Stop => "Stop",
                         Arrival => tr!("Wejście", "Join", "Beitritt"),
-                        Options => tr!("Opcje", "Options", "Optionen"),
                         Previous => "↑",
                         Next => "↓",
                         _ => unreachable!(),
@@ -635,6 +660,38 @@ mod tests {
         assert!(!Layout::new(&s, &b, &s.tools.board.pads).popover);
     }
     #[test]
+    fn managers_open_the_servers_sounds_from_the_board_as_on_the_web() {
+        for manage in [false, true] {
+            let mut s = call();
+            s.composer_permissions(vec!["administrator".into()]);
+            s.call_action(crate::shell::Call::Board);
+            let mut b = board(3);
+            b.can_manage = manage;
+            s.chat_result(
+                s.active,
+                ResultView::Board(Box::new(View::Board(b.clone()))),
+            );
+            let l = Layout::new(&s, &b, &s.tools.board.pads);
+            assert!(l.items.iter().all(|(_, r)| l.r.contains(r.x, r.y)));
+            let row = l.items.iter().find(|(h, _)| *h == Manage).map(|(_, r)| *r);
+            assert_eq!(row.is_some(), manage);
+            let Some(r) = row else { continue };
+            s.event(Event::Move(r.x + 10, r.y + 10), 0);
+            s.event(Event::Down, 0);
+            s.event(Event::Up, 0);
+            assert!(!s.tools.is_open());
+            assert!(matches!(
+                s.sheet_target(),
+                Some((_, crate::chat_ops::sheet::Pane::Sounds, ..))
+            ));
+        }
+        // An empty board offers to add the first sound instead.
+        let mut b = board(0);
+        b.can_manage = true;
+        assert_eq!(manage_label(&b), web!("settings.addSound"));
+        assert_eq!(manage_label(&board(1)), web!("voice.manageSounds"));
+    }
+    #[test]
     #[ignore = "writes the dock's soundboard as an image"]
     fn voice_board_dock_preview() {
         use std::io::Write;
@@ -642,7 +699,9 @@ mod tests {
         for n in [5, 14] {
             let mut s = call();
             s.call_action(crate::shell::Call::Board);
-            s.chat_result(s.active, ResultView::Board(Box::new(View::Board(board(n)))));
+            let mut b = board(n);
+            b.can_manage = n == 5;
+            s.chat_result(s.active, ResultView::Board(Box::new(View::Board(b))));
             let mut surface = Surface::new(1280, 800);
             s.draw(&mut surface);
             let path = dir.join(format!("dock-board-{n}.ppm"));

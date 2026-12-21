@@ -186,7 +186,7 @@ impl ChatScene {
         match target {
             Target::Switch(key) => match sw.asked {
                 Some(Ask::Preference(k, on)) if k == key => Some(on),
-                // The soundboard dialog changes it too; the call has the latest.
+                // The call has the latest.
                 _ if key == "joinLeaveSound" && self.voice.is_some() => {
                     self.voice.as_ref().map(|v| v.board_arrivals())
                 }

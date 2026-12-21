@@ -1,7 +1,7 @@
 use super::*;
 mod pads;
 use stellarr_client::voice::{
-    board::{Board, Edit, Request as R, Sound, View},
+    board::{Board, Request as R, Sound, View},
     keys::{Bindings, Chord, Refusal, labels},
     memo::Playback,
 };
@@ -15,18 +15,12 @@ pub(super) struct State {
     pending: Option<usize>,
     draft: Option<Bindings>,
     cooldown: u64,
-    drop: bool,
 }
 
 #[derive(Clone)]
 pub(super) enum Step {
     Room(Arc<Board>, usize),
     Play(Arc<Board>, usize),
-    Manage(Arc<Board>),
-    Edit(Option<Sound>),
-    DropFile,
-    Save(Option<String>, Option<PathBuf>),
-    Remove(Sound),
     Stop,
     Keys(Bindings),
     Record(usize),
@@ -45,13 +39,6 @@ fn name(s: &Sound) -> String {
         s.name,
         s.trim_end_seconds - s.trim_start_seconds
     )
-}
-fn yes(v: bool) -> &'static str {
-    if v {
-        tr!("wł.", "on", "ein")
-    } else {
-        tr!("wył.", "off", "aus")
-    }
 }
 
 impl ChatScene {
@@ -99,16 +86,6 @@ impl ChatScene {
                         R::Arrivals,
                     ),
                 ];
-                if b.can_manage {
-                    items.push(choice(
-                        tr!(
-                            "Zarządzaj tablicą",
-                            "Manage soundboard",
-                            "Soundboard verwalten"
-                        ),
-                        Step::Manage(b.clone()),
-                    ))
-                }
                 let hint = if !b.can_play {
                     tr!(
                         "Brak uprawnienia do odtwarzania na kanale.",
@@ -134,16 +111,6 @@ impl ChatScene {
                         .enumerate()
                         .map(|(i, s)| choice(name(s), Step::Room(b.clone(), i))),
                 );
-                items.push(request(
-                    tr_fmt!(
-                        "Słyszę wejścia  ·  {}",
-                        "Hear join sounds  ·  {}",
-                        "Beitrittstöne hören  ·  {}",
-                        yes(v.board_arrivals())
-                    ),
-                    R::Audible(!v.board_arrivals()),
-                ));
-                items.push(request(tr!("Odśwież", "Refresh", "Aktualisieren"), R::Load));
                 t.show(
                     tr!("Tablica dźwięków", "Soundboard", "Soundboard"),
                     hint,
@@ -248,9 +215,9 @@ impl ChatScene {
             }
         }
     }
-    pub(super) fn board_pick(&mut self, step: Step) -> Option<R> {
+    pub(super) fn board_pick(&mut self, step: Step) {
         let t = &mut self.tools;
-        let v = self.voice.as_mut()?;
+        let Some(v) = self.voice.as_mut() else { return };
         match step {
             Step::Room(b, i) => {
                 let s = &b.sounds[i];
@@ -272,30 +239,6 @@ impl ChatScene {
                     items.push(choice(
                         tr!("Zagraj na kanale", "Play in channel", "Im Kanal abspielen"),
                         Step::Play(b.clone(), i),
-                    ));
-                }
-                if b.can_manage {
-                    items.push(choice(
-                        tr!(
-                            "Edytuj nazwę, symbol i fragment",
-                            "Edit name, symbol and clip",
-                            "Name, Symbol und Ausschnitt ändern"
-                        ),
-                        Step::Edit(Some(s.clone())),
-                    ));
-                    for (up, label) in [
-                        (true, tr!("Przesuń wyżej", "Move up", "Nach oben")),
-                        (false, tr!("Przesuń niżej", "Move down", "Nach unten")),
-                    ] {
-                        if up && i > 0 || !up && i + 1 < b.sounds.len() {
-                            let mut ids = b.sounds.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-                            ids.swap(i, if up { i - 1 } else { i + 1 });
-                            items.push(request(label, R::Order(ids)));
-                        }
-                    }
-                    items.push(choice(
-                        tr!("Usuń…", "Delete…", "Löschen…"),
-                        Step::Remove(s.clone()),
                     ));
                 }
                 items.push(request(
@@ -321,57 +264,6 @@ impl ChatScene {
                 }
                 Err(e) => t.error = language::worker_message(e).into(),
             },
-            Step::Manage(b) => {
-                let rules = &b.settings;
-                t.show(
-                    tr!(
-                        "Zarządzaj tablicą",
-                        "Manage soundboard",
-                        "Soundboard verwalten"
-                    ),
-                    tr!(
-                        "Wybierz dźwięk na tablicy, aby zmienić jego kolejność.",
-                        "Choose a sound to change its position.",
-                        "Ton zum Verschieben auswählen."
-                    ),
-                    vec![
-                        choice(
-                            tr!(
-                                "Dodaj plik dźwiękowy",
-                                "Add audio file",
-                                "Audiodatei hinzufügen"
-                            ),
-                            Step::DropFile,
-                        ),
-                        request(
-                            tr_fmt!(
-                                "Wszyscy mogą grać  ·  {}",
-                                "Anyone can play  ·  {}",
-                                "Alle dürfen abspielen  ·  {}",
-                                yes(rules.everyone_can_play)
-                            ),
-                            R::Rules(!rules.everyone_can_play, rules.rate_limited),
-                        ),
-                        request(
-                            tr_fmt!(
-                                "Odstęp 5 s  ·  {}",
-                                "5 s cooldown  ·  {}",
-                                "5 s Pause  ·  {}",
-                                yes(rules.rate_limited)
-                            ),
-                            R::Rules(rules.everyone_can_play, !rules.rate_limited),
-                        ),
-                        request(
-                            tr!(
-                                "Wróć do tablicy",
-                                "Back to soundboard",
-                                "Zurück zum Soundboard"
-                            ),
-                            R::Load,
-                        ),
-                    ],
-                );
-            }
             Step::Stop => {
                 t.board.preview = None;
                 v.board_stop();
@@ -381,72 +273,6 @@ impl ChatScene {
                     "Wiedergabe gestoppt."
                 )
                 .into()
-            }
-            Step::DropFile => {
-                t.show(
-                    tr!(
-                        "Upuść plik w oknie",
-                        "Drop a file here",
-                        "Datei hier ablegen"
-                    ),
-                    tr!(
-                        "WAV, MP3, Ogg, WebM, M4A, AAC · do 60 s i 8 MiB.",
-                        "WAV, MP3, Ogg, WebM, M4A, AAC · up to 60 s and 8 MiB.",
-                        "WAV, MP3, Ogg, WebM, M4A, AAC · bis 60 s und 8 MiB."
-                    ),
-                    vec![request(
-                        tr!(
-                            "Wróć do tablicy",
-                            "Back to soundboard",
-                            "Zurück zum Soundboard"
-                        ),
-                        R::Load,
-                    )],
-                );
-                t.board.drop = true;
-            }
-            Step::Edit(sound) => t.sound_form(sound, None),
-            Step::Remove(s) => t.show(
-                tr!(
-                    "Usunąć dźwięk z serwera?",
-                    "Delete sound from server?",
-                    "Ton vom Server löschen?"
-                ),
-                &s.name,
-                vec![
-                    request(web!("friends.cancel"), R::Load),
-                    request(
-                        tr!(
-                            "Usuń dla wszystkich",
-                            "Delete for everyone",
-                            "Für alle löschen"
-                        ),
-                        R::Remove(s.id),
-                    ),
-                ],
-            ),
-            Step::Save(id, path) => {
-                let field = |i: usize| t.form.fields[i].body.trim();
-                let (Ok(start_ms), Ok(end_ms)) = (field(2).parse(), field(3).parse()) else {
-                    t.error = tr!(
-                        "Podaj czas w milisekundach.",
-                        "Enter time in milliseconds.",
-                        "Zeit in Millisekunden eingeben."
-                    )
-                    .into();
-                    return None;
-                };
-                let edit = Edit {
-                    name: field(0).into(),
-                    glyph: field(1).into(),
-                    start_ms,
-                    end_ms,
-                };
-                return Some(if let Some(id) = id {
-                    R::Change(id, edit)
-                } else {
-                    R::Create(path?, edit)
-                });
             }
             Step::Keys(keys) => t.bindings(keys),
             Step::Record(i) => {
@@ -460,16 +286,10 @@ impl ChatScene {
                 .into();
             }
         }
-        None
     }
-    pub(super) fn board_drop(&mut self, e: &Event) -> bool {
+    /// Typing goes to the shortcut being recorded, not the field below.
+    pub(super) fn board_event(&mut self, e: &Event) -> bool {
         if self.tools.board.pending.is_some() && matches!(e, Event::Text(_) | Event::Preedit(_)) {
-            return true;
-        }
-        if self.tools.board.drop
-            && let Event::Drop(path) = e
-        {
-            self.tools.sound_form(None, Some(path.clone()));
             return true;
         }
         if matches!(e, Event::Blur) {
@@ -609,60 +429,6 @@ impl Tools {
             items,
         );
         self.board.draft = Some(b);
-    }
-    fn sound_form(&mut self, s: Option<Sound>, path: Option<PathBuf>) {
-        let mut items = [
-            web!("srv.audit.f.name"),
-            "Symbol",
-            tr!("Od (ms)", "Start (ms)", "Von (ms)"),
-            tr!("Do (ms)", "End (ms)", "Bis (ms)"),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, n)| (n.into(), Pick::Field(i)))
-        .collect::<Vec<_>>();
-        items.push(choice(
-            if path.is_some() {
-                tr!(
-                    "Prześlij plik i dodaj dźwięk",
-                    "Upload file and add sound",
-                    "Datei hochladen und Ton hinzufügen"
-                )
-            } else {
-                web!("common.saveChanges")
-            },
-            Step::Save(s.as_ref().map(|s| s.id.clone()), path.clone()),
-        ));
-        self.show(
-            tr!(
-                "Fragment · 150–15 000 ms",
-                "Clip · 150–15,000 ms",
-                "Ausschnitt · 150–15.000 ms"
-            ),
-            path.as_ref()
-                .and_then(|p| p.file_name()?.to_str())
-                .unwrap_or(""),
-            items,
-        );
-        let values = s.map_or_else(
-            || ["".into(), "♪".into(), "0".into(), "1000".into()],
-            |s| {
-                [
-                    s.name,
-                    s.glyph,
-                    format!("{:.0}", s.trim_start_seconds * 1000.),
-                    format!("{:.0}", s.trim_end_seconds * 1000.),
-                ]
-            },
-        );
-        self.form.fields = values
-            .into_iter()
-            .map(|body| Draft {
-                caret: body.len(),
-                body,
-                ..Default::default()
-            })
-            .collect();
     }
 }
 
