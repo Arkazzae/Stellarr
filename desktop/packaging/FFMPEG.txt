@@ -28,6 +28,13 @@ it from these unmodified upstream sources, each pinned by its SHA-256:
   https://xorg.freedesktop.org/archive/individual/proto/xorgproto-2026.1.tar.xz
     f9bfe4a9ed8c8ab9d2a3b0d49797f046052dadd06b7a8b45dbffaffb137e8290
 
+Each release at https://github.com/Arkazzae/Stellarr/releases carries these
+files as stellarr-desktop-<version>-ffmpeg-sources.tar, with the script,
+this text and NASM 3.02, the assembler the build runs and does not ship. In
+the unpacked folder, this builds from them without the network:
+
+  FFMPEG_WORK="$PWD" bash ffmpeg.sh build linux "$PWD/out"
+
 The Windows build is cross-compiled with Ubuntu 24.04's MinGW-w64
 packages, whose sources Ubuntu publishes. You may take these sources,
 change them, build ffmpeg with the script and put your build in place of

@@ -2,7 +2,7 @@
 
 ## Install a release
 
-Releases are on the [Releases page](https://github.com/Arkazzae/Stellarr/releases) under `desktop-vX.Y.Z` tags, the first being `desktop-v0.1.0`. Each has a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP and `SHA256SUMS`. All five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/README.md) covers sign-in, controls and optional plaintext storage.
+Releases are on the [Releases page](https://github.com/Arkazzae/Stellarr/releases) under `desktop-vX.Y.Z` tags, the first being `desktop-v0.1.0`. Each has a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP, the sources of the FFmpeg they carry and `SHA256SUMS`. All five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/README.md) covers sign-in, controls and optional plaintext storage.
 
 The AppImage and the Windows packages are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
 
@@ -79,7 +79,7 @@ Activities run the browser engine in Chromium's sandbox. `stellarr-engine-helper
 
 ## Video support
 
-Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb and rpm, in `usr/bin` inside the AppImage) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and Windows' own DLLs, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It decodes H.264 and AAC but cannot encode them, and has no HEVC or AV1. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines.
+Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb and rpm, in `usr/bin` inside the AppImage) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and Windows' own DLLs, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It decodes H.264 and AAC but cannot encode them, and has no HEVC or AV1. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines, and each release carries the sources themselves in `stellarr-desktop-X.Y.Z-ffmpeg-sources.tar`.
 
 | Platform | Capture |
 | --- | --- |
@@ -121,14 +121,14 @@ chmod +x target/dist/Stellarr-x86_64.AppImage
 target/dist/Stellarr-x86_64.AppImage --smoke-test
 ```
 
-Video needs the FFmpeg the packages carry. Build it into `target/ship/`, beside the app, before `appimage.sh` and `linux/packages.sh`; without it both warn and leave video out, and a release fails. Beyond the packages above it needs python3 and xz, and it downloads its sources and checks each against the SHA-256 in the script. Build on a glibc 2.35 system such as Ubuntu 22.04, as CI does, so FFmpeg asks for no newer glibc than the app.
+Video needs the FFmpeg the packages carry. Build it into `target/ship/`, beside the app, before `appimage.sh` and `linux/packages.sh`; without it both warn and leave video out, and a release fails. Beyond the packages above it needs python3 and xz, and it downloads its sources and checks each against the SHA-256 in the script. When a project's own server does not answer, it takes the same file from a distribution's copy. Build on a glibc 2.35 system such as Ubuntu 22.04, as CI does, so FFmpeg asks for no newer glibc than the app.
 
 ```sh
 bash packaging/ffmpeg.sh build linux target/ship
 bash packaging/ffmpeg.sh check target/ship/ffmpeg
 ```
 
-`check` runs the executable: its licence, its configuration against FFMPEG.txt, the parts the client needs and none it must not have, and VP8, VP9 and clip round trips.
+`check` runs the executable: its licence, its configuration against FFMPEG.txt, the parts the client needs and none it must not have, and VP8, VP9 and clip round trips. `bash packaging/ffmpeg.sh sources FILE.tar` packs the sources the build downloaded with the script and FFMPEG.txt, as a release carries them, and downloads nothing itself. CI does it whenever it builds FFmpeg rather than takes it from the cache.
 
 The script includes the Linux `stellarr-monitor` helper when present next to the executable. CI verifies the packaged helper and its [binding license](PULSE.txt). Only the helper links to system PulseAudio. The main executable can run without it.
 
@@ -194,11 +194,11 @@ A release goes out under a new `desktop-vX.Y.Z` tag. The first is `desktop-v0.1.
    git push origin desktop-vX.Y.Z
    ```
 
-The tag starts [`desktop-release.yml`](../../.github/workflows/desktop-release.yml). It checks that every crate and the notes match the tag, builds and tests the packages from scratch as CI does, signs the rpm when the signing key is set, writes and signs `SHA256SUMS`, records where each package was built, and opens a **draft** release with the five packages, `SHA256SUMS` and, when signed, `SHA256SUMS.asc` and `stellarr-packages.asc`. Nothing is public until you read the draft and publish it on the Releases page. The draft is not marked as the latest release, so the server release keeps that label unless you choose otherwise when publishing.
+The tag starts [`desktop-release.yml`](../../.github/workflows/desktop-release.yml). It checks that every crate and the notes match the tag, builds and tests the packages from scratch as CI does, signs the rpm when the signing key is set, writes and signs `SHA256SUMS`, records where each package was built, and opens a **draft** release with the five packages, the FFmpeg sources, `SHA256SUMS` and, when signed, `SHA256SUMS.asc` and `stellarr-packages.asc`. Nothing is public until you read the draft and publish it on the Releases page. The draft is not marked as the latest release, so the server release keeps that label unless you choose otherwise when publishing.
 
 If the tag already has a release, a draft included, the workflow stops without touching it. To redo a draft that was never published, delete the draft, which leaves the tag, and re-run the tag's workflow run from the Actions tab. A published release stays as it is: raise the versions and tag again.
 
-To check the files of a downloaded release by hand, put the five packages and `SHA256SUMS` in one directory and run the following command.
+To check the files of a downloaded release by hand, put the five packages, the FFmpeg sources and `SHA256SUMS` in one directory and run the following command.
 
 ```sh
 sha256sum --check SHA256SUMS
