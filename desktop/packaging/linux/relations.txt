@@ -15,6 +15,8 @@ Depends	libwayland-client0	libwayland-client.so.0()(64bit)	the window on Wayland
 Depends	libwayland-cursor0	libwayland-cursor.so.0()(64bit)	cursors on Wayland
 Depends	libwayland-egl1	libwayland-egl.so.1()(64bit)	OpenGL on Wayland
 Depends	libvulkan1 | libegl1	(libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))	drawing through Vulkan or OpenGL
+Depends	fontconfig-config	fontconfig	the font folders, which the app reads from /etc/fonts
+Depends	fonts-dejavu-core | fonts-noto-core | fonts-liberation2	(default-fonts-core-sans or google-noto-sans-vf-fonts or dejavu-sans-fonts or dejavu-fonts)	at least one system font, for letters the app does not carry
 Recommends	mesa-vulkan-drivers | libgl1-mesa-dri	(mesa-vulkan-drivers or Mesa-dri)	graphics drivers
 Recommends	xdg-desktop-portal	xdg-desktop-portal	the file picker
 Recommends	libfido2-1	libfido2.so.1()(64bit)	passkeys and security keys
