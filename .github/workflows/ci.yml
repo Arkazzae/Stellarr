@@ -206,7 +206,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y squashfs-tools xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0
+          sudo apt-get install -y squashfs-tools xvfb xauth mesa-vulkan-drivers libxkbcommon-x11-0 desktop-file-utils
+          desktop-file-validate packaging/linux/online.stellarr.Stellarr.desktop
           cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor
           set -o pipefail
           test -x target/ship/stellarr-monitor
@@ -234,6 +235,8 @@ jobs:
             cmp ../../packaging/PULSE.txt squashfs-root/usr/share/doc/stellarr/PULSE.txt
             cmp ../../packaging/TURN.txt squashfs-root/usr/share/doc/stellarr/TURN.txt
             cmp ../../packaging/ACCESSKIT.txt squashfs-root/usr/share/doc/stellarr/ACCESSKIT.txt
+            cmp ../../packaging/linux/online.stellarr.Stellarr.desktop squashfs-root/online.stellarr.Stellarr.desktop
+            cmp ../../../web/public/pwa/icon-512.png squashfs-root/.DirIcon
           )
           timeout 90s xvfb-run -a target/dist/Stellarr-x86_64.AppImage --appimage-extract-and-run --smoke-test
       - name: Package and verify the Windows installer

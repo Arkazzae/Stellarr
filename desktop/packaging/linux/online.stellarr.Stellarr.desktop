@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Stellarr Desktop
+GenericName=Chat and calls
+GenericName[de]=Chat und Anrufe
+GenericName[pl]=Czat i rozmowy
+Comment=Chat and calls on your Stellarr server
+Comment[de]=Chat und Anrufe auf Ihrem Stellarr-Server
+Comment[pl]=Czat i rozmowy na Twoim serwerze Stellarr
+Exec=stellarr-desktop
+Icon=online.stellarr.Stellarr
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+Keywords=chat;messages;voice;call;video;stellarr;
+Keywords[de]=Chat;Nachrichten;Sprache;Anruf;Video;stellarr;
+Keywords[pl]=czat;wiadomości;głos;rozmowa;wideo;stellarr;
+StartupNotify=true
+StartupWMClass=online.stellarr.Stellarr

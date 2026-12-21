@@ -25,18 +25,12 @@ if [[ -f $monitor ]]; then
     install -m 755 "$monitor" "$app/usr/bin/stellarr-monitor"
 fi
 cp packaging/PULSE.txt packaging/SONORA.txt packaging/SPEEXDSP.txt packaging/RNNOISE.txt packaging/GTCRN.txt packaging/PFFFT.txt packaging/OGG.txt packaging/SYMPHONIA.txt packaging/OPUS.txt packaging/TURN.txt packaging/ACCESSKIT.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
-cp ../web/public/pwa/icon-512.png "$app/stellarr.png"
-ln -s stellarr.png "$app/.DirIcon"
+# The app ID names the entry and its icon, and StartupWMClass ties windows of
+# that class to the entry.
+cp packaging/linux/online.stellarr.Stellarr.desktop "$app/"
+cp ../web/public/pwa/icon-512.png "$app/online.stellarr.Stellarr.png"
+ln -s online.stellarr.Stellarr.png "$app/.DirIcon"
 ln -s usr/bin/stellarr-desktop "$app/AppRun"
-cat > "$app/stellarr.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Stellarr Desktop
-Exec=stellarr-desktop
-Icon=stellarr
-Categories=Network;Chat;
-Terminal=false
-ENTRY
 
 mksquashfs "$app" "$tmp/root.squashfs" -noappend -all-root -no-xattrs -comp gzip
 image="$out/Stellarr-x86_64.AppImage"
