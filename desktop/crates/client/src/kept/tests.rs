@@ -119,6 +119,42 @@ async fn a_damaged_or_foreign_file_is_ignored_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_remembered_device_is_kept_apart_from_the_session() {
+    let (shelf, store, dir) = on_disk();
+    let mark = HeaderValue::from_static("stellarr-dev-trust=Mark_value-1");
+    assert!(shelf.keep(SESSION, ORIGIN, &cookie()).await);
+    assert!(shelf.keep(TRUST, ORIGIN, &mark).await);
+    let marked = dir.join(format!("{}.trust", name(ORIGIN)));
+    assert!(marked.exists());
+    // Signing out leaves the device remembered, as the browser's mark stays.
+    shelf.forget(SESSION, ORIGIN).await;
+    assert!(shelf.take(SESSION, ORIGIN).await.is_none());
+    assert_eq!(shelf.take(TRUST, ORIGIN).await, Some(mark.clone()));
+    // A session renamed to the mark, its key copied, does not open as one.
+    assert!(shelf.keep(SESSION, ORIGIN, &cookie()).await);
+    std::fs::rename(file(&dir), &marked).unwrap();
+    let key = store.load(&item()).await.unwrap().unwrap();
+    let trust = format!("trust-{}", name(ORIGIN));
+    store.save(&trust, &key).await.unwrap();
+    assert!(shelf.take(TRUST, ORIGIN).await.is_none());
+    assert!(!marked.exists() && !store.holds(&trust));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_mark_that_cannot_be_kept_lasts_the_run() {
+    let origin = "https://held.example.test";
+    let mark = HeaderValue::from_static("stellarr-dev-trust=Held_mark-1");
+    hold(origin, &mark, false);
+    assert_eq!(trusted(origin).await, Some(mark.clone()));
+    // A newer mark kept on the device replaces the one held.
+    let newer = HeaderValue::from_static("stellarr-dev-trust=Kept_mark-2");
+    trust(origin, &newer).await;
+    assert_eq!(trusted(origin).await, Some(newer));
+    assert!(MARKS.lock().unwrap().get(origin).is_none());
+}
+
+#[tokio::test]
 async fn a_keystore_that_cannot_answer_now_keeps_the_session_for_later() {
     let (shelf, store, dir) = on_disk();
     assert!(shelf.keep(SESSION, ORIGIN, &cookie()).await);

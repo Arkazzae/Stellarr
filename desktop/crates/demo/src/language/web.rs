@@ -186,6 +186,7 @@ macro_rules! web {
     ("auth.mfa.codeMissing") => { tr!("Wpisz kod.", "Enter the code.", "Geben Sie den Code ein.") };
     ("auth.mfa.emailSent") => { tr!("Kod wysłany. Sprawdź też folder spam.", "Code sent. Check your spam folder too.", "Code gesendet. Überprüfen Sie auch Ihren Spam-Ordner.") };
     ("auth.mfa.emailTitle") => { tr!("Wpisz kod z maila", "Enter the code from your email", "Geben Sie den Code aus Ihrer E-Mail ein") };
+    ("auth.mfa.orCode") => { tr!("albo wpisz kod", "or enter a code", "oder geben Sie einen Code ein") };
     ("auth.mfa.otherWays") => { tr!("Inne sposoby potwierdzenia", "Other ways to confirm", "Andere Möglichkeiten zu bestätigen") };
     ("auth.mfa.passkeyDescription") => { tr!("Przeglądarka poprosi o klucz dostępu z tego urządzenia, telefonu albo klucza sprzętowego.", "Your browser will ask for a passkey from this device, a phone or a security key.", "Ihr Browser wird von diesem Gerät nach einem Passkey, einem Telefon oder einem Sicherheitsschlüssel fragen.") };
     ("auth.mfa.passkeyTitle") => { tr!("Potwierdź kluczem dostępu", "Confirm with a passkey", "Mit einem Passkey bestätigen") };
@@ -199,6 +200,7 @@ macro_rules! web {
     ("auth.mfa.totpDescription") => { tr!("Przepisz 6 cyfr, które pokazuje aplikacja uwierzytelniająca. Sprawdzamy je od razu po ostatniej cyfrze.", "Type the 6 digits your authenticator app shows. They are checked as soon as you type the last one.", "Geben Sie die 6 Ziffern ein, die Ihre Authenticator-App anzeigt. Sie werden überprüft, sobald Sie die letzte eingeben.") };
     ("auth.mfa.totpTitle") => { tr!("Wpisz kod z aplikacji", "Enter the code from your app", "Geben Sie den Code aus Ihrer App ein") };
     ("auth.mfa.usePasskey") => { tr!("Użyj klucza dostępu", "Use a passkey", "Passkey verwenden") };
+    ("auth.mfa.useTrustedDevice") => { tr!("Kontynuuj na tym urządzeniu", "Continue on this device", "Weiter auf diesem Gerät") };
     ("auth.mfa.wayEmail") => { tr!("Kod mailem", "Code by email", "Code per E-Mail") };
     ("auth.mfa.wayPasskey") => { tr!("Klucz dostępu", "Passkey", "Passkey") };
     ("auth.mfa.wayPasskeyDetail") => { tr!("Z tego urządzenia, telefonu albo klucza sprzętowego", "From this device, a phone or a security key", "Von diesem Gerät, einem Telefon oder einem Sicherheitsschlüssel") };

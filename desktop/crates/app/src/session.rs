@@ -1246,6 +1246,14 @@ impl Session {
                     .get_or_insert_with(|| Login::new(self.w, self.h, String::new()))
                     .challenge(methods);
             }
+            // The sign-in's step shows the web's box and button.
+            Update::TrustedDevice { days, known } => {
+                if !self.chat.as_ref().is_some_and(|c| c.security_waiting())
+                    && let Some(login) = &mut self.login
+                {
+                    login.trusted_device(days, known)
+                }
+            }
             Update::ChallengeMessage(message) => {
                 if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
                     chat.security_message(message)

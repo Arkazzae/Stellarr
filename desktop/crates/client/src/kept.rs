@@ -8,8 +8,13 @@
 //! that does not open is deleted. Signing out, the server ending the session
 //! and a sign-in without the choice delete the file and its key.
 //!
+//! The mark an instance sets on a device whose second step it should not ask
+//! for again, which a browser keeps as a cookie, is sealed the same way, apart
+//! from the session. Signing out leaves it, as it leaves the browser's. Where
+//! it cannot be kept, it stays in memory until the app quits.
+//!
 //! The last instance signed in to is no secret and sits in the app's config.
-//! Tests, which never call `keep_on_device`, keep both in memory.
+//! Tests, which never call `keep_on_device`, keep all of it in memory.
 #[cfg(test)]
 mod tests;
 
@@ -18,7 +23,7 @@ use crate::http::Api;
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -26,8 +31,10 @@ use zeroize::Zeroizing;
 
 const SEALED_LIMIT: u64 = 16 * 1024;
 const COOKIE_LIMIT: usize = 4096;
-/// What is kept, which names its file and keystore item and is sealed in.
+/// What is kept, which names its file and keystore item and is sealed in:
+/// the session, and the mark of a remembered device.
 pub(crate) const SESSION: &str = "session";
+pub(crate) const TRUST: &str = "trust";
 
 #[derive(Serialize, Deserialize)]
 struct Sealed<'a> {
@@ -236,6 +243,42 @@ pub(crate) async fn forget(origin: &str) {
 /// A kept session opened: its instance is the one to open next time again.
 pub(crate) fn opened(origin: &str) {
     remember_instance(origin);
+}
+
+/// Marks of remembered devices that could not be kept on this device, by
+/// instance, for the rest of this run.
+static MARKS: Mutex<BTreeMap<String, HeaderValue>> = Mutex::new(BTreeMap::new());
+
+/// The mark `origin` set on this device to skip its second step, if any.
+pub(crate) async fn trusted(origin: &str) -> Option<HeaderValue> {
+    let held = MARKS
+        .lock()
+        .ok()
+        .and_then(|marks| marks.get(origin).cloned());
+    if held.is_some() {
+        return held;
+    }
+    shelf()?.take(TRUST, origin).await
+}
+
+/// Keeps the mark `origin` set when the person asked it to remember this
+/// device, in place of any earlier one; in memory when it cannot be kept.
+pub(crate) async fn trust(origin: &str, mark: &HeaderValue) {
+    let kept = match shelf() {
+        Some(shelf) => shelf.keep(TRUST, origin, mark).await,
+        None => false,
+    };
+    hold(origin, mark, kept);
+}
+
+fn hold(origin: &str, mark: &HeaderValue, kept: bool) {
+    if let Ok(mut marks) = MARKS.lock() {
+        if kept {
+            marks.remove(origin);
+        } else {
+            marks.insert(origin.to_owned(), mark.clone());
+        }
+    }
 }
 
 /// A sign-in went through: the instance becomes the one to open next time,

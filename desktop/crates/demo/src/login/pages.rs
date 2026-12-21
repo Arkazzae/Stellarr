@@ -1173,8 +1173,16 @@ impl Login {
                 web!("auth.mfa.recoveryDescription"),
             ),
         }
+        // A device the instance remembers answers first, as the web's button.
+        if let Some((_, true)) = self.trust {
+            p.button(Id::Trusted, web!("auth.mfa.useTrustedDevice"), false, None);
+            p.space(21);
+            p.divider(web!("auth.mfa.orCode"));
+            p.space(24);
+        }
         match way.map(|w| w.kind) {
             None => {
+                self.remember_box(p);
                 self.problem(p);
                 if self.busy {
                     self.primary(p, "", web!("auth.mfa.pending"));
@@ -1196,6 +1204,8 @@ impl Login {
                     );
                     p.space(13);
                 }
+                // Above the code, which goes as soon as its last digit is in.
+                self.remember_box(p);
                 if kind == WayKind::Recovery {
                     self.field(p, Field::Code, web!("auth.mfa.recoveryCode"), "", None);
                 } else {
@@ -1235,6 +1245,20 @@ impl Login {
         p.space(24);
         p.foot();
         p.line_link(Id::Cancel, web!("auth.mfa.cancel"));
+    }
+
+    /// The web's box to remember this device, when the step offers it.
+    fn remember_box(&self, p: &mut Pen) {
+        if let Some((days, _)) = self.trust {
+            let label = tr_fmt!(
+                "Nie pytaj o kod na tym urządzeniu przez {} dni",
+                "Don't ask for a code on this device for {} days",
+                "Auf diesem Gerät {} Tage lang nicht nach einem Code fragen",
+                days
+            );
+            p.check(Id::Remember, &label, self.remember);
+            p.space(16);
+        }
     }
 
     /// The web title and description of setting a step up, which name an
@@ -1283,6 +1307,9 @@ impl Login {
                     );
                 }
                 p.space(16);
+                // A passkey is made from its row at once, so the box is
+                // offered here as well as with the code.
+                self.remember_box(p);
                 self.problem(p);
                 if self.busy {
                     p.waiting(web!("auth.enroll.preparing"));
@@ -1325,6 +1352,7 @@ impl Login {
                         None,
                     );
                 }
+                self.remember_box(p);
                 self.problem(p);
                 if self.more_origin() {
                     p.button(
@@ -1380,6 +1408,8 @@ impl Login {
                     }
                     None => self.header(p, title, web!("auth.enroll.emailDescription")),
                 }
+                // Above the code, which goes as soon as its last digit is in.
+                self.remember_box(p);
                 self.code(p, web!("auth.mfa.code"));
                 p.hint(web!("auth.enroll.codeHint"), FAINT);
                 p.space(16);

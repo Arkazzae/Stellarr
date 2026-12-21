@@ -23,8 +23,14 @@ pub(crate) enum Kind {
     Login {
         keep: bool,
     },
-    Second,
-    Create,
+    /// `remember` asks the instance to remember this device, as the second
+    /// step's box does; the box may change until the key is used.
+    Second {
+        remember: bool,
+    },
+    Create {
+        remember: bool,
+    },
 }
 
 struct User {
@@ -76,7 +82,7 @@ fn domain(origin: &str) -> ResultWire<String> {
 impl Options {
     fn parse(origin: &str, kind: Kind, v: Value) -> ResultWire<Self> {
         let rp = domain(origin)?;
-        let create = kind == Kind::Create;
+        let create = matches!(kind, Kind::Create { .. });
         let (site, selection, list) = if create {
             (
                 &v["rp"]["id"],
@@ -252,8 +258,8 @@ pub(crate) async fn perform(
     domain(origin)?;
     let (path, begin, end) = match kind {
         Kind::Login { .. } => ("passkey", "options", "login"),
-        Kind::Second => ("mfa/passkey", "options", "verify"),
-        Kind::Create => ("mfa/enroll/passkey", "start", "confirm"),
+        Kind::Second { .. } => ("mfa/passkey", "options", "verify"),
+        Kind::Create { .. } => ("mfa/enroll/passkey", "start", "confirm"),
     };
     let post = |step: &str| client.post(format!("{origin}/api/auth/{path}/{step}"));
     let mut body = json!({});
@@ -273,12 +279,19 @@ pub(crate) async fn perform(
     };
     let options = Options::parse(origin, kind, http::decode(options).await?)?;
     let deadline = Duration::from_millis(options.timeout as u64);
+    let mut remember = match kind {
+        Kind::Login { .. } => false,
+        Kind::Second { remember } | Kind::Create { remember } => remember,
+    };
     let response = timeout(deadline, async {
         out.emit(Event::Enrollment(Enrollment::Key(origin.into())))
             .await;
         let pin = loop {
             match rx.recv().await {
                 Some(Command::Enroll(Enroll::UseKey(pin))) => break pin,
+                Some(Command::Enroll(Enroll::Remember(on))) => {
+                    remember = on && !matches!(kind, Kind::Login { .. });
+                }
                 None | Some(Command::Enroll(Enroll::Cancel)) => return Err(REJECTED),
                 _ => continue,
             }
@@ -300,11 +313,13 @@ pub(crate) async fn perform(
     .await
     .map_err(|_| REJECTED)??;
     body["response"] = response;
-    if kind == Kind::Create {
-        body["name"] = json!(name.unwrap_or("Stellarr Desktop"));
-    }
-    if let Kind::Login { keep } = kind {
-        body["keepSignedIn"] = json!(keep);
+    match kind {
+        Kind::Login { keep } => body["keepSignedIn"] = json!(keep),
+        Kind::Second { .. } => body["rememberDevice"] = json!(remember),
+        Kind::Create { .. } => {
+            body["name"] = json!(name.unwrap_or("Stellarr Desktop"));
+            body["rememberDevice"] = json!(remember);
+        }
     }
     let result = post(end)
         .header(COOKIE, token)

@@ -830,6 +830,144 @@ fn keep_me_signed_in_is_the_webs_box_checked_at_first() {
     assert!(!login.keep_signed_in());
 }
 
+/// What the remember box is called and whether it is ticked, as a screen
+/// reader finds it.
+fn remember_item(login: &Login) -> Option<(accesskit::Role, Option<accesskit::Toggled>)> {
+    let tree = crate::accessibility::Snapshot::new(1.0, Some(login), None);
+    let label = "Nie pytaj o kod na tym urządzeniu przez 14 dni";
+    let found = tree.items.iter().find(|i| i.node.label() == Some(label))?;
+    Some((found.node.role(), found.node.toggled()))
+}
+
+#[test]
+fn the_second_step_offers_to_remember_the_device_as_on_the_web() {
+    use accesskit::{Role, Toggled};
+    let mut login = signing_in(680, 900);
+    login.challenge(vec![
+        way(WayKind::Email, "Work"),
+        way(WayKind::Recovery, ""),
+    ]);
+    // Until the step says it may, nothing is offered.
+    assert!(!ids(&login).contains(&Id::Remember));
+    login.trusted_device(14, false);
+    let order = ids(&login);
+    let at = |id: Id| order.iter().position(|&i| i == id).unwrap();
+    // After sending the email and above the code, as on the web.
+    assert!(!order.contains(&Id::Trusted));
+    assert!(at(Id::Send) < at(Id::Remember) && at(Id::Remember) < at(Id::Field(Field::Code)));
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
+    assert_eq!(
+        remember_item(&login),
+        Some((Role::CheckBox, Some(Toggled::False)))
+    );
+    assert!(matches!(
+        click(&mut login, Id::Remember),
+        Some(LoginAction::Enroll(Enroll::Remember(true)))
+    ));
+    assert_eq!(
+        remember_item(&login),
+        Some((Role::CheckBox, Some(Toggled::True)))
+    );
+    // Another way keeps the choice and the box.
+    click(&mut login, Id::Way(1));
+    assert!(login.remember && ids(&login).contains(&Id::Remember));
+    login.event(Event::Text("abcd-1234".into()));
+    assert!(matches!(
+        login.event(Event::Key(Key::Enter)),
+        Some(LoginAction::Verify(1, _))
+    ));
+    // While the answer runs the choice stays as it was sent.
+    assert!(login.activate(Id::Remember).is_none());
+    assert!(login.remember);
+    login.challenge_message(language::worker_message(
+        "Sprawdź kod lub rozpocznij logowanie ponownie.",
+    ));
+    assert!(matches!(
+        click(&mut login, Id::Remember),
+        Some(LoginAction::Enroll(Enroll::Remember(false)))
+    ));
+    // Back at sign-in the offer is gone, and a passkey sign-in has none.
+    assert!(matches!(
+        login.event(Event::Key(Key::Escape)),
+        Some(LoginAction::Cancel)
+    ));
+    assert!(login.trust.is_none() && !login.remember);
+    login.trusted_device(14, true);
+    assert!(login.trust.is_none());
+}
+
+#[test]
+fn a_remembered_device_answers_the_step_in_one_click() {
+    let mut login = signing_in(320, 640);
+    login.challenge_with_key(vec![way(WayKind::App, "Phone"), way(WayKind::Recovery, "")]);
+    login.trusted_device(30, true);
+    let order = ids(&login);
+    // The button and the divider come first; the code keeps the focus.
+    assert_eq!(order[0], Id::Trusted);
+    assert!(order.contains(&Id::Remember));
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
+    let label = |login: &Login, id: Id| {
+        login
+            .layout()
+            .0
+            .into_iter()
+            .find(|h| h.id == id)
+            .map(|h| h.label)
+    };
+    assert_eq!(
+        label(&login, Id::Trusted).as_deref(),
+        Some(web!("auth.mfa.useTrustedDevice"))
+    );
+    assert_eq!(
+        label(&login, Id::Remember).as_deref(),
+        Some("Nie pytaj o kod na tym urządzeniu przez 30 dni")
+    );
+    assert!(matches!(
+        click(&mut login, Id::Trusted),
+        Some(LoginAction::Enroll(Enroll::Trusted))
+    ));
+    assert!(login.busy);
+    // Nothing else goes while it is checked.
+    assert!(login.activate(Id::Trusted).is_none());
+    assert!(login.activate(Id::Passkey).is_none());
+    login.challenge_message(language::worker_message(
+        "Sprawdź kod lub rozpocznij logowanie ponownie.",
+    ));
+    assert!(!login.busy && ids(&login).contains(&Id::Trusted));
+    // The passkey way keeps the box above its button.
+    click(&mut login, Id::Passkey);
+    login.enrollment(Enrollment::Key("https://example.test".into()));
+    assert!(ids(&login).contains(&Id::Remember));
+}
+
+#[test]
+fn setting_a_step_up_offers_the_box_with_each_way() {
+    let mut login = signing_in(680, 900);
+    login.enrollment(choose(true, true));
+    login.trusted_device(14, false);
+    let order = ids(&login);
+    let at = |id: Id| order.iter().position(|&i| i == id).unwrap();
+    // A passkey is made from its row, so the box is on the list too.
+    assert!(at(Id::Way(2)) < at(Id::Remember));
+    assert!(matches!(
+        click(&mut login, Id::Remember),
+        Some(LoginAction::Enroll(Enroll::Remember(true)))
+    ));
+    assert!(matches!(
+        click(&mut login, Id::Way(0)),
+        Some(LoginAction::Enroll(Enroll::Start { email: false }))
+    ));
+    login.enrollment(key());
+    // Above the code, which goes by itself at its sixth digit; still ticked.
+    let order = ids(&login);
+    let at = |id: Id| order.iter().position(|&i| i == id).unwrap();
+    assert!(at(Id::Copy) < at(Id::Remember) && at(Id::Remember) < at(Id::Field(Field::Code)));
+    assert!(login.remember);
+    // A new step starts unticked.
+    login.enrollment(choose(false, false));
+    assert!(!login.remember && login.trust.is_none());
+}
+
 #[test]
 fn a_session_that_ended_asks_the_instance_again_and_says_why() {
     let mut login = Login::new(320, 640, "https://example.test".into());
@@ -1061,13 +1199,18 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
         named.push((name, login));
     }
     let mut pages: Vec<Login> = Vec::new();
-    let mut challenge = Login::new(w, h, String::new());
-    challenge.challenge_with_key(vec![
-        way(WayKind::App, "Phone"),
-        way(WayKind::Email, "Work"),
-        way(WayKind::Recovery, ""),
-    ]);
-    pages.push(challenge);
+    // A sign-in's step offers to remember the device; one the instance
+    // remembers already also gets the button that answers with it.
+    for known in [false, true] {
+        let mut challenge = Login::new(w, h, String::new());
+        challenge.challenge_with_key(vec![
+            way(WayKind::App, "Phone"),
+            way(WayKind::Email, "Work"),
+            way(WayKind::Recovery, ""),
+        ]);
+        challenge.trusted_device(14, known);
+        pages.push(challenge);
+    }
     for state in [
         choose(true, true),
         Enrollment::Key(origin()),
@@ -1078,10 +1221,14 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
         ]),
     ] {
         let mut login = Login::new(w, h, String::new());
+        let offered = !matches!(state, Enrollment::Save(_));
         login.enrollment(state);
+        if offered {
+            login.trusted_device(14, false);
+        }
         pages.push(login);
     }
-    let rest = ["challenge", "choose", "key", "totp", "codes"];
+    let rest = ["challenge", "trusted", "choose", "key", "totp", "codes"];
     named.extend(rest.into_iter().zip(pages));
     let mut reset = Login::new(w, h, String::new());
     reset.enrollment(Enrollment::Choose {

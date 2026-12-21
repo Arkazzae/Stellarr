@@ -63,7 +63,7 @@ fn rejects_wrong_origin_scope_and_missing_verification() {
     ] {
         assert!(Options::parse(bad, Kind::Login { keep: false }, v.clone()).is_err());
     }
-    assert!(Options::parse(origin, Kind::Second, v.clone()).is_err());
+    assert!(Options::parse(origin, Kind::Second { remember: false }, v.clone()).is_err());
     let mut weak = v.clone();
     weak["userVerification"] = json!("preferred");
     assert!(Options::parse(origin, Kind::Login { keep: false }, weak).is_err());

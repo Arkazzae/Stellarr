@@ -94,6 +94,10 @@ pub(super) enum Id {
     Saved,
     /// The web's "keep me signed in" box.
     Keep,
+    /// The second step's box to remember this device.
+    Remember,
+    /// Answers the second step with the device the instance remembers.
+    Trusted,
     Cancel,
     Copy,
     Download,
@@ -156,6 +160,11 @@ pub struct Login {
     saved: bool,
     /// Keep the session on this device, as the web's box, checked at first.
     keep: bool,
+    /// The second step may remember this device for so many days; `true`
+    /// when the instance already remembers it.
+    trust: Option<(u32, bool)>,
+    /// Remember this device with the second step's answer.
+    remember: bool,
     /// Said once the instance has answered, after the session it replaces ended.
     pending: Option<String>,
     facts: Option<Facts>,
@@ -233,6 +242,8 @@ impl Login {
             code_page: 0,
             saved: false,
             keep: true,
+            trust: None,
+            remember: false,
             pending: None,
             facts: None,
             preview: None,
@@ -348,6 +359,10 @@ impl Login {
         } else {
             self.clear_secrets();
         }
+        if !matches!(page, Page::Challenge | Page::Enroll) {
+            self.trust = None;
+            self.remember = false;
+        }
         self.page = page;
         self.access_scope = accessibility::fresh_scope();
         self.problem = None;
@@ -450,6 +465,8 @@ impl Login {
         {
             self.operator_reset = *recovery;
             account.clone_into(&mut self.account);
+            self.trust = None;
+            self.remember = false;
         }
         self.ways.clear();
         self.key_available = false;
@@ -480,7 +497,18 @@ impl Login {
         self.ways = ways;
         self.key_available = false;
         self.way = 0;
+        self.trust = None;
+        self.remember = false;
         self.go(Page::Challenge);
+    }
+    /// The step on screen may remember this device for `days`; `known` adds
+    /// the web's button that answers with the device already remembered.
+    pub fn trusted_device(&mut self, days: u32, known: bool) {
+        if !self.second_step() {
+            return;
+        }
+        self.trust = Some((days, known));
+        self.access_scope = accessibility::fresh_scope();
     }
     pub fn challenge_message(&mut self, message: &str) {
         if !self.second_step() {
@@ -1126,6 +1154,17 @@ impl Login {
                 }
                 None
             }
+            Id::Remember if self.trust.is_some() => {
+                self.remember = !self.remember;
+                Some(LoginAction::Enroll(Enroll::Remember(self.remember)))
+            }
+            Id::Trusted if matches!(self.trust, Some((_, true))) => {
+                self.busy = true;
+                self.problem = None;
+                self.notice.clear();
+                Some(LoginAction::Enroll(Enroll::Trusted))
+            }
+            Id::Remember | Id::Trusted => None,
             Id::Way(i) if self.page == Page::Enroll => self.choose(i),
             Id::Way(i) => {
                 self.way = i;
@@ -1568,7 +1607,7 @@ impl Login {
                     Role::PasswordInput
                 }
                 Id::Field(_) => Role::TextInput,
-                Id::Saved | Id::Keep => Role::CheckBox,
+                Id::Saved | Id::Keep | Id::Remember => Role::CheckBox,
                 Id::Voice => Role::Switch,
                 _ => Role::Button,
             };
@@ -1583,6 +1622,7 @@ impl Login {
                 let on = match hit.id {
                     Id::Saved => self.saved,
                     Id::Keep => self.keep,
+                    Id::Remember => self.remember,
                     _ => self.voice,
                 };
                 node.set_toggled(if on { Toggled::True } else { Toggled::False });

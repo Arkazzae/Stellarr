@@ -184,6 +184,14 @@ impl Api {
             session(&crate::auth::browser(&client, &origin, login, rx, out).await?)?
         } else {
             let post = |path: &str| client.post(format!("{origin}/api/auth/{path}"));
+            // A password sign-in carries the mark of a device the account
+            // remembered, as a browser carries the cookie, so the instance
+            // can offer to skip the second step.
+            let mark = if matches!(access, Access::Password | Access::Join { .. }) {
+                crate::kept::trusted(&origin).await
+            } else {
+                None
+            };
             let (request, reason) = match access {
                 Access::Provider { .. }
                 | Access::Passkey
@@ -276,8 +284,12 @@ impl Api {
                     let body = json!({
                         "username":creds.username, "password":creds.password,"keepSignedIn":keep
                     });
+                    let request = post("login").json(&body);
                     (
-                        post("login").json(&body),
+                        match &mark {
+                            Some(mark) => request.header(header::COOKIE, mark.clone()),
+                            None => request,
+                        },
                         "Nie udało się zalogować. Sprawdź konto i hasło.",
                     )
                 }
@@ -298,7 +310,7 @@ impl Api {
             status(code)?;
             if let Some(preauth) = crate::auth::cookie(&response, &origin, "preauth") {
                 // A sign-in left waiting starts over like an expired session.
-                crate::auth::challenge(&client, &origin, preauth, response, rx, out)
+                crate::auth::challenge(&client, &origin, preauth, mark, response, rx, out)
                     .await
                     .map_err(at_sign_in)?
             } else if let Ok(cookie) = session(&response) {

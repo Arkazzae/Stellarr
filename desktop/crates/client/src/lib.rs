@@ -183,6 +183,14 @@ pub enum Event {
     Browser(String),
     Challenge(Vec<Way>),
     ChallengeWithKey(Vec<Way>),
+    /// The step may remember this device for `days`, as the web's box offers;
+    /// `known` when the instance already remembers it and the step can be
+    /// answered with `Enroll::Trusted`. Sent after the step's ways or its
+    /// first `Enrollment::Choose`.
+    TrustedDevice {
+        days: u32,
+        known: bool,
+    },
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
     Lookup(String, u64, chat_ops::ResultView),

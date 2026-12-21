@@ -262,6 +262,38 @@ struct Challenge {
     purpose: String,
     #[serde(default)]
     account: ChallengeAccount,
+    /// The device carries a mark the account remembered.
+    #[serde(default)]
+    trusted_device_available: bool,
+    /// How long a device asked to be remembered is.
+    #[serde(default)]
+    trusted_device_days: u32,
+}
+impl Challenge {
+    /// A sign-in's second step may remember the device, as the web's does;
+    /// the proof a change in the settings asks for never does.
+    fn offers_trust(&self) -> bool {
+        self.purpose != "reverify"
+    }
+}
+
+/// The pre-authentication cookie with the mark of a remembered device, as a
+/// browser sends both.
+fn with_mark(cookie: &HeaderValue, mark: Option<&HeaderValue>) -> HeaderValue {
+    let joined = mark.and_then(|mark| {
+        let text = format!("{}; {}", cookie.to_str().ok()?, mark.to_str().ok()?);
+        HeaderValue::from_str(&text).ok()
+    });
+    let mut value = joined.unwrap_or_else(|| cookie.clone());
+    value.set_sensitive(true);
+    value
+}
+
+/// Keeps the mark a sign-in's answer set, when the person asked for one.
+async fn keep_mark(response: &Response, origin: &str) {
+    if let Some(mark) = cookie(response, origin, "trust") {
+        crate::kept::trust(origin, &mark).await;
+    }
 }
 #[derive(Deserialize, Default)]
 struct ChallengeAccount {
@@ -269,15 +301,19 @@ struct ChallengeAccount {
     username: String,
 }
 
+/// The second step of a sign-in, or the proof a change in the settings asks
+/// for. `mark` is the remembered device's, which the sign-in sent too.
 pub(super) async fn challenge(
     client: &Client,
     origin: &str,
     cookie: HeaderValue,
+    mark: Option<HeaderValue>,
     response: Response,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<HeaderValue> {
     let challenge: Challenge = http::decode(response).await?;
+    let cookie = with_mark(&cookie, mark.as_ref());
     if challenge.status == "mfa_enrollment_required" {
         return enroll(client, origin, cookie, challenge, rx, out)
             .await?
@@ -286,6 +322,9 @@ pub(super) async fn challenge(
     if challenge.status != "mfa_required" {
         return Err(INVALID);
     }
+    let offer = challenge.offers_trust();
+    // The instance found the mark the sign-in sent, as the web's button.
+    let known = offer && challenge.trusted_device_available && mark.is_some();
     let key = challenge.methods.iter().any(|m| m.r#type == "passkey");
     let methods: Vec<_> = challenge
         .methods
@@ -315,29 +354,50 @@ pub(super) async fn challenge(
         Event::Challenge(choices)
     })
     .await;
+    if offer {
+        let days = challenge.trusted_device_days;
+        out.emit(Event::TrustedDevice { days, known }).await;
+    }
+    let mut remember = false;
+    enum Ask {
+        Code(usize, String),
+        Send(usize),
+        Device,
+    }
     loop {
         let command = timeout(WAIT, rx.recv())
             .await
             .map_err(|_| crate::chat_ops::security::say::EXPIRED)?;
-        let (index, code) = match command {
+        let ask = match command {
+            Some(Command::Enroll(Enroll::Remember(on))) => {
+                remember = on && offer;
+                continue;
+            }
             Some(Command::Enroll(Enroll::Passkey)) if key => {
                 let reply = passkey::perform(
                     client,
                     origin,
-                    passkey::Kind::Second,
+                    passkey::Kind::Second { remember },
                     Some((&challenge.challenge_id, &cookie)),
                     None,
                     rx,
                     out,
                 )
                 .await?;
+                keep_mark(&reply, origin).await;
                 return self::cookie(&reply, origin, "session").ok_or(INVALID);
             }
-            Some(Command::Verify(index, code)) if index <= methods.len() => (index, Some(code)),
+            Some(Command::Enroll(Enroll::Trusted)) if known => Ask::Device,
+            Some(Command::Enroll(Enroll::Trusted)) => {
+                let message = "Sprawdź kod lub rozpocznij logowanie ponownie.";
+                out.emit(Event::ChallengeMessage(message)).await;
+                continue;
+            }
+            Some(Command::Verify(index, code)) if index <= methods.len() => Ask::Code(index, code),
             Some(Command::SendEmail(index))
                 if methods.get(index).is_some_and(|m| m.r#type == "email") =>
             {
-                (index, None)
+                Ask::Send(index)
             }
             None | Some(Command::Enroll(Enroll::Cancel)) => {
                 return Err(crate::chat_ops::security::say::CANCELLED);
@@ -345,14 +405,26 @@ pub(super) async fn challenge(
             _ => return Err(INVALID),
         };
         let mut body = json!({"challengeId":challenge.challenge_id});
-        if let Some(method) = methods.get(index) {
-            body["methodId"] = json!(method.id);
-        }
-        let endpoint = if let Some(code) = code {
-            body["code"] = json!(code);
-            "verify"
-        } else {
-            "email/send"
+        let endpoint = match &ask {
+            Ask::Code(index, code) => {
+                if let Some(method) = methods.get(*index) {
+                    body["methodId"] = json!(method.id);
+                }
+                body["code"] = json!(code);
+                if offer {
+                    body["rememberDevice"] = json!(remember);
+                }
+                "verify"
+            }
+            Ask::Send(index) => {
+                body["methodId"] = json!(methods[*index].id);
+                "email/send"
+            }
+            // A remembered device is not remembered again by being used.
+            Ask::Device => {
+                body["useTrustedDevice"] = json!(true);
+                "verify"
+            }
         };
         let response = client
             .post(format!("{origin}/api/auth/mfa/{endpoint}"))
@@ -363,6 +435,7 @@ pub(super) async fn challenge(
             .map_err(|_| NETWORK)?;
         let message = match response.status().as_u16() {
             200..=299 if endpoint == "verify" => {
+                keep_mark(&response, origin).await;
                 return self::cookie(&response, origin, "session").ok_or(INVALID);
             }
             200..=299 => CODE_SENT,
@@ -406,6 +479,10 @@ pub enum Enroll {
     /// Confirm with a fresh sign-in at the provider at this index of
     /// `Event::ProviderProof`.
     Provider(usize),
+    /// Remember this device with the second step's answer, as the web's box.
+    Remember(bool),
+    /// Answer the second step with the device remembered before.
+    Trusted,
 }
 
 #[derive(Deserialize)]
@@ -610,7 +687,7 @@ async fn reverify(
         .map_err(|_| NETWORK)?;
     http::status(response.status().as_u16())?;
     let both = preauth(api, &response)?;
-    challenge(&api.client, &api.origin, both, response, rx, out).await
+    challenge(&api.client, &api.origin, both, None, response, rx, out).await
 }
 
 /// The session and the ceremony's pre-authentication cookie together.
@@ -739,6 +816,11 @@ async fn enroll(
         account: challenge.account.username.clone(),
     }))
     .await;
+    // Setting a step up may remember the device, at sign-in and in the
+    // settings, as the web's form offers.
+    let days = challenge.trusted_device_days;
+    out.emit(Event::TrustedDevice { days, known: false }).await;
+    let mut remember = false;
     let mut name = None;
     let email = loop {
         match timeout(WAIT, rx.recv())
@@ -746,11 +828,12 @@ async fn enroll(
             .map_err(|_| crate::chat_ops::security::say::EXPIRED)?
         {
             Some(Command::Enroll(Enroll::Name(given))) => name = named(given),
+            Some(Command::Enroll(Enroll::Remember(on))) => remember = on,
             Some(Command::Enroll(Enroll::Passkey)) if challenge.passkey_available => {
                 let reply = passkey::perform(
                     client,
                     origin,
-                    passkey::Kind::Create,
+                    passkey::Kind::Create { remember },
                     Some((&challenge.challenge_id, &credentials)),
                     name.as_deref(),
                     rx,
@@ -800,6 +883,10 @@ async fn enroll(
                 name = named(given);
                 continue;
             }
+            Some(Command::Enroll(Enroll::Remember(on))) => {
+                remember = on;
+                continue;
+            }
             Some(Command::Verify(0, code)) => Secret::new(code),
             None | Some(Command::Enroll(Enroll::Cancel)) => return Ok(None),
             _ => continue,
@@ -808,6 +895,7 @@ async fn enroll(
         if let Some(name) = &name {
             body["name"] = json!(name);
         }
+        body["rememberDevice"] = json!(remember);
         let reply = post(kind, "confirm")
             .json(&body)
             .send()
@@ -836,6 +924,7 @@ async fn finish(
     out: &Output,
 ) -> ResultWire<Option<HeaderValue>> {
     let session = cookie(&reply, origin, "session").ok_or(INVALID)?;
+    keep_mark(&reply, origin).await;
     let answer: Answer = http::decode(reply).await?;
     if let Some(codes) = answer.recovery_codes.filter(|v| !v.is_empty()) {
         save_codes(codes, rx, out).await?;
