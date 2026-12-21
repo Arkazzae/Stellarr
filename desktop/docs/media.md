@@ -34,7 +34,7 @@ In a call, the member menu of another participant sets how they sound to you: th
 
 Each person's voice runs through the noise removal, then the gate, then the shared playback equaliser and compressor, then their volume, in the web's order. A shared screen's sound takes only the volume. Turning either switch on or off fades that voice out for 18 ms, makes the change and fades it back, as on the web, so the change never clicks. The speaking ring listens to the voice as it arrives, before the gate.
 
-Two parts stand in for the web's. **Odszumianie** runs RNNoise, the web's other learnt suppressor, where the web runs GTCRN. The gate opens on a fixed level, the speech gate's at sensitivity 40, after 30 ms of speech and holds for 450 ms; the web's detector learns the room's noise and listens for voiced sound. The gate's 80 ms lookahead, 6 ms attack and 90 ms release are the web's.
+**Odszumianie** runs GTCRN, as the web does, the same network as the microphone's GTCRN mode; like the web's it cuts the voice above 8 kHz. One part stands in for the web's: the gate opens on a fixed level, the speech gate's at sensitivity 40, after 30 ms of speech and holds for 450 ms; the web's detector learns the room's noise and listens for voiced sound. The gate's 80 ms lookahead, 6 ms attack and 90 ms release are the web's.
 
 The rest of the chain differs from the web's. There is no 1.25 playback lift and no limiter at −1 dBFS, so a voice turned above 100 % can clip at the end of the mix. The equaliser's two middle bands share one width where the web's use Q 1 and 0.9. The compressor is the client's own rather than the browser's. With the playback profile off, the client skips the equaliser and the web's 10 Hz high-pass with it.
 

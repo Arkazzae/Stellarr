@@ -3,7 +3,7 @@
 //! (`playback/remoteStrip.ts`, `remoteMixer.ts`), in its order, each
 //! switched on or off inside a short fade.
 use std::collections::VecDeque;
-use stellarr_denoise::Rnnoise;
+use stellarr_denoise::Gtcrn;
 
 /// The web's `REWIRE_FADE_MS`, 18 ms at 48 kHz. Adding or removing a stage
 /// joins two waveforms that need not line up, and a suppressor settles at
@@ -89,10 +89,11 @@ impl Strip {
     }
 }
 
-/// The suppressor on a remote strip. The web runs GTCRN there
-/// (`REMOTE_SUPPRESSOR`); this client has no GTCRN yet and runs RNNoise, the
-/// web's other learnt suppressor, in its place.
-type Engine = Rnnoise;
+/// The suppressor on a remote strip: GTCRN, the web's `REMOTE_SUPPRESSOR`.
+/// Every GTCRN in the program takes turns on one set of the network's
+/// scratch; the strips and the microphone's chain all run on the call's
+/// loop, one after another, so none of them waits for another.
+type Engine = Gtcrn;
 
 /// The engine over packets of any length: whole engine frames go in and
 /// come out one frame late, so the delay stays the same whatever the
