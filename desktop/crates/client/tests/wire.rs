@@ -929,6 +929,7 @@ fn stalled_transfers_allow_cancellation_and_session_end() {
 fn typing_notices_cross_only_the_active_websocket_and_carry_no_draft() {
     let server = Server::new();
     let (client, rx) = server.client(None);
+    let (crossed, first) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
         let (history, hub) = bootstrap(&server);
         server.reply(
@@ -947,6 +948,26 @@ fn typing_notices_cross_only_the_active_websocket_and_carry_no_draft() {
             call,
             json!({"type":"send","method":"SendTyping","args":["general"]})
         );
+        crossed.send(()).unwrap();
+        // The receipt was asked for after all three notices, so the client
+        // has taken the last by now. Each ping is one more turn of its
+        // socket, where a notice it had let out would cross.
+        server.reply(
+            server.accept(),
+            "PUT /api/channels/general/read",
+            json!({"channelId":"general","lastReadAt":"2025-01-01T11:00:00Z"}),
+        );
+        const PINGS: u8 = 32;
+        for i in 1..=PINGS {
+            ws.send(Message::Ping(vec![i].into())).unwrap()
+        }
+        loop {
+            match ws.read().unwrap() {
+                Message::Pong(last) if last[..] == [PINGS] => break,
+                Message::Pong(_) => {}
+                other => panic!("crossed: {other:?}"),
+            }
+        }
         for (room, id) in [
             ("general", "user"),
             ("other", "stranger"),
@@ -964,9 +985,13 @@ fn typing_notices_cross_only_the_active_websocket_and_carry_no_draft() {
     loop {
         match channel_event(&client, &rx, deadline) {
             Event::Status("Live") => {
-                for room in ["other", "general", "general"] {
-                    assert!(client.command(Command::Typing(room.into(), Instant::now())))
-                }
+                let at = Instant::now();
+                let typing = |room: &str| client.command(Command::Typing(room.into(), at));
+                assert!(typing("other") && typing("general"));
+                // Too soon after the first, and with the way free for it.
+                first.recv_timeout(LIMIT).unwrap();
+                assert!(typing("general"));
+                assert!(client.command(Command::MarkRead("general".into())));
             }
             Event::Typing(n) => {
                 assert_eq!(n.user_id, "other");
