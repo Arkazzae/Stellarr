@@ -226,7 +226,12 @@ impl ChatScene {
         let place = web!("scheduled.bar.place.thread");
         Some(w.words(place, Timestamp::now(), &clock::zone()))
     }
-    pub(crate) fn paint_thread_waiting(&self, s: &mut Surface, field: Rect, hover: bool) {
+    pub(crate) fn paint_thread_waiting(
+        &self,
+        s: &mut Surface,
+        field: Rect,
+        (hover, focus): (bool, bool),
+    ) {
         let Some((count, rest)) = self.thread_waiting_words() else {
             return;
         };
@@ -238,7 +243,7 @@ impl ChatScene {
             show_button(bar),
             (&count, &rest),
             hover,
-            false,
+            focus,
             line,
         );
     }

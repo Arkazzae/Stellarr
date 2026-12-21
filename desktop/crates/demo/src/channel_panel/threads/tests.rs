@@ -962,6 +962,79 @@ fn the_thread_field_counts_its_scheduled_replies() {
 }
 
 #[test]
+fn pokaz_over_the_thread_field_is_a_tab_stop_with_the_bars_words() {
+    use crate::accessibility::{Snapshot, Target};
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    let named = |c: &ChatScene| -> Vec<(String, Option<String>)> {
+        Snapshot::new(1., None, Some(c))
+            .items
+            .iter()
+            .filter(|i| matches!(i.target(), Target::Thread(_)))
+            .filter_map(|i| {
+                let label = i.node.label()?.to_owned();
+                Some((label, i.node.description().map(str::to_owned)))
+            })
+            .collect()
+    };
+    // Nothing waits: Close leads to the plus.
+    c.panel.focused = false;
+    assert!(c.tab_into_panel(false));
+    c.event(Event::Tab { reverse: false }, 0);
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.panel.stop, Some(Hit::Extras));
+    assert!(
+        named(&c)
+            .iter()
+            .all(|(l, _)| l != web!("scheduled.bar.show"))
+    );
+    // With replies waiting, Pokaż stands between Close and the plus, named
+    // as the web names it and read with the bar's words.
+    c.take_scheduled(waiting_rows());
+    let names = named(&c);
+    let at = |name: &str| names.iter().position(|(l, _)| l == name).unwrap();
+    assert_eq!(
+        at(web!("scheduled.bar.show")),
+        at(web!("room.closeThread")) + 1
+    );
+    assert_eq!(
+        at(web!("composer.commands.open")),
+        at(web!("scheduled.bar.show")) + 1
+    );
+    let about = names[at(web!("scheduled.bar.show"))].1.clone().unwrap();
+    assert!(about.starts_with("2 zaplanowane w tym wątku"), "{about}");
+    c.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(c.panel.stop, Some(Hit::ShowScheduled));
+    let focused = Snapshot::new(1., None, Some(&c))
+        .items
+        .into_iter()
+        .find(|i| i.node.label() == Some(web!("scheduled.bar.show")))
+        .unwrap();
+    assert!(focused.focused);
+    // Enter presses it as a click does: the thread's list opens.
+    c.event(Event::Key(Key::Enter), 0);
+    let ids: Vec<String> = c
+        .scheduled_list()
+        .unwrap()
+        .1
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(ids, ["a", "b", "f"]);
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.panel.reading());
+    // Once nothing waits the bar goes, and Enter goes back to the field
+    // rather than to a button that is not there.
+    c.panel.focused = true;
+    c.panel.stop = Some(Hit::ShowScheduled);
+    c.take_scheduled(vec![]);
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.panel.stop, None);
+    assert!(c.scheduled_list().is_none());
+}
+
+#[test]
 #[ignore = "writes thread bar previews to STELLARR_PREVIEW_DIR"]
 fn preview_thread_bar() {
     crate::language::sign_in(crate::language::Locale::Pl);

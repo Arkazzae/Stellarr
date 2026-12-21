@@ -512,7 +512,8 @@ impl ChatScene {
             .as_ref()
             .is_some_and(|l| l.pending[self.active].is_some());
         if let Some(show) = self.thread_waiting_show(laid.frame) {
-            self.paint_thread_waiting(s, laid.frame, look(show).hover);
+            let ring = focused && self.panel.stop == Some(Hit::ShowScheduled);
+            self.paint_thread_waiting(s, laid.frame, (look(show).hover, ring));
         }
         self.paint_box(s, laid.frame, focused);
         self.paint_lead(s, laid.lead, look(laid.lead), focused);

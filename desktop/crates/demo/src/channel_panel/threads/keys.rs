@@ -1,6 +1,7 @@
 //! The reader's keyboard, as the web's thread panel has it: Tab walks the
-//! header's buttons, the plus, the field, the field's buttons and Send, and
-//! Enter or Space presses the button with the ring as a click would.
+//! header's buttons, **Pokaż** on the bar of scheduled replies, the plus,
+//! the field, the field's buttons and Send, and Enter or Space presses the
+//! button with the ring as a click would.
 use super::reader::ThreadBox;
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
@@ -14,7 +15,12 @@ impl ChatScene {
         if self.geometry.w >= 1280 {
             stops.push(Some(Hit::Expand));
         }
-        stops.extend([Some(Hit::Close), Some(Hit::Extras), None]);
+        stops.push(Some(Hit::Close));
+        // The bar stands over the field, before the plus, as on the web.
+        if self.thread_waiting_show(laid.frame).is_some() {
+            stops.push(Some(Hit::ShowScheduled));
+        }
+        stops.extend([Some(Hit::Extras), None]);
         stops.extend(laid.slots.iter().map(|&(c, _)| {
             Some(match c {
                 Control::Format => Hit::Format,
@@ -40,7 +46,8 @@ impl ChatScene {
             Some(Hit::Format) => slot(Control::Format),
             Some(Hit::Emoji) => slot(Control::Emoji),
             Some(Hit::Tool(c)) => slot(c),
-            Some(Hit::Discard | Hit::Style(_) | Hit::ShowScheduled) => None,
+            Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.frame),
+            Some(Hit::Discard | Hit::Style(_)) => None,
         }
     }
     /// The keys the reader's buttons take before the field does. `Some`
@@ -80,7 +87,12 @@ impl ChatScene {
         // The press takes the reader's own pointer path at the stop's
         // middle, so a key does exactly what a click does.
         let laid = self.thread_box(r);
-        let at = self.thread_stop_rect(r, &laid, Some(stop))?;
+        // A stop that left, as the bar does once nothing waits, gives the
+        // keys back to the field.
+        let Some(at) = self.thread_stop_rect(r, &laid, Some(stop)) else {
+            self.panel.stop = None;
+            return None;
+        };
         let pointer = self.panel.pointer;
         self.panel.pointer = Some((at.x + at.width as i32 / 2, at.y + at.height as i32 / 2));
         self.panel.pressed = Some(stop);
@@ -90,7 +102,11 @@ impl ChatScene {
     }
     /// The ring on the button the keyboard is on.
     pub(super) fn paint_thread_stop(&self, s: &mut Surface, r: Rect, laid: &ThreadBox) {
-        if !self.panel.focused || self.panel.stop.is_none() {
+        // The bar's own button draws its ring as the channel's bar does.
+        if !self.panel.focused
+            || self.panel.stop.is_none()
+            || self.panel.stop == Some(Hit::ShowScheduled)
+        {
             return;
         }
         if let Some(at) = self.thread_stop_rect(r, laid, self.panel.stop) {
@@ -146,6 +162,7 @@ impl ChatScene {
                 Some(Hit::Tool(Control::Gif)) => web!("gif.browse"),
                 Some(Hit::Tool(Control::Record)) => web!("composer.recordVoice"),
                 Some(Hit::Send) => web!("composer.send"),
+                Some(Hit::ShowScheduled) => web!("scheduled.bar.show"),
                 Some(_) => continue,
             };
             let role = if stop.is_none() {
@@ -157,6 +174,12 @@ impl ChatScene {
             let node = tree.control(Access::Thread(i), at, role, name, focused);
             if stop == Some(Hit::Format) {
                 node.set_expanded(reader.format)
+            }
+            // The bar's words, which the web reads beside its button.
+            if stop == Some(Hit::ShowScheduled)
+                && let Some((count, rest)) = self.thread_waiting_words()
+            {
+                node.set_description(format!("{count} {rest}"))
             }
         }
     }
