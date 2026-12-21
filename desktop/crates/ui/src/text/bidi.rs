@@ -9,7 +9,7 @@ pub fn directional(value: &str) -> bool {
     value.chars().any(|c| {
         matches!(c as u32,
         0x590..=0x8ff | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069 |
-        0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1eeff)
+        0xfb1d..=0xfdff | 0xfe70..=0xfefe | 0x10800..=0x10fff | 0x1e800..=0x1eeff)
     }) && !value.contains(['\n', '\r'])
 }
 
@@ -308,6 +308,15 @@ pub fn visual_runs(text: &str, size: u32) -> Vec<(Range<usize>, bool)> {
 mod tests {
     use super::*;
     use crate::text::{caret_at, draw, wrap};
+
+    #[test]
+    fn a_byte_order_mark_is_not_right_to_left() {
+        // U+FEFF ends the Arabic presentation forms' block but has no
+        // direction; the ligatures before it are Arabic.
+        assert!(!directional("\u{feff}Hello"));
+        assert!(directional("\u{fefb}"));
+        assert!(directional("\u{fe70}"));
+    }
 
     #[test]
     fn hebrew_carets_and_mixed_numbers_follow_visual_order() {
