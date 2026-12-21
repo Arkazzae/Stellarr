@@ -66,11 +66,30 @@ impl Item {
     }
 }
 
-/// One keyboard stop: the local volume strip or an action.
+/// One keyboard stop: the local volume strip, a switch under it or an action.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Slot {
     Volume,
+    /// The web's per-person noise gate.
+    Gate,
+    /// The web's per-person noise removal.
+    Suppression,
     Item(Item),
+}
+
+/// A switch row under the volume, as the web's `.ctx-gate`: a rule 8 px
+/// down and 8 px above the row's 26 px switch.
+const SWITCH_ROW: u32 = 8 + 1 + 8 + 26;
+/// A row's switch, with the 9 px of extra reach above and below that the
+/// web gives it on a touch screen (`--ui-switch-hit-inset`).
+fn menu_switch_hit(row: Rect, coarse: bool) -> Rect {
+    let reach = if coarse { 9 } else { 0 };
+    Rect::new(
+        row.x + row.width as i32 - 9 - 44,
+        row.y + 17 - reach,
+        44,
+        26 + 2 * reach as u32,
+    )
 }
 
 pub(crate) struct Menu {
@@ -207,9 +226,12 @@ impl ChatScene {
         .then(|| v.level(id))
     }
     pub(crate) fn menu_slots(&self, id: &str, origin: Origin) -> Vec<Slot> {
-        let volume = self.menu_volume(id).map(|_| Slot::Volume);
-        volume
+        let audio = self
+            .menu_volume(id)
+            .map(|_| [Slot::Volume, Slot::Gate, Slot::Suppression]);
+        audio
             .into_iter()
+            .flatten()
             .chain(
                 self.menu_entries(id, origin)
                     .into_iter()
@@ -234,7 +256,8 @@ impl ChatScene {
         let pad: i32 = if sheet { 8 } else { 5 };
         let item_h: u32 = if touch { 44 } else { 34 };
         let slider_h: u32 = if touch { 44 } else { 20 };
-        let block_h = 7 + 18 + 6 + slider_h + 8;
+        let head_h = 7 + 18 + 6 + slider_h;
+        let block_h = head_h + 2 * SWITCH_ROW + 8;
         let widest = entries
             .iter()
             .flatten()
@@ -275,9 +298,14 @@ impl ChatScene {
         let mut rows = vec![];
         let mut track = None;
         if volume {
-            rows.push((Rect::new(x, y, inner, block_h), Some(Slot::Volume)));
+            rows.push((Rect::new(x, y, inner, head_h), Some(Slot::Volume)));
             track = Some(Rect::new(x + 9, y + 31, inner.saturating_sub(18), slider_h));
-            y += block_h as i32;
+            y += head_h as i32;
+            for slot in [Slot::Gate, Slot::Suppression] {
+                rows.push((Rect::new(x, y, inner, SWITCH_ROW), Some(slot)));
+                y += SWITCH_ROW as i32;
+            }
+            y += 8;
             if !entries.is_empty() {
                 rows.push((Rect::new(x, y, inner, 11), None));
                 y += 11;
@@ -472,6 +500,29 @@ impl ChatScene {
         }
         true
     }
+    /// Whether a switch under the volume is on for this person.
+    pub(crate) fn menu_switch_on(&self, id: &str, slot: Slot) -> bool {
+        self.voice.as_ref().is_some_and(|v| match slot {
+            Slot::Gate => v.gated(id),
+            Slot::Suppression => v.suppressed(id),
+            _ => false,
+        })
+    }
+    /// Flips a switch under the volume; the menu stays open, as the web's
+    /// strip does while it is operated.
+    fn menu_switch(&mut self, id: &str, slot: Slot) {
+        if self.menu_volume(id).is_none() {
+            return;
+        }
+        let on = !self.menu_switch_on(id, slot);
+        if let Some(v) = &mut self.voice {
+            match slot {
+                Slot::Gate => v.set_gate(id, on),
+                Slot::Suppression => v.set_suppression(id, on),
+                _ => false,
+            };
+        }
+    }
     fn set_volume(&mut self, id: &str, value: i32) {
         let value = value.clamp(0, 200) as u8;
         if let Some(v) = &mut self.voice {
@@ -517,6 +568,20 @@ impl ChatScene {
                 .find(|(r, s)| s.is_some() && r.contains(x, y) && l.rect.contains(x, y))
                 .and_then(|(_, s)| *s)
         };
+        // A switch takes the press on itself, and on a touch screen a little
+        // above and below it, but not on its label, as the web's.
+        let coarse = self.shell.coarse;
+        let switch_under = |p: Option<(i32, i32)>| {
+            let (x, y) = p?;
+            l.rows
+                .iter()
+                .find(|(r, s)| {
+                    matches!(s, Some(Slot::Gate | Slot::Suppression))
+                        && menu_switch_hit(*r, coarse).contains(x, y)
+                        && l.rect.contains(x, y)
+                })
+                .and_then(|(_, s)| *s)
+        };
         let step = |d: isize| {
             let n = slots.len() as isize;
             let i = slots
@@ -541,13 +606,19 @@ impl ChatScene {
                     self.close_menu(false);
                     return true;
                 }
-                let hit = under(self.pointer);
+                let switch = switch_under(self.pointer);
+                let hit = switch
+                    .or(under(self.pointer)
+                        .filter(|s| !matches!(s, Slot::Gate | Slot::Suppression)));
                 let on_track = l
                     .track
                     .zip(self.pointer)
                     .is_some_and(|(t, (x, y))| t.contains(x, y));
                 if let Some(m) = &mut self.shell.menu {
                     m.pressed = hit;
+                    if let Some(slot) = switch {
+                        m.cursor = slot;
+                    }
                     if hit == Some(Slot::Volume) {
                         m.cursor = Slot::Volume;
                         m.sliding = on_track;
@@ -558,13 +629,15 @@ impl ChatScene {
                 }
             }
             Event::Up => {
-                let hit = under(self.pointer);
+                let hit = switch_under(self.pointer).or(under(self.pointer));
                 let Some(m) = &mut self.shell.menu else {
                     return true;
                 };
                 m.sliding = false;
-                if let Some(Slot::Item(i)) = m.pressed.take().filter(|p| Some(*p) == hit) {
-                    self.run_menu(i);
+                match m.pressed.take().filter(|p| Some(*p) == hit) {
+                    Some(Slot::Item(i)) => self.run_menu(i),
+                    Some(slot @ (Slot::Gate | Slot::Suppression)) => self.menu_switch(&id, slot),
+                    _ => {}
                 }
             }
             Event::Key(Key::Escape | Key::Menu) => self.close_menu(true),
@@ -576,16 +649,16 @@ impl ChatScene {
                 let now = self.menu_volume(&id).unwrap_or(100) as i32;
                 self.set_volume(&id, now + if *k == Key::Left { -5 } else { 5 });
             }
-            Event::Key(Key::Enter | Key::Submit) => {
-                if let Slot::Item(i) = cursor {
-                    self.run_menu(i)
-                }
-            }
-            Event::Text(t) if t == " " => {
-                if let Slot::Item(i) = cursor {
-                    self.run_menu(i)
-                }
-            }
+            Event::Key(Key::Enter | Key::Submit) => match cursor {
+                Slot::Item(i) => self.run_menu(i),
+                Slot::Gate | Slot::Suppression => self.menu_switch(&id, cursor),
+                Slot::Volume => {}
+            },
+            Event::Text(t) if t == " " => match cursor {
+                Slot::Item(i) => self.run_menu(i),
+                Slot::Gate | Slot::Suppression => self.menu_switch(&id, cursor),
+                Slot::Volume => {}
+            },
             Event::Scroll(_) | Event::Blur | Event::Drop(_) | Event::Secondary => {
                 self.close_menu(false);
                 return false;
@@ -702,6 +775,23 @@ impl ChatScene {
                         }
                     }
                 }
+                Some(slot @ (Slot::Gate | Slot::Suppression)) => {
+                    let line = Rect::new(row.x + 9, row.y + 8, row.width.saturating_sub(18), 1);
+                    s.fill(line, LINE);
+                    let top = row.y + 17;
+                    let (name, size, text) = if *slot == Slot::Gate {
+                        ("wave", 15, web!("voice.participantGate"))
+                    } else {
+                        ("noiseGtcrn", 22, web!("voice.participantSuppression"))
+                    };
+                    icon(s, name, row.x + 9, top + (26 - size) / 2, size as u32, DIM);
+                    let hit = menu_switch_hit(*row, self.shell.coarse);
+                    let start = row.x + 9 + size + 10;
+                    label(s, start, top + 4, hit.x - 12, text, 13, INK);
+                    let hot = self.pointer.is_some_and(|(x, y)| hit.contains(x, y));
+                    let switch = self.menu_switch_on(&menu.id, *slot);
+                    paint_menu_switch(s, Rect::new(hit.x, top, 44, 26), switch, on, hot);
+                }
                 Some(Slot::Item(item)) => {
                     let danger = item.danger();
                     if on {
@@ -729,5 +819,23 @@ impl ChatScene {
                 }
             }
         }
+    }
+}
+
+/// The web's switch, as the settings draw it: 44 by 26, the knob at the end
+/// it is set to, and the focus ring around it.
+fn paint_menu_switch(s: &mut Surface, t: Rect, on: bool, focus: bool, hot: bool) {
+    let (fill, border, knob) = if on {
+        (BRAND, BRAND, ON_BRAND)
+    } else {
+        (OVER, if hot { DIM } else { LINE }, DIM)
+    };
+    s.rounded(t, 13, fill);
+    s.border(t, 13, 1, border);
+    let x = if on { t.x + 21 } else { t.x + 3 };
+    s.rounded(Rect::new(x, t.y + 3, 20, 20), 10, knob);
+    if focus {
+        let ring = Rect::new(t.x - 3, t.y - 3, t.width + 6, t.height + 6);
+        s.border(ring, 16, 2, LILAC);
     }
 }

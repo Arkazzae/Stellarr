@@ -4,6 +4,7 @@ pub mod memo;
 pub(super) mod probe;
 mod processing;
 mod share;
+mod strip;
 use super::{DEVICE, ResultWire};
 use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
@@ -211,7 +212,13 @@ fn active_voice(samples: &[f32]) -> bool {
 struct TrackAudio {
     decoder: opus::Decoder,
     samples: VecDeque<f32>,
+    /// The person's own suppressor and gate, on a voice only.
+    strip: strip::Strip,
     eq: processing::Playback,
+    /// The person's level, and the one the last 20 ms ended at: a change
+    /// ramps over the next 20 ms instead of waiting for what is queued.
+    volume: f32,
+    applied: f32,
 }
 /// How long a new noise mode must stay chosen before the capture takes it,
 /// as the web's NOISE_SETTLE_MS: running through the list builds no engine
@@ -303,7 +310,22 @@ impl Mixer {
             (self.noise, self.pending) = (mode, None);
         }
     }
-    pub fn decode(&mut self, mid: &str, bytes: &[u8], level: u8, screen: bool) -> bool {
+    /// Decodes a person's packet into their strip. A voice runs through the
+    /// stages they have on, then the shared EQ, as the web's strip; a shared
+    /// screen's sound takes only the level. Whether they speak is read from
+    /// the sound as it arrives, as the web's ring listens to the stream.
+    pub fn decode(
+        &mut self,
+        mid: &str,
+        bytes: &[u8],
+        person: super::people::Preference,
+        screen: bool,
+    ) -> bool {
+        let wanted = strip::Switches {
+            suppress: person.suppressed && !screen,
+            gate: person.gated && !screen,
+        };
+        let volume = f32::from(person.volume) / 100.;
         if !self.peers.contains_key(mid)
             && self.peers.len() < 64
             && let Ok(decoder) = opus::Decoder::new(48000, opus::Channels::Mono)
@@ -313,25 +335,27 @@ impl Mixer {
                 TrackAudio {
                     decoder,
                     samples: VecDeque::new(),
+                    strip: strip::Strip::new(wanted),
                     eq: processing::Playback::new(self.tuning),
+                    volume,
+                    applied: volume,
                 },
             );
         }
-        if let Some(TrackAudio {
-            decoder,
-            samples: q,
-            eq,
-        }) = self.peers.get_mut(mid)
-        {
+        if let Some(t) = self.peers.get_mut(mid) {
+            t.volume = volume;
             let mut pcm = [0.; 5760];
-            if let Ok(n) = decoder.decode_float(bytes, &mut pcm, false) {
+            if let Ok(n) = t.decoder.decode_float(bytes, &mut pcm, false) {
+                let pcm = &mut pcm[..n];
+                let speaking = !screen && active_voice(pcm);
                 if !screen {
-                    eq.process(&mut pcm[..n]);
+                    t.strip.process(pcm, wanted);
+                    t.eq.process(pcm);
                 }
-                let gain = f32::from(level) / 100.;
-                q.extend(pcm[..n].iter().map(|v| v * gain));
+                let q = &mut t.samples;
+                q.extend(pcm.iter());
                 q.drain(..q.len().saturating_sub(N * 6));
-                return !screen && active_voice(&pcm[..n]);
+                return speaking;
             }
         }
         false
@@ -354,10 +378,13 @@ impl Mixer {
         let mut sum = [0f32; N];
         let mut silent = !board.mix(&mut sum, std::time::Instant::now())
             && self.peers.values().all(|t| t.samples.is_empty());
-        for TrackAudio { samples: q, .. } in self.peers.values_mut() {
-            for (p, s) in sum.iter_mut().zip(q.drain(..N.min(q.len()))) {
-                *p += s;
+        for t in self.peers.values_mut() {
+            let n = N.min(t.samples.len());
+            let (from, to) = (t.applied, t.volume);
+            for (i, (p, s)) in sum.iter_mut().zip(t.samples.drain(..n)).enumerate() {
+                *p += s * (from + (to - from) * (i + 1) as f32 / n as f32);
             }
+            t.applied = to;
         }
         let mut out = sum.map(|x| x * self.tuning.output_volume as f32 / 100.);
         silent &= !sounds.mix(&mut out);
@@ -402,12 +429,92 @@ fn silent_opus_round_trip_without_hardware() {
     let input = queue();
     input.lock().unwrap().resize(N, 0.);
     let packet = mix.encode(&input).unwrap();
-    mix.decode("mic", &packet, 100, false);
+    mix.decode("mic", &packet, Default::default(), false);
     let output = queue();
     mix.play(&output);
     let pcm = output.lock().unwrap();
     assert_eq!(pcm.len(), N);
     assert!(pcm.iter().all(|v| v.abs() < 0.01));
+}
+
+#[test]
+fn each_persons_stages_run_on_their_own_voice_alone() {
+    use super::people::Preference;
+    let mut mix = Mixer::new().unwrap();
+    let mut encoder =
+        opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip).unwrap();
+    let packets: Vec<Vec<u8>> = (0..20)
+        .map(|i| {
+            let pcm: Vec<f32> = (0..N)
+                .map(|j| ((i * N + j) as f32 * 0.02).sin() * 0.2)
+                .collect();
+            encoder.encode_vec_float(&pcm, 1275).unwrap()
+        })
+        .collect();
+    // What arrives, and what a voice with no stages makes of it.
+    let mut decoder = opus::Decoder::new(48000, opus::Channels::Mono).unwrap();
+    let decoded: Vec<Vec<f32>> = packets
+        .iter()
+        .map(|p| {
+            let mut pcm = [0.; 5760];
+            let n = decoder.decode_float(p, &mut pcm, false).unwrap();
+            pcm[..n].to_vec()
+        })
+        .collect();
+    let after = |stages: strip::Switches| {
+        let mut strip = strip::Strip::new(stages);
+        let mut eq = processing::Playback::new(mix.tuning);
+        decoded
+            .iter()
+            .flat_map(|pcm| {
+                let mut pcm = pcm.clone();
+                strip.process(&mut pcm, stages);
+                eq.process(&mut pcm);
+                pcm
+            })
+            .collect::<Vec<f32>>()
+    };
+    let plain = after(strip::Switches::default());
+    let cleaned = after(strip::Switches {
+        suppress: true,
+        gate: false,
+    });
+    let suppressed = Preference {
+        suppressed: true,
+        ..Default::default()
+    };
+    let mut heard: HashMap<String, Vec<f32>> = HashMap::new();
+    for (i, p) in packets.iter().enumerate() {
+        // Mira also gates halfway; Emil's strip never notices, and a shared
+        // screen's sound takes no stages.
+        let mira = Preference {
+            gated: i >= 10,
+            ..suppressed
+        };
+        mix.decode("mira", p, mira, false);
+        mix.decode("emil", p, Default::default(), false);
+        mix.decode("screen", p, suppressed, true);
+        for (mid, t) in &mut mix.peers {
+            heard
+                .entry(mid.clone())
+                .or_default()
+                .extend(t.samples.drain(..));
+        }
+    }
+    let same = |a: &[f32], b: &[f32]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+    assert!(same(&heard["emil"], &plain));
+    assert!(same(&heard["screen"], &decoded.concat()));
+    assert!(same(&heard["mira"][..10 * N], &cleaned[..10 * N]));
+    assert!(!same(&heard["mira"][..10 * N], &plain[..10 * N]));
+    assert_eq!(
+        mix.peers["mira"].strip.on(),
+        strip::Switches {
+            suppress: true,
+            gate: true
+        }
+    );
 }
 
 #[test]
@@ -481,7 +588,7 @@ fn bench_silent_voice() {
             let start = Instant::now();
             let packet = mix.encode(&input).unwrap();
             for mid in &mids {
-                mix.decode(mid, black_box(&packet), 100, false);
+                mix.decode(mid, black_box(&packet), Default::default(), false);
             }
             mix.play(&output);
             let elapsed = start.elapsed().as_nanos();

@@ -1306,6 +1306,8 @@ macro_rules! web {
     ("voice.noise.speexHint") => { tr!("Klasyczny filtr DSP. Najlżejszy i najsłabszy.", "A classic DSP filter. The lightest and the weakest.", "Ein klassischer DSP-Filter. Die leichtesten und schwächsten.") };
     ("voice.noise.summaryOff") => { tr!("bez redukcji szumu", "no noise reduction", "keine Rauschunterdrückung") };
     ("voice.noiseReduction") => { tr!("Redukcja szumu", "Noise reduction", "Rauschunterdrückung") };
+    ("voice.participantGate") => { tr!("Bramka", "Gate", "Noise-Gate") };
+    ("voice.participantSuppression") => { tr!("Odszumianie", "Noise removal", "Rauschen entfernen") };
     ("voice.pictureHeldBack") => { tr!("Obraz wstrzymany: za słabe łącze", "Video paused: your connection is too weak", "Video angehalten: Ihre Verbindung ist zu schwach") };
     ("voice.profile.auto") => { tr!("Automatycznie", "Automatic", "Automatisch") };
     ("voice.profile.balanced") => { tr!("Zrównoważony", "Balanced", "Ausgewogen") };

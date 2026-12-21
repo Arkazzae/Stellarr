@@ -516,10 +516,86 @@ fn volume_strip_adjusts_people_in_my_call_without_closing() {
     assert_eq!(s.menu_volume("Mira Lis"), Some(95));
     assert!(s.menu_for("Mira Lis"));
     s.event(Event::Key(Key::Down), 0);
+    assert_eq!(cursor(&s), Some(Slot::Gate));
+    s.event(Event::Key(Key::Down), 0);
+    assert_eq!(cursor(&s), Some(Slot::Suppression));
+    s.event(Event::Key(Key::Down), 0);
     assert_eq!(cursor(&s), Some(Slot::Item(I::Profile)));
     s.event(Event::Key(Key::Escape), 0);
     assert_eq!(s.menu_volume("Emil Polak"), None);
     assert_eq!(s.menu_volume("Ada Nowak"), None);
+}
+
+#[test]
+fn gate_and_suppression_switch_in_place_for_people_in_my_call() {
+    let mut s = people(1440, 900);
+    s.voice.as_mut().unwrap().current = Some(0);
+    right_click(&mut s, Control::Person(2));
+    let on = |s: &ChatScene| {
+        let v = s.voice.as_ref().unwrap();
+        (v.gated("Mira Lis"), v.suppressed("Mira Lis"))
+    };
+    // From the keyboard: Enter and Space flip the switch under the cursor
+    // and leave the menu open.
+    s.event(Event::Key(Key::Down), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(on(&s), (true, false));
+    s.event(Event::Key(Key::Down), 0);
+    s.event(Event::Text(" ".into()), 0);
+    assert_eq!(on(&s), (true, true));
+    assert!(s.menu_for("Mira Lis") && s.take_action().is_none());
+    // The switches sit under the volume, each below its rule, at the end of
+    // their row; the label does not flip them, the switch does.
+    let l = s.menu_layout(s.shell.menu.as_ref().unwrap()).unwrap();
+    let row = |slot| l.rows.iter().find(|(_, s)| *s == Some(slot)).unwrap().0;
+    let (volume, gate, suppression) = (row(Slot::Volume), row(Slot::Gate), row(Slot::Suppression));
+    assert_eq!(gate.y, volume.y + volume.height as i32);
+    assert_eq!(suppression.y, gate.y + 43);
+    let first = l
+        .rows
+        .iter()
+        .find(|(_, s)| matches!(s, Some(Slot::Item(_))))
+        .unwrap()
+        .0;
+    assert_eq!(first.y, suppression.y + 43 + 8 + 11);
+    let click = |s: &mut ChatScene, x: i32, y: i32| {
+        for e in [Event::Move(x, y), Event::Down, Event::Up] {
+            s.event(e, 0);
+        }
+    };
+    click(&mut s, gate.x + 40, gate.y + 25);
+    assert_eq!(on(&s), (true, true));
+    let end = gate.x + gate.width as i32 - 9 - 22;
+    click(&mut s, end, gate.y + 17 + 13);
+    assert_eq!(on(&s), (false, true));
+    assert_eq!(cursor(&s), Some(Slot::Gate));
+    // With a mouse, a press just above the track misses it.
+    click(&mut s, end, suppression.y + 9);
+    assert_eq!(on(&s), (false, true));
+    click(&mut s, end, suppression.y + 17 + 13);
+    assert_eq!(on(&s), (false, false));
+    assert_eq!(cursor(&s), Some(Slot::Suppression));
+    // On a touch screen it also takes presses 9 px above and below the
+    // track, as the web's switch does.
+    s.shell.coarse = true;
+    let l = s.menu_layout(s.shell.menu.as_ref().unwrap()).unwrap();
+    let suppression = l
+        .rows
+        .iter()
+        .find(|(_, s)| *s == Some(Slot::Suppression))
+        .unwrap()
+        .0;
+    let end = suppression.x + suppression.width as i32 - 9 - 22;
+    click(&mut s, end, suppression.y + 9);
+    assert_eq!(on(&s), (false, true));
+    click(&mut s, end, suppression.y + 17 + 26 + 8);
+    assert_eq!(on(&s), (false, false));
+    assert!(s.menu_for("Mira Lis"));
+    // Nobody outside the call has them.
+    s.event(Event::Key(Key::Escape), 0);
+    right_click(&mut s, Control::Person(1));
+    let slots = s.menu_slots("Emil Polak", s.shell.menu.as_ref().unwrap().origin);
+    assert!(!slots.contains(&Slot::Gate) && !slots.contains(&Slot::Suppression));
 }
 
 #[test]
@@ -727,7 +803,9 @@ fn menu_keys_jump_wrap_slide_and_scroll_blur_or_resize_close() {
     s.event(Event::Up, 0);
     assert_eq!(s.menu_volume("Mira Lis"), Some(200));
     assert!(s.menu_for("Mira Lis") && s.take_action().is_none());
-    s.event(Event::Key(Key::Down), 0);
+    for _ in 0..3 {
+        s.event(Event::Key(Key::Down), 0);
+    }
     s.event(Event::Text(" ".into()), 0);
     assert!(s.shell.menu.is_none());
     assert_eq!(

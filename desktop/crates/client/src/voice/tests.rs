@@ -499,5 +499,89 @@ fn receiver_level_is_bounded_and_only_for_people_in_the_current_call() {
     assert!(ui.set_level("Mira Lis", 255));
     assert_eq!(ui.level("Mira Lis"), 200);
     assert!(ui.set_level("Mira Lis", 100));
-    assert!(!ui.gain.contains_key("Mira Lis"));
+    assert!(ui.people.all().is_empty());
+}
+
+#[test]
+fn gate_and_suppression_are_per_person_and_reach_the_call() {
+    let (mut ui, rx) = controls();
+    let member = |id: &str| Member {
+        user_id: id.into(),
+        display_name: id.into(),
+        ..Default::default()
+    };
+    ui.members
+        .insert("room".into(), vec![member("Mira Lis"), member("Emil")]);
+    assert!(!ui.set_gate("Mira Lis", true));
+    ui.current = Some(0);
+    assert!(!ui.set_gate("Someone else", true));
+    assert!(!ui.set_suppression("Someone else", true));
+    assert!(ui.set_gate("Mira Lis", true));
+    assert!(ui.set_suppression("Emil", true));
+    assert!(ui.set_level("Emil", 150));
+    assert!(ui.gated("Mira Lis") && !ui.suppressed("Mira Lis"));
+    assert!(ui.suppressed("Emil") && !ui.gated("Emil"));
+    let sent = rx.borrow().clone().unwrap().people;
+    assert_eq!(
+        sent,
+        HashMap::from([
+            (
+                "Mira Lis".into(),
+                people::Preference {
+                    gated: true,
+                    ..Default::default()
+                }
+            ),
+            (
+                "Emil".into(),
+                people::Preference {
+                    volume: 150,
+                    gated: false,
+                    suppressed: true
+                }
+            ),
+        ])
+    );
+    // Turning the gate off again leaves her with no preference at all.
+    assert!(ui.set_gate("Mira Lis", false));
+    assert!(!rx.borrow().clone().unwrap().people.contains_key("Mira Lis"));
+    // The level's cycle keeps the switches.
+    ui.cycle_level(1);
+    assert_eq!(ui.level("Emil"), 125);
+    assert!(ui.suppressed("Emil"));
+}
+
+#[test]
+fn the_signed_in_account_reads_its_own_people() {
+    let dir = std::env::temp_dir().join(format!("stellarr-voice-{}", uuid::Uuid::new_v4()));
+    let (mut ui, _rx) = controls();
+    ui.file = Some(dir.join("voice-v1.json"));
+    let account = |me: &str| {
+        Update::Account(Box::new(board::Account {
+            me: me.into(),
+            keys: Default::default(),
+            volume: 100,
+            arrivals: true,
+        }))
+    };
+    ui.update(account("ada"));
+    ui.members.insert(
+        "room".into(),
+        vec![Member {
+            user_id: "Mira Lis".into(),
+            ..Default::default()
+        }],
+    );
+    ui.current = Some(0);
+    assert!(ui.set_suppression("Mira Lis", true));
+    assert!(dir.join("voice-participants/ada.json").is_file());
+    ui.update(account("bob"));
+    assert!(!ui.suppressed("Mira Lis"));
+    ui.update(account("ada"));
+    assert!(ui.suppressed("Mira Lis"));
+    // A detached controller keeps them in memory only.
+    let (mut detached, _rx) = controls();
+    detached.update(account("ada"));
+    assert!(!detached.suppressed("Mira Lis"));
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -279,7 +279,12 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
                         let plain = session.open(&data.mid, other, codec, &data.data).unwrap();
                         assert!(session.open(&data.mid, other, codec, &data.data).is_none());
                         if codec == Codec::Opus {
-                            assert!(!peer.mixer.decode(&data.mid, &plain, 100, false));
+                            assert!(!peer.mixer.decode(
+                                &data.mid,
+                                &plain,
+                                Default::default(),
+                                false
+                            ));
                             let playback = Default::default();
                             peer.mixer.play(&playback);
                             assert_eq!(playback.lock().unwrap().len(), audio::N);

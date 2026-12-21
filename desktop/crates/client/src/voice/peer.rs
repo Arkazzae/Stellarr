@@ -321,7 +321,6 @@ pub(super) async fn run(
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut buf = [0; 4096];
     let mut active = false;
-    let mut gain = target.gain.clone();
     let mut muted = true;
     let mut deaf = false;
     let mut last_message = Instant::now();
@@ -411,7 +410,7 @@ pub(super) async fn run(
                     if peer.mixer.decode(
                         &data.mid,
                         packet,
-                        gain.get(user).copied().unwrap_or(100),
+                        current.people.get(user).copied().unwrap_or_default(),
                         peer.watching.as_ref().is_some_and(|t| {
                             t.source == Source::Screen
                                 && &t.user == user
@@ -504,11 +503,6 @@ pub(super) async fn run(
                 peer.mixer.configure(&current.routes)?;
                 if requested!=current.routes.scan && scan.is_none(){
                     scan=Some(tokio::task::spawn_blocking(devices::Choices::scan));
-                }
-                if current.gain!=gain{
-                    gain=current.gain.clone();
-                    peer.mixer.clear();
-                    devices.playback.lock().unwrap().clear();
                 }
                 let mut changed=muted!=current.muted;
                 for (i,next) in [current.capture.as_ref(),current.sharing.as_ref()].into_iter().enumerate(){
@@ -852,7 +846,8 @@ mod tests {
                                 continue;
                             }
                             assert!(peer.tracks.contains_key(&*data.mid));
-                            peer.mixer.decode(&data.mid, &plain, 100, false);
+                            peer.mixer
+                                .decode(&data.mid, &plain, Default::default(), false);
                             let out = Default::default();
                             peer.mixer.play(&out);
                             if peer.tracks[&*data.mid].1 == "screen" {

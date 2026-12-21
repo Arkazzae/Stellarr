@@ -269,7 +269,8 @@ impl ChatScene {
     }
 
     /// The open member menu replaces the tree: a menu named after the person
-    /// with its volume slider and items, focus on the keyboard cursor.
+    /// with its volume slider, its two switches and items, focus on the
+    /// keyboard cursor.
     fn accessible_menu(&self, tree: &mut Snapshot) {
         let Some(menu) = &self.shell.menu else { return };
         let Some(l) = self.menu_layout(menu) else {
@@ -296,6 +297,26 @@ impl ChatScene {
                     node.set_min_numeric_value(0.);
                     node.set_max_numeric_value(200.);
                     node.set_numeric_value_step(5.);
+                    node
+                }
+                roster::Slot::Gate | roster::Slot::Suppression => {
+                    let mut node = Node::new(Role::Switch);
+                    let label = if *slot == roster::Slot::Gate {
+                        tr_fmt!(
+                            "Bramka szumów: {name}",
+                            "Noise gate: {name}",
+                            "Noise-Gate: {name}"
+                        )
+                    } else {
+                        tr_fmt!(
+                            "Odszumianie u Ciebie: {name}",
+                            "Noise removal on your side: {name}",
+                            "Geräuschentfernung auf Ihrer Seite: {name}"
+                        )
+                    };
+                    node.set_label(label);
+                    node.set_toggled(Toggled::from(self.menu_switch_on(&menu.id, *slot)));
+                    node.add_action(Request::Click);
                     node
                 }
                 roster::Slot::Item(item) => {
@@ -791,21 +812,45 @@ mod tests {
         scene.activate(PersonMore(2));
         let tree = Snapshot::new(1., None, Some(&scene));
         let roles: Vec<_> = tree.items.iter().map(|i| i.node.role()).collect();
-        assert_eq!(roles[..2], [Role::Menu, Role::Slider]);
-        assert!(roles[2..].iter().all(|r| *r == Role::MenuItem));
+        assert_eq!(
+            roles[..4],
+            [Role::Menu, Role::Slider, Role::Switch, Role::Switch]
+        );
+        assert!(roles[4..].iter().all(|r| *r == Role::MenuItem));
         assert_eq!(tree.items[0].node.label(), Some("Mira Lis"));
         let slider = &tree.items[1];
         assert!(slider.focused);
         assert_eq!(slider.node.numeric_value(), Some(100.));
         assert_eq!(slider.node.max_numeric_value(), Some(200.));
+        // The web's spoken names for the two switches, off until set.
+        let switches: Vec<_> = tree.items[2..4]
+            .iter()
+            .map(|i| (i.node.label().unwrap(), i.node.toggled()))
+            .collect();
+        assert_eq!(
+            switches,
+            [
+                ("Bramka szumów: Mira Lis", Some(Toggled::False)),
+                ("Odszumianie u Ciebie: Mira Lis", Some(Toggled::False)),
+            ]
+        );
+        assert!(tree.items[3].node.supports_action(Request::Click));
         assert!(
             tree.items
                 .iter()
                 .all(|i| !matches!(i.target, Target::Shell(_) | Target::Message(_)))
         );
+        // A click from assistive technology focuses the stop, then presses
+        // Enter on it, which flips the switch and keeps the menu open.
         assert!(tree.items[3].focus(None, Some(&mut scene)));
+        scene.event(Event::Key(Key::Enter), 0);
         let again = Snapshot::new(1., None, Some(&scene));
         assert!(again.items[3].focused && !again.items[1].focused);
+        assert_eq!(again.items[3].node.toggled(), Some(Toggled::True));
+        assert!(scene.voice.as_ref().unwrap().suppressed("Mira Lis"));
+        assert!(again.items[5].focus(None, Some(&mut scene)));
+        let again = Snapshot::new(1., None, Some(&scene));
+        assert!(again.items[5].focused && !again.items[3].focused);
         scene.event(Event::Key(Key::Escape), 0);
         assert_eq!(scene.focus.focused, Some(PersonMore(2)));
         assert!(

@@ -4,6 +4,7 @@ pub mod board;
 mod devices;
 mod fx;
 pub mod keys;
+mod people;
 mod preferences;
 pub mod problem;
 mod stage;
@@ -122,7 +123,8 @@ pub(super) struct Target {
     id: String,
     muted: bool,
     deaf: bool,
-    gain: HashMap<String, u8>,
+    /// How each person with a preference sounds to you.
+    people: HashMap<String, people::Preference>,
     direct: bool,
     encrypted: bool,
     peer_id: String,
@@ -178,7 +180,8 @@ pub struct Controller {
     pub connected: bool,
     pub muted: bool,
     pub deaf: bool,
-    gain: HashMap<String, u8>,
+    /// How each other person sounds to you, kept per account.
+    people: people::People,
     direct: bool,
     encrypted: bool,
     peer_id: String,
@@ -231,7 +234,7 @@ fn fresh_controller(
             connected: false,
             muted: true,
             deaf: false,
-            gain: HashMap::new(),
+            people: Default::default(),
             direct: false,
             encrypted: false,
             peer_id: String::new(),
@@ -563,20 +566,38 @@ impl Controller {
         self.link.map(|l| l.0.round() as u32)
     }
     pub fn level(&self, user: &str) -> u8 {
-        self.gain.get(user).copied().unwrap_or(100)
+        self.people.get(user).volume
+    }
+    /// Whether a noise gate mutes someone's voice between words for you.
+    pub fn gated(&self, user: &str) -> bool {
+        self.people.get(user).gated
+    }
+    /// Whether someone's voice runs through a suppressor on your side.
+    pub fn suppressed(&self, user: &str) -> bool {
+        self.people.get(user).suppressed
     }
     /// Receiver level for a remote person in the current call, 0 to 200 percent.
     pub fn set_level(&mut self, user: &str, level: u8) -> bool {
+        let volume = level.min(200) / 5 * 5;
+        self.set_person(user, |p| p.volume = volume)
+    }
+    /// The web's per-person gate, for someone in the current call.
+    pub fn set_gate(&mut self, user: &str, on: bool) -> bool {
+        self.set_person(user, |p| p.gated = on)
+    }
+    /// The web's per-person suppression, for someone in the current call.
+    pub fn set_suppression(&mut self, user: &str, on: bool) -> bool {
+        self.set_person(user, |p| p.suppressed = on)
+    }
+    fn set_person(&mut self, user: &str, change: impl FnOnce(&mut people::Preference)) -> bool {
         if !self.participants().iter().any(|m| m.user_id == user) {
             return false;
         }
-        let level = level.min(200) / 5 * 5;
-        if level == 100 {
-            self.gain.remove(user);
-        } else {
-            self.gain.insert(user.into(), level);
+        let mut preference = self.people.get(user);
+        change(&mut preference);
+        if self.people.set(user, preference) {
+            self.send();
         }
-        self.send();
         true
     }
     pub fn cycle_level(&mut self, member: usize) {
@@ -589,12 +610,18 @@ impl Controller {
             return;
         };
         let old = self.level(&id);
-        if old == 0 {
-            self.gain.remove(&id);
+        let volume = if old == 0 {
+            100
         } else {
-            self.gain.insert(id, old - 25);
+            old.saturating_sub(25)
+        };
+        let preference = people::Preference {
+            volume,
+            ..self.people.get(&id)
+        };
+        if self.people.set(&id, preference) {
+            self.send();
         }
-        self.send();
     }
     fn send(&self) {
         let _ = self.tx.send(self.current.map(|i| Target {
@@ -605,7 +632,7 @@ impl Controller {
             id: self.rooms[i].id.clone(),
             muted: self.muted,
             deaf: self.deaf,
-            gain: self.gain.clone(),
+            people: self.people.all(),
             direct: self.direct,
             encrypted: self.encrypted,
             peer_id: self.peer_id.clone(),
@@ -650,6 +677,9 @@ impl Controller {
             Update::Account(account) => {
                 self.talk(false);
                 self.me = account.me;
+                let kept = self.file.as_deref();
+                self.people
+                    .open(kept.and_then(|f| people::location(f, &self.me)));
                 self.keys = account.keys;
                 self.board_settings(account.volume, account.arrivals)
             }
