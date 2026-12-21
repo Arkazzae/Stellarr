@@ -107,10 +107,13 @@ impl ChatScene {
     pub(super) fn bar_layout(&self, v: &Controller, r: Rect) -> (Vec<Button>, Vec<Rect>, u32) {
         let compact = r.width <= COMPACT;
         let narrow = r.width <= 540;
-        let (button, tall, pad, gap) = if narrow {
-            (32, 32, 3, 4)
-        } else {
-            (44, 40, 4, 10)
+        // A finger gets 44 px targets, carets included, as the web's coarse rule.
+        let coarse = self.shell.coarse;
+        let (button, tall, pad, gap) = match (coarse, narrow) {
+            (true, true) => (44, 44, 3, 4),
+            (true, false) => (44, 44, 4, 10),
+            (false, true) => (32, 32, 3, 4),
+            (false, false) => (44, 40, 4, 10),
         };
         let size = tall + 2 * pad + 2;
         let groups = self.bar_groups(v, compact);
@@ -120,6 +123,7 @@ impl ChatScene {
                 g.iter()
                     .map(|(c, _)| match c {
                         Control::Call(Call::Menu(Menu::More)) => button,
+                        Control::Call(_) if coarse => 44,
                         Control::Call(_) => 22,
                         Hangup if narrow => 48,
                         Hangup if compact => 56,
@@ -317,6 +321,20 @@ mod tests {
             .collect()
     }
     const MIC: Control = Control::Call(Call::Menu(Menu::Mic));
+    #[test]
+    fn voice_bar_gives_a_finger_44_px_targets() {
+        for w in [1440, 680] {
+            let mut scene = stage(w, 900);
+            scene.shell.coarse = true;
+            let v = scene.voice.as_ref().unwrap();
+            let (buttons, _, _) = scene.bar_layout(v, scene.stage_rect());
+            assert!(
+                buttons.iter().all(|b| b.1.height >= 44 && b.1.width >= 44),
+                "{w}: {:?}",
+                buttons.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>()
+            );
+        }
+    }
     #[test]
     fn voice_bar_keeps_web_order_and_gives_carets_way_to_more() {
         let wide = bar(&stage(1440, 900));
