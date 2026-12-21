@@ -105,8 +105,9 @@ pub struct Key {
 }
 
 /// What the helper shows: the host page at the instance's own address, which
-/// frames the activity at `src`.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// frames the activity at `src`. Debug leaves `src` out: it carries the
+/// launch's capability.
+#[derive(Clone, Default, PartialEq)]
 pub struct Open {
     /// The instance origin, `https://host[:port]`, the host page's own.
     pub origin: String,
@@ -129,6 +130,23 @@ pub struct Open {
     pub gifs: bool,
     /// The folder the page's downloads are saved in; empty refuses them.
     pub downloads: String,
+}
+
+impl std::fmt::Debug for Open {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Open")
+            .field("origin", &self.origin)
+            .field("title", &self.title)
+            .field("permissions", &self.permissions)
+            .field("embed_hosts", &self.embed_hosts)
+            .field("locale", &self.locale)
+            .field("volume", &self.volume)
+            .field("dock", &self.dock)
+            .field("files", &self.files)
+            .field("gifs", &self.gifs)
+            .field("downloads", &self.downloads)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the app asks of the helper.
@@ -973,6 +991,18 @@ mod tests {
         });
         round(FromHelper::Crashed { status: 1 });
         round(FromHelper::Closed);
+    }
+
+    #[test]
+    fn an_open_never_prints_its_address() {
+        let open = ToHelper::Open(Open {
+            origin: "https://chat.test".into(),
+            src: "https://chat.test/_activity/secret-key/index.html".into(),
+            title: "Orbita".into(),
+            ..Default::default()
+        });
+        let printed = format!("{open:?}");
+        assert!(printed.contains("chat.test") && !printed.contains("secret-key"));
     }
 
     #[test]
