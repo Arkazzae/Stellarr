@@ -7,25 +7,25 @@ use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Ti
 
 /// How far ahead a day may be picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::chat_ops) enum Reach {
+pub(crate) enum Reach {
     /// A scheduled message: from a minute to thirty days ahead.
     Schedule,
     /// An event's first date: from today to this many days ahead.
     Days(i64),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::chat_ops) enum Part {
+pub(crate) enum Part {
     Prev,
     Next,
     Grid,
     Time,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::chat_ops) enum Hit {
+pub(crate) enum Hit {
     Part(Part),
     Day(Date),
 }
-pub(in crate::chat_ops) struct Picker {
+pub(crate) struct Picker {
     zone: TimeZone,
     /// Tests hold the clock still; the app reads it on every use.
     fixed: Option<Timestamp>,
@@ -35,7 +35,7 @@ pub(in crate::chat_ops) struct Picker {
     /// Absent where only a day is picked.
     pub time: Option<Draft>,
 }
-pub(in crate::chat_ops) const HEAD: u32 = 30;
+pub(crate) const HEAD: u32 = 30;
 const GAP: u32 = 12;
 const CELL: u32 = 32;
 const LABELS: u32 = 22;
@@ -49,7 +49,7 @@ fn month_length(first: Date) -> i64 {
     let next = clock::add_days(first, 32);
     clock::ordinal(first_of(next)) - clock::ordinal(first)
 }
-pub(in crate::chat_ops) fn read_time(value: &str) -> Option<(i8, i8)> {
+pub(crate) fn read_time(value: &str) -> Option<(i8, i8)> {
     let (h, m) = value.trim().split_once(':')?;
     if !(1..=2).contains(&h.len()) || m.len() != 2 {
         return None;
@@ -61,14 +61,14 @@ pub(in crate::chat_ops) fn read_time(value: &str) -> Option<(i8, i8)> {
     let (h, m) = (h.parse::<i8>().ok()?, m.parse::<i8>().ok()?);
     (h < 24 && m < 60).then_some((h, m))
 }
-pub(in crate::chat_ops) fn draft(body: String) -> Draft {
+pub(crate) fn draft(body: String) -> Draft {
     Draft {
         caret: body.len(),
         body,
         anchor: None,
     }
 }
-pub(in crate::chat_ops) fn weekday_short(i: usize) -> &'static str {
+pub(crate) fn weekday_short(i: usize) -> &'static str {
     [
         web!("scheduled.weekdayShort.1"),
         web!("scheduled.weekdayShort.2"),
@@ -91,7 +91,7 @@ fn on_weekday(i: usize) -> &'static str {
     ][i % 7]
 }
 /// "tomorrow at 9:00", "on Monday, 30 November at 9:00": inside a sentence.
-pub(in crate::chat_ops) fn when_phrase(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
+pub(crate) fn when_phrase(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
     let time = clock::clock_label(at, zone);
     let day = clock::wall(at, zone).date;
     match clock::ordinal(day) - clock::ordinal(clock::wall(now, zone).date) {
@@ -106,7 +106,7 @@ pub(in crate::chat_ops) fn when_phrase(at: Timestamp, now: Timestamp, zone: &Tim
 }
 impl Picker {
     /// Opens on `initial`, or tomorrow at 9:00.
-    pub(in crate::chat_ops) fn schedule(
+    pub(crate) fn schedule(
         zone: TimeZone,
         fixed: Option<Timestamp>,
         initial: Option<Timestamp>,
@@ -128,12 +128,7 @@ impl Picker {
             time: Some(draft(time)),
         }
     }
-    pub(in crate::chat_ops) fn days(
-        zone: TimeZone,
-        fixed: Option<Timestamp>,
-        day: Date,
-        reach: i64,
-    ) -> Self {
+    pub(crate) fn days(zone: TimeZone, fixed: Option<Timestamp>, day: Date, reach: i64) -> Self {
         Self {
             zone,
             fixed,
@@ -143,10 +138,10 @@ impl Picker {
             time: None,
         }
     }
-    pub(in crate::chat_ops) fn now(&self) -> Timestamp {
+    pub(crate) fn now(&self) -> Timestamp {
         self.fixed.unwrap_or_else(Timestamp::now)
     }
-    pub(in crate::chat_ops) fn today(&self) -> Date {
+    pub(crate) fn today(&self) -> Date {
         clock::wall(self.now(), &self.zone).date
     }
     fn last(&self) -> Date {
@@ -155,7 +150,7 @@ impl Picker {
             Reach::Days(n) => clock::add_days(self.today(), n),
         }
     }
-    pub(in crate::chat_ops) fn allowed(&self, day: Date) -> bool {
+    pub(crate) fn allowed(&self, day: Date) -> bool {
         let d = clock::ordinal(day);
         clock::ordinal(self.today()) <= d && d <= clock::ordinal(self.last())
     }
@@ -165,13 +160,13 @@ impl Picker {
     fn can_on(&self) -> bool {
         clock::ordinal(self.view) < clock::ordinal(first_of(self.last()))
     }
-    pub(in crate::chat_ops) fn shift(&mut self, by: i64) {
+    pub(crate) fn shift(&mut self, by: i64) {
         if (by < 0 && self.can_back()) || (by > 0 && self.can_on()) {
             self.view = first_of(clock::add_days(clock::add_days(self.view, 14), by * 30));
         }
     }
     /// Chooses a day, moving the month along when it lies in another.
-    pub(in crate::chat_ops) fn choose(&mut self, day: Date) -> bool {
+    pub(crate) fn choose(&mut self, day: Date) -> bool {
         if !self.allowed(day) {
             return false;
         }
@@ -179,16 +174,16 @@ impl Picker {
         self.view = first_of(day);
         true
     }
-    pub(in crate::chat_ops) fn clock(&self) -> Option<(i8, i8)> {
+    pub(crate) fn clock(&self) -> Option<(i8, i8)> {
         read_time(&self.time.as_ref()?.body)
     }
     /// The chosen instant; a time skipped by a change of season lands after it.
-    pub(in crate::chat_ops) fn at(&self) -> Option<Timestamp> {
+    pub(crate) fn at(&self) -> Option<Timestamp> {
         let (h, m) = self.clock()?;
         clock::instant_at(self.day, h, m, &self.zone)
     }
     /// The send time, or what is wrong with it now.
-    pub(in crate::chat_ops) fn checked(&self) -> Result<Timestamp, &'static str> {
+    pub(crate) fn checked(&self) -> Result<Timestamp, &'static str> {
         let Some(at) = self.at() else {
             return Err(web!("composer.schedule.noTime"));
         };
@@ -217,7 +212,7 @@ impl Picker {
         }
     }
     /// Arrows walk the days of the grid; only allowed days take them.
-    pub(in crate::chat_ops) fn key(&mut self, part: Part, key: Key) -> bool {
+    pub(crate) fn key(&mut self, part: Part, key: Key) -> bool {
         match (part, key) {
             (Part::Grid, Key::Left | Key::Right | Key::Up | Key::Down) => {
                 let step = match key {
@@ -244,7 +239,7 @@ impl Picker {
         }
     }
     /// Typing into the time: digits and a colon, at most five characters.
-    pub(in crate::chat_ops) fn text(&mut self, value: &str) {
+    pub(crate) fn text(&mut self, value: &str) {
         if let Some(t) = &mut self.time {
             let clean: String = value
                 .chars()
@@ -254,7 +249,7 @@ impl Picker {
             t.insert_limited(&clean, 5);
         }
     }
-    pub(in crate::chat_ops) fn edit(&mut self, key: Key) {
+    pub(crate) fn edit(&mut self, key: Key) {
         if let Some(t) = &mut self.time {
             if key == Key::SelectAll {
                 t.anchor = Some(0);
@@ -272,7 +267,7 @@ impl Picker {
         LABELS + self.rows() * (CELL + 2)
     }
     /// Height of the head and the grid, and with a time its row and note.
-    pub(in crate::chat_ops) fn height(&self, w: u32) -> u32 {
+    pub(crate) fn height(&self, w: u32) -> u32 {
         let base = HEAD + GAP + self.grid_height();
         if self.time.is_none() {
             return base;
@@ -301,7 +296,7 @@ impl Picker {
     fn next_rect(r: Rect) -> Rect {
         Rect::new(r.x + r.width as i32 - 30, r.y, 30, HEAD)
     }
-    pub(in crate::chat_ops) fn time_rect(&self, r: Rect) -> Rect {
+    pub(crate) fn time_rect(&self, r: Rect) -> Rect {
         let zone = width(&self.zone_name(), 12) + 8;
         Rect::new(
             r.x,
@@ -313,7 +308,7 @@ impl Picker {
     fn zone_name(&self) -> String {
         self.zone.iana_name().unwrap_or("UTC").replace('_', " ")
     }
-    pub(in crate::chat_ops) fn hit(&self, r: Rect, x: i32, y: i32) -> Option<Hit> {
+    pub(crate) fn hit(&self, r: Rect, x: i32, y: i32) -> Option<Hit> {
         if Self::prev_rect(r).contains(x, y) {
             return Some(Hit::Part(Part::Prev));
         }
@@ -327,7 +322,7 @@ impl Picker {
             .find(|(_, cell)| cell.contains(x, y))
             .map(|(day, _)| Hit::Day(day))
     }
-    pub(in crate::chat_ops) fn draw(&self, s: &mut Surface, r: Rect, focus: Option<Part>) {
+    pub(crate) fn draw(&self, s: &mut Surface, r: Rect, focus: Option<Part>) {
         draw(
             s,
             r.x,

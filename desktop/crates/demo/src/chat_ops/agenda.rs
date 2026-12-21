@@ -2,7 +2,7 @@ mod event_card;
 mod event_sheet;
 mod events;
 mod inbox;
-mod picker;
+pub(crate) mod picker;
 mod queue;
 mod sheet;
 use super::*;

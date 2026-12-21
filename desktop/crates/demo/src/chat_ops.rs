@@ -3,7 +3,7 @@ use super::*;
 mod activities;
 pub(crate) use activities::{Activities, Layer as ActivityLayer, Stop as ActivityStop};
 mod admin;
-mod agenda;
+pub(crate) mod agenda;
 mod attachments;
 mod board;
 pub(crate) mod cards;

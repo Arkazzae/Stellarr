@@ -1,6 +1,7 @@
 mod grid;
 use super::emoji::EMOJI;
 use super::*;
+use crate::chat_ops::agenda::picker::{self, Hit, Part, Picker};
 use grid::Grid;
 use stellarr_client::{
     chat_ops::agenda::{Scheduled, clock},
@@ -34,8 +35,11 @@ pub(super) struct Composer {
     rows: Vec<Scheduled>,
     scroll: usize,
     text: Draft,
-    time: Draft,
+    /// The day and time, from the calendar the channel's schedule uses.
+    time: Option<Picker>,
     time_focus: bool,
+    /// The calendar under the time field is open.
+    calendar: bool,
     confirm: Option<Button>,
 }
 #[derive(Default)]
@@ -77,19 +81,54 @@ impl Composer {
             m.map_or(message, |m| m.content.as_deref().unwrap_or_default())
                 .into(),
         );
-        self.time = draft(
-            m.map(|m| clock::stamp(&m.send_at))
-                .unwrap_or_else(|| clock::after(60)),
-        );
+        let at = m.and_then(|m| clock::parse(&m.send_at));
+        self.time = Some(Picker::schedule(clock::zone(), None, at));
         self.time_focus = true;
+        self.calendar = false;
         self.confirm = None;
         self.mode = Mode::Edit(index)
     }
-    fn field(&mut self) -> &mut Draft {
-        if self.time_focus {
-            &mut self.time
+    /// Typing into the time opens the calendar. Up and Down move the time
+    /// by 15 minutes, Page Up and Page Down move the day.
+    fn time_key(&mut self, e: Event) {
+        let Some(picker) = &mut self.time else { return };
+        self.calendar = true;
+        match e {
+            Event::Text(t) => picker.text(&t),
+            Event::Key(k @ (Key::Up | Key::Down)) => {
+                picker.key(Part::Time, k);
+            }
+            Event::Key(k @ (Key::PageUp | Key::PageDown)) => {
+                let by = if k == Key::PageUp { -1 } else { 1 };
+                picker.choose(clock::add_days(picker.day, by));
+            }
+            Event::Key(k) => picker.edit(k),
+            _ => {}
+        }
+    }
+    /// The calendar under the time field, or above it when the panel ends.
+    fn calendar_rect(&self, a: &BoxArea) -> Option<(Rect, Rect)> {
+        let picker = self.time.as_ref().filter(|_| self.calendar)?;
+        let w = a.width.min(320);
+        let inner = w.saturating_sub(28);
+        let h = picker.height(inner) + 28;
+        let below = 168;
+        let y = if below + h as i32 <= a.bottom {
+            below
         } else {
-            &mut self.text
+            (122 - h as i32).max(8)
+        };
+        let frame = Rect::new(a.x, y, w, h);
+        Some((frame, Rect::new(a.x + 14, y + 14, inner, h - 28)))
+    }
+    /// What the time field shows: when the message goes out.
+    fn when(&self) -> String {
+        let Some(picker) = &self.time else {
+            return String::new();
+        };
+        match picker.at() {
+            Some(at) => picker::when_phrase(at, picker.now(), &clock::zone()),
+            None => picker.time.as_ref().map_or("", |t| &t.body).into(),
         }
     }
     fn items(&self) -> Vec<(usize, String)> {
@@ -253,6 +292,7 @@ impl ChatScene {
         controls: &[(Button, Rect, &'static str)],
     ) -> Option<Event> {
         let a = self.social_area();
+        let pointer = self.pointer;
         let p = &mut self.social;
         if !p.extra.open() {
             return self.home_event(e, controls);
@@ -275,13 +315,43 @@ impl ChatScene {
                     return None;
                 }
                 match e {
-                    Event::Text(t) => tool.field().insert(&t.replace(['\n', '\r'], " ")),
-                    Event::Key(k) => tool.field().edit(k),
+                    e if tool.time_focus => tool.time_key(e),
+                    Event::Text(t) => tool.text.insert(&t.replace(['\n', '\r'], " ")),
+                    Event::Key(k) => tool.text.edit(k),
                     _ => {}
                 }
                 p.notice = "";
                 p.home.focus = None;
                 tool.scroll = 0;
+                tool.confirm = None;
+                None
+            }
+            Event::Key(Key::Escape) if tool.calendar => {
+                tool.calendar = false;
+                None
+            }
+            // A press on the calendar picks a day or a month; one outside
+            // closes it and goes on to what lies there.
+            Event::Down if !p.pending => {
+                let Some((frame, inner)) = tool.calendar_rect(&a) else {
+                    return Some(e);
+                };
+                let Some((x, y)) = pointer.filter(|&(x, y)| frame.contains(x, y)) else {
+                    tool.calendar = false;
+                    return Some(e);
+                };
+                if let Some(picker) = &mut tool.time {
+                    match picker.hit(inner, x, y) {
+                        Some(Hit::Day(day)) => {
+                            picker.choose(day);
+                        }
+                        Some(Hit::Part(Part::Prev)) => picker.shift(-1),
+                        Some(Hit::Part(Part::Next)) => picker.shift(1),
+                        Some(Hit::Part(_)) => tool.time_focus = true,
+                        None => {}
+                    }
+                }
+                p.notice = "";
                 tool.confirm = None;
                 None
             }
@@ -337,6 +407,7 @@ impl ChatScene {
             }
             Button::Input | Button::Time => {
                 tool.time_focus = b == Button::Time;
+                tool.calendar = b == Button::Time;
                 tool.confirm = None;
                 return;
             }
@@ -369,12 +440,14 @@ impl ChatScene {
                 return;
             }
             Button::Submit if plain && matches!(tool.mode, Mode::Edit(_)) => {
-                let at = match clock::to_utc(&tool.time.body) {
-                    Ok(at) => at,
-                    Err(e) => {
-                        p.notice = crate::language::worker_message(e);
+                let at = match tool.time.as_ref().map(Picker::checked) {
+                    Some(Ok(at)) => clock::utc_minute(at),
+                    Some(Err(problem)) => {
+                        p.notice = problem;
+                        tool.calendar = true;
                         return;
                     }
+                    None => return,
                 };
                 match tool.mode {
                     Mode::Edit(Some(i)) => plan(Plan::Edit(
@@ -468,14 +541,6 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea) {
             13,
             DIM,
         );
-        draw(
-            s,
-            a.x,
-            111,
-            tr!("RRRR-MM-DD GG:MM", "YYYY-MM-DD HH:MM", "JJJJ-MM-TT HH:MM"),
-            12,
-            DIM,
-        );
         if a.bottom >= 242 {
             label(
                 s,
@@ -515,15 +580,17 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea) {
         if hot {
             s.border(r, 8, 1, LILAC)
         }
-        if matches!(b, Button::Input | Button::Time) {
-            let f = if b == Button::Time {
-                &tool.time
-            } else {
-                &tool.text
-            };
+        if b == Button::Time {
+            if tool.time_focus {
+                s.border(r, 8, 1, BRAND)
+            }
+            let end = r.x + r.width as i32 - 8;
+            label(s, r.x + 8, r.y + 7, end, &tool.when(), 14, INK);
+        } else if b == Button::Input {
+            let f = &tool.text;
             let caret = width(&f.body[..f.caret], 14) as i32;
             let x = r.x + 8 - (caret + 16 - r.width as i32).max(0);
-            let active = (b == Button::Time) == tool.time_focus;
+            let active = !tool.time_focus;
             if active {
                 s.border(r, 8, 1, BRAND)
             }
@@ -567,6 +634,119 @@ fn render(s: &mut Surface, p: &Panel, a: BoxArea) {
         13,
         LILAC,
     );
+    if let (Some((frame, inner)), Some(picker)) = (tool.calendar_rect(&a), &tool.time) {
+        s.rounded(frame, 10, PANEL);
+        s.border(frame, 10, 1, LINE);
+        picker.draw(s, inner, tool.time_focus.then_some(Part::Time));
+    }
+}
+#[cfg(test)]
+fn dm_press(scene: &mut ChatScene, b: Button) {
+    let rect = scene
+        .social_buttons()
+        .into_iter()
+        .find(|i| i.0 == b)
+        .unwrap()
+        .1;
+    super::tests::click(scene, rect);
+}
+/// A plain conversation with a draft and its schedule editor open.
+#[cfg(test)]
+fn dm_editor(w: u32, h: u32) -> ChatScene {
+    use super::tests::{chat, page, state};
+    use stellarr_client::social::Encryption;
+    let mut scene = chat();
+    scene.resize(w, h);
+    scene.open_social();
+    scene.take_action();
+    let mut list = state();
+    list.conversations[0].encryption = Some(Encryption {
+        state: "off".into(),
+        requested_by_id: None,
+        enabled_at: None,
+        current_epoch_id: None,
+    });
+    scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+    scene.event(Event::Text("Do jutra".into()), 0);
+    dm_press(&mut scene, Button::Queue);
+    scene.take_action();
+    scene.social_result(View::Schedule("dm".into(), vec![]));
+    dm_press(&mut scene, Button::New);
+    scene
+}
+#[test]
+fn a_direct_message_takes_its_time_from_the_calendar() {
+    use super::tests::click;
+    use stellarr_client::social::Plan;
+    let mut scene = dm_editor(960, 640);
+    let press = dm_press;
+    // It opens on 9:00 tomorrow, as the channel's calendar does.
+    assert_eq!(scene.social.extra.when(), "jutro o 9:00");
+    assert!(!scene.social.extra.calendar);
+    press(&mut scene, Button::Time);
+    let a = scene.social_area();
+    let (_, inner) = scene.social.extra.calendar_rect(&a).unwrap();
+    let picker = scene.social.extra.time.as_ref().unwrap();
+    let (first, x, y) = (inner.y..inner.y + inner.height as i32)
+        .step_by(3)
+        .flat_map(|y| {
+            (inner.x..inner.x + inner.width as i32)
+                .step_by(3)
+                .map(move |x| (x, y))
+        })
+        .find_map(|(x, y)| match picker.hit(inner, x, y) {
+            Some(Hit::Day(d)) if d != picker.day && picker.allowed(d) => Some((d, x, y)),
+            _ => None,
+        })
+        .unwrap();
+    click(&mut scene, Rect::new(x - 3, y - 4, 1, 1));
+    assert_eq!(scene.social.extra.time.as_ref().unwrap().day, first);
+    for e in [
+        Event::Key(Key::SelectAll),
+        Event::Text("14:30".into()),
+        Event::Key(Key::Up),
+        Event::Key(Key::PageDown),
+        Event::Key(Key::Escape),
+    ] {
+        scene.event(e, 0);
+    }
+    // Escape closes the calendar and keeps the message.
+    assert!(!scene.social.extra.calendar);
+    assert!(scene.social.extra.open());
+    press(&mut scene, Button::Submit);
+    let day = clock::add_days(first, 1);
+    let at = clock::utc_minute(clock::instant_at(day, 14, 45, &clock::zone()).unwrap());
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Social(Op::Plan(_, _, Plan::New { content, at: sent, .. })))
+            if content == "Do jutra" && sent == at
+    ));
+    // A time that cannot be read is refused under the field.
+    scene.social.pending = false;
+    scene.social.extra.time_focus = true;
+    for e in [Event::Key(Key::SelectAll), Event::Text("25:00".into())] {
+        scene.event(e, 0);
+    }
+    press(&mut scene, Button::Submit);
+    assert!(scene.take_action().is_none());
+    assert_eq!(scene.social.notice, web!("composer.schedule.noTime"));
+    assert!(scene.social.extra.calendar);
+}
+#[test]
+#[ignore = "writes direct message calendar previews to STELLARR_PREVIEW_DIR"]
+fn preview_direct_message_calendar() {
+    for (w, h) in [(960, 640), (420, 760)] {
+        let mut scene = dm_editor(w, h);
+        for open in [false, true] {
+            if open {
+                dm_press(&mut scene, Button::Time);
+            }
+            let mut surface = Surface::new(w, h);
+            scene.draw(&mut surface);
+            let name = if open { "open" } else { "closed" };
+            crate::room_header::preview(&surface, &format!("dm-calendar-{name}-{w}"));
+        }
+    }
 }
 /// Channel popover. All rows and artwork come from the same model as DMs.
 #[derive(Default)]
