@@ -841,13 +841,17 @@ async fn browser_approval() {
     let browser = http(origin, Some(cookie));
     let wake = Arc::new(Notify::new());
     let signal = wake.clone();
-    let client = Client::start_browser(
+    let client = Client::connect(
         Credentials {
             origin: origin.clone(),
             username: String::new(),
             password: String::new(),
             server_id: None,
             cache_dir: None,
+        },
+        stellarr_client::Access::Provider {
+            login: "/api/auth/oidc/login".into(),
+            join: None,
         },
         move || signal.notify_one(),
     )
@@ -1368,6 +1372,8 @@ async fn native_settings() {
     assert_ne!(reader.channel, channel);
 }
 
+#[path = "support/providers.rs"]
+mod providers;
 #[path = "support/security.rs"]
 mod security;
 
