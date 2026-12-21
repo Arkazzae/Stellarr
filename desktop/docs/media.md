@@ -14,7 +14,7 @@ If a join is still waiting after 1.2 seconds, the client requests fresh RTC sett
 
 The client prefers TURN over TLS. The relay's certificate must come from a public authority or one the system's store trusts and match the relay's name, or be the certificate trusted for the instance at sign-in, since the instance handed out the relay's address. If the instance advertises only plain TURN, the client prefers TCP to UDP. It never retries a failed TLS login in cleartext. Use ports 1024 or higher, or 443 for TLS. Only the desktop-to-relay leg can use TCP or TLS. The relay needs UDP access to the SFU. Media encryption and the mute, sharing and key checks are unchanged.
 
-Credentials must identify the signed-in user and have 5–65 minutes left. They are scoped to one join. The client gives configuration and connect/handshake three seconds each and allocation plus permission five seconds. It keeps at most 64 packets per direction, with the same 2048-byte media limit. The relay shuts down on exit, direct route selection or credential expiry. UDP release is best effort. If the call depends on the relay, rejoin when its credential expires (normally one hour). There is no automatic call restart, alternate relay retry or HTTP proxy tunnel.
+Credentials must identify the signed-in user and have 5–65 minutes left. They are scoped to one join. The client gives configuration and connect/handshake three seconds each and allocation plus permission five seconds. It keeps at most 64 packets per direction, with the same 2048-byte media limit. The relay shuts down on exit, direct route selection or credential expiry. UDP release is best effort. When the credential expires, normally after an hour, a call that depends on the relay loses its route and replaces its media session, and the new session fetches fresh relay credentials. There is no alternate relay retry or HTTP proxy tunnel.
 
 ## Sound and image settings
 
@@ -84,7 +84,7 @@ Join a voice channel or a direct call, then select the joined room or the dock's
 
 ## Platform setup
 
-Video runs the FFmpeg the packages carry. See [video support](../packaging/README.md#video-support) for what it holds and how the client finds one. The client launches executable paths directly. No shell is involved. It sends as the web does: VP8 for cameras and VP9 for screens, or VP8 in encrypted calls, at the preset's size, rate and bitrate, with libvpx set as Chrome sets it: constant bitrate, no look-ahead, and keyframes when a receiver asks. It displays VP8 or VP9 at up to 960 × 540.
+Video runs the FFmpeg the packages carry. See [video support](../packaging/README.md#video-support) for what it holds and how the client finds one. The client launches executable paths directly. No shell is involved. It sends as the web does: VP8 for cameras and VP9 for screens, or VP8 in encrypted calls, at the preset's size, rate and bitrate, with libvpx set as Chrome sets it: constant bitrate, no look-ahead, and keyframes when a receiver asks. It shows VP8 and VP9 at each stream's own size, up to 4096 × 2160. A stream that starts between key frames asks the sender for one.
 
 | Source | Requirements and behavior |
 | --- | --- |
