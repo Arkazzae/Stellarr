@@ -458,7 +458,15 @@ impl ChatScene {
             && self.room().language().is_some()
             && self.preedit.is_empty()
         {
+            // Escape arms the way out: the next Tab moves on instead of
+            // indenting, so the keyboard is never trapped in the field.
+            let release = std::mem::take(&mut self.shell.release_tab);
             match event {
+                Event::Key(Key::Escape) => {
+                    self.shell.release_tab = true;
+                    event
+                }
+                Event::Tab { .. } if release => event,
                 Event::Key(Key::Enter) => Event::Text("\n".into()),
                 Event::Tab { reverse } => {
                     self.indent(reverse);
@@ -466,7 +474,12 @@ impl ChatScene {
                     return true;
                 }
                 Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code) => return true,
-                other => other,
+                Event::Key(_) | Event::Text(_) | Event::Extend(_) => event,
+                other => {
+                    // A move of the pointer or a redraw keeps the way out armed.
+                    self.shell.release_tab = release;
+                    other
+                }
             }
         } else {
             event
@@ -607,7 +620,7 @@ impl ChatScene {
             }
             Event::Extend(key) if editing => self.edit_key(key, true),
             Event::Key(Key::Escape) => {
-                self.dismiss();
+                self.escape_shell();
                 self.focus.pressed = None;
             }
             Event::Key(_) if !self.preedit.is_empty() => return false,

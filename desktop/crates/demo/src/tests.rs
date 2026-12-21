@@ -601,3 +601,50 @@ fn sidebar_reorder_preserves_composer_and_message_targets() {
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.take_action(), Some(Action::Send(0, "szkic".into())));
 }
+
+#[test]
+fn escape_in_the_composer_keeps_the_field_the_draft_and_the_reply() {
+    use Control::*;
+    let mut scene = ChatScene::new(1280, 800, 8);
+    scene.activate(Reply(7));
+    scene.event(Event::Text("szkic".into()), 0);
+    scene.event(Event::Key(Key::Escape), 0);
+    assert_eq!(scene.focus.focused, Some(Input));
+    assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
+    scene.event(Event::Text("!".into()), 0);
+    assert_eq!(scene.room().draft.body, "szkic!");
+    // A removal being confirmed is given up, and the field has the keys.
+    scene.activate(Delete(6));
+    assert_eq!(scene.focus.focused, Some(Cancel));
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(scene.room().mode.is_none());
+    assert_eq!(scene.focus.focused, Some(Input));
+    assert_eq!(scene.room().draft.body, "szkic!");
+}
+
+#[test]
+fn escape_in_code_mode_lets_the_next_tab_leave_the_field() {
+    use Control::*;
+    let mut scene = ChatScene::new(1280, 800, 8);
+    let active = scene.active;
+    scene.rooms[active].code = Some(0);
+    scene.focus.focused = Some(Input);
+    scene.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(scene.room().draft.body, "    ");
+    assert_eq!(scene.focus.focused, Some(Input));
+    // Escape arms the way out once; a key in between disarms it.
+    scene.event(Event::Key(Key::Escape), 0);
+    scene.event(Event::Text("x".into()), 0);
+    scene.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(scene.room().draft.body, "    x    ");
+    assert_eq!(scene.focus.focused, Some(Input));
+    scene.event(Event::Key(Key::Escape), 0);
+    assert_eq!(scene.focus.focused, Some(Input));
+    scene.event(Event::Tab { reverse: false }, 0);
+    assert_ne!(scene.focus.focused, Some(Input));
+    assert_eq!(scene.room().draft.body, "    x    ");
+    // Back in the field, Tab indents again.
+    scene.focus.focused = Some(Input);
+    scene.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(scene.room().draft.body, "    x        ");
+}

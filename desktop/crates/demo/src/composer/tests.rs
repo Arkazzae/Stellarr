@@ -617,15 +617,18 @@ fn up_in_an_empty_draft_edits_the_latest_own_message() {
 }
 
 #[test]
-fn escape_closes_the_formatting_bar_before_the_reply() {
+fn escape_closes_the_formatting_bar_and_leaves_the_reply() {
     let mut c = channel(1280, 800);
     c.activate(Control::Reply(1));
     c.activate(Control::Format);
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.shell.format);
     assert!(matches!(c.room().mode, Some(Mode::Reply(..))));
+    // The web's composer keeps a reply and the keyboard on Escape; its own
+    // button gives the reply up.
     c.event(Event::Key(Key::Escape), 0);
-    assert!(c.room().mode.is_none());
+    assert!(matches!(c.room().mode, Some(Mode::Reply(..))));
+    assert_eq!(c.focus.focused, Some(Control::Input));
 }
 
 #[test]

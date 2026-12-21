@@ -184,6 +184,9 @@ pub(super) struct Shell {
     pub pip: media::PipView,
     pub drawer: bool,
     pub format: bool,
+    /// Escape in code mode, where Tab indents, arms the next Tab to leave
+    /// the field instead, as the web's composer does.
+    pub release_tab: bool,
     pub wrapped: crate::composer::LineMemo,
     pub roster: Option<bool>,
     pub search: bool,
@@ -926,6 +929,45 @@ impl ChatScene {
             self.rooms[self.active].cancel();
         }
         self.focus.focused = None;
+        self.relayout()
+    }
+    /// Escape in the shell, as the web has it: it closes what lies open
+    /// over the room, the sheet, a popover, a drawer or the search, and
+    /// gives up an edit or a removal being confirmed. The field keeps the
+    /// keyboard, and a reply stays, as the web's composer never touches
+    /// either on Escape.
+    pub(super) fn escape_shell(&mut self) {
+        if self.sheet.open {
+            return self.sheet_close_requested();
+        }
+        if self.shell.format && !self.shell.drawer && !self.overlay() && !self.shell.search {
+            self.shell.format = false;
+            self.relayout();
+            return;
+        }
+        if self.shell.drawer || self.overlay() {
+            // What was focused in the drawer goes with it.
+            return self.dismiss();
+        }
+        if self.shell.search {
+            self.shell.search = false;
+            self.shell.found = None;
+            if matches!(self.focus.focused, Some(Query | Prev | Next | Close)) {
+                self.focus.focused = (!self.no_text()).then_some(Input);
+            }
+        } else if matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)))
+            && self
+                .live
+                .as_ref()
+                .is_none_or(|l| l.pending[self.active].is_none())
+        {
+            self.rooms[self.active].cancel();
+            self.rooms[self.active].mode = None;
+            // The bar's own buttons went with it; the field has the keyboard.
+            if matches!(self.focus.focused, Some(Cancel | Confirm)) {
+                self.focus.focused = Some(Input);
+            }
+        }
         self.relayout()
     }
     pub(super) fn find(&mut self, forward: bool, reset: bool) {

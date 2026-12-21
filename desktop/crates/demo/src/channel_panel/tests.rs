@@ -584,11 +584,12 @@ fn screen_reader_reads_the_panel_and_moves_its_focus() {
     assert!(!c.panel_has_focus());
     c.event(Event::Text("x".into()), 0);
     assert_eq!(c.room().draft.body, "x");
-    // With the composer holding the keyboard, Escape closes its own layers
-    // first and leaves the docked panel open.
+    // With the composer holding the keyboard, Escape keeps the reply and the
+    // field, as the web's composer does, and leaves the docked panel open.
     c.rooms[0].mode = Some(Mode::Reply("r".into(), "Dzień dobry".into()));
     c.event(Event::Key(Key::Escape), 0);
-    assert!(c.room().mode.is_none() && c.panel.open);
+    assert!(matches!(c.room().mode, Some(Mode::Reply(..))) && c.panel.open);
+    assert_eq!(c.focus.focused, Some(Control::Input));
     // Escape from the panel returns the keyboard to the header toggle.
     assert!(c.focus_panel(Target::Tab(2)));
     c.event(Event::Key(Key::Escape), 0);
