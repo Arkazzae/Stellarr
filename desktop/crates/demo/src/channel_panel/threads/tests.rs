@@ -536,6 +536,43 @@ fn rich_rows(count: usize) -> Vec<Wire> {
 }
 
 #[test]
+fn clicking_the_root_shows_it_in_the_channel() {
+    for (w, stays) in [(1440, true), (680, false)] {
+        let mut c = scene(w, 900);
+        c.snapshot(
+            0,
+            [Message {
+                raw: None,
+                id: "0",
+                name: "Ada Nowak",
+                author_id: "ada",
+                created_at: "17:40",
+                content: "Kto idzie dziś na nocny spacer?",
+                edited: false,
+                own: false,
+                reply: None,
+                likes: 0,
+                liked: false,
+            }],
+            false,
+        );
+        load(&mut c, false, 3);
+        let b = body(c.panel_rect());
+        let t = c.panel.reader.as_ref().unwrap();
+        let top = t.at(b, 0) + t.rows[0].day_inset() as i32 + 10;
+        let reply = t.at(b, 1) + t.rows[1].day_inset() as i32 + 10;
+        // A reply's text does not jump; the root's does.
+        click(&mut c, b.x + 72, reply + 31);
+        assert!(c.flash(0).is_none() && c.panel.open);
+        click(&mut c, b.x + 72, top + 31);
+        assert!(c.flash(0).is_some());
+        // The 480 px side reader stays beside the channel; the full-width
+        // reader gets out of the way.
+        assert_eq!(c.panel.open, stays);
+    }
+}
+
+#[test]
 fn detached_targets_follow_painted_geometry_and_current_permissions() {
     for w in [320, 680, 1440] {
         let mut c = scene(w, 900);

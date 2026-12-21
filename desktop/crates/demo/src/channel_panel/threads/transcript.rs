@@ -9,6 +9,8 @@ pub(crate) enum Target {
     Card(usize),
     CardAction(cards::Hit),
     Reaction(usize),
+    /// The root's own text, which shows the root in the channel.
+    Root,
 }
 
 impl Row {
@@ -92,9 +94,13 @@ impl ChatScene {
         }
         let mut area = t.extra(b, n);
         if y < area.y {
-            return row
-                .text_hit(left, top + 23, column(b), self.appearance.style, (x, y))
-                .and_then(|v| hit(Target::Text(v)));
+            // Links and spoilers keep their clicks; the rest of the root's
+            // text jumps to it in the channel, as on the web.
+            return match row.text_hit(left, top + 23, column(b), self.appearance.style, (x, y)) {
+                Some(v) => hit(Target::Text(v)),
+                None if y >= top + 23 && m.id == t.target.1 => hit(Target::Root),
+                None => None,
+            };
         }
         if !area.contains(x, y) {
             return None;
@@ -145,9 +151,11 @@ impl ChatScene {
             return;
         }
         let at = t.at(b, n);
+        let (channel, root) = t.target.clone();
         let row = &mut t.rows[n];
         let m = row.wire().unwrap().clone();
         match target {
+            Target::Root => self.jump_to(channel, root),
             Target::Profile => {
                 if let Some(i) = self.shell.members.iter().position(|u| u.id == m.author.id) {
                     let anchor = Rect::new(b.x + 16, at + row.day_inset() as i32 + 10, 40, 40);
