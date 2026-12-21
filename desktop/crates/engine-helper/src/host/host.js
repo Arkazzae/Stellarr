@@ -1,19 +1,23 @@
 // The desktop app's host page. It frames the activity as the web page does,
 // with the attributes the SDK describes, and relays every call of the frame
 // to the app through the helper. It holds no session of its own: the app
-// performs each call with its signed-in client.
+// performs each call with its signed-in client, and sends and fetches the
+// bytes of shared files and GIFs for the frame.
 import { frameAttributes } from "./sdk/host/frame.js";
 import { bindMediaHost } from "./sdk/host/media-host.js";
+import { fileTransferLimits } from "./sdk/host/shared-files.js";
+import { fileCodes, fileError } from "./sdk/media.js";
 
 // Failures of this page reach the app's log through the console.
 addEventListener("error", event => console.error("host: " + event.message));
 addEventListener("unhandledrejection", event => console.error("host: " + (event.reason?.message ?? event.reason)));
 
-async function bridge(message) {
+async function bridge(message, signal) {
   const response = await fetch("/_stellarr/host/bridge", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(message),
+    signal,
   });
   const value = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -53,10 +57,87 @@ frame.title = config.title || "";
 frame.src = target.href;
 document.body.append(frame);
 
+// The id this page gives the frame that connected, which the app's calls
+// for it carry, its shared files among them.
+let frameId;
+
+// Shared files: the app sends and fetches the bytes, here in base64.
+const offersFiles = config.files === true && permissions.includes("storage.shared");
+
+/** A refusal the app reported, with the code `shared-files.js` reads. */
+function fileRefusal(error) {
+  const status = Number(error?.status) || 0;
+  const code = fileCodes.includes(error?.code) ? error.code
+    : status === 404 ? "notFound" : status === 413 ? "tooLarge" : status === 429 ? "rateLimited"
+      : status === 507 ? "quota" : [401, 403, 410].includes(status) ? "unavailable" : "failed";
+  return Object.assign(fileError(code, typeof error?.message === "string" && error.message || "The transfer failed."),
+    { reason: code, status });
+}
+
+function connectedFrame() {
+  if (frameId === undefined) throw fileError("unavailable", "The activity is not connected.");
+  return frameId;
+}
+
+const files = {
+  async put({ scope, blob, name, type }, { signal } = {}) {
+    if (blob.size > fileTransferLimits.fileBytes) throw fileError("tooLarge", "The file is larger than 16 MiB.");
+    const id = connectedFrame();
+    const data = new Uint8Array(await blob.arrayBuffer()).toBase64();
+    try {
+      return await bridge({ kind: "filePut", scope, name, type, frame: id, data }, signal);
+    } catch (error) {
+      throw fileRefusal(error);
+    }
+  },
+  async get({ scope, file }, { signal } = {}) {
+    const id = connectedFrame();
+    let value;
+    try {
+      value = await bridge({ kind: "fileGet", scope, file, frame: id }, signal);
+    } catch (error) {
+      throw fileRefusal(error);
+    }
+    if (typeof value?.data !== "string") throw fileError("failed", "The file did not load.");
+    const bytes = Uint8Array.fromBase64(value.data);
+    if (bytes.byteLength > fileTransferLimits.fileBytes) throw fileError("failed", "The file is larger than the server keeps.");
+    return new Blob([bytes], { type: typeof value.type === "string" ? value.type : "" });
+  },
+};
+
+// GIFs: the app asks the instance's provider and hands back the bytes.
+const offersGifs = config.gifs === true && permissions.includes("media.gifs");
+const gifCodes = ["permission", "unavailable", "declined", "rateLimited", "notFound", "failed"];
+const gifRefusal = error => Object.assign(new Error(typeof error?.message === "string" && error.message || "GIF request failed."),
+  { code: gifCodes.includes(error?.code) ? error.code : "failed" });
+
+const gifs = {
+  async search({ query, offset, limit }, signal) {
+    try {
+      return await bridge({ kind: "gifSearch", query, offset, limit, locale: config.locale }, signal);
+    } catch (error) {
+      throw gifRefusal(error);
+    }
+  },
+  async load({ gif, size, maxBytes }, signal) {
+    let value;
+    try {
+      value = await bridge({ kind: "gifLoad", gif, size, maxBytes }, signal);
+    } catch (error) {
+      throw gifRefusal(error);
+    }
+    if (typeof value?.data !== "string") throw gifRefusal({ message: "The GIF could not be used." });
+    const { buffer } = Uint8Array.fromBase64(value.data);
+    return { bytes: buffer, type: value.type, width: value.width, height: value.height,
+      ...(typeof value.alt === "string" ? { alt: value.alt } : {}) };
+  },
+};
+
 let media;
 try {
   media = bindMediaHost({ frame, origin: "null", nonce, embedHosts, title: config.title, permissions, volume,
-    language: () => config.locale, muted: () => false, overlay: document.body });
+    language: () => config.locale, muted: () => false, overlay: document.body,
+    files: offersFiles ? files : undefined, gifs: offersGifs ? gifs : undefined });
 } catch (error) {
   console.error("media host: " + (error?.message ?? error));
 }
@@ -72,7 +153,7 @@ function bind(event) {
   if (connected || event.data?.type !== "stellarr:dev-connect:v1" || event.data?.nonce !== nonce) return;
   connected = event.ports[0];
   const port = connected;
-  const id = crypto.randomUUID();
+  const id = frameId = crypto.randomUUID();
   port.onmessage = async ({ data }) => {
     if (!data || !Number.isSafeInteger(data.id) || !data.input) return;
     const op = data.input.op;
@@ -99,6 +180,7 @@ function bind(event) {
         value.embedHosts = embedHosts.filter(host => "https://" + host !== location.origin);
         value.hostedEmbeds = true;
         if (offersDock) value.shell = { dock };
+        if (offersFiles && value.storage === true) value.storageFiles = true;
       }
       port.postMessage({ id: data.id, value });
     } catch (error) {

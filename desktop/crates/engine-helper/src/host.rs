@@ -13,9 +13,15 @@ use crate::{state, tell};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::sync::{LazyLock, Mutex};
-use stellarr_engine::wire::FromHelper;
+use stellarr_engine::wire::{self, FromHelper};
 
 const PREFIX: &str = "/_stellarr/host/";
+
+/// The largest bridge request the page may send: a 16 MiB shared file in
+/// base64 (about 21.4 MiB) with room for the rest of its JSON. Larger ones
+/// are refused here, since the stream to the app would not take them.
+const MAX_BRIDGE: usize = 24 << 20;
+const _: () = assert!(MAX_BRIDGE + 64 <= wire::MAX_MESSAGE);
 
 /// The host page's address on the instance.
 pub(crate) fn page(origin: &str) -> String {
@@ -98,26 +104,40 @@ fn hello() -> serde_json::Value {
         "locale": open.locale,
         "volume": open.volume,
         "dock": open.dock,
+        "files": open.files,
+        "gifs": open.gifs,
     })
 }
 
-/// The bytes of a request's body.
-unsafe fn body(request: *mut cef::cef_request_t) -> Vec<u8> {
+/// The bytes of a request's body, or `None` past `MAX_BRIDGE`.
+unsafe fn body(request: *mut cef::cef_request_t) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     // SAFETY: a live request; the post data and each element come with a
     // reference that is ours.
     unsafe {
         let Some(post) = Ref::adopt(call!(request.get_post_data())) else {
-            return bytes;
+            return Some(bytes);
         };
         let post = post.ptr();
         let mut count = call!(post.get_element_count());
         let mut elements = vec![std::ptr::null_mut(); count];
         call!(post.get_elements(&mut count, elements.as_mut_ptr()));
-        for element in elements.into_iter().take(count) {
-            let Some(element) = Ref::adopt(element) else {
-                continue;
-            };
+        let elements: Vec<_> = elements
+            .into_iter()
+            .take(count)
+            .filter_map(|e| Ref::adopt(e))
+            .collect();
+        let total: usize = elements
+            .iter()
+            .map(|e| {
+                let e = e.ptr();
+                call!(e.get_bytes_count())
+            })
+            .sum();
+        if total > MAX_BRIDGE {
+            return None;
+        }
+        for element in &elements {
             let element = element.ptr();
             let size = call!(element.get_bytes_count());
             let start = bytes.len();
@@ -126,7 +146,15 @@ unsafe fn body(request: *mut cef::cef_request_t) -> Vec<u8> {
             bytes.truncate(start + read);
         }
     }
-    bytes
+    Some(bytes)
+}
+
+/// Whether a bridge request is the page's `hello`, which is small: larger
+/// bodies are not parsed here at all.
+fn is_hello(body: &[u8]) -> bool {
+    body.len() <= 4096
+        && serde_json::from_slice::<serde_json::Value>(body)
+            .is_ok_and(|message| message["kind"] == "hello")
 }
 
 unsafe extern "C" fn open(
@@ -160,10 +188,17 @@ unsafe extern "C" fn open(
         served.headers = headers(&origin, &src);
         *handle_request = 1;
         if path == "bridge" && method == "POST" {
-            let body = body(request);
-            let message: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
             served.mime = "application/json";
-            if message["kind"] == "hello" {
+            let Some(body) = body(request) else {
+                served.status = 413;
+                served.body = json(&serde_json::json!({
+                    "error": "The request is too large.",
+                    "status": 413,
+                    "code": "tooLarge",
+                }));
+                return 1;
+            };
+            if is_hello(&body) {
                 served.status = 200;
                 served.body = json(&hello());
                 return 1;
