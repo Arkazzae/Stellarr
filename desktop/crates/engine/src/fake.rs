@@ -6,7 +6,7 @@
 //! second of a 440 Hz tone. Text committed as `fake:<what>` makes it ask
 //! what a page asks: `fake:lock` and `fake:unlock` the pointer,
 //! `fake:full` and `fake:windowed` full screen, `fake:copy <text>` the
-//! clipboard. The `stellarr-engine-fake` executable runs it as a process;
+//! clipboard, and `fake:bridge <body>` the app. The `stellarr-engine-fake` executable runs it as a process;
 //! [`crate::Engine::spawn_fake`] runs it on a thread.
 
 use crate::frames::{Frames, Publisher};
@@ -205,11 +205,17 @@ pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
                     Some("unlock") => Some(FromHelper::PointerLock(false)),
                     Some("full") => Some(FromHelper::Fullscreen(true)),
                     Some("windowed") => Some(FromHelper::Fullscreen(false)),
-                    Some(rest) => rest
-                        .strip_prefix("copy ")
-                        .map(|copied| FromHelper::Clipboard {
+                    Some(rest) => match rest.split_once(' ') {
+                        Some(("copy", copied)) => Some(FromHelper::Clipboard {
                             text: copied.into(),
                         }),
+                        // The page asks the app something.
+                        Some(("bridge", body)) => Some(FromHelper::Bridge {
+                            id: 2,
+                            body: body.into(),
+                        }),
+                        _ => None,
+                    },
                     None => None,
                 };
                 send(echo(format!("commit {text}")))?;

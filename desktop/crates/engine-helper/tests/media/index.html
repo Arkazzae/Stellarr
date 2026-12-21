@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Media</title>
+<style>
+  body { margin: 0; background: #20203a; color: #fff; font: 14px sans-serif; overflow: hidden }
+  button { position: absolute; top: 20px; width: 100px; height: 40px }
+</style>
+</head>
+<body>
+<button id="level" style="left:20px">level</button>
+<button id="camera" style="left:140px">camera</button>
+<button id="stop" style="left:260px">stop</button>
+<button id="hurry" style="left:380px">hurry</button>
+<button id="raw" style="left:500px">getUserMedia</button>
+<script type="module">
+  // Every finding goes to the console as one line: "media <what> <json>".
+  const log = (what, value = "") => console.log("media " + what + " " + JSON.stringify(value));
+  const el = id => document.getElementById(id);
+
+  // The SDK gives a question a minute; "hurry" makes that a second.
+  const later = window.setTimeout.bind(window);
+  let hurry = false;
+  window.setTimeout = (run, after, ...more) => later(run, hurry && after === 60000 ? 1000 : after, ...more);
+  el("hurry").onclick = () => { hurry = !hurry; log("hurry", hurry); };
+
+  // The SDK's own client, installed beside this page.
+  const { connect } = await import("./client.js");
+  const { media } = await connect();
+  const open = {};
+  async function use(kind) {
+    log("asked", kind);
+    try {
+      const device = await media[kind].open();
+      open[kind] = device;
+      log("open", kind);
+      device.onEnded(reason => { delete open[kind]; log("ended", [kind, reason]); });
+      device.subscribe?.(level => log("level", level));
+    } catch (error) { log("refused", [kind, error.message]); }
+  }
+  el("level").onclick = () => use("microphoneLevel");
+  el("camera").onclick = () => use("cameraTile");
+  el("stop").onclick = () => { for (const device of Object.values(open)) device.stop(); log("stopped"); };
+
+  // Neither device itself is ever the page's, whatever the person allowed.
+  el("raw").onclick = async () => {
+    for (const what of ["audio", "video"]) {
+      try { await navigator.mediaDevices.getUserMedia({ [what]: true }); log("raw", what + " granted"); }
+      catch (error) { log("raw", what + " " + error.name); }
+    }
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    log("names", devices.map(d => d.label).filter(Boolean));
+  };
+  log("ready", Object.keys(media).filter(k => ["cameraTile", "microphoneLevel"].includes(k)).sort());
+</script>
+</body>
+</html>

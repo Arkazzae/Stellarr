@@ -33,14 +33,16 @@ fn prefix(origin: &str) -> String {
 }
 
 /// The page and the SDK's host modules, laid out as the page imports them.
+/// The devices alone are the page's own: the app opens them, not the engine.
 fn file(path: &str) -> Option<(&'static str, &'static str)> {
     const JS: &str = "text/javascript";
     Some(match path {
         "index.html" => ("text/html", include_str!("host/index.html")),
         "host.js" => (JS, include_str!("host/host.js")),
+        "bridge.js" => (JS, include_str!("host/bridge.js")),
         "sdk/host/frame.js" => (JS, include_str!("../../../../sdk/host/frame.js")),
         "sdk/host/media-host.js" => (JS, include_str!("../../../../sdk/host/media-host.js")),
-        "sdk/host/devices.js" => (JS, include_str!("../../../../sdk/host/devices.js")),
+        "sdk/host/devices.js" => (JS, include_str!("host/devices.js")),
         "sdk/host/assets.js" => (JS, include_str!("../../../../sdk/host/assets.js")),
         "sdk/host/asset-store.js" => (JS, include_str!("../../../../sdk/host/asset-store.js")),
         "sdk/host/shared-files.js" => (JS, include_str!("../../../../sdk/host/shared-files.js")),

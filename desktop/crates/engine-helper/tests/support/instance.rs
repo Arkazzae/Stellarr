@@ -346,6 +346,12 @@ async fn join_voice(direct: &str, cookie: &HeaderValue, server: &str, channel: &
     tokio::spawn(async move { while let Some(Ok(_)) = socket.next().await {} });
 }
 
+/// The SDK as a package bundles it, from this repository.
+pub fn sdk() -> [PathBuf; 2] {
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../sdk");
+    [sdk.join("client.js"), sdk.join("media.js")]
+}
+
 impl Instance {
     pub fn start() -> Instance {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -413,13 +419,19 @@ impl Instance {
     /// Installs a package folder as the instance would, straight into the
     /// database. Returns the install id.
     pub fn install(&self, package: &Path, activity: &str) -> String {
+        self.install_with(package, activity, &[])
+    }
+
+    /// The same with more files beside the package's own.
+    pub fn install_with(&self, package: &Path, activity: &str, more: &[PathBuf]) -> String {
         let id = uuid().to_uppercase();
         let digest = random() + &random();
         let manifest = std::fs::read_to_string(package.join("stellarr.json")).unwrap();
         let files: Vec<(String, Vec<u8>)> = std::fs::read_dir(package)
             .unwrap()
-            .map(|entry| {
-                let path = entry.unwrap().path();
+            .map(|entry| entry.unwrap().path())
+            .chain(more.iter().cloned())
+            .map(|path| {
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 (name, std::fs::read(&path).unwrap())
             })

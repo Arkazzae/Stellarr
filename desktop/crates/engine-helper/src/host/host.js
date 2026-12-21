@@ -4,28 +4,15 @@
 // performs each call with its signed-in client, and sends and fetches the
 // bytes of shared files and GIFs for the frame.
 import { frameAttributes } from "./sdk/host/frame.js";
+import { ask, deliver as deliverDevice } from "./sdk/host/devices.js";
 import { bindMediaHost } from "./sdk/host/media-host.js";
 import { fileTransferLimits } from "./sdk/host/shared-files.js";
 import { fileCodes, fileError } from "./sdk/media.js";
+import { bridge } from "./bridge.js";
 
 // Failures of this page reach the app's log through the console.
 addEventListener("error", event => console.error("host: " + event.message));
 addEventListener("unhandledrejection", event => console.error("host: " + (event.reason?.message ?? event.reason)));
-
-async function bridge(message, signal) {
-  const response = await fetch("/_stellarr/host/bridge", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(message),
-    signal,
-  });
-  const value = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Activity request failed."),
-      { status: Number(value.status) || 0, ...(typeof value.code === "string" ? { code: value.code } : {}) });
-  }
-  return value;
-}
 
 function framePortrait(person, base) {
   return typeof person?.avatar === "string" && person.avatar.startsWith("/_stellarr/avatars/")
@@ -136,7 +123,7 @@ const gifs = {
 let media;
 try {
   media = bindMediaHost({ frame, origin: "null", nonce, embedHosts, title: config.title, permissions, volume,
-    language: () => config.locale, muted: () => false, overlay: document.body,
+    language: () => config.locale, overlay: document.body, ask,
     files: offersFiles ? files : undefined, gifs: offersGifs ? gifs : undefined });
 } catch (error) {
   console.error("media host: " + (error?.message ?? error));
@@ -192,8 +179,9 @@ function bind(event) {
 }
 window.addEventListener("message", bind);
 
-// What the app pushes: room updates for the frame, the listener's volume and
-// the dock's state.
+// What the app pushes: room updates for the frame, the listener's volume, the
+// dock's state and what became of the devices. A device the person stopped is
+// closed in the app already, and here the activity hears why.
 window.__stellarrHost = {
   deliver(message) {
     if (message?.update && connected) connected.postMessage({ update: message.update });
@@ -201,6 +189,10 @@ window.__stellarrHost = {
       volume = Math.min(1, Math.max(0, message.volume));
       media?.setVolume(volume);
     }
+    deliverDevice(message);
+    const stopped = message?.stop;
+    if (stopped?.reason === "camera-off") media?.stopCamera();
+    else if (stopped) media?.stop(stopped.device);
     const next = message?.shell?.dock;
     if (offersDock && next && typeof next === "object") {
       dock = { fullscreen: next.fullscreen === true, visible: next.visible === true, held: next.held === true,

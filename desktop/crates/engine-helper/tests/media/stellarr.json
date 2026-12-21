@@ -1,0 +1,12 @@
+{
+  "protocol": 1,
+  "id": "media",
+  "name": "Media",
+  "version": "1.0.0",
+  "description": "Uses the microphone's level and the camera's picture as activities do.",
+  "launchModes": ["voice"],
+  "authority": "shared",
+  "seats": 8,
+  "minPlayers": 1,
+  "permissions": ["media.cameraTile", "media.microphoneLevel"]
+}
