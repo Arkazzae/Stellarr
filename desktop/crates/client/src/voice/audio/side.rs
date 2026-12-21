@@ -128,6 +128,10 @@ impl<S> Side<S> {
         }
         let _ = self.settle(step, ask, changes);
     }
+    /// Whether an open was asked for and is not answered yet.
+    pub fn waiting(&self) -> bool {
+        self.asked.is_some()
+    }
     fn give_up(&mut self) {
         if let Some(asked) = self.asked.take() {
             asked.wanted.store(false, Ordering::Relaxed);

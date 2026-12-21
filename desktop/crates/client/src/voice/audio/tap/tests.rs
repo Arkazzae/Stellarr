@@ -130,6 +130,7 @@ fn the_call_plays_taps_after_its_output_level_and_while_deafened() {
     routes.tuning.output_volume = 0;
     mixer.configure(&routes).unwrap();
     let mut sounds = fx::Player::on(taps);
+    sounds.take_taps();
     assert!(!sounds.active());
     let tap = taps.open(Kind::Media);
     tap.queue().lock().unwrap().extend([0.5; N]);
@@ -137,7 +138,13 @@ fn the_call_plays_taps_after_its_output_level_and_while_deafened() {
     // call's frame is made.
     assert!(sounds.active());
     let now = Instant::now();
-    let played = mixer.frame(&mut Default::default(), &mut sounds, now, now, &mut |_| {});
+    let played = mixer.frame(
+        &mut Default::default(),
+        Some(&mut sounds),
+        now,
+        now,
+        &mut |_| {},
+    );
     assert!(
         played.iter().all(|x| (x - 0.5).abs() < 1e-6),
         "a call at zero volume still plays it"

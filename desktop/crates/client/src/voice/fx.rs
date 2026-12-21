@@ -133,6 +133,9 @@ fn wav(bytes: &[u8]) -> Vec<f32> {
 pub(super) struct Player {
     at: [Option<usize>; ALL.len()],
     taps: &'static Taps,
+    /// Held once the call's speaker is open: from then on the call, not
+    /// the shared speaker, plays the taps, and only one of them takes.
+    draining: Option<tap::Draining>,
 }
 impl Default for Player {
     fn default() -> Self {
@@ -145,6 +148,14 @@ impl Player {
         Self {
             at: Default::default(),
             taps,
+            draining: None,
+        }
+    }
+    /// The call's speaker is open: the taps play in the call's mix from now
+    /// on, and the shared speaker stands aside.
+    pub fn take_taps(&mut self) {
+        if self.draining.is_none() {
+            self.draining = Some(self.taps.draining());
         }
     }
     pub fn play(&mut self, fx: Fx) {
@@ -155,10 +166,10 @@ impl Player {
     pub fn active(&self) -> bool {
         self.at.iter().any(Option::is_some) || self.taps.sounding()
     }
-    /// Adds the next 20 ms of every clip under way and of every tap; false
-    /// when none was heard.
+    /// Adds the next 20 ms of every clip under way and, once taken, of
+    /// every tap; false when none was heard.
     pub fn mix(&mut self, frame: &mut [f32; N]) -> bool {
-        let mut sounding = self.taps.mix(frame);
+        let mut sounding = self.draining.is_some() && self.taps.mix(frame);
         for (fx, at) in ALL.iter().zip(&mut self.at) {
             let Some(start) = *at else { continue };
             let clip = fx.samples();
@@ -305,6 +316,58 @@ mod tests {
         // The ring is two seconds a turn at the web's 0.72.
         let peak = ring().iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!(ring().len() == 96_000 && peak > 0.01 && peak <= 0.721);
+    }
+    #[test]
+    fn a_call_waits_for_its_speaker_to_play_its_sounds_and_take_the_taps() {
+        use crate::voice::audio::{
+            Mixer,
+            tap::{Kind, Taps},
+        };
+        let taps = Taps::testing();
+        let tap = taps.open(Kind::Media);
+        tap.queue().lock().unwrap().extend([0.25; N * 10]);
+        let mut sounds = Player::on(taps);
+        sounds.play(Fx::Join);
+        let mut mixer = Mixer::new().unwrap();
+        let start = Instant::now();
+        // The speaker opens: the voices go on in time, the chime waits and
+        // the taps stay with the shared speaker.
+        for ms in [0, 40, 100] {
+            let now = start + Duration::from_millis(ms);
+            mixer.play(
+                None,
+                true,
+                &mut Default::default(),
+                &mut sounds,
+                now,
+                |_| {},
+            );
+        }
+        assert_eq!(sounds.at[Fx::Join as usize], Some(0));
+        assert_eq!(tap.queued(), Duration::from_millis(200));
+        // Open, the chime starts whole and the call takes the taps.
+        sounds.take_taps();
+        let mut frame = [0.; N];
+        sounds.mix(&mut frame);
+        let chime = &Fx::Join.samples()[..N];
+        assert!(
+            frame
+                .iter()
+                .zip(chime)
+                .all(|(f, c)| (f - (c + 0.25)).abs() < 1e-6)
+        );
+        assert_eq!(tap.queued(), Duration::from_millis(180));
+        // One that will not open lets them go, as before.
+        let now = start + Duration::from_millis(200);
+        mixer.play(
+            None,
+            false,
+            &mut Default::default(),
+            &mut sounds,
+            now,
+            |_| {},
+        );
+        assert_eq!(sounds.at[Fx::Join as usize], Some(6 * N));
     }
     #[test]
     fn a_clip_played_again_starts_over_and_each_plays_once() {

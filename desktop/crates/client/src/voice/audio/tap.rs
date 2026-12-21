@@ -370,14 +370,9 @@ pub(in crate::voice) fn choose_speaker(name: Option<&str>) {
     SHARED.choose(name)
 }
 
-/// Held by a call's loop from the moment it connects: it takes the taps
-/// into its own mix, and the shared speaker stands aside until it goes.
+/// Held by a call's sounds once its speaker is open: the call takes the
+/// taps into its own mix, and the shared speaker stands aside until it goes.
 pub(in crate::voice) struct Draining(&'static Taps);
-impl Draining {
-    pub fn start() -> Self {
-        SHARED.draining()
-    }
-}
 impl Drop for Draining {
     fn drop(&mut self) {
         self.0.calls.fetch_sub(1, Ordering::AcqRel);

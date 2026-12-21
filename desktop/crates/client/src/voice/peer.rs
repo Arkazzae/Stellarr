@@ -405,8 +405,6 @@ pub(super) async fn run(
     let mut ice_lost: Option<Instant> = None;
     let mut buf = [0; 4096];
     let mut active = false;
-    // Once connected, the loop plays what the taps hold in its own mix.
-    let mut draining = None;
     let mut muted = true;
     let mut talk = talk::Talk::default();
     let mut deaf = false;
@@ -521,7 +519,6 @@ pub(super) async fn run(
                     devices.update(!talk::Talk::microphone(&current), deaf, sounds.active())?;
                     report(&mut devices, out, target.generation).await;
                     active = true;
-                    draining.get_or_insert_with(audio::tap::Draining::start);
                     relay.connected();
                     out.emit(Event::Voice(Update::Connected(target.generation)))
                         .await;
@@ -750,11 +747,15 @@ pub(super) async fn run(
                 }
             }
             _=play.tick(), if active=>{
+                // Once its speaker is open, the call plays what the taps
+                // hold in its own mix; until then the shared speaker does.
+                if devices.speaker().is_some(){sounds.take_taps();}
                 let ringing=target.direct && !link.directory.ready();
                 if (!deaf && !ringing) || sounds.active() {
                     let now=Instant::now();
                     let tracks=&peer.tracks;
-                    peer.mixer.play(devices.speaker(),&mut link.board,&mut sounds,now,|mid|{
+                    let opening=devices.speaker_opening();
+                    peer.mixer.play(devices.speaker(),opening,&mut link.board,&mut sounds,now,|mid|{
                         if let Some((user,_))=tracks.get(mid){active_voices.insert(user.clone(),now);}
                     });
                     for (id,start,len) in link.board.started.drain(..){

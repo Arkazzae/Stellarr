@@ -186,6 +186,11 @@ impl Devices {
     pub fn changes(&mut self) -> std::vec::Drain<'_, (DeviceKind, Fallback)> {
         self.changes.drain(..)
     }
+    /// Whether the speaker is being opened, and the call's own sounds
+    /// should wait for it.
+    pub fn speaker_opening(&self) -> bool {
+        self.speaker.stream.is_none() && self.speaker.waiting()
+    }
     /// The open speaker, which the mixer keeps fed.
     pub fn speaker(&mut self) -> Option<&mut sink::Sink> {
         self.speaker.stream.as_mut()
@@ -589,6 +594,7 @@ impl Mixer {
     pub fn play(
         &mut self,
         speaker: Option<&mut sink::Sink>,
+        opening: bool,
         board: &mut super::board::Stage,
         sounds: &mut super::fx::Player,
         now: Instant,
@@ -600,7 +606,10 @@ impl Mixer {
             if now.saturating_duration_since(due) > MOST_FRAMES as u32 * FRAME_TIME {
                 due = now;
             }
+            // While the speaker opens, the call's own sounds wait for it
+            // to start them; the voices go on in time.
             while due <= now {
+                let sounds = (!opening).then_some(&mut *sounds);
                 self.frame(board, sounds, now, due, &mut heard);
                 due += FRAME_TIME;
             }
@@ -615,7 +624,7 @@ impl Mixer {
             let delay = speaker.delay_ms();
             let out = self.frame(
                 board,
-                sounds,
+                Some(&mut *sounds),
                 now,
                 now + Duration::from_millis(delay.into()),
                 &mut heard,
@@ -631,7 +640,7 @@ impl Mixer {
     fn frame(
         &mut self,
         board: &mut super::board::Stage,
-        sounds: &mut super::fx::Player,
+        sounds: Option<&mut super::fx::Player>,
         now: Instant,
         at: Instant,
         heard: &mut impl FnMut(&str),
@@ -655,7 +664,9 @@ impl Mixer {
             t.applied = to;
         }
         let mut out = sum.map(|x| x * self.tuning.output_volume as f32 / 100.);
-        sounds.mix(&mut out);
+        if let Some(sounds) = sounds {
+            sounds.mix(&mut out);
+        }
         out.map(|x| x.clamp(-1., 1.))
     }
     /// Cleans and encodes what the microphone recorded since last asked,
@@ -772,13 +783,7 @@ impl Mixer {
     /// The next frame as the speaker would get it, with no soundboard or
     /// call sounds.
     pub fn mix_once(&mut self, now: Instant) -> [f32; N] {
-        self.frame(
-            &mut Default::default(),
-            &mut Default::default(),
-            now,
-            now,
-            &mut |_| {},
-        )
+        self.frame(&mut Default::default(), None, now, now, &mut |_| {})
     }
     /// Frames played from packets so far by every voice that is not a
     /// screen's sound.
