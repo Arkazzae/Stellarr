@@ -1,8 +1,11 @@
 use super::*;
+mod activity_slot;
 mod settings;
 mod stage;
+mod tiles;
 use crate::view::label;
 use stellarr_client::voice::{DeviceKind, Source};
+pub(crate) use tiles::{StageActivity, StageView};
 
 fn pages() -> [&'static str; 6] {
     [
@@ -159,10 +162,14 @@ impl ChatScene {
             }
             Camera if self.shell.media_open => v.preview_camera(),
             PublishCamera if self.shell.media_open => v.publish_camera(),
-            Grid => v.focus_tile(None),
+            Grid => v.show_grid(),
             FullStage => self.shell.stage_full = !self.shell.stage_full,
-            StagePage => v.advance(),
-            Tile(i) => v.focus_tile(Some(i)),
+            Strip => self.shell.stage.strip_hidden = !self.shell.stage.strip_hidden,
+            ScreenFull => self.shell.stage.screen_full = !self.shell.stage.screen_full,
+            Unwatch => v.stop_watching(),
+            // The activity waiting in the strip takes the stage back.
+            Tile(i) if i == v.tiles().len() => v.show_grid(),
+            Tile(i) => v.focus_tile(i),
             StopCamera => v.stop(Source::Camera),
             StopScreen => v.stop(Source::Screen),
             ListenShare if self.shell.media_open => v.toggle_screen_sound(),
@@ -170,6 +177,7 @@ impl ChatScene {
             SoundToggle => v.deafen(),
             _ => {}
         }
+        self.sync_stage_tiles();
     }
     fn media_rect(&self) -> Rect {
         let g = &self.geometry;

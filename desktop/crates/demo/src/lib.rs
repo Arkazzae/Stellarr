@@ -333,6 +333,7 @@ impl ChatScene {
             return true;
         }
         if self.banner_event(&event)
+            || self.stage_event(&event, now_ms)
             || self.voice_event(&event)
             || self.gallery_event(&event, now_ms)
         {
@@ -592,6 +593,7 @@ impl ChatScene {
             | self.fade.tick(now_ms)
             | self.settings_tick(now_ms)
             | self.activity_tick(now_ms)
+            | self.stage_tick(now_ms)
             || busy
     }
 }

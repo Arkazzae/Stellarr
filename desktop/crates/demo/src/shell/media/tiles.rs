@@ -1,0 +1,1269 @@
+//! The call's tiles as the web stage lays them out: an even grid that scrolls
+//! once tiles reach their 150 px floor, or one tile with the stage and the
+//! others in a strip under it. Controls over a picture fade once the pointer
+//! rests, and stay while one of them has the keyboard. An activity you are
+//! inside takes the stage with the people in one row under it; only a live
+//! screen takes the stage from it.
+use super::stage::{Button, fit};
+use super::*;
+use stellarr_client::voice::{Controller, Member, Tile as Seat};
+use stellarr_ui::icons::draw as icon;
+
+const GAP: f32 = 12.;
+const STRIP_GAP: f32 = 10.;
+const STRIP_H: f32 = 90.;
+/// The row of people under an activity: 8 above, 88 for the tiles, 4 below.
+const ROW_H: f32 = 100.;
+const ROW_TILE: f32 = 150.;
+/// Narrower than this, grid tiles are square and a focus stacks its strip.
+const NARROW: u32 = 600;
+/// Wider than this, a control over a picture says its name.
+const WORDS: u32 = 560;
+pub(crate) const IDLE_MS: u64 = 2500;
+const VEIL: Color = Color::rgba(9, 9, 11, 191);
+const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
+const ON_VEIL: Color = rgb(244, 244, 245);
+const ON_VEIL_DIM: Color = rgb(161, 161, 170);
+const LIVE: Color = rgb(214, 48, 64);
+const BRAND_EDGE: Color = rgb(76, 67, 160);
+
+/// The activity you are inside, as the stage places it. The activities view
+/// sets it, and draws itself into the part of the stage it is given.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StageActivity {
+    /// Its session: a new one takes the stage, whatever had it before.
+    pub key: String,
+    pub name: String,
+    /// Cinema: the activity alone, edge to edge, nobody under it.
+    pub cinema: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct StageView {
+    pub scroll: i32,
+    pub strip_hidden: bool,
+    pub screen_full: bool,
+    pub wake: u64,
+    pub idle: bool,
+    pub now: u64,
+    /// When this side saw the call connect, for the clock.
+    pub since: Option<u64>,
+    pub activity: Option<StageActivity>,
+    session: Option<String>,
+}
+
+/// `tileGrid.ts`: the column count that gives the largest tile of `ratio`.
+/// A tie to half a pixel goes to fewer columns.
+pub(super) fn best_grid(count: usize, w: f32, h: f32, gap: f32, ratio: f32) -> (usize, usize) {
+    if count < 1 {
+        return (1, 1);
+    }
+    if w <= 0. || h <= 0. {
+        return (1, count);
+    }
+    let (mut best, mut widest) = ((1, count), f32::NEG_INFINITY);
+    for cols in 1..=count {
+        let rows = count.div_ceil(cols);
+        let tile = ((w - (cols - 1) as f32 * gap) / cols as f32)
+            .min((h - (rows - 1) as f32 * gap) / rows as f32 * ratio);
+        if tile > widest + 0.5 {
+            (best, widest) = ((cols, rows), tile);
+        }
+    }
+    best
+}
+
+/// Equal tiles in wrapped, centred lines from `top`. Returns the bottom.
+fn lines(
+    out: &mut Vec<(usize, [f32; 4])>,
+    items: &[usize],
+    width: f32,
+    top: f32,
+    (w, h): (f32, f32),
+    gap: f32,
+) -> f32 {
+    if items.is_empty() {
+        return top;
+    }
+    let per = (((width + gap) / (w + gap)).floor() as usize).max(1);
+    for (k, &i) in items.iter().enumerate() {
+        let line = k / per;
+        let len = per.min(items.len() - line * per) as f32;
+        let x = (width - (len * w + (len - 1.) * gap)) / 2. + (k % per) as f32 * (w + gap);
+        out.push((i, [x.max(0.), top + line as f32 * (h + GAP), w, h]));
+    }
+    let n = items.len().div_ceil(per) as f32;
+    top + n * h + (n - 1.) * GAP
+}
+
+pub(super) struct StageLayout {
+    pub area: Rect,
+    /// Index in `tiles()` and rectangle, the focused tile first. The
+    /// activity, while it waits in the strip, has the index `tiles().len()`.
+    pub tiles: Vec<(usize, Rect)>,
+    pub focused: Option<usize>,
+    pub focus: Option<Rect>,
+    /// The activity's own part, while it has the stage.
+    pub activity: Option<Rect>,
+    pub max_scroll: i32,
+    /// First and count of the others on screen, as the controller counts them.
+    pub shown: (usize, usize),
+}
+
+fn chip(text: &str) -> u32 {
+    10 + 15 + 7 + width(text, 12) + 10
+}
+
+/// Who the hidden strip's handle shows: who speaks, else who is there.
+fn faces(v: &Controller) -> Vec<&Member> {
+    let people = v.participants();
+    let speakers: Vec<_> = people.iter().filter(|m| v.speaking(&m.user_id)).collect();
+    if speakers.is_empty() {
+        people.iter().take(4).collect()
+    } else {
+        speakers.into_iter().take(4).collect()
+    }
+}
+
+impl ChatScene {
+    /// The tile with the stage. Inside an activity only a live screen has it.
+    pub(super) fn stage_focus<'a>(&self, v: &'a Controller) -> Option<&'a Seat> {
+        v.focused()
+            .filter(|t| self.shell.stage.activity.is_none() || t.screen && !v.ended(t))
+    }
+
+    pub(crate) fn screen_full(&self) -> bool {
+        self.shell.stage.screen_full
+            && self.stage_panel()
+            && self
+                .voice
+                .as_ref()
+                .and_then(|v| self.stage_focus(v))
+                .is_some_and(|t| t.screen)
+    }
+
+    pub(super) fn stage_layout(&self, v: &Controller, area: Rect) -> StageLayout {
+        let tiles = v.tiles();
+        let act = self.shell.stage.activity.as_ref();
+        let focused = self
+            .stage_focus(v)
+            .and_then(|f| tiles.iter().position(|t| t == f));
+        let mut others: Vec<usize> = (0..tiles.len()).filter(|&i| Some(i) != focused).collect();
+        if act.is_some() && focused.is_some() {
+            others.insert(0, tiles.len());
+        }
+        let (w, h) = (area.width as f32, area.height as f32);
+        let mut out = vec![];
+        let mut activity = None;
+        let mut across = false;
+        let extent = match (focused, act) {
+            (Some(f), _) if self.screen_full() => {
+                out.push((f, [0., 0., w, h]));
+                h
+            }
+            (None, Some(a)) if a.cinema => {
+                activity = Some([0., 0., w, h]);
+                h
+            }
+            (None, Some(_)) => {
+                // One row under the activity that scrolls sideways.
+                activity = Some([0., 0., w, (h - ROW_H).max(0.)]);
+                let step = ROW_TILE + GAP;
+                let total = others.len() as f32 * step - GAP;
+                let left = ((w - total) / 2.).max(0.);
+                for (k, &i) in others.iter().enumerate() {
+                    let x = left + k as f32 * step;
+                    out.push((i, [x, h - ROW_H + 8., ROW_TILE, ROW_TILE * 9. / 16.]));
+                }
+                across = true;
+                total.max(w)
+            }
+            (None, None) => {
+                let ratio = if area.width < NARROW { 1. } else { 16. / 9. };
+                let (cols, rows) = best_grid(tiles.len(), w, h, GAP, ratio);
+                let tile = ((w - (cols - 1) as f32 * GAP) / cols as f32)
+                    .min((h - (rows - 1) as f32 * GAP) / rows as f32 * ratio)
+                    .max(150.);
+                let end = lines(&mut out, &others, w, 0., (tile, tile / ratio), GAP);
+                // `align-content: safe center`: centred only while it fits.
+                if end < h {
+                    for t in &mut out {
+                        t.1[1] += (h - end) / 2.
+                    }
+                }
+                end.max(h)
+            }
+            (Some(f), _) => {
+                let hidden = self.shell.stage.strip_hidden || act.is_some_and(|a| a.cinema);
+                if area.width < NARROW {
+                    let top = w * 9. / 16.;
+                    out.push((f, [0., 0., w, top]));
+                    let tile = (w - STRIP_GAP) / 2.;
+                    let size = (tile, tile * 3. / 4.);
+                    lines(&mut out, &others, w, top + GAP, size, STRIP_GAP).max(h)
+                } else if hidden || others.is_empty() {
+                    out.push((f, [0., 0., w, h]));
+                    h
+                } else {
+                    out.push((f, [0., 0., w, (h - STRIP_H - GAP).max(0.)]));
+                    let k = others.len() as f32;
+                    let tile = ((w - (k - 1.) * STRIP_GAP) / k).clamp(112., 160.);
+                    let size = (tile, tile * 9. / 16.);
+                    lines(&mut out, &others, w, h - STRIP_H, size, STRIP_GAP).max(h)
+                }
+            }
+        };
+        let span = if across { w } else { h };
+        let max_scroll = (extent - span).round().max(0.) as i32;
+        let scroll = self.shell.stage.scroll.clamp(0, max_scroll);
+        let (dx, dy) = if across { (scroll, 0) } else { (0, scroll) };
+        let place = |[x, y, tw, th]: [f32; 4]| {
+            let (x0, y0) = (x.round(), y.round());
+            Rect::new(
+                area.x - dx + x0 as i32,
+                area.y - dy + y0 as i32,
+                ((x + tw).round() - x0).max(0.) as u32,
+                ((y + th).round() - y0).max(0.) as u32,
+            )
+        };
+        let rects: Vec<_> = out.into_iter().map(|(i, r)| (i, place(r))).collect();
+        let seen: Vec<_> = rects
+            .iter()
+            .filter(|(i, r)| {
+                Some(*i) != focused && *i < tiles.len() && r.intersection(area).is_some()
+            })
+            .map(|(i, _)| i - usize::from(focused.is_some_and(|f| f < *i)))
+            .collect();
+        let shown = match (seen.first(), seen.last()) {
+            (Some(a), Some(b)) => (*a, b - a + 1),
+            _ => (0, 0),
+        };
+        StageLayout {
+            area,
+            focus: focused.and(rects.first().map(|t| t.1)),
+            focused,
+            tiles: rects,
+            activity: activity.map(place),
+            max_scroll,
+            shown,
+        }
+    }
+
+    /// Chrome over a tile comes before the tile, so a press finds it first.
+    /// The focused tile and a share that ended take no click of their own,
+    /// and inside an activity only a screen does.
+    pub(super) fn stage_controls(&self, v: &Controller, layout: &StageLayout) -> Vec<Button> {
+        let tiles = v.tiles();
+        let area = layout.area;
+        let full = self.screen_full();
+        let act = self.shell.stage.activity.as_ref();
+        let me = &self.shell.me_id;
+        let watched = |t: &Seat| v.watching().is_some_and(|w| t.screen && w.user == t.user);
+        let mut out: Vec<Button> = vec![];
+        if let (Some(f), Some(t)) = (layout.focus, self.stage_focus(v)) {
+            let ended = v.ended(t);
+            let bottom = f.y + f.height as i32 - 12;
+            let mut row = vec![];
+            if !ended && act.is_none() {
+                row.push((Grid, web!("stage.grid")));
+            }
+            if !ended && &t.user != me && watched(t) {
+                row.push((Unwatch, web!("share.stopWatching")));
+            }
+            let strip = tiles.len() - 1 + usize::from(act.is_some());
+            let cinema = act.is_some_and(|a| a.cinema);
+            let handle = (!full && !cinema && area.width >= NARROW && strip > 0).then(|| {
+                if self.shell.stage.strip_hidden {
+                    web!("stage.showPeople")
+                } else {
+                    web!("stage.hidePeople")
+                }
+            });
+            let left = (!ended && &t.user != me && watched(t)).then(|| {
+                if v.listening() {
+                    tr!("Wycisz ekran", "Mute screen", "Bildschirm stumm")
+                } else {
+                    tr!("Dźwięk ekranu", "Screen audio", "Bildschirmton")
+                }
+            });
+            let faces = if self.shell.stage.strip_hidden {
+                faces(v).len() as u32
+            } else {
+                0
+            };
+            let handle_w = |t: &str| chip(t) + if faces > 0 { 2 + faces * 14 + 6 } else { 0 };
+            // Words while they fit beside the handle, icons when they do not.
+            let chrome = |compact: bool| {
+                let size = |t: &str| if compact { 32 } else { chip(t) };
+                let mut out: Vec<Button> = vec![];
+                let mut right = f.x + f.width as i32 - 12;
+                for &(c, title) in row.iter().rev() {
+                    right -= size(title) as i32;
+                    out.push((c, Rect::new(right, bottom - 32, size(title), 32), title));
+                    right -= 6;
+                }
+                if let Some(title) = left {
+                    let b = Rect::new(f.x + 12, bottom - 32, size(title), 32);
+                    out.push((ListenShare, b, title));
+                }
+                if let Some(title) = handle {
+                    let w = handle_w(title);
+                    let x = f.x + (f.width as i32 - w as i32) / 2;
+                    out.push((Strip, Rect::new(x, bottom - 30, w, 30), title));
+                }
+                out
+            };
+            let words = chrome(false);
+            let apart = words.iter().enumerate().all(|(i, (_, a, _))| {
+                words[..i].iter().all(|(_, b, _)| {
+                    let wider = Rect::new(b.x - 6, b.y, b.width + 12, b.height);
+                    wider.intersection(*a).is_none()
+                })
+            });
+            out.extend(if f.width > WORDS && apart {
+                words
+            } else {
+                chrome(true)
+            });
+            if t.screen && !ended && v.frame(t).is_some() {
+                let b = Rect::new(f.x + f.width as i32 - 44, f.y + 12, 32, 32);
+                let title = if full {
+                    web!("voiceBar.fullscreenExit")
+                } else {
+                    web!("voiceBar.fullscreen")
+                };
+                out.push((ScreenFull, b, title));
+            }
+            out.retain(|(_, b, _)| b.intersection(area) == Some(*b));
+            if full {
+                return out;
+            }
+        }
+        for &(i, r) in &layout.tiles {
+            if Some(i) == layout.focused {
+                continue;
+            }
+            let Some(t) = tiles.get(i) else {
+                // The activity waiting in the strip gets the stage back.
+                if let Some(hit) = r.intersection(area) {
+                    out.push((Tile(i), hit, ""));
+                }
+                continue;
+            };
+            // As a tile, a watched screen keeps the way to stop in its corner.
+            if layout.focus.is_none() && &t.user != me && watched(t) && !v.ended(t) {
+                let title = web!("share.stopWatching");
+                let w = if r.width <= WORDS { 32 } else { chip(title) };
+                let b = Rect::new(r.x + r.width as i32 - 8 - w as i32, r.y + 8, w, 32);
+                if w + 16 <= r.width && r.height >= 48 && b.intersection(area) == Some(b) {
+                    out.push((Unwatch, b, title));
+                }
+            }
+            if !v.ended(t)
+                && (act.is_none() || t.screen)
+                && let Some(hit) = r.intersection(area)
+            {
+                out.push((Tile(i), hit, ""));
+            }
+        }
+        out
+    }
+
+    pub(super) fn tile_name<'a>(&'a self, v: &'a Controller, t: &Seat) -> &'a str {
+        let me = t.user == self.shell.me_id;
+        if t.screen && me {
+            return web!("share.yourScreen");
+        }
+        v.participants()
+            .iter()
+            .find(|m| m.user_id == t.user)
+            .map_or_else(
+                || {
+                    if me {
+                        web!("srv.members.you")
+                    } else {
+                        tr!("Uczestnik", "Participant", "Teilnehmer")
+                    }
+                },
+                |m| m.display_name.as_str(),
+            )
+    }
+
+    pub(super) fn paint_tiles(
+        &self,
+        s: &mut Surface,
+        v: &Controller,
+        layout: &StageLayout,
+        controls: &[Button],
+    ) {
+        let tiles = v.tiles();
+        let st = &self.shell.stage;
+        let pointer = self.pointer;
+        let inside = |r: Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let keyboard = |of: &[Control]| self.shell.media_focus.is_some_and(|c| of.contains(&c));
+        let focused = self.stage_focus(v);
+        let on_screen = focused.is_some_and(|t| t.screen);
+        // The stage's own controls show while the pointer moves over it; a
+        // focused picture's, while it moves over the picture.
+        let stage_awake = (inside(layout.area) && !st.idle) || keyboard(&[Grid, Strip]);
+        let screen_awake = layout.focus.is_some_and(|f| inside(f) && !st.idle)
+            || keyboard(&[Grid, Unwatch, ListenShare, ScreenFull]);
+        let strip = layout.focused.is_some() || layout.activity.is_some();
+        let full = self.screen_full();
+        s.with_clip(layout.area, |s| {
+            if let Some(r) = layout.activity {
+                self.paint_stage_activity(s, r);
+            }
+            for &(i, r) in &layout.tiles {
+                let focus = Some(i) == layout.focused;
+                let small = strip && !focus && !full;
+                match tiles.get(i) {
+                    None => self.paint_activity_tile(s, r),
+                    Some(t) if t.screen => {
+                        self.paint_screen(s, v, t, r, (focus, small), focus && screen_awake)
+                    }
+                    Some(t) => self.paint_person(s, v, t, r, small),
+                }
+                if self.shell.media_focus == Some(Tile(i)) {
+                    s.border(r, if small { 10 } else { 14 }, 2, LILAC);
+                }
+            }
+        });
+        for &(c, b, title) in controls {
+            if matches!(c, Tile(_)) {
+                continue;
+            }
+            let on_focus = layout.focus.is_some_and(|f| f.contains(b.x, b.y));
+            let shown = self.shell.media_focus == Some(c)
+                || match c {
+                    Strip => stage_awake,
+                    _ if on_focus && on_screen => screen_awake,
+                    _ if on_focus => stage_awake,
+                    _ => layout
+                        .tiles
+                        .iter()
+                        .any(|&(_, r)| r.contains(b.x, b.y) && inside(r)),
+                };
+            if !shown {
+                continue;
+            }
+            let radius = if c == Strip { 15 } else { 8 };
+            s.rounded(b, radius, if inside(b) { VEIL_HOT } else { VEIL });
+            if self.shell.media_focus == Some(c) {
+                s.border(b, radius, 2, LILAC);
+            }
+            let glyph = match c {
+                Grid => "apps",
+                Unwatch => "x",
+                ListenShare if v.listening() => "volumeCross",
+                ListenShare => "speaker",
+                ScreenFull if full => "collapse",
+                ScreenFull => "expand",
+                Strip if st.strip_hidden => "caretUp",
+                _ => "caret",
+            };
+            if b.width == 32 {
+                icon(s, glyph, b.x + 8, b.y + 8, 16, ON_VEIL);
+                continue;
+            }
+            let y = b.y + (b.height as i32 - 14) / 2;
+            icon(s, glyph, b.x + 10, y, 14, ON_VEIL_DIM);
+            let end = b.x + chip(title) as i32 - 8;
+            label(
+                s,
+                b.x + 32,
+                b.y + (b.height as i32 - 16) / 2,
+                end,
+                title,
+                12,
+                ON_VEIL,
+            );
+            if c == Strip && st.strip_hidden {
+                let mut x = end + 2;
+                for m in faces(v) {
+                    let ring = if v.speaking(&m.user_id) {
+                        BRAND
+                    } else {
+                        VEIL_HOT
+                    };
+                    s.rounded(Rect::new(x - 2, b.y + 3, 24, 24), 12, ring);
+                    crate::view::avatar(self, s, x, b.y + 5, 20, &m.user_id, None);
+                    x += 14;
+                }
+            }
+        }
+    }
+
+    /// While a screen has the stage, the activity waits as a tile: its mark
+    /// and its name, nothing of the activity itself.
+    fn paint_activity_tile(&self, s: &mut Surface, r: Rect) {
+        let Some(a) = &self.shell.stage.activity else {
+            return;
+        };
+        s.rounded(r, 10, ROOM);
+        let x = r.x + r.width as i32 / 2;
+        let side: i32 = if r.height >= 80 { 24 } else { 18 };
+        let top = r.y + (r.height as i32 - side - 6 - 16) / 2;
+        icon(s, "apps", x - side / 2, top, side as u32, LILAC);
+        let text = fit(&a.name, 12, r.width.saturating_sub(16));
+        let tx = x - width(&text, 12) as i32 / 2;
+        label(s, tx, top + side + 6, r.x + r.width as i32, &text, 12, INK);
+        s.border(r, 10, 1, LINE);
+    }
+
+    fn paint_person(&self, s: &mut Surface, v: &Controller, t: &Seat, r: Rect, small: bool) {
+        let me = t.user == self.shell.me_id;
+        let member = v.participants().iter().find(|m| m.user_id == t.user);
+        let name = self.tile_name(v, t);
+        let muted = if me {
+            v.muted
+        } else {
+            member.is_none_or(|m| m.muted)
+        };
+        let speaking = !muted && v.speaking(&t.user);
+        let radius = if small { 10 } else { 14 };
+        s.rounded(r, radius, ROOM);
+        let h = r.height as f32;
+        let playing = v
+            .activity
+            .as_ref()
+            .is_some_and(|a| a.participants.contains(&t.user));
+        let marks: u32 = if muted { 20 } else { 0 } + if playing { 20 } else { 0 };
+        if let Some(pixels) = v.frame(t) {
+            // A camera covers its tile.
+            let k = (r.width as f32 / 960.).max(h / 540.);
+            let (w, ph) = ((960. * k).ceil() as u32, (540. * k).ceil() as u32);
+            let at = Rect::new(
+                r.x - (w as i32 - r.width as i32) / 2,
+                r.y - (ph as i32 - r.height as i32) / 2,
+                w,
+                ph,
+            );
+            s.with_clip(r, |s| s.bitmap(at, 960, 540, pixels, false));
+            let inset = if small { 6 } else { 10 };
+            let space = r.width.saturating_sub(2 * inset as u32 + 16 + marks);
+            let text = fit(name, 12, space);
+            let by = r.y + r.height as i32 - inset - 22;
+            let veil = Rect::new(r.x + inset, by, width(&text, 12) + 16 + marks, 22);
+            s.rounded(veil, 6, VEIL);
+            let mut x = veil.x + 8;
+            if muted {
+                icon(s, "micSlash", x, by + 4, 14, RED);
+                x += 20;
+            }
+            let after = x + width(&text, 12) as i32;
+            label(s, x, by + 3, after, &text, 12, ON_VEIL);
+            if playing {
+                icon(s, "apps", after + 6, by + 4, 14, LILAC);
+            }
+        } else {
+            // The face scales with the tile, the name and the marks under it.
+            let side = (h * 0.34).clamp(36., 104.) as u32;
+            let gap = (h * 0.05).clamp(6., 14.) as i32;
+            let block = side as i32 + gap + 18;
+            let named = block <= r.height as i32;
+            let top = r.y + (r.height as i32 - if named { block } else { side as i32 }) / 2;
+            let x = r.x + (r.width as i32 - side as i32) / 2;
+            crate::view::avatar(self, s, x, top, side, &t.user, None);
+            if named {
+                let text = fit(name, 13, r.width.saturating_sub(16 + marks));
+                let line = width(&text, 13) + marks;
+                let lx = r.x + (r.width as i32 - line as i32) / 2;
+                let ly = top + side as i32 + gap;
+                let color = if muted { BODY } else { INK };
+                let mut mx = lx + width(&text, 13) as i32;
+                label(s, lx, ly, mx, &text, 13, color);
+                mx += 6;
+                if muted {
+                    icon(s, "micSlash", mx, ly + 2, 14, RED);
+                    mx += 20;
+                }
+                if playing {
+                    icon(s, "apps", mx, ly + 2, 14, LILAC);
+                }
+            }
+        }
+        if speaking {
+            s.border(r, radius, 2, BRAND);
+        } else {
+            s.border(r, radius, 1, LINE);
+        }
+    }
+
+    /// Says why there is no picture: ended, your own, on its way, or not watched yet.
+    fn paint_screen(
+        &self,
+        s: &mut Surface,
+        v: &Controller,
+        t: &Seat,
+        r: Rect,
+        (focus, small): (bool, bool),
+        chrome: bool,
+    ) {
+        let me = t.user == self.shell.me_id;
+        let ended = v.ended(t);
+        let watched = v.watching().is_some_and(|w| w.user == t.user);
+        let full = focus && self.screen_full();
+        let radius = if full {
+            0
+        } else if small {
+            10
+        } else {
+            14
+        };
+        s.rounded(r, radius, CANVAS);
+        let picture = if ended { None } else { v.frame(t) };
+        let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+        let end = r.x + r.width as i32;
+        let note = |s: &mut Surface, glyph: &str, text: &str| {
+            if small {
+                icon(s, glyph, x - 8, y - 8, 16, DIM);
+                return;
+            }
+            icon(s, glyph, x - 10, y - 24, 20, DIM);
+            let text = fit(text, 12, r.width.saturating_sub(40));
+            label(
+                s,
+                x - width(&text, 12) as i32 / 2,
+                y + 4,
+                end,
+                &text,
+                12,
+                DIM,
+            );
+        };
+        if let Some(pixels) = picture {
+            // A screen is contained, never cropped.
+            let w = r.width.min(r.height * 16 / 9);
+            let h = w * 9 / 16;
+            let at = Rect::new(x - (w / 2) as i32, y - (h / 2) as i32, w, h);
+            s.bitmap(at, 960, 540, pixels, false);
+        } else if ended {
+            note(s, "screencast", web!("share.ended"))
+        } else if me {
+            note(s, "monitor", web!("share.previewHidden"))
+        } else if watched {
+            // The spinner's ring, held still: it repaints only with a picture.
+            let ring = if small { 16 } else { 24 };
+            let ry = if small { y - 8 } else { y - 26 };
+            let at = Rect::new(x - ring as i32 / 2, ry, ring, ring);
+            s.border(at, ring / 2, 3, LINE);
+            s.with_clip(Rect::new(at.x, at.y, ring, ring / 3), |s| {
+                s.border(at, ring / 2, 3, LILAC)
+            });
+            if !small {
+                let text = fit(web!("share.connecting"), 12, r.width.saturating_sub(40));
+                label(
+                    s,
+                    x - width(&text, 12) as i32 / 2,
+                    y + 4,
+                    end,
+                    &text,
+                    12,
+                    DIM,
+                );
+            }
+        } else {
+            // "Watch": the whole tile takes the click, the pill only shows it.
+            let text = web!("share.watch");
+            let (ph, size, pad): (i32, u32, u32) = if small { (28, 12, 12) } else { (36, 13, 18) };
+            let pw = width(text, size) + 21 + 2 * pad;
+            let top = if small { y - ph / 2 } else { y - 4 };
+            let pill = Rect::new(x - pw as i32 / 2, top, pw, ph as u32);
+            if !small && r.height >= 96 {
+                icon(s, "screencast", x - 11, pill.y - 32, 22, DIM);
+            }
+            if pill.width + 8 <= r.width && ph + 8 <= r.height as i32 {
+                s.rounded(Rect::new(pill.x, pill.y + 3, pw, ph as u32), 10, BRAND_EDGE);
+                s.rounded(pill, 10, BRAND);
+                let left = pill.x + pad as i32;
+                icon(s, "play", left, pill.y + (ph - 13) / 2, 13, ON_BRAND);
+                let ty = pill.y + (ph - size as i32 - 4) / 2;
+                label(s, left + 21, ty, pill.x + pw as i32, text, size, ON_BRAND);
+            } else {
+                icon(s, "play", x - 8, y - 8, 16, LILAC);
+            }
+        }
+        let name = self.tile_name(v, t);
+        let live = width(web!("share.live"), 10) + 10;
+        if !focus && r.width >= 90 && r.height >= 40 {
+            // Whose screen, live, in the corner.
+            let inset = if small { 6 } else { 10 };
+            let size = if small { 11 } else { 12 };
+            let badge = if ended { 0 } else { live + 6 };
+            let room = r.width.saturating_sub(2 * inset as u32 + 36 + badge);
+            let text = fit(name, size, room);
+            let by = r.y + r.height as i32 - inset - 20;
+            let veil = Rect::new(r.x + inset, by, 34 + width(&text, size) + badge, 20);
+            s.rounded(veil, 6, VEIL);
+            icon(s, "screencast", veil.x + 8, by + 4, 12, ON_VEIL_DIM);
+            let tx = veil.x + 26;
+            let bx = tx + width(&text, size) as i32 + 6;
+            let color = if ended { ON_VEIL_DIM } else { ON_VEIL };
+            label(s, tx, by + 2, bx, &text, size, color);
+            if !ended {
+                s.rounded(Rect::new(bx, by + 2, live, 16), 4, LIVE);
+                label(
+                    s,
+                    bx + 5,
+                    by + 3,
+                    bx + live as i32,
+                    web!("share.live"),
+                    10,
+                    WHITE,
+                );
+            }
+        } else if focus && chrome && !ended {
+            // With the stage, the chip that names the picture joins its controls.
+            let text = fit(name, 12, r.width.saturating_sub(140 + live));
+            let c = Rect::new(r.x + 12, r.y + 12, 38 + width(&text, 12) + live + 10, 32);
+            s.rounded(c, 8, VEIL);
+            icon(s, "screencast", c.x + 10, c.y + 9, 14, ON_VEIL_DIM);
+            let bx = c.x + 38 + width(&text, 12) as i32;
+            label(s, c.x + 31, c.y + 8, bx, &text, 12, ON_VEIL);
+            s.rounded(Rect::new(bx, c.y + 8, live, 16), 4, LIVE);
+            label(
+                s,
+                bx + 5,
+                c.y + 9,
+                bx + live as i32,
+                web!("share.live"),
+                10,
+                WHITE,
+            );
+        }
+        if !full {
+            s.border(r, radius, 1, LINE);
+        }
+    }
+
+    /// Before the panel's own handling: wakes the chrome, hands the activity
+    /// its input, scrolls the tiles, and on Escape steps out of a screen's
+    /// full screen, then out of a focus.
+    pub(crate) fn stage_event(&mut self, event: &Event, now: u64) -> bool {
+        if matches!(
+            event,
+            Event::Move(..)
+                | Event::Down
+                | Event::Up
+                | Event::Key(_)
+                | Event::Tab { .. }
+                | Event::Scroll(_)
+        ) {
+            self.shell.stage.wake = now;
+            self.shell.stage.idle = false;
+        }
+        if !self.stage_panel() {
+            return false;
+        }
+        let Some(v) = self.voice.as_ref() else {
+            return false;
+        };
+        let layout = self.stage_layout(v, self.stage_area(v));
+        let focus = self.stage_focus(v).is_some();
+        if let Some(r) = layout.activity {
+            let at = match event {
+                Event::Move(x, y) => Some((*x, *y)),
+                _ => self.pointer,
+            };
+            let pointing = matches!(
+                event,
+                Event::Move(..) | Event::Down | Event::Up | Event::Scroll(_)
+            );
+            let typing = matches!(event, Event::Text(_) | Event::Preedit(_))
+                || matches!(event, Event::Key(k) if *k != Key::Escape);
+            let over = at.is_some_and(|(x, y)| r.contains(x, y));
+            if (pointing && over || typing && self.shell.media_focus.is_none())
+                && self.stage_activity_event(event, r)
+            {
+                if let Event::Move(x, y) = event {
+                    self.pointer = Some((*x, *y));
+                }
+                return true;
+            }
+        }
+        match event {
+            Event::Scroll(delta) => {
+                let max = layout.max_scroll;
+                let from = i64::from(self.shell.stage.scroll.clamp(0, max));
+                self.shell.stage.scroll = (from + delta).clamp(0, i64::from(max)) as i32;
+                self.sync_stage_tiles();
+                true
+            }
+            Event::Key(Key::Escape) if self.screen_full() => {
+                self.shell.stage.screen_full = false;
+                true
+            }
+            Event::Key(Key::Escape) if !self.shell.stage_full && focus => {
+                self.shell.media_focus = None;
+                if let Some(v) = self.voice.as_mut() {
+                    v.show_grid()
+                }
+                self.sync_stage_tiles();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Tells the controller which tiles are on screen, so their cameras come,
+    /// and keeps the focus to what the stage may show.
+    pub(crate) fn sync_stage_tiles(&mut self) {
+        if !self.stage_panel() {
+            return;
+        }
+        let key = self.shell.stage.activity.as_ref().map(|a| a.key.clone());
+        let inside = key.is_some();
+        let Some(v) = self.voice.as_mut() else { return };
+        if key != self.shell.stage.session {
+            // A new activity takes the stage from whatever had it.
+            if inside {
+                v.show_grid();
+            }
+            self.shell.stage.session = key;
+        }
+        if inside && v.focused().is_some_and(|t| !t.screen || v.ended(t)) {
+            v.show_grid();
+        }
+        let Some(v) = self.voice.as_ref() else { return };
+        if !self.stage_focus(v).is_some_and(|t| t.screen) {
+            self.shell.stage.screen_full = false;
+        }
+        let (first, count) = self.stage_layout(v, self.stage_area(v)).shown;
+        if let Some(v) = self.voice.as_mut() {
+            v.show_tiles(first, count)
+        }
+    }
+
+    /// Fades the chrome, drops ended shares and keeps the clock. True to repaint.
+    pub(crate) fn stage_tick(&mut self, now: u64) -> bool {
+        self.shell.stage.now = now;
+        let Some(v) = self.voice.as_mut() else {
+            return false;
+        };
+        let mut changed = v.expire_ended(now);
+        if v.connected && v.current.is_some() {
+            self.shell.stage.since.get_or_insert(now);
+        } else {
+            self.shell.stage.since = None;
+        }
+        if !self.stage_panel() {
+            return changed;
+        }
+        let st = &mut self.shell.stage;
+        if !st.idle && now >= st.wake + IDLE_MS {
+            st.idle = true;
+            changed = true;
+        }
+        self.sync_stage_tiles();
+        changed
+    }
+
+    /// The next time the stage changes by itself: the chrome fading or a
+    /// share that ended losing its tile.
+    pub(crate) fn stage_deadline(&self) -> Option<u64> {
+        if !self.stage_panel() {
+            return None;
+        }
+        let st = &self.shell.stage;
+        let v = self.voice.as_ref()?;
+        (!st.idle)
+            .then_some(st.wake + IDLE_MS)
+            .into_iter()
+            .chain(v.ended_deadline())
+            .min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Roster, Track, Update, fixture};
+
+    const SIZES: [(u32, u32); 4] = [(320, 600), (680, 680), (1280, 800), (1920, 1080)];
+
+    fn crowd(w: u32, h: u32, people: usize, cameras: usize) -> ChatScene {
+        let mut scene = ChatScene::new(w, h, 12);
+        scene.voice = Some(fixture());
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene.voice.as_mut().unwrap().fixture_crowd(people, cameras);
+        scene.media_action(Media);
+        scene
+    }
+    fn picture(seed: u8) -> Vec<u8> {
+        let mut frame = Surface::new(960, 540);
+        frame.clear(rgb(22, 31 + seed * 9, 53));
+        for j in 0..12 {
+            let size = 140 + 260 * ((j + seed as u32 * 3) % 8) / 8;
+            let r = Rect::new(24 + j as i32 * 77, 450 - size as i32, 64, size);
+            frame.rounded(r, 9, if seed.is_multiple_of(2) { LILAC } else { MINT });
+        }
+        frame.pixels().to_vec()
+    }
+    fn sources(scene: &ChatScene) -> Vec<Track> {
+        scene.voice.as_ref().unwrap().sources.clone()
+    }
+    fn feed(scene: &mut ChatScene) {
+        for (n, track) in sources(scene).into_iter().enumerate() {
+            scene.voice_update(Update::Picture(1, track, picture(n as u8 % 4)));
+        }
+    }
+    fn layout(scene: &ChatScene) -> StageLayout {
+        let v = scene.voice.as_ref().unwrap();
+        scene.stage_layout(v, scene.stage_area(v))
+    }
+    fn has(scene: &ChatScene, c: Control) -> bool {
+        scene.media_buttons().iter().any(|b| b.0 == c)
+    }
+    fn index(scene: &ChatScene, user: &str, screen: bool) -> usize {
+        let v = scene.voice.as_ref().unwrap();
+        v.tiles()
+            .iter()
+            .position(|t| t.user == user && t.screen == screen)
+            .unwrap()
+    }
+
+    #[test]
+    fn voice_best_grid_matches_web() {
+        let wide = 16. / 9.;
+        assert_eq!(best_grid(0, 100., 100., 12., wide), (1, 1));
+        assert_eq!(best_grid(3, 0., 100., 12., wide), (1, 3));
+        assert_eq!(best_grid(1, 1280., 720., 12., wide), (1, 1));
+        assert_eq!(best_grid(2, 1280., 720., 12., wide), (2, 1));
+        assert_eq!(best_grid(4, 1280., 720., 12., wide), (2, 2));
+        assert_eq!(best_grid(7, 1280., 720., 12., wide), (3, 3));
+        assert_eq!(best_grid(12, 1880., 900., 12., wide), (4, 3));
+        assert_eq!(best_grid(3, 300., 900., 12., 1.), (1, 3));
+        assert_eq!(best_grid(4, 400., 400., 12., 1.), (2, 2));
+    }
+
+    /// Every tile at once, even, centred, never under 150 px: past that the
+    /// stage scrolls instead of paging.
+    #[test]
+    fn voice_grid_sizes_every_tile_like_web() {
+        for (w, h) in SIZES {
+            for people in 1..=14 {
+                let mut scene = crowd(w, h, people, 0);
+                let l = layout(&scene);
+                let n = scene.voice.as_ref().unwrap().tiles().len();
+                assert_eq!((l.tiles.len(), n), (people + 2, people + 2));
+                let (aw, ah) = (l.area.width as f32, l.area.height as f32);
+                let ratio = if l.area.width < 600 { 1. } else { 16. / 9. };
+                let (cols, rows) = best_grid(n, aw, ah, 12., ratio);
+                let side = ((aw - (cols - 1) as f32 * 12.) / cols as f32)
+                    .min((ah - (rows - 1) as f32 * 12.) / rows as f32 * ratio)
+                    .max(150.);
+                for (k, &(_, r)) in l.tiles.iter().enumerate() {
+                    assert!((r.width as f32 - side).abs() <= 1., "{w} {people}");
+                    assert!((r.height as f32 - side / ratio).abs() <= 1., "{w} {people}");
+                    assert!(r.x >= l.area.x && r.x + r.width as i32 <= l.area.x + aw as i32);
+                    assert!(
+                        l.tiles[..k]
+                            .iter()
+                            .all(|(_, o)| o.intersection(r).is_none())
+                    );
+                }
+                let bottom = l.tiles.iter().map(|(_, r)| r.y + r.height as i32).max();
+                if l.max_scroll == 0 {
+                    // Centred both ways while it fits.
+                    let top = l.tiles[0].1.y - l.area.y;
+                    let below = l.area.y + ah as i32 - bottom.unwrap();
+                    assert!((top - below).abs() <= 1, "{w} {people}");
+                } else {
+                    scene.event(Event::Scroll(100_000), 0);
+                    let l = layout(&scene);
+                    let bottom = l.tiles.iter().map(|(_, r)| r.y + r.height as i32).max();
+                    assert_eq!(bottom, Some(l.area.y + ah as i32), "{w} {people}");
+                }
+            }
+        }
+        // 1280 × 800: four people, a screen and you in two rows of three.
+        let l = layout(&crowd(1280, 800, 4, 0));
+        let rows: Vec<_> = l.tiles.iter().map(|(_, r)| (r.y, r.width)).collect();
+        assert_eq!(rows.iter().filter(|r| r.0 == rows[0].0).count(), 3);
+        assert!(rows.iter().all(|r| r.1 == 396));
+        // A phone: square tiles at their floor, one to a row.
+        let l = layout(&crowd(320, 600, 13, 0));
+        assert!(
+            l.tiles
+                .iter()
+                .all(|(_, r)| r.width == 150 && r.height == 150)
+        );
+        assert!(l.max_scroll > 0);
+    }
+
+    /// Cameras come for the tiles on screen, capped by the decoders.
+    #[test]
+    fn voice_scrolling_moves_cameras_with_the_shown_tiles() {
+        let mut scene = crowd(320, 600, 13, 13);
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        let shown = |v: &Controller, n: usize| v.frame(&v.tiles()[n]).is_some();
+        let first = index(&scene, "Osoba 0", false);
+        let last = index(&scene, "Osoba 12", false);
+        assert!(shown(v, first) && !shown(v, last));
+        scene.event(Event::Scroll(100_000), 0);
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        assert!(!shown(v, first) && shown(v, last));
+        let (a, count) = layout(&scene).shown;
+        assert!(count > 0 && a + count == v.tiles().len());
+    }
+
+    #[test]
+    fn voice_focus_puts_the_rest_in_a_strip_that_hides() {
+        let mut scene = crowd(1280, 800, 4, 0);
+        let person = index(&scene, "Osoba 1", false);
+        scene.media_action(Tile(person));
+        let l = layout(&scene);
+        let (area, f) = (l.area, l.focus.unwrap());
+        assert_eq!((f.width, f.height), (area.width, area.height - 102));
+        assert_eq!(l.tiles.len(), 6);
+        for &(_, r) in &l.tiles[1..] {
+            assert_eq!(
+                (r.width, r.height, r.y),
+                (160, 90, area.y + area.height as i32 - 90)
+            );
+        }
+        assert!(!has(&scene, Tile(person)) && has(&scene, Grid) && has(&scene, Level(1)));
+        scene.media_action(Strip);
+        let l = layout(&scene);
+        assert_eq!((l.tiles.len(), l.focus.unwrap().height), (1, area.height));
+        let handle = scene.media_buttons().into_iter().find(|b| b.0 == Strip);
+        assert_eq!(handle.map(|b| b.2), Some(web!("stage.showPeople")));
+        scene.media_action(Grid);
+        assert!(layout(&scene).focus.is_none());
+
+        // Narrow: the focus at 16:9 on top, the rest two to a row at 4:3.
+        let mut scene = crowd(320, 600, 4, 0);
+        scene.media_action(Tile(person));
+        let l = layout(&scene);
+        let f = l.focus.unwrap();
+        assert_eq!((f.width, f.height), (l.area.width, l.area.width * 9 / 16));
+        assert_eq!(l.tiles[1].1.y, l.tiles[2].1.y);
+        assert_eq!(l.tiles[1].1.width, (l.area.width - 10) / 2);
+        assert!(!has(&scene, Strip));
+    }
+
+    /// "Watch" watches and focuses at once; Grid keeps watching; "Stop
+    /// watching" lets the screen go. The focused picture takes no click.
+    #[test]
+    fn voice_screen_watch_grid_and_stop_like_web() {
+        for (w, h) in SIZES {
+            let mut scene = crowd(w, h, 3, 0);
+            let screen = index(&scene, "Osoba 0", true);
+            assert!(!has(&scene, ScreenFull) && !has(&scene, Unwatch));
+            scene.media_action(Tile(screen));
+            feed(&mut scene);
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.watching().is_some() && v.focused().is_some_and(|t| t.screen));
+            assert!(!has(&scene, Tile(screen)));
+            for c in [Grid, Unwatch, ListenShare, ScreenFull] {
+                assert!(has(&scene, c), "{w} {c:?}");
+            }
+            scene.media_action(ListenShare);
+            scene.media_action(Grid);
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.focused().is_none() && v.watching().is_some() && v.listening());
+            assert!(has(&scene, Tile(screen)));
+            assert!(has(&scene, Unwatch), "{w}");
+            scene.media_action(Tile(screen));
+            scene.media_action(Unwatch);
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.focused().is_none() && v.watching().is_none() && !v.listening());
+        }
+    }
+
+    #[test]
+    fn voice_participant_leaving_while_focused_returns_to_the_grid() {
+        let mut scene = crowd(1280, 800, 4, 2);
+        feed(&mut scene);
+        let person = index(&scene, "Osoba 1", false);
+        scene.media_action(Tile(person));
+        let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
+        people.retain(|m| m.user_id != "Osoba 1");
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: "Przy ognisku".into(),
+            sequence: 9,
+            participants: people,
+        }));
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.focused().is_none() && v.tiles().iter().all(|t| t.user != "Osoba 1"));
+        let l = layout(&scene);
+        assert!(l.focus.is_none() && l.tiles.len() == v.tiles().len());
+        assert!(!has(&scene, Grid) && !has(&scene, Strip));
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
+    }
+
+    /// A share that ends in full screen says so for three seconds, then the
+    /// window steps back.
+    #[test]
+    fn voice_stream_ending_in_full_screen_leaves_it() {
+        let mut scene = crowd(1280, 800, 2, 1);
+        let screen = index(&scene, "Osoba 0", true);
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        scene.media_action(ScreenFull);
+        assert!(scene.screen_full() && scene.stage_fullscreen());
+        let buttons = scene.media_buttons();
+        assert!(
+            buttons
+                .iter()
+                .all(|b| matches!(b.0, Grid | Unwatch | ListenShare | ScreenFull))
+        );
+        assert_eq!(layout(&scene).area, Rect::new(0, 0, 1280, 800));
+        let mut gone = sources(&scene);
+        gone.retain(|t| t.source != Source::Screen);
+        scene.voice_update(Update::Sources(1, gone));
+        assert!(scene.stage_fullscreen() && !has(&scene, ScreenFull));
+        assert!(
+            scene
+                .voice
+                .as_ref()
+                .unwrap()
+                .ended(&scene.voice.as_ref().unwrap().tiles()[0])
+        );
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
+        scene.tick(1_000);
+        assert_eq!(scene.voice.as_ref().unwrap().ended_deadline(), Some(4_000));
+        scene.tick(3_999);
+        assert!(scene.stage_fullscreen());
+        assert!(scene.tick(4_000));
+        assert!(!scene.screen_full() && !scene.stage_fullscreen() && scene.stage_panel());
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.focused().is_none() && v.tiles().iter().all(|t| !t.screen));
+    }
+
+    /// Escape leaves a screen's full screen, then the focus, then the stage.
+    #[test]
+    fn voice_escape_steps_back_one_level_at_a_time() {
+        let mut scene = crowd(1280, 800, 2, 0);
+        scene.media_action(Tile(0));
+        feed(&mut scene);
+        scene.media_action(ScreenFull);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.screen_full() && scene.voice.as_ref().unwrap().focused().is_some());
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.voice.as_ref().unwrap().focused().is_none() && scene.stage_panel());
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.stage_panel());
+    }
+
+    /// The chrome fades 2.5 s after the pointer rests, and the tick says when.
+    #[test]
+    fn voice_chrome_fades_when_the_pointer_rests() {
+        let mut scene = crowd(1280, 800, 2, 0);
+        scene.media_action(Tile(0));
+        scene.event(Event::Move(640, 300), 1_000);
+        assert_eq!(scene.stage_deadline(), Some(1_000 + IDLE_MS));
+        scene.tick(3_499);
+        assert!(!scene.shell.stage.idle);
+        assert!(scene.tick(3_500) && scene.shell.stage.idle);
+        assert_eq!(scene.stage_deadline(), None);
+        scene.event(Event::Move(641, 300), 3_600);
+        assert!(!scene.shell.stage.idle);
+    }
+
+    #[test]
+    fn voice_tab_and_enter_focus_a_tile() {
+        let mut scene = crowd(1280, 800, 3, 0);
+        let person = index(&scene, "Osoba 2", false);
+        while scene.shell.media_focus != Some(Tile(person)) {
+            scene.event(Event::Tab { reverse: false }, 0);
+        }
+        scene.event(Event::Key(Key::Enter), 0);
+        let v = scene.voice.as_ref().unwrap();
+        assert_eq!(v.focused(), Some(&v.tiles()[person]));
+    }
+
+    /// Inside an activity the activity has the stage and the people one row
+    /// under it. A screen steps in front; the activity's tile takes it back.
+    #[test]
+    fn voice_activity_keeps_the_stage_until_a_screen_takes_it() {
+        let mut scene = crowd(1280, 800, 3, 0);
+        let person = index(&scene, "Osoba 1", false);
+        scene.media_action(Tile(person));
+        scene.shell.stage.activity = Some(StageActivity {
+            key: "quiz-1".into(),
+            name: "Quiz".into(),
+            cinema: false,
+        });
+        scene.sync_stage_tiles();
+        let n = scene.voice.as_ref().unwrap().tiles().len();
+        let l = layout(&scene);
+        let act = l.activity.unwrap();
+        assert!(l.focus.is_none() && act.height == l.area.height - 100);
+        assert!(
+            l.tiles
+                .iter()
+                .all(|(_, r)| r.width == 150 && r.y > act.y + act.height as i32)
+        );
+        assert!(has(&scene, Tile(0)) && !has(&scene, Tile(person)));
+        scene.media_action(Tile(0));
+        let l = layout(&scene);
+        assert!(l.activity.is_none() && l.focused == Some(0));
+        assert!(l.tiles.iter().any(|(i, _)| *i == n) && has(&scene, Tile(n)));
+        assert!(!has(&scene, Grid) && has(&scene, Unwatch));
+        scene.media_action(Tile(n));
+        assert!(layout(&scene).activity.is_some());
+        // A new session takes the stage from a screen.
+        scene.media_action(Tile(0));
+        scene.shell.stage.activity.as_mut().unwrap().key = "quiz-2".into();
+        scene.sync_stage_tiles();
+        assert!(layout(&scene).activity.is_some());
+        scene.shell.stage.activity.as_mut().unwrap().cinema = true;
+        let l = layout(&scene);
+        assert!(l.tiles.is_empty() && l.activity == Some(l.area));
+    }
+
+    #[test]
+    #[ignore = "writes synthetic stage snapshots"]
+    fn voice_stage_preview() {
+        use std::io::Write;
+        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+        let save = |scene: &ChatScene, name: &str, w: u32, h: u32| {
+            let mut s = Surface::new(w, h);
+            scene.draw(&mut s);
+            let path = dir.join(format!("stage-{name}-{w}.ppm"));
+            let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(file, "P6\n{w} {h}\n255\n").unwrap();
+            for p in s.pixels().as_chunks::<4>().0 {
+                file.write_all(&p[..3]).unwrap()
+            }
+        };
+        for (w, h) in SIZES {
+            let speaking = || Update::Speakers(1, vec!["Osoba 1".into()]);
+            for people in [1, 4, 12] {
+                let mut scene = crowd(w, h, people, people.min(4));
+                scene.voice_update(speaking());
+                feed(&mut scene);
+                save(&scene, &format!("grid{people}"), w, h);
+            }
+            let mut scene = crowd(w, h, 7, 3);
+            scene.voice_update(speaking());
+            scene.media_action(Tile(index(&scene, "Osoba 0", true)));
+            feed(&mut scene);
+            scene.pointer = Some((w as i32 / 2, h as i32 / 3));
+            save(&scene, "screen", w, h);
+            scene.media_action(Strip);
+            save(&scene, "hidden", w, h);
+            scene.media_action(Strip);
+            scene.media_action(ScreenFull);
+            save(&scene, "full", w, h);
+            scene.media_action(ScreenFull);
+            scene.media_action(Tile(index(&scene, "Osoba 2", false)));
+            save(&scene, "person", w, h);
+            scene.media_action(Grid);
+            scene.shell.stage.activity = Some(StageActivity {
+                key: "quiz".into(),
+                name: "Quiz".into(),
+                cinema: false,
+            });
+            scene.sync_stage_tiles();
+            save(&scene, "activity", w, h);
+        }
+    }
+}

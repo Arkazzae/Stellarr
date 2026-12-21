@@ -38,7 +38,7 @@ Klient odświeża otwartą tablicę dźwięków po `SoundboardChanged` oraz info
 
 ## Głos i obraz
 
-Kamerę i ekran można nadawać równocześnie i zatrzymywać osobno. Widok rozmowy pokazuje do sześciu kafelków na stronie, pozwala wyróżnić osobę lub ekran i przejść na pełny ekran. Aby słuchać dźwięku udostępnianego ekranu, wyróżnij jego kafelek i włącz **Dźwięk ekranu**. Zamknięcie panelu lub wyciszenie mikrofonu nie zatrzymuje nadawania. Użyj **STOP**.
+Kamerę i ekran można nadawać równocześnie i zatrzymywać osobno. Widok rozmowy pokazuje wszystkie osoby i ekrany naraz. Kafelki maleją do 150 px, potem widok się przewija. Wybrana osoba lub oglądany ekran zajmuje scenę, a pozostali przechodzą do paska pod nią. Ekran trzeba najpierw wybrać przyciskiem **Oglądaj**. Oglądany ekran można pokazać na pełnym ekranie. Aby słuchać jego dźwięku, włącz **Dźwięk ekranu**. Zamknięcie panelu lub wyciszenie mikrofonu nie zatrzymuje nadawania. Użyj **STOP**.
 
 Klient preferuje UDP. Jeżeli po 350 ms od zaakceptowania odpowiedzi SFU nadal nie ma połączenia, klient może spróbować bezpośredniego ICE-TCP przez IPv4. SFU musi ogłosić ten sam adres i port dla UDP i pasywnego TCP. Mechanizm działa podczas nawiązywania połączenia. Po utracie trasy w trakcie rozmowy należy dołączyć ponownie. Klient nie obsługuje tunelu przez proxy HTTP.
 
@@ -46,7 +46,7 @@ Klient preferuje UDP. Jeżeli po 350 ms od zaakceptowania odpowiedzi SFU nadal n
 
 W pięciu seriach lokalnych prób z zablokowanymi trasami bezpośrednimi obie strony odebrały szyfrowane pakiety Opus z ciszą po 1,36–1,42 s przez TURN z UDP, TCP i TLS. Sprawdzono zamykanie połączeń, odrzucanie niezaufanych certyfikatów i błędnej nazwy hosta oraz transmisję syntetycznego obrazu z SFrame przez TURN z TCP. Testy korzystały z lokalnego SFU i tymczasowych przekaźników. Nie obejmowały publicznych sieci ani urządzeń przechwytywania.
 
-Wideo wymaga odpowiedniej kompilacji FFmpeg. Według [instrukcji multimediów](docs/media.md) sprawdzić na sprzęcie Windows i Linuksa jednoczesne przechwytywanie, zmianę urządzeń, echo, WASAPI, portal Wayland i PipeWire. Porównać rozmowę z WWW, zatrzymanie po utracie klucza oraz przejścia między stronami przy kilku nadawcach. Dźwięk systemowy może ujawnić głosy rozmówców i powiadomienia innych aplikacji.
+Wideo wymaga odpowiedniej kompilacji FFmpeg. Według [instrukcji multimediów](docs/media.md) sprawdzić na sprzęcie Windows i Linuksa jednoczesne przechwytywanie, zmianę urządzeń, echo, WASAPI, portal Wayland i PipeWire. Porównać rozmowę z WWW, zatrzymanie po utracie klucza oraz przewijanie widoku rozmowy przy kilku nadawcach. Dźwięk systemowy może ujawnić głosy rozmówców i powiadomienia innych aplikacji.
 
 ## Wyniki i dalsze sprawdzanie
 

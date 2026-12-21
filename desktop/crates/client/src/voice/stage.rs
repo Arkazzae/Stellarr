@@ -1,7 +1,12 @@
-//! The page is the receive allowlist. Only the focused share may carry sound.
+//! Every person and every shared screen has a tile. The layout reports which
+//! tiles are on screen, and only those, capped at `STREAMS`, receive pictures.
+//! Screens are opt in: only the watched one is received and may carry sound.
 use super::*;
 
-pub const PAGE: usize = 6;
+/// Remote pictures received at once, one decoder each.
+pub const STREAMS: usize = 6;
+/// How long a remote share that ended keeps its tile to say so.
+pub const ENDED_MS: u64 = 3000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tile {
@@ -14,7 +19,12 @@ pub(super) struct Stage {
     me: String,
     pub hidden: bool,
     pub focus: Option<Tile>,
-    pub page: usize,
+    /// First index and count, in `tiles()` without the focused one, of what
+    /// the layout shows. None until the first layout.
+    shown: Option<(usize, usize)>,
+    /// Owners of remote shares that ended, with the time their tile goes.
+    /// Zero until the next tick stamps it.
+    ended: Vec<(String, u64)>,
     pictures: Vec<(Track, Vec<u8>)>,
     pub speakers: Vec<String>,
 }
@@ -52,94 +62,162 @@ impl Controller {
             .and_then(|i| self.members.get(&self.rooms[i].id))
             .map_or(&[], Vec::as_slice)
     }
-    pub(super) fn tiles(&self) -> Vec<Tile> {
+    /// Your own share, the other screens, shares that just ended, then the
+    /// people in the room's order. You come last until the room lists you.
+    pub fn tiles(&self) -> Vec<Tile> {
+        let me = &self.stage.me;
+        let screen = |user: &String| Tile {
+            user: user.clone(),
+            screen: true,
+        };
         let mut tiles = vec![];
         if self.sharing() {
-            tiles.push(Tile {
-                user: self.stage.me.clone(),
-                screen: true,
-            });
+            tiles.push(screen(me));
         }
         for t in self.sources.iter().filter(|t| t.source == Source::Screen) {
-            tiles.push(Tile {
-                user: t.user.clone(),
-                screen: true,
-            });
+            tiles.push(screen(&t.user));
         }
-        tiles.push(Tile {
-            user: self.stage.me.clone(),
+        for (user, _) in &self.stage.ended {
+            tiles.push(screen(user));
+        }
+        let people = self.participants();
+        tiles.extend(people.iter().map(|m| Tile {
+            user: m.user_id.clone(),
             screen: false,
-        });
-        for m in self
-            .participants()
-            .iter()
-            .filter(|m| m.user_id != self.stage.me)
-        {
+        }));
+        if !people.iter().any(|m| &m.user_id == me) {
             tiles.push(Tile {
-                user: m.user_id.clone(),
+                user: me.clone(),
                 screen: false,
             });
         }
         tiles
     }
-    pub fn page(&self) -> (usize, usize) {
-        let size = if self.focused().is_some() {
-            PAGE - 1
-        } else {
-            PAGE
-        };
-        let pages = (self.tiles().len() - usize::from(self.focused().is_some()))
-            .div_ceil(size)
-            .max(1);
-        (self.stage.page.min(pages - 1), pages)
+    pub fn ended(&self, tile: &Tile) -> bool {
+        tile.screen && self.stage.ended.iter().any(|(user, _)| *user == tile.user)
     }
-    pub fn visible(&self) -> Vec<Tile> {
-        let mut tiles = self.tiles();
-        let size = PAGE - usize::from(self.focused().is_some());
-        tiles.retain(|t| Some(t) != self.focused());
-        self.focused()
-            .cloned()
-            .into_iter()
-            .chain(tiles.into_iter().skip(self.page().0 * size).take(size))
-            .collect()
-    }
-    pub fn advance(&mut self) {
-        let (page, count) = self.page();
-        self.stage.page = (page + 1) % count;
-        self.send_stage()
+    /// The layout shows `count` tiles from `first`, counted in `tiles()`
+    /// without the focused one. Their cameras are requested.
+    pub fn show_tiles(&mut self, first: usize, count: usize) {
+        if self.stage.shown != Some((first, count)) {
+            self.stage.shown = Some((first, count));
+            self.send_stage()
+        }
     }
     pub fn track(&self, tile: &Tile) -> Option<&Track> {
         self.sources
             .iter()
             .find(|t| t.user == tile.user && (t.source == Source::Screen) == tile.screen)
     }
-    pub fn focus_tile(&mut self, index: Option<usize>) {
-        let choice = index
-            .and_then(|i| self.visible().get(i).cloned())
-            .filter(|t| Some(t) != self.focused());
-        self.watching = choice.as_ref().and_then(|t| self.track(t)).cloned();
-        self.stage.focus = choice;
-        self.stage.page = 0;
+    /// Give the tile at `index` the stage. A remote screen is watched at the
+    /// same time, in place of any other. The tile that has the stage and a
+    /// share that ended take no click.
+    pub fn focus_tile(&mut self, index: usize) {
+        let Some(tile) = self.tiles().into_iter().nth(index) else {
+            return;
+        };
+        if Some(&tile) == self.focused() || self.ended(&tile) {
+            return;
+        }
+        if tile.screen && tile.user != self.stage.me {
+            let track = self.track(&tile).cloned();
+            if track != self.watching {
+                self.watching = track;
+                self.routes.listen = false;
+            }
+        }
+        self.stage.focus = Some(tile);
+        self.send_stage();
+    }
+    /// Back to the grid. A watched screen goes on playing in its tile.
+    pub fn show_grid(&mut self) {
+        self.stage.focus = None;
+        self.send_stage();
+    }
+    pub fn stop_watching(&mut self) {
+        self.watching = None;
         self.routes.listen = false;
+        self.stage.focus = None;
         self.send_stage();
     }
     pub(super) fn wanted(&self) -> Vec<Track> {
         if !self.routes.monitor || self.stage.hidden {
             return vec![];
         }
-        self.visible()
-            .iter()
-            .filter(|tile| !tile.screen || Some(*tile) == self.focused())
-            .filter_map(|t| self.track(t).cloned())
-            .collect()
+        let mut tiles = self.tiles();
+        tiles.retain(|t| Some(t) != self.focused());
+        let (first, count) = self.stage.shown.unwrap_or((0, STREAMS));
+        let mut wanted: Vec<Track> = self.watching.iter().cloned().collect();
+        for tile in self
+            .focused()
+            .into_iter()
+            .chain(tiles.iter().skip(first).take(count))
+            .filter(|t| !t.screen)
+        {
+            if let Some(t) = self.track(tile)
+                && !wanted.contains(t)
+            {
+                wanted.push(t.clone())
+            }
+        }
+        wanted.truncate(STREAMS);
+        wanted
+    }
+    /// The focused tile's picture, which gets the full layer.
+    pub(super) fn focus_track(&self) -> Option<Track> {
+        self.focused().and_then(|t| self.track(t)).cloned()
+    }
+    /// Remote screens that went away keep a tile that says so for a moment.
+    pub(super) fn sources_changed(&mut self, before: &[Track]) {
+        let live = |sources: &[Track], user: &str| {
+            sources
+                .iter()
+                .any(|t| t.source == Source::Screen && t.user == user)
+        };
+        if self.routes.monitor {
+            for t in before.iter().filter(|t| t.source == Source::Screen) {
+                if !live(&self.sources, &t.user)
+                    && !self.stage.ended.iter().any(|(user, _)| *user == t.user)
+                {
+                    self.stage.ended.push((t.user.clone(), 0))
+                }
+            }
+        }
+        let sources = std::mem::take(&mut self.sources);
+        self.stage.ended.retain(|(user, _)| !live(&sources, user));
+        self.sources = sources;
+        self.send_stage();
+    }
+    /// Stamps new ended tiles and drops those past their time. True when one went.
+    pub fn expire_ended(&mut self, now: u64) -> bool {
+        for (_, at) in &mut self.stage.ended {
+            if *at == 0 {
+                *at = now + ENDED_MS
+            }
+        }
+        let before = self.stage.ended.len();
+        self.stage.ended.retain(|(_, at)| *at > now);
+        let gone = self.stage.ended.len() != before;
+        if gone {
+            self.send_stage()
+        }
+        gone
+    }
+    pub fn ended_deadline(&self) -> Option<u64> {
+        self.stage.ended.iter().map(|(_, at)| *at).min()
     }
     pub(super) fn send_stage(&mut self) {
-        if self.focused().is_some_and(|t| !self.tiles().contains(t)) {
-            self.stage.focus = None;
+        if self
+            .watching
+            .as_ref()
+            .is_some_and(|t| !self.sources.contains(t))
+        {
+            self.watching = None;
             self.routes.listen = false;
         }
-        self.watching = self.focused().and_then(|t| self.track(t)).cloned();
-        self.stage.page = self.page().0;
+        if self.focused().is_some_and(|t| !self.tiles().contains(t)) {
+            self.stage.focus = None;
+        }
         let wanted = self.wanted();
         self.stage.pictures.retain(|(t, _)| wanted.contains(t));
         self.send()
@@ -155,19 +233,19 @@ impl Controller {
             .find(|(t, _)| t == track)
             .map(|(_, p)| p.as_slice())
     }
+    /// A decoder that restarts sends an empty picture. The last frame stays
+    /// until the next one, or until the track is no longer received.
     pub(super) fn picture(&mut self, t: Track, p: Vec<u8>) {
-        if !self.wanted().contains(&t) {
+        if p.len() != 960 * 540 * 4 || !self.wanted().contains(&t) {
             return;
         }
         self.stage.pictures.retain(|(old, _)| old != &t);
-        if p.len() == 960 * 540 * 4 {
-            self.stage.pictures.push((t, p))
-        }
+        self.stage.pictures.push((t, p))
     }
 }
 
 #[test]
-fn page_focus_and_leave_revoke_video_and_share_audio() {
+fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
     let (mut c, rx) = fresh_controller(
         vec![Channel {
             id: "room".into(),
@@ -177,18 +255,21 @@ fn page_focus_and_leave_revoke_video_and_share_audio() {
     );
     c.select(Some(0));
     c.update(Update::Connected(1));
-    let members = (0..10)
-        .map(|i| Member {
-            user_id: i.to_string(),
-            display_name: "Test".into(),
-            muted: true,
+    let roster = |sequence, skip: &str| {
+        Update::Roster(Roster {
+            channel_id: "room".into(),
+            sequence,
+            participants: (0..10)
+                .map(|i| Member {
+                    user_id: i.to_string(),
+                    display_name: "Test".into(),
+                    muted: true,
+                })
+                .filter(|m| m.user_id != skip)
+                .collect(),
         })
-        .collect();
-    c.update(Update::Roster(Roster {
-        channel_id: "room".into(),
-        sequence: 1,
-        participants: members,
-    }));
+    };
+    c.update(roster(1, ""));
     let mut tracks: Vec<_> = (1..10)
         .map(|i| Track {
             user: i.to_string(),
@@ -206,18 +287,54 @@ fn page_focus_and_leave_revoke_video_and_share_audio() {
     c.update(Update::Sources(1, tracks.clone()));
     assert!(c.wanted().is_empty());
     c.open_stage("0");
+    // The screen, you and four cameras before the first layout: no paging.
+    assert_eq!(c.tiles().len(), 11);
     assert_eq!(c.wanted(), tracks[..4]);
-    c.focus_tile(Some(0));
+    c.show_tiles(5, 6);
+    assert_eq!(c.wanted(), tracks[3..9]);
+    c.focus_tile(0);
+    assert_eq!(c.watching(), Some(&tracks[9]));
     c.toggle_screen_sound();
     assert!(c.listening());
     assert_eq!(c.wanted()[0], tracks[9]);
-    c.advance();
-    assert_eq!(c.wanted().len(), PAGE);
-    c.picture(tracks[0].clone(), vec![1; 960 * 540 * 4]);
-    assert!(c.stage.pictures.is_empty());
+    assert_eq!(c.wanted().len(), STREAMS);
+    c.focus_tile(0);
+    assert!(c.focused().is_some_and(|t| t.screen));
+    c.show_grid();
+    assert!(c.focused().is_none() && c.listening());
+    c.show_tiles(0, 3);
+    assert_eq!(c.wanted(), [tracks[9].clone(), tracks[0].clone()]);
+    let picture = vec![1; 960 * 540 * 4];
+    c.picture(tracks[5].clone(), picture.clone());
+    c.picture(tracks[0].clone(), picture.clone());
+    c.picture(tracks[0].clone(), vec![]);
+    let one = Tile {
+        user: "1".into(),
+        screen: false,
+    };
+    assert!(c.frame(&one).is_some() && c.stage.pictures.len() == 1);
+    // A person who leaves while focused gives the stage back to the grid.
+    c.focus_tile(3);
+    assert_eq!(c.focused().map(|t| t.user.as_str()), Some("2"));
+    assert_eq!(c.focus_track(), Some(tracks[1].clone()));
+    c.update(roster(2, "2"));
+    assert!(c.focused().is_none());
+    // A screen that ends says so for a moment, then its tile goes.
+    c.focus_tile(0);
     tracks.pop();
-    c.update(Update::Sources(1, tracks));
-    assert!(!c.listening() && c.focused().is_none());
+    c.update(Update::Sources(1, tracks.clone()));
+    let screen = Tile {
+        user: "1".into(),
+        screen: true,
+    };
+    assert!(!c.listening() && c.watching().is_none());
+    assert!(c.ended(&screen) && c.focused() == Some(&screen));
+    c.focus_tile(0);
+    assert!(c.watching().is_none());
+    assert!(!c.expire_ended(100));
+    assert_eq!(c.ended_deadline(), Some(3100));
+    assert!(c.expire_ended(3100));
+    assert!(!c.tiles().contains(&screen) && c.focused().is_none());
     c.capture(Some(Source::Screen));
     c.preview_camera();
     let share = rx.borrow().as_ref().unwrap().sharing.clone().unwrap();

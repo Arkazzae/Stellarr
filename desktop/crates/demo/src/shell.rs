@@ -42,7 +42,9 @@ pub(super) enum Control {
     ConfirmShare,
     Tile(usize),
     Grid,
-    StagePage,
+    Strip,
+    Unwatch,
+    ScreenFull,
     FullStage,
     StopCamera,
     StopScreen,
@@ -136,6 +138,7 @@ pub(super) struct Shell {
     pub devices_open: bool,
     pub share_warning: bool,
     pub media_focus: Option<Control>,
+    pub stage: media::StageView,
     pub drawer: bool,
     pub format: bool,
     pub roster: Option<bool>,
@@ -899,8 +902,10 @@ impl ChatScene {
         match c {
             Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
             | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-            | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | StagePage | StopCamera
-            | StopScreen | ListenShare | MicToggle | SoundToggle => self.media_action(c),
+            | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | Strip | Unwatch
+            | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle => {
+                self.media_action(c)
+            }
             Social => {
                 if let Some(voice) = &mut self.voice {
                     if !voice.muted {
@@ -1255,6 +1260,7 @@ impl ChatScene {
                 .rail_y
                 .min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
             self.relayout();
+            self.sync_stage_tiles();
         }
     }
 }
@@ -1426,8 +1432,8 @@ impl ChatScene {
                 Hangup => self.leave_voice(),
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-                | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | StagePage
-                | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle => {
+                | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | Strip | Unwatch
+                | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle => {
                     self.media_action(action)
                 }
                 Mute if !v.muted => v.mute(),

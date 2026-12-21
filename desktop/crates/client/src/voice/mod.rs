@@ -89,6 +89,7 @@ pub(super) struct Target {
     sharing: Option<Arc<video::Permit>>,
     share_epoch: u64,
     watching: Option<Track>,
+    focus: Option<Track>,
     video_epoch: u64,
     routes: devices::Routes,
 }
@@ -445,6 +446,7 @@ impl Controller {
             wanted: self.wanted(),
             large: self.focused().is_none() && self.tiles().len() <= 2,
             watching: self.watching.clone().filter(|_| !self.stage.hidden),
+            focus: self.focus_track().filter(|_| !self.stage.hidden),
             video_epoch: self.video_epoch,
             routes: devices::Routes {
                 monitor: self.routes.monitor && !self.stage.hidden,
@@ -475,16 +477,8 @@ impl Controller {
             Update::Activity(g, a) if g == self.generation && !self.direct => self.activity = a,
             Update::Devices(g, choices) if g == self.generation => self.choices = Some(choices),
             Update::Sources(g, sources) if g == self.generation => {
-                self.sources = sources;
-                if self
-                    .watching
-                    .as_ref()
-                    .is_some_and(|t| !self.sources.contains(t))
-                {
-                    self.stage.focus = None;
-                    self.routes.listen = false;
-                }
-                self.send_stage();
+                let before = std::mem::replace(&mut self.sources, sources);
+                self.sources_changed(&before);
             }
             Update::Preview(g, epoch, p)
                 if g == self.generation

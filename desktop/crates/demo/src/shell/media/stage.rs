@@ -2,63 +2,9 @@ use super::*;
 use stellarr_client::voice::Controller;
 use stellarr_ui::icons::draw as icon;
 
-type Button = (Control, Rect, &'static str);
+pub(super) type Button = (Control, Rect, &'static str);
 
-// Maximise 16:9 video area. Centre a short final row, including on portrait screens.
-fn layout(r: Rect, n: usize, focus: bool) -> Vec<Rect> {
-    if n == 0 {
-        return vec![];
-    }
-    let gap = if r.width < 520 || r.height < 250 {
-        4
-    } else {
-        10
-    };
-    if focus && n > 1 {
-        let h = (r.height / 4).min(118);
-        let mut frames = vec![Rect::new(
-            r.x,
-            r.y,
-            r.width,
-            r.height.saturating_sub(h + gap),
-        )];
-        frames.extend(layout(
-            Rect::new(r.x, r.y + (r.height - h) as i32, r.width, h),
-            n - 1,
-            false,
-        ));
-        return frames;
-    }
-    let mut best = 0.;
-    let n = n as u32;
-    let mut columns = 1;
-    for cols in 1..=n {
-        let rows = n.div_ceil(cols);
-        let size = (r.width.saturating_sub((cols - 1) * gap) as f32 / cols as f32)
-            .min(r.height.saturating_sub((rows - 1) * gap) as f32 * 16. / (9. * rows as f32));
-        if size > best + 0.5 {
-            columns = cols;
-            best = size;
-        }
-    }
-    let rows = n.div_ceil(columns);
-    let w = (r.width - (columns - 1) * gap) / columns;
-    let h = (r.height - (rows - 1) * gap) / rows;
-    (0..n)
-        .map(|i| {
-            let row = i / columns;
-            let len = columns.min(n - row * columns);
-            Rect::new(
-                r.x + ((columns - len) * (w + gap) / 2 + (i % columns) * (w + gap)) as i32,
-                r.y + (row * (h + gap)) as i32,
-                w,
-                h,
-            )
-        })
-        .collect()
-}
-
-fn fit(text: &str, size: u32, space: u32) -> String {
+pub(super) fn fit(text: &str, size: u32, space: u32) -> String {
     if width(text, size) <= space {
         return text.into();
     }
@@ -86,8 +32,9 @@ impl ChatScene {
             v.stage_hidden(obscured)
         }
     }
+    /// The window goes full screen for the stage, or for a screen on it.
     pub fn stage_fullscreen(&self) -> bool {
-        self.shell.media_open && self.shell.stage_full
+        self.shell.media_open && (self.shell.stage_full || self.screen_full())
     }
     pub(crate) fn stage_panel(&self) -> bool {
         self.shell.media_open
@@ -106,11 +53,29 @@ impl ChatScene {
         };
         Rect::new(pad, pad, g.w - 2 * pad as u32, g.h - 2 * pad as u32)
     }
+    /// The tiles' part of the stage: under the title, over the hint and the
+    /// bar. A screen in full screen has the whole window.
+    pub(super) fn stage_area(&self, _v: &Controller) -> Rect {
+        if self.screen_full() {
+            return Rect::new(0, 0, self.geometry.w, self.geometry.h);
+        }
+        let r = self.stage_rect();
+        let bar = if r.width > 540 { 44 } else { 32 };
+        Rect::new(
+            r.x + 10,
+            r.y + 44,
+            r.width.saturating_sub(20),
+            r.height.saturating_sub(88 + bar),
+        )
+    }
     pub(super) fn stage_buttons(&self, v: &Controller) -> Vec<Button> {
+        let layout = self.stage_layout(v, self.stage_area(v));
+        let mut buttons = self.stage_controls(v, &layout);
+        if self.screen_full() {
+            return buttons;
+        }
         let r = self.stage_rect();
         let bottom = r.y + r.height as i32;
-        let mut buttons = vec![];
-        let screen = v.watching().is_some_and(|t| t.source == Source::Screen);
         let mut bar = vec![];
         if !v.push_to_talk() && !v.deaf {
             bar.push((
@@ -150,16 +115,6 @@ impl ChatScene {
             bar.push((
                 Share,
                 tr!("Pokaż ekran…", "Share screen…", "Bildschirm teilen…"),
-            ))
-        }
-        if screen {
-            bar.push((
-                ListenShare,
-                if v.listening() {
-                    tr!("Wycisz ekran", "Mute screen", "Bildschirm stumm")
-                } else {
-                    tr!("Dźwięk ekranu", "Screen audio", "Bildschirmton")
-                },
             ))
         }
         if v.direct().is_none() && self.live.is_some() && !self.social.open {
@@ -205,34 +160,24 @@ impl ChatScene {
             },
             30,
         );
-        if v.page().1 > 1 {
-            header(
-                StagePage,
-                tr!("Następna strona", "Next page", "Nächste Seite"),
-                30,
-            )
-        }
-        if let Some(t) = v.focused() {
-            header(Grid, web!("stage.grid"), 30);
-            if t.user != self.shell.me_id
-                && let Some(i) = v.participants().iter().position(|m| m.user_id == t.user)
-            {
-                header(Level(i), tr!("Głośność", "Volume", "Lautstärke"), 54);
-            }
-        }
-        let area = Rect::new(r.x + 10, r.y + 44, r.width - 20, r.height - 88 - size);
-        for (i, frame) in layout(area, v.visible().len(), v.focused().is_some())
-            .into_iter()
-            .enumerate()
+        if let Some(t) = self.stage_focus(v)
+            && t.user != self.shell.me_id
+            && let Some(i) = v.participants().iter().position(|m| m.user_id == t.user)
         {
-            buttons.push((Tile(i), frame, ""))
+            header(Level(i), tr!("Głośność", "Volume", "Lautstärke"), 54);
         }
         buttons
     }
     pub(super) fn paint_stage(&self, s: &mut Surface, v: &Controller) {
+        let layout = self.stage_layout(v, self.stage_area(v));
+        let buttons = self.stage_buttons(v);
+        if self.screen_full() {
+            s.clear(CANVAS);
+            self.paint_tiles(s, v, &layout, &buttons);
+            return;
+        }
         let r = self.stage_rect();
         s.rounded(r, if self.shell.stage_full { 0 } else { 16 }, PANEL);
-        let buttons = self.stage_buttons(v);
         let hover = self
             .pointer
             .and_then(|(x, y)| {
@@ -248,20 +193,10 @@ impl ChatScene {
             .map(|(_, b, _)| b.x)
             .min()
             .unwrap_or(r.x + r.width as i32);
-        let (page, count) = v.page();
         let name = v
             .current
             .map_or(web!("dm.toolbar"), |i| v.rooms[i].name.as_str());
-        let title = format!(
-            "{}{}{}",
-            if v.encrypted() { "E2EE · " } else { "" },
-            name,
-            if count > 1 {
-                format!("   {}/{}", page + 1, count)
-            } else {
-                String::new()
-            }
-        );
+        let title = format!("{}{}", if v.encrypted() { "E2EE · " } else { "" }, name);
         icon(
             s,
             if v.encrypted() { "lock" } else { "signal" },
@@ -272,7 +207,7 @@ impl ChatScene {
         );
         let title = fit(&title, 16, (right - r.x - 44).max(0) as u32);
         label(s, r.x + 40, r.y + 11, right - 4, &title, 16, INK);
-        let tiles = v.visible();
+        self.paint_tiles(s, v, &layout, &buttons);
         let mut hint = if v.preview_only() {
             tr!(
                 "Podgląd kamery · tylko dla Ciebie",
@@ -299,128 +234,14 @@ impl ChatScene {
             }
         };
         for (c, b, title) in buttons {
-            let hot = hover == Some(c);
-            if let Tile(i) = c {
-                let tile = &tiles[i];
-                let me = tile.user == self.shell.me_id;
-                let member = v.participants().iter().find(|p| p.user_id == tile.user);
-                let name = if me {
-                    web!("srv.members.you")
-                } else {
-                    member.map_or(tr!("Uczestnik", "Participant", "Teilnehmer"), |m| {
-                        m.display_name.as_str()
-                    })
-                };
-                let muted = if me {
-                    v.muted
-                } else {
-                    member.is_none_or(|m| m.muted)
-                };
-                let speaking = !muted && !tile.screen && v.speaking(&tile.user);
-                let x = b.x + (b.width / 2) as i32;
-                let y = b.y + (b.height / 2) as i32;
-                s.rounded(b, 10, if hot { SOFT } else { ROOM });
-                if let Some(pixels) = v.frame(tile) {
-                    let w = b.width.min(b.height * 16 / 9);
-                    let h = w * 9 / 16;
-                    s.bitmap(
-                        Rect::new(x - (w / 2) as i32, y - (h / 2) as i32, w, h),
-                        960,
-                        540,
-                        pixels,
-                        false,
-                    );
-                } else if tile.screen {
-                    let text = if me {
-                        tr!("Udostępniasz ekran", "Sharing screen", "Bildschirm geteilt")
-                    } else if v.focused() == Some(tile) {
-                        tr!("Łączenie…", "Connecting…", "Verbinde…")
-                    } else {
-                        tr!("Oglądaj ekran", "Watch screen", "Bildschirm ansehen")
-                    };
-                    if (44..84).contains(&b.height) {
-                        icon(s, "monitor", x - 8, b.y + 5, 16, LILAC);
-                    }
-                    if b.height >= 84 {
-                        icon(s, "monitor", x - 12, y - 27, 24, LILAC);
-                    }
-                    if b.height >= 64 && b.width >= 130 {
-                        label(
-                            s,
-                            x - width(text, 13) as i32 / 2,
-                            y + 2,
-                            b.x + b.width as i32,
-                            text,
-                            13,
-                            LILAC,
-                        );
-                    }
-                } else {
-                    let side = b
-                        .width
-                        .saturating_sub(12)
-                        .min(b.height.saturating_sub(34))
-                        .min(48);
-                    if side >= 16 {
-                        crate::view::avatar(
-                            self,
-                            s,
-                            x - (side / 2) as i32,
-                            y - (side / 2) as i32 - 6,
-                            side,
-                            &tile.user,
-                            None,
-                        );
-                    }
-                }
-                let state = if tile.screen {
-                    "screencast"
-                } else if me && v.deaf {
-                    "headphonesSlash"
-                } else if muted {
-                    "micSlash"
-                } else if speaking {
-                    "wave"
-                } else {
-                    "mic"
-                };
-                if b.height >= 28 {
-                    let by = b.y + b.height as i32 - 26;
-                    let w = (width(name, 12) + 32).min(b.width.saturating_sub(10));
-                    s.rounded(Rect::new(b.x + 5, by, w, 21), 7, CANVAS);
-                    icon(
-                        s,
-                        state,
-                        b.x + 10,
-                        by + 4,
-                        14,
-                        if tile.screen {
-                            LILAC
-                        } else if muted {
-                            RED
-                        } else if speaking {
-                            MINT
-                        } else {
-                            BODY
-                        },
-                    );
-                    let text = fit(name, 12, w.saturating_sub(28));
-                    label(s, b.x + 28, by + 2, b.x + w as i32, &text, 12, INK);
-                }
-                if !tile.screen
-                    && b.height >= 72
-                    && v.activity
-                        .as_ref()
-                        .is_some_and(|a| a.participants.contains(&tile.user))
-                {
-                    s.rounded(Rect::new(b.x + 6, b.y + 6, 24, 24), 8, SOFT);
-                    icon(s, "apps", b.x + 10, b.y + 10, 16, LILAC);
-                }
-                if speaking || hot {
-                    s.border(b, 10, 2, if speaking { MINT } else { LILAC });
-                }
+            // The tiles paint their own controls.
+            if matches!(
+                c,
+                Tile(_) | Grid | Unwatch | ListenShare | ScreenFull | Strip
+            ) {
                 continue;
             }
+            let hot = hover == Some(c);
             if hot {
                 hint = title.into()
             }
@@ -428,8 +249,6 @@ impl ChatScene {
                 Media => "x",
                 FullStage if self.shell.stage_full => "collapse",
                 FullStage => "expand",
-                StagePage => "arrowRight",
-                Grid => "dashboard",
                 MicToggle if v.muted => "micSlash",
                 MicToggle => "mic",
                 SoundToggle if v.deaf => "headphonesSlash",
@@ -439,8 +258,6 @@ impl ChatScene {
                 Camera => "camera",
                 Share => "screencast",
                 StopScreen => "screencastOff",
-                ListenShare if v.listening() => "volumeCross",
-                ListenShare => "speaker",
                 Tune(26, _) => "apps",
                 Tune(..) => "board",
                 Hangup => "phoneX",
@@ -536,18 +353,18 @@ mod tests {
                 StopCamera,
             ] {
                 let buttons = scene.media_buttons();
-                for (i, (_, rect, _)) in buttons.iter().enumerate() {
+                // Controls over a tile lie on it; nothing else overlaps.
+                for (i, (c, rect, _)) in buttons.iter().enumerate() {
                     assert!(
                         rect.x >= 0
                             && rect.y >= 0
                             && rect.x as u32 + rect.width <= w
                             && rect.y as u32 + rect.height <= h
                     );
-                    assert!(
-                        buttons[..i]
-                            .iter()
-                            .all(|(_, r, _)| r.intersection(*rect).is_none())
-                    );
+                    assert!(buttons[..i].iter().all(|(other, r, _)| {
+                        matches!(c, Tile(_)) != matches!(other, Tile(_))
+                            || r.intersection(*rect).is_none()
+                    }));
                 }
                 assert!(buttons.iter().any(|b| b.0 == c));
                 scene.media_action(c);
@@ -555,7 +372,9 @@ mod tests {
                 match c {
                     ListenShare => assert!(v.listening()),
                     FullStage => assert!(scene.stage_fullscreen()),
-                    Grid => assert!(!v.listening() && v.focused().is_none()),
+                    Grid => {
+                        assert!(v.listening() && v.watching().is_some() && v.focused().is_none())
+                    }
                     ConfirmShare => assert!(v.camera() && v.sharing()),
                     StopScreen => assert!(v.camera() && !v.sharing()),
                     StopCamera => assert!(!v.camera()),
@@ -625,65 +444,6 @@ mod tests {
                         p(&paint, 95)
                     );
                 }
-            }
-        }
-    }
-
-    #[test]
-    #[ignore = "writes synthetic stage snapshots and records CPU command costs"]
-    fn voice_stage_preview() {
-        use std::{io::Write, time::Instant};
-        let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
-        for (w, h) in [(320, 300), (680, 680), (1440, 900)] {
-            let mut scene = stage(w, h);
-            for name in ["grid", "focus"] {
-                if name == "focus" {
-                    scene.media_action(Tile(0))
-                }
-                for i in 0..2 {
-                    let mut frame = Surface::new(960, 540);
-                    frame.clear(if i == 0 {
-                        rgb(22, 31, 53)
-                    } else {
-                        rgb(16, 54, 70)
-                    });
-                    for j in 0..12 {
-                        let size = 140 + 260 * ((j + i * 3) % 8) / 8;
-                        frame.rounded(
-                            Rect::new(24 + j as i32 * 77, 450 - size as i32, 64, size as u32),
-                            9,
-                            if i == 0 { LILAC } else { MINT },
-                        );
-                    }
-                    let track = scene.voice.as_ref().unwrap().sources[i].clone();
-                    scene.voice_update(Update::Picture(1, track, frame.pixels().to_vec()));
-                }
-                let mut s = Surface::new(w, h);
-                scene.draw(&mut s);
-                let mut file = std::io::BufWriter::new(
-                    std::fs::File::create(dir.join(format!("{name}-{w}.ppm"))).unwrap(),
-                );
-                write!(file, "P6\n{w} {h}\n255\n").unwrap();
-                for p in s.pixels().as_chunks::<4>().0 {
-                    file.write_all(&p[..3]).unwrap()
-                }
-                let mut rec = Surface::recorder(w, h);
-                let mut times = vec![];
-                for n in 0..110 {
-                    rec.reset();
-                    let t = Instant::now();
-                    scene.paint_media(&mut rec);
-                    if n >= 10 {
-                        times.push(t.elapsed())
-                    }
-                }
-                times.sort();
-                println!(
-                    "{name} {w} sprites={} p50={:?} p95={:?}",
-                    rec.sprites().len(),
-                    times[49],
-                    times[94]
-                );
             }
         }
     }

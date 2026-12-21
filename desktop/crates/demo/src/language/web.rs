@@ -486,6 +486,13 @@ macro_rules! web {
     ("settings.userSettings") => { tr!("Ustawienia użytkownika", "User settings", "Benutzereinstellungen") };
     ("settings.voice.detail") => { tr!("Mikrofon, odtwarzanie, kamera i jakość połączenia", "Microphone, playback, camera and call quality", "Mikrofon, Wiedergabe, Kamera und Anrufqualität") };
     ("settings.voice.title") => { tr!("Głos i wideo", "Voice and video", "Sprache und Video") };
+    ("share.connecting") => { tr!("Łączę z ekranem", "Connecting to the screen", "Verbinden mit dem Bildschirm") };
+    ("share.ended") => { tr!("Udostępnianie zakończone", "Screen share ended", "Bildschirmfreigabe beendet") };
+    ("share.live") => { tr!("Na żywo", "Live", "Live") };
+    ("share.previewHidden") => { tr!("Podgląd ukryty. Inni nadal widzą Twój ekran.", "Preview hidden. Others still see your screen.", "Vorschau ausgeblendet. Die anderen sehen Ihren Bildschirm weiterhin.") };
+    ("share.stopWatching") => { tr!("Przestań oglądać", "Stop watching", "Wiedergabe beenden") };
+    ("share.watch") => { tr!("Oglądaj", "Watch", "Ansehen") };
+    ("share.yourScreen") => { tr!("Twój ekran", "Your screen", "Ihr Bildschirm") };
     ("shell.createServerNext") => { tr!("Dalej", "Next", "Weiter") };
     ("shell.findConversation") => { tr!("Znajdź rozmowę", "Find a conversation", "Gespräch suchen") };
     ("shell.joinServer") => { tr!("Dołącz", "Join", "Beitreten") };
@@ -626,7 +633,9 @@ macro_rules! web {
     ("srv.webhooks.rotate.confirm") => { tr!("Wymień adres", "Replace URL", "URL erneuern") };
     ("stage.activityPlayers") => { tr!("Uczestnicy", "Participants", "Teilnehmer") };
     ("stage.grid") => { tr!("Siatka", "Grid", "Raster") };
+    ("stage.hidePeople") => { tr!("Schowaj osoby", "Hide people", "Personen ausblenden") };
     ("stage.previewCode") => { tr!("Kod zaproszenia", "Invite code", "Einladungscode") };
+    ("stage.showPeople") => { tr!("Pokaż osoby", "Show people", "Personen anzeigen") };
     ("theme.wallpaper.change") => { tr!("Zmień obraz", "Change picture", "Bild ändern") };
     ("theme.wallpaper.choose") => { tr!("Wybierz obraz", "Choose a picture", "Bild auswählen") };
     ("theme.wallpaper.remove") => { tr!("Usuń", "Remove", "Entfernen") };
@@ -646,6 +655,7 @@ macro_rules! web {
     ("voiceBar.cameraStop") => { tr!("Wyłącz kamerę", "Turn camera off", "Kamera ausschalten") };
     ("voiceBar.disconnect") => { tr!("Rozłącz", "Disconnect", "Verbindung trennen") };
     ("voiceBar.fullscreen") => { tr!("Pełny ekran", "Fullscreen", "Vollbild") };
+    ("voiceBar.fullscreenExit") => { tr!("Wyjdź z pełnego ekranu (Esc)", "Exit fullscreen (Esc)", "Vollbild beenden (Esc)") };
     ("voiceBar.micDrawerTitle") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
     ("voiceBar.stopSharing") => { tr!("Zatrzymaj ekran", "Stop sharing", "Freigabe beenden") };
     ("voiceError.encryption") => { tr!("Tej rozmowy nie da się teraz zaszyfrować, więc połączenie się nie zaczęło.", "This call cannot be encrypted now, so it did not start.", "Dieser Aufruf kann jetzt nicht verschlüsselt werden, also hat er nicht gestartet.") };

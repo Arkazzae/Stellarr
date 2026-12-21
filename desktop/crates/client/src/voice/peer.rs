@@ -26,6 +26,7 @@ struct Peer {
     screen: Mid,
     sources: Vec<Track>,
     watching: Option<Track>,
+    focus: Option<Track>,
     pending: Option<SdpPendingOffer>,
     tracks: HashMap<String, (String, String)>,
     entries: Vec<Value>,
@@ -87,6 +88,7 @@ impl Peer {
                 screen,
                 sources: vec![],
                 watching: None,
+                focus: None,
                 wanted: vec![],
                 large: false,
                 pending: Some(pending),
@@ -109,6 +111,13 @@ impl Peer {
         {
             self.watching = None;
         }
+        if self
+            .focus
+            .as_ref()
+            .is_some_and(|t| !self.sources.contains(t))
+        {
+            self.focus = None;
+        }
         let active = directory.playback(
             &self.entries,
             self.watching.as_ref().filter(|_| self.listen),
@@ -129,6 +138,7 @@ impl Peer {
             if track.source == Source::Camera
                 && !self.large
                 && Some(track) != self.watching.as_ref()
+                && Some(track) != self.focus.as_ref()
             {
                 thumbnails.push(&track.mid)
             }
@@ -464,11 +474,13 @@ pub(super) async fn run(
                     }
                 }
                 let watch=current.watching.clone().filter(|t|peer.sources.contains(t));
-                let wanted=current.wanted.iter().filter(|t|peer.sources.contains(t)).take(stage::PAGE).cloned().collect::<Vec<_>>();
-                if wanted!=peer.wanted || watch!=peer.watching || peer.listen!=current.routes.listen || peer.large!=current.large {
+                let focus=current.focus.clone().filter(|t|peer.sources.contains(t));
+                let wanted=current.wanted.iter().filter(|t|peer.sources.contains(t)).take(stage::STREAMS).cloned().collect::<Vec<_>>();
+                if wanted!=peer.wanted || watch!=peer.watching || focus!=peer.focus || peer.listen!=current.routes.listen || peer.large!=current.large {
                     peer.wanted=wanted;
                     peer.large=current.large;
                     peer.watching=watch;
+                    peer.focus=focus;
                     peer.listen=current.routes.listen;
                     peer.refresh(&link.directory);
                     devices.playback.lock().unwrap().clear();
@@ -599,7 +611,7 @@ pub(super) async fn run(
                         }
                     }
                     for remote in &mut decoders{
-                        let large=peer.large || peer.watching.as_ref()==Some(&remote.track);
+                        let large=peer.large || [&peer.watching,&peer.focus].into_iter().any(|t|t.as_ref()==Some(&remote.track));
                         if let Some(frame)=remote.read(large) && (frame.is_empty() || out.events.capacity()>=14){
                             out.emit(Event::Voice(Update::Picture(target.generation,remote.track.clone(),frame))).await;
                         }
