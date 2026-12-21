@@ -621,7 +621,7 @@ impl ChatScene {
                 let nw = (card.x + card.width as i32 - 18 - nx).max(0) as u32;
                 s.with_clip(Rect::new(nx, card.y, nw, card.height), |s| {
                     draw(s, nx, tile.y + 4, &shown, 15, INK);
-                    let one = tr!("1 osoba", "1 person", "1 Personen");
+                    let one = tr!("1 osoba", "1 person", "1 Person");
                     draw(s, nx, tile.y + 26, one, 12, DIM);
                 });
                 let text = if about.is_empty() {

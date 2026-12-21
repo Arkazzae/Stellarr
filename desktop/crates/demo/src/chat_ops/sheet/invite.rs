@@ -43,7 +43,7 @@ fn lifetime(left: Expiry) -> String {
         tr_fmt!(
             "Link wygasa {time}.",
             "The link expires {time}.",
-            "Der Link läuft {time} Uhr ab."
+            "Der Link läuft {time} ab."
         )
     };
     match left {
