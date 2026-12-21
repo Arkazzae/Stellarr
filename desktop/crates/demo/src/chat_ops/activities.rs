@@ -12,12 +12,14 @@ mod access;
 mod body;
 mod picker;
 mod quiz;
+mod stage;
 mod swap;
 #[cfg(test)]
 mod tests;
 mod window;
 pub(crate) use access::{Layer, Stop};
 pub(crate) use body::{Body, Tab};
+pub(crate) use stage::ActivityPart;
 
 pub(super) const PERSONAL: &str = "personal";
 /// The live read nonce that belongs to the picker.
@@ -57,6 +59,8 @@ pub(crate) struct Activities {
     /// keeps it, and the file that keeps this answer.
     dock_always: bool,
     dock_file: Option<std::path::PathBuf>,
+    /// The stage's activity is the session's, put there by this view.
+    staged: bool,
 }
 struct Notice {
     text: String,
@@ -100,6 +104,9 @@ pub(super) enum Mode {
     Full,
     /// Running in the background, a pill to bring it back.
     Hidden,
+    /// A call's activity: on the call's stage, in the part the stage keeps
+    /// for it, its controls in the call's bar. Out of sight it runs on.
+    Stage,
 }
 
 pub(super) struct Session {
@@ -138,6 +145,8 @@ pub(super) struct Session {
     /// The full-screen dock is up, and until when it stays without the pointer.
     dock: bool,
     dock_until: u64,
+    /// It was last shown in full screen.
+    full: bool,
     /// The pointer is at the bottom edge in full screen.
     near: bool,
 }
@@ -426,15 +435,19 @@ impl ChatScene {
             return;
         }
         self.focus.focused = None;
-        // The A/V panel is drawn over everything; the picker takes its place.
-        self.shell.media_open = false;
+        // The A/V panel's pages are drawn over everything; the picker takes
+        // their place. The call's stage stays under it, as on the web.
+        if !self.stage_panel() {
+            self.shell.media_open = false;
+        }
         self.action = Some(Action::Chat(
             self.active,
             Op::Activity(Request::List(place.clone())),
         ));
         self.activity.picker = Some(Box::new(picker::Picker::new(place, channel)));
     }
-    /// The call's activity button: the activity running here, or the picker.
+    /// The call's activity button, there only while you are not inside the
+    /// call's activity, as the web's `CallStage`: the picker for the call.
     pub(crate) fn stage_activities(&mut self) {
         if self.tools.is_open() || self.social.open || self.live.is_none() {
             return;
@@ -442,19 +455,19 @@ impl ChatScene {
         let Some((room, name)) = self.voice_place() else {
             return;
         };
+        if self
+            .activity
+            .session
+            .as_ref()
+            .is_some_and(|s| s.place == room)
+        {
+            return;
+        }
         if let Some(v) = self.voice.as_mut() {
             v.talk(false);
             v.monitor(false);
         }
-        self.shell.media_open = false;
         self.shell.stage_full = false;
-        if let Some(s) = self.activity.session.as_mut()
-            && s.place == room
-        {
-            s.mode = Mode::Room;
-            s.focused = true;
-            return;
-        }
         self.open_activities(room, name);
     }
     /// A worker result for any activity request, whichever channel is open.
@@ -500,7 +513,6 @@ impl ChatScene {
                     s.phase = state.phase;
                     s.body.update(state.content);
                 }
-                self.sync_body();
             }
             View::Closed(id, reason) => {
                 let a = &mut self.activity;
@@ -518,6 +530,7 @@ impl ChatScene {
                 }
             }
         }
+        self.sync_body();
     }
     fn play(&mut self, place: String, handle: Handle, state: State) {
         let window = place == PERSONAL && self.geometry.w >= 768;
@@ -536,7 +549,12 @@ impl ChatScene {
                 a.leaving.push(old.handle.id.clone());
             }
         }
-        let mode = if window { Mode::Window } else { Mode::Room };
+        let voice = place != PERSONAL;
+        let mode = match () {
+            _ if voice => Mode::Stage,
+            _ if window => Mode::Window,
+            _ => Mode::Room,
+        };
         let mut body = body::body(state.content, &handle.title);
         body.presence(&state.presence);
         body.volume(1.0);
@@ -564,10 +582,18 @@ impl ChatScene {
             drag: None,
             dock: false,
             dock_until: 0,
+            full: false,
             near: false,
         }));
         self.focus.focused = None;
-        self.shell.media_open = false;
+        if voice {
+            // Inside, the call's view is the activity's, as the web goes
+            // back to the channel once the activity plays.
+            self.sync_stage_activity();
+            self.open_call_view();
+        } else {
+            self.shell.media_open = false;
+        }
         self.sync_body();
     }
     /// A request that never reached the worker. True when it was the picker's.
@@ -701,6 +727,11 @@ impl ChatScene {
             .is_some_and(stellarr_client::chat_ops::activities::dock::always);
         self.activity.dock_file = file;
     }
+    /// Whatever changed around a running activity, it hears where it is
+    /// now: after each input, and when the window shows or hides.
+    pub(crate) fn place_activity(&mut self) {
+        self.sync_body();
+    }
     /// The display scale changed, or the window said it for the first time.
     pub fn rescale(&mut self, scale: f32) {
         if self.activity.scale != Some(scale) {
@@ -709,15 +740,35 @@ impl ChatScene {
         }
     }
     /// Tells the body what changed around it: its box, the scale, whether it
-    /// shows. Starts and stops the loading timeout.
+    /// shows. Starts and stops the loading timeout. On the call's stage the
+    /// stage says all three, and which activity it holds is kept here.
     pub(super) fn sync_body(&mut self) {
+        self.sync_stage_activity();
+        self.follow_stage_keys();
+        if self.activity.session.is_none() {
+            return;
+        }
+        let mode = self.activity_mode();
         let area = self.session_parts().map(|p| p.content).unwrap_or_default();
-        let shown = self.activity_mode().is_some_and(|m| m != Mode::Hidden);
-        let scale = self.activity.scale.unwrap_or(1.0);
+        let slot = self.activity.staged.then(|| self.activity_slot()).flatten();
+        let shown = mode.is_some_and(|m| m != Mode::Hidden) && !slot.is_some_and(|k| k.hidden);
+        let scale = slot.map_or(self.activity.scale.unwrap_or(1.0), |k| k.scale);
         let now = self.activity.clock;
+        let always = self.activity.dock_always;
         let Some(s) = self.activity.session.as_mut() else {
             return;
         };
+        // The stage's full screen shows the dock a moment on the way in,
+        // as the activity's own does, unless the activity keeps the edge.
+        let full = mode == Some(Mode::Full);
+        if s.voice() && full != s.full {
+            let held = s.body.holds_edge() && !always;
+            s.dock = full && !held;
+            s.dock_until = if full && !held { now + 2500 } else { 0 };
+            s.near = false;
+            s.focus = None;
+        }
+        s.full = full;
         let before = s.placed;
         if shown && before.is_none_or(|(r, k, _)| (r, k) != (area, scale)) {
             s.body.resize(area, scale);
@@ -746,7 +797,11 @@ impl ChatScene {
         self.activity.picker.is_some() && !self.social.open && !self.gallery_open()
     }
     /// A surface the app draws over the activity takes the input first.
+    /// Over the call's stage only the member menu is drawn.
     pub(super) fn activity_covered(&self, mode: Mode) -> bool {
+        if mode == Mode::Stage {
+            return self.shell.menu.is_some();
+        }
         mode != Mode::Full
             && (self.tools.is_open()
                 || self.appearance.open
@@ -909,6 +964,15 @@ impl ChatScene {
     /// How the running activity shows now, if it shows at all.
     pub(super) fn activity_mode(&self) -> Option<Mode> {
         let s = self.activity.session.as_ref()?;
+        // A call's activity shows only on the call's stage, as the web's
+        // `CallStage` keeps a place for it there. The stage's full screen
+        // is then the activity's alone, as the web's call bar asks it of
+        // the activity's panel.
+        if s.voice() {
+            self.activity_rect()?;
+            let full = self.activity_slot()?.full;
+            return Some(if full { Mode::Full } else { Mode::Stage });
+        }
         // The gallery and the social screen replace the whole scene, full
         // screen included; the call stage keeps a full-screen activity.
         if self.gallery_open() || self.social.open {

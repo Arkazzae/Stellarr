@@ -46,6 +46,9 @@ pub(super) enum Control {
     Tile(usize),
     /// The activity's part of the stage, as a keyboard stop.
     Slot,
+    /// One of the activity's own controls in the call's bar, or in its
+    /// settings and menu over the bar.
+    Act(chat_ops::ActivityPart),
     Grid,
     Strip,
     Unwatch,
@@ -933,9 +936,9 @@ impl ChatScene {
         match c {
             Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
             | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-            | ShareAudio | ConfirmShare | Tile(_) | Slot | Grid | FullStage | Strip | Unwatch
-            | ScreenFull | StopCamera | StopScreen | ShareVolume | SharePreview | ShareStop
-            | MicToggle | SoundToggle => self.media_action(c),
+            | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Grid | FullStage | Strip
+            | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume | SharePreview
+            | ShareStop | MicToggle | SoundToggle => self.media_action(c),
             Call(c) => self.call_action(c),
             Social => {
                 if let Some(voice) = &mut self.voice {
@@ -1493,9 +1496,11 @@ impl ChatScene {
                 Hangup => self.leave_voice(),
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-                | ShareAudio | ConfirmShare | Tile(_) | Slot | Grid | FullStage | Strip
-                | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume | SharePreview
-                | ShareStop | MicToggle | SoundToggle | Call(_) => self.media_action(action),
+                | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Grid | FullStage
+                | Strip | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume
+                | SharePreview | ShareStop | MicToggle | SoundToggle | Call(_) => {
+                    self.media_action(action)
+                }
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}
@@ -1506,5 +1511,5 @@ impl ChatScene {
     }
 }
 mod media;
-pub(crate) use media::{Call, ellipsize};
+pub(crate) use media::{ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize};
 pub(crate) use motion::{SideKey, fade};

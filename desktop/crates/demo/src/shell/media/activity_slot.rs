@@ -28,23 +28,19 @@
 //!   keyboard back to the stage, on the slot's stop, so an activity can
 //!   always be left. The call's own shortcuts stay the call's.
 //! - Full screen. An activity asks for it with `activity_full_screen`; it is
-//!   the stage's full screen, which the window follows. Cinema is the
+//!   the stage's full screen, which the window follows. While the activity
+//!   has the stage, full screen shows the activity alone with its dock, as
+//!   the web's call bar asks it of the activity's panel. Cinema is the
 //!   activity's own flag in `StageActivity`.
 //!
-//! Until an activity view takes this place, the slot shows the activity's
-//! mark and name and takes no input.
+//! The activities view draws the session's body into the slot and takes the
+//! input given to it (`chat_ops::activities::stage`). Without a session, as
+//! in this module's own tests, the slot shows the activity's mark and name.
 use super::*;
 use stellarr_ui::icons::draw as icon;
 
 /// The activity's part of the stage, as the activity needs it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the activities branch drives the slot; delete this once it calls in"
-    )
-)]
 pub(crate) struct ActivitySlot {
     /// Logical pixels from the window's top left.
     pub x: i32,
@@ -59,6 +55,20 @@ pub(crate) struct ActivitySlot {
     pub full: bool,
     /// The activity alone, edge to edge, nobody under it.
     pub cinema: bool,
+}
+
+/// Where the activity's own controls stand: in the call's bar beside the
+/// call's controls, as the web's, or at 920 px and below in a row of their
+/// own over the bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ActivityBar {
+    /// The row, from the stage's left edge to its right.
+    pub row: Rect,
+    /// The call's controls in the row, left and right, which the activity's
+    /// keep clear of; none in a row of their own.
+    pub call: Option<(i32, i32)>,
+    /// The stage's width, by which the web drops words.
+    pub width: u32,
 }
 
 /// Input for the activity. Positions are logical pixels from the slot's
@@ -158,13 +168,6 @@ pub(crate) struct SlotState {
 
 impl ChatScene {
     /// Where the activity is now, or None without one on the stage.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the activities branch drives the slot; delete this once it calls in"
-        )
-    )]
     pub(crate) fn activity_slot(&self) -> Option<ActivitySlot> {
         let a = self.shell.stage.activity.as_ref()?;
         let st = &self.shell.stage.slot;
@@ -183,28 +186,79 @@ impl ChatScene {
     }
 
     /// The activity asks for full screen, or to leave it: the stage's.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the activities branch drives the slot; delete this once it calls in"
-        )
-    )]
     pub(crate) fn activity_full_screen(&mut self, full: bool) {
         if self.activity_rect().is_some() {
             self.shell.stage_full = full;
         }
     }
 
+    /// Where the activity's controls stand while it has the stage and its
+    /// session put it there.
+    pub(crate) fn activity_bar(&self) -> Option<ActivityBar> {
+        let v = self.voice.as_ref()?;
+        let own = self.activity_row(v);
+        if !self.activity_has_controls(v) {
+            return None;
+        }
+        let r = self.stage_rect();
+        let size = self.call_bar_height(r);
+        let top = r.y + r.height as i32 - 10 - size as i32;
+        let row_x = r.x + 16;
+        let row_w = r.width.saturating_sub(32);
+        if own > 0 {
+            let row = Rect::new(row_x, top - own as i32, row_w, own - 8);
+            return Some(ActivityBar {
+                row,
+                call: None,
+                width: r.width,
+            });
+        }
+        let (list, pills, _) = self.bar_layout(v, r);
+        let rects = list.iter().map(|b| b.1).chain(pills);
+        let left = rects.clone().map(|b| b.x).min().unwrap_or(r.x);
+        let right = rects.map(|b| b.x + b.width as i32).max().unwrap_or(r.x);
+        Some(ActivityBar {
+            row: Rect::new(row_x, top, row_w, size),
+            call: Some((left, right)),
+            width: r.width,
+        })
+    }
+
+    /// The activity has the stage, nothing in front of it, and its own
+    /// controls with it.
+    fn activity_has_controls(&self, v: &stellarr_client::voice::Controller) -> bool {
+        self.shell.stage.activity.is_some()
+            && self.activity_staged()
+            && self.stage_panel()
+            && !self.screen_full()
+            && self.stage_focus(v).is_none()
+    }
+
+    /// What the activity's own row takes over the call's bar: none beside
+    /// the call's controls, its 50 px and 8 under them below 920 px.
+    pub(super) fn activity_row(&self, v: &stellarr_client::voice::Controller) -> u32 {
+        if self.activity_has_controls(v) && self.stage_rect().width <= 920 {
+            58
+        } else {
+            0
+        }
+    }
+
+    /// The pointer went onto something drawn over the slot: the activity
+    /// hears it left.
+    pub(crate) fn slot_pointer_left(&mut self) {
+        if std::mem::take(&mut self.shell.stage.slot.over) {
+            self.stage_activity_input(SlotInput::Leave);
+        }
+    }
+
+    /// A press the activity took holds the pointer.
+    pub(crate) fn slot_held(&self) -> bool {
+        self.shell.stage.slot.held
+    }
+
     /// The slot while the activity shows on the stage.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the activities branch drives the slot; delete this once it calls in"
-        )
-    )]
-    pub(super) fn activity_rect(&self) -> Option<Rect> {
+    pub(crate) fn activity_rect(&self) -> Option<Rect> {
         let v = self.voice.as_ref()?;
         if !self.stage_panel() {
             return None;
@@ -212,11 +266,18 @@ impl ChatScene {
         self.stage_layout(v, self.stage_area(v)).activity
     }
 
-    /// Paints the activity into `r`, its part of the stage.
+    /// Paints the activity into `r`, its part of the stage: the session's
+    /// body, or without one its mark and name.
     pub(crate) fn paint_stage_activity(&self, s: &mut Surface, r: Rect) {
         let Some(StageActivity { name, .. }) = &self.shell.stage.activity else {
             return;
         };
+        if self.paint_slot_body(s, r) {
+            if self.shell.media_focus == Some(Slot) {
+                s.border(r, self.slot_radius(), 2, LILAC);
+            }
+            return;
+        }
         s.rounded(r, 14, ROOM);
         s.border(r, 14, 1, LINE);
         let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
@@ -230,14 +291,17 @@ impl ChatScene {
     }
 
     /// Input for the activity, already in its slot. True when it took it.
-    /// The activities view replaces the stand-in below.
     pub(crate) fn stage_activity_input(&mut self, input: SlotInput) -> bool {
-        self.slot_stand_in(input)
+        match self.slot_body_input(&input) {
+            Some(taken) => taken,
+            None => self.slot_stand_in(input),
+        }
     }
     #[cfg(not(test))]
     fn slot_stand_in(&mut self, _input: SlotInput) -> bool {
         false
     }
+    /// This module's tests have no session: what the slot is given is kept.
     #[cfg(test)]
     fn slot_stand_in(&mut self, input: SlotInput) -> bool {
         let st = &mut self.shell.stage.slot;

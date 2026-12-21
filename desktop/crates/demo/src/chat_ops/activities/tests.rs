@@ -4,7 +4,8 @@ use stellarr_client::chat_ops::activities::{
 };
 use stellarr_client::live::{Changes, Page, Read};
 
-const VOICE: &str = "6d7c1c38-5a4e-4b8a-9d0e-0c1f2a3b4c5d";
+/// The voice fixture's first room, which `in_call` joins.
+const VOICE: &str = "Przy ognisku";
 const QUIZ: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
 const BOARD: &str = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const FARM: &str = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
@@ -111,6 +112,24 @@ fn scene(w: u32) -> ChatScene {
     let mut c = ChatScene::connected(w, 760, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
     c.me_id("me".into());
     c
+}
+/// Connected in the voice fixture's first room, as a call's activity needs.
+fn in_call(w: u32) -> ChatScene {
+    let mut c = scene(w);
+    c.voice = Some(stellarr_client::voice::fixture());
+    c.activate(Control::Voice(0));
+    c.voice_update(stellarr_client::voice::Update::Connected(1));
+    c
+}
+/// A stage control pressed, then the body told, as after any event.
+fn stage(c: &mut ChatScene, k: Control) {
+    c.media_action(k);
+    c.sync_body();
+}
+/// Your own activity enlarged into the room column.
+fn enlarge(c: &mut ChatScene) {
+    c.activity.session.as_mut().unwrap().mode = Mode::Room;
+    c.sync_body();
 }
 fn deliver(c: &mut ChatScene, view: View) {
     // Activity results reach the activity whichever channel they came from.
@@ -423,7 +442,7 @@ fn your_own_activity_moves_between_window_room_full_screen_and_background() {
 
 #[test]
 fn the_host_ends_for_everyone_and_others_see_who_hosts() {
-    let mut c = scene(1280);
+    let mut c = in_call(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     let hosting = state(
         Presence {
@@ -435,11 +454,11 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
         board(),
     );
     deliver(&mut c, View::Playing(VOICE.into(), handle, hosting.clone()));
-    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    assert_eq!(c.activity_mode(), Some(Mode::Stage));
     let more = session_target(&c, window::Target::More).unwrap();
     click(&mut c, more);
     assert!(c.handover().contains("Ola"));
-    shot(&c, "room-voice-menu-1280");
+    shot(&c, "stage-voice-menu-1280");
     let end = session_target(&c, window::Target::End).unwrap();
     click(&mut c, end);
     assert!(c.activity.session.as_ref().unwrap().confirm);
@@ -484,7 +503,7 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
 
 #[test]
 fn another_device_and_a_dropped_connection_end_with_their_reason() {
-    let mut c = scene(1280);
+    let mut c = in_call(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
     // Offline, the answers wait.
@@ -504,7 +523,7 @@ fn another_device_and_a_dropped_connection_end_with_their_reason() {
     let choice = choice(&c, 0);
     click(&mut c, choice);
     assert!(rx.try_recv().is_err());
-    shot(&c, "room-voice-offline-1280");
+    shot(&c, "stage-voice-offline-1280");
     // The hub's hint makes the room ask who hosts.
     c.invalidate(Changes {
         activity: true,
@@ -611,7 +630,7 @@ fn covers_and_icons_come_with_the_list() {
 #[test]
 fn the_host_swaps_the_activity_after_a_question() {
     const KOMETA: &str = "8e9f0a1b-2c3d-4e5f-9a0b-1c2d3e4f5a6b";
-    let mut c = scene(1280);
+    let mut c = in_call(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     let hosting = state(
         Presence {
@@ -637,7 +656,7 @@ fn the_host_swaps_the_activity_after_a_question() {
     let change = |c: &mut ChatScene| {
         let more = session_target(c, window::Target::More).unwrap();
         click(c, more);
-        shot(c, "room-voice-change-menu-1280");
+        shot(c, "stage-voice-change-menu-1280");
         let change = session_target(c, window::Target::Change).unwrap();
         click(c, change);
         assert!(matches!(
@@ -714,7 +733,8 @@ fn the_host_swaps_the_activity_after_a_question() {
 fn surfaces_over_the_activity_take_the_input_first() {
     let mut c = scene(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
-    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    enlarge(&mut c);
     assert_eq!(c.activity_mode(), Some(Mode::Room));
     let choice = choice(&c, 1);
     // The appearance settings are drawn over the room: a click and a digit
@@ -753,7 +773,8 @@ fn a_docked_channel_panel_sits_beside_a_room_activity() {
     for (w, docked) in [(1280, true), (1000, false)] {
         let mut c = scene(w);
         let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
-        deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+        deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+        enlarge(&mut c);
         assert_eq!(c.activity_mode(), Some(Mode::Room));
         c.open_channel_panel(1);
         // The dock takes its own column beside the room; the drawer covers
@@ -798,15 +819,13 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
     ];
     for (over, mode, covers) in cases {
         let mut c = scene(1280);
-        let place = if mode == Mode::Window {
-            PERSONAL
-        } else {
-            VOICE
-        };
-        c.open_activities(place.into(), String::new());
+        c.open_activities(PERSONAL.into(), String::new());
         c.take_action();
         let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
-        deliver(&mut c, View::Playing(place.into(), handle, playing()));
+        deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+        if mode == Mode::Room {
+            enlarge(&mut c);
+        }
         assert_eq!(c.activity_mode(), Some(mode), "{over:?}");
         match over {
             Over::Format => c.shell.format = true,
@@ -1025,7 +1044,10 @@ fn install(c: &mut ChatScene, stops: usize, ready: bool) -> Log {
 fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     let mut c = scene(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
-    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    let maximize = session_target(&c, window::Target::Maximize).unwrap();
+    click(&mut c, maximize);
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
     let log = install(&mut c, 2, true);
     let content = c.session_parts().unwrap().content;
     let size = |scale: &str| format!("resize {}x{} @{scale}", content.width, content.height);
@@ -1040,6 +1062,8 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     let show = session_target(&c, window::Target::Show).unwrap();
     click(&mut c, show);
     assert_eq!(log.last("shown"), Some("shown true".into()));
+    let maximize = session_target(&c, window::Target::Maximize).unwrap();
+    click(&mut c, maximize);
     // The bar mutes it; the settings set its level and unmute it.
     let sound = session_target(&c, window::Target::Sound).unwrap();
     click(&mut c, sound);
@@ -1099,11 +1123,10 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
 fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
     use accesskit::Role;
     use window::Target as T;
-    let mut c = scene(1280);
-    c.voice = Some(stellarr_client::voice::fixture());
+    let mut c = in_call(1280);
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
-    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    assert_eq!(c.activity_mode(), Some(Mode::Stage));
     let settings = session_target(&c, T::Settings).unwrap();
     click(&mut c, settings);
     // The web client's rows in its order, inside the box and on screen.
@@ -1164,11 +1187,12 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
     assert!(c.activity.dock_always && c.activity.session.as_ref().unwrap().settings);
     press(&mut c, "Zawsze wysuwaj dok przy krawędzi");
     assert!(!c.activity.dock_always);
-    // The voice settings take the screen, over the activity.
+    // The call's sound settings take the stage, as from the call's own
+    // panels; the activity runs on out of sight until they close.
     let voice = session_target(&c, T::VoiceSettings).unwrap();
     click(&mut c, voice);
-    assert!(c.appearance.open && !c.activity.session.as_ref().unwrap().settings);
-    assert!(c.activity_covered(Mode::Room));
+    assert!(c.shell.sound_page.is_some() && !c.activity.session.as_ref().unwrap().settings);
+    assert!(c.activity_slot().unwrap().hidden && c.activity.session.is_some());
     // Your own window has no call: only the game's sound and the rest.
     let mut c = scene(1280);
     c.voice = Some(stellarr_client::voice::fixture());
@@ -1199,7 +1223,11 @@ fn the_call_volume_is_kept_at_once_and_alone() {
     voice.tune(0, true);
     let pending = voice.parameter(0);
     assert_eq!(pending, "+1 dB");
+    // Its rooms, to be in a call there.
+    voice.rooms = std::mem::take(&mut stellarr_client::voice::fixture().rooms);
     c.voice = Some(voice);
+    c.activate(Control::Voice(0));
+    c.voice_update(stellarr_client::voice::Update::Connected(1));
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
     let settings = session_target(&c, window::Target::Settings).unwrap();
@@ -1334,7 +1362,7 @@ fn loading_waits_for_the_body_then_a_failure_offers_a_reload() {
 
 #[test]
 fn the_app_says_when_the_room_is_out_of_reach_over_any_body() {
-    let mut c = scene(1280);
+    let mut c = in_call(1280);
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
     install(&mut c, 1, true);
@@ -1351,8 +1379,9 @@ fn the_app_says_when_the_room_is_out_of_reach_over_any_body() {
         ChatScene::status_line(s),
         Some(("wifi", web!("activities.reconnecting")))
     );
-    let full = session_target(&c, window::Target::Full).unwrap();
-    click(&mut c, full);
+    shot(&c, "stage-offline-1280");
+    stage(&mut c, Control::FullStage);
+    assert_eq!(c.activity_mode(), Some(Mode::Full));
     shot(&c, "full-offline-1280");
     let warned = Presence {
         warning: Some("Ktoś odpowiedział wcześniej."),
@@ -1426,7 +1455,7 @@ fn screen_readers_read_the_picker_and_the_swap_question() {
     assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())));
     // The host's change: the running card goes back, another asks first.
     const KOMETA: &str = "8e9f0a1b-2c3d-4e5f-9a0b-1c2d3e4f5a6b";
-    let mut c = scene(1280);
+    let mut c = in_call(1280);
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     let hosting = Presence {
         host: true,
@@ -1472,9 +1501,9 @@ fn screen_readers_read_the_picker_and_the_swap_question() {
 }
 
 #[test]
-fn screen_readers_read_and_press_a_room_activity_and_its_bar() {
+fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
     use accesskit::Role;
-    let mut c = scene(1280);
+    let mut c = in_call(1280);
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     let hosting = Presence {
         host: true,
@@ -1486,27 +1515,33 @@ fn screen_readers_read_and_press_a_room_activity_and_its_bar() {
         &mut c,
         View::Playing(VOICE.into(), handle, state(hosting, board())),
     );
-    // The activity takes the room's place; the channels stay beside it.
+    // The stage's stop names the activity; what it says is read after it,
+    // and nothing of the chat under the stage.
     let tree = read(&c);
-    let frame = tree.items.iter().find(|i| i.node.role() == Role::Region);
-    assert_eq!(frame.unwrap().node.label(), Some("Orbita"));
+    let slot = tree.items.iter().find(|i| i.node.label() == Some("Orbita"));
+    assert_eq!(slot.unwrap().node.role(), Role::Button);
+    assert!(tree.items.iter().all(|i| i.node.role() != Role::Region));
     let says =
         |c: &ChatScene, words: &str| read(c).items.iter().any(|i| i.node.value() == Some(words));
     assert!(says(&c, "Jak długo światło ze Słońca leci na Ziemię?"));
     assert!(says(&c, "Orbita, wynik 1 z 4"));
-    assert!(named(&c, "ogólny"));
+    assert!(!named(&c, "ogólny"));
     assert!(
         tree.items
             .iter()
             .all(|i| i.node.role() != Role::MultilineTextInput)
     );
     assert!(named(&c, "Wyjdź z aktywności"));
-    // An answer is pressed like any button.
+    // An answer is pressed like any button: the stage gives the activity
+    // the keyboard.
     press(&mut c, "Około 8 minut");
     assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
+    assert!(c.shell.stage.slot.keys);
     assert_eq!(focused(&c).as_deref(), Some("Około 8 minut"));
     // The host's menu, then the question before ending.
     press(&mut c, "Więcej");
+    assert!(!c.shell.stage.slot.keys);
+    assert_eq!(focused(&c).as_deref(), Some("Więcej"));
     assert!(named(&c, "Zmień aktywność"));
     assert!(says(&c, &c.handover()));
     press(&mut c, "Zakończ dla wszystkich");
@@ -1516,24 +1551,20 @@ fn screen_readers_read_and_press_a_room_activity_and_its_bar() {
     assert_eq!(focused(&c).as_deref(), Some("Anuluj"));
     press(&mut c, "Anuluj");
     assert!(!c.activity.session.as_ref().unwrap().confirm);
-    // Settings: the game's sound as a slider and a switch.
+    // Settings: the game's sound as a slider and a switch, the call's
+    // volume, the dock's rule and the voice settings.
     press(&mut c, "Ustawienia aktywności");
     let tree = read(&c);
     let slider = tree.items.iter().find(|i| i.node.role() == Role::Slider);
     assert_eq!(slider.unwrap().node.numeric_value(), Some(100.));
     press(&mut c, "Wycisz dźwięk gry");
     assert!(c.activity.session.as_ref().unwrap().muted);
-    // The dock's rule and the voice settings; no call volume without a
-    // voice connection to set it on.
     assert!(named(&c, "Zawsze wysuwaj dok przy krawędzi"));
     assert!(named(&c, "Ustawienia głosu i wideo"));
-    assert!(!named(&c, "Głośność rozmowy"));
-    // Something drawn over the activity hides it, and the chat is not read
-    // through it either.
-    c.appearance.open = true;
-    assert!(!named(&c, "Orbita"));
-    c.appearance.open = false;
-    assert!(named(&c, "Orbita"));
+    assert!(named(&c, "Głośność rozmowy"));
+    // Out of view it is not read.
+    stage(&mut c, Control::Media);
+    assert!(!named(&c, "Wyjdź z aktywności"));
 }
 
 #[test]
@@ -1583,10 +1614,215 @@ fn screen_readers_read_a_window_the_pill_and_full_screen() {
     // A name that looks like an address is not read.
     let mut c = scene(1280);
     let (handle, _rx) = Handle::fixture("room-2", QUIZ, "orbita.example.com");
-    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     let tree = read(&c);
     let frame = tree.items.iter().find(|i| i.node.role() == Role::Region);
     assert_eq!(frame.unwrap().node.label(), Some("Ukryto"));
+}
+
+/// The slot the stage keeps for the activity, as a box.
+fn slot_rect(c: &ChatScene) -> Rect {
+    let k = c.activity_slot().unwrap();
+    Rect::new(k.x, k.y, k.width, k.height)
+}
+
+#[test]
+fn a_call_activity_takes_the_stage_with_its_controls_in_the_bar() {
+    use window::Target as T;
+    for w in [1280, 1000, 860, 380] {
+        let mut c = in_call(w);
+        c.voice.as_mut().unwrap().fixture_crowd(3, 0);
+        let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+        let hosting = Presence {
+            host: true,
+            ..people()
+        };
+        deliver(
+            &mut c,
+            View::Playing(VOICE.into(), handle, state(hosting, board())),
+        );
+        // Launching or joining opens the call's view with the activity on
+        // its stage, the people in a row under it.
+        assert!(c.stage_panel(), "{w}");
+        assert_eq!(c.activity_mode(), Some(Mode::Stage), "{w}");
+        let k = c.activity_slot().unwrap();
+        assert!(!k.hidden && !k.full && !k.cinema, "{w}");
+        let slot = slot_rect(&c);
+        assert_eq!(c.session_parts().unwrap().content, slot);
+        // Inside an activity the bar has no way to pick one.
+        let buttons = c.media_buttons();
+        assert!(
+            !buttons.iter().any(|b| b.0 == Control::Tune(26, true)),
+            "{w}"
+        );
+        // What it is and its tools at the bar's left, the way out and the
+        // host's menu at its right end: on screen, off the slot, clear of
+        // the call's controls, in a row of their own at 920 px and below.
+        let bar = c.activity_bar().unwrap();
+        assert_eq!(bar.call.is_none(), c.geometry.w - 48 <= 920, "{w}");
+        let hang = buttons.iter().find(|b| b.0 == Control::Hangup).unwrap().1;
+        let parts = c.session_parts().unwrap();
+        let own: Vec<_> = parts
+            .targets
+            .iter()
+            .filter(|(t, _)| matches!(t, T::Sound | T::Settings | T::Leave | T::More))
+            .collect();
+        for t in [T::Settings, T::Leave, T::More] {
+            assert!(own.iter().any(|(k, _)| *k == t), "{w} {t:?}");
+        }
+        for (t, r) in &own {
+            assert!(r.x >= 0 && r.x + r.width as i32 <= w as i32, "{w} {t:?}");
+            assert!(r.intersection(slot).is_none(), "{w} {t:?}");
+            match bar.call {
+                Some((l, e)) => assert!(r.x + r.width as i32 <= l || r.x >= e, "{w} {t:?}"),
+                None => assert!(r.y + r.height as i32 <= hang.y, "{w} {t:?}"),
+            }
+            for (u, other) in &own {
+                assert!(
+                    t == u || r.intersection(*other).is_none(),
+                    "{w} {t:?} {u:?}"
+                );
+            }
+        }
+        if let Some(id) = parts.identity {
+            assert!(own.iter().all(|(_, r)| r.intersection(id).is_none()), "{w}");
+        }
+        shot(&c, &format!("stage-{w}"));
+    }
+}
+
+#[test]
+fn a_call_activity_runs_on_out_of_sight_and_leaves_with_the_call() {
+    let mut c = in_call(1280);
+    c.voice.as_mut().unwrap().fixture_crowd(3, 0);
+    let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    let log = install(&mut c, 2, true);
+    let size = |r: Rect, scale: &str| format!("resize {}x{} @{scale}", r.width, r.height);
+    assert!(log.has(&size(slot_rect(&c), "1")) && log.has("shown true"));
+    // The window's scale reaches the body with the slot.
+    c.stage_visibility(false, 2.);
+    assert!(log.has(&size(slot_rect(&c), "2")));
+    // A screen takes the stage: the activity runs on out of sight.
+    stage(&mut c, Control::Tile(0));
+    assert!(c.activity_slot().unwrap().hidden);
+    assert_eq!(log.last("shown"), Some("shown false".into()));
+    let n = c.voice.as_ref().unwrap().tiles().len();
+    stage(&mut c, Control::Tile(n));
+    assert_eq!(log.last("shown"), Some("shown true".into()));
+    // A hidden window hides it too.
+    c.stage_visibility(true, 2.);
+    assert_eq!(log.last("shown"), Some("shown false".into()));
+    c.stage_visibility(false, 2.);
+    assert_eq!(log.last("shown"), Some("shown true".into()));
+    // Off the call's view it goes on.
+    stage(&mut c, Control::Media);
+    assert!(!c.stage_panel() && c.activity.session.is_some());
+    assert_eq!(log.last("shown"), Some("shown false".into()));
+    c.activate(Control::Call(crate::shell::Call::Status));
+    c.sync_body();
+    assert!(c.stage_panel());
+    assert_eq!(log.last("shown"), Some("shown true".into()));
+    // Leaving the call leaves its activity.
+    c.event(Event::Key(Key::VoiceLeave), 0);
+    assert!(c.activity.session.is_none());
+    assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
+    assert!(c.shell.stage.activity.is_none());
+}
+
+#[test]
+fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
+    use window::Target as T;
+    let mut c = in_call(1280);
+    let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    // The quiz answers from the stage, and from the keyboard once a press
+    // gave it that.
+    let pick = choice(&c, 1);
+    click(&mut c, pick);
+    assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
+    assert!(c.shell.stage.slot.keys);
+    shot(&c, "stage-quiz-1280");
+    // A body sees the input at the place it has in the window.
+    let log = install(&mut c, 2, true);
+    let slot = slot_rect(&c);
+    let (x, y) = (slot.x + 40, slot.y + 30);
+    c.event(Event::Move(x, y), 0);
+    assert!(log.has(&format!("input Move({x}, {y})")));
+    c.event(Event::Text("x".into()), 0);
+    assert!(log.has("input Text(\"x\")"));
+    // Tab moves within it; Escape never reaches it and gives the stage
+    // the keyboard back on the slot's stop.
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(log.last("focus"), Some("focus Some(0)".into()));
+    assert_eq!(c.activity.session.as_ref().unwrap().focus, Some(T::Body));
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.shell.stage.slot.keys && c.shell.media_focus == Some(Control::Slot));
+    assert!(!log.has("input Key(Escape)") && c.stage_panel());
+    assert_ne!(c.activity.session.as_ref().unwrap().focus, Some(T::Body));
+    // From the slot Tab reaches its tools before the call's controls, and
+    // its way out after them.
+    let order: Vec<_> = c.media_buttons().into_iter().map(|b| b.0).collect();
+    let at = |k: Control| order.iter().position(|c| *c == k).unwrap();
+    let part = |t: T| Control::Act(ActivityPart(t));
+    assert!(at(Control::Slot) < at(part(T::Sound)));
+    assert!(at(part(T::Settings)) < at(Control::MicToggle));
+    assert!(at(Control::Hangup) < at(part(T::Leave)));
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.shell.media_focus, Some(part(T::Sound)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.activity.session.as_ref().unwrap().muted);
+    assert_eq!(log.last("volume"), Some("volume 0".into()));
+    c.event(Event::Tab { reverse: false }, 0);
+    c.event(Event::Text(" ".into()), 0);
+    assert!(c.activity.session.as_ref().unwrap().settings);
+    // The settings' rows follow it; the arrows set the game's level.
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.shell.media_focus, Some(part(T::Volume)));
+    c.event(Event::Key(Key::Left), 0);
+    assert_eq!(c.activity.session.as_ref().unwrap().volume, 95);
+    shot(&c, "stage-settings-1280");
+    // Escape closes them first, back on their button.
+    c.event(Event::Key(Key::Escape), 0);
+    let s = c.activity.session.as_ref().unwrap();
+    assert!(!s.settings && c.stage_panel());
+    assert_eq!(c.shell.media_focus, Some(part(T::Settings)));
+    // The way out, by the pointer.
+    let leave = session_target(&c, T::Leave).unwrap();
+    click(&mut c, leave);
+    assert!(c.activity.session.is_none() && c.stage_panel());
+    assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
+}
+
+#[test]
+fn full_screen_gives_the_activity_the_stage() {
+    let mut c = in_call(1280);
+    c.voice.as_mut().unwrap().fixture_crowd(3, 0);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    // Full screen is the activity's alone with its dock; the window
+    // follows the stage.
+    let log = install(&mut c, 1, true);
+    let full = c
+        .media_buttons()
+        .into_iter()
+        .find(|b| b.0 == Control::FullStage);
+    click(&mut c, full.unwrap().1);
+    assert_eq!(c.activity_mode(), Some(Mode::Full));
+    assert!(c.stage_fullscreen());
+    let g = (c.geometry.w, c.geometry.h);
+    assert!(log.has(&format!("resize {}x{} @1", g.0, g.1)));
+    assert!(c.activity.session.as_ref().unwrap().dock);
+    shot(&c, "stage-full-1280");
+    // Escape and the dock's way back both return to the stage.
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.activity_mode(), Some(Mode::Stage));
+    assert!(!c.stage_fullscreen() && c.stage_panel());
+    stage(&mut c, Control::FullStage);
+    let exit = session_target(&c, window::Target::Exit).unwrap();
+    click(&mut c, exit);
+    assert_eq!(c.activity_mode(), Some(Mode::Stage));
+    assert!(!c.stage_fullscreen());
 }
 
 #[test]

@@ -74,10 +74,10 @@ impl Target {
 pub(super) struct Parts {
     pub(super) frame: Rect,
     pub(super) content: Rect,
-    bar: Option<Rect>,
-    foot: Option<Rect>,
+    pub(super) bar: Option<Rect>,
+    pub(super) foot: Option<Rect>,
     pub(super) dock: Option<Rect>,
-    identity: Option<Rect>,
+    pub(super) identity: Option<Rect>,
     /// The host's menu, over the bar.
     pub(super) menu: Option<Rect>,
     /// The settings, over the bar.
@@ -292,6 +292,7 @@ impl ChatScene {
                     targets,
                 }
             }
+            Mode::Stage => self.stage_parts(s, targets),
             Mode::Full => {
                 let frame = Rect::new(0, 0, g.w, g.h);
                 let dock = s.dock.then(|| {
@@ -567,12 +568,12 @@ impl ChatScene {
         match hit {
             Some(Target::Body) => Some(s.body.cursor(parts.content, xy)),
             Some(_) => Some(Cursor::Pointer),
-            None if inside || s.mode == Mode::Full => Some(Cursor::Default),
+            None if inside || self.activity_mode() == Some(Mode::Full) => Some(Cursor::Default),
             None => None,
         }
     }
     /// Over the host's menu or the settings, which stand out of the frame.
-    fn activity_popup(parts: &Parts, (x, y): (i32, i32)) -> bool {
+    pub(super) fn activity_popup(parts: &Parts, (x, y): (i32, i32)) -> bool {
         parts.menu.is_some_and(|m| m.contains(x, y))
             || parts.settings.is_some_and(|m| m.contains(x, y))
     }
@@ -620,6 +621,11 @@ impl ChatScene {
         }
         if self.activity_covered(mode) {
             return false;
+        }
+        // On the stage the stage hands the body its input; this view takes
+        // only what its own controls there are given.
+        if mode == Mode::Stage {
+            return self.stage_controls_event(event, now);
         }
         let parts = self.session_parts().unwrap();
         let pointer = match event {
@@ -778,7 +784,7 @@ impl ChatScene {
             // Esc is the app's, whatever runs inside.
             Event::Key(Key::Escape) => {
                 if mode == Mode::Full {
-                    s.mode = s.before;
+                    fire = Some(Target::Exit);
                 } else if s.settings {
                     s.settings = false;
                     s.focus = Some(Target::Settings);
@@ -901,7 +907,8 @@ impl ChatScene {
             self.change_activity();
             return;
         }
-        // The voice settings take the screen: full screen ends first.
+        // The call's sound settings take the stage, as from the call's own
+        // panels; the activity runs on out of sight. Full screen ends first.
         if t == Target::VoiceSettings {
             if let Some(s) = self.activity.session.as_mut() {
                 s.settings = false;
@@ -909,7 +916,16 @@ impl ChatScene {
                     s.mode = s.before;
                 }
             }
-            self.open_voice_settings();
+            self.activity_full_screen(false);
+            self.more_settings(0);
+            return;
+        }
+        // A call's activity is full screen with the stage, which the window
+        // follows; the web's call bar asks it of the activity's panel.
+        if matches!(t, Target::Full | Target::Exit)
+            && self.activity.session.as_ref().is_some_and(|s| s.voice())
+        {
+            self.activity_full_screen(t == Target::Full);
             return;
         }
         let wide = self.geometry.w >= 768;
@@ -1019,8 +1035,9 @@ impl ChatScene {
         };
         let f = parts.frame;
         let backdrop = session.body.backdrop();
-        match session.mode {
-            Mode::Full => {
+        let mode = self.activity_mode();
+        match mode {
+            Some(Mode::Full) => {
                 s.fill(f, backdrop);
             }
             _ if parts.bar.is_some() => {
@@ -1033,7 +1050,7 @@ impl ChatScene {
             }
             _ => s.fill(f, ROOM),
         }
-        if parts.bar.is_none() && session.mode != Mode::Full {
+        if parts.bar.is_none() && mode != Some(Mode::Full) {
             s.rounded(parts.content, 10, backdrop);
         } else if let Some(bar) = parts.bar {
             s.with_clip(parts.content, |s| {
@@ -1080,21 +1097,7 @@ impl ChatScene {
             );
             s.border(f, 12, 1, LINE);
         }
-        // The window, the bar and the dock know nothing of what is inside;
-        // only the body draws it, and only once it can be used.
-        match &parts.card {
-            None => {
-                let over = self.pointer.filter(|_| hover == Some(Target::Body));
-                let keyed = session.focused && session.focus == Some(Target::Body);
-                s.with_clip(parts.content, |s| {
-                    session.body.paint(s, parts.content, over, keyed)
-                });
-            }
-            Some((r, lines)) => self.paint_content_card(s, *r, lines, &parts, &lit, &focus),
-        }
-        if let Some((name, text)) = Self::status_line(session) {
-            paint_status(s, parts.content, name, text);
-        }
+        self.paint_content(s, &parts, hover);
         // The dock goes under its own buttons.
         if let Some(d) = parts.dock {
             s.rounded(
@@ -1105,7 +1108,38 @@ impl ChatScene {
             s.rounded(d, 18, OVER);
             s.border(d, 18, 1, LINE);
         }
+        self.paint_tools(s, &parts, session, &lit, &focus);
+        if let Some(foot) = parts.foot {
+            self.paint_foot(s, foot, &parts, session, &lit);
+        }
+        if parts.dock.is_some() {
+            let r = parts
+                .targets
+                .iter()
+                .find(|(t, _)| *t == Target::Leave)
+                .unwrap()
+                .1;
+            if lit(Target::Leave) {
+                s.rounded(r, 12, DANGER_SOFT)
+            }
+            icon(s, "signout", r.x + 11, r.y + 11, 18, RED);
+            focus(s, Target::Leave, r, 12);
+        }
+        if let Some(r) = parts.settings {
+            self.paint_settings(s, r, &parts, session, &lit, &focus);
+        }
+    }
+    /// The icons among the targets: the window's buttons and the tools.
+    pub(super) fn paint_tools(
+        &self,
+        s: &mut Surface,
+        parts: &Parts,
+        session: &Session,
+        lit: &dyn Fn(Target) -> bool,
+        focus: &dyn Fn(&mut Surface, Target, Rect, u32),
+    ) {
         let hover_bg = if parts.dock.is_some() { SOFT } else { OVER };
+        let radius = if parts.bar.is_some() { 6 } else { 12 };
         for (t, r) in &parts.targets {
             let name = match t {
                 Target::Minimize | Target::Hide => "minimize",
@@ -1119,7 +1153,6 @@ impl ChatScene {
                 Target::Sound => "sound",
                 _ => continue,
             };
-            let radius = if parts.bar.is_some() { 6 } else { 12 };
             let on = *t == Target::Settings && session.settings;
             if lit(*t) || on {
                 s.rounded(*r, radius, hover_bg)
@@ -1142,24 +1175,31 @@ impl ChatScene {
             );
             focus(s, *t, *r, radius);
         }
-        if let Some(foot) = parts.foot {
-            self.paint_foot(s, foot, &parts, session, &lit);
-        }
-        if parts.dock.is_some() {
-            let r = parts
-                .targets
-                .iter()
-                .find(|(t, _)| *t == Target::Leave)
-                .unwrap()
-                .1;
-            if lit(Target::Leave) {
-                s.rounded(r, 12, DANGER_SOFT)
+    }
+    /// What fills the content: the body, or the card over loading or a
+    /// failure, and the line about the room over either. The window, the
+    /// bar, the dock and the stage know nothing of what is inside; only the
+    /// body draws it, and only once it can be used.
+    pub(super) fn paint_content(&self, s: &mut Surface, parts: &Parts, hover: Option<Target>) {
+        let session = self.activity.session.as_ref().unwrap();
+        let lit = |t: Target| hover == Some(t) || (session.focused && session.focus == Some(t));
+        let focus = |s: &mut Surface, t: Target, r: Rect, radius: u32| {
+            if session.focused && session.focus == Some(t) {
+                s.border(r, radius, 2, LILAC)
             }
-            icon(s, "signout", r.x + 11, r.y + 11, 18, RED);
-            focus(s, Target::Leave, r, 12);
+        };
+        match &parts.card {
+            None => {
+                let over = self.pointer.filter(|_| hover == Some(Target::Body));
+                let keyed = session.focused && session.focus == Some(Target::Body);
+                s.with_clip(parts.content, |s| {
+                    session.body.paint(s, parts.content, over, keyed)
+                });
+            }
+            Some((r, lines)) => self.paint_content_card(s, *r, lines, parts, &lit, &focus),
         }
-        if let Some(r) = parts.settings {
-            self.paint_settings(s, r, &parts, session, &lit, &focus);
+        if let Some((name, text)) = Self::status_line(session) {
+            paint_status(s, parts.content, name, text);
         }
     }
     fn paint_content_card(
@@ -1205,7 +1245,7 @@ impl ChatScene {
             focus(s, *t, *b, 10);
         }
     }
-    fn paint_settings(
+    pub(super) fn paint_settings(
         &self,
         s: &mut Surface,
         r: Rect,
@@ -1328,7 +1368,7 @@ impl ChatScene {
             item(s, Target::VoiceSettings, row, "gear", label);
         }
     }
-    fn paint_foot(
+    pub(super) fn paint_foot(
         &self,
         s: &mut Surface,
         foot: Rect,
@@ -1336,7 +1376,14 @@ impl ChatScene {
         session: &Session,
         lit: &dyn Fn(Target) -> bool,
     ) {
-        let narrow = foot.width < 640;
+        // On the stage the web drops words by the stage's width; the room's
+        // bar has its own rule and a line before the way out.
+        let stage = self.activity_mode() == Some(Mode::Stage);
+        let (second, word) = if stage {
+            self.stage_words()
+        } else {
+            (foot.width >= 640, foot.width >= 640)
+        };
         if let Some(r) = parts.identity.filter(|r| r.width >= 50) {
             let line = Self::identity_line(session);
             s.rounded(r, 16, OVER);
@@ -1350,11 +1397,13 @@ impl ChatScene {
                 34,
             );
             let end = r.x + r.width as i32 - 12;
-            if narrow {
-                view::label(s, r.x + 51, r.y + 16, end, &session.handle.title, 14, INK);
-            } else {
+            // Narrower than a word, the mark is alone.
+            let words = end - (r.x + 51) >= 12;
+            if words && second {
                 view::label(s, r.x + 51, r.y + 8, end, &session.handle.title, 14, INK);
                 view::label(s, r.x + 51, r.y + 27, end, &line, 12, DIM);
+            } else if words {
+                view::label(s, r.x + 51, r.y + 16, end, &session.handle.title, 14, INK);
             }
         }
         let leave = parts
@@ -1368,7 +1417,9 @@ impl ChatScene {
             .iter()
             .find(|(t, _)| *t == Target::More)
             .map(|(_, r)| *r);
-        s.fill(Rect::new(leave.x - 7, foot.y + 25, 1, 24), LINE);
+        if !stage {
+            s.fill(Rect::new(leave.x - 7, foot.y + 25, 1, 24), LINE);
+        }
         let pill = Rect::new(
             leave.x,
             leave.y,
@@ -1390,7 +1441,7 @@ impl ChatScene {
             icon(s, "caretUp", m.x + 8, m.y + 16, 12, RED);
         }
         icon(s, "signout", leave.x + 14, leave.y + 14, 16, RED);
-        if !narrow {
+        if word {
             draw(s, leave.x + 37, leave.y + 13, leave_label(session), 13, RED);
         }
         if session.focused && session.focus == Some(Target::Leave) {
@@ -1567,19 +1618,19 @@ fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
     }
 }
 /// The volume a point on the slider stands for.
-fn volume_at(track: Rect, x: i32) -> u8 {
+pub(super) fn volume_at(track: Rect, x: i32) -> u8 {
     ((x - track.x).clamp(0, track.width as i32) as u32 * 100 / track.width.max(1)) as u8
 }
 /// The call's volume is kept at once, as the web keeps it; the voice
 /// settings' other unsaved changes stay unsaved.
-fn keep_call_volume(voice: &mut Option<Controller>) {
+pub(super) fn keep_call_volume(voice: &mut Option<Controller>) {
     if let Some(v) = voice {
         v.save_output_volume()
     }
 }
 /// Sets what a slider stands for: the game's volume, or the call's, which
 /// is the voice settings' own.
-fn slide(s: &mut Session, voice: &mut Option<Controller>, t: Target, level: u8) {
+pub(super) fn slide(s: &mut Session, voice: &mut Option<Controller>, t: Target, level: u8) {
     match t {
         Target::Volume => set_volume(s, level),
         _ => {

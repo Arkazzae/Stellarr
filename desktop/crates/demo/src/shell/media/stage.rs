@@ -30,8 +30,13 @@ impl ChatScene {
     /// What the window says each frame: whether it is hidden, and its
     /// device pixels per logical pixel, which the activity's slot passes on.
     pub fn stage_visibility(&mut self, hidden: bool, scale: f64) {
+        let slot = &self.shell.stage.slot;
+        let changed = slot.window_hidden != hidden || slot.scale != scale as f32;
         self.shell.stage.slot.window_hidden = hidden;
         self.shell.stage.slot.scale = scale as f32;
+        if changed {
+            self.place_activity();
+        }
         let obscured = hidden || !self.stage_panel();
         if let Some(v) = &mut self.voice {
             v.stage_hidden(obscured)
@@ -60,13 +65,17 @@ impl ChatScene {
     }
     /// The tiles' part of the stage: under the title, over the hint and the
     /// bar. A screen in full screen has the whole window.
-    pub(super) fn stage_area(&self, _v: &Controller) -> Rect {
+    pub(super) fn stage_area(&self, v: &Controller) -> Rect {
         if self.screen_full() {
             return Rect::new(0, 0, self.geometry.w, self.geometry.h);
         }
         let r = self.stage_rect();
-        // The bar 10 px over the edge, the hint over it.
-        let below = 10 + self.call_bar_height(r) + if r.width > 540 { 28 } else { 26 };
+        // The bar 10 px over the edge, the activity's own row over it when
+        // it has one, and the hint over that.
+        let below = 10
+            + self.call_bar_height(r)
+            + self.activity_row(v)
+            + if r.width > 540 { 28 } else { 26 };
         Rect::new(
             r.x + 10,
             r.y + 44,
@@ -85,7 +94,12 @@ impl ChatScene {
         let r = self.stage_rect();
         let (panel, bar) = self.call_bar(v, r);
         buttons.splice(0..0, panel);
+        // The activity's own controls, in the bar's order on the web: what
+        // it is and its tools before the call's, the way out after them.
+        let (first, last) = self.activity_stops();
+        buttons.extend(first);
         buttons.extend(bar);
+        buttons.extend(last);
         let mut end = r.x + r.width as i32 - 8;
         let mut header = |c, title, w: u32| {
             end -= w as i32;
@@ -189,7 +203,8 @@ impl ChatScene {
             if hot {
                 hint = title.into()
             }
-            if bar::bar_control(c) {
+            // The bar and the activity paint theirs.
+            if bar::bar_control(c) || matches!(c, Act(_)) {
                 continue;
             }
             let glyph = match c {
@@ -247,7 +262,10 @@ impl ChatScene {
                 );
             }
         }
-        let over = 10 + self.call_bar_height(r) + if r.width > 540 { 18 } else { 16 };
+        let over = 10
+            + self.call_bar_height(r)
+            + self.activity_row(v)
+            + if r.width > 540 { 18 } else { 16 };
         let top = r.y + r.height as i32 - over as i32;
         label(
             s,

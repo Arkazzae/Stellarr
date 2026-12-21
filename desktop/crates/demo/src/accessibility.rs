@@ -330,9 +330,13 @@ impl ChatScene {
         if layer == ActivityLayer::Alone {
             return self.accessible_activity(tree);
         }
-        // The stage is drawn over everything but an incoming call.
+        // The stage is drawn over everything but an incoming call, the
+        // call's activity on it included.
         if self.stage_panel() && self.banner().is_none() {
             self.accessible_stage(tree);
+            if layer == ActivityLayer::Stage {
+                self.accessible_activity(tree);
+            }
             return;
         }
         // The sheet is in front when its events reach it and nothing drawn

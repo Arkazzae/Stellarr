@@ -45,6 +45,8 @@ pub(crate) enum Layer {
     Room,
     /// A window or the pill over the chat, read with it.
     Beside,
+    /// On the call's stage, read after the stage, whose stop names it.
+    Stage,
 }
 
 pub(super) fn public(text: &str) -> &str {
@@ -130,6 +132,8 @@ impl ChatScene {
             Layer::Alone
         } else if self.activity_covered(mode) {
             Layer::Off
+        } else if mode == Mode::Stage {
+            Layer::Stage
         } else if mode == Mode::Room {
             Layer::Room
         } else {
@@ -217,6 +221,12 @@ impl ChatScene {
         if mode == Mode::Full && t.docked() {
             s.dock = true;
         }
+        // On the stage the stage's keyboard is on the control's stop; the
+        // question before ending keeps its own.
+        if mode == Mode::Stage && !s.confirm {
+            self.shell.media_focus = Some(Control::Act(super::ActivityPart(t)));
+            self.shell.stage.slot.keys = false;
+        }
         true
     }
     fn focus_inside(&mut self, k: usize) -> bool {
@@ -232,17 +242,25 @@ impl ChatScene {
         }
         s.focused = true;
         s.focus = Some(Bar::Body);
+        // On the stage the stage gives the activity the keyboard.
+        if self.activity_mode() == Some(Mode::Stage) {
+            self.shell.stage.slot.keys = true;
+            self.shell.media_focus = None;
+        }
         true
     }
 
     fn accessible_session(&self, tree: &mut Snapshot, s: &Session, mode: Mode, parts: &Parts) {
         let title = public(&s.handle.title);
         let mut lines = Lines::default();
-        if mode != Mode::Hidden {
+        // On the stage the stage's own stop names the activity's part.
+        if mode != Mode::Stage && mode != Mode::Hidden {
             let frame = holder(tree, At::Frame, parts.frame, Role::Region, title);
             if mode == Mode::Room {
                 frame.set_description(public(&Self::identity_line(s)));
             }
+        }
+        if mode != Mode::Hidden {
             if let Some((_, words)) = Self::status_line(s) {
                 status(tree, At::Status, parts.content, words, Live::Polite);
             }

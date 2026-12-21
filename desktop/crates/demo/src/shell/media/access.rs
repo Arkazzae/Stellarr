@@ -376,6 +376,8 @@ impl ChatScene {
                     let label = tr_fmt!("Głośność: {}", "Volume: {}", "Lautstärke: {}", name);
                     (label, Some("volume".into()))
                 }
+                // The activity names its own controls; see its view.
+                Act(_) => continue,
                 _ if title.is_empty() => continue,
                 _ => (title.to_owned(), None),
             };

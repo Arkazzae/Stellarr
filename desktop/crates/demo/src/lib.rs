@@ -334,6 +334,11 @@ impl ChatScene {
 
     /// Apply one input. True requests a redraw even for the final stationary frame.
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
+        let redraw = self.handle_event(event, now_ms);
+        self.place_activity();
+        redraw
+    }
+    fn handle_event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
         if matches!(event, Event::Blur) {
             self.blur_memo();

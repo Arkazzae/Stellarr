@@ -78,7 +78,8 @@ impl ChatScene {
             show.push(caret(Menu::Screen));
         }
         let server = v.direct().is_none() && self.live.is_some() && !self.social.open;
-        if server {
+        // Inside an activity the way to another is its host's menu.
+        if server && self.shell.stage.activity.is_none() {
             show.push((Tune(26, true), web!("activities.title")))
         }
         let mut groups = vec![say, show];
@@ -263,6 +264,8 @@ impl ChatScene {
                 s.border(b, radius, 1, LILAC);
             }
         }
+        // The activity's controls, under the call's open panel.
+        self.paint_stage_controls(s);
         self.paint_pop(s);
     }
 }

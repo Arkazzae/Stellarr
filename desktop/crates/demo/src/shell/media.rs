@@ -10,6 +10,7 @@ mod settings;
 mod stage;
 mod tiles;
 use crate::view::label;
+pub(crate) use activity_slot::{ActivityBar, SlotInput, SlotKey};
 pub(crate) use dock::{Call, Clock, ellipsize};
 pub(crate) use menus::{Menu, Pop};
 use stellarr_client::voice::{DeviceKind, Source};
@@ -56,6 +57,10 @@ impl ChatScene {
             return self.call_action(c);
         }
         self.shell.pop.menu = None;
+        if let Act(part) = c {
+            self.press_activity_part(part);
+            return;
+        }
         if c == Tune(26, true) && self.stage_panel() {
             self.stage_activities();
             return;
@@ -222,7 +227,7 @@ impl ChatScene {
         );
         Rect::new(((g.w - w) / 2) as i32, ((g.h - h) / 2) as i32, w, h)
     }
-    pub(super) fn media_buttons(&self) -> Vec<(Control, Rect, &'static str)> {
+    pub(crate) fn media_buttons(&self) -> Vec<(Control, Rect, &'static str)> {
         let Some(v) = self.voice.as_ref() else {
             return vec![];
         };
