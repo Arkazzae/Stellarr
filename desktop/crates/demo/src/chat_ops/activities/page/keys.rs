@@ -1,7 +1,8 @@
 //! The app's keys and text as CEF takes them. CEF wants the Windows virtual
 //! key code on every system, and the key's place on the keyboard as the
-//! system's own code (an X11 key code on Linux, a scan code with its flags
-//! on Windows), from which the page gets `code`.
+//! system's own code, from which the page gets `code`: an X11 key code on
+//! Linux, the scan code on Windows with 0xe000 for an extended key, as
+//! Chromium reads it there.
 //!
 //! A page that has the keyboard gets every key as it is (`raw`): down when
 //! it goes down, up when it comes up, with its place from the physical key,
@@ -66,16 +67,11 @@ fn of(c: char) -> Option<Code> {
     }
 }
 
-/// The key's own code for this system, going down or coming up.
-fn native(code: Code, up: bool) -> i32 {
+/// The key's own code for this system, the same going down, repeating and
+/// coming up; the repeat travels in the modifiers.
+fn native(code: Code) -> i32 {
     if cfg!(windows) {
-        // A WM_KEYDOWN's lParam: one press, the scan code, whether the key
-        // is extended, and on release the previous state and transition.
-        let mut param = 1 | (u32::from(code.scan) << 16) | (u32::from(code.extended) << 24);
-        if up {
-            param |= 0xc000_0000;
-        }
-        param as i32
+        i32::from(code.scan) | if code.extended { 0xe000 } else { 0 }
     } else {
         i32::from(code.x11)
     }
@@ -84,22 +80,22 @@ fn native(code: Code, up: bool) -> i32 {
 /// A press: down, the character it types if any, and up.
 pub(super) fn press(code: Code, modifiers: u32, character: Option<u16>) -> Vec<ToHelper> {
     let c = character.unwrap_or(0);
-    let key = |kind, value, up| {
+    let key = |kind, value| {
         ToHelper::Key(Press {
             kind,
             code: value,
-            native: native(code, up),
+            native: native(code),
             character: c,
             unmodified: c,
             modifiers,
         })
     };
     let vk = i32::from(code.vk);
-    let mut out = vec![key(KeyKind::Down, vk, false)];
+    let mut out = vec![key(KeyKind::Down, vk)];
     if character.is_some() {
-        out.push(key(KeyKind::Char, i32::from(c), false));
+        out.push(key(KeyKind::Char, i32::from(c)));
     }
-    out.push(key(KeyKind::Up, vk, true));
+    out.push(key(KeyKind::Up, vk));
     out
 }
 
@@ -324,22 +320,6 @@ fn place(code: &str) -> Option<Code> {
     })
 }
 
-/// The key's own code for this system as it goes down, repeats or comes up.
-fn native_raw(code: Code, down: bool, repeat: bool) -> i32 {
-    if cfg!(windows) {
-        // A WM_KEYDOWN's lParam, as `native` has it; a repeat was down before.
-        let mut param = 1 | (u32::from(code.scan) << 16) | (u32::from(code.extended) << 24);
-        if !down {
-            param |= 0xc000_0000;
-        } else if repeat {
-            param |= 0x4000_0000;
-        }
-        param as i32
-    } else {
-        i32::from(code.x11)
-    }
-}
-
 /// The one UTF-16 unit a key types, if it types exactly one.
 fn unit(text: &Option<String>) -> u16 {
     let Some(text) = text else {
@@ -393,7 +373,7 @@ pub(super) fn raw(raw: &RawKey) -> Option<ToHelper> {
     Some(ToHelper::Key(Press {
         kind: if raw.down { KeyKind::Down } else { KeyKind::Up },
         code: i32::from(code.vk),
-        native: native_raw(code, raw.down, raw.repeat),
+        native: native(code),
         character: c,
         unmodified: c,
         modifiers: flags,
@@ -522,15 +502,36 @@ mod tests {
             assert_eq!((w.native, up.native), (25, 25));
         }
         if cfg!(windows) {
-            assert_eq!(w.native, 1 | 0x11 << 16);
-            assert_eq!(again.native, 1 | 0x11 << 16 | 0x4000_0000);
-            assert_eq!(up.native as u32, 1 | 0x11 << 16 | 0xc000_0000);
+            assert_eq!((w.native, again.native, up.native), (0x11, 0x11, 0x11));
         }
         // AZERTY: `a` on Q's place is the A key there, at Q's place.
         let a = key_of("KeyQ", Some("a"), true, false, 0);
         assert_eq!(a.code, 0x41);
         if cfg!(target_os = "linux") {
             assert_eq!(a.native, 24);
+        }
+        if cfg!(windows) {
+            assert_eq!(a.native, 0x10);
+        }
+        // Keys the same scan code names twice, told apart as extended, and
+        // the right-hand modifiers, as Chromium reads them on Windows.
+        for (place, x11, scan) in [
+            ("ArrowDown", 116, 0xe050),
+            ("Numpad2", 88, 0x50),
+            ("ShiftRight", 62, 0x36),
+            ("ControlRight", 105, 0xe01d),
+            ("AltRight", 108, 0xe038),
+            ("NumpadEnter", 104, 0xe01c),
+            ("NumLock", 77, 0xe045),
+            ("Pause", 127, 0x45),
+            ("PrintScreen", 107, 0xe037),
+        ] {
+            let key = key_of(place, None, true, false, 0);
+            assert_eq!(
+                key.native,
+                if cfg!(windows) { scan } else { x11 },
+                "{place}"
+            );
         }
         // A letter of another alphabet keeps the place's key code; a Polish
         // letter from AltGr carries its character.

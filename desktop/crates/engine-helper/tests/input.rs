@@ -83,7 +83,7 @@ fn key(run: &Run, kind: KeyKind, vk: i32, at: Place, character: char, mods: u32)
     run.send(ToHelper::Key(Key {
         kind,
         code: vk,
-        native: native(at, kind, mods & modifiers::IS_REPEAT != 0),
+        native: native(at),
         character: c,
         unmodified: c,
         modifiers: mods,

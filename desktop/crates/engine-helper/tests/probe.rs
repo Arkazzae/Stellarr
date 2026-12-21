@@ -67,7 +67,7 @@ fn press(run: &Run, code: i32, at: Place, character: char, mods: u32) {
         run.send(ToHelper::Key(Key {
             kind,
             code,
-            native: native(at, kind, false),
+            native: native(at),
             character: c,
             unmodified: c,
             modifiers: mods,

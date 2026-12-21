@@ -11,7 +11,7 @@ pub mod instance;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
-use stellarr_engine::wire::{Button, KeyKind, Pointer};
+use stellarr_engine::wire::{Button, Pointer};
 use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Sandbox, ToHelper};
 
 /// The sandbox the app asks for where no package says otherwise: always on
@@ -261,20 +261,15 @@ pub mod place {
     };
 }
 
-/// A key's own code as the app sends it on this system: the X11 keycode, or
-/// on Windows a WM_KEYDOWN's lParam with the scan code, the repeat bit and on
-/// release the previous state and transition bits.
-pub fn native(place: Place, kind: KeyKind, repeat: bool) -> i32 {
-    if !cfg!(windows) {
-        return place.x11;
+/// A key's own code as the app sends it on this system, the same going down,
+/// repeating and coming up: the X11 keycode, or on Windows the scan code with
+/// 0xe000 for an extended key, as Chromium reads it there.
+pub fn native(place: Place) -> i32 {
+    if cfg!(windows) {
+        (place.scan | if place.extended { 0xe000 } else { 0 }) as i32
+    } else {
+        place.x11
     }
-    let mut param = 1 | (place.scan << 16) | (u32::from(place.extended) << 24);
-    if kind == KeyKind::Up {
-        param |= 0xc000_0000;
-    } else if repeat {
-        param |= 0x4000_0000;
-    }
-    param as i32
 }
 
 /// A process of the helper's family: its id and CEF's `--type` (empty for
