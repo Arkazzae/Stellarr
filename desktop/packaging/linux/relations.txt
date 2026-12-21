@@ -1,0 +1,22 @@
+# What the deb and rpm need or use that readelf cannot see: libraries the app
+# opens at run time, and programs it uses when they are there. One relation
+# per line, tab-separated: the field, the deb relation, the rpm relation and
+# what needs it.
+#
+# field	deb	rpm	what for
+Depends	libx11-6	libX11.so.6()(64bit)	the window on X11
+Depends	libx11-xcb1	libX11-xcb.so.1()(64bit)	the window on X11
+Depends	libxcursor1	libXcursor.so.1()(64bit)	cursors on X11
+Depends	libxi6	libXi.so.6()(64bit)	input on X11
+Depends	libxrandr2	libXrandr.so.2()(64bit)	screens on X11
+Depends	libxkbcommon0	libxkbcommon.so.0()(64bit)	keyboard layouts
+Depends	libxkbcommon-x11-0	libxkbcommon-x11.so.0()(64bit)	keyboard layouts on X11
+Depends	libwayland-client0	libwayland-client.so.0()(64bit)	the window on Wayland
+Depends	libwayland-cursor0	libwayland-cursor.so.0()(64bit)	cursors on Wayland
+Depends	libwayland-egl1	libwayland-egl.so.1()(64bit)	OpenGL on Wayland
+Depends	libvulkan1 | libegl1	(libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))	drawing through Vulkan or OpenGL
+Recommends	mesa-vulkan-drivers | libgl1-mesa-dri	(mesa-vulkan-drivers or Mesa-dri)	graphics drivers
+Recommends	xdg-desktop-portal	xdg-desktop-portal	the file picker
+Recommends	libfido2-1	libfido2.so.1()(64bit)	passkeys and security keys
+Suggests	gnome-keyring	gnome-keyring	a Secret Service that keeps the encryption keys
+Suggests	gstreamer1.0-pipewire	(pipewire-gstreamer or gstreamer-plugin-pipewire)	screen capture on Wayland

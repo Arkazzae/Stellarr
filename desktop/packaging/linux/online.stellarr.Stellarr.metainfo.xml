@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- packages.sh fills in the release. -->
+<component type="desktop-application">
+  <id>online.stellarr.Stellarr</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Stellarr Desktop</name>
+  <summary>Chat and calls on your Stellarr server</summary>
+  <summary xml:lang="pl">Czat i rozmowy na Twoim serwerze Stellarr</summary>
+  <summary xml:lang="de">Chat und Anrufe auf Ihrem Stellarr-Server</summary>
+  <developer id="online.stellarr">
+    <name>Stellarr</name>
+  </developer>
+  <description>
+    <p>Stellarr Desktop is the native client for Stellarr, a chat platform you run on your own server. It draws its own window, without an embedded browser.</p>
+    <p xml:lang="pl">Stellarr Desktop to natywny klient Stellarr, platformy czatu działającej na Twoim własnym serwerze. Rysuje własne okno, bez wbudowanej przeglądarki.</p>
+    <p xml:lang="de">Stellarr Desktop ist der native Client für Stellarr, eine Chat-Plattform auf Ihrem eigenen Server. Er zeichnet sein eigenes Fenster, ohne eingebetteten Browser.</p>
+    <ul>
+      <li>Text channels, the inbox, schedules and events</li>
+      <li xml:lang="pl">Kanały tekstowe, skrzynka, harmonogramy i wydarzenia</li>
+      <li xml:lang="de">Textkanäle, Posteingang, Zeitpläne und Veranstaltungen</li>
+      <li>Direct messages with end-to-end encryption</li>
+      <li xml:lang="pl">Wiadomości prywatne z szyfrowaniem end-to-end</li>
+      <li xml:lang="de">Direktnachrichten mit Ende-zu-Ende-Verschlüsselung</li>
+      <li>Voice and video calls</li>
+      <li xml:lang="pl">Rozmowy głosowe i wideo</li>
+      <li xml:lang="de">Sprach- und Videoanrufe</li>
+      <li>Server settings and moderation</li>
+      <li xml:lang="pl">Ustawienia serwera i moderacja</li>
+      <li xml:lang="de">Servereinstellungen und Moderation</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">online.stellarr.Stellarr.desktop</launchable>
+  <url type="homepage">https://stellarr.online</url>
+  <url type="bugtracker">https://github.com/Arkazzae/Stellarr/issues</url>
+  <url type="vcs-browser">https://github.com/Arkazzae/Stellarr</url>
+  <provides>
+    <binary>stellarr-desktop</binary>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>Chat</category>
+    <category>InstantMessaging</category>
+  </categories>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+    <content_attribute id="social-contacts">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
