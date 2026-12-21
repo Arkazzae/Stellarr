@@ -721,11 +721,13 @@ fn escape_in_the_composer_keeps_the_field_the_draft_and_the_reply() {
     assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
     scene.event(Event::Text("!".into()), 0);
     assert_eq!(scene.room().draft.body, "szkic!");
-    // A removal being confirmed is given up, and the field has the keys.
+    // A removal being asked about is given up; the reply, the draft and
+    // the field's keyboard stay.
     scene.activate(Delete(6));
-    assert_eq!(scene.focus.focused, Some(Cancel));
+    assert!(scene.delete_question_open());
     scene.event(Event::Key(Key::Escape), 0);
-    assert!(scene.room().mode.is_none());
+    assert!(!scene.delete_question_open());
+    assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
     assert_eq!(scene.focus.focused, Some(Input));
     assert_eq!(scene.room().draft.body, "szkic!");
 }

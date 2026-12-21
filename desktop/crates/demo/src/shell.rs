@@ -920,18 +920,6 @@ impl ChatScene {
             if matches!(self.focus.focused, Some(Query | Prev | Next | Close)) {
                 self.focus.focused = (!self.no_text()).then_some(Input);
             }
-        } else if matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)))
-            && self
-                .live
-                .as_ref()
-                .is_none_or(|l| l.pending[self.active].is_none())
-        {
-            self.rooms[self.active].cancel();
-            self.rooms[self.active].mode = None;
-            // The bar's own buttons went with it; the field has the keyboard.
-            if matches!(self.focus.focused, Some(Cancel | Confirm)) {
-                self.focus.focused = Some(Input);
-            }
         }
         self.relayout()
     }

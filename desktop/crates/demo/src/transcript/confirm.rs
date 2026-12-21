@@ -28,6 +28,21 @@ struct Card {
     buttons: [Rect; 2],
 }
 
+/// A button for readers: where it is, its name and whether it has the
+/// keyboard.
+type ReaderStop = (Rect, &'static str, bool);
+
+/// Cancel, then Delete or the word for a deletion under way.
+fn delete_labels(d: &Deleting) -> [&'static str; 2] {
+    [
+        web!("common.cancel"),
+        if d.busy {
+            web!("confirm.deleting")
+        } else {
+            web!("message.action.delete")
+        },
+    ]
+}
 fn button_width(label: &str) -> u32 {
     width(label, 13) + 28
 }
@@ -299,14 +314,7 @@ impl ChatScene {
                 RED,
             );
         }
-        let labels = [
-            web!("common.cancel"),
-            if d.busy {
-                web!("confirm.deleting")
-            } else {
-                web!("message.action.delete")
-            },
-        ];
+        let labels = delete_labels(d);
         for (k, r) in card.buttons.into_iter().enumerate() {
             let (bg, ink) = if k == 0 { (OVER, INK) } else { (RED, CANVAS) };
             s.rounded(r, 8, bg);
@@ -325,19 +333,34 @@ impl ChatScene {
             draw(s, lx, r.y + 8, label, 13, ink);
         }
     }
-    /// The question before a deletion, read as it opens.
-    pub(crate) fn entry_layer_notice(&self) -> Option<String> {
+    /// Why the deletion did not happen, read as soon as it is known.
+    pub(crate) fn entry_layer_notice(&self) -> Option<&'static str> {
         let d = self.entries.deleting.as_ref()?;
-        Some(if d.failed {
-            web!("confirm.messageDeleteFailed").into()
-        } else {
-            format!(
-                "{} {}",
-                web!("message.delete.title"),
-                web!("message.delete.description")
-            )
-        })
+        d.failed.then(|| web!("confirm.messageDeleteFailed"))
     }
+    /// The card for readers: its frame and each button with its name and
+    /// whether it has the keyboard.
+    pub(crate) fn delete_question_nodes(&self) -> Option<(Rect, [ReaderStop; 2])> {
+        let d = self.entries.deleting.as_ref()?;
+        let card = self.delete_card()?;
+        let labels = delete_labels(d);
+        Some((
+            card.frame,
+            [0, 1].map(|k| (card.buttons[k], labels[k], usize::from(d.focus) == k)),
+        ))
+    }
+    /// A reader moving to button `k`.
+    pub(crate) fn delete_question_focus(&mut self, k: u8) -> bool {
+        let Some(d) = &mut self.entries.deleting else {
+            return false;
+        };
+        if k > 1 {
+            return false;
+        }
+        d.focus = k;
+        true
+    }
+    #[cfg(test)]
     pub(crate) fn delete_question_open(&self) -> bool {
         self.entries.deleting.is_some()
     }

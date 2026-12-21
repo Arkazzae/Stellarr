@@ -497,7 +497,7 @@ fn deleting_waits_for_the_server_and_says_when_it_failed() {
     assert_eq!(c.take_action(), None);
     c.chat_result(0, ResultView::Error("refused"));
     assert_eq!(
-        c.entry_layer_notice().as_deref(),
+        c.entry_layer_notice(),
         Some(web!("confirm.messageDeleteFailed"))
     );
     c.event(Event::Key(Key::Enter), 0);
@@ -529,7 +529,7 @@ fn a_refused_reaction_does_not_answer_for_the_deletion() {
     // The reaction's answer comes first and leaves the card waiting.
     c.chat_result(0, ResultView::Error("refused"));
     assert!(c.delete_question_open());
-    assert!(c.entry_layer_notice().as_deref() != Some(web!("confirm.messageDeleteFailed")));
+    assert_eq!(c.entry_layer_notice(), None);
     c.chat_result(0, ResultView::Done);
     assert!(!c.delete_question_open());
 }
@@ -564,6 +564,52 @@ fn editing_in_place_keeps_the_composer_draft_and_survives_a_refusal() {
     c.activate(Edit(0));
     c.activate(Edit(1));
     assert!(c.room().messages.iter().all(|r| r.edit.is_none()));
+}
+
+#[test]
+fn readers_get_the_delete_question_and_the_message_menu() {
+    use crate::accessibility::{Snapshot, Target};
+    use accesskit::Role;
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", ME, "Hej")]);
+    c.activate(Delete(0));
+    let tree = Snapshot::new(1., None, Some(&c));
+    assert_eq!(tree.items[0].node.role(), Role::AlertDialog);
+    let stops: Vec<_> = tree
+        .items
+        .iter()
+        .filter(|i| matches!(i.target(), Target::DeleteStop(_)))
+        .collect();
+    assert_eq!(stops.len(), 2);
+    assert!(stops[0].focused, "Cancel first");
+    // A reader moves to Delete and presses it.
+    assert!(stops[1].focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Remove("a".into())))
+    );
+    c.chat_result(0, ResultView::Done);
+    // The menu is a menu of its entries.
+    let e = c.entry_rect(0);
+    c.event(Event::Move(e.x + 30, e.y + 6), 0);
+    c.event(Event::Secondary, 0);
+    let tree = Snapshot::new(1., None, Some(&c));
+    assert_eq!(tree.items[0].node.role(), Role::Menu);
+    let items: Vec<_> = tree.items[1..]
+        .iter()
+        .map(|i| i.node.label().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(items[0], web!("message.action.reply"));
+    assert!(items.contains(&web!("message.action.deleteMessage").to_owned()));
+    let copy = tree
+        .items
+        .iter()
+        .find(|i| i.node.label() == Some(web!("message.action.copyText")))
+        .unwrap();
+    assert!(copy.focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.take_action(), Some(Action::Copy("Hej".into())));
 }
 
 #[test]

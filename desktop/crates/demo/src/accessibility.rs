@@ -41,6 +41,9 @@ pub(super) enum Target {
     /// control of it by its place in the Tab order.
     ServerSheet,
     SheetStop(usize),
+    /// The question before a message is deleted, and its buttons.
+    DeleteQuestion,
+    DeleteStop(u8),
 }
 
 #[derive(PartialEq)]
@@ -173,6 +176,12 @@ impl Item {
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);
             }
+            (Target::DeleteStop(k), None, Some(chat)) => return chat.delete_question_focus(*k),
+            (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
+                if chat.entries.menu.is_some() =>
+            {
+                return chat.message_menu_point(*k);
+            }
             (Target::Shell(c), None, Some(chat)) if chat.stage_panel() && !chat.menu_here() => {
                 chat.shell.media_focus = Some(*c);
             }
@@ -285,6 +294,41 @@ impl ChatScene {
         });
     }
 
+    /// The delete question or the message menu, when one is open.
+    fn accessible_entry_layers(&self, tree: &mut Snapshot) -> bool {
+        if let Some((frame, buttons)) = self.delete_question_nodes() {
+            let mut node = Node::new(Role::AlertDialog);
+            node.set_label(web!("message.delete.title"));
+            node.set_description(web!("message.delete.description"));
+            tree.push(Target::DeleteQuestion, frame, node, false);
+            for (k, (r, name, focused)) in buttons.into_iter().enumerate() {
+                let mut node = Node::new(Role::Button);
+                node.set_label(name);
+                node.add_action(Request::Focus);
+                node.add_action(Request::Click);
+                tree.push(Target::DeleteStop(k as u8), r, node, focused);
+            }
+            if let Some(notice) = self.entry_layer_notice() {
+                tree.notice(frame, notice, Live::Assertive);
+            }
+            return true;
+        }
+        let Some((card, items)) = self.message_menu_nodes() else {
+            return false;
+        };
+        let mut node = Node::new(Role::Menu);
+        node.set_label(web!("message.actions"));
+        tree.push(Target::Menu, card, node, false);
+        for (k, r, name, focused) in items {
+            let mut node = Node::new(Role::MenuItem);
+            node.set_label(name);
+            node.add_action(Request::Focus);
+            node.add_action(Request::Click);
+            tree.push(Target::Shell(Control::EntryMenu(k)), r, node, focused);
+        }
+        true
+    }
+
     /// The open member menu replaces the tree: a menu named after the person
     /// with its volume slider, its two switches and items, focus on the
     /// keyboard cursor.
@@ -390,6 +434,11 @@ impl ChatScene {
         use Control::*;
         if self.menu_here() {
             return self.accessible_menu(tree);
+        }
+        // The question before a deletion and the message menu lie over
+        // everything and take every key, so they are all there is.
+        if self.accessible_entry_layers(tree) {
+            return;
         }
         // The stage's own window holds the stage alone. The call's panels
         // over it are not described yet, as in the main window.
@@ -760,9 +809,6 @@ impl ChatScene {
             let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
             let name = if public_text(&name) { &name } else { hidden };
             tree.control(Target::Shell(c), r, role, name, focused);
-        }
-        if let Some(notice) = self.entry_layer_notice() {
-            tree.notice(v, &notice, Live::Assertive);
         }
     }
 }

@@ -50,6 +50,11 @@ impl Item {
     }
 }
 const PAD: i32 = 5;
+/// Each entry's row in the card; `None` rows are the rules.
+type MenuRows = Vec<(Rect, Option<Item>)>;
+/// An entry for readers: its place in the list, where it is, its name and
+/// whether the keyboard is on it.
+pub(crate) type MenuStop = (u8, Rect, &'static str, bool);
 const RULE: u32 = 11;
 
 impl ChatScene {
@@ -94,7 +99,7 @@ impl ChatScene {
         self.row_of(&self.entries.menu.as_ref()?.id)
     }
     /// The card and each entry's row; `None` rows are the rules.
-    fn message_menu_layout(&self) -> Option<(Rect, Vec<(Rect, Option<Item>)>)> {
+    fn message_menu_layout(&self) -> Option<(Rect, MenuRows)> {
         let menu = self.entries.menu.as_ref()?;
         let entries = self.message_entries(self.menu_row()?);
         let g = &self.geometry;
@@ -301,9 +306,28 @@ impl ChatScene {
             Item::Delete => self.ask_delete(i),
         }
     }
-    pub(crate) fn message_item_label(&self, k: u8) -> Option<&'static str> {
-        let (_, rows) = self.message_menu_layout()?;
-        Some(rows.get(usize::from(k))?.1?.label())
+    /// The open menu for readers: the card, then each entry with its
+    /// place, its name and whether the keyboard is on it.
+    pub(crate) fn message_menu_nodes(&self) -> Option<(Rect, Vec<MenuStop>)> {
+        let (card, rows) = self.message_menu_layout()?;
+        let cursor = self.entries.menu.as_ref()?.cursor;
+        let items = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(k, (r, e))| Some((k as u8, *r, e.as_ref()?.label(), cursor == Some(k))))
+            .collect();
+        Some((card, items))
+    }
+    /// A reader moving to entry `k`.
+    pub(crate) fn message_menu_point(&mut self, k: u8) -> bool {
+        let Some(m) = &mut self.entries.menu else {
+            return false;
+        };
+        if m.shown.get(usize::from(k)).copied().flatten().is_none() {
+            return false;
+        }
+        m.cursor = Some(usize::from(k));
+        true
     }
     /// `.ctx`: the raised card on the pop shadow; the lit entry is washed,
     /// the delete entry in the danger tint.
