@@ -348,7 +348,8 @@ impl ChatScene {
                 Next => tr!("Następny", "Next", "Weiter"),
                 Close if r.height == 30 => tr!("Zamknij", "Close", "Schließen"),
                 Roster => web!("room.showPeople"),
-                Older => tr!("Starsze", "Older", "Ältere"),
+                Older if self.older_pending() => web!("message.loadingOlder"),
+                Older => web!("message.loadOlder"),
                 Latest if self.live.as_ref().is_some_and(|l| l.reading.missed()) => {
                     web!("message.unread")
                 }

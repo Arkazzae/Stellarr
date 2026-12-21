@@ -60,6 +60,10 @@ impl Reading {
     pub(super) fn missed(&self) -> bool {
         self.missed
     }
+    /// An older page is on its way; the header button waits for it.
+    pub(super) fn loading(&self) -> bool {
+        self.loading
+    }
 }
 
 pub(super) fn outside() -> &'static str {

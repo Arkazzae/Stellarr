@@ -56,6 +56,9 @@ impl ChatScene {
     fn pill_size(&self) -> u32 {
         if self.shell.coarse { 44 } else { 34 }
     }
+    pub(super) fn older_pending(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.reading.loading())
+    }
     pub(super) fn panel_pressed(&self) -> bool {
         self.panel.open && !self.panel.reading()
     }
@@ -140,14 +143,18 @@ impl ChatScene {
                     }
                 }
                 Older => {
+                    // Dimmed while a page is on its way, as the web's
+                    // disabled `.tr-older` at 60 % opacity.
+                    let busy = self.older_pending();
                     s.rounded(r, 6, OVER);
+                    let color = if busy { DIM } else { BODY };
                     draw(
                         s,
                         r.x + 10,
                         r.y + 7,
                         tr!("Starsze", "Older", "Ältere"),
                         13,
-                        BODY,
+                        color,
                     )
                 }
                 _ => continue,
@@ -300,6 +307,24 @@ mod tests {
         let mut n = scene(680, 700);
         n.activate(Roster);
         assert!(n.overlay());
+    }
+
+    #[test]
+    fn older_button_asks_for_one_page_and_waits_for_it() {
+        let mut c = scene(1280, 800);
+        c.live.as_mut().unwrap().older = true;
+        assert!(header(&c).iter().any(|(k, _)| *k == Older));
+        assert!(!c.older_pending());
+        c.activate(Older);
+        assert!(c.older_pending());
+        let Some(Action::Lookup(0, token, None)) = c.take_action() else {
+            panic!()
+        };
+        // A second press while the page is on its way asks for nothing.
+        c.activate(Older);
+        assert!(c.take_action().is_none());
+        c.lookup_result(0, token, stellarr_client::chat_ops::ResultView::Done);
+        assert!(!c.older_pending());
     }
 
     #[test]
