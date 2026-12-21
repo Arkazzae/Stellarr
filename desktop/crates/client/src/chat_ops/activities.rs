@@ -10,7 +10,9 @@ mod page;
 mod probe;
 mod quiz;
 mod stream;
-pub use page::{Caller, Page, Reply};
+#[cfg(any(test, feature = "fixtures"))]
+pub use page::Calls;
+pub use page::{Caller, DockAsk, DockState, Local, Page, Reply, dock_push, local, volume_push};
 pub use quiz::{Board, Move};
 
 const UNSUPPORTED: &str = "Ta wersja aktywności nie obsługuje natywnego quizu.";
@@ -376,6 +378,18 @@ impl Handle {
             caller: None,
         };
         (handle, receiver)
+    }
+    /// A page's handle whose calls the test answers itself.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn page_fixture(
+        id: &str,
+        install: &str,
+        title: &str,
+    ) -> (Self, mpsc::Receiver<Input>, Calls) {
+        let (mut handle, receiver) = Self::fixture(id, install, title);
+        let (caller, calls) = Calls::new();
+        handle.caller = Some(caller);
+        (handle, receiver, calls)
     }
 }
 struct Host {

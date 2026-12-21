@@ -191,6 +191,82 @@ impl Caller {
     }
 }
 
+/// A page's calls as a test takes them, without a room task.
+#[cfg(any(test, feature = "fixtures"))]
+pub struct Calls(mpsc::Receiver<Call>);
+#[cfg(any(test, feature = "fixtures"))]
+impl Calls {
+    pub(super) fn new() -> (Caller, Self) {
+        let (caller, calls) = Caller::new();
+        (caller, Self(calls))
+    }
+    /// The next call waiting, if any.
+    pub fn try_next(&mut self) -> Option<(String, Reply)> {
+        let Call {
+            body, mut answer, ..
+        } = self.0.try_recv().ok()?;
+        Some((body, answer.0.take()?))
+    }
+}
+
+/// What a page asks of the app itself, which never reaches the room task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Local {
+    Dock(DockAsk),
+}
+/// What a page asks of the call dock over it (`session.shell.dock`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockAsk {
+    Hold,
+    Release,
+    Peek,
+}
+/// `{"kind":"shell","dock":"hold"|"release"|"peek"}` → Some(Local::Dock(..)); anything else None.
+pub fn local(body: &str) -> Option<Local> {
+    // Every bridge request comes here first; a file's bytes are never parsed for it.
+    if body.len() > 256 {
+        return None;
+    }
+    let asked: Value = serde_json::from_str(body).ok()?;
+    if asked["kind"] != "shell" {
+        return None;
+    }
+    Some(Local::Dock(match asked["dock"].as_str()? {
+        "hold" => DockAsk::Hold,
+        "release" => DockAsk::Release,
+        "peek" => DockAsk::Peek,
+        _ => return None,
+    }))
+}
+/// The call dock as the app shows it, which the page may draw around.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DockState {
+    pub fullscreen: bool,
+    pub visible: bool,
+    pub held: bool,
+    pub height: u32,
+}
+/// What the app pushes to the host page (`ToHelper::Push` body) for the dock.
+pub fn dock_push(state: DockState) -> String {
+    let DockState {
+        fullscreen,
+        visible,
+        held,
+        height,
+    } = state;
+    json!({"shell":{"dock":{"fullscreen":fullscreen,"visible":visible,"held":held,"height":height}}})
+        .to_string()
+}
+/// What the app pushes to the host page for the listener's game volume, 0–1.
+pub fn volume_push(level: f32) -> String {
+    let level = if level.is_finite() {
+        level.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    json!({ "volume": level }).to_string()
+}
+
 /// What a call found out that matters to the room task, from the page's
 /// load it was made in.
 pub(super) enum Heard {
@@ -471,4 +547,79 @@ async fn failure(response: reqwest::Response, storage: bool) -> Said {
         if error.is_empty() { &fallback } else { error },
         code.filter(|_| storage),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc as sync;
+
+    #[test]
+    fn the_app_answers_the_dock_itself() {
+        for (asked, dock) in [
+            ("hold", DockAsk::Hold),
+            ("release", DockAsk::Release),
+            ("peek", DockAsk::Peek),
+        ] {
+            let body = json!({"kind":"shell","dock":asked}).to_string();
+            assert_eq!(local(&body), Some(Local::Dock(dock)));
+        }
+        let long = json!({"kind":"shell","dock":"hold","pad":"x".repeat(300)}).to_string();
+        for other in [
+            r#"{"kind":"shell","dock":"open"}"#,
+            r#"{"kind":"call","input":{"op":"shell","dock":"hold"}}"#,
+            "shell",
+            &long,
+        ] {
+            assert_eq!(local(other), None, "{other}");
+        }
+        let state = DockState {
+            fullscreen: true,
+            visible: true,
+            held: false,
+            height: 72,
+        };
+        let pushed: Value = serde_json::from_str(&dock_push(state)).unwrap();
+        assert_eq!(
+            pushed,
+            json!({"shell":{"dock":{"fullscreen":true,"visible":true,"held":false,"height":72}}})
+        );
+        let volume = |level| serde_json::from_str::<Value>(&volume_push(level)).unwrap();
+        assert_eq!(volume(0.5), json!({"volume":0.5}));
+        assert_eq!(volume(3.0), json!({"volume":1.0}));
+        assert_eq!(volume(-1.0), json!({"volume":0.0}));
+    }
+
+    #[test]
+    fn every_call_is_answered_once() {
+        let (tx, rx) = sync::channel();
+        let reply = || -> Reply {
+            let tx = tx.clone();
+            Box::new(move |ok, body: String| tx.send((ok, body)).unwrap())
+        };
+        let status = |(ok, body): (bool, String)| {
+            assert!(!ok);
+            serde_json::from_str::<Value>(&body).unwrap()["status"].clone()
+        };
+        let (caller, mut calls) = Calls::new();
+        // A test takes what waits and answers it itself.
+        caller.call("{}".into(), reply());
+        let (body, answer) = calls.try_next().unwrap();
+        assert_eq!(body, "{}");
+        answer(true, "{}".into());
+        assert_eq!(rx.try_recv().unwrap(), (true, "{}".to_owned()));
+        // Past the limit a call is refused at once.
+        for _ in 0..CALLS {
+            caller.call("{}".into(), reply());
+        }
+        assert!(rx.try_recv().is_err());
+        caller.call("{}".into(), reply());
+        assert_eq!(status(rx.try_recv().unwrap()), 429);
+        // A room that ends answers what still waits, and whatever comes later.
+        drop(calls);
+        let ended: Vec<_> = rx.try_iter().map(status).collect();
+        assert_eq!(ended, vec![json!(410); CALLS]);
+        caller.call("{}".into(), reply());
+        assert_eq!(status(rx.try_recv().unwrap()), 410);
+    }
 }
