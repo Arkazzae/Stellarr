@@ -674,17 +674,13 @@ impl ChatScene {
             }
             return None;
         }
-        // A shared screen stops before the side shows a secret: a recovery
-        // key, a safety code, or an encrypted conversation with its PIN.
-        // The web stops nothing here. Lists and plain conversations leave
-        // the call as it was, the camera always.
-        let secret = match &view {
-            View::Prepared(_) | View::Replacement(..) | View::Safety(_) => true,
-            View::Conversation(list, id, _) => {
-                list.conversations.iter().any(|c| c.id == *id && !c.plain())
-            }
-            _ => false,
-        };
+        // A shared screen stops before the side shows a recovery key or a
+        // safety code. The web stops nothing here: conversations, encrypted
+        // ones too, leave the call as it was, the camera always.
+        let secret = matches!(
+            view,
+            View::Prepared(_) | View::Replacement(..) | View::Safety(_)
+        );
         if secret && let Some(v) = self.voice.as_mut().filter(|v| v.sharing()) {
             v.stop(stellarr_client::voice::Source::Screen);
         }
@@ -2763,9 +2759,13 @@ mod tests {
         scene.social_result(View::List(state()));
         let v = scene.voice.as_ref().unwrap();
         assert!(v.current.is_some() && !v.muted && v.camera() && v.sharing());
-        // An encrypted conversation stops a shared screen before its PIN
-        // and messages show; the microphone and camera stay.
+        // An encrypted conversation leaves the share running, as the web does.
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        let v = scene.voice.as_ref().unwrap();
+        assert!(v.current.is_some() && !v.muted && v.camera() && v.sharing());
+        // A safety code stops a shared screen before it shows; the microphone
+        // and camera stay.
+        scene.social_result(View::Safety("12345 67890".into()));
         let v = scene.voice.as_ref().unwrap();
         assert!(v.current.is_some() && !v.muted && v.camera() && !v.sharing());
     }
