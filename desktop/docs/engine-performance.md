@@ -112,8 +112,24 @@ On X11, `WINIT_X11_SCALE_FACTOR=1.5` draws at 150 %. The runs below used Xvfb wi
 
 ### Ubuntu with lavapipe, 21 December 2026
 
-AMD Ryzen 9 9900X, Ubuntu 24.04.5, Rust 1.100.1, release builds with `stage-bench`, one run per row on a shared host. Stage 1 is `515d62207` on `3d8c15d75`.
+AMD Ryzen 9 9900X, Ubuntu 24.04.5, Rust 1.100.1, release builds with `stage-bench`, one run per row on a shared host. Stage 1 is `5dce8dbb9` to `2f7699c20`, measured on top of `3d8c15d75` before it reached dev.
 
 The chat scene idles the same before and after stage 1 at 1×: 6 wakeups a minute without the focus, 3 with it and 3 covered, no frames, and at most 0.5 ms of CPU a second. It has no deadlines, so it cannot show the deadline and covered-window changes. On the call stage at 1× after stage 1, the window woke 186 times a minute without the focus and 183 with it, drew 123 frames a minute and used 108.5 and 109.5 ms of CPU a second. Covered, it woke 6 times a minute, drew nothing and used no measurable CPU. The call stage was not measured before stage 1.
 
 The device-loss smoke test at 150 % lost the device after frame 3, took a new one and matched the CPU on all eight frames.
+
+At 150 % stage 1 still drew 1280 × 800 and stretched it, and stage 2 draws 1920 × 1200 device pixels. Stage 2 was measured on top of `5c00993b6`. At 1× nothing changes:
+
+| Scroll benchmark, 1280 × 800 | Stage 1, 1× | Stage 2, 1× | Stage 1, 150 % | Stage 2, 150 % |
+| --- | ---: | ---: | ---: | ---: |
+| CPU recording p50 / p95 | 22 / 46 µs | 22 / 42 µs | 62 / 98 µs | 116 / 171 µs |
+| Through submission p50 / p95 | 50 / 98 µs | 51 / 98 µs | 149 / 245 µs | 205 / 308 µs |
+| Queue wait p50 | 1.57 ms | 1.48 ms | 2.41 ms | 2.78 ms |
+| Written to the GPU per frame p50 / p95 | 68 / 94 KiB | 68 / 94 KiB | 68 / 94 KiB | 68 / 101 KiB |
+| GPU memory | 36.9 MiB | 36.9 MiB | 51.6 MiB | 60.4 MiB |
+
+Most of the extra recording time is text and icons made at the device size, and the extra memory is the canvas at the window's own size and a mask atlas twice as tall. With every resize at 150 %, stage 1 took 674 µs at p50 and 1,636 µs at p95, and the frame after it wrote up to 5.2 MiB. Device pixels first made that 1,581 and 3,121 µs and 9.2 MiB, because each resize started a new atlas. Keeping the atlas across a resize brought it to 497 and 609 µs and 101 KiB. At 1× a resize now takes 272 µs at p50.
+
+The call stage at 150 % recorded in 751 µs at p50 and wrote 11.9 MiB to the GPU on every frame, as at every scale, because each picture is copied again. At 200 % (2560 × 1600) recording took 1,040 µs and the lavapipe queue wait 8.7 ms. Idling on the call stage at 150 % the window drew 120 frames a minute and used 209.5 ms of CPU a second, most of it lavapipe filling 2.25 times the pixels, and covered it drew nothing.
+
+The smoke test matched the CPU at 1×, 125 %, 150 % and 200 %, and at 150 % after losing the device. The stage benchmark's first pictures matched within 2 at 125 % and 200 %. At 150 % one dark pixel of the main window and of the popout differed by 3 (GPU 26, 26, 30 against CPU 24, 24, 27), in the rounded corner of a camera tile, where its fill, picture and border overlap the panel. Why the GPU and the CPU disagree there is not known yet. The picture-in-picture window matched exactly.
