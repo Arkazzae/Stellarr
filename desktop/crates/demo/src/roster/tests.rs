@@ -655,10 +655,23 @@ fn rail_participants_open_the_menu_for_everyone() {
     );
     s.event(Event::Key(Key::Escape), 0);
     assert_eq!(s.focus.focused, Some(Control::Occupant(0, 1)));
+    assert!(!s.drag_hint(), "a seat you cannot move offers no drag");
     s.event(Event::Key(Key::Menu), 0);
     assert!(
         s.menu_for("Norbert Rak"),
         "the menu key opens it on a focused seat"
+    );
+}
+
+#[test]
+fn seats_open_the_menu_before_the_server_layout_arrives() {
+    // No `rail()` here: the server's channel layout has not arrived.
+    let mut s = people(1440, 900);
+    right_click(&mut s, Control::Occupant(0, 1));
+    let menu = s.shell.menu.as_ref().expect("seat menu");
+    assert_eq!(
+        (menu.id.as_str(), menu.origin),
+        ("Norbert Rak", Origin::Seat)
     );
 }
 

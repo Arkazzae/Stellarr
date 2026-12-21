@@ -525,11 +525,10 @@ impl ChatScene {
             Voice(i),
             Rect::new(r.x + 8, r.y + y - self.shell.rail_y, r.width - 16, height),
         );
-        if self.shell.navigation.is_some()
-            && let Some(members) = voice.members.get(&c.id)
-        {
-            // Every seat is a control so its person menu can open; dragging
-            // stays limited to yourself and moderators.
+        if let Some(members) = voice.members.get(&c.id) {
+            // Every seat is a control so its person menu can open, with or
+            // without a server layout; dragging stays limited to yourself
+            // and moderators.
             for n in 0..members.len() {
                 visit(
                     Occupant(i, n),
