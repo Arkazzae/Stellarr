@@ -75,6 +75,33 @@ jobs:
       - name: Build the Linux executables
         if: runner.os == 'Linux'
         run: cargo build --locked --profile ship -p stellarr-desktop -p stellarr-monitor
+      # The ffmpeg desktop-ffmpeg.yml built earlier in this run, which every
+      # caller runs first; the packaging scripts take it from beside the
+      # app's executable. It is proven here, on the system it runs on:
+      # licence, parts and round trips. The Windows runner has no camera and
+      # may have no desktop to capture, so its device listings are shown,
+      # not judged.
+      - name: Fetch the FFmpeg build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FFmpeg-${{ runner.os }}-x64
+          path: desktop/target/ship
+      - name: Check the FFmpeg build
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          ff=target/ship/ffmpeg
+          if [[ $RUNNER_OS == Windows ]]; then ff=$ff.exe; else chmod 755 "$ff"; fi
+          bash packaging/ffmpeg.sh check "$ff"
+          if [[ $RUNNER_OS == Windows ]]; then
+            for input in '-list_devices true -f dshow -i dummy' '-f gdigrab -framerate 5 -t 1 -i desktop -f null -' \
+              '-f lavfi -i ddagrab=framerate=5,hwdownload,format=bgra -t 1 -f null -'; do
+              echo "::group::ffmpeg $input"
+              # shellcheck disable=SC2086
+              timeout 60 "$ff" -hide_banner -nostdin $input 2>&1 | tail -n 20 || echo "(exit $?)"
+              echo '::endgroup::'
+            done
+          fi
       - name: Build the Windows executable
         if: runner.os == 'Windows'
         run: |
@@ -153,6 +180,8 @@ jobs:
             ../dist/Stellarr-x86_64.AppImage --appimage-extract >/dev/null
             test -x squashfs-root/usr/bin/stellarr-monitor
             cmp ../ship/stellarr-monitor squashfs-root/usr/bin/stellarr-monitor
+            cmp ../ship/ffmpeg squashfs-root/usr/bin/ffmpeg
+            cmp ../../packaging/FFMPEG.txt squashfs-root/usr/share/doc/stellarr/FFMPEG.txt
             cmp ../../packaging/PULSE.txt squashfs-root/usr/share/doc/stellarr/PULSE.txt
             cmp ../../packaging/TURN.txt squashfs-root/usr/share/doc/stellarr/TURN.txt
             cmp ../../packaging/ACCESSKIT.txt squashfs-root/usr/share/doc/stellarr/ACCESSKIT.txt

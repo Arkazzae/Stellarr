@@ -1,0 +1,80 @@
+name: Desktop FFmpeg
+
+# Builds the ffmpeg executable the desktop packages carry beside the app,
+# with desktop/packaging/ffmpeg.sh, and uploads it as the FFmpeg-Linux-x64
+# and FFmpeg-Windows-x64 artifacts for the jobs after it in the same run:
+# desktop-packages.yml puts it into the packages and ci.yml runs the video
+# tests on it. A build is cached under the script's hash, which pins every
+# source and option; a release builds it afresh.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: Build from scratch, without the cache
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The image the AppImage is built on, so ffmpeg asks no newer glibc
+          # than the app.
+          - os: Linux
+            image: ubuntu-22.04
+            target: linux
+            file: ffmpeg
+            tools: python3
+          # Cross-compiled with Ubuntu 24.04's MinGW-w64 11 and GCC 13; the
+          # Windows legs of ci.yml and desktop-packages.yml run it.
+          - os: Windows
+            image: ubuntu-24.04
+            target: windows
+            file: ffmpeg.exe
+            tools: gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - id: cache
+        if: ${{ !inputs.release }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desktop/target/ffmpeg/${{ matrix.target }}
+          key: ffmpeg-${{ matrix.target }}-${{ matrix.image }}-${{ hashFiles('desktop/packaging/ffmpeg.sh') }}
+      # MinGW-w64 is 80 MB, and a slow mirror has taken 15 minutes over it.
+      - name: Install the build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        timeout-minutes: 25
+        run: bash tools/apt-install.sh ${{ matrix.tools }}
+      - name: Build FFmpeg
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          started=$SECONDS
+          bash packaging/ffmpeg.sh build ${{ matrix.target }}
+          echo "Built in $((SECONDS - started)) s" >> "$GITHUB_STEP_SUMMARY"
+      # The Windows build is checked where it runs, on the Windows legs.
+      - name: Check the Linux build and the glibc it needs
+        if: matrix.target == 'linux'
+        run: |
+          bash packaging/ffmpeg.sh check target/ffmpeg/linux/ffmpeg
+          required=$(readelf --version-info target/ffmpeg/linux/ffmpeg |
+            grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
+          echo "Highest required glibc symbol version: $required"
+          dpkg --compare-versions "${required#GLIBC_}" le 2.35
+      - run: ls -l target/ffmpeg/${{ matrix.target }}/${{ matrix.file }} | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FFmpeg-${{ matrix.os }}-x64
+          path: desktop/target/ffmpeg/${{ matrix.target }}/${{ matrix.file }}
+          if-no-files-found: error

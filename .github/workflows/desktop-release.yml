@@ -51,8 +51,15 @@ jobs:
           fi
           exit "$status"
 
-  packages:
+  # Built afresh: the packages take it, and fail without it.
+  ffmpeg:
     needs: check
+    uses: ./.github/workflows/desktop-ffmpeg.yml
+    with:
+      release: true
+
+  packages:
+    needs: ffmpeg
     uses: ./.github/workflows/desktop-packages.yml
     with:
       release: true

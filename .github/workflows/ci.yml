@@ -100,7 +100,7 @@ jobs:
           check web '^(locales/|web/|sdk/(dev/|host/|package\.json$)|artifacts/|packages/|package(-lock)?\.json$|website/src/images/logo/mono\.svg$|infra/(nginx\.conf|entrypoint\.sh)$|Dockerfile$|docker-bake\.hcl$|\.github/workflows/ci\.yml$)'
           check media '^(media/|\.github/workflows/ci\.yml$)'
           # The activity engine's helper embeds the SDK's host scripts.
-          check desktop '^(desktop/|media/|sdk/host/|sdk/media\.js$|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/(ci|desktop-(packages|release))\.yml$)'
+          check desktop '^(desktop/|media/|sdk/host/|sdk/media\.js$|web/public/(fonts|mascot|identity)/|packages/stellarr-icons/|website/src/images/logo/|web/public/pwa/icon-512\.png$|LICENSE$|\.github/workflows/(ci|desktop-(packages|release|ffmpeg))\.yml$)'
           # Run the client against changes to the HTTP and WebSocket protocols
           # without rebuilding the desktop packages for server-only edits.
           check chat_api '^(locales/|desktop/(tools/bake-labels\.mjs$|crates/demo/src/)|web/src/stellarr/lib/(e2ee/|voice/e2ee/|media/placeholderText\.ts$)|desktop/tools/(e2ee-fixture|sframe)\.mjs$|media/|desktop/(Cargo\.(toml|lock)$|crates/(client|cache)/)|api/(Cargo\.(toml|lock)$|crates/(server|messages|hub|websocket|storage)/)|\.github/workflows/ci\.yml$)'
@@ -169,10 +169,16 @@ jobs:
           STELLARR_API_BIN: ${{ github.workspace }}/api/target/debug/stellarr-api
         run: cargo test --release --locked -p stellarr-client --features fixtures --test real_api -- --ignored --nocapture
 
+  # The FFmpeg the packages carry and the video tests below run.
+  desktop-ffmpeg:
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    uses: ./.github/workflows/desktop-ffmpeg.yml
+
   desktop:
     env:
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-    needs: changes
+    needs: [changes, desktop-ffmpeg]
     if: needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
@@ -199,7 +205,7 @@ jobs:
       - name: Install the Linux build and test packages
         if: runner.os == 'Linux'
         timeout-minutes: 15
-        run: bash tools/apt-install.sh cmake libasound2-dev libfido2-1 libpulse-dev ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
+        run: bash tools/apt-install.sh cmake libasound2-dev libfido2-1 libpulse-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
       - name: Test with the bundled Opus the AppImage links
         if: runner.os == 'Linux'
         run: |
@@ -212,15 +218,24 @@ jobs:
       - name: Check libfido2 ABI without opening any security keys
         if: runner.os == 'Linux'
         run: cargo test --locked -p stellarr-client --lib linux_passkey_symbols -- --ignored
+      # The FFmpeg the packages carry, built by desktop-ffmpeg.yml.
+      - name: Fetch the FFmpeg build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FFmpeg-${{ runner.os }}-x64
+          path: desktop/target/ffmpeg-ci
       - name: Exercise synthetic VP8 capture and SFU relay without hardware
-        if: runner.os == 'Linux'
-        run: cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
+        shell: bash
+        run: |
+          ff=$PWD/target/ffmpeg-ci/ffmpeg
+          if [[ $RUNNER_OS == Windows ]]; then ff=$(cygpath -w "$ff.exe"); else chmod 755 "$ff"; fi
+          STELLARR_FFMPEG=$ff cargo test --locked -p stellarr-client --lib synthetic_video -- --ignored --nocapture
       # Exercise rendering and caching without timing gates.
       - run: cargo bench --bench engine --bench cache --locked
 
   # Builds, checks and uploads the packages, beside the tests above.
   desktop-packages:
-    needs: changes
+    needs: [changes, desktop-ffmpeg]
     if: needs.changes.outputs.desktop == 'true'
     uses: ./.github/workflows/desktop-packages.yml
 
