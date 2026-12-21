@@ -119,12 +119,17 @@ impl Face {
     }
 }
 
-/// The offset of the baseline from the top of the line box [draw] takes,
-/// as the masks are baked: two sizes share a baseline when the smaller is
-/// drawn `baseline(big) - baseline(small)` lower.
+/// The offset of the baseline from the top of the line box [draw] takes:
+/// Chrome's for Outfit in a line box of size + 4 px, where the masks are
+/// cut. Two sizes share a baseline when the smaller is drawn
+/// `baseline(big) - baseline(small)` lower.
 pub const fn baseline(size: u32) -> i32 {
-    // Math.round(4 + size * 0.77) in tools/bake-font.mjs.
-    (400 + size as i32 * 77 + 50) / 100
+    // An ascent of 1 em and a descent of 0.26 em, each on whole pixels,
+    // where 6.5 px at 25 px rounds down as Chrome measures it, and the
+    // leading left over split with the upper half rounded down.
+    let size = size as i32;
+    let descent = (26 * size + 49) / 100;
+    size + (4 - descent).div_euclid(2)
 }
 
 /// A resolved face: the cut, its glyph cache source and the size the
@@ -1103,10 +1108,19 @@ mod tests {
 
     #[test]
     fn baselines_follow_the_bake() {
-        assert_eq!(baseline(12), 13);
-        assert_eq!(baseline(15), 16);
-        assert_eq!(baseline(11), 12);
+        assert_eq!(baseline(11), 11);
+        assert_eq!(baseline(15), 15);
+        assert_eq!(baseline(18), 17);
+        assert_eq!(baseline(25), 24);
         assert_eq!(baseline(28), 26);
+        // The stems of H end on the baseline in every cut; 16.5 px keeps
+        // the one of 16 px.
+        let h = CHARACTERS.chars().position(|c| c == 'H').unwrap();
+        for (&(half, _), cut) in FACES.iter().zip(&CUTS) {
+            let p = cut.glyphs[h].places[0];
+            let bottom = i32::from(p.top) + i32::from(p.h);
+            assert_eq!(bottom, baseline(u32::from(half) / 2), "{half}");
+        }
     }
 
     #[test]

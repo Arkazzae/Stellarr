@@ -32,8 +32,9 @@
 // kern nothing.
 //
 // Masks are cut from page text, which is what the web shows: canvas text
-// draws 10 to 17% more ink. Page text keeps baselines on whole pixels, here
-// the one nearest to the baseline the masks have always had. Its coverage
+// draws 10 to 17% more ink. Each cell is a line box of size + 4 px on a
+// whole pixel, so a glyph drawn at y sits where page text set at y with
+// that line height does, on Chrome's own baseline. Page text's coverage
 // does not depend on the colours, so white on black reads it exactly, and a
 // check compares a few glyphs drawn in other colours with their masks.
 import { execFileSync } from "node:child_process";
@@ -104,19 +105,9 @@ async function lay(cells, size, weight, side, origin, columns, colours) {
   document.body.textContent = "";
   document.body.style.background = `rgb(${colours[1]})`;
   const style = `position:absolute;font:${weight} ${size}px/${size + 4}px Outfit;white-space:pre;-webkit-font-smoothing:antialiased;color:rgb(${colours[0]})`;
-  // Page text sits on a whole pixel: the one nearest the old canvas baseline.
-  const probe = document.createElement("div");
-  probe.style.cssText = style;
-  const mark = document.createElement("span");
-  mark.style.cssText = "display:inline-block;vertical-align:baseline";
-  probe.append("x", mark);
-  document.body.append(probe);
-  const natural = mark.getBoundingClientRect().top - probe.getBoundingClientRect().top;
-  probe.remove();
-  const baseline = Math.round(4 + size * 0.77);
   cells.forEach(([char, phase], k) => {
     const div = document.createElement("div");
-    div.style.cssText = `${style};left:${(k % columns) * side + origin}px;top:${Math.floor(k / columns) * side + origin + baseline - natural}px;text-indent:${phase / 4}px${cells[k][2] ? tnum : ""}`;
+    div.style.cssText = `${style};left:${(k % columns) * side + origin}px;top:${Math.floor(k / columns) * side + origin}px;text-indent:${phase / 4}px${cells[k][2] ? tnum : ""}`;
     div.textContent = char;
     document.body.append(div);
   });

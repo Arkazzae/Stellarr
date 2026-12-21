@@ -86,10 +86,11 @@ pub(super) fn glyph(surface: &mut Surface, pen: i64, y: i32, ch: char, source: u
 }
 
 /// Where the bake puts the baseline in a line box, in whole logical
-/// pixels as tools/bake-font.mjs rounds it: runs of two sizes that share
-/// a baseline at scale 1 then share it at every scale.
+/// pixels: Chrome's, as [baseline](super::baseline) gives it, which 16.5 px
+/// shares with 16 px. Runs of two sizes that share a baseline at scale 1
+/// then share it at every scale.
 fn line_baseline(size: f32) -> f64 {
-    (4. + 0.77 * f64::from(size)).round()
+    f64::from(super::baseline(size as u32))
 }
 
 /// The rasterized glyph `key` names, made once per thread.
@@ -279,11 +280,13 @@ mod tests {
         super::super::draw_with(s, i64::from(x) << 6, y, text, font, white);
     }
 
-    /// At scale 2 each letter's ink ends where the bake's ends at 1, twice
-    /// as far down: the baseline is the bake's. Its top may sit a logical
-    /// pixel apart, since the bake's tops fill whole rows where the
-    /// outline's do not: a 13 px capital is 9.1 px tall and takes ten
-    /// solid rows there. The rows compared are those of solid ink.
+    /// At scales 1.5 and 2 each letter's ink ends where the bake's ends at
+    /// 1, that much further down: the baseline is the bake's. Its top may
+    /// sit a logical pixel apart, since the bake's tops fill whole rows
+    /// where the outline's do not: a 13 px capital is 9.1 px tall and takes
+    /// ten solid rows there. The rows compared are those of solid ink. At
+    /// 1.5 the baseline lands on the nearest device pixel, up to half of
+    /// one from 1.5 times the row it has at 1.
     #[test]
     fn device_text_keeps_the_baked_baseline() {
         let mut off = Vec::new();
@@ -291,17 +294,23 @@ mod tests {
             for text in ["H", "x", "g", "y", "É", "ą", "|", "0", "7"] {
                 let mut one = Surface::new(48, 48);
                 draw(&mut one, 2, 3, text, font);
-                let mut two = Surface::scaled(48, 48, 2.);
-                draw(&mut two, 2, 3, text, font);
-                let (Some((top, end)), Some((top2, end2))) =
-                    (rows_over(&one, 96), rows_over(&two, 96))
-                else {
+                let Some((top, end)) = rows_over(&one, 96) else {
                     panic!("{text:?} in cut {source} drew nothing");
                 };
-                if (top2 - 2 * top).abs() > 2 || (end2 - 2 * end).abs() > 1 {
-                    off.push(format!(
-                        "{text:?} in cut {source}: rows {top}..{end} at 1, {top2}..{end2} at 2"
-                    ));
+                for scale in [1.5, 2.] {
+                    let mut device = Surface::scaled(48, 48, scale);
+                    draw(&mut device, 2, 3, text, font);
+                    let Some((top2, end2)) = rows_over(&device, 96) else {
+                        panic!("{text:?} in cut {source} drew nothing at {scale}");
+                    };
+                    let apart =
+                        |a: i32, b: i32| (f64::from(a) - f64::from(scale) * f64::from(b)).abs();
+                    let half = if scale == 2. { 0. } else { 0.5 };
+                    if apart(top2, top) > 2. + half || apart(end2, end) > 1. + half {
+                        off.push(format!(
+                            "{text:?} in cut {source}: rows {top}..{end} at 1, {top2}..{end2} at {scale}"
+                        ));
+                    }
                 }
             }
         }
