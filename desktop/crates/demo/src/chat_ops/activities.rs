@@ -259,7 +259,8 @@ pub(super) fn oklch(l: f32, c: f32, hue: u32) -> Color {
     });
     rgb(r, g, b)
 }
-pub(super) fn initials(name: &str) -> String {
+/// The web's `initials`: two letters of one word, or the first of two.
+pub(crate) fn initials(name: &str) -> String {
     let mut words = name.split_whitespace();
     match (words.next(), words.next()) {
         (None, _) => "?".into(),

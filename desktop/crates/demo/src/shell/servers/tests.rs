@@ -1,6 +1,7 @@
 use super::*;
 use stellarr_client::chat_ops::{Op, activities, servers::Request};
 use stellarr_client::social::{Conversation, User};
+use stellarr_ui::motion::Reduce;
 
 fn scene() -> ChatScene {
     let mut s = ChatScene::connected(
@@ -163,18 +164,17 @@ fn conversations_badge_sums_unread_messages() {
 #[test]
 fn hovering_a_server_shows_its_name_beside_the_column() {
     let mut s = scene();
-    let mut before = Surface::new(1280, 800);
-    s.draw(&mut before);
-    hover(&mut s, Server(1), 0);
-    let mut after = Surface::new(1280, 800);
-    s.draw(&mut after);
-    let changed = |y: i32| {
-        (80..150).any(|x| {
-            let i = ((y as usize) * 1280 + x) * 4;
-            before.pixels()[i..i + 3] != after.pixels()[i..i + 3]
-        })
+    let mut surface = Surface::new(1280, 800);
+    let mut shot = |s: &ChatScene, now| {
+        surface.frame(now, Reduce::Off);
+        s.draw(&mut surface);
+        let row = (135 + 23) * 1280;
+        surface.pixels()[(row + 80) * 4..(row + 150) * 4].to_vec()
     };
-    assert!(changed(135 + 23), "tooltip drawn right of the tile");
+    let before = shot(&s, 1000);
+    hover(&mut s, Server(1), 1000);
+    assert!(shot(&s, 1100) == before, "not while the pointer passes");
+    assert!(shot(&s, 1700) != before, "right of the tile once it rests");
 }
 
 #[test]

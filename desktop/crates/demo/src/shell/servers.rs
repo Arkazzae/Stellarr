@@ -5,7 +5,8 @@ use super::motion::{fade, mix};
 use super::*;
 use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, LineBox, draw_heavy, heavy_width};
+use stellarr_ui::motion::{Curve, Keyframes};
+use stellarr_ui::text::{Face, LineBox, centred};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
 /// click pins it so that a second click closes it; the pointer leaving or
@@ -19,6 +20,11 @@ pub(in crate::shell) struct Launcher {
     opened: Option<u64>,
     now: u64,
 }
+/// A name shows once the pointer has rested this long, as the browser's own
+/// tooltips do.
+const NAMED: Keyframes<f32> = Keyframes::new(1, Curve::Linear, 1., &[(0., 0.), (1., 1.)])
+    .after(500)
+    .both();
 const RISE_MS: u64 = 180;
 const STAGGER_MS: u64 = 40;
 const ITEMS: u8 = 3;
@@ -184,18 +190,18 @@ impl ChatScene {
             s.rounded(Rect::new(-3, face.y + 8, 7, 30), 3, BRAND);
         }
     }
-    /// `.srv-badge`: a 20 px content box with 5 px padding and a 2 px canvas
-    /// ring, two pixels past the tile's lower right corner.
+    /// `.srv-badge`: 20 px high with 5 px of padding and a 2 px canvas ring
+    /// inside, two pixels past the tile's lower right corner.
     pub(crate) fn column_badge(s: &mut Surface, r: Rect, value: &str) {
         let face = Face::new(11, 600).tabular();
         let wide = face.width(value);
-        let w = wide.max(20) + 10;
-        let x = r.x + 46 - w as i32;
-        let y = r.y + 26;
-        s.rounded(Rect::new(x - 2, y - 2, w + 4, 24), 12, CANVAS);
-        s.rounded(Rect::new(x, y, w, 20), 10, BRAND);
-        let left = x + (w - wide) as i32 / 2;
-        face.draw(s, left, LineBox::centred(11, y, 20), value, ON_BRAND);
+        let w = (wide + 14).max(20);
+        let at = Rect::new(r.x + 48 - w as i32, r.y + 28, w, 20);
+        s.rounded(at, 10, CANVAS);
+        s.rounded(Rect::new(at.x + 2, at.y + 2, w - 4, 16), 8, BRAND);
+        let left = at.x + (w - wide) as i32 / 2;
+        let y = LineBox::centred(11, at.y + 2, 16);
+        face.draw(s, left, y, value, ON_BRAND);
     }
     pub(crate) fn paint_server(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         s.with_clip(self.server_clip(), |s| {
@@ -214,20 +220,17 @@ impl ChatScene {
         {
             return;
         }
-        let mark = self.shell.servers[i]
-            .split_whitespace()
-            .filter_map(|s| s.chars().next())
-            .take(2)
-            .collect::<String>()
-            .to_uppercase();
-        draw_heavy(
-            s,
-            r.x + (46 - heavy_width(&mark, 14) as i32) / 2,
-            r.y + 14,
-            &mark,
-            14,
-            self.rail_lit(BODY, INK, lit),
-        );
+        let name = &self.shell.servers[i];
+        let mark = if name.trim().is_empty() {
+            "ST".into()
+        } else {
+            crate::chat_ops::initials(name)
+        };
+        // `.srv-mark`: 14 px at 700, spaced 0.01 em.
+        let face = Face::new(14, 700).tracking(10);
+        let x = r.x + (46 - face.width(&mark) as i32) / 2;
+        let y = r.y + centred(14, 46);
+        face.draw(s, x, y, &mark, self.rail_lit(BODY, INK, lit));
     }
     /// The conversations tile, the launcher tile and the launcher's items.
     pub(crate) fn paint_column_tile(&self, s: &mut Surface, c: Control, r: Rect) {
@@ -308,16 +311,19 @@ impl ChatScene {
         let Some(&(_, r)) = list.iter().find(|(row, _)| *row == c) else {
             return;
         };
-        let (name, hint) = match c {
-            Server(i) => (self.shell.servers[i].as_str(), None),
-            Social => (web!("shell.friendsAndMessages"), None),
-            Directory => (web!("shell.addServerMore"), None),
+        let (name, hint, id) = match c {
+            Server(i) => (self.shell.servers[i].as_str(), None, i),
+            Social => (web!("shell.friendsAndMessages"), None, usize::MAX),
+            Directory => (web!("shell.addServerMore"), None, usize::MAX - 1),
             Launch(k) => {
                 let (_, name, hint) = Self::launch_item(k);
-                (name, hint)
+                (name, hint, usize::MAX - 2 - usize::from(k))
             }
             _ => return,
         };
+        if self.focus.pressed.is_some() || s.play("column.tip", id, &NAMED) < 1. {
+            return;
+        }
         let w = width(name, 13).max(hint.map_or(0, |h| width(h, 12))) + 20;
         let h = if hint.is_some() { 46 } else { 30 };
         let top = r.y + 23 - h / 2;
