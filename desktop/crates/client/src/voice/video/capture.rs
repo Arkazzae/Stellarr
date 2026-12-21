@@ -715,8 +715,10 @@ impl Job {
         }
     }
 
-    /// Starts the producer with the plan's scale and rate cap, as
-    /// YUV4MPEG2 on its output.
+    /// Starts the producer at the plan's size, as YUV4MPEG2 on its output.
+    /// Pictures keep the source's pace, never repeated; the device is
+    /// opened at no more than the plan's rate, and the pump thins a faster
+    /// one.
     fn produce(&self, mut cmd: Command, p: Profile) -> ResultWire<Frames> {
         cmd.args([
             "-an",
@@ -725,8 +727,6 @@ impl Job {
             &p.scale(),
             "-fps_mode",
             "vfr",
-            "-r",
-            &p.fps.to_string(),
             "-pix_fmt",
             "yuv420p",
             "-f",
