@@ -5,6 +5,8 @@
 //! checks permissions and role hierarchy again.
 use super::*;
 mod access;
+mod audit;
+mod bans;
 mod bot_pane;
 mod directory;
 mod frame;

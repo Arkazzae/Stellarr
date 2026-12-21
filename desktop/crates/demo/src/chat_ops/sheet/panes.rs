@@ -384,65 +384,8 @@ impl ChatScene {
                 None => roles(c, &mut b),
             },
             Pane::Invites => self.invites(&mut b),
-            Pane::Bans => match &s.bans {
-                None => b.push(loading()),
-                Some(list) => {
-                    b.push(Block::Section(web!("srv.bans.title").into()));
-                    if list.is_empty() {
-                        b.push(Block::Note(web!("srv.bans.empty").into()))
-                    }
-                    for ban in list {
-                        b.push(Block::Item {
-                            mark: Mark::Avatar(ban.user_id.clone()),
-                            title: ban.display_name.clone(),
-                            detail: ban.reason.clone(),
-                            tag: None,
-                            buttons: vec![button(
-                                web!("srv.bans.unban"),
-                                Act::Unban(ban.user_id.clone(), ban.display_name.clone()),
-                                Tone::Plain,
-                            )],
-                        })
-                    }
-                }
-            },
-            Pane::Audit => match &s.audit {
-                None => b.push(loading()),
-                Some(rows) => {
-                    b.push(Block::Section(web!("srv.nav.audit").into()));
-                    if rows.is_empty() {
-                        b.push(Block::Note(web!("srv.audit.empty").into()))
-                    }
-                    for row in rows {
-                        let who = row.actor.as_ref().map_or("", |a| a.display_name.as_str());
-                        b.push(Block::Item {
-                            mark: Mark::Icon("clipboard"),
-                            title: row.summary.clone(),
-                            detail: if who.is_empty() {
-                                row.at.replace('T', " ").chars().take(16).collect()
-                            } else {
-                                format!(
-                                    "{who} · {}",
-                                    row.at
-                                        .replace('T', " ")
-                                        .chars()
-                                        .take(16)
-                                        .collect::<String>()
-                                )
-                            },
-                            tag: None,
-                            buttons: vec![],
-                        })
-                    }
-                    if s.audit_more {
-                        b.push(Block::Head(vec![button(
-                            web!("srv.audit.older"),
-                            Act::Older,
-                            Tone::Plain,
-                        )]))
-                    }
-                }
-            },
+            Pane::Bans => self.bans_pane(&mut b),
+            Pane::Audit => self.audit_pane(&mut b),
             Pane::Room | Pane::Alerts | Pane::Access => self.scope_blocks(c, &mut b),
             Pane::Webhooks => self.webhooks_pane(&mut b),
             Pane::Bots => self.bots_pane(&mut b),
