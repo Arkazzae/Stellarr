@@ -1,5 +1,6 @@
-//! 48 kHz mono. CPU work runs on the media loop, outside CPAL callbacks.
-use super::N;
+//! 48 kHz, the microphone mono and what the speaker plays in stereo. CPU
+//! work runs on the media loop, outside CPAL callbacks.
+use super::{N, sound::Pair};
 use serde::{Deserialize, Serialize};
 use sonora::{
     AudioProcessing, Config, StreamConfig,
@@ -223,12 +224,11 @@ impl GtcrnFrames {
     }
 }
 fn processor(config: Config) -> Box<AudioProcessing> {
-    let format = StreamConfig::new(48000, 1);
     Box::new(
         AudioProcessing::builder()
             .config(config)
-            .capture_config(format)
-            .render_config(format)
+            .capture_config(StreamConfig::new(48000, 1))
+            .render_config(StreamConfig::new(48000, 2))
             .build(),
     )
 }
@@ -303,11 +303,16 @@ impl Capture {
                 .configure(detector::thresholds(f64::from(t.vad_sensitivity)));
         }
     }
-    pub fn reference(&mut self, frame: &[f32; N], delay: i32) {
+    /// What the speaker plays, `delay` ms from now. While both sides are
+    /// the same, as voices are, the canceller works on one channel as it
+    /// would for a mono speaker; once they stay different, on two.
+    pub fn reference(&mut self, frame: &[Pair; N], delay: i32) {
         if let Some(p) = &mut self.front {
             let _ = p.set_stream_delay_ms(delay);
-            for src in frame.as_chunks::<480>().0 {
-                let _ = p.process_render_f32(&[src], &mut [&mut [0.; 480]]);
+            for block in frame.as_chunks::<480>().0 {
+                let (left, right) = (block.map(|[l, _]| l), block.map(|[_, r]| r));
+                let (mut l, mut r) = ([0.; 480], [0.; 480]);
+                let _ = p.process_render_f32(&[&left, &right], &mut [&mut l, &mut r]);
             }
         }
     }
@@ -628,7 +633,7 @@ mod tests {
             out[0] = 0.5;
             playback.process(&mut out);
             assert!(out[1] != 0.);
-            p.reference(&out, 30);
+            p.reference(&out.map(|x| [x; 2]), 30);
             assert!(p.process(&mut out, None).unwrap());
             assert!(out.iter().all(|v| v.is_finite()));
         }
@@ -650,7 +655,7 @@ mod tests {
             let mut p = Capture::new(Tuning { noise, ..full() }, false);
             for chunk in signal(10).as_chunks::<N>().0 {
                 let mut frame = *chunk;
-                p.reference(&frame, 30);
+                p.reference(&frame.map(|x| [x; 2]), 30);
                 assert!(p.process(&mut frame, None).unwrap(), "{noise:?}");
                 assert!(frame.iter().all(|v| v.is_finite() && v.abs() <= 1.));
             }
@@ -712,6 +717,105 @@ mod tests {
             );
         }
     }
+    /// Seeded noise: `count` samples of one side of a clip.
+    fn hiss(mut seed: u32, count: usize) -> Vec<f32> {
+        (0..count)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                ((seed >> 8) as f32 / (1 << 24) as f32 - 0.5) * 0.4
+            })
+            .collect()
+    }
+    /// Plays `sides` for a room where the microphone picks up a little of
+    /// each, `path` of it, 25 ms later, tells the canceller `told` of every
+    /// frame, and gives how much of the echo is left in the last second.
+    fn echo_left(sides: [&[f32]; 2], path: Pair, told: fn(Pair) -> Pair) -> f32 {
+        const LATE: usize = 1_200;
+        let mut p = Capture::new(
+            Tuning {
+                echo_cancellation: true,
+                ..bare(Noise::Off)
+            },
+            false,
+        );
+        let frames = sides[0].len() / N;
+        let (mut echo, mut left) = (0., 0.);
+        for k in 0..frames {
+            let at = |i: usize| [sides[0][k * N + i], sides[1][k * N + i]];
+            p.reference(&std::array::from_fn(|i| told(at(i))), 25);
+            let mut mic: [f32; N] = std::array::from_fn(|i| {
+                let Some(from) = (k * N + i).checked_sub(LATE) else {
+                    return 0.;
+                };
+                sides[0][from] * path[0] + sides[1][from] * path[1]
+            });
+            let energy = |frame: &[f32; N]| frame.iter().map(|x| x * x).sum::<f32>();
+            let heard = energy(&mic);
+            p.process(&mut mic, None).unwrap();
+            if k + 50 >= frames {
+                echo += heard;
+                left += energy(&mic);
+            }
+        }
+        10. * (left / echo).max(1e-9).log10()
+    }
+    #[test]
+    fn a_stereo_clips_echo_is_cancelled_by_both_its_sides() {
+        let (a, b) = (hiss(3, 8 * 48_000), hiss(5, 8 * 48_000));
+        // The same sound turned over on the right: its mean is silence, so
+        // only a canceller told of both sides knows what the room plays.
+        let turned: Vec<f32> = a.iter().map(|x| -x).collect();
+        let near_left = [0.5, 0.1];
+        let blind = echo_left([&a, &turned], near_left, |[l, r]| [(l + r) * 0.5; 2]);
+        assert!(blind > -3., "nothing to go by, {blind} dB left");
+        let told = echo_left([&a, &turned], near_left, |pair| pair);
+        assert!(told < -20., "{told} dB left");
+        // Each side a sound of its own, as music has.
+        let apart = echo_left([&a, &b], near_left, |pair| pair);
+        assert!(apart < -20., "{apart} dB left");
+        // And a voice, the same on both.
+        let voice = echo_left([&a, &a], near_left, |pair| pair);
+        assert!(voice < -20., "{voice} dB left");
+    }
+    #[test]
+    fn voices_alone_are_cancelled_exactly_as_on_a_mono_speaker() {
+        let config = || Config {
+            echo_canceller: Some(Default::default()),
+            ..Default::default()
+        };
+        let one = StreamConfig::new(48000, 1);
+        let mut mono = AudioProcessing::builder()
+            .config(config())
+            .capture_config(one)
+            .render_config(one)
+            .build();
+        let mut both = processor(config());
+        let near = hiss(9, 100 * N);
+        for (far, near) in signal(100)
+            .as_chunks::<N>()
+            .0
+            .iter()
+            .zip(near.as_chunks::<N>().0)
+        {
+            for block in far.as_chunks::<480>().0 {
+                let mut out = [[0.; 480]; 2];
+                mono.process_render_f32(&[block], &mut [&mut out[0]])
+                    .unwrap();
+                let [l, r] = &mut out;
+                both.process_render_f32(&[block, block], &mut [l, r])
+                    .unwrap();
+            }
+            let mut mic: [f32; N] = std::array::from_fn(|i| far[i] * 0.3 + near[i] * 0.1);
+            let mut other = mic;
+            run(&mut mono, &mut mic).unwrap();
+            run(&mut both, &mut other).unwrap();
+            assert!(
+                mic.iter()
+                    .zip(&other)
+                    .all(|(a, b)| a.to_bits() == b.to_bits())
+            );
+        }
+    }
     #[test]
     #[ignore = "release CPU benchmark without devices"]
     fn bench_voice_dsp() {
@@ -729,7 +833,7 @@ mod tests {
                 }
                 let start = std::time::Instant::now();
                 eq.process(&mut pcm);
-                c.reference(&pcm, 30);
+                c.reference(&pcm.map(|x| [x; 2]), 30);
                 assert!(c.process(std::hint::black_box(&mut pcm), None).unwrap());
                 if i >= 50 {
                     times.push(start.elapsed().as_micros())

@@ -366,14 +366,13 @@ mod tests {
             }
             speaker.step(Instant::now());
             if draining.is_some() {
-                let mut frame = [0.; N];
+                let mut frame = [[0.; 2]; N];
                 taps.mix(&mut frame);
-                heard += frame.iter().filter(|x| **x != 0.).count();
-                // The mean, at the clip's level.
-                assert!(frame.iter().all(|x| *x == 0. || (x - 0.1875).abs() < 1e-6));
+                let sound = frame.iter().filter(|pair| **pair != [0.; 2]);
+                heard += sound.clone().count();
+                assert!(sound.clone().all(|pair| *pair == [0.25, 0.125]));
             }
             {
-                // The speaker keeps left and right apart.
                 let mut q = played.lock().unwrap();
                 let n = q.len().min(N);
                 let sound: Vec<_> = q.drain(..n).filter(|pair| *pair != [0.; 2]).collect();

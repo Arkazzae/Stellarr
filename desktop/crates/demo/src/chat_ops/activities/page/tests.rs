@@ -396,9 +396,8 @@ fn a_page_paints_answers_its_room_and_hears_the_app() {
             .contains("wynik.png")
     );
     // The second of 440 Hz the stand-in sends at once goes to one game tap,
-    // in stereo, which keeps its newest 200 ms at the level the page then
-    // had, and that far behind plays only the last 40 ms, here as the call
-    // takes it, in mono.
+    // which keeps its newest 200 ms at the level the page then had, and that
+    // far behind plays only the last 40 ms.
     until(&mut c, "the sound", |_| {
         watch.audio.load(Ordering::SeqCst) == 100
     });
@@ -410,12 +409,13 @@ fn a_page_paints_answers_its_room_and_hears_the_app() {
     until(&mut c, "the end of the sound", |_| tap.ended());
     assert_eq!(tap.queued(), Duration::from_millis(200));
     assert_eq!(tap.gain(), 1.);
-    let mut frame = [0.; stellarr_client::voice::tap::FRAME];
+    let mut frame = [[0.; 2]; stellarr_client::voice::tap::FRAME];
     assert!(tap.mix(&mut frame));
-    for (i, x) in frame.iter().enumerate() {
+    for (i, [left, right]) in frame.iter().enumerate() {
         let t = (46_080 + i) as f32 / 48000.0;
         let tone = (std::f32::consts::TAU * 440.0 * t).sin() * 0.5;
-        assert!((x - tone).abs() < 1e-6, "{i}: {x} against {tone}");
+        assert!((left - tone).abs() < 1e-6, "{i}: {left} against {tone}");
+        assert_eq!(left, right);
     }
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);

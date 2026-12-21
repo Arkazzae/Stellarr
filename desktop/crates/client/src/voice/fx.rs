@@ -9,6 +9,7 @@ use super::{
     Duration, HashMap, Instant,
     audio::{
         N,
+        sound::Pair,
         tap::{self, Taps},
     },
 };
@@ -168,14 +169,15 @@ impl Player {
     }
     /// Adds the next 20 ms of every clip under way and, once taken, of
     /// every tap; false when none was heard.
-    pub fn mix(&mut self, frame: &mut [f32; N]) -> bool {
+    pub fn mix(&mut self, frame: &mut [Pair; N]) -> bool {
         let mut sounding = self.draining.is_some() && self.taps.mix(frame);
         for (fx, at) in ALL.iter().zip(&mut self.at) {
             let Some(start) = *at else { continue };
             let clip = fx.samples();
             let end = (start + N).min(clip.len());
-            for (o, s) in frame.iter_mut().zip(&clip[start.min(end)..end]) {
-                *o += s;
+            for (pair, s) in frame.iter_mut().zip(&clip[start.min(end)..end]) {
+                pair[0] += s;
+                pair[1] += s;
             }
             sounding = true;
             *at = (end < clip.len()).then_some(end);
@@ -325,7 +327,7 @@ mod tests {
         };
         let taps = Taps::testing();
         let tap = taps.open(Kind::Media);
-        tap.queue().lock().unwrap().extend([[0.25; 2]; N * 10]);
+        tap.queue().lock().unwrap().extend([[0.25, 0.125]; N * 10]);
         let mut sounds = Player::on(taps);
         sounds.play(Fx::Join);
         let mut mixer = Mixer::new().unwrap();
@@ -347,15 +349,12 @@ mod tests {
         assert_eq!(tap.queued(), Duration::from_millis(200));
         // Open, the chime starts whole and the call takes the taps.
         sounds.take_taps();
-        let mut frame = [0.; N];
+        let mut frame = [[0.; 2]; N];
         sounds.mix(&mut frame);
         let chime = &Fx::Join.samples()[..N];
-        assert!(
-            frame
-                .iter()
-                .zip(chime)
-                .all(|(f, c)| (f - (c + 0.25)).abs() < 1e-6)
-        );
+        assert!(frame.iter().zip(chime).all(|([l, r], c)| {
+            (l - (c + 0.25)).abs() < 1e-6 && (r - (c + 0.125)).abs() < 1e-6
+        }));
         assert_eq!(tap.queued(), Duration::from_millis(180));
         // One that will not open lets them go, as before.
         let now = start + Duration::from_millis(200);
@@ -372,7 +371,7 @@ mod tests {
     #[test]
     fn a_clip_played_again_starts_over_and_each_plays_once() {
         let mut p = Player::default();
-        let mut frame = [0.; N];
+        let mut frame = [[0.; 2]; N];
         assert!(!p.mix(&mut frame) && !p.active());
         p.play(Fx::Mute);
         p.mix(&mut frame);
@@ -380,7 +379,7 @@ mod tests {
         assert_eq!(p.at[Fx::Mute as usize], Some(0));
         let frames = Fx::Mute.samples().len().div_ceil(N);
         for _ in 0..frames {
-            assert!(p.mix(&mut [0.; N]));
+            assert!(p.mix(&mut [[0.; 2]; N]));
         }
         assert!(!p.active() && !p.mix(&mut frame));
     }

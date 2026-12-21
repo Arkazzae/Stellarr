@@ -3,13 +3,11 @@
 //! and right at 48 kHz that one mixer takes from 20 ms at a time.
 //!
 //! During a call the call's own mixer adds the taps after its output level,
-//! beside its own sounds, as the mean of left and right, since the call is
-//! mono. So the call volume never touches them, the chosen speaker plays
-//! them, deafening keeps them, as the web's deafen leaves a frame's sound
-//! alone, and echo cancellation hears them. Outside a call one shared
-//! speaker plays them on the chosen output, left and right apart. A source
-//! that runs across a join moves from one to the other without being routed
-//! again.
+//! beside its own sounds. So the call volume never touches them, the chosen
+//! speaker plays them, deafening keeps them, as the web's deafen leaves a
+//! frame's sound alone, and echo cancellation hears them. Outside a call one
+//! shared speaker plays them on the chosen output. A source that runs across
+//! a join moves from one to the other without being routed again.
 use super::{
     super::media::route::Route,
     Flag, MOST_FRAMES, N,
@@ -154,13 +152,6 @@ impl Inner {
     }
 }
 
-/// Folds a frame of left and right into `mono` as their mean.
-fn fold(stereo: &[Pair; N], mono: &mut [f32; N]) {
-    for (m, [l, r]) in mono.iter_mut().zip(stereo) {
-        *m += (l + r) * 0.5;
-    }
-}
-
 /// One source's way into the mixer. It plays while a handle is held; the
 /// last handle dropped takes it out at once, and [`Tap::finish`] lets it
 /// play out first.
@@ -236,16 +227,9 @@ impl Tap {
     pub fn ended(&self) -> bool {
         self.0.ended.load(Ordering::Acquire)
     }
-    /// Adds its next 20 ms to `frame` as the call's mixer does, in mono;
+    /// Adds its next 20 ms to `frame`, left and right, as the mixer does;
     /// true when heard. For a detached tap's holder.
-    pub fn mix(&self, frame: &mut [f32; FRAME]) -> bool {
-        let mut both = [[0.; 2]; N];
-        let heard = self.0.mix(&mut both);
-        fold(&both, frame);
-        heard
-    }
-    /// The same as the shared speaker does, left and right.
-    pub fn mix_stereo(&self, frame: &mut [[f32; 2]; FRAME]) -> bool {
+    pub fn mix(&self, frame: &mut [[f32; 2]; FRAME]) -> bool {
         self.0.mix(frame)
     }
     /// The queue a decoder fills directly, as the player's.
@@ -268,7 +252,7 @@ impl Out for Sink {
         Sink::wants(self, now)
     }
     fn push(&mut self, frame: &[Pair; N]) {
-        Sink::push_stereo(self, frame)
+        Sink::push(self, frame)
     }
     fn queued(&self) -> usize {
         Sink::queued(self)
@@ -319,7 +303,7 @@ fn device(name: Option<&str>, failed: Flag) -> Option<Device> {
     };
     let ask = Ask {
         input: false,
-        stereo: true,
+        everywhere: false,
         request,
     };
     DEVICES.open(ask, &answer);
@@ -364,16 +348,8 @@ impl Taps {
             });
         list.speaking = started.is_ok();
     }
-    /// Adds the next 20 ms of every tap, as the mean of left and right for
-    /// the call's mono mix; false when none was heard.
-    pub(in crate::voice) fn mix(&self, frame: &mut [f32; N]) -> bool {
-        let mut both = [[0.; 2]; N];
-        let heard = self.mix_stereo(&mut both);
-        fold(&both, frame);
-        heard
-    }
-    /// The same, left and right, for the shared speaker.
-    fn mix_stereo(&self, frame: &mut [Pair; N]) -> bool {
+    /// Adds the next 20 ms of every tap; false when none was heard.
+    pub(in crate::voice) fn mix(&self, frame: &mut [Pair; N]) -> bool {
         let live = lock(&self.list).live(Instant::now());
         let mut heard = false;
         for tap in live {
@@ -507,7 +483,7 @@ impl Speaker {
                     break;
                 }
                 let mut frame = [[0.; 2]; N];
-                self.taps.mix_stereo(&mut frame);
+                self.taps.mix(&mut frame);
                 out.push(&frame.map(|pair| pair.map(|x| x.clamp(-1., 1.))));
             }
         }

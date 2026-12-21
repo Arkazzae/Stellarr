@@ -81,7 +81,7 @@ fn asking(answer: &Sender<Answer<Opened>>, input: bool) -> impl FnMut(Request) +
         opener::DEVICES.open(
             Ask {
                 input,
-                stereo: false,
+                everywhere: true,
                 request,
             },
             answer,
@@ -638,13 +638,14 @@ impl Mixer {
                 break;
             }
             let delay = speaker.delay_ms();
-            let out = self.frame(
+            let mixed = self.frame(
                 board,
                 Some(&mut *sounds),
                 now,
                 now + Duration::from_millis(delay.into()),
                 &mut heard,
             );
+            let out = speaker.plays(&mixed);
             speaker.push(&out);
             if self.tuning.echo_cancellation {
                 self.capture.reference(&out, delay as i32);
@@ -652,7 +653,8 @@ impl Mixer {
         }
     }
     /// The next 20 ms for the speaker, to be heard `at`: voices and
-    /// soundboard at the output level, then the call's own sounds at theirs.
+    /// soundboard at the output level, on both sides alike, then the call's
+    /// own sounds at theirs, with left and right where they have them.
     fn frame(
         &mut self,
         board: &mut super::board::Stage,
@@ -660,7 +662,7 @@ impl Mixer {
         now: Instant,
         at: Instant,
         heard: &mut impl FnMut(&str),
-    ) -> [f32; N] {
+    ) -> [sound::Pair; N] {
         let mut sum = [0f32; N];
         board.mix(&mut sum, at);
         let mut pcm = [0f32; N];
@@ -679,11 +681,11 @@ impl Mixer {
             }
             t.applied = to;
         }
-        let mut out = sum.map(|x| x * self.tuning.output_volume as f32 / 100.);
+        let mut out = sum.map(|x| [x * self.tuning.output_volume as f32 / 100.; 2]);
         if let Some(sounds) = sounds {
             sounds.mix(&mut out);
         }
-        out.map(|x| x.clamp(-1., 1.))
+        out.map(|pair| pair.map(|x| x.clamp(-1., 1.)))
     }
     /// Cleans and encodes what the microphone recorded since last asked,
     /// 20 ms at a time; `held` is push to talk's hold on the gate. Too much
@@ -797,9 +799,13 @@ impl Mixer {
         mix
     }
     /// The next frame as the speaker would get it, with no soundboard or
-    /// call sounds.
+    /// call sounds: voices alone, which are the same on both sides.
     pub fn mix_once(&mut self, now: Instant) -> [f32; N] {
         self.frame(&mut Default::default(), None, now, now, &mut |_| {})
+            .map(|[left, right]| {
+                assert_eq!(left, right);
+                left
+            })
     }
     /// Frames played from packets so far by every voice that is not a
     /// screen's sound.

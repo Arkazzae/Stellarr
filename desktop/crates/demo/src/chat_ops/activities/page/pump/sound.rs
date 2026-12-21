@@ -72,9 +72,9 @@ mod tests {
             sound.play(2, &packet(480, 0.5));
         }
         assert_eq!(tap.queued(), Duration::from_millis(40));
-        let mut frame = [0.; FRAME];
+        let mut frame = [[0.; 2]; FRAME];
         assert!(tap.mix(&mut frame));
-        assert!(frame.iter().all(|x| (x - 0.5).abs() < 1e-6));
+        assert_eq!(frame, [[0.5; 2]; FRAME]);
         sound.stop();
         assert!(tap.ended() && !sound.playing());
         // What a stopped stream sends goes nowhere.
@@ -101,7 +101,7 @@ mod tests {
         let left: Vec<f32> = (0..1_920).flat_map(|_| [0.5, 0.]).collect();
         sound.play(2, &left);
         let mut frame = [[0.; 2]; FRAME];
-        assert!(tap.mix_stereo(&mut frame));
+        assert!(tap.mix(&mut frame));
         assert_eq!(frame, [[0.5, 0.]; FRAME]);
     }
 

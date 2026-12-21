@@ -80,7 +80,7 @@ fn a_tap_keeps_the_newest_200_ms() {
 #[test]
 fn a_game_fills_up_before_it_plays_and_skips_ahead_when_late() {
     let tap = Tap::detached(Kind::Game);
-    let mut frame = [0.; N];
+    let mut frame = [[0.; 2]; N];
     // 10 ms is not enough to start on.
     tap.push(48_000, 2, &stereo(480, 0.5));
     assert!(!tap.mix(&mut frame));
@@ -88,16 +88,16 @@ fn a_game_fills_up_before_it_plays_and_skips_ahead_when_late() {
     // At 40 ms it plays, 20 ms at a time, at its level.
     tap.push(48_000, 2, &stereo(1_440, 0.5));
     assert!(tap.mix(&mut frame));
-    assert!(frame.iter().all(|x| (x - 0.5).abs() < 1e-6));
+    assert!(frame.iter().all(|pair| *pair == [0.5; 2]));
     assert_eq!(tap.queued(), Duration::from_millis(20));
-    assert!(tap.mix(&mut [0.; N]));
+    assert!(tap.mix(&mut [[0.; 2]; N]));
     // Run dry, it waits for 40 ms again rather than play every scrap.
-    assert!(!tap.mix(&mut [0.; N]));
+    assert!(!tap.mix(&mut [[0.; 2]; N]));
     tap.push(48_000, 2, &stereo(480, 0.5));
-    assert!(!tap.mix(&mut [0.; N]));
+    assert!(!tap.mix(&mut [[0.; 2]; N]));
     // Far behind, it skips to 40 ms behind before it plays.
     tap.push(48_000, 2, &stereo(4_800, 0.5));
-    assert!(tap.mix(&mut [0.; N]));
+    assert!(tap.mix(&mut [[0.; 2]; N]));
     assert_eq!(tap.queued(), Duration::from_millis(20));
     // A finished game plays what it has at once.
     let tap = Tap::detached(Kind::Game);
@@ -105,10 +105,10 @@ fn a_game_fills_up_before_it_plays_and_skips_ahead_when_late() {
     let end = tap.clone();
     tap.finish();
     assert!(end.ended());
-    let mut frame = [0.; N];
+    let mut frame = [[0.; 2]; N];
     assert!(end.mix(&mut frame));
-    assert!(frame[..480].iter().all(|x| (x - 0.5).abs() < 1e-6));
-    assert!(frame[480..].iter().all(|x| *x == 0.));
+    assert!(frame[..480].iter().all(|pair| *pair == [0.5; 2]));
+    assert!(frame[480..].iter().all(|pair| *pair == [0.; 2]));
 }
 
 #[test]
@@ -118,16 +118,17 @@ fn a_new_gain_ramps_over_one_frame_and_a_muted_tap_is_not_heard() {
     tap.queue().lock().unwrap().extend([[1.; 2]; N * 3]);
     assert!(taps.sounding());
     tap.set_gain(0.);
-    let mut frame = [0.; N];
+    let mut frame = [[0.; 2]; N];
     assert!(taps.mix(&mut frame), "the ramp down is heard");
-    assert!((frame[0] - (1. - 1. / N as f32)).abs() < 1e-6);
-    assert!(frame.windows(2).all(|w| w[1] <= w[0]));
-    assert_eq!(frame[N - 1], 0.);
+    assert!((frame[0][0] - (1. - 1. / N as f32)).abs() < 1e-6);
+    assert!(frame.windows(2).all(|w| w[1][0] <= w[0][0]));
+    assert!(frame.iter().all(|[l, r]| l == r));
+    assert_eq!(frame[N - 1], [0.; 2]);
     // Muted, it still moves on, unheard, and keeps no speaker open.
     assert!(!taps.sounding());
-    let mut frame = [0.; N];
+    let mut frame = [[0.; 2]; N];
     assert!(!taps.mix(&mut frame));
-    assert!(frame.iter().all(|x| *x == 0.));
+    assert_eq!(frame, [[0.; 2]; N]);
     assert_eq!(tap.queued(), Duration::from_millis(20));
     tap.set_gain(f32::NAN);
     assert_eq!(tap.gain(), 0.);
@@ -150,7 +151,7 @@ fn the_call_plays_taps_after_its_output_level_and_while_deafened() {
     sounds.take_taps();
     assert!(!sounds.active());
     let tap = taps.open(Kind::Media);
-    tap.queue().lock().unwrap().extend([[0.5; 2]; N]);
+    tap.queue().lock().unwrap().extend([[0.5, 0.25]; N]);
     // What the gates for a deafened seat ask: the speaker stays and the
     // call's frame is made.
     assert!(sounds.active());
@@ -163,8 +164,8 @@ fn the_call_plays_taps_after_its_output_level_and_while_deafened() {
         &mut |_| {},
     );
     assert!(
-        played.iter().all(|x| (x - 0.5).abs() < 1e-6),
-        "a call at zero volume still plays it"
+        played.iter().all(|pair| *pair == [0.5, 0.25]),
+        "a call at zero volume still plays it, left and right apart"
     );
     assert!(!sounds.active(), "once played, nothing keeps the speaker");
 }
@@ -220,12 +221,12 @@ fn a_finished_tap_plays_out_then_leaves() {
     tap.push(48_000, 1, &[0.25; N + 480]);
     tap.finish();
     assert_eq!(taps.count(), 1, "it stays for what it holds");
-    let mut frame = [0.; N];
+    let mut frame = [[0.; 2]; N];
     assert!(taps.mix(&mut frame));
-    assert!(frame.iter().all(|x| (x - 0.25).abs() < 1e-6));
-    let mut frame = [0.; N];
+    assert!(frame.iter().all(|pair| *pair == [0.25; 2]));
+    let mut frame = [[0.; 2]; N];
     assert!(taps.mix(&mut frame));
-    assert!(frame[..480].iter().all(|x| (x - 0.25).abs() < 1e-6));
+    assert!(frame[..480].iter().all(|pair| *pair == [0.25; 2]));
     assert_eq!(taps.count(), 0);
 }
 
@@ -239,7 +240,7 @@ fn left_only(rate: u32, at: usize) -> Vec<f32> {
 }
 
 #[test]
-fn a_page_heard_on_the_left_stays_on_the_left_outside_a_call() {
+fn a_page_heard_on_the_left_stays_on_the_left_in_a_call_and_outside() {
     for rate in [48_000, 44_100] {
         let per = rate as usize / 100;
         let taps = Taps::testing();
@@ -263,15 +264,16 @@ fn a_page_heard_on_the_left_stays_on_the_left_outside_a_call() {
             (0.48..=0.52).contains(&peak),
             "{rate} Hz: the left plays, peak {peak}"
         );
-        // In a call the same sound is in the middle, at half its level.
+        // A call takes it the same way.
         let _draining = taps.draining();
         for packet in 20..25 {
             tap.push(rate, 2, &left_only(rate, packet * per));
         }
-        let mut frame = [0.; N];
+        let mut frame = [[0.; 2]; N];
         assert!(taps.mix(&mut frame));
-        let peak = frame.iter().fold(0f32, |m, x| m.max(x.abs()));
-        assert!((0.24..=0.26).contains(&peak), "{rate} Hz: peak {peak}");
+        assert!(frame.iter().all(|[_, r]| *r == 0.));
+        let peak = frame.iter().fold(0f32, |m, [l, _]| m.max(l.abs()));
+        assert!((0.48..=0.52).contains(&peak), "{rate} Hz: peak {peak}");
     }
 }
 
@@ -288,9 +290,9 @@ fn a_source_that_panicked_holding_its_queue_leaves_the_mixer_working() {
     .join();
     assert!(tap.queue().is_poisoned());
     assert!(taps.sounding());
-    let mut frame = [0.; N];
+    let mut frame = [[0.; 2]; N];
     assert!(taps.mix(&mut frame));
-    assert!(frame.iter().all(|x| (x - 0.5).abs() < 1e-6));
+    assert!(frame.iter().all(|pair| *pair == [0.5; 2]));
     tap.push(48_000, 1, &[0.25; 480]);
     assert_eq!(tap.queued(), Duration::from_millis(10));
 }
@@ -357,9 +359,9 @@ fn the_speaker_hands_a_game_to_the_call_and_back_without_loss_or_doubling() {
         }
         assert!(speaker.step(Instant::now()));
         if draining.is_some() && look % 2 == 0 {
-            let mut frame = [0.; N];
+            let mut frame = [[0.; 2]; N];
             taps.mix(&mut frame);
-            heard.extend(frame);
+            heard.extend(frame.map(|[l, _]| l));
         }
         {
             // Left and right are the same here: one side is every sample.
@@ -456,9 +458,9 @@ fn simulate(jitter: u64, call: bool) -> (Vec<u64>, usize) {
         if call && ms % 10 == 0 {
             let mut q = playback.lock().unwrap();
             while q.len() < FAKE_LEVEL {
-                let mut frame = [0.; N];
+                let mut frame = [[0.; 2]; N];
                 taps.mix(&mut frame);
-                q.extend(frame.map(|x| [x; 2]));
+                q.extend(frame);
             }
         }
         if !call && ms % 5 == 0 {

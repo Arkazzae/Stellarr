@@ -43,9 +43,10 @@ pub(in crate::voice) struct Request {
 
 pub(in crate::voice) struct Ask {
     pub input: bool,
-    /// A speaker that takes left and right apart, as the one beside the
-    /// call; the call's own is mono.
-    pub stereo: bool,
+    /// A speaker that plays the mean on the device's channels past the
+    /// first two, as the call's always has; the one beside the call leaves
+    /// them silent, as a browser does.
+    pub everywhere: bool,
     pub request: Request,
 }
 
@@ -343,7 +344,7 @@ impl Backend for Cpal {
             let (stream, source) = Source::open(dev, config, failed, held).ok()?;
             Some((stream, Opened::Microphone(source)))
         } else {
-            let (stream, sink) = Sink::open(dev, config, failed, held, ask.stereo).ok()?;
+            let (stream, sink) = Sink::open(dev, config, failed, held, ask.everywhere).ok()?;
             Some((stream, Opened::Speaker(sink)))
         }
     }
@@ -440,7 +441,7 @@ mod tests {
     fn ask(device: Option<&str>, ticket: u64) -> Ask {
         Ask {
             input: true,
-            stereo: false,
+            everywhere: false,
             request: Request {
                 device: device.map(str::to_string),
                 ticket,

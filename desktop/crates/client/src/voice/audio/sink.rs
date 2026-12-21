@@ -4,9 +4,9 @@
 //! it, so neither side ever waits for the other, and the device's clock,
 //! not a timer, sets the pace of everything the call plays.
 //!
-//! The call's speaker is mono. The shared one that plays sound beside a
-//! call takes left and right apart: its ring holds them in pairs, each side
-//! has its own resampler, and they go to the device's first two channels.
+//! The ring holds left and right in pairs, each through a resampler of its
+//! own. They go to the device's first two channels, or their mean to a mono
+//! device.
 use super::{
     super::media::resample::Resampler,
     DEVICE, Flag, N, ResultWire,
@@ -47,23 +47,18 @@ struct Shared {
     starved: AtomicU32,
 }
 
-/// A stereo sink's right side: its resampler, and its frame at the
-/// device's rate before it joins the left's.
-struct Right {
-    resampler: Resampler,
-    scratch: Vec<f32>,
-}
-
 pub(in crate::voice) struct Sink {
     /// Its stream stays on the device thread, and closes when this goes.
     _held: Held,
     ring: Writer,
-    resampler: Resampler,
-    /// The right side, on a stereo sink; the left goes through `resampler`.
-    right: Option<Box<Right>>,
+    /// Left and right.
+    resamplers: Box<[Resampler; 2]>,
+    /// The right side at the device's rate, before it joins the left's.
+    right: Vec<f32>,
     /// A frame at the device's rate, on its way into the ring.
     scratch: Vec<f32>,
     rate: u32,
+    channels: usize,
     shared: Arc<Shared>,
     slack_ms: u32,
     starved: u32,
@@ -72,20 +67,21 @@ pub(in crate::voice) struct Sink {
 
 impl Sink {
     /// Starts the device's stream, which stays with the caller, and what
-    /// the call feeds it through: one channel, or left and right apart.
+    /// the call feeds it through. With `everywhere`, a device's channels
+    /// past the first two play the mean instead of nothing.
     pub fn open(
         dev: Device,
         config: cpal::SupportedStreamConfig,
         failed: Flag,
         held: Held,
-        stereo: bool,
+        everywhere: bool,
     ) -> ResultWire<(Stream, Self)> {
         let rate = config.sample_rate().0;
-        if config.channels() == 0 || !(8000..=192_000).contains(&rate) {
+        let channels = usize::from(config.channels());
+        if channels == 0 || !(8000..=192_000).contains(&rate) {
             return Err(DEVICE);
         }
-        let sides = if stereo { 2 } else { 1 };
-        let (ring, from) = ring(sides * rate as usize * RING_MS / 1000);
+        let (ring, from) = ring(2 * rate as usize * RING_MS / 1000);
         let shared = Arc::new(Shared::default());
         // A guess until the device first asks: 10 ms.
         shared.request.store(rate as usize / 100, Ordering::Relaxed);
@@ -95,20 +91,23 @@ impl Sink {
             SampleFormat::U16 => build::<u16>,
             SampleFormat::I32 => build::<i32>,
             _ => return Err(DEVICE),
-        }(&dev, config.config(), from, shared.clone(), failed, sides)?;
+        }(
+            &dev,
+            config.config(),
+            from,
+            shared.clone(),
+            failed,
+            everywhere,
+        )?;
         stream.play().map_err(|_| DEVICE)?;
         let sink = Self {
             _held: held,
             ring,
-            resampler: Resampler::new(48_000, rate),
-            right: stereo.then(|| {
-                Box::new(Right {
-                    resampler: Resampler::new(48_000, rate),
-                    scratch: Vec::with_capacity(N * 4 + 64),
-                })
-            }),
+            resamplers: Box::new([(); 2].map(|()| Resampler::new(48_000, rate))),
+            right: Vec::with_capacity(N * 4 + 64),
             scratch: Vec::with_capacity(N * 8 + 128),
             rate,
+            channels,
             shared,
             slack_ms: SLACK_MS,
             starved: 0,
@@ -118,10 +117,7 @@ impl Sink {
     }
     /// Samples waiting to play on each channel, at the device's rate.
     pub fn queued(&self) -> usize {
-        self.ring.queued() / self.sides()
-    }
-    fn sides(&self) -> usize {
-        if self.right.is_some() { 2 } else { 1 }
+        self.ring.queued() / 2
     }
     /// Whether the ring is below the level it is kept at, which follows how
     /// much the device takes at once and how often it ran short lately.
@@ -143,30 +139,32 @@ impl Sink {
     /// ms: what waits in the ring, the resampler's lag and the device's own.
     pub fn delay_ms(&self) -> u32 {
         let waiting =
-            (self.queued() as f64 + self.resampler.delay()) * 1000. / f64::from(self.rate);
+            (self.queued() as f64 + self.resamplers[0].delay()) * 1000. / f64::from(self.rate);
         waiting as u32 + self.shared.latency.load(Ordering::Relaxed) / 1000
+    }
+    /// What the device plays of a frame: all of it, or the mean on both
+    /// sides when it is mono. The echo canceller must hear the same.
+    pub fn plays(&self, frame: &[Pair; N]) -> [Pair; N] {
+        plays(self.channels, frame)
     }
     /// Hands the device a frame mixed at 48 kHz. A full ring, which a
     /// device that stopped asking leaves, drops what does not fit.
-    pub fn push(&mut self, frame: &[f32; N]) {
-        if self.right.is_some() {
-            return self.push_stereo(&frame.map(|s| [s, s]));
-        }
-        let scratch = &mut self.scratch;
-        scratch.clear();
-        self.resampler.process(frame, |s| scratch.push(s));
-        self.ring.write(scratch);
-    }
-    /// The same for a frame of left and right; a mono sink plays their
-    /// mean.
-    pub fn push_stereo(&mut self, frame: &[Pair; N]) {
-        let Some(right) = &mut self.right else {
-            return self.push(&frame.map(|[l, r]| (l + r) * 0.5));
-        };
-        let Right { resampler, scratch } = &mut **right;
-        let sides = [&mut self.resampler, resampler];
-        interleave(frame, sides, scratch, &mut self.scratch);
+    pub fn push(&mut self, frame: &[Pair; N]) {
+        interleave(
+            frame,
+            &mut self.resamplers,
+            &mut self.right,
+            &mut self.scratch,
+        );
         self.ring.write(&self.scratch);
+    }
+}
+
+fn plays(channels: usize, frame: &[Pair; N]) -> [Pair; N] {
+    if channels == 1 {
+        frame.map(|[l, r]| [(l + r) * 0.5; 2])
+    } else {
+        *frame
     }
 }
 
@@ -175,7 +173,7 @@ impl Sink {
 /// side on the way.
 fn interleave(
     frame: &[Pair; N],
-    [left, right]: [&mut Resampler; 2],
+    [left, right]: &mut [Resampler; 2],
     other: &mut Vec<f32>,
     out: &mut Vec<f32>,
 ) {
@@ -196,7 +194,7 @@ fn build<T>(
     mut from: Reader,
     shared: Arc<Shared>,
     failed: Flag,
-    sides: usize,
+    everywhere: bool,
 ) -> ResultWire<Stream>
 where
     T: cpal::SizedSample + cpal::FromSample<f32>,
@@ -215,12 +213,12 @@ where
                 let micros = latency.as_micros().min(u128::from(u32::MAX)) as u32;
                 shared.latency.store(micros, Ordering::Relaxed);
             }
-            if from.available() >= frames * sides {
+            if from.available() >= frames * 2 {
                 primed = true;
             } else if primed {
                 shared.starved.fetch_add(1, Ordering::Relaxed);
             }
-            fill(&mut from, data, channels, sides);
+            fill(&mut from, data, channels, everywhere);
         },
         err,
         None,
@@ -228,27 +226,22 @@ where
     .map_err(|_| DEVICE)
 }
 
-/// Fills `data`, interleaved for `channels`, with what the ring holds: a
-/// sample a frame, or left and right in pairs for a stereo sink. What it
-/// lacks is silence.
+/// Fills `data`, interleaved for `channels`, with what the ring holds. What
+/// it lacks is silence.
 fn fill<T: cpal::Sample + cpal::FromSample<f32>>(
     from: &mut Reader,
     data: &mut [T],
     channels: usize,
-    sides: usize,
+    everywhere: bool,
 ) {
     let frames = data.len() / channels;
     let mut out = data.chunks_exact_mut(channels);
     let mut left = None;
-    from.read(frames * sides, |sample| {
+    from.read(frames * 2, |sample| {
         let sample = sample.clamp(-1., 1.);
-        if sides == 1 {
+        if let Some(l) = left.take() {
             if let Some(frame) = out.next() {
-                frame.fill(T::from_sample(sample));
-            }
-        } else if let Some(l) = left.take() {
-            if let Some(frame) = out.next() {
-                spread(frame, l, sample);
+                spread(frame, l, sample, everywhere);
             }
         } else {
             left = Some(sample);
@@ -259,16 +252,22 @@ fn fill<T: cpal::Sample + cpal::FromSample<f32>>(
     }
 }
 
-/// One frame of a stereo sink on a device with `frame.len()` channels:
-/// left and right on the first two and nothing on the rest, or their mean
-/// on a mono device.
-fn spread<T: cpal::Sample + cpal::FromSample<f32>>(frame: &mut [T], left: f32, right: f32) {
+/// One frame on a device with `frame.len()` channels: left and right on the
+/// first two, and on the rest their mean when it plays `everywhere`. A mono
+/// device plays the mean.
+fn spread<T: cpal::Sample + cpal::FromSample<f32>>(
+    frame: &mut [T],
+    left: f32,
+    right: f32,
+    everywhere: bool,
+) {
+    let mean = T::from_sample((left + right) * 0.5);
     match frame {
         [] => {}
-        [only] => *only = T::from_sample((left + right) * 0.5),
+        [only] => *only = mean,
         [l, r, rest @ ..] => {
             (*l, *r) = (T::from_sample(left), T::from_sample(right));
-            rest.fill(T::EQUILIBRIUM);
+            rest.fill(if everywhere { mean } else { T::EQUILIBRIUM });
         }
     }
 }
@@ -286,19 +285,13 @@ mod tests {
     }
 
     #[test]
-    fn a_stereo_sink_keeps_the_left_on_the_left_through_its_ring() {
+    fn the_left_stays_on_the_left_through_the_ring() {
         for rate in [48_000, 44_100] {
             let (mut ring, mut from) = ring(rate as usize);
-            let (mut left, mut right) =
-                (Resampler::new(48_000, rate), Resampler::new(48_000, rate));
+            let mut resamplers = [(); 2].map(|()| Resampler::new(48_000, rate));
             let (mut other, mut out) = (Vec::new(), Vec::new());
             for k in 0..10 {
-                interleave(
-                    &left_only(k * N),
-                    [&mut left, &mut right],
-                    &mut other,
-                    &mut out,
-                );
+                interleave(&left_only(k * N), &mut resamplers, &mut other, &mut out);
                 assert_eq!(out.len() % 2, 0);
                 assert_eq!(ring.write(&out), out.len());
             }
@@ -307,12 +300,12 @@ mod tests {
             let (mut two, mut one) = (vec![1f32; per * 2], vec![1f32; per]);
             let mut peaks = [0f32; 2];
             for _ in 0..8 {
-                fill(&mut from, &mut two, 2, 2);
+                fill(&mut from, &mut two, 2, false);
                 let [l, r] =
                     [0, 1].map(|c| two.iter().skip(c).step_by(2).copied().collect::<Vec<_>>());
                 assert!(r.iter().all(|x| *x == 0.), "{rate} Hz: the right is silent");
                 peaks[0] = l.iter().fold(peaks[0], |m, x| m.max(x.abs()));
-                fill(&mut from, &mut one, 1, 2);
+                fill(&mut from, &mut one, 1, false);
                 peaks[1] = one.iter().fold(peaks[1], |m, x| m.max(x.abs()));
             }
             assert!(
@@ -327,25 +320,46 @@ mod tests {
             );
             // Past what the ring holds, the rest is silence.
             let mut tail = vec![1f32; rate as usize / 10 * 2];
-            fill(&mut from, &mut tail, 2, 2);
+            fill(&mut from, &mut tail, 2, false);
             assert!(tail[tail.len() - 2..].iter().all(|x| *x == 0.));
         }
     }
 
     #[test]
-    fn a_stereo_frame_takes_the_first_two_channels_or_their_mean() {
+    fn a_frame_takes_the_first_two_channels_or_their_mean() {
         let mut mono = [0f32; 1];
-        spread(&mut mono, 0.5, 0.);
+        spread(&mut mono, 0.5, 0., false);
         assert_eq!(mono, [0.25]);
         let mut two = [0f32; 2];
-        spread(&mut two, 0.5, 0.);
+        spread(&mut two, 0.5, 0., true);
         assert_eq!(two, [0.5, 0.]);
         let mut six = [1f32; 6];
-        spread(&mut six, 0.5, -0.5);
+        spread(&mut six, 0.5, -0.5, false);
         assert_eq!(six, [0.5, -0.5, 0., 0., 0., 0.]);
+        // The call's speaker: a voice, the same on both sides, is heard on
+        // every channel of the device.
+        spread(&mut six, 0.5, 0.5, true);
+        assert_eq!(six, [0.5; 6]);
+        spread(&mut six, 0.5, 0., true);
+        assert_eq!(six, [0.5, 0., 0.25, 0.25, 0.25, 0.25]);
         let mut ints = [7i16; 3];
-        spread(&mut ints, 0.5, -0.5);
+        spread(&mut ints, 0.5, -0.5, false);
         let side = <i16 as cpal::Sample>::from_sample;
         assert_eq!(ints, [side(0.5f32), side(-0.5f32), 0]);
+    }
+
+    #[test]
+    fn the_canceller_is_told_what_a_device_plays() {
+        let frame = left_only(0);
+        assert_eq!(plays(2, &frame), frame);
+        assert_eq!(plays(6, &frame), frame);
+        let mono = plays(1, &frame);
+        for ([l, r], [left, _]) in mono.iter().zip(&frame) {
+            assert_eq!((*l, *r), (left * 0.5, left * 0.5));
+            // As the device's own callback folds it.
+            let mut only = [0f32; 1];
+            spread(&mut only, *left, 0., true);
+            assert_eq!(only, [*l]);
+        }
     }
 }
