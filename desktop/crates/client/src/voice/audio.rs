@@ -652,9 +652,9 @@ impl Mixer {
             }
         }
     }
-    /// The next 20 ms for the speaker, to be heard `at`: voices and
-    /// soundboard at the output level, on both sides alike, then the call's
-    /// own sounds at theirs, with left and right where they have them.
+    /// The next 20 ms for the speaker, to be heard `at`: voices, the same
+    /// on both sides, and the soundboard at the output level, then the
+    /// call's own sounds and what plays beside it at theirs.
     fn frame(
         &mut self,
         board: &mut super::board::Stage,
@@ -663,7 +663,7 @@ impl Mixer {
         at: Instant,
         heard: &mut impl FnMut(&str),
     ) -> [sound::Pair; N] {
-        let mut sum = [0f32; N];
+        let mut sum = [[0f32; 2]; N];
         board.mix(&mut sum, at);
         let mut pcm = [0f32; N];
         for (mid, t) in &mut self.peers {
@@ -677,11 +677,14 @@ impl Mixer {
             }
             let (from, to) = (t.applied, t.volume);
             for (i, (p, s)) in sum.iter_mut().zip(pcm).enumerate() {
-                *p += s * (from + (to - from) * (i + 1) as f32 / N as f32);
+                let voice = s * (from + (to - from) * (i + 1) as f32 / N as f32);
+                p[0] += voice;
+                p[1] += voice;
             }
             t.applied = to;
         }
-        let mut out = sum.map(|x| [x * self.tuning.output_volume as f32 / 100.; 2]);
+        let level = |x: f32| x * self.tuning.output_volume as f32 / 100.;
+        let mut out = sum.map(|pair| pair.map(level));
         if let Some(sounds) = sounds {
             sounds.mix(&mut out);
         }

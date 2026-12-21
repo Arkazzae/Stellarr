@@ -238,7 +238,8 @@ impl Stage {
             })
         });
     }
-    pub fn mix(&mut self, frame: &mut [f32; audio::N], now: Instant) -> bool {
+    /// Adds the next 20 ms of every clip due by `now`, left and right.
+    pub fn mix(&mut self, frame: &mut [audio::sound::Pair; audio::N], now: Instant) -> bool {
         while let Some(done) = self.jobs.try_join_next() {
             if let Ok(Ok(mut voice)) = done {
                 voice.offset =
@@ -259,8 +260,10 @@ impl Stage {
                     .push((id, v.start, Duration::from_secs_f64(v.pcm.seconds())))
             }
             let len = audio::N.min(v.pcm.0.len() - v.offset);
-            for (o, x) in frame.iter_mut().zip(&v.pcm.0[v.offset..v.offset + len]) {
-                *o += x * (self.controls.volume as f32 / 100.)
+            let level = self.controls.volume as f32 / 100.;
+            for (pair, x) in frame.iter_mut().zip(&v.pcm.0[v.offset..v.offset + len]) {
+                pair[0] += x[0] * level;
+                pair[1] += x[1] * level;
             }
             active = true;
             v.offset += len;
@@ -274,18 +277,18 @@ fn scheduled_local_mix_tracks_volume_and_stops() {
     let mut board = Stage::default();
     let mut c = Controls {
         seq: 1,
-        action: Action::Preview(Pcm(vec![0.25; audio::N * 3].into())),
+        action: Action::Preview(Pcm(vec![[0.25, 0.5]; audio::N * 3].into())),
         ..Default::default()
     };
     board.apply(&c, false);
-    let mut frame = [0.; audio::N];
+    let mut frame = [[0.; 2]; audio::N];
     assert!(board.mix(&mut frame, Instant::now()));
-    assert_eq!(frame[0], 0.25);
+    assert_eq!(frame[0], [0.25, 0.5]);
     c.volume = 50;
     board.apply(&c, false);
-    frame.fill(0.);
+    frame.fill([0.; 2]);
     assert!(board.mix(&mut frame, Instant::now()));
-    assert_eq!(frame[0], 0.125);
+    assert_eq!(frame[0], [0.125, 0.25]);
     board.apply(&c, true);
     assert!(!board.mix(&mut frame, Instant::now()));
     board.request(85);
@@ -299,7 +302,7 @@ fn an_audition_stops_alone_and_leaves_the_rooms_clips() {
     let start = Instant::now();
     board.voices.push(Playing {
         id: Some("room".into()),
-        pcm: Pcm(vec![0.5; audio::N * 3].into()),
+        pcm: Pcm(vec![[0.5, 0.25]; audio::N * 3].into()),
         start,
         arrival: false,
         offset: 0,
@@ -307,33 +310,33 @@ fn an_audition_stops_alone_and_leaves_the_rooms_clips() {
     });
     let mut c = Controls {
         seq: 1,
-        action: Action::Preview(Pcm(vec![0.25; audio::N * 3].into())),
+        action: Action::Preview(Pcm(vec![[0.25, 0.5]; audio::N * 3].into())),
         ..Default::default()
     };
     board.apply(&c, false);
-    let mut frame = [0.; audio::N];
+    let mut frame = [[0.; 2]; audio::N];
     assert!(board.mix(&mut frame, Instant::now()));
-    assert_eq!(frame[0], 0.75);
+    assert_eq!(frame[0], [0.75, 0.75]);
     // A second audition takes the first one's place.
     c.seq = 2;
-    c.action = Action::Preview(Pcm(vec![0.125; audio::N * 3].into()));
+    c.action = Action::Preview(Pcm(vec![[0.125, 0.]; audio::N * 3].into()));
     board.apply(&c, false);
-    frame.fill(0.);
+    frame.fill([0.; 2]);
     assert!(board.mix(&mut frame, Instant::now()));
-    assert_eq!(frame[0], 0.625);
+    assert_eq!(frame[0], [0.625, 0.25]);
     // Stopping it leaves the room's clip playing.
     c.seq = 3;
     c.action = Action::Unpreview;
     board.apply(&c, false);
-    frame.fill(0.);
+    frame.fill([0.; 2]);
     assert!(board.mix(&mut frame, Instant::now()));
-    assert_eq!(frame[0], 0.5);
+    assert_eq!(frame[0], [0.5, 0.25]);
 }
 
 #[test]
 #[ignore = "short detached mixer timing"]
 fn mixer_bench() {
-    let pcm = Pcm(vec![0.; audio::N * 500].into());
+    let pcm = Pcm(vec![[0.; 2]; audio::N * 500].into());
     for voices in [0, 1, 4] {
         let mut board = Stage::default();
         let start = Instant::now();
@@ -349,7 +352,7 @@ fn mixer_bench() {
         }
         let mut durations = [Duration::ZERO; 500];
         for t in &mut durations {
-            let mut frame = std::hint::black_box([0.; audio::N]);
+            let mut frame = std::hint::black_box([[0.; 2]; audio::N]);
             let now = Instant::now();
             let active = board.mix(&mut frame, now);
             *t = now.elapsed();

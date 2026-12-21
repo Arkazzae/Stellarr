@@ -2,7 +2,11 @@
 //! Only a completed clip can be passed to the upload operation.
 mod stream;
 mod webm;
-use super::{sound::Each, *};
+use super::{
+    player::{self, Feed},
+    sound::Each,
+    *,
+};
 use crate::voice::Controller;
 use ogg::{
     PacketReader,
@@ -275,10 +279,16 @@ pub(super) fn decode(bytes: &[u8], each: Each) -> ResultWire<()> {
         }
     }
 }
-#[derive(Debug)]
 pub struct Playback {
     stop: Flag,
     job: Option<JoinHandle<ResultWire<()>>>,
+    /// Plays on the speaker messages' sounds share instead.
+    feed: Option<Feed>,
+}
+impl std::fmt::Debug for Playback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Playback")
+    }
 }
 impl Drop for Playback {
     fn drop(&mut self) {
@@ -287,6 +297,9 @@ impl Drop for Playback {
 }
 impl Playback {
     pub fn poll(&mut self) -> Option<ResultWire<()>> {
+        if let Some(feed) = &mut self.feed {
+            return feed.poll();
+        }
         if !self.job.as_ref()?.is_finished() {
             return None;
         }
@@ -314,6 +327,7 @@ impl Controller {
                 Ok(Playback {
                     stop: Flag::default(),
                     job: None,
+                    feed: None,
                 })
             }
             AlertRoute::Speaker if ring => self.speaker_stream(1., |feed| {
@@ -338,33 +352,35 @@ impl Controller {
         }
     }
     pub fn play_clip(&self, clip: Clip) -> ResultWire<Playback> {
-        self.local_audio(100, move |feed| {
+        let gain = self.routes.tuning.output_volume as f32 / 100.;
+        self.local_stream(gain, move |feed| {
             decode(&clip.bytes, &mut |frames, _| {
                 let mono: Vec<f32> = frames.iter().map(|[l, r]| (l + r) * 0.5).collect();
                 feed(&mono)
             })
         })
     }
+    /// A room sound outside a call, left and right on the speaker that
+    /// plays messages' sounds.
     pub(in crate::voice) fn play_sound(
         &self,
         pcm: crate::voice::board::Pcm,
         level: u8,
     ) -> ResultWire<Playback> {
-        self.local_audio(level, move |feed| feed(&pcm.0))
+        if self.current.is_some() || self.tx.is_closed() {
+            return Err(DEVICE);
+        }
+        let gain = self.routes.tuning.output_volume as f32 * level as f32 / 10000.;
+        let feed = Feed::start(player::Route::Tap, 0., gain, move |feed| feed(&pcm.0))?;
+        Ok(Playback {
+            stop: Flag::default(),
+            job: None,
+            feed: Some(feed),
+        })
     }
     /// A call sound outside a call, at its own level like the web's clips.
     pub(in crate::voice) fn play_fx(&self, fx: crate::voice::Fx) -> ResultWire<Playback> {
         self.local_stream(1., move |feed| feed(fx.samples()))
-    }
-    fn local_audio(
-        &self,
-        level: u8,
-        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
-        + Send
-        + 'static,
-    ) -> ResultWire<Playback> {
-        let gain = self.routes.tuning.output_volume as f32 * level as f32 / 10000.;
-        self.local_stream(gain, produce)
     }
     fn local_stream(
         &self,
@@ -440,6 +456,7 @@ impl Controller {
         Ok(Playback {
             stop,
             job: Some(job),
+            feed: None,
         })
     }
 }

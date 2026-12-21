@@ -88,7 +88,7 @@ Wydanie z uprawnieniem `media.microphoneLevel` może poprosić o poziom Twojego 
 
 Ta wersja ma granice:
 
-- Poza rozmową dźwięk strony gra w stereo na głośniku wybranym w ustawieniach głosu. W rozmowie gra w mono, jak dźwięki rozmowy: aplikacja dokłada go do jej miksu za głośnością rozmowy, więc suwak **Głośność rozmowy** go nie zmienia, wyciszony odsłuch go nie ścisza, a tłumienie echa go słyszy. Głośność gry strona ustawia sobie sama, jak w kliencie WWW. Wyciszenie albo zero ściszają ją także wtedy, gdy strona tej głośności nie słucha.
+- Dźwięk strony gra w stereo. Poza rozmową słychać go z głośnika wybranego w ustawieniach głosu. W rozmowie aplikacja dokłada go do jej miksu za głośnością rozmowy, więc suwak **Głośność rozmowy** go nie zmienia, wyciszony odsłuch go nie ścisza, a tłumienie echa go słyszy. Głośność gry strona ustawia sobie sama, jak w kliencie WWW. Wyciszenie albo zero ściszają ją także wtedy, gdy strona tej głośności nie słucha.
 - Silnik rysuje stronę w pikselach ekranu, tak ostro jak aplikację wokół niej, ale najwyżej 2048 pikseli na bok i 2048 × 1536 pikseli w sumie. Większe pole dostaje mniejszy obraz, rozciągnięty do pola.
 - Zdarza się, że tuż po otwarciu strony silnik przysyła kilka jej obrazów i przestaje, choć strona działa. Dlatego przez 5 sekund po otwarciu strony, wczytaniu jej ramki albo zmianie rozmiaru widok, który był narysowany, a potem przez sekundę nie dostał nowego obrazu, jest zmniejszany o piksel i przywracany, najwyżej dwa razy. Skrypty takiej strony widzą wtedy dwa zdarzenia `resize`.
 - Strony odtwarzają obraz i dźwięk w formatach VP8, VP9, AV1 i Opus, ale nie w H.264 ani AAC.
