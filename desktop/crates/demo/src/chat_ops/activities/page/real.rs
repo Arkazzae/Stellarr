@@ -22,8 +22,7 @@ const OPTION: [u8; 3] = [0x39, 0x31, 0x5b];
 const START: Duration = Duration::from_secs(45);
 
 /// A setup for the helper in the target folder and the engine pack, with
-/// the engine switches for a machine without a display and for the
-/// instance's front.
+/// the app's engine switches and those for the instance's front.
 fn engine(dir: &Path, instance: &Instance) -> Setup {
     let helper = std::env::var_os("STELLARR_ENGINE_HELPER")
         .map(PathBuf::from)
@@ -35,9 +34,10 @@ fn engine(dir: &Path, instance: &Instance) -> Setup {
         });
     let pack = std::env::var_os("STELLARR_ENGINE_DIR").expect("STELLARR_ENGINE_DIR");
     let mut setup = Setup::testing(helper, pack.into(), dir, Duration::from_secs(30));
-    // More switches for the machine at hand, as the helper's own tests take
-    // them: `STELLARR_ENGINE_SWITCHES`, separated by `;`.
-    let mut switches = vec!["ozone-platform=headless".to_owned()];
+    // The app's own switches, and more for the machine at hand, as the
+    // helper's own tests take them: `STELLARR_ENGINE_SWITCHES`, separated
+    // by `;`.
+    let mut switches = setup::engine_switches();
     let more = std::env::var("STELLARR_ENGINE_SWITCHES").unwrap_or_default();
     switches.extend(more.split(';').filter(|s| !s.is_empty()).map(String::from));
     switches.extend(instance.switches());

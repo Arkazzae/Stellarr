@@ -33,6 +33,22 @@ pub(super) fn sandbox() -> bool {
     false
 }
 
+/// The engine switches every helper starts with. The helper paints off
+/// screen and the app copies each picture out of memory, so on Linux it
+/// needs no display (`ozone-platform=headless`), and a page composites on
+/// the processor (`disable-gpu-compositing`): composited on the GPU, a page
+/// that repaints every frame stopped painting after some starts. WebGL keeps
+/// the software renderer for a machine whose GPU does not start
+/// (`enable-unsafe-swiftshader`).
+pub(super) fn engine_switches() -> Vec<String> {
+    let mut switches = vec![];
+    if cfg!(target_os = "linux") {
+        switches.push("ozone-platform=headless");
+    }
+    switches.extend(["disable-gpu-compositing", "enable-unsafe-swiftshader"]);
+    switches.into_iter().map(String::from).collect()
+}
+
 /// What starting a helper takes. Shared by every page of a scene; a private
 /// folder it made for itself goes with it.
 pub(crate) struct Setup {
@@ -112,7 +128,7 @@ impl Setup {
             runtime: OnceLock::new(),
             downloads: lookup.downloads,
             sandbox: sandbox(),
-            switches: vec![],
+            switches: engine_switches(),
             patience: PATIENCE,
             #[cfg(test)]
             log: None,
