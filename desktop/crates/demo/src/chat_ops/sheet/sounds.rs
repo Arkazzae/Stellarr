@@ -281,10 +281,11 @@ impl ChatScene {
             },
             Act::SaveSound,
             Tone::Primary,
-        );
+        )
+        .off(saving);
         b.push(Block::Head(vec![
-            button(web!("common.cancel"), Act::CloseSound, Tone::Plain),
-            save,
+            button(web!("common.cancel"), Act::CloseSound, Tone::Plain).full(),
+            save.full(),
         ]));
     }
 

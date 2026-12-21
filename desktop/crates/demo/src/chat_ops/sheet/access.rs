@@ -91,20 +91,7 @@ impl ChatScene {
         let choices = self.card_choices();
         for (k, (r, hit, _)) in Self::sheet_stops(&f).into_iter().enumerate() {
             let focused = s.focus.as_ref() == Some(&hit);
-            let painted = f.paint.iter().find(|p| {
-                matches!(p,
-                    Paint::Button(at, ..)
-                    | Paint::Switch(at, ..)
-                    | Paint::Radio(at, _)
-                    | Paint::Swatch(at, ..)
-                    | Paint::Choice(at, _)
-                    | Paint::Segment(at, ..)
-                    | Paint::Symbol(at, _)
-                    | Paint::Plus(at)
-                    | Paint::Glyph(at, _)
-                    | Paint::Field(at, ..)
-                        if *at == r)
-            });
+            let painted = f.paint.iter().find(|p| p.stop() == Some(r));
             let title = Self::sheet_row_title(&f, r).map(|t| said(&t));
             let (role, name, click) = match (&hit, painted) {
                 (Hit::Nav(p), _) => (Role::Tab, p.label().to_owned(), true),
@@ -197,13 +184,11 @@ impl ChatScene {
                     .to_owned(),
                     false,
                 ),
-                (Hit::Back, Some(Paint::Button(_, label, _))) => {
-                    (Role::Button, said(label.trim_start_matches("←  ")), true)
+                (Hit::Back, Some(Paint::Button(_, b))) => {
+                    (Role::Button, said(b.label.trim_start_matches("←  ")), true)
                 }
                 (Hit::Back, _) => (Role::Button, web!("activities.back").to_owned(), true),
-                (Hit::Act(_), Some(Paint::Button(_, label, _))) => {
-                    (Role::Button, said(label), true)
-                }
+                (Hit::Act(_), Some(Paint::Button(_, b))) => (Role::Button, said(&b.label), true),
                 (Hit::Act(_), Some(Paint::Switch(..))) => {
                     (Role::Switch, title.clone().unwrap_or_default(), true)
                 }
@@ -251,6 +236,7 @@ impl ChatScene {
                 (Hit::Close | Hit::Reset, _) if s.scope.creates() && s.busy() => {
                     node.set_disabled()
                 }
+                (_, Some(Paint::Button(_, b))) if b.off => node.set_disabled(),
                 (_, Some(Paint::Switch(_, on, enabled))) => {
                     node.set_toggled(Toggled::from(*on));
                     if !*enabled {

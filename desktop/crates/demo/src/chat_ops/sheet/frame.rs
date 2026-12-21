@@ -2,6 +2,7 @@
 //! naming the pane, one scrolling column and the save bar at its foot. Under
 //! 768 px the sheet fills the window and the panes become a strip of tabs.
 use super::*;
+use crate::controls::{self, Look, Place, State, Well};
 use panes::{Block, Control, Mark, Tone};
 use sorting::Sort;
 use stellarr_ui::icons::{avatar, avatar_index, draw as icon};
@@ -43,12 +44,14 @@ pub(super) enum Paint {
     Field(Rect, usize, bool, &'static str, Option<(Face, Face)>),
     Search(Rect),
     Switch(Rect, bool, bool),
-    Button(Rect, String, Tone),
+    Button(Rect, panes::Button),
     Mark(Rect, Mark),
     Rule(Rect),
     Swatch(Rect, Color, bool),
     Tag(Rect, String),
     Choice(Rect, String),
+    /// The joined pill the next segments lie in.
+    Track(Rect),
     /// One of inherit, allow or deny; the number is which, the flag whether
     /// it is picked.
     Segment(Rect, String, u8, bool),
@@ -71,6 +74,24 @@ pub(super) enum Paint {
     Symbol(Rect, String),
     Radio(Rect, bool),
     Sticker(Rect, &'static str),
+}
+impl Paint {
+    /// The box of a control that can be reached.
+    pub(super) fn stop(&self) -> Option<Rect> {
+        match self {
+            Paint::Button(at, _)
+            | Paint::Switch(at, ..)
+            | Paint::Radio(at, _)
+            | Paint::Swatch(at, ..)
+            | Paint::Choice(at, _)
+            | Paint::Segment(at, ..)
+            | Paint::Symbol(at, _)
+            | Paint::Plus(at)
+            | Paint::Glyph(at, _)
+            | Paint::Field(at, ..) => Some(*at),
+            _ => None,
+        }
+    }
 }
 /// One line of a dialog's head: where it starts, its words, size and ink.
 pub(super) type HeadLine = (i32, i32, String, u32, Color);
@@ -126,43 +147,45 @@ pub(super) fn mix(a: Color, b: Color, p: u32) -> Color {
     let f = |x: u8, y: u8| ((x as u32 * (100 - p) + y as u32 * p + 50) / 100) as u8;
     rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
-fn button_width(label: &str, face: Face) -> u32 {
-    face.width(label) + 30
-}
-/// A button's width with the web's padding for its tone; other buttons
-/// are set in `face`.
-fn sized(b: &panes::Button, face: Face) -> u32 {
+/// A button's width; `.inv-send` has its own padding.
+fn sized(b: &panes::Button, place: Place) -> u32 {
     match b.tone {
         // `.inv-send`: 13 px at 600, 14 px either side.
         Tone::Soft(_) => weighted_width(&b.label, 13, 600) + 28,
         // `.inv-send.sent`: the 14 px tick, a 6 px gap and 8 px either side.
         Tone::Sent => weighted_width(&b.label, 13, 600) + 36,
-        _ => button_width(&b.label, face),
+        _ => place.width(&b.control()),
     }
 }
-/// Lays out buttons from the right edge, wrapping into rows of 34 px.
+/// The height of a row of buttons.
+fn tall(buttons: &[panes::Button], place: Place) -> u32 {
+    let heights = buttons.iter().map(|b| place.height(&b.control()));
+    heights.max().unwrap_or(0)
+}
+/// Lays out buttons from the right edge, wrapping into rows 8 px apart.
 fn row_of(
     buttons: &[panes::Button],
     right: i32,
     left: i32,
     y: i32,
-    face: Face,
+    place: Place,
 ) -> (Vec<Rect>, u32) {
+    let height = tall(buttons, place);
     let mut rects = vec![];
     let mut x = right;
     let mut top = y;
     for b in buttons.iter().rev() {
-        let w = sized(b, face).min((right - left).max(60) as u32);
+        let w = sized(b, place).min((right - left).max(60) as u32);
         if x - (w as i32) < left && x != right {
             x = right;
-            top += 42;
+            top += height as i32 + 8;
         }
         x -= w as i32;
-        rects.push(Rect::new(x, top, w, 34));
+        rects.push(Rect::new(x, top, w, height));
         x -= 8;
     }
     rects.reverse();
-    (rects, (top - y + 34) as u32)
+    (rects, (top - y) as u32 + height)
 }
 fn text_height(text: &str, size: u32, w: u32, leading: u32) -> u32 {
     if text.is_empty() {
@@ -203,39 +226,48 @@ fn row_face(scope: &Scope, control: &Control) -> Face {
 fn tab_face(size: u32, on: bool) -> Face {
     Face::new(size, if on { 550 } else { 450 })
 }
-/// A permission's segments: the control's `pill` variant, 12/600.
-fn segment_face() -> Face {
-    Face::new(12, 600)
-}
 /// `.ss-tag`: 11/650.
 fn tag_face() -> Face {
     Face::new(11, 650)
 }
-/// The confirm dialog's title is 20/700, kept at 18 here, its buttons 14/550.
+/// The confirm dialog's title is 20/700, kept at 18 here.
 fn card_title() -> Face {
     Face::new(18, 700)
 }
-fn card_button() -> Face {
-    Face::new(14, 550)
-}
 
 impl ChatScene {
-    /// The web's buttons here: 13/550 in the settings sheet (`.sv`), 14/550
-    /// on the server dialog's sheet and 13/600 in the other dialogs, which
-    /// stand outside `.sv`.
-    fn button_face(&self) -> Face {
+    /// Whose buttons the pane has: the settings sheet's (`.sv`), the
+    /// create-server steps' or, in the other dialogs, the app's own.
+    fn place(&self) -> Place {
         let scope = &self.sheet.scope;
         if *scope == Scope::NewServer {
-            Face::new(14, 550)
+            Place::Steps
         } else if scope.dialog() {
-            Face::new(13, 600)
+            Place::Room
         } else {
-            Face::new(13, 550)
+            Place::Sheet
         }
     }
-    /// The save bar's buttons; a create dialog's foot is `.ch-foot`, 14/550.
-    fn bar_face(&self) -> Face {
-        Face::new(if self.sheet.scope.creates() { 14 } else { 13 }, 550)
+    /// Whose the save bar's are, which is a create dialog's foot too.
+    fn bar_place(&self) -> Place {
+        if self.sheet.scope.creates() {
+            Place::Dialog
+        } else {
+            Place::Sheet
+        }
+    }
+    /// The save bar's two buttons: the way back, then the deed.
+    fn bar_buttons(&self) -> [controls::Button<'static>; 2] {
+        let (reset, save) = self.bar_labels();
+        let back = if self.sheet.scope.creates() {
+            Look::Plain
+        } else {
+            Look::Quiet
+        };
+        [
+            controls::Button::new(back, reset),
+            controls::Button::new(Look::Primary, save),
+        ]
     }
     pub(super) fn sheet_frame(&self) -> Frame {
         let g = &self.geometry;
@@ -381,7 +413,6 @@ impl ChatScene {
             && !s.saved
             && !making
         {
-            let (reset, save) = self.bar_labels();
             if full {
                 let half = (r.width.saturating_sub(32)) / 2;
                 f.targets
@@ -392,8 +423,7 @@ impl ChatScene {
                     false,
                 ));
             } else {
-                let sw = button_width(save, self.bar_face());
-                let rw = button_width(reset, self.bar_face());
+                let [rw, sw] = self.bar_buttons().map(|b| self.bar_place().width(&b));
                 let right = r.x + r.width as i32 - 10;
                 f.targets.push((
                     Rect::new(right - sw as i32 - 8 - rw as i32, r.y + 11, rw, 36),
@@ -416,15 +446,11 @@ impl ChatScene {
         let foot = self.making_footer();
         let main = f.main;
         let bottom = f.dialog.y + f.dialog.height as i32;
-        let face = self.button_face();
-        let mut buttons = vec![];
-        if let Some(back) = &foot.back {
-            buttons.push((Hit::Reset, button_width(back, face)));
-        }
-        if let Some(now) = foot.now {
-            buttons.push((Hit::Now, button_width(now, face)));
-        }
-        buttons.push((Hit::Save, button_width(foot.next, face)));
+        let buttons: Vec<_> = foot
+            .buttons()
+            .into_iter()
+            .map(|(hit, b)| (hit, Place::Steps.width(&b)))
+            .collect();
         if f.full {
             let h = buttons.len() as i32 * 52 + 16;
             let r = Rect::new(main.x, bottom - h, main.width, h as u32);
@@ -454,7 +480,7 @@ impl ChatScene {
                 right -= 10;
                 x
             };
-            placed.push((Rect::new(x, r.y + 20, w, 38), hit, false));
+            placed.push((Rect::new(x, r.y + 20, w, 36), hit, false));
         }
         placed.reverse();
         f.targets.extend(placed);
@@ -620,7 +646,7 @@ impl ChatScene {
         let inner = if f.full { 16 } else { 20 };
         let ix = x0 + inner;
         let iw = w.saturating_sub(2 * inner as u32);
-        let pressed = self.button_face();
+        let place = self.place();
         let mut card: Option<(usize, i32)> = None;
         let mut rows_in_card = 0;
         let close = |paint: &mut Vec<Paint>, card: &mut Option<(usize, i32)>, y: &mut i32| {
@@ -679,7 +705,7 @@ impl ChatScene {
                         rows_in_card = 0;
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
-                    let need: u32 = buttons.iter().map(|b| sized(b, pressed) + 8).sum();
+                    let need: u32 = buttons.iter().map(|b| sized(b, place) + 8).sum();
                     let inline = buttons.is_empty() || iw >= need + 160;
                     let tw = if inline {
                         iw.saturating_sub(need + 8)
@@ -690,13 +716,13 @@ impl ChatScene {
                     f.paint
                         .push(Paint::Text(Rect::new(ix, y + 16, tw, th), note, 13, DIM));
                     let by = if inline {
-                        y + 12
+                        y + 13
                     } else {
                         y + 16 + th as i32 + 12
                     };
-                    let (rects, bh) = row_of(&buttons, ix + iw as i32, ix, by, pressed);
+                    let (rects, bh) = row_of(&buttons, ix + iw as i32, ix, by, place);
                     for (r, b) in rects.into_iter().zip(buttons) {
-                        f.paint.push(Paint::Button(r, b.label, b.tone));
+                        f.paint.push(Paint::Button(r, b.clone()));
                         f.targets.push((r, Hit::Act(b.act), true));
                     }
                     y += if inline {
@@ -805,16 +831,16 @@ impl ChatScene {
                         ));
                         x += (lw + 4 + vw + 20) as i32;
                     }
-                    let bw = button_width(&b.label, pressed);
+                    let bw = sized(&b, place);
                     let by = if x - 20 + bw as i32 + 12 > x0 + w as i32 {
                         row + 26
                     } else {
                         y
                     };
                     let (rects, bh) =
-                        row_of(std::slice::from_ref(&b), x0 + w as i32, x0, by, pressed);
+                        row_of(std::slice::from_ref(&b), x0 + w as i32, x0, by, place);
                     if let Some(r) = rects.first() {
-                        f.paint.push(Paint::Button(*r, b.label.clone(), b.tone));
+                        f.paint.push(Paint::Button(*r, b.clone()));
                         f.targets.push((*r, Hit::Act(b.act.clone()), true));
                     }
                     y = by + bh as i32 + 20;
@@ -822,17 +848,17 @@ impl ChatScene {
                 Block::Sorted(..) => {}
                 Block::Head(buttons) => {
                     close(&mut f.paint, &mut card, &mut y);
-                    let (rects, h) = row_of(&buttons, x0 + w as i32, x0, y, pressed);
+                    let (rects, h) = row_of(&buttons, x0 + w as i32, x0, y, place);
                     for (r, b) in rects.into_iter().zip(buttons) {
-                        f.paint.push(Paint::Button(r, b.label, b.tone));
+                        f.paint.push(Paint::Button(r, b.clone()));
                         f.targets.push((r, Hit::Act(b.act), true));
                     }
                     y += h as i32 + 16;
                 }
                 Block::Back(label) => {
-                    let r = Rect::new(x0, y, pressed.width(&label) + 40, 34);
-                    f.paint
-                        .push(Paint::Button(r, format!("←  {label}"), Tone::Plain));
+                    let b = panes::button(format!("←  {label}"), Act::CloseSound, Tone::Plain);
+                    let r = Rect::new(x0, y, sized(&b, place), 32);
+                    f.paint.push(Paint::Button(r, b));
                     f.targets.push((r, Hit::Back, true));
                     y += 46;
                 }
@@ -973,12 +999,13 @@ impl ChatScene {
                             96
                         }
                         Control::Switch(on, act) => {
-                            let lh = label_h.max(24);
+                            let (sw, sh) = controls::SWITCH;
+                            let lh = label_h.max(sh);
                             let r = Rect::new(
-                                ix + iw as i32 - 44,
-                                y + 16 + (lh as i32 - 24) / 2,
-                                44,
-                                24,
+                                ix + iw as i32 - sw as i32,
+                                y + 16 + (lh - sh) as i32 / 2,
+                                sw,
+                                sh,
                             );
                             f.paint.push(Paint::Switch(r, *on, act.is_some()));
                             if let Some(act) = act {
@@ -987,9 +1014,9 @@ impl ChatScene {
                             lh
                         }
                         Control::Buttons(buttons) => {
-                            let (rects, h) = row_of(buttons, cx + cw as i32, cx, cy, pressed);
+                            let (rects, h) = row_of(buttons, cx + cw as i32, cx, cy, place);
                             for (r, b) in rects.into_iter().zip(buttons) {
-                                f.paint.push(Paint::Button(r, b.label.clone(), b.tone));
+                                f.paint.push(Paint::Button(r, b.clone()));
                                 f.targets.push((r, Hit::Act(b.act.clone()), true));
                             }
                             h
@@ -1032,20 +1059,19 @@ impl ChatScene {
                                 web!("settings.permission.allow"),
                                 web!("settings.permission.deny"),
                             ];
-                            let mut x = cx;
-                            for (n, label) in labels.into_iter().enumerate() {
-                                let r = Rect::new(x, cy, segment_face().width(label) + 24, 32);
-                                f.paint.push(Paint::Segment(
-                                    r,
-                                    label.into(),
-                                    n as u8,
-                                    *grant == n as u8,
-                                ));
-                                f.targets
-                                    .push((r, Hit::Act(Act::Grant(key, n as u8)), true));
-                                x += r.width as i32 + 4;
+                            // `.perm-tri`: 228 px at the row's end, or the
+                            // whole row under its name.
+                            let tw = if wide { cw.min(228) } else { cw };
+                            let th = if f.full { 50 } else { 32 };
+                            let track = Rect::new(cx + (cw - tw) as i32, cy, tw, th);
+                            f.paint.push(Paint::Track(track));
+                            let cells = controls::cells(track, 3).zip(labels);
+                            for (n, (r, label)) in (0u8..).zip(cells) {
+                                let on = *grant == n;
+                                f.paint.push(Paint::Segment(r, label.into(), n, on));
+                                f.targets.push((r, Hit::Act(Act::Grant(key, n)), true));
                             }
-                            32
+                            th
                         }
                         Control::Value(text) => {
                             let h = text_height(text, 14, cw, 20);
@@ -1115,7 +1141,7 @@ impl ChatScene {
                             .push(Paint::Mark(Rect::new(mx, y + 14, 36, 36), mark));
                         mx + 48
                     };
-                    let need: u32 = buttons.iter().map(|b| sized(b, pressed) + 8).sum();
+                    let need: u32 = buttons.iter().map(|b| sized(b, place) + 8).sum();
                     let side = (ix + iw as i32 - tx) as u32;
                     let inline = buttons.is_empty() || side >= need + 140;
                     let text_w = if inline {
@@ -1146,15 +1172,16 @@ impl ChatScene {
                     }
                     let mut h = (copy as i32 + 26).max(64);
                     let (rects, bh) = if inline {
-                        row_of(&buttons, ix + iw as i32, tx, y + 15, pressed)
+                        let by = y + 32 - tall(&buttons, place) as i32 / 2;
+                        row_of(&buttons, ix + iw as i32, tx, by, place)
                     } else {
-                        row_of(&buttons, ix + iw as i32, tx, y + h - 6, pressed)
+                        row_of(&buttons, ix + iw as i32, tx, y + h - 6, place)
                     };
                     if !inline {
                         h += bh as i32 + 8;
                     }
                     for (r, b) in rects.into_iter().zip(buttons) {
-                        f.paint.push(Paint::Button(r, b.label, b.tone));
+                        f.paint.push(Paint::Button(r, b.clone()));
                         f.targets.push((r, Hit::Act(b.act), true));
                     }
                     y += h;
@@ -1190,11 +1217,11 @@ impl ChatScene {
             (Act::HandOver(_), Some((_, people))) => people.len().min(panes::HEIRS_SHOWN),
             _ => choices,
         };
-        h += slots as u32 * 44 + 36 + 24;
+        h += slots as u32 * 44 + 40 + 24;
         let y = d.y + (d.height.saturating_sub(h) / 2) as i32;
         let card = Rect::new(x, y, w, h);
         f.card = Some(card);
-        let cy = y + h as i32 - 60;
+        let cy = y + h as i32 - 64;
         // What is typed sits above the options it narrows.
         let list = cy - slots as i32 * 44;
         if typed {
@@ -1208,24 +1235,15 @@ impl ChatScene {
                 false,
             ));
         }
-        let no = web!("common.cancel");
-        let nw = button_width(no, card_button());
-        if q.button.is_empty() {
-            f.targets.push((
-                Rect::new(x + w as i32 - 24 - nw as i32, cy, nw, 36),
-                Hit::No,
-                false,
-            ));
-        } else {
-            let yw = button_width(&q.button, card_button());
-            let right = x + w as i32 - 24;
-            f.targets.push((
-                Rect::new(right - yw as i32 - 8 - nw as i32, cy, nw, 36),
-                Hit::No,
-                false,
-            ));
-            f.targets
-                .push((Rect::new(right - yw as i32, cy, yw, 36), Hit::Yes, false));
+        // The answers share the row, so the harmless one is never the small
+        // one.
+        let alone = q.button.is_empty();
+        let bw = if alone { inner } else { (inner - 10) / 2 };
+        f.targets
+            .push((Rect::new(x + 24, cy, bw, 40), Hit::No, false));
+        if !alone {
+            let r = Rect::new(x + 24 + (inner - bw) as i32, cy, bw, 40);
+            f.targets.push((r, Hit::Yes, false));
         }
     }
 
@@ -1378,22 +1396,34 @@ impl ChatScene {
             });
         }
         if let Some(r) = target(&Hit::Close) {
-            if hover_at(r) {
-                s.rounded(r, 8, OVER);
-            }
-            icon(
+            let hot = hover_at(r);
+            let kit = self.kit(self.place(), ROOM);
+            kit.cross(
                 s,
-                "x",
-                r.x + (r.width as i32 - 18) / 2,
-                r.y + (r.height as i32 - 18) / 2,
-                18,
-                if hover_at(r) { INK } else { DIM },
+                r,
+                State {
+                    hot,
+                    ..State::default()
+                },
             );
         }
         if sheet.scroll > 0 {
             s.fill(Rect::new(f.main.x, f.main.y, f.main.width, 1), LINE);
         }
         // The pane.
+        let kit = self.kit(
+            self.place(),
+            if sheet.scope.dialog() { ROOM } else { PANEL },
+        );
+        let held = |r: Rect| sheet.pressed.as_ref().and_then(target) == Some(r);
+        let at = |r: Rect| {
+            let hot = hover_at(r) && f.body.contains(r.x + 1, r.y + 1);
+            State {
+                hot,
+                down: hot && held(r),
+                ..State::default()
+            }
+        };
         s.with_clip(f.main, |s| {
             for p in &f.paint {
                 match p {
@@ -1428,11 +1458,26 @@ impl ChatScene {
                         let body = draft.map_or("", |d| d.body.as_str());
                         let caret = draft.map_or(0, |d| d.caret);
                         let faces = faces.unwrap_or((Face::regular(14), Face::regular(14)));
-                        field(s, *r, (body, caret), on, *area, hint, faces);
+                        let well = match sheet.scope {
+                            Scope::NewServer => Well::Step,
+                            Scope::Discover => Well::Joined,
+                            _ => Well::Set,
+                        };
+                        let state = State {
+                            focus: on,
+                            ..at(*r)
+                        };
+                        kit.field(s, *r, well, state, false);
+                        typing(s, *r, (body, caret), on, *area, hint, faces);
                     }
                     Paint::Search(r) => {
                         let on = focus == Some(&Hit::Query);
-                        field(
+                        let state = State {
+                            focus: on,
+                            ..at(*r)
+                        };
+                        kit.field(s, *r, Well::Joined, state, false);
+                        typing(
                             s,
                             *r,
                             (&sheet.query.body, sheet.query.caret),
@@ -1443,15 +1488,20 @@ impl ChatScene {
                         );
                     }
                     Paint::Switch(r, on, enabled) => {
-                        let track = if *on { BRAND } else { tint(c[1], 14) };
-                        s.rounded(*r, 12, track);
-                        let knob = Rect::new(if *on { r.x + 22 } else { r.x + 3 }, r.y + 3, 18, 18);
-                        s.rounded(knob, 9, if *enabled { WHITE } else { DIM });
+                        let off = !*enabled;
+                        kit.switch(s, *r, *on, State { off, ..at(*r) });
                     }
-                    Paint::Button(r, label, Tone::Soft(on)) => {
-                        // A 32 px pill in the row's 34 px, as `.inv-send`.
+                    Paint::Button(
+                        r,
+                        panes::Button {
+                            label,
+                            tone: Tone::Soft(on),
+                            ..
+                        },
+                    ) => {
+                        // `.inv-send`, a 32 px pill.
                         let hot = *on && hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
-                        let pill = Rect::new(r.x, r.y + 1, r.width, 32);
+                        let pill = *r;
                         let (bg, fg) = if hot {
                             (mix(c[1], c[7], 28), LILAC)
                         } else if *on {
@@ -1474,32 +1524,25 @@ impl ChatScene {
                             )
                         });
                     }
-                    Paint::Button(r, label, Tone::Sent) => s.with_clip(*r, |s| {
+                    Paint::Button(
+                        r,
+                        panes::Button {
+                            label,
+                            tone: Tone::Sent,
+                            ..
+                        },
+                    ) => s.with_clip(*r, |s| {
                         let tw = weighted_width(label, 13, 600) as i32;
                         let x = r.x + (r.width as i32 - tw - 20) / 2;
-                        icon(s, "tick", x, r.y + 10, 14, DIM);
+                        icon(s, "tick", x, r.y + (r.height as i32 - 14) / 2, 14, DIM);
                         draw_weighted(s, x + 20, r.y + centred(13, r.height), label, 13, 600, DIM)
                     }),
-                    Paint::Button(r, label, tone) => {
-                        let face = self.button_face();
-                        let hot = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
-                        let (bg, fg) = match tone {
-                            Tone::Primary => (if hot { tint(c[7], 10) } else { BRAND }, ON_BRAND),
-                            Tone::Plain => (tint(c[1], if hot { 13 } else { 8 }), INK),
-                            Tone::Danger => (tint(c[1], if hot { 13 } else { 8 }), RED),
-                            Tone::Off | Tone::Soft(_) | Tone::Sent => (tint(c[1], 5), DIM),
+                    Paint::Button(r, b) => {
+                        let state = State {
+                            off: b.off,
+                            ..at(*r)
                         };
-                        s.rounded(*r, 8, bg);
-                        s.with_clip(*r, |s| {
-                            let tw = face.width(label) as i32;
-                            face.draw(
-                                s,
-                                r.x + ((r.width as i32 - tw) / 2).max(10),
-                                r.y + centred(face.size(), r.height),
-                                label,
-                                fg,
-                            )
-                        });
+                        kit.button(s, *r, &b.control(), state);
                     }
                     Paint::Mark(r, mark) => self.mark(s, *r, mark),
                     Paint::Rule(r) => s.fill(*r, LINE),
@@ -1527,31 +1570,15 @@ impl ChatScene {
                         );
                         icon(s, "caret", r.x + r.width as i32 - 30, r.y + 12, 18, DIM);
                     }
+                    Paint::Track(r) => kit.track(s, *r),
                     Paint::Segment(r, label, n, on) => {
-                        let hot = hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
-                        let (bg, fg) = match (on, n) {
-                            (true, 1) => (mix(c[1], c[9], 24), INK),
-                            (true, 2) => (mix(c[1], c[12], 24), INK),
-                            (true, _) => (tint(c[1], 16), INK),
-                            _ => (tint(c[1], if hot { 10 } else { 5 }), BODY),
+                        let live = Color::rgba(c[9].r, c[9].g, c[9].b, 51);
+                        let own = match n {
+                            1 => Some((live, MINT)),
+                            2 => Some((self.appearance.tones.danger_soft, RED)),
+                            _ => None,
                         };
-                        s.rounded(*r, 8, bg);
-                        if *on {
-                            let edge = match n {
-                                1 => MINT,
-                                2 => RED,
-                                _ => LINE,
-                            };
-                            s.border(*r, 8, 1, edge);
-                        }
-                        let tw = segment_face().width(label) as i32;
-                        segment_face().draw(
-                            s,
-                            r.x + (r.width as i32 - tw) / 2,
-                            r.y + centred(12, r.height),
-                            label,
-                            fg,
-                        );
+                        kit.cell(s, *r, label, *on, own, at(*r));
                     }
                     // The rail's `.group-caption`: 11/600, 0.08 em apart.
                     Paint::Caption(r, text) => {
@@ -1664,42 +1691,30 @@ impl ChatScene {
         if let Some(r) = f.aside {
             self.draw_making_preview(s, r);
         }
+        // What stands outside the scrolling column.
+        let bar_at = |r: Rect| {
+            let hot = hover_at(r);
+            State {
+                hot,
+                down: hot && held(r),
+                ..State::default()
+            }
+        };
         if sheet.scope == Scope::NewServer {
             let foot = self.making_footer();
-            for (hit, label) in [
-                (Hit::Reset, foot.back.clone().unwrap_or_default()),
-                (Hit::Now, foot.now.unwrap_or_default().to_owned()),
-                (Hit::Save, foot.next.to_owned()),
-            ] {
-                let Some(b) = target(&hit) else { continue };
-                let on = hit == Hit::Reset || foot.ready;
-                let hot = on && hover_at(b);
-                let (bg, fg) = match hit {
-                    Hit::Save if on => (if hot { tint(c[7], 10) } else { BRAND }, ON_BRAND),
-                    Hit::Save => (mix(BRAND, ROOM, 55), mix(ON_BRAND, ROOM, 45)),
-                    Hit::Now if on => (tint(c[1], if hot { 13 } else { 8 }), INK),
-                    Hit::Now => (tint(c[1], 5), DIM),
-                    _ if hot => (tint(c[1], 8), INK),
-                    _ => (ROOM, BODY),
-                };
-                s.rounded(b, 8, bg);
-                let face = self.button_face();
-                let tw = face.width(&label) as i32;
-                face.draw(
-                    s,
-                    b.x + (b.width as i32 - tw) / 2,
-                    b.y + centred(face.size(), b.height),
-                    &label,
-                    fg,
-                );
+            let kit = self.kit(Place::Steps, ROOM);
+            for (hit, b) in foot.buttons() {
+                let Some(r) = target(&hit) else { continue };
+                let off = hit != Hit::Reset && !foot.ready;
+                kit.button(s, r, &b, State { off, ..bar_at(r) });
             }
         }
         // The save bar holds the dialog while a typed draft is unsaved.
         if let Some(r) = f.save
             && sheet.scope != Scope::NewServer
         {
-            s.rounded(r, 12, OVER);
-            s.border(r, 12, 1, if sheet.blocked { RED } else { LINE });
+            let kit = self.kit(self.bar_place(), self.appearance.tones.surface_pop);
+            kit.bar(s, r, sheet.blocked);
             let hint = sheet.scope.creates().then(|| self.create_footer().0);
             let (title, detail, color) = if let Some(hint) = &hint {
                 (hint.as_str(), "", BODY)
@@ -1741,61 +1756,43 @@ impl ChatScene {
                 draw(s, r.x + 18, y + 25, detail, 13, DIM);
             });
             let saving = sheet.waiting(Wait::Save);
-            let (reset, save) = self.bar_labels();
-            for (hit, label, primary) in [
-                (Hit::Reset, reset, false),
-                (
-                    Hit::Save,
-                    if saving && hint.is_some() {
-                        web!("channel.creating")
-                    } else if saving {
-                        web!("common.saving")
-                    } else {
-                        save
-                    },
-                    true,
-                ),
+            let [reset, mut save] = self.bar_buttons();
+            if saving {
+                save.label = if hint.is_some() {
+                    web!("channel.creating")
+                } else {
+                    web!("common.saving")
+                };
+            }
+            // `canSubmit`: what is made has a name.
+            let unnamed = hint.is_some() && sheet.form.value(0).trim().is_empty();
+            for (hit, b, off) in [
+                (Hit::Reset, reset, saving),
+                (Hit::Save, save, saving || unnamed),
             ] {
-                if let Some(b) = target(&hit) {
-                    let hot = hover_at(b);
-                    s.rounded(
-                        b,
-                        8,
-                        if primary {
-                            if hot { tint(c[7], 10) } else { BRAND }
-                        } else if hot {
-                            tint(c[10], 8)
-                        } else {
-                            OVER
-                        },
-                    );
-                    let face = self.bar_face();
-                    let tw = face.width(label) as i32;
-                    face.draw(
-                        s,
-                        b.x + (b.width as i32 - tw) / 2,
-                        b.y + centred(face.size(), b.height),
-                        label,
-                        if primary { ON_BRAND } else { BODY },
-                    );
+                if let Some(r) = target(&hit) {
+                    kit.button(s, r, &b, State { off, ..bar_at(r) });
                 }
             }
         }
         if !f.full {
             s.border(d, radius, 1, LINE);
         }
-        // Keyboard focus outside text fields.
+        // Keyboard focus outside text fields; the card shows its own.
         if let Some(h) = focus
             && !matches!(h, Hit::Field(_) | Hit::Query | Hit::Typed)
+            && !matches!(h, Hit::Yes | Hit::No | Hit::Choice(_))
+            && self.keyed(true)
             && let Some((r, scrolls)) = f.rect(h)
             && (!scrolls || f.body.contains(r.x, r.y + r.height as i32 / 2))
         {
-            s.border(
-                Rect::new(r.x - 2, r.y - 2, r.width + 4, r.height + 4),
-                10,
-                2,
-                LILAC,
-            );
+            let radius = match f.paint.iter().find(|p| p.stop() == Some(r)) {
+                Some(Paint::Switch(..) | Paint::Segment(..)) => r.height / 2,
+                Some(Paint::Button(..)) if self.place() == Place::Room => r.height / 2,
+                Some(Paint::Choice(..)) => 10,
+                _ => 8,
+            };
+            self.kit(self.place(), ROOM).ring(s, r, radius);
         }
         self.draw_sound_picker(s, &f);
         self.draw_card(s, &f);
@@ -1822,11 +1819,17 @@ impl ChatScene {
         }
         let hover_at = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
         let choices = self.card_choices();
+        let kit = self.kit(Place::Dialog, OVER);
         for (r, hit, _) in &f.targets {
             match hit {
                 Hit::Typed => {
                     let on = self.sheet.focus == Some(Hit::Typed);
-                    field(
+                    let state = State {
+                        focus: on,
+                        ..State::default()
+                    };
+                    kit.field(s, *r, Well::Set, state, false);
+                    typing(
                         s,
                         *r,
                         (&q.field.body, q.field.caret),
@@ -1873,40 +1876,29 @@ impl ChatScene {
                                 | Act::DeleteHook(_)
                                 | Act::BotUninstall
                         );
-                    let bg = if yes {
-                        if danger { c[12] } else { c[7] }
-                    } else {
-                        mix(c[10], c[4], 8)
+                    let look = match (yes, danger) {
+                        (false, _) => Look::Plain,
+                        (true, false) => Look::Primary,
+                        (true, true) => Look::Destroy,
                     };
-                    // Dimmed until the card has what it asks for.
-                    let bg = if yes && !q.ready() {
-                        mix(bg, c[10], 55)
-                    } else {
-                        bg
+                    let hot = hover_at(*r);
+                    let state = State {
+                        hot,
+                        down: hot && self.sheet.pressed.as_ref() == Some(hit),
+                        focus: self.keyed(self.sheet.focus.as_ref() == Some(hit)),
+                        // Until the card has what it asks for.
+                        off: yes && !q.ready(),
                     };
-                    s.rounded(*r, 8, if hover_at(*r) { mix(bg, c[4], 10) } else { bg });
-                    let tw = card_button().width(label) as i32;
-                    card_button().draw(
-                        s,
-                        r.x + (r.width as i32 - tw) / 2,
-                        r.y + centred(14, r.height),
-                        label,
-                        if yes { ON_BRAND } else { INK },
-                    );
+                    kit.button(s, *r, &controls::Button::new(look, label), state);
                 }
                 _ => {}
             }
         }
-        if let Some(h) = &self.sheet.focus
-            && matches!(h, Hit::Yes | Hit::No | Hit::Choice(_))
+        if let Some(h @ Hit::Choice(_)) = &self.sheet.focus
+            && self.keyed(true)
             && let Some((r, _)) = f.rect(h)
         {
-            s.border(
-                Rect::new(r.x - 2, r.y - 2, r.width + 4, r.height + 4),
-                10,
-                2,
-                LILAC,
-            );
+            kit.ring(s, r, 8);
         }
     }
     fn server_mark(&self, s: &mut Surface, r: Rect) {
@@ -2276,7 +2268,8 @@ impl ChatScene {
 }
 /// A `.set-input`; `faces` sets the one-line text and the hint where the
 /// web types a field as the row it stands for.
-fn field(
+/// What stands in the box of a text field, and its caret while `on`.
+fn typing(
     s: &mut Surface,
     r: Rect,
     (body, caret): (&str, usize),
@@ -2285,8 +2278,6 @@ fn field(
     hint: &str,
     (face, hint_face): (Face, Face),
 ) {
-    s.rounded(r, 10, FIELD);
-    s.border(r, 10, 1, if on { LILAC } else { LINE });
     let inner = Rect::new(
         r.x + 14,
         r.y + 4,
@@ -2308,7 +2299,7 @@ fn field(
             let y = first(hint_face);
             hint_face.draw(s, inner.x, y, hint, DIM);
             if on {
-                s.fill(caret_bar(inner.x, y, hint_face), LILAC);
+                s.fill(caret_bar(inner.x, y, hint_face), INK);
             }
             return;
         }
@@ -2332,7 +2323,7 @@ fn field(
                     .collect();
                 let row = lines.len().saturating_sub(1) as i32;
                 let cx = width(lines.last().copied().unwrap_or(""), 14) as i32;
-                s.fill(caret_bar(inner.x + cx, first(face) + row * 20, face), LILAC);
+                s.fill(caret_bar(inner.x + cx, first(face) + row * 20, face), INK);
             }
             return;
         }
@@ -2341,7 +2332,7 @@ fn field(
         let y = first(face);
         face.draw(s, left, y, body, INK);
         if on {
-            s.fill(caret_bar(left + at as i32, y, face), LILAC);
+            s.fill(caret_bar(left + at as i32, y, face), INK);
         }
     });
 }

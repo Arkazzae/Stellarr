@@ -1,6 +1,7 @@
 //! What each pane shows, as blocks the frame lays out, and what its controls do.
 use super::*;
 use crate::chat_ops::person::Moderation;
+use crate::controls::{self, Look};
 use stellarr_client::voice::board::Request as Board;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,8 +96,6 @@ pub(super) enum Tone {
     Primary,
     Plain,
     Danger,
-    /// A button that does nothing now, such as one waiting for a link.
-    Off,
     /// `.inv-send`: the accent's soft pill, faded while it cannot be used.
     Soft(bool),
     /// `.inv-send.sent`: done, a tick and the faint label on no ground.
@@ -107,12 +106,42 @@ pub(super) struct Button {
     pub label: String,
     pub act: Act,
     pub tone: Tone,
+    /// A button that does nothing now, such as one waiting for a link.
+    pub off: bool,
+    /// The web's `size="sm"`, which a pane's buttons are.
+    pub small: bool,
+}
+impl Button {
+    pub fn off(self, off: bool) -> Self {
+        Self { off, ..self }
+    }
+    /// At its full height, as in a dialog's foot.
+    pub fn full(self) -> Self {
+        Self {
+            small: false,
+            ..self
+        }
+    }
+    /// The shared control it is, unless it is `.inv-send`.
+    pub fn control(&self) -> controls::Button<'_> {
+        let look = match self.tone {
+            Tone::Primary => Look::Primary,
+            Tone::Danger => Look::Danger,
+            Tone::Plain | Tone::Soft(_) | Tone::Sent => Look::Plain,
+        };
+        controls::Button {
+            small: self.small,
+            ..controls::Button::new(look, &self.label)
+        }
+    }
 }
 pub(super) fn button(label: impl Into<String>, act: Act, tone: Tone) -> Button {
     Button {
         label: label.into(),
         act,
         tone,
+        off: false,
+        small: true,
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -578,7 +607,7 @@ impl ChatScene {
                     String::new(),
                     Control::Buttons(vec![
                         button(web!("common.cancel"), Act::CancelRename, Tone::Plain),
-                        button(web!("common.save"), Act::SaveRename, Tone::Primary),
+                        button(web!("common.save"), Act::SaveRename, Tone::Plain),
                     ]),
                 ));
                 continue;
@@ -663,7 +692,7 @@ impl ChatScene {
         b.push(Block::Head(vec![button(
             web!("srv.webhooks.create"),
             Act::CreateHook,
-            Tone::Primary,
+            Tone::Plain,
         )]));
     }
     /// The webhook name the server takes: 1 to 64 bytes, no control
@@ -809,7 +838,7 @@ impl ChatScene {
             Control::Buttons(vec![button(
                 web!("srv.emoji.upload"),
                 Act::UploadEmoji,
-                Tone::Primary,
+                Tone::Plain,
             )]),
         ));
         if list.is_empty() {
@@ -1006,7 +1035,7 @@ impl ChatScene {
         b.push(Block::Head(vec![button(
             web!("settings.newInvite"),
             Act::CreateInvite,
-            Tone::Primary,
+            Tone::Plain,
         )]));
         b.push(Block::Section(tr_fmt!(
             "{} · {}",
@@ -1643,6 +1672,6 @@ fn roles(c: &Context, b: &mut Vec<Block>) {
     b.push(Block::Head(vec![button(
         web!("settings.newRole"),
         Act::Role(None),
-        Tone::Primary,
+        Tone::Plain,
     )]));
 }

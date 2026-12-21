@@ -241,15 +241,10 @@ impl ChatScene {
             (_, None) => b.push(Block::Note(web!("common.loading").into())),
             (None, Some(_)) => b.push(Block::Foot(
                 web!("invite.noLink").into(),
-                vec![button(
-                    web!("settings.newInvite"),
-                    Act::CreateInvite,
-                    if s.waiting(Wait::Mint) {
-                        Tone::Off
-                    } else {
-                        Tone::Primary
-                    },
-                )],
+                vec![
+                    button(web!("settings.newInvite"), Act::CreateInvite, Tone::Primary)
+                        .off(s.waiting(Wait::Mint)),
+                ],
             )),
             (Some(l), _) => {
                 let shown = code.clone().unwrap_or_else(|| l.url.clone());

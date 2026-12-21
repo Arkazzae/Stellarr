@@ -7,6 +7,7 @@
 use super::panes::{Block, Control, Mark, Tone, button};
 use super::*;
 use crate::chat_ops::activities::initials;
+use crate::controls::{self, Look};
 use stellarr_client::chat_ops::servers::{NewServer, Request as Servers, View as Directory};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, centred};
@@ -69,6 +70,19 @@ pub(super) struct Footer {
     pub now: Option<&'static str>,
     pub next: &'static str,
     pub ready: bool,
+}
+impl Footer {
+    /// Its buttons, left to right.
+    pub fn buttons(&self) -> Vec<(Hit, controls::Button<'_>)> {
+        let back = self.back.as_deref().map(|b| (Hit::Reset, Look::Quiet, b));
+        let now = self.now.map(|n| (Hit::Now, Look::Plain, n));
+        let next = Some((Hit::Save, Look::Primary, self.next));
+        [back, now, next]
+            .into_iter()
+            .flatten()
+            .map(|(hit, look, label)| (hit, controls::Button::new(look, label)))
+            .collect()
+    }
 }
 
 fn draft(body: &str) -> Draft {
@@ -223,26 +237,28 @@ impl ChatScene {
             match &m.link {
                 Link::Failed => b.push(Block::Alert(web!("auth.setup.inviteFailed").into())),
                 link => {
-                    let (shown, tone) = match link {
-                        Link::Ready(url) => {
-                            (code.clone().unwrap_or_else(|| url.clone()), Tone::Primary)
-                        }
-                        _ => (web!("auth.setup.inviteMaking").into(), Tone::Off),
+                    let shown = match link {
+                        Link::Ready(url) => code.clone().unwrap_or_else(|| url.clone()),
+                        _ => web!("auth.setup.inviteMaking").into(),
                     };
                     b.push(Block::Item {
                         mark: Mark::Icon("link"),
                         title: shown.clone(),
                         detail: String::new(),
                         tag: None,
-                        buttons: vec![button(
-                            if m.copied {
-                                web!("auth.setup.copied")
-                            } else {
-                                web!("auth.setup.copy")
-                            },
-                            Act::Copy(shown),
-                            tone,
-                        )],
+                        buttons: vec![
+                            button(
+                                if m.copied {
+                                    web!("auth.setup.copied")
+                                } else {
+                                    web!("auth.setup.copy")
+                                },
+                                Act::Copy(shown),
+                                Tone::Plain,
+                            )
+                            .full()
+                            .off(!matches!(link, Link::Ready(_))),
+                        ],
                     });
                     b.push(Block::Note(
                         if code.is_some() {
@@ -260,15 +276,11 @@ impl ChatScene {
             1 => {
                 b.push(Block::Title(web!("shell.createServerNameTitle").into()));
                 b.push(Block::Note(web!("auth.setup.serverDescription").into()));
-                b.push(Block::Head(vec![button(
-                    web!("discordImport.title"),
-                    Act::ImportDiscord,
-                    if self.creating() {
-                        Tone::Off
-                    } else {
-                        Tone::Plain
-                    },
-                )]));
+                b.push(Block::Head(vec![
+                    button(web!("discordImport.title"), Act::ImportDiscord, Tone::Plain)
+                        .full()
+                        .off(self.creating()),
+                ]));
                 b.push(Block::Row(
                     web!("shell.serverName").into(),
                     if m.refused.is_some() {

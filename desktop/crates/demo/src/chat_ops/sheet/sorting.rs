@@ -107,7 +107,7 @@ impl ChatScene {
             button(
                 web!("srv.channels.newChannel"),
                 Act::NewChannel("text"),
-                Tone::Primary,
+                Tone::Plain,
             ),
         ]));
         let row = |r: &Room| {

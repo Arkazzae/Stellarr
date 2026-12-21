@@ -49,7 +49,8 @@ impl ChatScene {
             },
             Act::JoinInvite,
             Tone::Primary,
-        );
+        )
+        .off(busy);
         b.push(Block::Foot(
             web!("shell.inviteCodeDetail").into(),
             vec![invite],
@@ -111,24 +112,25 @@ impl ChatScene {
                             .unwrap_or(web!("shell.publicServerNoDescription"))
                             .into(),
                         tag: None,
-                        buttons: vec![button(
-                            if here {
-                                web!("shell.joiningServer")
-                            } else {
-                                web!("shell.joinServer")
-                            },
-                            Act::JoinServer(l.id.clone()),
-                            Tone::Plain,
-                        )],
+                        buttons: vec![
+                            button(
+                                if here {
+                                    web!("shell.joiningServer")
+                                } else {
+                                    web!("shell.joinServer")
+                                },
+                                Act::JoinServer(l.id.clone()),
+                                Tone::Plain,
+                            )
+                            .off(busy),
+                        ],
                     });
                 }
             }
         }
-        b.push(Block::Head(vec![button(
-            web!("common.close"),
-            Act::CloseDialog,
-            Tone::Plain,
-        )]));
+        b.push(Block::Head(vec![
+            button(web!("common.close"), Act::CloseDialog, Tone::Plain).full(),
+        ]));
         b
     }
     pub(super) fn directory_acts(&mut self, act: Act) {

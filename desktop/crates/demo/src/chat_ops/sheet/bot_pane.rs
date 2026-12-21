@@ -266,7 +266,7 @@ impl ChatScene {
         self.bot_rooms(channels, b);
         b.push(Block::Head(vec![
             button(web!("common.cancel"), Act::BotBack, Tone::Plain),
-            button(web!("srv.bots.install"), Act::BotInstall, Tone::Primary),
+            button(web!("srv.bots.install"), Act::BotInstall, Tone::Plain),
         ]));
     }
     fn bot_manage(&self, entry: &Entry, channels: &[(String, String)], b: &mut Vec<Block>) {
@@ -298,7 +298,7 @@ impl ChatScene {
             b.push(Block::Head(vec![button(
                 web!("srv.bots.operator.accept"),
                 Act::BotAcceptOperator,
-                Tone::Primary,
+                Tone::Plain,
             )]));
         }
         if let Some(p) = &i.pending {
@@ -336,7 +336,7 @@ impl ChatScene {
                     p.version
                 ),
                 Act::BotAcceptVersion,
-                Tone::Primary,
+                Tone::Plain,
             )]));
         }
         b.push(Block::Section(web!("srv.bots.channels").into()));
@@ -348,7 +348,7 @@ impl ChatScene {
         b.push(Block::Head(vec![button(
             web!("srv.bots.manage.saveChannels"),
             Act::BotChannels,
-            Tone::Primary,
+            Tone::Plain,
         )]));
     }
     fn bot_rooms(&self, channels: &[(String, String)], b: &mut Vec<Block>) {
