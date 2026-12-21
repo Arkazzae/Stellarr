@@ -77,6 +77,28 @@ unsafe extern "C" fn context_initialized(_this: *mut cef::cef_browser_process_ha
     crate::start_reading();
 }
 
+/// Tells every child process where the engine is: a sandboxed renderer on
+/// Windows starts with only a few of this process's environment variables,
+/// so `STELLARR_ENGINE_DIR` does not reach it.
+unsafe extern "C" fn before_child_launch(
+    _this: *mut cef::cef_browser_process_handler_t,
+    command_line: *mut cef::cef_command_line_t,
+) {
+    // SAFETY: CEF hands us a reference to the child's line for this call.
+    unsafe {
+        let Some(line) = Ref::adopt(command_line) else {
+            return;
+        };
+        let Some(state) = crate::STATE.get() else {
+            return;
+        };
+        let name = Text::new("stellarr-engine");
+        let value = Text::new(&state.engine.display().to_string());
+        let line = line.ptr();
+        call!(line.append_switch_with_value(&name.cef(), &value.cef()));
+    }
+}
+
 unsafe extern "C" fn browser_process_handler(
     this: *mut cef::cef_app_t,
 ) -> *mut cef::cef_browser_process_handler_t {
@@ -95,6 +117,7 @@ struct App {
 pub(crate) fn app() -> Ref<cef::cef_app_t> {
     let mut handler: cef::cef_browser_process_handler_t = zeroed();
     handler.on_context_initialized = Some(context_initialized);
+    handler.on_before_child_process_launch = Some(before_child_launch);
     let browser = Object::create(handler, ());
     let mut cef: cef::cef_app_t = zeroed();
     cef.on_before_command_line_processing = Some(before_command_line);

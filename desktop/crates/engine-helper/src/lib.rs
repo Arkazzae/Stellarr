@@ -65,6 +65,8 @@ pub(crate) struct State {
     pub browser: Mutex<Option<Ref<cef::cef_browser_t>>>,
     pub open: Mutex<Option<Open>>,
     pub switches: Vec<String>,
+    /// The engine folder, which every child process is told.
+    pub engine: PathBuf,
     pub next_request: AtomicU64,
 }
 
@@ -194,7 +196,9 @@ fn browser_process(
     app: Ref<cef::cef_app_t>,
     sandbox_info: *mut c_void,
 ) -> i32 {
-    // CEF's child processes find the engine through the environment they inherit.
+    // CEF's child processes find the engine on their command line (see
+    // `browser::before_child_launch`), and through the environment those
+    // outside a sandbox inherit.
     // SAFETY: no other thread of this process runs yet.
     unsafe { std::env::set_var("STELLARR_ENGINE_DIR", dir) };
     let link = match stellarr_engine::link::connect(args) {
@@ -216,13 +220,16 @@ fn browser_process(
     };
     let profile = value(args, "--stellarr-profile").map(PathBuf::from);
     let given = |name: &str| args.iter().any(|a| a == name);
-    let sandbox = given("--stellarr-sandbox")
+    // On Windows only CEF's bootstrap brings the sandbox: started any other
+    // way, the engine runs without one whatever the app asked for.
+    let sandbox = (given("--stellarr-sandbox")
         || (given("--stellarr-try-sandbox")
             && sandbox::allowed()
                 .inspect_err(|why| {
                     eprintln!("stellarr-engine-helper: no sandbox here ({why}); running without it")
                 })
-                .is_ok());
+                .is_ok()))
+        && (cfg!(not(windows)) || !sandbox_info.is_null());
     let switches = switches(
         args.iter()
             .filter_map(|a| a.strip_prefix("--stellarr-switch=")),
@@ -238,6 +245,7 @@ fn browser_process(
         browser: Mutex::new(None),
         open: Mutex::new(None),
         switches,
+        engine: dir.to_path_buf(),
         next_request: AtomicU64::new(1),
     });
     tell(FromHelper::Hello {
