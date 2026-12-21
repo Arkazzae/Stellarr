@@ -58,6 +58,8 @@ fn expect(run: &mut Run, what: &str, patience: Duration) -> Option<String> {
     }
 }
 
+/// A press as the app sends it: down, the character, up. The character's
+/// own event carries it as its code too, where Windows reads it.
 fn press(run: &Run, code: i32, at: Place, character: char, mods: u32) {
     let c = {
         let mut units = [0u16; 2];
@@ -66,7 +68,11 @@ fn press(run: &Run, code: i32, at: Place, character: char, mods: u32) {
     for kind in [KeyKind::Down, KeyKind::Char, KeyKind::Up] {
         run.send(ToHelper::Key(Key {
             kind,
-            code,
+            code: if kind == KeyKind::Char {
+                c as i32
+            } else {
+                code
+            },
             native: native(at),
             character: c,
             unmodified: c,
