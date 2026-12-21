@@ -87,7 +87,7 @@ Users can add friends by username, block accounts, message in 1:1 DMs, and start
 > Optional 1:1 end-to-end encryption is experimental and has not been independently audited yet.
 
 1. **Save your recovery code.** Under **Settings → Encryption**, save the generated code outside Stellarr, for example in your password manager. The browser uses it to protect a backup of your X25519 account key. On a new device, sign in and paste the code to recover your encrypted history. If you lose the code, an unlocked browser can issue a replacement. If you lose both, resetting encryption starts a new history.
-2. **Mutual activation:** Click **Enable encryption** in a 1:1 DM. Once the peer confirms, updated clients derive each new conversation key from the two account keys. A newly registered device must recover its account key with the recovery code to read or send encrypted messages and join encrypted calls.
+2. **Mutual activation:** Click **Enable encryption** in a 1:1 DM. Once the peer confirms, clients derive each new conversation key from the two account keys. A newly registered device must recover its account key with the recovery code to read or send encrypted messages and join encrypted calls.
 3. **Encrypted messages, files, and calls:** DM text and file metadata are sealed with AES-256-GCM before upload (`POST /api/uploads/encrypted`), and 1:1 calls encrypt Opus, VP8, and VP9 frames inside a WebRTC Encoded Transform worker (`SFrame`).
 4. **Verification:** Compare the 60-digit safety code (12 groups of 5 digits) in the DM profile panel out of band. Mark the code as matching on each browser where you compared it. If it changes, sending is blocked until you verify the new code. New or revoked sessions trigger rotation on the next message or call.
 
