@@ -38,22 +38,31 @@ pub(super) fn device_stop(device: Device) -> &'static str {
 
 impl ChatScene {
     /// Keeps the activity's devices and the voice side in step: the level it
-    /// hears, the call's camera, and the question it has open. An activity
+    /// hears, the cameras it shows, and the question it has open. An activity
     /// that went leaves none of them behind.
     pub(super) fn sync_devices(&mut self) {
-        let session = self.activity.session.as_mut();
+        let mut session = self.activity.session.as_mut();
+        let mut voice = self.voice.as_mut();
         let measures = session.as_ref().is_some_and(|s| s.body.measures());
-        let mut camera = false;
-        let mut meter = None;
-        if let Some(v) = self.voice.as_mut() {
-            meter = v.activity_level(measures);
-            camera = v.current.is_some() && v.camera() && !v.preview_only();
+        let meter = voice.as_mut().and_then(|v| v.activity_level(measures));
+        let camera = voice
+            .as_ref()
+            .is_some_and(|v| v.current.is_some() && v.camera() && !v.preview_only());
+        // The call's camera going off takes the activity's along before the
+        // voice side hears what the activity wants.
+        let cameras = session.as_mut().and_then(|s| {
+            s.body.meter(meter);
+            s.body.call_camera(camera);
+            s.body.cameras(&self.shell.me_id)
+        });
+        let heard = voice.is_some();
+        if let Some(v) = voice {
+            v.activity_cameras(cameras);
         }
         let Some(s) = session else {
             return;
         };
-        s.body.meter(meter);
-        s.body.call_camera(camera);
+        s.body.filmed(heard);
         let asked = s.body.question();
         if asked == s.consent.as_ref().map(|c| (c.device, c.id)) {
             return;

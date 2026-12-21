@@ -12,7 +12,9 @@ use tokio::task::JoinSet;
 
 mod devices;
 mod gif;
+mod tiles;
 pub use devices::{Device, DeviceAsk, DeviceWord, device_push, level_push, stop_push};
+pub use tiles::Tile;
 
 pub(super) const DOMAIN: &str =
     "Ta aktywność wymaga domeny aktywności, której aplikacja na komputer jeszcze nie obsługuje.";
@@ -219,11 +221,13 @@ impl Calls {
 }
 
 /// What a page asks of the app itself, which never reaches the room task.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Local {
     Dock(DockAsk),
     /// A device, by the number the host page gave its question.
     Device(DeviceAsk, Device, u32),
+    /// Every place the page has for a camera now.
+    Tiles(Vec<Tile>),
 }
 /// What a page asks of the call dock over it (`session.shell.dock`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,17 +236,23 @@ pub enum DockAsk {
     Release,
     Peek,
 }
-/// `{"kind":"shell","dock":"hold"|"release"|"peek"}` → Some(Local::Dock(..)), and the
-/// devices' requests; anything else None.
+/// `{"kind":"shell","dock":"hold"|"release"|"peek"}` → Some(Local::Dock(..)), the
+/// devices' requests and the cameras' places; anything else None.
 pub fn local(body: &str) -> Option<Local> {
     // Every bridge request comes here first; a file's bytes are never parsed for it.
-    if body.len() > 256 {
+    let most = if body.starts_with(tiles::START) {
+        tiles::LONGEST
+    } else {
+        256
+    };
+    if body.len() > most {
         return None;
     }
     let asked: Value = serde_json::from_str(body).ok()?;
     match asked["kind"].as_str()? {
         "shell" => {}
         "device" => return devices::asked(&asked),
+        "tiles" => return tiles::asked(&asked),
         _ => return None,
     }
     Some(Local::Dock(match asked["dock"].as_str()? {

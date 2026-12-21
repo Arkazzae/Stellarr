@@ -239,6 +239,25 @@ fn a_placed_page_lands_one_to_one_on_the_display_pixels() {
 }
 
 #[test]
+fn a_cameras_place_follows_the_box_the_page_fills() {
+    let area = Rect::new(100, 50, 800, 400);
+    assert_eq!(tile_box(area, [0.0, 0.0, 1.0, 1.0]), area);
+    let at = [0.25, 0.5, 0.75, 1.0];
+    assert_eq!(tile_box(area, at), Rect::new(300, 250, 400, 200));
+    // The page's own picture past the budget is stretched over the same box.
+    let big = Rect::new(0, 0, 3840, 2160);
+    assert_eq!(tile_box(big, at), Rect::new(960, 1080, 1920, 1080));
+    // Places side by side meet without a gap or an overlap.
+    let (left, right) = ([0.0, 0.0, 1. / 3., 1.0], [1. / 3., 0.0, 1.0, 1.0]);
+    for width in 797..803 {
+        let area = Rect::new(7, 0, width, 100);
+        let (a, b) = (tile_box(area, left), tile_box(area, right));
+        assert_eq!(a.x + a.width as i32, b.x);
+        assert_eq!(a.width + b.width, width);
+    }
+}
+
+#[test]
 fn the_engine_is_found_beside_the_app_with_its_pack() {
     let dir = folder("find");
     let exe = dir.join("app");

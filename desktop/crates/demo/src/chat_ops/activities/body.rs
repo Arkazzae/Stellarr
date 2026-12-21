@@ -20,6 +20,8 @@
 //! - `asks` is what the frame tells the host after the fact: a new picture,
 //!   the focus leaving it at an edge, `shell.dock.peek()`, a download saved,
 //!   the page's own full screen and what it copied;
+//! - `cameras` is the frame's `camera`: whose pictures it has a place for,
+//!   which it draws there itself;
 //! - `question`, `answer`, `devices` and `stop_device` are the frame's
 //!   `ask` and `onDevices`: a device it asks for, the person's word on it,
 //!   and the ones in use with their stop;
@@ -34,6 +36,7 @@
 //! the call's shortcuts.
 use super::*;
 use stellarr_client::chat_ops::activities::Device;
+use stellarr_client::voice::Cameras;
 use stellarr_client::voice::level::Meter;
 
 /// Where the focus went after a Tab inside a body.
@@ -192,6 +195,13 @@ pub(crate) trait Body: Send {
     fn meter(&mut self, _meter: Option<Arc<Meter>>) {}
     /// Whether the call's own camera is on.
     fn call_camera(&mut self, _on: bool) {}
+    /// What it wants of the cameras: whom it has a place for, and yours once
+    /// you let it. None while it shows none. `me` is your own id.
+    fn cameras(&mut self, _me: &str) -> Option<Cameras> {
+        None
+    }
+    /// The voice side was told of `cameras`; false where there is none.
+    fn filmed(&mut self, _heard: bool) {}
     /// Stops what runs for it, waiting up to `patience`: for the app's exit.
     /// Dropping a body stops it without waiting.
     fn stop(&mut self, _patience: std::time::Duration) {}

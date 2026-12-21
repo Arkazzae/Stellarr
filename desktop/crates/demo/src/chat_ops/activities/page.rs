@@ -12,12 +12,14 @@ use pump::{Failure, Note, Run, Size, Waker};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use stellarr_client::chat_ops::activities::{
-    Caller, Device, DockState, Page, dock_push, volume_push,
+    Caller, Device, DockState, Lease, Page, Tile, dock_push, volume_push,
 };
 use stellarr_client::voice::level::Meter;
+use stellarr_client::voice::{Cameras, Picture, Shot, Showcase};
 use stellarr_engine::wire::{Button, Pointer, modifiers};
 use stellarr_engine::{Open, ToHelper};
 use stellarr_ui::input::RawKey;
+use stellarr_ui::paint::Fit;
 
 #[cfg(test)]
 mod device_tests;
@@ -47,6 +49,8 @@ const CLICK_PX: i32 = 4;
 /// The box a page starts in when the app has not given it one.
 const FIRST: (u32, u32) = (960, 540);
 const BACKDROP: Color = rgb(12, 12, 16);
+/// The corners of a camera's place, as the web's host rounds them.
+const TILE_RADIUS: u32 = 8;
 /// What a page copies reaches the system's clipboard only this soon after
 /// the person last used it.
 const COPY_AFTER_INPUT: Duration = Duration::from_secs(5);
@@ -109,6 +113,20 @@ pub(super) fn placed_size(area: Rect, scale: f32) -> Size {
     (dw, dh, dw as f32 / area.width as f32)
 }
 
+/// Where a place with these edges lies while the page fills `area`.
+pub(super) fn tile_box(area: Rect, edges: [f32; 4]) -> Rect {
+    let x = |at: f32| area.x + (at * area.width as f32).round() as i32;
+    let y = |at: f32| area.y + (at * area.height as f32).round() as i32;
+    let [left, top, right, bottom] = edges;
+    let (left, top) = (x(left), y(top));
+    Rect::new(
+        left,
+        top,
+        (x(right) - left).max(0) as u32,
+        (y(bottom) - top).max(0) as u32,
+    )
+}
+
 /// Why a page does not run in this app.
 fn unavailable() -> &'static str {
     language::worker_message(Support::Page.reason())
@@ -162,10 +180,20 @@ pub(super) struct PageBody {
     devices: Devices,
     /// The meter whose level the page hears.
     meter: Option<Arc<Meter>>,
+    /// Every place the page has for a camera now, the last one on top.
+    tiles: Vec<Tile>,
+    /// The pictures for them, and how far your own camera is.
+    showcase: Arc<Showcase>,
+    /// The seat the cameras of a call's activity come by.
+    lease: Option<Lease>,
+    me: String,
+    /// What the page hears of its camera once the camera is closed.
+    parting: Option<String>,
 }
 
 impl PageBody {
     pub(super) fn new(page: Page, handle: &Handle, pages: &Pages) -> PageBody {
+        let wake = pages.wake.clone();
         PageBody {
             page,
             title: handle.title.clone(),
@@ -197,6 +225,15 @@ impl PageBody {
             asks: vec![],
             devices: Devices::default(),
             meter: None,
+            tiles: vec![],
+            showcase: Showcase::new(move || {
+                if let Some(wake) = &wake {
+                    wake()
+                }
+            }),
+            lease: handle.lease(),
+            me: String::new(),
+            parting: None,
         }
     }
 
@@ -357,16 +394,40 @@ impl PageBody {
         }
     }
 
-    /// Whether the page's package declares a device this app has.
+    /// Whether the page's package declares a device.
     fn may_use(&self, device: Device) -> bool {
         let declared = |p: &String| p == device.permission();
-        device == Device::MicrophoneLevel && self.page.permissions.iter().any(declared)
+        self.page.permissions.iter().any(declared)
     }
 
-    /// The page's run ended: it has no device and no question open.
+    /// The page's run ended: it has no device, no question open and no
+    /// place for a camera.
     fn let_devices_go(&mut self) {
         self.devices.reset();
         self.hear(None);
+        self.tiles.clear();
+        self.parting = None;
+    }
+
+    /// The newest picture for a place, if there is one, and where it goes.
+    fn filled(&self, area: Rect) -> impl Iterator<Item = (Rect, Arc<Picture>)> {
+        self.tiles.iter().filter_map(move |t| {
+            let picture = if t.user == self.me {
+                self.showcase.own()
+            } else {
+                self.showcase.picture(&t.user)
+            };
+            Some((tile_box(area, t.edges), picture?))
+        })
+    }
+
+    /// What the page is to hear of its own camera, by how far it is.
+    fn shot(&mut self) -> Option<String> {
+        match self.showcase.shot() {
+            Shot::Waiting => None,
+            Shot::Open => self.devices.came(Device::CameraTile, true),
+            Shot::Lost => self.devices.came(Device::CameraTile, false),
+        }
     }
 
     /// The page hears this meter from now on, or none.
@@ -681,7 +742,10 @@ impl Body for PageBody {
     }
     fn reading(&self, area: Rect) -> Vec<(Rect, String)> {
         match self.pages.setup {
-            Some(_) => vec![],
+            Some(_) => {
+                let named = |(r, _)| (r, web!("activities.cameraImage").into());
+                self.filled(area).map(named).collect()
+            }
             None => vec![(area, unavailable().into())],
         }
     }
@@ -710,6 +774,11 @@ impl Body for PageBody {
         if !drawn {
             s.fill(area, BACKDROP)
         }
+        // Over the page and under everything of the app, as the web's host
+        // lays them over the frame.
+        for (r, picture) in self.filled(area) {
+            crate::shell::video(s, r, &picture, Fit::Cover, TILE_RADIUS)
+        }
     }
     fn trouble(&self) -> Option<String> {
         let failure = self.run.as_ref()?.shared.status().failure?;
@@ -731,15 +800,33 @@ impl Body for PageBody {
     }
     fn asks(&mut self) -> Vec<Ask> {
         let mut asks = std::mem::take(&mut self.asks);
+        if self.showcase.take_change() {
+            let word = self.shot();
+            if word.is_some() || (self.shown && !self.tiles.is_empty()) {
+                asks.push(Ask::Redraw)
+            }
+            self.push(word);
+        }
         let Some(run) = &self.run else {
             return asks;
         };
-        let (notes, changed, ready, failed) = {
+        let (notes, tiles, changed, ready, failed) = {
             let mut status = run.shared.status();
             let notes = std::mem::take(&mut status.notes);
             let changed = std::mem::take(&mut status.changed);
-            (notes, changed, status.ready, status.failure.is_some())
+            let tiles = status.tiles.take();
+            (
+                notes,
+                tiles,
+                changed,
+                status.ready,
+                status.failure.is_some(),
+            )
         };
+        if let Some(tiles) = tiles {
+            self.tiles = tiles;
+            asks.push(Ask::Redraw);
+        }
         let fresh = run.shared.fresh.swap(false, Ordering::AcqRel);
         if ready && !self.loaded {
             // What the page was told before it loaded did not reach it.
@@ -880,11 +967,15 @@ impl Body for PageBody {
     }
     fn stop_device(&mut self, device: Device) {
         let word = self.devices.stop(device);
-        // Closed first, then the page hears of it.
+        // Closed first, then the page hears of it: the voice side closes the
+        // camera when it is told of `cameras` next.
         if !self.measures() {
             self.hear(None);
         }
-        self.push(word)
+        match device {
+            Device::CameraTile => self.parting = word,
+            Device::MicrophoneLevel => self.push(word),
+        }
     }
     fn measures(&self) -> bool {
         self.devices.wants(Device::MicrophoneLevel)
@@ -898,6 +989,34 @@ impl Body for PageBody {
     }
     fn call_camera(&mut self, on: bool) {
         let word = self.devices.call_camera(on);
+        self.push(word)
+    }
+    fn cameras(&mut self, me: &str) -> Option<Cameras> {
+        if self.me != me {
+            self.me = me.into();
+        }
+        if !self.may_use(Device::CameraTile) || self.live().is_none() {
+            return None;
+        }
+        let others = self.tiles.iter().map(|t| &t.user).filter(|u| *u != me);
+        let mut watching: Vec<String> = others.cloned().collect();
+        watching.sort_unstable();
+        watching.dedup();
+        Some(Cameras {
+            showcase: self.showcase.clone(),
+            lease: self.lease.clone(),
+            watching,
+            sending: self.devices.wants(Device::CameraTile),
+        })
+    }
+    fn filmed(&mut self, heard: bool) {
+        let word = self.parting.take();
+        self.push(word);
+        let word = if heard {
+            self.shot()
+        } else {
+            self.devices.came(Device::CameraTile, false)
+        };
         self.push(word)
     }
     fn stop(&mut self, patience: Duration) {

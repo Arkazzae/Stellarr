@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use stellarr_client::chat_ops::activities::{
-    Caller, Device, DeviceAsk, DockAsk, Local, level_push, local, volume_pushed,
+    Caller, Device, DeviceAsk, DockAsk, Local, Tile, level_push, local, volume_pushed,
 };
 use stellarr_client::voice::level::{Meter, Reading};
 use stellarr_client::voice::tap::{Kind, Tap};
@@ -120,6 +120,8 @@ pub(super) struct Status {
     /// The page keeps full screen's bottom edge (`shell.dock.hold`).
     pub held: bool,
     pub notes: Vec<Note>,
+    /// Every place the page has for a camera, when that changed.
+    pub tiles: Option<Vec<Tile>>,
     /// Something drawn changed since the UI last looked.
     pub changed: bool,
 }
@@ -177,6 +179,11 @@ impl Shared {
     }
     pub(super) fn note(&self, note: Note) {
         self.status().notes.push(note);
+        self.wake()
+    }
+    /// Hidden too, a page keeps whose cameras it has.
+    fn lay(&self, tiles: Vec<Tile>) {
+        self.status().tiles = Some(tiles);
         self.wake()
     }
     fn fail(&self, failure: Failure) {
@@ -522,8 +529,8 @@ impl Pump {
             .get_or_insert_with(std::time::Instant::now);
     }
 
-    /// The dock and the devices are the app's and answered at once; every
-    /// other request goes to the room task, whose answer comes back through
+    /// The dock, the devices and the cameras are the app's and answered at
+    /// once; every other request goes to the room task, whose answer comes back through
     /// this queue. What the person says of a device follows as a push.
     fn bridge(&self, engine: &Engine, id: u64, body: String) {
         if let Some(asked) = local(&body) {
@@ -536,6 +543,7 @@ impl Pump {
                     .change(|s| std::mem::replace(&mut s.held, false)),
                 Local::Dock(DockAsk::Peek) => self.shared.note(Note::Peek),
                 Local::Device(ask, device, id) => self.shared.note(Note::Device(ask, device, id)),
+                Local::Tiles(tiles) => self.shared.lay(tiles),
             }
             let body = "{}".into();
             let _ = engine.send(&ToHelper::Reply { id, ok: true, body });

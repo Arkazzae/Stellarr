@@ -405,6 +405,43 @@ fn the_microphones_level_reaches_a_page_the_person_lets_hear_it() {
     assert!(target(&c, stop).is_none());
     on.store(false, Ordering::SeqCst);
     voice.join().unwrap();
+    // Your camera, in the place the page has for it: asked for, and shown
+    // once the call has a picture of it.
+    let mut hears = |c: &mut ChatScene, line: &str| {
+        until_for(c, line, START, |_| {
+            answer(&instance, &launch, &mut calls);
+            watch.lines(1).iter().any(|l| l == line)
+        })
+    };
+    click(&mut c, button(670));
+    hears(&mut c, "media tiles 3");
+    let wanted = |c: &ChatScene| c.voice.as_ref().unwrap().wanted_cameras().unwrap();
+    until_for(&mut c, "whose cameras it shows", START, |c| {
+        wanted(c).watching == ["ola"]
+    });
+    click(&mut c, button(190));
+    until_for(&mut c, "the question", START, |c| c.consent_open());
+    let allow = c.consent_card().unwrap().confirm;
+    click(&mut c, allow);
+    until_for(&mut c, "the camera", START, |c| wanted(c).sending);
+    let picture = |color| crate::shell::fixture_picture(320, 240, |s| s.clear(color));
+    wanted(&c).showcase.filmed(picture(rgb(200, 180, 60)));
+    wanted(&c).showcase.show("ola", picture(rgb(40, 170, 90)));
+    hears(&mut c, r#"media open "cameraTile""#);
+    let shows = |c: &ChatScene, (x, y): (i32, i32), want: [u8; 3]| {
+        let got = super::tests::pixel(&shot(c, "media-camera"), 1280, (area.x + x, area.y + y));
+        got.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 8)
+    };
+    until_for(&mut c, "both pictures", START, |c| {
+        shows(c, (140, 200), [40, 170, 90]) && shows(c, (140, 340), [200, 180, 60])
+    });
+    // Beside them the page is as it was.
+    assert!(shows(&c, (30, 200), [0x30, 0x30, 0x58]));
+    let stop = window::Target::Stop(Device::CameraTile);
+    let at = target(&c, stop).expect("its Stop");
+    click(&mut c, at);
+    hears(&mut c, r#"media ended ["cameraTile","stopped"]"#);
+    assert!(!wanted(&c).sending && shows(&c, (140, 340), [0x30, 0x30, 0x58]));
     // Neither device itself is ever the page's. A computer without one says
     // so instead; the engine's own test has devices to refuse.
     click(&mut c, button(550));

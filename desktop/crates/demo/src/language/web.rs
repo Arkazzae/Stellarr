@@ -53,6 +53,7 @@ macro_rules! web {
     ("account.yourStatus") => { tr!("Twój status", "Your status", "Ihr Status") };
     ("activities.back") => { tr!("Wróć", "Back", "Zurück") };
     ("activities.callVolume") => { tr!("Głośność rozmowy", "Call volume", "Lautstärke des Anrufs") };
+    ("activities.cameraImage") => { tr!("Kamera w aktywności", "Camera in the activity", "Kamera in der Aktivität") };
     ("activities.categories") => { tr!("Kategorie", "Categories", "Kategorien") };
     ("activities.category.all") => { tr!("Wszystkie", "All", "Alle") };
     ("activities.category.drawing") => { tr!("Rysowanie", "Drawing", "Zeichnen") };

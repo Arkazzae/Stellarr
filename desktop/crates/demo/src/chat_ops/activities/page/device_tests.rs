@@ -1,6 +1,7 @@
 //! The devices a page asks for, from its question to the end of what it got,
-//! through the app's own session code with the stand-in helper. The level is
-//! written by the test where a microphone would write it.
+//! through the app's own session code with the stand-in helper. The level and
+//! the pictures come from the test where a microphone and a call would give
+//! them.
 use super::super::access;
 use super::super::question::Choice;
 use super::super::window::Target as Bar;
@@ -9,10 +10,12 @@ use super::tests::*;
 use super::*;
 use std::path::PathBuf;
 use stellarr_client::chat_ops::activities::View;
+use stellarr_client::voice::Source;
 use stellarr_engine::fake::Mode as Fake;
 
 const BOARD: &str = "7e6d5c4b-3a29-4817-a6b5-c4d3e2f1a0b9";
 const LEVEL: Device = Device::MicrophoneLevel;
+const CAMERA: Device = Device::CameraTile;
 const WAIT: Duration = Duration::from_secs(10);
 
 /// A page whose package declares both devices.
@@ -80,7 +83,7 @@ fn running(name: &str, call: bool) -> (ChatScene, PathBuf) {
         in_call(&mut c);
         deliver(
             &mut c,
-            View::Playing(CALL.into(), handle, playing(asking(0))),
+            View::Playing(CALL.into(), handle.seated(), playing(asking(0))),
         );
     } else {
         c.voice = Some(stellarr_client::voice::fixture());
@@ -301,6 +304,202 @@ fn a_crashed_page_has_no_question_left() {
     });
     c.sync_body();
     assert!(!c.consent_open());
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the voice side was last told the activity wants of the cameras.
+fn wanted(c: &ChatScene) -> Cameras {
+    c.voice.as_ref().unwrap().wanted_cameras().expect("cameras")
+}
+
+/// The page has these places for people's cameras: left, top, width and
+/// height in the picture's own box.
+fn places(c: &mut ChatScene, tiles: &[(&str, [i32; 4])]) {
+    let area = content(c);
+    let tile = |(user, box_): &(&str, [i32; 4])| format!(r#"{{"user":"{user}","box":{box_:?}}}"#);
+    let tiles: Vec<String> = tiles.iter().map(tile).collect();
+    let text = format!(
+        r#"fake:bridge {{"kind":"tiles","tiles":[{}],"view":[{},{}]}}"#,
+        tiles.join(","),
+        area.width,
+        area.height
+    );
+    let _ = shared(c).tx.send(Msg::Send(ToHelper::Commit { text }));
+}
+
+fn watching(c: &mut ChatScene, who: &[&str]) {
+    until(c, "whose cameras it shows", |c| wanted(c).watching == who);
+}
+
+/// A camera's picture of one colour.
+fn camera(color: Color) -> Arc<Picture> {
+    crate::shell::fixture_picture(320, 240, |s| s.clear(color))
+}
+
+/// Whether a point of the page's box has about this colour: a picture's
+/// comes back from its planes a step or two off.
+fn shows(c: &ChatScene, (x, y): (i32, i32), color: Color) -> bool {
+    let area = content(c);
+    let got = pixel(&shot(c, "tiles"), 1280, (area.x + x, area.y + y));
+    let want = [color.r, color.g, color.b];
+    got.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 8)
+}
+
+const OLA: Color = rgb(40, 170, 90);
+const ME: Color = rgb(200, 180, 60);
+const LATER: Color = rgb(150, 60, 190);
+
+/// Asked for with the card, as question `id`, up to the open device.
+fn camera_allowed(c: &mut ChatScene, start: usize, id: u32) {
+    says(c, "ask", "cameraTile", id);
+    until(c, "the question", |c| c.consent_open());
+    assert!(!wanted(c).sending);
+    let card = c.consent_card().unwrap();
+    click(c, card.confirm);
+    answered(c, start, id, true);
+    // Its Stop is there from the yes on; the camera opens when the page says.
+    assert!(target(c, Bar::Stop(CAMERA)).is_some() && !wanted(c).sending);
+    says(c, "open", "cameraTile", id);
+    until(c, "the camera", |c| wanted(c).sending);
+}
+
+#[test]
+fn a_page_shows_the_cameras_in_the_places_it_has_for_them() {
+    let (mut c, dir) = running("tiles", true);
+    let want = wanted(&c);
+    assert!(want.lease.is_some() && want.watching.is_empty() && !want.sending);
+    let page = [(10, 10), (60, 60), (260, 60)].map(|(x, y)| {
+        let area = content(&c);
+        pixel(&shot(&c, "tiles"), 1280, (area.x + x, area.y + y))
+    });
+    let page = page.map(|[r, g, b]| rgb(r, g, b));
+    let (ola, me) = ([20, 20, 160, 120], [220, 20, 160, 120]);
+    places(
+        &mut c,
+        &[("ola", ola), ("me", me), ("ola", [20, 160, 40, 30])],
+    );
+    // Each of the others once, and never yourself.
+    watching(&mut c, &["ola"]);
+    // A place without a picture shows the page.
+    assert!(shows(&c, (60, 60), page[1]));
+    assert!(session(&c).body.reading(content(&c)).is_empty());
+    want.showcase.show("ola", camera(OLA));
+    want.showcase.show("stranger", camera(LATER));
+    until(&mut c, "a redraw", |c| shows(c, (60, 60), OLA));
+    assert!(shows(&c, (40, 175), OLA), "in both of her places");
+    assert!(shows(&c, (10, 10), page[0]) && shows(&c, (260, 60), page[2]));
+    // The corners are the page's still.
+    let area = content(&c);
+    let s = shot(&c, "tiles");
+    let corner = pixel(&s, 1280, (area.x + 20, area.y + 20));
+    assert_ne!(corner, pixel(&s, 1280, (area.x + 60, area.y + 60)));
+    let read = session(&c).body.reading(area);
+    let first = Rect::new(area.x + 20, area.y + 20, 160, 120);
+    assert_eq!(read.len(), 2);
+    assert_eq!(read[0], (first, web!("activities.cameraImage").into()));
+
+    // Yours, once you let it and once the call has a picture.
+    says(&c, "ask", "cameraTile", 1);
+    until(&mut c, "the question", |c| c.consent_open());
+    shot(&c, "consent-camera");
+    c.event(Event::Key(Key::Enter), 0);
+    answered(&mut c, 1, 1, false);
+    assert!(!wanted(&c).sending);
+    camera_allowed(&mut c, 1, 2);
+    assert_eq!(count(&c, 1, &[r#""opened""#]), 0);
+    want.showcase.filmed(camera(ME));
+    told(&mut c, 1, &[r#""id":2"#, r#""opened":true"#]);
+    assert!(shows(&c, (260, 60), ME));
+    shot(&c, "camera-stage");
+    // The page scrolls: the pictures go along, cut at its edge.
+    places(&mut c, &[("ola", [-100, 60, 160, 120]), ("me", me)]);
+    let bare = page_at(&c, (100, 120));
+    until(&mut c, "the scroll", |c| shows(c, (100, 120), bare));
+    assert!(shows(&c, (30, 120), OLA));
+    let outside = pixel(&shot(&c, "tiles"), 1280, (area.x - 4, area.y + 120));
+    assert_ne!(outside, [OLA.r, OLA.g, OLA.b]);
+
+    // Stopped with the button: closed, gone from the page and told why.
+    let stop = target(&c, Bar::Stop(CAMERA)).unwrap();
+    click(&mut c, stop);
+    assert!(!wanted(&c).sending && want.showcase.own().is_none());
+    told(&mut c, 1, &[r#""stop""#, r#""cameraTile""#, r#""stopped""#]);
+    assert!(target(&c, Bar::Stop(CAMERA)).is_none());
+    assert!(!shows(&c, (260, 60), ME) && shows(&c, (30, 120), OLA));
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the page itself paints at a point, without any camera.
+fn page_at(c: &ChatScene, (x, y): (i32, i32)) -> Color {
+    let shared = shared(c);
+    let p = shared.picture.lock().unwrap();
+    let i = 4 * (y as usize * p.width as usize + x as usize);
+    rgb(p.rgba[i], p.rgba[i + 1], p.rgba[i + 2])
+}
+
+#[test]
+fn a_camera_ends_with_the_calls_own_and_with_what_showed_it() {
+    let (mut c, dir) = running("cameras", true);
+    let showcase = wanted(&c).showcase;
+    // It did not open.
+    camera_allowed(&mut c, 1, 1);
+    showcase.failed();
+    told(&mut c, 1, &[r#""id":1"#, r#""ended":true"#]);
+    until(&mut c, "the end", |c| !wanted(c).sending);
+    assert!(target(&c, Bar::Stop(CAMERA)).is_none());
+    // The call's camera goes on, which changes nothing here, then off.
+    camera_allowed(&mut c, 1, 2);
+    showcase.filmed(camera(ME));
+    told(&mut c, 1, &[r#""id":2"#, r#""opened":true"#]);
+    let voice = |c: &mut ChatScene, on: bool| {
+        let v = c.voice.as_mut().unwrap();
+        match on {
+            true => v.capture(Some(Source::Camera)),
+            false => v.stop(Source::Camera),
+        }
+        c.sync_body();
+    };
+    voice(&mut c, true);
+    assert!(wanted(&c).sending && showcase.own().is_some());
+    voice(&mut c, false);
+    assert!(!wanted(&c).sending && showcase.own().is_none());
+    told(
+        &mut c,
+        1,
+        &[r#""stop""#, r#""cameraTile""#, r#""camera-off""#],
+    );
+    assert_eq!(count(&c, 1, &[r#""stopped""#]), 0);
+    // Out of sight it follows whose cameras the page has.
+    places(&mut c, &[("ola", [20, 20, 160, 120])]);
+    watching(&mut c, &["ola"]);
+    c.activity.session.as_mut().unwrap().body.shown(false);
+    places(
+        &mut c,
+        &[("ada", [20, 20, 160, 120]), ("ola", [0, 0, 9, 9])],
+    );
+    watching(&mut c, &["ada", "ola"]);
+    // A new load has no place and no camera of the last.
+    camera_allowed(&mut c, 1, 3);
+    deliver(&mut c, View::Update("room-1".into(), playing(asking(1))));
+    c.sync_body();
+    let want = wanted(&c);
+    assert!(want.watching.is_empty() && !want.sending);
+    // Without the permission it has none, and with the activity they go.
+    let bare = Page {
+        permissions: vec![],
+        ..asking(1)
+    };
+    deliver(&mut c, View::Update("room-1".into(), playing(bare)));
+    c.sync_body();
+    assert!(c.voice.as_ref().unwrap().wanted_cameras().is_none());
+    deliver(&mut c, View::Update("room-1".into(), playing(asking(1))));
+    c.sync_body();
+    wanted(&c);
+    c.leave_activity();
+    c.sync_body();
+    assert!(c.voice.as_ref().unwrap().wanted_cameras().is_none());
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);
 }
