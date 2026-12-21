@@ -1164,6 +1164,45 @@ mod tests {
         c
     }
     #[test]
+    fn the_profile_draws_again_without_packing_the_atlas_again() {
+        let c = sheet(1280, 800);
+        let mut s = Surface::recorder(1280, 800);
+        c.draw(&mut s);
+        let revision = s.atlas_revision();
+        // The banner's rounded corners stay where the first frame packed
+        // them, with every letter and icon.
+        for _ in 0..2 {
+            s.reset();
+            c.draw(&mut s);
+            assert!(s.atlas_rows().1.is_empty());
+        }
+        assert_eq!(s.atlas_revision(), revision);
+    }
+    #[test]
+    #[ignore = "benchmark the profile pane"]
+    fn profile_cost() {
+        use std::time::Instant;
+        let c = sheet(1280, 800);
+        let mut s = Surface::recorder(1280, 800);
+        let (mut samples, mut written) = (Vec::new(), 0);
+        for i in 0..110 {
+            let t = Instant::now();
+            s.reset();
+            c.draw(&mut s);
+            if i >= 10 {
+                samples.push(t.elapsed().as_nanos());
+                written += s.atlas_rows().1.len() * 2048;
+            }
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "p50 {} ns p95 {} ns, {} atlas bytes a frame",
+            samples[49],
+            samples[94],
+            written / 100
+        );
+    }
+    #[test]
     fn the_default_banner_is_drawn_at_the_size_of_its_card() {
         let mut c = sheet(1280, 800);
         for (w, h) in [(1280, 800), (900, 700), (320, 660)] {
