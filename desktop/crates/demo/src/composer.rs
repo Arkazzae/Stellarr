@@ -160,7 +160,7 @@ impl ChatScene {
         s.rounded(r, 16, if focused { OVER } else { FIELD });
         s.border(r, 16, 1, if focused { LINE } else { self.role_tint(4, 15) });
     }
-    fn ring(s: &mut Surface, r: Rect) {
+    pub(crate) fn ring(s: &mut Surface, r: Rect) {
         let c = circle(r);
         s.border(
             Rect::new(c.x - 2, c.y - 2, c.width + 4, c.height + 4),

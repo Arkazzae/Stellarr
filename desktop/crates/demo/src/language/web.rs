@@ -438,6 +438,7 @@ macro_rules! web {
     ("composer.schedule.refused.content") => { tr!("Wiadomość jest pusta albo za długa.", "The message is empty or too long.", "Die Nachricht ist leer oder zu lang.") };
     ("composer.schedule.tooFar") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };
     ("composer.send") => { tr!("Wyślij", "Send", "Senden") };
+    ("composer.sendAsCode") => { tr!("Wyślij jako kod", "Send as code", "Als Code senden") };
     ("confirm.banDescription") => { tr!("Nie wróci na serwer, dopóki ban nie zostanie zdjęty.", "They cannot return to the server until the ban is removed.", "Diese Person kann dem Server erst wieder beitreten, wenn die Sperre aufgehoben ist.") };
     ("confirm.banHint") => { tr!("Widać go na liście banów w ustawieniach serwera.", "It shows on the bans list in the server settings.", "Es wird in der Sperrliste in den Servereinstellungen angezeigt.") };
     ("confirm.banTitle") => { tr!("Zbanować tę osobę?", "Ban this person?", "Diese Person sperren?") };
@@ -603,6 +604,7 @@ macro_rules! web {
     ("friends.title") => { tr!("Znajomi", "Friends", "Freunde") };
     ("friends.username") => { tr!("Nazwa użytkownika", "Username", "Benutzername") };
     ("friends.usernameExample") => { tr!("np. ada", "e.g. ada", "z.B. ada") };
+    ("gif.browse") => { tr!("Przeglądaj GIF-y", "Browse GIFs", "GIFs durchsuchen") };
     ("integration.tag.bot") => { tr!("Bot", "Bot", "Bot") };
     ("integration.tag.webhook") => { tr!("Webhook", "Webhook", "Webhook") };
     ("invite.alreadyMember") => { tr!("Na serwerze", "On the server", "Auf dem Server") };
@@ -739,7 +741,9 @@ macro_rules! web {
     ("room.cameraSettings") => { tr!("Ustawienia kamery", "Camera settings", "Kameraeinstellungen") };
     ("room.channelPanel") => { tr!("Panel kanału", "Channel panel", "Kanalleiste") };
     ("room.closePanel") => { tr!("Zamknij panel", "Close panel", "Seitenleiste schließen") };
+    ("room.closeThread") => { tr!("Zamknij wątek", "Close thread", "Thread schließen") };
     ("room.emptyMessage") => { tr!("Wiadomość bez tekstu", "Message without text", "Nachricht ohne Text") };
+    ("room.expandThread") => { tr!("Rozszerz wątek na cały środek", "Expand thread across the room", "Thread in voller Breite öffnen") };
     ("room.files") => { tr!("Pliki", "Files", "Dateien") };
     ("room.joinAgain") => { tr!("Spróbuj dołączyć", "Try joining", "Beitritt versuchen") };
     ("room.loadOlderIndex") => { tr!("Pokaż starsze wyniki", "Show older results", "Ältere Ergebnisse anzeigen") };
@@ -750,6 +754,7 @@ macro_rules! web {
     ("room.noPins") => { tr!("Nikt jeszcze nic tu nie przypiął. Przypnij wiadomość z jej menu, a wyląduje w tym miejscu.", "Nobody has pinned anything here yet. Pin a message from its menu and it will appear here.", "Hier hat noch niemand etwas angeheftet. Pinnen Sie eine Nachricht aus ihrem Menü und sie wird hier angezeigt.") };
     ("room.qualitySettings") => { tr!("Ustawienia jakości", "Quality settings", "Qualitätseinstellungen") };
     ("room.reconnect") => { tr!("Połącz ponownie", "Reconnect", "Erneut verbinden") };
+    ("room.restoreThread") => { tr!("Przywróć panel wątku", "Restore thread panel", "Thread wieder in der Seitenleiste anzeigen") };
     ("room.retry") => { tr!("Spróbuj ponownie", "Try again", "Erneut versuchen") };
     ("room.searchAttachment") => { tr!("Wiadomość z załącznikiem", "Message with an attachment", "Nachricht mit einem Anhang") };
     ("room.searchEmpty") => { tr!("Brak pasujących wiadomości.", "No matching messages.", "Keine passenden Nachrichten.") };

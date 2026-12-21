@@ -21,6 +21,8 @@ pub(super) enum Target {
     Status,
     Panel(channel_panel::Target),
     PanelStatus,
+    /// A stop of the thread reader, by its place in the reader's order.
+    Thread(usize),
     /// A name on the call stage that takes no click.
     Stage,
     /// The settings sheet, and a control of its open pane by position.
@@ -180,6 +182,12 @@ impl Item {
             {
                 chat.blur_activity();
                 return chat.focus_panel(*t);
+            }
+            (Target::Thread(i), None, Some(chat))
+                if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
+            {
+                chat.blur_activity();
+                return chat.focus_thread_stop(*i);
             }
             (Target::Activity(stop), None, Some(chat))
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
@@ -428,7 +436,6 @@ impl ChatScene {
             || self.gallery_open()
             || self.shell.card.is_some()
             || self.suggesting()
-            || self.panel.reading()
             || self.emoji.is_open()
             || self.gifs.open()
             || self.banner().is_some()
@@ -440,6 +447,10 @@ impl ChatScene {
                 self.accessible_drag(tree);
             }
             return;
+        }
+        // The thread reader is read on its own, its buttons and its field.
+        if self.panel.reading() {
+            return self.accessible_thread(tree);
         }
         let g = &self.geometry;
         if self.panel.open && !self.panel.docked(g.w) {

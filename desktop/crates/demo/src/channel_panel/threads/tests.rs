@@ -147,7 +147,11 @@ fn replies_stay_on_root_and_leave_channel_draft_alone() {
         c.finish_send(0, None);
         assert_eq!(c.room().draft.body, "channel");
     }
-    c.event(Event::Tab { reverse: false }, 0);
+    // Shift+Tab goes from the field through the plus and Close to expand.
+    for _ in 0..3 {
+        c.event(Event::Tab { reverse: true }, 0);
+    }
+    c.event(Event::Key(Key::Enter), 0);
     assert!(c.panel_rect().width > PANEL_WIDTH);
     c.event(Event::Text("retry".into()), 0);
     c.event(Event::Key(Key::Enter), 0);
@@ -811,4 +815,56 @@ fn poll_end_requires_the_author_and_confirmation() {
     click(&mut c, x, y);
     select(&mut c, 1);
     assert!(matches!(c.take_action(),Some(Action::Chat(0,Op::Vote(id,_))) if id=="0"));
+}
+
+#[test]
+fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
+    use crate::accessibility::{Snapshot, Target};
+    let names = |c: &ChatScene| -> Vec<String> {
+        Snapshot::new(1., None, Some(c))
+            .items
+            .iter()
+            .filter(|i| matches!(i.target(), Target::Thread(_)))
+            .filter_map(|i| i.node.label().map(str::to_owned))
+            .collect()
+    };
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    // Tab from the page enters the reader at its first button.
+    c.panel.focused = false;
+    assert!(c.tab_into_panel(false));
+    assert_eq!(c.panel.stop, Some(Hit::Expand));
+    c.panel.stop = None;
+    assert_eq!(
+        names(&c)[..4],
+        [
+            web!("room.expandThread"),
+            web!("room.closeThread"),
+            web!("composer.commands.open"),
+            web!("room.threadPlaceholder"),
+        ]
+    );
+    // From the field, Tab goes to the field's buttons; Shift+Tab back to
+    // the plus.
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.panel.stop, Some(Hit::Format));
+    c.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(c.panel.stop, None);
+    c.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(c.panel.stop, Some(Hit::Extras));
+    c.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(c.panel.stop, Some(Hit::Close));
+    c.event(Event::Tab { reverse: true }, 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.panel_rect().width > PANEL_WIDTH);
+    assert_eq!(names(&c)[0], web!("room.restoreThread"));
+    // Typing goes back to the field.
+    c.event(Event::Text("a".into()), 0);
+    assert_eq!(c.panel.stop, None);
+    assert_eq!(c.thread_caption(), "a");
+    // Space presses Close as a click would.
+    c.event(Event::Tab { reverse: true }, 0);
+    c.event(Event::Tab { reverse: true }, 0);
+    c.event(Event::Text(" ".into()), 0);
+    assert!(!c.panel.reading());
 }

@@ -2,6 +2,7 @@
 //! separate lookup tokens so a background refresh cannot complete a jump.
 //! Room indices are stable during a session. Only drafts cross a same-user,
 //! same-server rebuild and they are remapped by channel ID.
+mod keys;
 mod reader;
 mod transcript;
 use super::*;

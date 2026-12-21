@@ -139,7 +139,7 @@ pub(super) fn snippet(text: &str) -> String {
 }
 
 /// Targets of the thread reader.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
     Close,
     Expand,
@@ -188,6 +188,8 @@ pub(super) struct ChannelPanel {
     down: Option<Target>,
     pressed: Option<Hit>,
     pointer: Option<(i32, i32)>,
+    /// The reader's button the keyboard is on; none while on the field.
+    stop: Option<Hit>,
 }
 impl ChannelPanel {
     pub(crate) fn reading(&self) -> bool {

@@ -118,6 +118,9 @@ impl ChatScene {
         true
     }
     pub(in crate::channel_panel) fn thread_event(&mut self, e: &Event, r: Rect) -> bool {
+        if let Some(spent) = self.thread_keys(e, r) {
+            return spent;
+        }
         let laid = self.thread_box(r);
         let b = Rect::new(
             r.x,
@@ -324,10 +327,6 @@ impl ChatScene {
             }
             Event::Key(Key::PageDown) => current.timeline.scroll_by(b.height as i64),
             Event::Key(Key::PageUp) => current.timeline.scroll_by(-(b.height as i64)),
-            Event::Tab { .. } if self.geometry.w >= 1280 => {
-                current.expanded = !current.expanded;
-                self.relayout()
-            }
             Event::Key(Key::Enter | Key::Submit) => self.send_thread(),
             Event::Preedit(text) => {
                 current.selected = None;
@@ -480,6 +479,7 @@ impl ChatScene {
                 label(s, x + 16, f.y - 26, end - 16, msg, 13, RED)
             }
             self.paint_thread_box(s, &laid, t);
+            self.paint_thread_stop(s, r, &laid);
         })
     }
     fn paint_thread_box(&self, s: &mut Surface, laid: &ThreadBox, t: &Reader) {
