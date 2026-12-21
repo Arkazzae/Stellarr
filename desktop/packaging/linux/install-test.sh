@@ -52,13 +52,18 @@ rpm)
         fail 'the rpm does not carry a good signature by the test key'
     if command -v dnf >/dev/null; then
         as_root dnf -y install "$rpm" xorg-x11-server-Xvfb mesa-dri-drivers mesa-vulkan-drivers \
-            mesa-libEGL shadow-utils util-linux
+            mesa-libEGL shadow-utils util-linux findutils
     else
         as_root zypper --non-interactive install "$rpm" xorg-x11-server-Xvfb Mesa-dri Mesa-libEGL1 \
-            libvulkan_lvp shadow util-linux
+            libvulkan_lvp shadow util-linux findutils
     fi
     ;;
 esac
+
+# The checks below need these; a missing one would pass them unseen.
+for tool in find ldd od; do
+    command -v "$tool" >/dev/null || fail "$tool is missing on $PRETTY_NAME"
+done
 
 # The files.
 [[ $(readlink -f /usr/bin/stellarr-desktop) == "$lib/stellarr-desktop" ]] ||
@@ -70,21 +75,26 @@ for file in /usr/share/applications/online.stellarr.Stellarr.desktop \
     /usr/share/icons/hicolor/256x256/apps/online.stellarr.Stellarr.png; do
     [[ -f $file ]] || fail "$file is missing"
 done
-if [[ -n $(find "$lib" \( -name chrome-sandbox -o -perm /6000 \) -print -quit) ]]; then
-    fail "$lib holds chrome-sandbox or a setuid or setgid file"
-fi
+found=$(find "$lib" \( -name chrome-sandbox -o -perm /6000 \) -print)
+[[ -z $found ]] || fail "$lib holds chrome-sandbox or a setuid or setgid file: $found"
 # Every library each executable and library links must be on the system.
+files=$(find "$lib" -type f)
 missing=0
+linked=0
 while read -r file; do
     is_elf "$file" || continue
     if out=$(ldd "$file" 2>&1); then
+        linked=$((linked + 1))
         if grep 'not found' <<< "$out"; then
             echo "::error::$file links libraries the system lacks"
             missing=1
         fi
     fi
-done < <(find "$lib" -type f)
+done <<< "$files"
 (( missing == 0 )) || exit 1
+# At least the app and the monitor.
+(( linked >= 2 )) || fail "ldd read only $linked of the files in $lib"
+echo "ldd found every library for $linked files"
 if [[ ${VALIDATE_METADATA:-} == 1 ]]; then
     appstreamcli validate --no-net /usr/share/metainfo/online.stellarr.Stellarr.metainfo.xml
     desktop-file-validate /usr/share/applications/online.stellarr.Stellarr.desktop
