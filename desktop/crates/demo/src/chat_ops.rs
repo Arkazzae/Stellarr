@@ -758,6 +758,9 @@ impl ChatScene {
                     | ResultView::Agenda(stellarr_client::chat_ops::agenda::View::Changed(..))
             )
         {
+            if matches!(result, ResultView::Agenda(..)) {
+                self.scheduled_stale = true;
+            }
             let sent = self.tools.submitted.take();
             self.confirm_thread_post(key, sent.as_deref());
             self.tools = Tools::default();

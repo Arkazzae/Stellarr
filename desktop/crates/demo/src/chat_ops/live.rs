@@ -9,6 +9,7 @@ const SEATS: &str = "seats";
 
 impl ChatScene {
     pub fn invalidate(&mut self, c: Changes) {
+        self.scheduled_stale |= c.account_queue;
         let p = &mut self.pending_changes;
         p.queue |= c.queue;
         p.account_queue |= c.account_queue;
@@ -35,20 +36,26 @@ impl ChatScene {
     ) {
         let changes = self.pending_changes;
         let seats = self.seats_wanted().is_some();
-        if changes == Changes::default() && !seats {
+        if changes == Changes::default() && !seats && !self.scheduled_stale {
             return;
         }
         let busy = self.tools.busy || self.social.refresh_pending();
         let reads = self.reads(user, server, channels, busy);
         if reads.is_empty() || client.command(stellarr_client::Command::Refresh(reads)) {
-            if seats {
-                self.seats_asked();
-            }
-            if busy {
-                self.pending_changes.inbox = self.tools.busy && changes.inbox;
-            } else {
-                self.pending_changes = Changes::default();
-            }
+            self.refresh_sent(changes, seats, busy);
+        }
+    }
+    /// What the reads just sent answer for. The background ones go once;
+    /// a busy dialog keeps the changes its own lists still have to read.
+    pub(in crate::chat_ops) fn refresh_sent(&mut self, changes: Changes, seats: bool, busy: bool) {
+        if seats {
+            self.seats_asked();
+        }
+        self.scheduled_stale = false;
+        if busy {
+            self.pending_changes.inbox = self.tools.busy && changes.inbox;
+        } else {
+            self.pending_changes = Changes::default();
         }
     }
 
@@ -108,7 +115,7 @@ impl ChatScene {
         // The author's scheduled messages, everywhere, feed the bars over
         // the fields and the inbox's tab. The hub reports each change, so
         // they are read at connect and then only after one; never on a timer.
-        if self.pending_changes.account_queue {
+        if self.scheduled_stale {
             reads.push(Read {
                 target: Target::AccountQueue,
                 nonce: String::new(),

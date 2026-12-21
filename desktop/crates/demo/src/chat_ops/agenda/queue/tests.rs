@@ -363,7 +363,7 @@ fn the_authors_list_is_read_once_then_after_each_change() {
         Ok(Read::Agenda(View::AccountQueue(vec![row("a", TOMORROW)]))),
     );
     assert_eq!(c.scheduled.as_ref().map(Vec::len), Some(1));
-    c.pending_changes = Changes::default();
+    c.refresh_sent(c.pending_changes, false, false);
     assert!(account(&c, false).is_none(), "no timer reads it again");
     // The hub reports a change while a dialog waits for its answer, and the
     // reader has gone to another channel by the time the list comes back.
@@ -373,6 +373,11 @@ fn the_authors_list_is_read_once_then_after_each_change() {
         ..Default::default()
     });
     let read = account(&c, true).expect("a read despite the busy dialog");
+    // Sent once: the next pass, still busy, does not send it again, and
+    // the change stays for the lists the dialog holds back.
+    c.refresh_sent(c.pending_changes, false, true);
+    assert!(account(&c, true).is_none(), "no second read while busy");
+    assert!(c.pending_changes.account_queue);
     c.refreshed(
         &["c1".to_string()],
         read,
@@ -380,14 +385,15 @@ fn the_authors_list_is_read_once_then_after_each_change() {
     );
     assert_eq!(c.scheduled.as_ref().map(Vec::len), Some(0));
     // A change of the reader's own asks for it again at once.
-    c.pending_changes = Changes::default();
     c.tools.busy = false;
+    c.refresh_sent(c.pending_changes, false, false);
     opened(&mut c, vec![row("a", TOMORROW)]);
     press(&mut c, Spot::Delete(0));
     press(&mut c, Spot::Confirm);
     managed(&mut c);
     changed(&mut c);
-    assert!(c.pending_changes.account_queue);
+    assert!(c.scheduled_stale);
+    assert!(account(&c, true).is_some());
 }
 #[test]
 fn the_inbox_counts_and_lists_what_waits() {

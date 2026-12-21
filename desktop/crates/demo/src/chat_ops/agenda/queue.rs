@@ -1434,7 +1434,7 @@ impl ChatScene {
             return Some(view);
         }
         // The author's list hears of it from the hub too; this is sooner.
-        self.pending_changes.account_queue = true;
+        self.scheduled_stale = true;
         let Some(q) = self.queue_mut() else {
             // A message saved from the sheet: as on the web, the sheet goes
             // and the bar over the field shows what waits, with no list.
@@ -1470,7 +1470,7 @@ impl ChatScene {
                 queue.take(rows);
                 inbox.queue = Some(Box::new(queue));
             }
-            (Some(_), None) => self.pending_changes.account_queue = true,
+            (Some(_), None) => self.scheduled_stale = true,
             _ => {}
         }
     }

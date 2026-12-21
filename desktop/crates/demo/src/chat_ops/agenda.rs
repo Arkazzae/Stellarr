@@ -394,7 +394,7 @@ fn scheduled_editor_submits_and_refreshes() {
     assert!(!scene.tools.is_open());
     assert!(scene.queue().is_none());
     assert!(scene.take_action().is_none());
-    assert!(scene.pending_changes.account_queue);
+    assert!(scene.scheduled_stale);
 }
 
 #[test]

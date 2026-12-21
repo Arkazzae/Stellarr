@@ -144,6 +144,8 @@ pub struct ChatScene {
     /// The author's scheduled messages, read once and again whenever the
     /// hub reports a change, for the bars over the fields and the inbox.
     scheduled: Option<Vec<stellarr_client::chat_ops::agenda::Scheduled>>,
+    /// The author's list changed since it was last asked for.
+    scheduled_stale: bool,
     locale_choice: Option<language::Locale>,
     appearance: Appearance,
     account: settings_security::Pane,
@@ -195,6 +197,7 @@ impl ChatScene {
             pending_changes: Default::default(),
             inbox_unread: 0,
             scheduled: None,
+            scheduled_stale: false,
             locale_choice: None,
             appearance: Appearance::initial(),
             account: Default::default(),
