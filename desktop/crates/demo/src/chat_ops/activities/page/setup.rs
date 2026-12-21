@@ -25,10 +25,19 @@ const LIBRARY: &str = if cfg!(windows) {
     "libcef.so"
 };
 
+/// Whether the engine's own sandbox runs on Windows: always. The helper
+/// there is CEF's bootstrap, which sets the sandbox up before it loads the
+/// helper's library; a helper started any other way runs without one.
+#[cfg(windows)]
+pub(super) fn sandbox() -> bool {
+    true
+}
+
 /// Whether the engine's own sandbox runs where no package says otherwise:
-/// the Windows packages and a build run from its folder. The deb and rpm
-/// packages ship an AppArmor profile for the helper and require the sandbox
-/// in their `packaged` file; the AppImage's tries it.
+/// a build run from its folder. The deb and rpm packages ship an AppArmor
+/// profile for the helper and require the sandbox in their `packaged` file;
+/// the AppImage's tries it.
+#[cfg(not(windows))]
 pub(super) fn sandbox() -> bool {
     false
 }

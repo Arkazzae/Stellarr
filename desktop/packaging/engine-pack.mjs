@@ -7,7 +7,13 @@
 // Run from desktop/. `out` defaults to target/ship. It gets engine/, CEF's
 // runtime files and nothing else (never chrome-sandbox, the bootstrap
 // executables or the import library), and licences/ with CEF's licence and
-// Chromium's credits. The archive comes from --archive, else from the cache
+// Chromium's credits. On Windows the helper is CEF's bootstrap, which sets up
+// the sandbox and then loads the library of its own name beside it, so run
+// this after building stellarr-engine-helper into `out`: the bootstrap
+// replaces the built stellarr-engine-helper.exe, the built
+// stellarr_engine_helper.dll becomes stellarr-engine-helper.dll, and
+// chrome_elf.dll, which the bootstrap loads from its own folder, joins them.
+// The archive comes from --archive, else from the cache
 // folder (default target/cef), else from CEF's build server into that cache;
 // its size and SHA-256 must match the pin either way. Linux's libraries come
 // with their debug information (libcef.so is 1.5 GB of it) and leave
@@ -156,6 +162,14 @@ async function main() {
     if (!fs.existsSync(path.join(engine, "locales", name))) fail(`locales/${name} is missing`);
   }
   if (fs.existsSync(path.join(engine, "chrome-sandbox"))) fail("chrome-sandbox entered the pack");
+
+  if (platform === "windows64") {
+    const built = path.join(out, "stellarr_engine_helper.dll");
+    if (!fs.existsSync(built)) fail(`${built} is missing: build stellarr-engine-helper into ${out} first`);
+    copy(path.join(release, "bootstrap.exe"), path.join(out, "stellarr-engine-helper.exe"));
+    copy(built, path.join(out, "stellarr-engine-helper.dll"));
+    copy(path.join(release, "chrome_elf.dll"), path.join(out, "chrome_elf.dll"));
+  }
 
   const licences = path.join(out, "licences");
   copy(path.join(root, "LICENSE.txt"), path.join(licences, "CEF-LICENSE.txt"));

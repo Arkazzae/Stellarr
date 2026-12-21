@@ -18,7 +18,10 @@ $files = 'stellarr-desktop.exe', 'LICENSE', 'OFL.txt', 'OPUS.txt', 'TURN.txt', '
 $helper = Join-Path $Dist 'stellarr-engine-helper.exe'
 $engine = Test-Path $helper
 $engineFiles = 'libcef.dll', 'chrome_elf.dll', 'icudtl.dat', 'resources.pak', 'v8_context_snapshot.bin', 'locales\pl.pak'
-if ($engine) { $files += 'stellarr-engine-helper.exe', 'CEF-LICENSE.txt', 'CHROMIUM-CREDITS.html', 'engine' }
+# The helper is CEF's bootstrap: it loads the helper's library of its own
+# name and chrome_elf.dll from its own folder.
+$helperFiles = 'stellarr-engine-helper.exe', 'stellarr-engine-helper.dll', 'chrome_elf.dll'
+if ($engine) { $files += $helperFiles + 'CEF-LICENSE.txt', 'CHROMIUM-CREDITS.html', 'engine' }
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Stellarr Desktop'
 $installed = Join-Path $dir 'stellarr-desktop.exe'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\StellarrDesktop'
@@ -151,7 +154,11 @@ $listed = (Get-ChildItem $unpacked -Name | Sort-Object) -join ','
 Check ($listed -eq (($files | Sort-Object) -join ',')) "it holds the executable and the licences ($listed)"
 Check ((Get-FileHash (Join-Path $unpacked 'stellarr-desktop.exe')).Hash -eq (Get-FileHash $exe).Hash) 'its executable is the build'
 if ($engine) {
-    Check ((Get-FileHash (Join-Path $unpacked 'stellarr-engine-helper.exe')).Hash -eq (Get-FileHash $helper).Hash) 'its engine helper is the build'
+    $bootstrap = (Get-Item $helper).VersionInfo
+    Check ($bootstrap.OriginalFilename -eq 'bootstrap.exe' -and $bootstrap.ProductName -eq 'CEF Bootstrap Application') "the engine helper is CEF's windowed bootstrap ($($bootstrap.OriginalFilename), $($bootstrap.ProductVersion))"
+    foreach ($file in $helperFiles) {
+        Check ((Get-FileHash (Join-Path $unpacked $file)).Hash -eq (Get-FileHash (Join-Path $Dist $file)).Hash) "its $file is the build"
+    }
     foreach ($file in $engineFiles) { Check (Test-Path (Join-Path $unpacked "engine\$file")) "it holds engine\$file" }
     Check (-not (Test-Path (Join-Path $unpacked 'engine\bootstrap.exe'))) 'it leaves out CEF''s bootstrap executable'
 }
@@ -163,7 +170,9 @@ Install
 foreach ($file in $files + 'Uninstall.exe') { Check (Test-Path (Join-Path $dir $file)) "installed $file" }
 Check ((Get-FileHash $installed).Hash -eq (Get-FileHash $exe).Hash) 'the installed executable is the build'
 if ($engine) {
-    Check ((Get-FileHash (Join-Path $dir 'stellarr-engine-helper.exe')).Hash -eq (Get-FileHash $helper).Hash) 'the installed engine helper is the build'
+    foreach ($file in $helperFiles) {
+        Check ((Get-FileHash (Join-Path $dir $file)).Hash -eq (Get-FileHash (Join-Path $Dist $file)).Hash) "the installed $file is the build"
+    }
     foreach ($file in $engineFiles) { Check (Test-Path (Join-Path $dir "engine\$file")) "installed engine\$file" }
 }
 Check ((Get-Value $uninstallKey 'DisplayVersion') -eq $version) 'Apps shows the version'

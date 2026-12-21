@@ -253,7 +253,8 @@ fn the_engine_is_found_beside_the_app_with_its_pack() {
     };
     assert!(Setup::at(named).is_none());
     // An installed package takes only its own helper and pack, and its word
-    // on the sandbox; without one the sandbox stays off.
+    // on the sandbox; without one the sandbox stays off, except on Windows,
+    // where it is always on.
     let packaged = setup::Lookup {
         helper: Some(dir.join("other").join(helper)),
         engine: Some(dir.join("other")),
@@ -263,7 +264,12 @@ fn the_engine_is_found_beside_the_app_with_its_pack() {
     let found = Setup::at(packaged).unwrap();
     assert_eq!(found.sandboxed(), Sandbox::On);
     assert_eq!(found.engine(), exe.join("engine"));
-    assert_eq!(Setup::at(lookup()).unwrap().sandboxed(), Sandbox::Off);
+    let unpackaged = if cfg!(windows) {
+        Sandbox::On
+    } else {
+        Sandbox::Off
+    };
+    assert_eq!(Setup::at(lookup()).unwrap().sandboxed(), unpackaged);
     // The AppImage tries it, and runs without it where the system refuses.
     assert_eq!(
         setup::Packaged::read("format=appimage\nsandbox=try\n").sandbox,

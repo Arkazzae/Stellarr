@@ -121,9 +121,12 @@ Section
 !endif
     File "..\..\web\public\fonts\OFL.txt"
 !ifdef ENGINE
-    ; The activity engine: the helper and its licences beside the app, and
-    ; CEF's runtime from the build folder in engine\, none of an older one left.
+    ; The activity engine: the helper (CEF's bootstrap, the helper's library
+    ; and chrome_elf.dll) and its licences beside the app, and CEF's runtime
+    ; from the build folder in engine\, none of an older one left.
     File "${DIST}\stellarr-engine-helper.exe"
+    File "${DIST}\stellarr-engine-helper.dll"
+    File "${DIST}\chrome_elf.dll"
     File "${DIST}\CEF-LICENSE.txt"
     File "${DIST}\CHROMIUM-CREDITS.html"
     RMDir /r "$INSTDIR\engine"
@@ -167,6 +170,8 @@ Section "-un.${APP}"
     Delete "$INSTDIR\ffmpeg.exe"
     Delete "$INSTDIR\OFL.txt"
     Delete "$INSTDIR\stellarr-engine-helper.exe"
+    Delete "$INSTDIR\stellarr-engine-helper.dll"
+    Delete "$INSTDIR\chrome_elf.dll"
     Delete "$INSTDIR\CEF-LICENSE.txt"
     Delete "$INSTDIR\CHROMIUM-CREDITS.html"
     RMDir /r "$INSTDIR\engine"

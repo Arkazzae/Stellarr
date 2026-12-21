@@ -13,14 +13,16 @@ $ErrorActionPreference = 'Stop'
 $licences = 'OPUS', 'TURN', 'ACCESSKIT', 'SONORA', 'SPEEXDSP', 'RNNOISE', 'GTCRN', 'PFFFT', 'OGG', 'SYMPHONIA', 'FFMPEG' |
     ForEach-Object { "packaging/$_.txt" }
 $files = @($Exe, '../LICENSE', '../web/public/fonts/OFL.txt') + $licences
-# The activity engine, when the build has it: the helper and its licences
-# beside the app, and CEF's runtime (packaging/engine-pack.mjs) in engine\,
-# which both packages take from the build folder.
+# The activity engine, when the build has it: the helper (CEF's bootstrap,
+# the helper's library and chrome_elf.dll) and its licences beside the app,
+# and CEF's runtime in engine\, all from packaging/engine-pack.mjs, which
+# both packages take from the build folder.
 $ship = Split-Path $Exe
 $engine = Join-Path $ship 'engine'
 $withEngine = (Test-Path (Join-Path $ship 'stellarr-engine-helper.exe')) -and (Test-Path $engine)
 if ($withEngine) {
-    $files += 'stellarr-engine-helper.exe', 'licences/CEF-LICENSE.txt', 'licences/CHROMIUM-CREDITS.html' |
+    $files += 'stellarr-engine-helper.exe', 'stellarr-engine-helper.dll', 'chrome_elf.dll',
+        'licences/CEF-LICENSE.txt', 'licences/CHROMIUM-CREDITS.html' |
         ForEach-Object { Join-Path $ship $_ }
     $engine = (Resolve-Path $engine).Path
 }
