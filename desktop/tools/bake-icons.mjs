@@ -1,8 +1,8 @@
 // Run with Node 22+ from any directory. Bakes the application icon in the
-// sizes Windows asks for from the web client's 512 px icon, the one the
-// AppImage and the installed web app already show. Own PNG reading, scaling
+// sizes Windows and the Linux desktops ask for from the web client's 512 px
+// icon, the one the AppImage and the installed web app already show. Own PNG reading, scaling
 // and writing, so no image library or browser is needed.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
 
 const source = new URL('../../web/public/pwa/icon-512.png', import.meta.url);
@@ -10,6 +10,10 @@ const output = new URL('../packaging/icons/stellarr.ico', import.meta.url);
 // 100 % to 300 % of the small, medium and large shell icons, and the 256 px
 // image the large views take.
 const sizes = [16, 20, 24, 32, 40, 48, 64, 256];
+// The hicolor sizes the deb and rpm install below the web client's own 192
+// and 512 px files.
+const linux = new URL('../packaging/linux/icons/', import.meta.url);
+const linuxSizes = [16, 24, 32, 48, 64, 128, 256];
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -174,3 +178,5 @@ function icon(images) {
 
 const original = decode(readFileSync(source));
 writeFileSync(output, icon(sizes.map(size => ({ size, png: encode(scale(original, size)) }))));
+mkdirSync(linux, { recursive: true });
+for (const size of linuxSizes) writeFileSync(new URL(`${size}.png`, linux), encode(scale(original, size)));
