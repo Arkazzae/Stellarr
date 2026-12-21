@@ -329,7 +329,7 @@ impl ChatScene {
         let hint = if made.is_empty() || made == typed {
             web!("channel.placeHow").into()
         } else {
-            let mark = if s.kind == "voice" { "🔊 " } else { "#" };
+            let mark = if s.kind == "voice" { "" } else { "#" };
             tr_fmt!(
                 "Powstanie {mark}{made}",
                 "Will create {mark}{made}",

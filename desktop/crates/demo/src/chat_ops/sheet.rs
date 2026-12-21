@@ -676,7 +676,10 @@ impl ChatScene {
                     // Exceptions are read with their own request.
                     s.rules = None;
                 }
+                // Exceptions name roles from their own read; only the role
+                // editor checks the bundled list.
                 if let Some(Some(id)) = editing
+                    && s.pane == Pane::Roles
                     && s.role(&id).is_none()
                 {
                     s.role = None;

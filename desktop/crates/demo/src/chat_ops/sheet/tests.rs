@@ -1078,3 +1078,44 @@ fn bans_share_the_member_menu_path_and_its_menu_stays_shut() {
     }
     assert!(s.shell.menu.is_none() && s.sheet.open);
 }
+
+#[test]
+fn exceptions_editor_survives_a_failed_save_without_role_access() {
+    let perms = &["manageChannels"];
+    let mut s = scene(1280, 800, perms, "me");
+    assert!(s.open_channel_settings("c1"));
+    s.take_action();
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(context(perms, &[]))));
+    click(&mut s, Hit::Nav(Pane::Access));
+    assert!(matches!(
+        next(&mut s),
+        Some(Op::Admin(Request::Access(Access::List(_))))
+    ));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Access(Rules::Rules(
+            Target::Channel("c1".into()),
+            "ogólny".into(),
+            full(ADMIN).roles,
+            rules(),
+        ))),
+    );
+    press(
+        &mut s,
+        |a| matches!(a, Act::Role(Some(id)) if id == "r-mod"),
+    );
+    click(&mut s, Hit::Act(Act::Grant("connect", 1)));
+    click(&mut s, Hit::Save);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(
+            0,
+            Op::Admin(Request::Access(Access::Save(..)))
+        ))
+    ));
+    s.chat_result(0, ResultView::Error("Brak dostępu"));
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(context(perms, &[]))));
+    assert_eq!(s.sheet.role, Some(Some("r-mod".into())));
+    assert!(s.sheet.dirty() && !s.sheet.error.is_empty());
+}
