@@ -2,6 +2,7 @@
 //! compressed IVF frames cross the codec boundary. Signalling, RTP,
 //! subscriptions and display stay native.
 use super::*;
+pub(super) mod allocator;
 mod capture;
 pub mod clip;
 #[cfg(target_os = "linux")]
