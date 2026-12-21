@@ -5,6 +5,7 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use stellarr_client::chat_ops::activities::{Board, Phase, State, View};
+use stellarr_engine::Sandbox;
 use stellarr_engine::fake::Mode as Fake;
 
 /// The voice fixture's first room, the call `in_call` joins.
@@ -248,9 +249,14 @@ fn the_engine_is_found_beside_the_app_with_its_pack() {
         ..lookup()
     };
     let found = Setup::at(packaged).unwrap();
-    assert!(found.sandboxed());
+    assert_eq!(found.sandboxed(), Sandbox::On);
     assert_eq!(found.engine(), exe.join("engine"));
-    assert!(!Setup::at(lookup()).unwrap().sandboxed());
+    assert_eq!(Setup::at(lookup()).unwrap().sandboxed(), Sandbox::Off);
+    // The AppImage tries it, and runs without it where the system refuses.
+    assert_eq!(
+        setup::Packaged::read("format=appimage\nsandbox=try\n").sandbox,
+        Sandbox::Try
+    );
     assert_eq!(
         setup::Packaged::read("format=rpm\nsandbox=optional\n"),
         setup::Packaged::default()

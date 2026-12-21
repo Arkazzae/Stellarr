@@ -27,7 +27,7 @@ fn config(dir: &std::path::Path) -> Config {
         runtime: dir.to_path_buf(),
         max_width: 640,
         max_height: 480,
-        sandbox: false,
+        sandbox: stellarr_engine::Sandbox::Off,
         switches: vec!["host-resolver-rules=MAP chat.test 127.0.0.1:1".into()],
         log: None,
         patience: Duration::from_secs(10),

@@ -4,7 +4,7 @@
 mod support;
 
 use std::time::{Duration, Instant};
-use stellarr_engine::{FromHelper, ToHelper};
+use stellarr_engine::{FromHelper, Sandbox, ToHelper};
 use support::{Run, open, shots};
 
 #[test]
@@ -13,7 +13,7 @@ fn the_engine_starts_and_paints_the_host_page() {
     let started = Instant::now();
     let mut run = Run::start(
         "boot",
-        false,
+        Sandbox::Off,
         &["host-resolver-rules=MAP * ~NOTFOUND".into()],
     )
     .unwrap();
@@ -78,35 +78,83 @@ fn the_engine_starts_and_paints_the_host_page() {
     );
 }
 
-/// What the engine's own sandbox does on this machine. Prints the outcome;
-/// passes either way, since the answer depends on the system. Windows runs
-/// the sandbox only under CEF's bootstrap executable, which the packages do
-/// not ship.
+/// A package that asks to try the sandbox gets it where the kernel lets the
+/// helper make Chromium's namespaces and goes without it where the kernel
+/// refuses; the hello says which, and the page paints either way. In the
+/// sandbox a renderer has a PID namespace of its own and a seccomp filter.
+/// `STELLARR_ENGINE_SANDBOX_EXPECTED`, `on` or `off`, names what this
+/// machine gives: the CI runner allows the namespaces, Ubuntu 24.04 refuses
+/// them to a program without an AppArmor profile.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR"]
-fn the_sandbox_on_this_machine() {
+fn a_tried_sandbox_runs_where_the_system_allows_it() {
     let mut run = Run::start(
         "sandbox",
-        true,
+        Sandbox::Try,
         &["host-resolver-rules=MAP * ~NOTFOUND".into()],
     )
     .unwrap();
+    run.send(ToHelper::Resize {
+        width: 640,
+        height: 360,
+        scale: 1.0,
+    });
     run.send(open(
         "https://boot.test",
         "https://boot.test/_activity/none/index.html",
         &[],
     ));
-    let painted = run
-        .wait(Duration::from_secs(30), |e| {
-            matches!(e, FromHelper::Frame { .. })
-        })
-        .is_some();
-    run.idle(Duration::from_secs(1));
-    let status = run.engine.close(Duration::from_secs(10));
-    eprintln!(
-        "sandbox on: painted {painted}, exit {status:?}\nsaid {:?}\nhelper log:\n{}",
+    let painted = run.wait(Duration::from_secs(30), |e| {
+        matches!(e, FromHelper::Frame { .. })
+    });
+    assert!(
+        painted.is_some(),
+        "no picture; said {:?}\nhelper log:\n{}",
         run.said,
         run.helper_log()
+    );
+    let sandboxed = run
+        .said
+        .iter()
+        .find_map(|e| match e {
+            FromHelper::Hello { sandbox, .. } => Some(*sandbox),
+            _ => None,
+        })
+        .expect("a hello");
+    let root = run.engine.pid().expect("a helper process");
+    let status = |pid: u32, key: &str| {
+        std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.strip_prefix(key).map(|v| v.trim().to_owned()))
+            .unwrap_or_default()
+    };
+    let renderers: Vec<u32> = support::family(root)
+        .into_iter()
+        .filter(|p| p.kind == "renderer")
+        .map(|p| p.pid)
+        .collect();
+    assert!(!renderers.is_empty(), "no renderer");
+    for pid in renderers {
+        // One PID per namespace the process is seen from: two in its own.
+        let own_space = status(pid, "NSpid:").split_whitespace().count() > 1;
+        let filtered = status(pid, "Seccomp:") == "2";
+        assert_eq!(
+            (own_space, filtered),
+            (sandboxed, sandboxed),
+            "renderer {pid}, sandbox {sandboxed}"
+        );
+    }
+    eprintln!("sandbox tried: {}", if sandboxed { "on" } else { "off" });
+    match std::env::var("STELLARR_ENGINE_SANDBOX_EXPECTED").as_deref() {
+        Ok("on") => assert!(sandboxed, "the sandbox should run here"),
+        Ok("off") => assert!(!sandboxed, "the kernel should refuse the sandbox here"),
+        _ => {}
+    }
+    assert!(
+        run.engine
+            .close(Duration::from_secs(10))
+            .is_some_and(|s| s.success())
     );
 }

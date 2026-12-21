@@ -475,7 +475,7 @@ fn the_picture_path_per_frame() {
             runtime: dir.clone(),
             max_width: setup::MOST,
             max_height: setup::MOST,
-            sandbox: false,
+            sandbox: stellarr_engine::Sandbox::Off,
             switches: vec![],
             log: None,
             patience: Duration::from_secs(5),

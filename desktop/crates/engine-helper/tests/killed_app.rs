@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use stellarr_engine::{FromHelper, ToHelper};
+use stellarr_engine::{FromHelper, Sandbox, ToHelper};
 use support::{Run, open};
 
 /// Set in the test's own second process, which stands in for the app.
@@ -84,7 +84,7 @@ fn a_killed_app_leaves_no_engine_process() {
 fn stand_in_app() -> ! {
     let mut run = Run::start(
         "killed-app",
-        false,
+        Sandbox::Off,
         &["host-resolver-rules=MAP * ~NOTFOUND".into()],
     )
     .unwrap();

@@ -19,6 +19,7 @@ mod browser;
 mod downloads;
 #[allow(clippy::too_many_arguments)]
 mod host;
+mod sandbox;
 mod watchdog;
 
 use cef::{Ref, Text, call, lib, zeroed};
@@ -159,6 +160,10 @@ fn engine_dir(args: &[String]) -> Option<PathBuf> {
 /// `instance` is null or the module handle of this process (Windows), and
 /// `sandbox_info` null or what CEF's bootstrap passed in.
 pub unsafe fn run(args: Vec<String>, instance: *mut c_void, sandbox_info: *mut c_void) -> i32 {
+    #[cfg(target_os = "linux")]
+    if args.get(1).is_some_and(|a| a == sandbox::PROBE) {
+        return sandbox::probe();
+    }
     let Some(dir) = engine_dir(&args) else {
         eprintln!(
             "stellarr-engine-helper: no engine folder (--stellarr-engine or STELLARR_ENGINE_DIR)"
@@ -210,7 +215,14 @@ fn browser_process(
         }
     };
     let profile = value(args, "--stellarr-profile").map(PathBuf::from);
-    let sandbox = args.iter().any(|a| a == "--stellarr-sandbox");
+    let given = |name: &str| args.iter().any(|a| a == name);
+    let sandbox = given("--stellarr-sandbox")
+        || (given("--stellarr-try-sandbox")
+            && sandbox::allowed()
+                .inspect_err(|why| {
+                    eprintln!("stellarr-engine-helper: no sandbox here ({why}); running without it")
+                })
+                .is_ok());
     let switches = args
         .iter()
         .filter_map(|a| a.strip_prefix("--stellarr-switch="))

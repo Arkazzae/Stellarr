@@ -16,7 +16,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use stellarr_engine::wire::{Button, Key, KeyKind, Pointer, modifiers};
-use stellarr_engine::{FromHelper, Open, ToHelper};
+use stellarr_engine::{FromHelper, Open, Sandbox, ToHelper};
 use support::Run;
 use support::instance::{Instance, ORIGIN};
 
@@ -132,7 +132,7 @@ fn what_reaches_an_activity_through_the_engine() {
     let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probe");
     let install = instance.install(&package, "probe");
     let launch = instance.launch(&install);
-    let mut run = Run::start("probe", false, &instance.switches()).unwrap();
+    let mut run = Run::start("probe", Sandbox::Off, &instance.switches()).unwrap();
     // The app's part of the session: calls go to the instance; the dock,
     // shared files and GIFs are answered here as the app would, and every
     // request is noted with the frame it came for.

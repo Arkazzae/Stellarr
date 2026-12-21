@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use stellarr_engine::wire::{Button, Pointer};
-use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, ToHelper};
+use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Sandbox, ToHelper};
 
 pub fn engine_dir() -> PathBuf {
     std::env::var_os("STELLARR_ENGINE_DIR")
@@ -70,7 +70,7 @@ pub struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    pub fn start(name: &str, sandbox: bool, switches: &[String]) -> std::io::Result<Run<'a>> {
+    pub fn start(name: &str, sandbox: Sandbox, switches: &[String]) -> std::io::Result<Run<'a>> {
         let dir = workdir(name);
         let log = dir.join("helper.log");
         let mut all: Vec<String> = std::env::var("STELLARR_ENGINE_SWITCHES")

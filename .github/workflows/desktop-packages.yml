@@ -198,10 +198,13 @@ jobs:
           cmp target/ship/engine/libcef.so "$root/usr/bin/engine/libcef.so"
           test -f "$root/usr/bin/engine/locales/pl.pak"
           test ! -e "$root/usr/bin/engine/chrome-sandbox"
+          grep -qx 'sandbox=try' "$root/usr/bin/packaged"
           cmp target/ship/licences/CEF-LICENSE.txt "$root/usr/share/doc/stellarr/CEF-LICENSE.txt"
           cmp target/ship/licences/CHROMIUM-CREDITS.html "$root/usr/share/doc/stellarr/CHROMIUM-CREDITS.html"
-          # The app's own switches, with no display.
+          # The app's own switches, with no display. This runner lets the
+          # helper make the sandbox's namespaces, so the tried sandbox runs.
           if ! STELLARR_ENGINE_HELPER=$root/usr/bin/stellarr-engine-helper STELLARR_ENGINE_DIR=$root/usr/bin/engine \
+            STELLARR_ENGINE_SANDBOX_EXPECTED=on \
             STELLARR_ENGINE_SWITCHES='ozone-platform=headless;disable-gpu-compositing;enable-unsafe-swiftshader' \
             cargo test --locked -p stellarr-engine-helper --test boot --test killed_app -- --ignored --nocapture --test-threads=1; then
             for log in "${TMPDIR:-/tmp}"/stellarr-engine-*/helper.log "${TMPDIR:-/tmp}"/stellarr-engine-*/profile/engine.log; do

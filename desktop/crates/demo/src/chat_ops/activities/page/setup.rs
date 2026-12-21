@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
-use stellarr_engine::{Config, Engine, FromHelper};
+use stellarr_engine::{Config, Engine, FromHelper, Sandbox};
 
 /// The largest picture a helper paints, per side.
 pub(super) const MOST: u32 = 2048;
@@ -26,9 +26,9 @@ const LIBRARY: &str = if cfg!(windows) {
 };
 
 /// Whether the engine's own sandbox runs where no package says otherwise:
-/// the AppImage, the Windows packages and a build run from its folder. The
-/// deb and rpm packages ship an AppArmor profile for the helper and require
-/// the sandbox in their `packaged` file.
+/// the Windows packages and a build run from its folder. The deb and rpm
+/// packages ship an AppArmor profile for the helper and require the sandbox
+/// in their `packaged` file; the AppImage's tries it.
 pub(super) fn sandbox() -> bool {
     false
 }
@@ -49,11 +49,12 @@ pub(super) fn engine_switches() -> Vec<String> {
     switches.into_iter().map(String::from).collect()
 }
 
-/// What the deb and rpm packages say of themselves in `packaged` beside
-/// the app: `key=value` lines, of which the app reads `sandbox=required`.
+/// What a package says of itself in `packaged` beside the app: `key=value`
+/// lines, of which the app reads `sandbox`: `required` (deb and rpm) or
+/// `try` (the AppImage, which runs on systems that refuse it).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Packaged {
-    pub sandbox_required: bool,
+    pub sandbox: Sandbox,
 }
 
 impl Packaged {
@@ -73,7 +74,11 @@ impl Packaged {
                 .map(str::trim)
         };
         Packaged {
-            sandbox_required: value("sandbox") == Some("required"),
+            sandbox: match value("sandbox") {
+                Some("required") => Sandbox::On,
+                Some("try") => Sandbox::Try,
+                _ => Sandbox::Off,
+            },
         }
     }
 }
@@ -88,7 +93,7 @@ pub(crate) struct Setup {
     base: Option<PathBuf>,
     runtime: OnceLock<Option<Runtime>>,
     downloads: Option<PathBuf>,
-    sandbox: bool,
+    sandbox: Sandbox,
     switches: Vec<String>,
     patience: Duration,
     /// The helper's own output, kept only by tests: it may name the page.
@@ -162,7 +167,11 @@ impl Setup {
             base: lookup.runtime.map(|r| r.join("stellarr")),
             runtime: OnceLock::new(),
             downloads: lookup.downloads,
-            sandbox: lookup.packaged.map_or_else(sandbox, |p| p.sandbox_required),
+            sandbox: match lookup.packaged {
+                Some(packaged) => packaged.sandbox,
+                None if sandbox() => Sandbox::On,
+                None => Sandbox::Off,
+            },
             switches: engine_switches(),
             patience: PATIENCE,
             #[cfg(test)]
@@ -346,7 +355,7 @@ impl Setup {
             base: Some(dir.join("runtime")),
             runtime: OnceLock::new(),
             downloads: Some(dir.join("downloads")),
-            sandbox: false,
+            sandbox: Sandbox::Off,
             switches: vec![],
             patience,
             log: None,
@@ -365,7 +374,7 @@ impl Setup {
     pub(super) fn switches(&mut self, switches: Vec<String>) {
         self.switches = switches;
     }
-    pub(super) fn sandboxed(&self) -> bool {
+    pub(super) fn sandboxed(&self) -> Sandbox {
         self.sandbox
     }
     pub(super) fn engine(&self) -> &Path {

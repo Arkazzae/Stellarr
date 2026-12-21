@@ -12,7 +12,7 @@ mod support;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use stellarr_engine::wire::{Key, KeyKind, Pointer, modifiers};
-use stellarr_engine::{FromHelper, Open, ToHelper};
+use stellarr_engine::{FromHelper, Open, Sandbox, ToHelper};
 use support::Run;
 use support::instance::{Instance, ORIGIN};
 use support::{cpu_ticks, family};
@@ -57,7 +57,7 @@ fn open(instance: &Instance, name: &str) -> Run<'static> {
     let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
     let install = instance.install(&package, "input");
     let launch = instance.launch(&install);
-    let mut run = Run::start(name, false, &instance.switches()).unwrap();
+    let mut run = Run::start(name, Sandbox::Off, &instance.switches()).unwrap();
     run.send(ToHelper::Resize {
         width: 800,
         height: 600,

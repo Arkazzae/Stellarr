@@ -33,6 +33,20 @@ pub(crate) fn random() -> u64 {
         .finish()
 }
 
+/// Whether the engine runs in its own sandbox.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sandbox {
+    /// Without it.
+    #[default]
+    Off,
+    /// With it where the system allows it, else without it. On Linux the
+    /// helper first checks that the kernel lets it make the namespaces the
+    /// sandbox runs in; its hello says what it chose.
+    Try,
+    /// With it, or the engine does not start.
+    On,
+}
+
 /// How to start the helper.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -47,8 +61,7 @@ pub struct Config {
     /// The largest picture the app accepts, in physical pixels.
     pub max_width: u32,
     pub max_height: u32,
-    /// Whether the engine's own sandbox stays on.
-    pub sandbox: bool,
+    pub sandbox: Sandbox,
     /// Extra engine switches, `name` or `name=value`; for test harnesses.
     pub switches: Vec<String>,
     /// Where the helper's own output goes; discarded when unset.
@@ -96,10 +109,10 @@ impl Engine {
                 "--stellarr-frames={}",
                 frames.path().expect("new file").display()
             ))
-            .arg(if config.sandbox {
-                "--stellarr-sandbox"
-            } else {
-                "--stellarr-no-sandbox"
+            .arg(match config.sandbox {
+                Sandbox::On => "--stellarr-sandbox",
+                Sandbox::Try => "--stellarr-try-sandbox",
+                Sandbox::Off => "--stellarr-no-sandbox",
             })
             .args(
                 config

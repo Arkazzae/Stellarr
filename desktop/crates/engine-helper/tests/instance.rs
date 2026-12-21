@@ -12,7 +12,7 @@ mod support;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use stellarr_engine::{FromHelper, Open, ToHelper};
+use stellarr_engine::{FromHelper, Open, Sandbox, ToHelper};
 use stellarr_ui::paint::{Rect, Surface};
 use support::instance::{Instance, Launch, ORIGIN, uuid};
 use support::{Run, shots};
@@ -78,7 +78,7 @@ fn orbita_runs_under_the_instance_headers_and_a_second_player_sees_its_answer() 
         launch.src
     );
     let started = Instant::now();
-    let mut run = Run::start("orbita", false, &instance.switches()).unwrap();
+    let mut run = Run::start("orbita", Sandbox::Off, &instance.switches()).unwrap();
     let (host, relayed) = (&instance, launch.clone());
     run.relay = Some(Box::new(move |body| host.relay(&relayed, body)));
     run.send(ToHelper::Resize {
@@ -236,7 +236,7 @@ fn another_origin_cannot_frame_the_activity() {
         "ip-address-space-overrides={}:{}=public",
         instance.front.ip, instance.front.port
     ));
-    let mut run = Run::start("other", false, &switches).unwrap();
+    let mut run = Run::start("other", Sandbox::Off, &switches).unwrap();
     let (host, relayed) = (&instance, launch.clone());
     run.relay = Some(Box::new(move |body| host.relay(&relayed, body)));
     run.send(open("https://other.test", &launch));

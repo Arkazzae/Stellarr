@@ -10,7 +10,7 @@ mod support;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use stellarr_engine::{FromHelper, Open, ToHelper};
+use stellarr_engine::{FromHelper, Open, Sandbox, ToHelper};
 use support::instance::{Instance, Launch, ORIGIN};
 use support::{Run, cpu_ticks, family, kilobytes};
 
@@ -45,7 +45,7 @@ fn memory_with_one_activity_idle() {
     let instance = Instance::start();
     let install = instance.install(&package("orbita"), "orbita");
     let launch = instance.launch(&install);
-    let mut run = Run::start("memory", false, &instance.switches()).unwrap();
+    let mut run = Run::start("memory", Sandbox::Off, &instance.switches()).unwrap();
     let (host, relayed) = (&instance, launch.clone());
     run.relay = Some(Box::new(move |body| host.relay(&relayed, body)));
     run.send(ToHelper::Resize {
@@ -110,7 +110,7 @@ fn cpu_while_the_activity_repaints() {
     let instance = Instance::start();
     let install = instance.install(&package("motion"), "motion");
     let launch = instance.launch(&install);
-    let mut run = Run::start("cpu", false, &instance.switches()).unwrap();
+    let mut run = Run::start("cpu", Sandbox::Off, &instance.switches()).unwrap();
     run.send(ToHelper::Resize {
         width: 1280,
         height: 720,
