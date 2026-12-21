@@ -236,10 +236,13 @@ impl ChatScene {
     /// The way back to the newest message, shown while the end is off screen:
     /// a round arrow, or the named pill once something arrived down there.
     pub(super) fn latest_rect(&self) -> Option<Rect> {
+        self.latest_place()
+            .filter(|_| !self.overlay() && !self.shell.drawer)
+    }
+    /// The same under a drawer, where it shows and can't be reached.
+    pub(super) fn latest_place(&self) -> Option<Rect> {
         let l = self.live.as_ref()?;
         if self.no_text()
-            || self.overlay()
-            || self.shell.drawer
             || self.social.open
             || self.gallery_open()
             || self.room_covered()

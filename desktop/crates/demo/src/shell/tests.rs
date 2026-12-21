@@ -142,3 +142,24 @@ fn drawers_and_the_room_come_and_go_as_long_as_the_web_has_them() {
     assert!(shot(&c, 3070).1);
     assert!(shot(&c, 3140) == (shut, false));
 }
+
+/// As the web's inert room behind its dimmer.
+#[test]
+fn a_covered_room_keeps_its_buttons_and_gives_none_of_them_away() {
+    let mut c = ChatScene::connected(600, 800, "Test".into(), "Ja".into(), vec!["a".into()]);
+    let bare = c.room_controls();
+    for wanted in [Control::Menu, Control::Notifications, Control::Input] {
+        assert!(bare.iter().any(|(b, _)| *b == wanted), "{wanted:?}");
+    }
+    for cover in [Control::Menu, Control::Roster] {
+        c.activate(cover);
+        assert!(c.shell.drawer || c.overlay());
+        assert!(c.room_controls() == bare, "{cover:?}");
+        let reached = c.controls();
+        let slipped = |b: &Control| {
+            !matches!(b, Control::Roster) && reached.iter().any(|(reached, _)| reached == b)
+        };
+        assert!(!bare.iter().any(|(b, _)| slipped(b)), "{cover:?}");
+        c.activate(cover);
+    }
+}

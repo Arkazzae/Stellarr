@@ -133,7 +133,7 @@ impl ChatScene {
             match c {
                 Menu => {
                     left = r.x + r.width as i32 + 8;
-                    self.pill(s, c, r, "list", 18, self.shell.drawer);
+                    self.pill(s, c, r, "list", 18, false);
                     continue;
                 }
                 History => self.pill(s, c, r, "channelPanel", 16, self.panel_pressed()),

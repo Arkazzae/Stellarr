@@ -670,7 +670,7 @@ impl ChatScene {
         }
         let g = &self.geometry;
         let compact = g.viewport.x == 0;
-        let list = self.controls();
+        let list = self.room_controls();
         s.clear(ROOM);
         self.paint_header(s, &list);
         s.group(entrance, g.view, |s| self.paint_room_view(s, &list));

@@ -700,25 +700,90 @@ impl ChatScene {
             }
         }
     }
+    /// What the room shows of its own: all it paints, also while a drawer
+    /// lies over it and nothing of it can be reached.
+    pub(super) fn room_controls(&self) -> Vec<(Control, Rect)> {
+        let mut list = vec![];
+        self.room_top_controls(&mut list);
+        self.room_field_controls(&mut list);
+        list
+    }
+    /// The header, the search under it and the bars over the field.
+    fn room_top_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        self.header_controls(list);
+        if self.shell.search {
+            let end = self.geometry.end();
+            list.push((Query, self.geometry.query));
+            list.push((Prev, Rect::new(end - 106, TOP + 4, 30, 30)));
+            list.push((Next, Rect::new(end - 76, TOP + 4, 30, 30)));
+            list.push((Close, Rect::new(end - 44, TOP + 4, 30, 30)));
+        }
+        if !self.panel.reading() {
+            self.bar_controls(list);
+        }
+    }
+    /// The jump to the newest message and the field, or what an empty server
+    /// has in their place.
+    fn room_field_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        let g = &self.geometry;
+        let v = g.viewport;
+        if let Some(r) = self.latest_place() {
+            list.push((Latest, r));
+        }
+        if !self.panel.reading() {
+            list.push((Input, g.field));
+            if self.live.is_some() {
+                list.push((Attach, g.lead));
+            }
+            self.channel_time_controls(list);
+            list.extend(g.slots.iter().copied());
+            if self.room().language().is_some() {
+                list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
+            } else if self.shell.format {
+                list.extend(self.format_rects());
+            }
+            if self.show_send() {
+                list.push((Send, g.send));
+            }
+        }
+        if self.no_text() {
+            list.retain(|(c, _)| {
+                !matches!(
+                    c,
+                    Input
+                        | Send
+                        | History
+                        | Search
+                        | Attach
+                        | Format
+                        | Style(_)
+                        | Record
+                        | Gif
+                        | Emoji
+                        | Spoiler
+                        | CodeMode
+                        | Language
+                )
+            });
+            // The server button only for someone with settings to open.
+            let manage = self.can_open_server_settings();
+            let x = v.x + (v.width as i32 - if manage { 244 } else { 118 }) / 2;
+            let y = self.welcome_y();
+            list.push((Welcome(false), Rect::new(x, y + 72, 118, 36)));
+            if manage {
+                list.push((Welcome(true), Rect::new(x + 126, y + 72, 118, 36)));
+            }
+        }
+    }
     pub(super) fn controls(&self) -> Vec<(Control, Rect)> {
         let g = &self.geometry;
         let v = g.viewport;
-        let end = g.end();
         let mut list = Vec::new();
-        if !self.shell.drawer && !self.overlay() {
-            self.header_controls(&mut list);
-            if self.shell.search {
-                list.push((Query, g.query));
-                list.push((Prev, Rect::new(end - 106, TOP + 4, 30, 30)));
-                list.push((Next, Rect::new(end - 76, TOP + 4, 30, 30)));
-                list.push((Close, Rect::new(end - 44, TOP + 4, 30, 30)));
-            }
-            if !self.panel.reading() {
-                self.bar_controls(&mut list);
-            }
-        }
-        if self.shell.drawer || self.overlay() {
+        let covered = self.shell.drawer || self.overlay();
+        if covered {
             list.push((Close, Rect::new(0, 0, g.w, g.h)))
+        } else {
+            self.room_top_controls(&mut list);
         }
         if !self.shell.drawer && g.roster.width > 0 {
             list.push((Roster, self.roster_toggle()));
@@ -760,54 +825,8 @@ impl ChatScene {
                 }
             });
         }
-        if let Some(r) = self.latest_rect() {
-            list.push((Latest, r));
-        }
-        if !self.panel.reading() && !self.shell.drawer && !self.overlay() {
-            list.push((Input, g.field));
-            if self.live.is_some() {
-                list.push((Attach, g.lead));
-            }
-            self.channel_time_controls(&mut list);
-            list.extend(g.slots.iter().copied());
-            if self.room().language().is_some() {
-                list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
-            } else if self.shell.format {
-                list.extend(self.format_rects());
-            }
-            if self.show_send() {
-                list.push((Send, g.send));
-            }
-        }
-        if self.no_text() {
-            list.retain(|(c, _)| {
-                !matches!(
-                    c,
-                    Input
-                        | Send
-                        | History
-                        | Search
-                        | Attach
-                        | Format
-                        | Style(_)
-                        | Record
-                        | Gif
-                        | Emoji
-                        | Spoiler
-                        | CodeMode
-                        | Language
-                )
-            });
-            if !self.shell.drawer && !self.overlay() {
-                // The server button only for someone with settings to open.
-                let manage = self.can_open_server_settings();
-                let x = v.x + (v.width as i32 - if manage { 244 } else { 118 }) / 2;
-                let y = self.welcome_y();
-                list.push((Welcome(false), Rect::new(x, y + 72, 118, 36)));
-                if manage {
-                    list.push((Welcome(true), Rect::new(x + 126, y + 72, 118, 36)));
-                }
-            }
+        if !covered {
+            self.room_field_controls(&mut list);
         }
         self.channel_menu_controls(|c, r| list.push((c, r)));
         if !self.shell.media_open {
