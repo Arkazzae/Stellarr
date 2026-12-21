@@ -45,7 +45,7 @@ pub(crate) struct Popout {
 impl Popout {
     fn new(w: u32, h: u32) -> Self {
         Self {
-            geometry: Geometry::new(w, h, false, false, false),
+            geometry: Geometry::alone(w, h),
             media_open: true,
             sound_page: None,
             devices_open: false,
@@ -312,7 +312,7 @@ impl ChatScene {
         let (w, h) = (w.max(320), h.max(300));
         self.with_popout(|c| {
             if (c.geometry.w, c.geometry.h) != (w, h) {
-                c.geometry = Geometry::new(w, h, false, false, false);
+                c.geometry = Geometry::alone(w, h);
             }
             c.sync_stage_tiles();
         });

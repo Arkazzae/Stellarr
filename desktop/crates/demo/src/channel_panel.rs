@@ -214,6 +214,7 @@ impl ChannelPanel {
     }
     pub(super) fn constrain(&self, g: &mut Geometry) {
         if self.docked(g.w) {
+            g.view.width -= self.dock_width();
             g.viewport.width -= self.dock_width();
             g.text.width -= self.dock_width();
             g.field.width -= self.dock_width();
@@ -297,9 +298,9 @@ impl ChatScene {
         let (x, w) = if self.panel.docked(g.w) {
             (g.end(), self.panel.dock_width())
         } else if self.panel.reading() {
-            (g.viewport.x, g.viewport.width)
+            (g.view.x, g.view.width)
         } else {
-            let width = PANEL_WIDTH.min(g.viewport.width);
+            let width = PANEL_WIDTH.min(g.view.width);
             (g.end() - width as i32, width)
         };
         Rect::new(x, y, w, g.h.saturating_sub(y as u32))

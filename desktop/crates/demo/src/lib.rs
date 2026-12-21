@@ -264,7 +264,17 @@ pub struct ChatScene {
 
 impl ChatScene {
     pub fn new(width: u32, height: u32, rows: usize) -> Self {
-        let geometry = Geometry::new(width, height, width >= 1440, false, false);
+        let geometry = Geometry::new(
+            width,
+            height,
+            if width >= 1440 {
+                Members::Open
+            } else {
+                Members::Folded
+            },
+            false,
+            false,
+        );
         let rooms = (0..4)
             .map(|id| {
                 let messages = fixture::messages(id, rows);
@@ -343,7 +353,7 @@ impl ChatScene {
         let mut next = Geometry::new(
             width,
             height,
-            self.expanded(width),
+            self.members_at(width),
             self.shell.search,
             self.room().mode.is_some(),
         );

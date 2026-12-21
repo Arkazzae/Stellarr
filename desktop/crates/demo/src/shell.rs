@@ -256,10 +256,25 @@ impl Shell {
     }
 }
 
+/// How much of the members list stands beside the room.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Members {
+    Open,
+    /// The faces alone where the window has the room for them, else nothing.
+    Folded,
+    /// Nothing at any width, as while the call has the room to itself.
+    Gone,
+}
+
 pub(super) struct Geometry {
     pub compact_actions: bool,
     pub w: u32,
     pub h: u32,
+    /// The room under its header: the window less the rails, the members and
+    /// a panel docked beside it. What the web decides by the room's width
+    /// (`@container room-view`) goes by this one's.
+    pub view: Rect,
+    /// The messages' part of the view.
     pub viewport: Rect,
     pub field: Rect,
     pub text: Rect,
@@ -274,16 +289,20 @@ pub(super) struct Geometry {
     pub servers: Rect,
 }
 impl Geometry {
-    pub fn new(w: u32, h: u32, expanded: bool, search: bool, mode: bool) -> Self {
+    /// The stage's own window: the view is all of it.
+    pub fn alone(w: u32, h: u32) -> Self {
+        Self {
+            view: Rect::new(0, 0, w, h),
+            ..Self::new(w, h, Members::Gone, false, false)
+        }
+    }
+    pub fn new(w: u32, h: u32, members: Members, search: bool, mode: bool) -> Self {
         let x = if w >= 768 { SIDE } else { 0 };
-        let roster = if expanded && w < 768 {
-            (w * 3 / 5).clamp(232.min(w), w)
-        } else if expanded {
-            264
-        } else if w >= 1024 {
-            60
-        } else {
-            0
+        let roster = match members {
+            Members::Open if w < 768 => (w * 3 / 5).clamp(232.min(w), w),
+            Members::Open => 264,
+            Members::Folded if w >= 1024 => 60,
+            Members::Folded | Members::Gone => 0,
         };
         let width = w.saturating_sub(x as u32 + if w >= 1024 { roster } else { 0 });
         let pad = if w >= 768 {
@@ -314,11 +333,14 @@ impl Geometry {
             width,
             h.saturating_sub((top + FOOTER + if mode { 42 } else { 0 }) as u32),
         );
+        // Without the members the header steps aside too.
+        let head = if members == Members::Gone { 0 } else { TOP };
         let (srv, rail) = if w < 360 { (60, 216) } else { (68, 248) };
         Self {
             compact_actions: false,
             w,
             h,
+            view: Rect::new(x, head, width, h.saturating_sub(head as u32)),
             viewport,
             field,
             text,
@@ -341,7 +363,7 @@ impl Geometry {
             .min(72 * width("0", 15))
     }
     pub fn end(&self) -> i32 {
-        self.viewport.x + self.viewport.width as i32
+        self.view.x + self.view.width as i32
     }
 }
 
@@ -392,6 +414,13 @@ impl ChatScene {
     }
     pub(super) fn expanded(&self, w: u32) -> bool {
         self.shell.roster.unwrap_or(w >= 1440)
+    }
+    pub(super) fn members_at(&self, w: u32) -> Members {
+        if self.expanded(w) {
+            Members::Open
+        } else {
+            Members::Folded
+        }
     }
     pub(super) fn overlay(&self) -> bool {
         self.geometry.w < 1024 && self.expanded(self.geometry.w)
@@ -1505,6 +1534,8 @@ impl ChatScene {
     }
 }
 mod media;
+#[cfg(test)]
+mod tests;
 pub(crate) use media::{
     ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize, ellipsize_face,
 };
