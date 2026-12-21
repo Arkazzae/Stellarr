@@ -4,6 +4,8 @@
 //! keeps the lease, and learns who is inside from the page's own reads. The
 //! page gets what the web's frame gets and never the account session.
 use super::*;
+use data_encoding::BASE64;
+use reqwest::header::CONTENT_TYPE;
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
@@ -12,6 +14,8 @@ pub(super) const DOMAIN: &str =
     "Ta aktywność wymaga domeny aktywności, której aplikacja na komputer jeszcze nie obsługuje.";
 /// Calls one page may have waiting or under way; more are refused at once.
 const CALLS: usize = 32;
+/// The largest shared file sent or fetched, as the server keeps them.
+const FILE_BYTES: usize = 16 * 1024 * 1024;
 /// The largest answer to a session call.
 const ANSWER_BYTES: usize = 16 * 1024 * 1024;
 /// Work on a body past this runs off the runtime's only thread.
@@ -337,6 +341,7 @@ impl Run {
                     base: room.host.base.clone(),
                     lease: room.lease.clone(),
                     load: self.page.load,
+                    files: self.page.files,
                     heard: self.heard.0.clone(),
                 };
                 self.tasks.spawn(task.run(call));
@@ -440,6 +445,7 @@ struct Task {
     base: String,
     lease: Value,
     load: u32,
+    files: bool,
     heard: mpsc::UnboundedSender<Heard>,
 }
 impl Task {
@@ -457,12 +463,17 @@ impl Task {
         };
         match asked["kind"].as_str() {
             Some("call") => self.call(asked).await,
-            Some("filePut" | "fileGet") => {
+            Some("filePut" | "fileGet") if !self.files => {
                 no(403, "This host keeps no shared files.", Some("unavailable"))
             }
+            Some("filePut") => self.put(asked).await,
+            Some("fileGet") => self.get(asked).await,
             Some("gifSearch" | "gifLoad") => no(403, "GIFs are off here.", Some("unavailable")),
             _ => unknown(),
         }
+    }
+    fn lease(&self, name: &str) -> &str {
+        self.lease[name].as_str().unwrap_or_default()
     }
 
     /// The frame's session call, as the web's frame host relays it: the
@@ -528,6 +539,108 @@ impl Task {
             String::from_utf8(bytes).unwrap_or_else(|_| "{}".into()),
         )
     }
+
+    /// Sends a shared file's bytes, as `httpFiles` does.
+    async fn put(&self, mut asked: Value) -> Said {
+        let field = |k: &str| {
+            asked[k]
+                .as_str()
+                .filter(|s| s.len() <= 1024)
+                .map(str::to_owned)
+        };
+        let (Some(scope), Some(name), Some(kind), Some(frame)) = (
+            field("scope"),
+            field("name"),
+            field("type"),
+            field("frame").filter(|f| frame_id(f)),
+        ) else {
+            return no(400, "Expected a file.", Some("failed"));
+        };
+        let Value::String(data) = asked["data"].take() else {
+            return no(400, "Expected a file.", Some("failed"));
+        };
+        let too_large = || no(413, "The file is larger than 16 MiB.", Some("tooLarge"));
+        if data.len() > FILE_BYTES.div_ceil(3) * 4 {
+            return too_large();
+        }
+        let decoded = heavy(data.len(), move || BASE64.decode(data.as_bytes()).ok()).await;
+        let Some(Some(bytes)) = decoded else {
+            return no(400, "Expected a file.", Some("failed"));
+        };
+        if bytes.len() > FILE_BYTES {
+            return too_large();
+        }
+        let sent = self
+            .api
+            .session(self.api.client.post(format!("{}/storage/files", self.base)))
+            .query(&[("scope", scope), ("name", name), ("type", kind)])
+            .header("X-Stellarr-Install", self.lease("install"))
+            .header("X-Stellarr-Access", self.lease("access"))
+            .header("X-Stellarr-Frame", frame)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .timeout(TRANSFER_TIMEOUT)
+            .body(bytes)
+            .send()
+            .await;
+        match sent {
+            Err(_) => no(0, "The file was not sent.", Some("failed")),
+            Ok(r) if !r.status().is_success() => refused(r).await,
+            Ok(r) => match capped(r, 64 * 1024).await {
+                Ok(b) if serde_json::from_slice::<Value>(&b).is_ok_and(|v| v.is_object()) => {
+                    (true, String::from_utf8(b).unwrap_or_else(|_| "{}".into()))
+                }
+                _ => no(0, "The file was not kept.", Some("failed")),
+            },
+        }
+    }
+
+    /// Fetches a shared file's bytes and the type the server keeps with them.
+    async fn get(&self, asked: Value) -> Said {
+        let field = |k: &str| asked[k].as_str().filter(|s| s.len() <= 1024);
+        let (Some(scope), Some(file), Some(frame)) = (
+            field("scope"),
+            field("file"),
+            field("frame").filter(|f| frame_id(f)),
+        ) else {
+            return no(404, "No such file.", Some("notFound"));
+        };
+        let body = json!({
+            "install": self.lease["install"], "access": self.lease["access"],
+            "action": {"call":"fileGet","scope":scope,"file":file,"frame":frame}
+        });
+        let sent = self
+            .api
+            .session(self.api.client.post(format!("{}/storage/file", self.base)))
+            .json(&body)
+            .timeout(TRANSFER_TIMEOUT)
+            .send()
+            .await;
+        let response = match sent {
+            Err(_) => return no(0, "The file did not load.", Some("failed")),
+            Ok(r) if !r.status().is_success() => return refused(r).await,
+            Ok(r) => r,
+        };
+        let kind = response
+            .headers()
+            .get("x-stellarr-file-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        match capped(response, FILE_BYTES).await {
+            Err(Short::Over) => no(413, "The file is larger than 16 MiB.", Some("tooLarge")),
+            Err(Short::Broken) => no(0, "The file did not load.", Some("failed")),
+            Ok(bytes) => {
+                let text = heavy(bytes.len(), move || {
+                    json!({"type": kind, "data": BASE64.encode(&bytes)}).to_string()
+                })
+                .await;
+                match text {
+                    Some(text) => (true, text),
+                    None => no(0, "The file did not load.", Some("failed")),
+                }
+            }
+        }
+    }
 }
 
 /// A refused session call as the web's `failure()` words it: a problem's
@@ -546,6 +659,40 @@ async fn failure(response: reqwest::Response, storage: bool) -> Said {
         status,
         if error.is_empty() { &fallback } else { error },
         code.filter(|_| storage),
+    )
+}
+/// A refused file transfer as `shared-files.js` words it: the problem's
+/// detail or title and its code, or the code the server put in a header.
+async fn refused(response: reqwest::Response) -> Said {
+    let status = response.status().as_u16();
+    let header = response
+        .headers()
+        .get("x-stellarr-code")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let text = refusal_text(response).await;
+    let problem: Option<Value> = serde_json::from_str(&text).ok();
+    let said = |k: &str| {
+        problem
+            .as_ref()
+            .and_then(|p| p[k].as_str())
+            .filter(|s| !s.is_empty())
+    };
+    let code = said("code").map(str::to_owned).or(header);
+    let message: String = said("detail")
+        .or_else(|| said("title"))
+        .unwrap_or(&text)
+        .chars()
+        .take(512)
+        .collect();
+    no(
+        status,
+        if message.is_empty() {
+            "The transfer failed."
+        } else {
+            &message
+        },
+        code.as_deref(),
     )
 }
 
