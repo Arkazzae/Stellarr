@@ -4,9 +4,9 @@ Characterization records and real-browser verification harnesses for the web cli
 
 - **`capture`**: The speech detector, input gate, and automatic leveler inside the detector worklet (`web/src/stellarr/lib/voice/capture/detector/`, compiled to `/audio/detector-worklet.js`), driven with the exact node options used in production (`capture/captureGraph.ts`, `capture/gateNode.ts`, `capture/vad.ts`).
 - **`playback`**: Per-participant remote Web Audio processing strips (`playback/remoteMixer.ts`, `playback/remoteStrip.ts`, `playback/playbackProfile.ts`) across all playback profiles and custom EQ/compressor tunings.
-- **`suppressor`**: Source-built WebAssembly noise suppressors: Speex and RNNoise (`capture/speex/` and `capture/rnnoise/`, compiled to `/audio/speex-worklet.js` and `/audio/rnnoise-worklet.js` with WASM binaries from `artifacts/recipes/speex/` and `artifacts/recipes/rnnoise/`).
+- **`suppressor`**: Source-built WebAssembly noise suppressors: Speex and RNNoise (`capture/speex/` and `capture/rnnoise/`, compiled to `/audio/speex-worklet.js` and `/audio/rnnoise-worklet.js` with WASM binaries from `artifacts/recipes/speex/` and `artifacts/recipes/rnnoise/`), and GTCRN (`/audio/gtcrn.wasm` from `artifacts/recipes/gtcrn/`, run through the published `/audio/gtcrn-worklet.js`).
 
-Microphone device acquisition and browser-native constraints (`micAcquire.ts`, `browserProcessing.ts`, `micPipeline.ts`), fixed input gain, and the prebuilt GTCRN artifact are excluded from the characterization records.
+Microphone device acquisition and browser-native constraints (`micAcquire.ts`, `browserProcessing.ts`, `micPipeline.ts`) and fixed input gain are excluded from the characterization records.
 
 ## Running checks
 
@@ -14,7 +14,7 @@ Microphone device acquisition and browser-native constraints (`micAcquire.ts`, `
 | --- | --- | --- |
 | Capture record | `npm run test:web` (`src/stellarr/lib/voice/characterization/`) | ~1.2 s wall / ~3.7 s CPU on a 10-core arm64 Mac |
 | Playback record | `npm run bench:voice-playback -w stellarr-web -- --check` | ~5 s (~2 s offline rendering in headless Chrome) |
-| Suppressor record | `npm run test:web` (`src/stellarr/lib/voice/characterization/suppressorRecord.test.ts`) | ~2 s |
+| Suppressor record | `npm run test:web` (`src/stellarr/lib/voice/characterization/suppressorRecord.test.ts`) | ~3 s |
 
 If local WAV recordings are present under `web/bench/voice/recordings/`, `npm run test:web` and `bench:voice-playback` automatically evaluate them as well (~3.4 s for 97 s of 48 kHz audio).
 
@@ -112,9 +112,9 @@ Cross-platform comparison floors (`playback/compare.ts`) verified across macOS `
 
 ## Suppressor record (`suppressor/`)
 
-`suppressor/record.ts` drives the assembled production WebAssembly binaries (`web/public/audio/speex.wasm` and `web/public/audio/rnnoise.wasm`) through their TypeScript wrappers (`capture/speex/preprocessor.ts` and `capture/rnnoise/denoiser.ts`) one `128`-sample render quantum at a time across `speech`, `speech-over-fan`, `fan-speech`, `fan`, `keyboard`, `buzz`, `silence`, and `clipping`.
+`suppressor/record.ts` drives the assembled production WebAssembly binaries (`web/public/audio/speex.wasm` and `web/public/audio/rnnoise.wasm`) through their TypeScript wrappers (`capture/speex/preprocessor.ts` and `capture/rnnoise/denoiser.ts`) one `128`-sample render quantum at a time across `speech`, `speech-over-fan`, `fan-speech`, `fan`, `keyboard`, `buzz`, `silence`, and `clipping`. GTCRN has no wrapper of ours: the harness loads the published `web/public/audio/gtcrn-worklet.js` into a stand-in for the render thread, builds its processor with the options `noiseSuppression.ts` passes (one channel and the binary), waits for the binary to load, and drives the processor itself on the same fixtures.
 
-Because WebAssembly arithmetic is deterministic across architectures, `records/suppressor/speex.txt` (int16 input/output digests, per-10 ms gains, peak, and preprocessor `ctl` state) and `records/suppressor/rnnoise.txt` (float32 output digest and `1,408`-sample latency) are verified for bit-exact output equality.
+Because WebAssembly arithmetic is deterministic across architectures, `records/suppressor/speex.txt` (int16 input/output digests, per-10 ms gains, peak, and preprocessor `ctl` state), `records/suppressor/rnnoise.txt` (float32 output digest and `1,408`-sample latency) and `records/suppressor/gtcrn.txt` (float32 input and output digests and `1,530`-sample latency, `640` of them the worklet's framing) are verified for bit-exact output equality. The native desktop client holds its compiled engines to the same three records (`desktop/crates/denoise/tests/oracle.rs`).
 
 ## Comparing suppressor builds (`bench:voice-suppressor`)
 

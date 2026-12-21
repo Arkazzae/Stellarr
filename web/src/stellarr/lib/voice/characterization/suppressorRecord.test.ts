@@ -11,14 +11,15 @@ import { checkEngine, explain, type EngineName } from "../../../../../bench/voic
 const ENGINE_LABELS: ReadonlyArray<readonly [string, EngineName]> = [
   ["Speex", "speex"],
   ["RNNoise", "rnnoise"],
+  ["GTCRN", "gtcrn"],
 ];
 
 describe("suppressor record", () => {
   for (const [label, engine] of ENGINE_LABELS) {
     it(
       `${label} puts out what it is recorded to on every fixture`,
-      (context) => {
-        const outcome = checkEngine(engine);
+      async (context) => {
+        const outcome = await checkEngine(engine);
         // A run with STELLARR_VOICE_RECORD=1 writes the record; it is reported
         // as skipped, never as passed.
         if (outcome.written) context.skip(`recorded ${outcome.name}`);

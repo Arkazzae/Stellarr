@@ -1,12 +1,15 @@
 /**
  * The suppressor record: what our noise suppressors' own binaries make of the
  * fixtures, checked against `records/suppressor/`, or written there when
- * STELLARR_VOICE_RECORD=1. Speex and RNNoise are the engines so far.
+ * STELLARR_VOICE_RECORD=1. The engines are Speex, RNNoise and GTCRN.
  *
  * The binary is the one the browser loads, web/public/audio/<engine>.wasm,
  * which artifacts/assemble.mjs has checked against the manifest, driven in
  * Node through the worklet's own wrapper (`capture/<engine>/`) one render
- * quantum at a time, as the processor drives it. WebAssembly's
+ * quantum at a time, as the processor drives it. GTCRN's worklet is the
+ * published one, web/public/audio/gtcrn-worklet.js, and it is the worklet
+ * itself that is driven here: its processor, made with the options
+ * noiseSuppression.ts gives it, once its binary has loaded. WebAssembly's
  * arithmetic is the same on every machine, so the output is held exactly, by
  * digest; the gains and the peak say what moved when it does not match.
  *
@@ -22,13 +25,14 @@
  * The header holds the frame, the latency and, for Speex, every setting of
  * the preprocessor as a new state reports it through speex_preprocess_ctl,
  * with denoise set on as the wrapper sets it. Speex's latency is measured on
- * the white-noise probe; RNNoise removes that noise, so its latency is
- * measured on a talker, and its output is digested as the float bits it
- * really is, not as int16.
+ * the white-noise probe; RNNoise and GTCRN remove that noise, so theirs is
+ * measured on a talker, and their output is digested as the float bits it
+ * really is, not as int16. GTCRN is given the floats themselves, so its
+ * input is digested as float bits too.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   FRAME,
@@ -101,6 +105,68 @@ function digestFloat32(values: Float32Array): string {
     }
   }
   return hash.toString(16).padStart(8, "0");
+}
+
+/** The frame the published GTCRN worklet hands the library at 48 kHz: six render quanta. */
+const GTCRN_FRAME = 768;
+
+/** What the GTCRN worklet's processor is to this harness: the worklet's own class, one instance per run. */
+interface GtcrnNode {
+  processor?: unknown;
+  port: { onmessage: ((event: { data: unknown }) => void) | null };
+  process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
+}
+type GtcrnClass = new (options: { processorOptions: { maxChannels: number; wasmBinary: ArrayBuffer } }) => GtcrnNode;
+
+let gtcrnClass: Promise<GtcrnClass> | undefined;
+
+/**
+ * The published worklet, loaded as the render thread loads it: into a scope
+ * that has AudioWorkletProcessor, registerProcessor and sampleRate, where it
+ * registers its processor class.
+ */
+function loadGtcrnWorklet(): Promise<GtcrnClass> {
+  gtcrnClass ??= (async () => {
+    const scope = globalThis as Record<string, unknown>;
+    let registered: GtcrnClass | undefined;
+    scope.AudioWorkletProcessor = class {
+      port: GtcrnNode["port"] = { onmessage: null };
+    };
+    scope.registerProcessor = (_name: string, processor: GtcrnClass) => {
+      registered = processor;
+    };
+    scope.sampleRate = SAMPLE_RATE;
+    await import(/* @vite-ignore */ pathToFileURL(join(AUDIO, "gtcrn-worklet.js")).href);
+    if (registered === undefined) throw new Error("gtcrn-worklet.js registered no processor");
+    return registered;
+  })();
+  return gtcrnClass;
+}
+
+/**
+ * `input` through a fresh GTCRN processor, a render quantum at a time, from
+ * the moment its binary has loaded: in the browser the quanta before that
+ * pass nothing, which is the load's time, not the engine's sound.
+ */
+export async function runGtcrn(input: Float32Array): Promise<Float32Array> {
+  const Processor = await loadGtcrnWorklet();
+  const wasmBinary = readFileSync(join(AUDIO, "gtcrn.wasm"));
+  const node = new Processor({
+    processorOptions: {
+      maxChannels: 1,
+      wasmBinary: wasmBinary.buffer.slice(wasmBinary.byteOffset, wasmBinary.byteOffset + wasmBinary.byteLength),
+    },
+  });
+  for (let waited = 0; node.processor === undefined; waited += 1) {
+    if (waited > 1000) throw new Error("the GTCRN binary did not load");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  const output = new Float32Array(input.length);
+  for (let at = 0; at + QUANTUM <= input.length; at += QUANTUM) {
+    node.process([[input.subarray(at, at + QUANTUM)]], [[output.subarray(at, at + QUANTUM)]]);
+  }
+  node.port.onmessage?.({ data: "destroy" });
+  return output;
 }
 
 /** `input` through a fresh preprocessor, a render quantum at a time, as the worklet runs it. */
@@ -179,7 +245,7 @@ function settings(): string {
   return values.join(", ");
 }
 
-export type EngineName = "speex" | "rnnoise";
+export type EngineName = "speex" | "rnnoise" | "gtcrn";
 
 interface Engine {
   file: string;
@@ -187,8 +253,8 @@ interface Engine {
   binary: string;
   title: string;
   header(latency: number | null): Array<[string, string]>;
-  latency(): number | null;
-  run(input: Float32Array): Float32Array;
+  latency(): number | null | Promise<number | null>;
+  run(input: Float32Array): Float32Array | Promise<Float32Array>;
   /** The identity of what the binary is given, and of what it gives back. */
   digestInput(input: Float32Array): string;
   digestOutput(output: Float32Array): string;
@@ -203,12 +269,24 @@ function speexLatency(): number | null {
   });
 }
 
-/** RNNoise takes the probe's noise out, so its latency is read off a talker after a silent lead-in. */
-function rnnoiseLatency(): number {
+/** A talker after a silent lead-in, for the engines that take the probe's noise out. */
+function talkerProbe(): Float32Array {
   const talker = (TALKERS[1] as (typeof TALKERS)[number]).build();
   const input = new Float32Array(LEAD_IN + talker.length);
   input.set(talker, LEAD_IN);
+  return input;
+}
+
+/** RNNoise takes the probe's noise out, so its latency is read off a talker after a silent lead-in. */
+function rnnoiseLatency(): number {
+  const input = talkerProbe();
   return estimateLatency(input, runRnnoise(input));
+}
+
+/** GTCRN takes the probe's noise out too. */
+async function gtcrnLatency(): Promise<number> {
+  const input = talkerProbe();
+  return estimateLatency(input, await runGtcrn(input));
 }
 
 export const ENGINES: Record<EngineName, Engine> = {
@@ -242,6 +320,21 @@ export const ENGINES: Record<EngineName, Engine> = {
     digestInput: (input) => digestInt16(rnnoiseInput(input)),
     digestOutput: digestFloat32,
   },
+  gtcrn: {
+    file: "gtcrn.txt",
+    binary: "web/public/audio/gtcrn.wasm, through the published web/public/audio/gtcrn-worklet.js",
+    title: "Suppressor record of GTCRN: what gtcrn.wasm makes of each fixture. See web/bench/voice/README.md.",
+    header: (latency) => [
+      ["binary", "web/public/audio/gtcrn.wasm, through the published web/public/audio/gtcrn-worklet.js"],
+      ["frame", `${QUANTUM} samples in a render quantum, ${GTCRN_FRAME} to the library, at ${SAMPLE_RATE} Hz (${fixed((GTCRN_FRAME * 1000) / SAMPLE_RATE, 2)} ms), run at 16000 Hz`],
+      ["latency", latency === null ? "none" : `${latency} (${fixed(latency / 48, 2)} ms)`],
+    ],
+    latency: gtcrnLatency,
+    run: runGtcrn,
+    // The worklet copies the floats into the binary's memory as they are.
+    digestInput: digestFloat32,
+    digestOutput: digestFloat32,
+  },
 };
 
 /** The fixture as the wrapper hands it over, to the int16 it rounds to: its identity, which is as far as the fixture matters. */
@@ -268,9 +361,9 @@ function readRecord(file: string): string | null {
   }
 }
 
-function engineRun(engine: Engine, name: string, latency: number): Array<[string, string]> {
+async function engineRun(engine: Engine, name: string, latency: number): Promise<Array<[string, string]>> {
   const input = buildFixture(fixtureByName(name));
-  const output = engine.run(input);
+  const output = await engine.run(input);
   return [
     ["input", engine.digestInput(input)],
     ["output", engine.digestOutput(output)],
@@ -283,11 +376,12 @@ function engineRun(engine: Engine, name: string, latency: number): Array<[string
  * The whole record of one engine, checked or written. A run whose input
  * digest moved is reported as a changed fixture, not as changed sound.
  */
-export function checkEngine(name: EngineName): Outcome {
+export async function checkEngine(name: EngineName): Promise<Outcome> {
   const engine = ENGINES[name];
   const file = engine.file;
-  const latency = engine.latency();
-  const runs = FIXTURES.map((fixture) => ({ label: fixture, lines: engineRun(engine, fixture, latency ?? 0) }));
+  const latency = await engine.latency();
+  const runs = [];
+  for (const fixture of FIXTURES) runs.push({ label: fixture, lines: await engineRun(engine, fixture, latency ?? 0) });
   const text = formatRecord(engine.header(latency), runs, [
     engine.title,
     "Rewritten only by npm run voice:record, in a commit that names the audible change it intends.",
