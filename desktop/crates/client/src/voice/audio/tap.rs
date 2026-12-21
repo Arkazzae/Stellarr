@@ -10,7 +10,9 @@
 //! a join moves from one to the other without being routed again.
 use super::{
     super::media::{resample::Resampler, route::Route},
-    Flag, MOST_FRAMES, N, Samples, queue,
+    Flag, MOST_FRAMES, N, Samples,
+    opener::{Answer, Ask, DEVICES, Request},
+    queue,
     side::Side,
     sink::Sink,
 };
@@ -277,10 +279,25 @@ pub(in crate::voice) struct Taps {
 
 static SHARED: Taps = Taps::new(device);
 
+/// Opens the speaker on the device thread, which holds every stream, and
+/// waits for it: this thread has nothing else to do meanwhile.
 fn device(name: Option<&str>, failed: Flag) -> Option<Device> {
-    let (dev, config) = super::device(name, false).ok()?;
-    let sink = Sink::open(dev, config, failed).ok()?;
-    Some(Box::new(sink))
+    let (answer, answers) = std::sync::mpsc::channel();
+    let request = Request {
+        device: name.map(str::to_owned),
+        ticket: 0,
+        failed,
+        wanted: Arc::new(true.into()),
+    };
+    let ask = Ask {
+        input: false,
+        request,
+    };
+    DEVICES.open(ask, &answer);
+    match answers.recv().ok()? {
+        Answer::Opened { opened, .. } => Some(Box::new(opened?.speaker()?)),
+        Answer::Listed(_) => None,
+    }
 }
 
 impl Taps {
@@ -425,9 +442,16 @@ impl Speaker {
             self.chosen = chosen;
         }
         // Nothing to tell anyone outside a call: a missing choice gives way
-        // to the system's speaker and stays saved.
-        let mut open = self.taps.device;
-        self.side.keep(false, now, &mut open, &mut vec![]);
+        // to the system's speaker and stays saved. Each open is answered
+        // before the next look.
+        let mut asked = Vec::new();
+        self.side
+            .keep(false, now, &mut |r| asked.push(r), &mut vec![]);
+        while let Some(r) = asked.pop() {
+            let stream = (self.taps.device)(r.device.as_deref(), r.failed);
+            self.side
+                .opened(r.ticket, stream, now, &mut |r| asked.push(r), &mut vec![]);
+        }
         // With no device nothing takes the taps: they wait, and a clip
         // waiting too long fails as a dead speaker should.
         if let Some(out) = &mut self.side.stream {
