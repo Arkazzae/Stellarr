@@ -38,25 +38,55 @@ impl Source {
     }
 }
 
-fn command() -> ResultWire<Command> {
-    let program = if let Some(path) = env::var_os("STELLARR_FFMPEG") {
-        PathBuf::from(path)
-    } else if cfg!(windows) {
-        PathBuf::from(env::var_os("ProgramFiles").ok_or(ERROR)?).join(r"ffmpeg\bin\ffmpeg.exe")
-    } else {
-        [
-            "/usr/bin/ffmpeg",
-            "/usr/local/bin/ffmpeg",
-            "/opt/homebrew/bin/ffmpeg",
-        ]
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|p| p.is_file())
-        .ok_or(ERROR)?
-    };
-    if !program.is_absolute() || !program.is_file() {
-        return Err(ERROR);
+/// Every FFmpeg this client may run, best first: the one shipped beside the
+/// app, then one named by `STELLARR_FFMPEG`, then the system's. A message's
+/// video that the first cannot decode is tried with the next.
+fn programs() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    if let Ok(app) = env::current_exe()
+        && let Some(dir) = app.parent()
+    {
+        found.push(dir.join(if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        }));
     }
+    if let Some(path) = env::var_os("STELLARR_FFMPEG") {
+        found.push(PathBuf::from(path));
+    }
+    if cfg!(windows) {
+        if let Some(dir) = env::var_os("ProgramFiles") {
+            found.push(PathBuf::from(dir).join(r"ffmpeg\bin\ffmpeg.exe"));
+        }
+    } else {
+        found.extend(
+            [
+                "/usr/bin/ffmpeg",
+                "/usr/local/bin/ffmpeg",
+                "/opt/homebrew/bin/ffmpeg",
+            ]
+            .map(PathBuf::from),
+        );
+    }
+    let mut programs: Vec<PathBuf> = Vec::new();
+    for program in found {
+        if program.is_absolute() && program.is_file() && !programs.contains(&program) {
+            programs.push(program);
+        }
+    }
+    programs
+}
+
+/// The first FFmpeg of [`programs`].
+fn command() -> ResultWire<Command> {
+    let program = programs().into_iter().next().ok_or(ERROR)?;
+    Ok(command_at(&program))
+}
+
+/// `program` with the options every run here shares: no console window, no
+/// report file, no input from the terminal, errors only.
+fn command_at(program: &std::path::Path) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
@@ -75,7 +105,7 @@ fn command() -> ResultWire<Command> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    Ok(cmd)
+    cmd
 }
 
 // A UI stop can close the device even if the network task is stuck in a

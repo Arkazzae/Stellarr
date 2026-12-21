@@ -1,8 +1,9 @@
 //! Videos, voice notes and sound files that play where they sit in a
 //! message, as on the web. A press of play fetches the file; nothing is
 //! downloaded before. Sound decodes here, without FFmpeg, for Opus in Ogg
-//! or WebM, WAV, MP3, AAC and Vorbis; a video needs FFmpeg, as the call's
-//! pictures do. Several may play at once, as on the web.
+//! or WebM, WAV, MP3, AAC and Vorbis; a video plays through the FFmpeg
+//! shipped with the app, as the call's pictures do, or the system's for a
+//! codec only that one reads. Several may play at once, as on the web.
 pub mod fetch;
 pub mod peaks;
 pub mod playback;
@@ -222,7 +223,14 @@ impl Clip {
                 self.awaiting = matches!(engine, Engine::Video(_));
                 self.engine = Some(engine);
             }
-            Err(_) => self.state.error(),
+            Err(e) => self.failed(e),
+        }
+    }
+    fn failed(&mut self, error: &str) {
+        if error == clip::UNSUPPORTED {
+            self.state.unsupported()
+        } else {
+            self.state.error()
         }
     }
     /// Follows the engine: where it is, the newest picture, the end or a
@@ -266,10 +274,10 @@ impl Clip {
                 self.state.ended();
                 return true;
             }
-            Some(Err(_)) => {
+            Some(Err(e)) => {
                 self.engine = None;
                 self.awaiting = false;
-                self.state.error();
+                self.failed(e);
                 return true;
             }
             None => {}

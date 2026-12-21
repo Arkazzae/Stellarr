@@ -1886,6 +1886,7 @@
     "attachment.timeOfTotal": "{current} z {duration}",
     "attachment.download": "Pobierz {name}",
     "attachment.cannotPlay": "Nie można odtworzyć {name}",
+    "attachment.formatUnsupported": "Aplikacja nie obsługuje formatu tego wideo. Pobierz plik, aby obejrzeć je w innym programie.",
     "attachment.fullscreenUnavailable": "Pełny ekran jest niedostępny.",
     "attachment.playbackError": "Błąd odtwarzania",
     "attachment.file": "Załącznik {name}",

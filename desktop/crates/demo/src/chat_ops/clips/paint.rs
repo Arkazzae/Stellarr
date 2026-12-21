@@ -364,27 +364,38 @@ impl ChatScene {
             self.draw_preview_image(s, &path, stage, true);
         }
         let name = spoken_name(f);
-        if state.is_some_and(|s| s.failed) {
+        if let Some(state) = state.filter(|s| s.failed) {
             s.fill(stage, VEIL);
-            let words = tr_fmt!(
-                "Nie można odtworzyć {}",
-                "Cannot play {}",
-                "{} kann nicht wiedergegeben werden",
-                name
-            );
+            // A format no FFmpeg here reads says so and points to the
+            // download, in up to three lines above it.
+            let words = if state.unsupported {
+                web!("attachment.formatUnsupported").to_owned()
+            } else {
+                tr_fmt!(
+                    "Nie można odtworzyć {}",
+                    "Cannot play {}",
+                    "{} kann nicht wiedergegeben werden",
+                    name
+                )
+            };
+            let room = stage.width.saturating_sub(24);
+            let lines: Vec<&str> = wrap(&words, 13, room).take(3).collect();
             let cx = stage.x + stage.width as i32 / 2;
             let cy = stage.y + stage.height as i32 / 2;
+            let top = cy - 16 - 17 * (lines.len() as i32 - 1);
             s.with_clip(
-                Rect::new(stage.x + 12, cy - 18, stage.width.saturating_sub(24), 24),
+                Rect::new(stage.x + 12, top - 2, room, 17 * lines.len() as u32 + 7),
                 |s| {
-                    draw(
-                        s,
-                        cx - width(&words, 13) as i32 / 2,
-                        cy - 16,
-                        &words,
-                        13,
-                        ON_VEIL,
-                    )
+                    for (n, line) in lines.iter().enumerate() {
+                        draw(
+                            s,
+                            cx - width(line, 13) as i32 / 2,
+                            top + 17 * n as i32,
+                            line,
+                            13,
+                            ON_VEIL,
+                        )
+                    }
                 },
             );
             if !full {

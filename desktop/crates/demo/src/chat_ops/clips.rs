@@ -846,6 +846,11 @@ mod access {
             Part::Play | Part::Surface if clip.is_some_and(|c| c.state.failed) => {
                 node.set_disabled();
             }
+            // The card's words on why it does not play, read with the
+            // download that is left.
+            Part::Download if clip.is_some_and(|c| c.state.unsupported) => {
+                node.set_description(web!("attachment.formatUnsupported"));
+            }
             _ => {}
         }
     }

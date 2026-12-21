@@ -1942,6 +1942,7 @@
     "attachment.timeOfTotal": "{current} of {duration}",
     "attachment.download": "Download {name}",
     "attachment.cannotPlay": "Cannot play {name}",
+    "attachment.formatUnsupported": "The app does not support this video's format. Download the file to watch it in another player.",
     "attachment.fullscreenUnavailable": "Fullscreen is unavailable.",
     "attachment.playbackError": "Playback error",
     "attachment.file": "Attachment {name}",

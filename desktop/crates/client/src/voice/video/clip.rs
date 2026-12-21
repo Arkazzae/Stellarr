@@ -2,7 +2,11 @@
 //! one process for the pictures and one for the sound, both from the same
 //! point of the file. The pictures keep their own clock, started when the
 //! first one arrives, and the sound goes out on the clips' route.
-use super::command;
+//!
+//! The FFmpeg shipped with the app reads the codecs the web plays. A file
+//! it has no decoder for, such as HEVC, is tried with the system's FFmpeg
+//! when there is one, and is otherwise offered as a file to download.
+use super::{command, command_at, programs};
 use crate::voice::audio::player::{Feed, Route, UNREADABLE};
 use std::{
     io::{BufRead, BufReader, Read},
@@ -10,6 +14,7 @@ use std::{
     process::{Child, Stdio},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
     thread,
@@ -25,6 +30,9 @@ pub const RATE: f64 = 30.;
 pub const SIDE: u32 = 960;
 /// How long the first picture may take.
 const FIRST: Duration = Duration::from_secs(15);
+/// What a video reports when no FFmpeg here decodes it: none knows its
+/// codec or its container. It stays a file to download.
+pub const UNSUPPORTED: &str = "Ten format wideo nie jest obsługiwany.";
 
 /// One picture of the file, `at` seconds in.
 pub struct Picture {
@@ -122,6 +130,15 @@ pub struct Player {
     pictures_done: bool,
     started: Instant,
     duration: Arc<Mutex<Option<f64>>>,
+    /// The FFmpeg reading the file, then those left to try after it.
+    programs: Vec<PathBuf>,
+    /// FFmpeg said it has no decoder for the file, or does not know its
+    /// container.
+    refused: Arc<AtomicBool>,
+    from: f64,
+    route: Option<Route>,
+    /// The sound's level as `f32` bits, for the next FFmpeg.
+    level: AtomicU32,
 }
 
 impl Player {
@@ -133,10 +150,20 @@ impl Player {
         route: Option<Route>,
         level: f32,
     ) -> ResultWire<Self> {
+        Self::launch(file, from.max(0.), route, level, programs())
+    }
+    /// Starts the first of `programs` on the file; the rest wait in case it
+    /// has no decoder for it.
+    fn launch(
+        file: Arc<Spool>,
+        from: f64,
+        route: Option<Route>,
+        level: f32,
+        programs: Vec<PathBuf>,
+    ) -> ResultWire<Self> {
         let path = file.path().to_path_buf();
-        let from = from.max(0.);
         let start = format!("{from:.3}");
-        let mut cmd = command()?;
+        let mut cmd = command_at(programs.first().ok_or(super::ERROR)?);
         cmd.stderr(Stdio::piped()).args([
             // Info for the length line, which the error level leaves out.
             "-loglevel",
@@ -175,13 +202,17 @@ impl Player {
         let stderr = child.stderr.take().ok_or(super::ERROR)?;
         let process = Process(Some(child));
         let duration = Arc::new(Mutex::new(None));
-        let found = duration.clone();
-        thread::Builder::new()
+        let refused = Arc::new(AtomicBool::new(false));
+        let (found, said) = (duration.clone(), refused.clone());
+        let log = thread::Builder::new()
             .name("media-video-log".into())
             .spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                     if let Some(seconds) = length(&line) {
                         found.lock().unwrap().get_or_insert(seconds);
+                    }
+                    if refusal(&line) {
+                        said.store(true, Ordering::Release);
                     }
                 }
             })
@@ -207,12 +238,21 @@ impl Player {
                         break;
                     }
                 }
+                // The end of the pictures is told only once FFmpeg's last
+                // words are read, so a refusal is known by then. Closing
+                // the pipe first lets an FFmpeg still writing end.
+                drop(reader);
+                let _ = log.join();
+                drop(tx);
             })
             .map_err(|_| super::ERROR)?;
-        let sound = match route {
-            Some(route) => Some(Feed::start(route, from, level, move |feed| {
-                sound(&path, &start, feed)
-            })?),
+        let sound = match route.clone() {
+            Some(route) => {
+                let programs = programs.clone();
+                Some(Feed::start(route, from, level, move |feed| {
+                    sound(&programs, &path, &start, feed)
+                })?)
+            }
             None => None,
         };
         Ok(Self {
@@ -228,6 +268,11 @@ impl Player {
             pictures_done: false,
             started: Instant::now(),
             duration,
+            programs,
+            refused,
+            from,
+            route,
+            level: AtomicU32::new(level.to_bits()),
         })
     }
     pub fn position(&self) -> f64 {
@@ -244,6 +289,7 @@ impl Player {
         }
     }
     pub fn level(&self, level: f32) {
+        self.level.store(level.to_bits(), Ordering::Relaxed);
         if let Some(sound) = &self.sound {
             sound.level(level)
         }
@@ -281,7 +327,8 @@ impl Player {
         due
     }
     /// Ended, or failed: a file that gives no picture, a sound route that
-    /// fails, or a first picture that never comes.
+    /// fails, or a first picture that never comes. A file this FFmpeg has
+    /// no decoder for goes to the next one, from the same point.
     pub fn poll(&mut self) -> Option<ResultWire<()>> {
         if let Some(sound) = &mut self.sound
             && !self.sound_done
@@ -294,7 +341,28 @@ impl Player {
         }
         if self.shown == 0 {
             if self.pictures_done {
-                return Some(Err(UNREADABLE));
+                if !self.refused.load(Ordering::Acquire) {
+                    return Some(Err(UNREADABLE));
+                }
+                let rest = self.programs.get(1..).unwrap_or_default().to_vec();
+                if rest.is_empty() {
+                    return Some(Err(UNSUPPORTED));
+                }
+                let next = Self::launch(
+                    self._file.clone(),
+                    self.from,
+                    self.route.clone(),
+                    f32::from_bits(self.level.load(Ordering::Relaxed)),
+                    rest,
+                );
+                let Ok(mut next) = next else {
+                    return Some(Err(UNSUPPORTED));
+                };
+                if self.paused {
+                    next.pause(true);
+                }
+                *self = next;
+                return None;
             }
             if self.started.elapsed() > FIRST {
                 return Some(Err(UNREADABLE));
@@ -305,25 +373,59 @@ impl Player {
     }
 }
 
-/// The sound of the file from `start`, mono at 48 kHz. A file without
-/// sound gives none, which is not an error.
+/// The sound of the file from `start`, mono at 48 kHz, from the first of
+/// `programs` that has a decoder for it. A file without sound, or with
+/// sound none of them decodes, gives none, which is not an error.
 fn sound(
+    programs: &[PathBuf],
     path: &Path,
     start: &str,
     feed: &mut dyn FnMut(&[f32]) -> ResultWire<()>,
 ) -> ResultWire<()> {
-    let mut cmd = command()?;
-    cmd.args(["-threads", "1", "-ss", start, "-i"])
-        .arg(path)
-        .args([
-            "-map", "0:a:0?", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "48000", "-f", "f32le",
-            "pipe:1",
-        ]);
-    let mut child = cmd.spawn().map_err(|_| super::ERROR)?;
-    let mut out = child.stdout.take().ok_or(super::ERROR)?;
-    let _process = Process(Some(child));
+    for program in programs {
+        let mut cmd = command_at(program);
+        cmd.stderr(Stdio::piped())
+            .args(["-threads", "1", "-ss", start, "-i"])
+            .arg(path)
+            .args([
+                "-map", "0:a:0?", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "48000", "-f", "f32le",
+                "pipe:1",
+            ]);
+        let mut child = cmd.spawn().map_err(|_| super::ERROR)?;
+        let mut out = child.stdout.take().ok_or(super::ERROR)?;
+        let stderr = child.stderr.take().ok_or(super::ERROR)?;
+        let process = Process(Some(child));
+        let refused = Arc::new(AtomicBool::new(false));
+        let said = refused.clone();
+        let log = thread::Builder::new()
+            .name("media-sound-log".into())
+            .spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if refusal(&line) {
+                        said.store(true, Ordering::Release);
+                    }
+                }
+            })
+            .map_err(|_| super::ERROR)?;
+        let heard = samples_of(&mut out, feed)?;
+        drop((out, process));
+        let _ = log.join();
+        if heard || !refused.load(Ordering::Acquire) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Feeds what `out` gives as 32-bit samples until it ends; true when there
+/// was any.
+fn samples_of(
+    out: &mut impl Read,
+    feed: &mut dyn FnMut(&[f32]) -> ResultWire<()>,
+) -> ResultWire<bool> {
     let mut bytes = vec![0u8; 4 * crate::voice::audio::N];
     let mut samples = Vec::with_capacity(crate::voice::audio::N);
+    let mut heard = false;
     loop {
         let mut filled = 0;
         while filled < bytes.len() {
@@ -344,12 +446,22 @@ fn sound(
                 .map(|x| if x.is_finite() { x } else { 0. }),
         );
         if !samples.is_empty() {
+            heard = true;
             feed(&samples)?;
         }
         if filled < bytes.len() {
-            return Ok(());
+            return Ok(heard);
         }
     }
+}
+
+/// FFmpeg saying it has no decoder for a stream of the file, or does not
+/// know the file's container, in the words of FFmpeg 6.1 and later and of
+/// the releases before.
+fn refusal(line: &str) -> bool {
+    line.contains("no decoder found for")
+        || (line.contains("Decoder (codec") && line.contains("not found"))
+        || (line.contains("Error opening input") && line.contains("Invalid data found"))
 }
 
 /// `Duration: 00:01:02.50` in FFmpeg's description of its input.
@@ -407,9 +519,10 @@ pub fn ffmpeg_available() -> bool {
     command().is_ok()
 }
 
-/// Writes a short test video to `dir`: moving colour with a tone.
+/// Writes a short test video to `dir`: moving colour with a tone, as VP8
+/// and PCM in Matroska, which the FFmpeg shipped with the app can write.
 pub fn synthetic(dir: &Path, seconds: u32) -> ResultWire<PathBuf> {
-    let path = dir.join(format!("synthetic-{}.mp4", crate::new_message_id()));
+    let path = dir.join(format!("synthetic-{}.mkv", crate::new_message_id()));
     let mut cmd = command()?;
     cmd.args([
         "-f",
@@ -423,6 +536,16 @@ pub fn synthetic(dir: &Path, seconds: u32) -> ResultWire<PathBuf> {
         "-shortest",
         "-pix_fmt",
         "yuv420p",
+        "-c:v",
+        "libvpx",
+        "-deadline",
+        "realtime",
+        "-cpu-used",
+        "8",
+        "-b:v",
+        "400k",
+        "-c:a",
+        "pcm_s16le",
     ])
     .arg(&path);
     let status = cmd.status().map_err(|_| super::ERROR)?;
@@ -463,6 +586,112 @@ mod tests {
         );
         assert_eq!(length("  Duration: N/A, start: 0.000000"), None);
         assert_eq!(length("Stream #0:0: Video: h264"), None);
+    }
+
+    #[test]
+    fn ffmpeg_refusing_a_codec_or_container_is_told_from_other_failures() {
+        for line in [
+            "[vist#0:0/hevc @ 0x55d1] Decoding requested, but no decoder found for: hevc",
+            "Decoder (codec hevc) not found for input stream #0:0",
+            "[in#0 @ 0x55d1] Error opening input: Invalid data found when processing input",
+        ] {
+            assert!(refusal(line), "{line}");
+        }
+        for line in [
+            "[in#0 @ 0x55d1] Error opening input: No such file or directory",
+            "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x55d1] moov atom not found",
+            "Stream map '0:v:0' matches no streams.",
+            "  Duration: 00:00:02.00, start: 0.000000, bitrate: 1 kb/s",
+        ] {
+            assert!(!refusal(line), "{line}");
+        }
+    }
+
+    /// A stand-in FFmpeg that says `words` on its error output and gives
+    /// nothing.
+    #[cfg(unix)]
+    fn stand_in(words: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("ffmpeg-{}", crate::new_message_id()));
+        std::fs::write(&path, format!("#!/bin/sh\necho '{words}' >&2\nexit 1\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // A child another test starts meanwhile holds the file open for
+        // writing until it runs its own program; the first run waits it out.
+        let started = Instant::now();
+        while let Err(e) = std::process::Command::new(&path)
+            .stderr(Stdio::null())
+            .status()
+        {
+            assert!(e.raw_os_error() == Some(26), "{e}");
+            assert!(started.elapsed() < Duration::from_secs(5), "{e}");
+            thread::sleep(Duration::from_millis(5));
+        }
+        path
+    }
+
+    #[cfg(unix)]
+    fn ending(player: &mut Player) -> ResultWire<()> {
+        let started = Instant::now();
+        loop {
+            assert!(started.elapsed() < Duration::from_secs(20), "no end");
+            let _ = player.picture();
+            if let Some(result) = player.poll() {
+                return result;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_no_ffmpeg_here_decodes_is_unsupported_not_unreadable() {
+        let refusing =
+            stand_in("[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc");
+        let broken = stand_in("[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] moov atom not found");
+        let file = Arc::new(Spool::create().unwrap().0);
+        for (programs, result) in [
+            (vec![refusing.clone()], UNSUPPORTED),
+            (vec![refusing.clone(), refusing.clone()], UNSUPPORTED),
+            (vec![broken.clone()], UNREADABLE),
+            // The system's FFmpeg knows the codec, but the file is broken.
+            (vec![refusing.clone(), broken.clone()], UNREADABLE),
+        ] {
+            let mut player = Player::launch(file.clone(), 0., None, 1., programs).unwrap();
+            assert_eq!(ending(&mut player), Err(result));
+            assert!(player.picture().is_none());
+        }
+        for program in [refusing, broken] {
+            let _ = std::fs::remove_file(program);
+        }
+    }
+
+    /// Needs FFmpeg, which the test machine lacks; CI has it.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "optional system FFmpeg; synthetic file only"]
+    fn a_file_the_shipped_ffmpeg_refuses_plays_on_the_next() {
+        let refusing =
+            stand_in("[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc");
+        let file = Arc::new(Spool::adopt(synthetic(&std::env::temp_dir(), 1).unwrap()));
+        let queue = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let route = Some(Route::Held(queue.clone()));
+        let programs = vec![refusing.clone(), programs()[0].clone()];
+        let mut player = Player::launch(file, 0., route, 1., programs).unwrap();
+        let (mut pictures, mut heard) = (0, 0);
+        let started = Instant::now();
+        let ended = loop {
+            assert!(started.elapsed() < Duration::from_secs(20), "no end");
+            pictures += usize::from(player.picture().is_some());
+            heard += queue.lock().unwrap().drain(..).count();
+            if let Some(result) = player.poll() {
+                break result;
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(ended, Ok(()));
+        assert!(pictures > 10, "{pictures} pictures");
+        assert!(heard > 24_000, "{heard} samples");
+        let _ = std::fs::remove_file(refusing);
     }
 
     #[test]

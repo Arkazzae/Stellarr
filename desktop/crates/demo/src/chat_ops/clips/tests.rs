@@ -500,6 +500,42 @@ fn readers_hear_the_web_names_and_slider_values() {
     assert_eq!(slider.value(), Some("0:00 z 0:19"));
 }
 
+#[test]
+fn a_video_no_ffmpeg_here_reads_says_so_and_keeps_the_download() {
+    let mut c = scene(1280, 800);
+    held(&mut c);
+    post(&mut c, vec![vec![video("v", 1920, 1080, 12.)]]);
+    press(&mut c, 0, 0, Part::Play);
+    c.take_action();
+    c.clips
+        .players
+        .get_mut("v")
+        .unwrap()
+        .clip
+        .state
+        .unsupported();
+    let parts: Vec<Part> = c
+        .clip_controls(0)
+        .into_iter()
+        .map(|(k, _)| match k {
+            Control::Clip(_, _, p) => p,
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(parts, vec![Part::Download]);
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    let labels: Vec<_> = tree.items.iter().map(|i| i.node.label()).collect();
+    let download = tree
+        .items
+        .iter()
+        .find(|i| i.node.label().is_some_and(|l| l.starts_with("Pobierz")))
+        .unwrap_or_else(|| panic!("no download in {labels:?}"));
+    assert_eq!(
+        download.node.description(),
+        Some(web!("attachment.formatUnsupported"))
+    );
+}
+
 /// A picture as a video would give it.
 fn picture(w: u32, h: u32) -> Picture {
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);

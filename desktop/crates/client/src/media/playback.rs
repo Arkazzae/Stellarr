@@ -30,6 +30,10 @@ pub struct Playback {
     /// This file cannot be played here. The web disables its play button
     /// and names the file as one it cannot play.
     pub failed: bool,
+    /// It failed because no FFmpeg here decodes its format, such as HEVC
+    /// without a system FFmpeg that reads it: offered as a file to watch
+    /// elsewhere.
+    pub unsupported: bool,
     /// Play was pressed and the file is on its way.
     pub loading: bool,
     /// The last fetch failed. Play stays available for another attempt.
@@ -45,6 +49,7 @@ impl Default for Playback {
             volume: 1.,
             muted: false,
             failed: false,
+            unsupported: false,
             loading: false,
             fetch_failed: false,
         }
@@ -119,6 +124,11 @@ impl Playback {
         self.playing = false;
         self.loading = false;
         self.failed = true;
+    }
+    /// A failure for want of a decoder rather than a broken file.
+    pub fn unsupported(&mut self) {
+        self.error();
+        self.unsupported = true;
     }
     pub fn learn_duration(&mut self, seconds: f64) {
         if seconds.is_finite() && seconds > 0. {
@@ -206,10 +216,16 @@ mod tests {
         assert_eq!((p.playing, p.position), (false, 0.));
         assert_eq!(p.toggle(true), Step::Play(0.));
         p.error();
-        assert!(p.failed && !p.playing);
+        assert!(p.failed && !p.playing && !p.unsupported);
         assert_eq!(p.toggle(true), Step::Stay);
         assert_eq!(p.seek(1.), Step::Stay);
         assert!(!p.seekable());
+        let mut p = Playback::new(None);
+        p.toggle(false);
+        p.arrived();
+        p.unsupported();
+        assert!(p.failed && p.unsupported && !p.playing);
+        assert_eq!(p.toggle(true), Step::Stay);
     }
 
     #[test]
