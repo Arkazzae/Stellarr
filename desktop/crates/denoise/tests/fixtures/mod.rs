@@ -1,10 +1,14 @@
 //! The web's voice fixtures (`web/bench/voice/fixtures.ts` and `dsp.ts`),
-//! rebuilt here sample for sample, for the ones the suppressor records use.
+//! rebuilt here sample for sample, for the ones the suppressor and capture
+//! records use.
 //!
 //! The arithmetic follows the TypeScript step by step: numbers are f64, a
 //! Float32Array store rounds to f32, operations keep their order, the random
 //! source is drawn in the same order, and `js_round` is `Math.round`. The
 //! records' input digests say whether a fixture came out as the web's did.
+//!
+//! Two test files share this module, and each uses only part of it.
+#![allow(dead_code)]
 
 use std::f64::consts::PI;
 
@@ -297,7 +301,6 @@ fn pick_onset(rng: &mut Rng) -> Onset {
 struct Tracks {
     length: usize,
     voiced: Vec<f64>,
-    /// No fixture here whispers; the track stays because the render reads it.
     whispered: Vec<f64>,
     frication: Vec<f64>,
     frication_hz: Vec<f64>,
@@ -312,6 +315,7 @@ struct Tracks {
 #[derive(Clone, Copy)]
 enum Track {
     Voiced,
+    Whispered,
     Frication,
     FricationHz,
     FricationBw,
@@ -339,6 +343,7 @@ impl Tracks {
     fn track(&mut self, track: Track) -> &mut Vec<f64> {
         match track {
             Track::Voiced => &mut self.voiced,
+            Track::Whispered => &mut self.whispered,
             Track::Frication => &mut self.frication,
             Track::FricationHz => &mut self.frication_hz,
             Track::FricationBw => &mut self.frication_bw,
@@ -418,11 +423,37 @@ struct Syllable {
     accent: bool,
 }
 
-/// Lays out phrases of words of syllables on the control tracks.
-fn speak(rng: &mut Rng, voice: &Voice, phrases: &[Phrase], length_ms: usize) -> Tracks {
+/// Where a word or a phrase sits, in ms.
+#[derive(Clone, Copy)]
+struct Span {
+    start_ms: f64,
+    end_ms: f64,
+}
+
+struct Spoken {
+    tracks: Tracks,
+    words: Vec<Span>,
+    phrases: Vec<Span>,
+}
+
+/// Lays out phrases of words of syllables on the control tracks. `whisper`
+/// sends the excitation through noise instead of the vocal folds.
+fn speak(
+    rng: &mut Rng,
+    voice: &Voice,
+    phrases: &[Phrase],
+    length_ms: usize,
+    whisper: bool,
+) -> Spoken {
     let mut tracks = Tracks::new(length_ms);
+    let mut words = Vec::new();
+    let mut spans = Vec::new();
     let length = length_ms as f64;
-    let amplitude = Track::Voiced;
+    let amplitude = if whisper {
+        Track::Whispered
+    } else {
+        Track::Voiced
+    };
     let scale = voice.formant_scale;
 
     let mut previous_end = 0.0;
@@ -433,6 +464,7 @@ fn speak(rng: &mut Rng, voice: &Voice, phrases: &[Phrase], length_ms: usize) -> 
         let mut syllables: Vec<Syllable> = Vec::new();
         for word in 0..phrase.words {
             let count = 1 + (rng.uniform() * 3.0).floor() as usize;
+            let word_start = cursor;
             for syllable in 0..count {
                 let last = word == phrase.words - 1 && syllable == count - 1;
                 let onset = pick_onset(rng);
@@ -504,10 +536,18 @@ fn speak(rng: &mut Rng, voice: &Voice, phrases: &[Phrase], length_ms: usize) -> 
                 });
                 cursor = vowel_start + length - 10.0;
             }
+            words.push(Span {
+                start_ms: word_start,
+                end_ms: cursor + 10.0,
+            });
             if word < phrase.words - 1 {
                 cursor += rng.between(40.0, 140.0);
             }
         }
+        spans.push(Span {
+            start_ms: start_at,
+            end_ms: cursor + 10.0,
+        });
         previous_end = cursor + 10.0;
 
         // A falling pitch line over the phrase, an accent hat on accented
@@ -539,7 +579,11 @@ fn speak(rng: &mut Rng, voice: &Voice, phrases: &[Phrase], length_ms: usize) -> 
             }
         }
     }
-    tracks
+    Spoken {
+        tracks,
+        words,
+        phrases: spans,
+    }
 }
 
 fn poly_blep(phase: f64, step: f64) -> f64 {
@@ -605,14 +649,31 @@ fn render(rng: &mut Rng, voice: &Voice, tracks: &Tracks, samples: usize) -> Vec<
     out
 }
 
-fn speech(seed: u32, voice: &Voice, phrases: &[Phrase], seconds: f64, level_db: f64) -> Vec<f32> {
+struct Speech {
+    samples: Vec<f32>,
+    words: Vec<Span>,
+    phrases: Vec<Span>,
+}
+
+fn speech(
+    seed: u32,
+    voice: &Voice,
+    phrases: &[Phrase],
+    seconds: f64,
+    level_db: f64,
+    whisper: bool,
+) -> Speech {
     let mut rng = Rng::new(seed);
     let length_ms = js_round(seconds * 1000.0) as usize;
-    let tracks = speak(&mut rng, voice, phrases, length_ms);
-    set_active_level(
-        render(&mut rng, voice, &tracks, samples_of(seconds)),
-        level_db,
-    )
+    let spoken = speak(&mut rng, voice, phrases, length_ms, whisper);
+    Speech {
+        samples: set_active_level(
+            render(&mut rng, voice, &spoken.tracks, samples_of(seconds)),
+            level_db,
+        ),
+        words: spoken.words,
+        phrases: spoken.phrases,
+    }
 }
 
 // ---- the rest of the room ----
@@ -642,17 +703,19 @@ fn fan(seed: u32, samples: usize, level_db: f64) -> Vec<f32> {
     set_rms_level(out, level_db)
 }
 
+/// Mains hum from a ground loop: 50 Hz and its harmonics, 100 Hz strongest.
+const MAINS_HUM: (f64, &[f64]) = (50.0, &[0.3, 1.0, 0.25, 0.45, 0.12, 0.18, 0.06, 0.08]);
 /// A transformer's buzz: 100 Hz and its harmonics, nothing at 50 Hz.
-fn buzz(samples: usize, level_db: f64) -> Vec<f32> {
-    const FUNDAMENTAL: f64 = 100.0;
-    const HARMONICS: [f64; 6] = [1.0, 0.5, 0.35, 0.2, 0.15, 0.1];
+const BUZZ: (f64, &[f64]) = (100.0, &[1.0, 0.5, 0.35, 0.2, 0.15, 0.1]);
+
+fn hum((fundamental, harmonics): (f64, &[f64]), samples: usize, level_db: f64) -> Vec<f32> {
     let out = (0..samples)
         .map(|i| {
             let mut value = 0.0;
-            for (k, harmonic) in HARMONICS.iter().enumerate() {
+            for (k, harmonic) in harmonics.iter().enumerate() {
                 let k = k as f64;
                 value += harmonic
-                    * ((2.0 * PI * FUNDAMENTAL * (k + 1.0) * i as f64) / SAMPLE_RATE + k * 0.7)
+                    * ((2.0 * PI * fundamental * (k + 1.0) * i as f64) / SAMPLE_RATE + k * 0.7)
                         .sin();
             }
             value as f32
@@ -710,9 +773,86 @@ fn typing(seed: u32, target: &mut [f32], from_ms: f64, to_ms: f64, peak_db: f64)
     }
 }
 
+/// One chew: a cloud of crackles and a wet low squelch, 180-320 ms.
+fn chew(rng: &mut Rng, level_db: f64) -> Vec<f32> {
+    let length = js_round(rng.between(180.0, 320.0) * MS) as usize;
+    let mut out = vec![0.0f32; length];
+    let mut crackle = Resonator::new(rng.between(1600.0, 4200.0), 500.0);
+    let mut body = Resonator::new(rng.between(350.0, 700.0), 250.0);
+    let mut squelch = OnePole::new(600.0);
+    let rate = rng.between(150.0, 400.0) / SAMPLE_RATE;
+    for (i, sample) in out.iter_mut().enumerate() {
+        let envelope = ((PI * i as f64) / length as f64).sin().powf(0.6);
+        let impulse = if rng.uniform() < rate {
+            let gauss = rng.gauss();
+            gauss * (0.3 + 3.0 * rng.uniform().powf(3.0))
+        } else {
+            0.0
+        };
+        let value = crackle.process(impulse) * 2.5
+            + body.process(impulse) * 1.2
+            + squelch.process(rng.gauss()) * 0.4;
+        *sample = (value * envelope) as f32;
+    }
+    let mut out = set_rms_level(out, level_db);
+    // A crackle can have a crest factor no microphone delivers; keep the
+    // loudest one at -3 dBFS.
+    let peak = peak_abs(&out);
+    let ceiling = db_to_gain(-3.0);
+    if peak > ceiling {
+        scale(&mut out, ceiling / peak);
+    }
+    out
+}
+
+/// Chewing from `from_ms` to `to_ms`; `gapless` packs the chews end to end.
+fn chewing(seed: u32, target: &mut [f32], from_ms: f64, to_ms: f64, level_db: f64, gapless: bool) {
+    let mut rng = Rng::new(seed);
+    let mut at = from_ms;
+    while at < to_ms {
+        let level = level_db + rng.between(-3.0, 2.0);
+        let one = chew(&mut rng, level);
+        mix_into(target, &one, js_round(at * MS) as usize);
+        at += if gapless {
+            (one.len() as f64 / MS) * 0.8
+        } else {
+            rng.between(600.0, 800.0)
+        };
+    }
+}
+
+/// An inhale or exhale: band-limited noise under a slow swell.
+fn breath(seed: u32, duration_ms: f64, centre_hz: f64, level_db: f64) -> Vec<f32> {
+    let mut rng = Rng::new(seed);
+    let length = js_round(duration_ms * MS) as usize;
+    let mut band = Resonator::new(centre_hz, 1600.0);
+    let mut tilt = Tilt::new(0.8);
+    let out = (0..length)
+        .map(|i| {
+            let envelope = ((PI * i as f64) / length as f64).sin().powf(2.0);
+            (band.process(tilt.process(rng.gauss())) * envelope) as f32
+        })
+        .collect();
+    set_active_level(out, level_db)
+}
+
+/// FNV-1a over each sample at 24-bit full scale, as the capture records'
+/// `digest` lines are taken (`digest` in dsp.ts).
+pub fn digest(samples: &[f32]) -> String {
+    let mut hash: u32 = 0x811c_9dc5;
+    for &sample in samples {
+        let value = js_round(f64::from(sample) * 8_388_608.0) as i64 as i32;
+        for byte in value.to_le_bytes() {
+            hash ^= u32::from(byte);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+    }
+    format!("{hash:08x}")
+}
+
 // ---- the catalogue ----
 
-/// The fixtures the suppressor records run, by name, as `buildFixture` makes them.
+/// The fixtures the records run, by name, as `buildFixture` makes them.
 pub fn build(name: &str) -> Vec<f32> {
     match name {
         "speech" => {
@@ -730,8 +870,167 @@ pub fn build(name: &str) -> Vec<f32> {
                     words: 3,
                 },
             ];
-            let voice = speech(101, &LOW_VOICE, &phrases, 6.72, -26.0);
+            let voice = speech(101, &LOW_VOICE, &phrases, 6.72, -26.0, false).samples;
             let room = room_tone(102, voice.len(), -70.0);
+            sum(&[&voice, &room])
+        }
+        "talker-quiet" => {
+            let phrases = [
+                Phrase {
+                    gap: 500.0,
+                    words: 4,
+                },
+                Phrase {
+                    gap: 500.0,
+                    words: 3,
+                },
+                Phrase {
+                    gap: 350.0,
+                    words: 3,
+                },
+            ];
+            let voice = speech(201, &HIGH_VOICE, &phrases, 6.4, -44.0, false).samples;
+            let room = room_tone(202, voice.len(), -76.0);
+            sum(&[&voice, &room])
+        }
+        "talker-loud-after-quiet" => {
+            let quiet = speech(
+                301,
+                &LOW_VOICE,
+                &[Phrase {
+                    gap: 400.0,
+                    words: 5,
+                }],
+                4.48,
+                -40.0,
+                false,
+            )
+            .samples;
+            let mut loud = speech(
+                302,
+                &LOW_VOICE,
+                &[Phrase {
+                    gap: 2400.0,
+                    words: 3,
+                }],
+                4.48,
+                -9.0,
+                false,
+            )
+            .samples;
+            // A microphone stops at full scale; the shout stops at -1 dBFS.
+            let ceiling = db_to_gain(-1.0) / peak_abs(&loud);
+            if ceiling < 1.0 {
+                scale(&mut loud, ceiling);
+            }
+            let room = room_tone(303, quiet.len(), -70.0);
+            sum(&[&quiet, &loud, &room])
+        }
+        "whisper" => {
+            let phrases = [
+                Phrase {
+                    gap: 400.0,
+                    words: 2,
+                },
+                Phrase {
+                    gap: 600.0,
+                    words: 2,
+                },
+            ];
+            let voice = speech(401, &LOW_VOICE, &phrases, 3.84, -40.0, true).samples;
+            let room = room_tone(402, voice.len(), -72.0);
+            sum(&[&voice, &room])
+        }
+        "speech-clicks" => {
+            let phrases = [
+                Phrase {
+                    gap: 500.0,
+                    words: 4,
+                },
+                Phrase {
+                    gap: 1100.0,
+                    words: 3,
+                },
+            ];
+            let voice = speech(601, &LOW_VOICE, &phrases, 5.12, -26.0, false);
+            let room = room_tone(602, voice.samples.len(), -70.0);
+            let mut out = sum(&[&voice.samples, &room]);
+            let mut rng = Rng::new(603);
+            let first_word = voice.words[0];
+            let first_phrase = voice.phrases[0];
+            let key = keystroke(&mut rng, -12.0);
+            mix_into(
+                &mut out,
+                &key,
+                js_round((first_word.end_ms + 30.0) * MS) as usize,
+            );
+            let key = keystroke(&mut rng, -12.0);
+            mix_into(
+                &mut out,
+                &key,
+                js_round((first_phrase.end_ms + 150.0) * MS) as usize,
+            );
+            let second_start = voice
+                .phrases
+                .get(1)
+                .map_or(2700.0, |phrase| phrase.start_ms);
+            typing(
+                604,
+                &mut out,
+                first_phrase.end_ms + 700.0,
+                second_start - 250.0,
+                -12.0,
+            );
+            out
+        }
+        "breath-chewing" => {
+            let mut out = room_tone(701, samples_of(3.84), -70.0);
+            let inhale = breath(702, 650.0, 1300.0, -38.0);
+            mix_into(&mut out, &inhale, js_round(250.0 * MS) as usize);
+            chewing(703, &mut out, 1050.0, 3000.0, -18.0, false);
+            let exhale = breath(704, 700.0, 800.0, -40.0);
+            mix_into(&mut out, &exhale, js_round(3080.0 * MS) as usize);
+            out
+        }
+        "speech-crunching" => {
+            let voice = speech(
+                801,
+                &LOW_VOICE,
+                &[Phrase {
+                    gap: 400.0,
+                    words: 3,
+                }],
+                3.84,
+                -24.0,
+                false,
+            );
+            let room = room_tone(802, voice.samples.len(), -70.0);
+            let mut out = sum(&[&voice.samples, &room]);
+            let end = voice.phrases.first().map_or(1500.0, |phrase| phrase.end_ms);
+            chewing(803, &mut out, end, 3800.0, -22.0, true);
+            out
+        }
+        "mains-hum" => {
+            let samples = samples_of(3.84);
+            let mut hum = hum(MAINS_HUM, samples, -36.0);
+            fade_in(
+                &mut hum,
+                js_round(800.0 * MS) as usize,
+                js_round(60.0 * MS) as usize,
+            );
+            let room = room_tone(902, samples, -72.0);
+            sum(&[&hum, &room])
+        }
+        "cold-start" => {
+            let phrases = [
+                Phrase { gap: 0.0, words: 3 },
+                Phrase {
+                    gap: 500.0,
+                    words: 2,
+                },
+            ];
+            let voice = speech(1301, &LOW_VOICE, &phrases, 3.84, -24.0, false).samples;
+            let room = room_tone(1302, voice.len(), -70.0);
             sum(&[&voice, &room])
         }
         "keyboard" => {
@@ -741,7 +1040,7 @@ pub fn build(name: &str) -> Vec<f32> {
         }
         "buzz" => {
             let samples = samples_of(3.84);
-            let mut hum = buzz(samples, -36.0);
+            let mut hum = hum(BUZZ, samples, -36.0);
             fade_in(
                 &mut hum,
                 js_round(800.0 * MS) as usize,
@@ -761,7 +1060,7 @@ pub fn build(name: &str) -> Vec<f32> {
                     words: 3,
                 },
             ];
-            let voice = speech(1001, &LOW_VOICE, &phrases, 5.12, -26.0);
+            let voice = speech(1001, &LOW_VOICE, &phrases, 5.12, -26.0, false).samples;
             let mut noise = fan(1002, voice.len(), -40.0);
             fade_in(
                 &mut noise,
@@ -782,7 +1081,7 @@ pub fn build(name: &str) -> Vec<f32> {
                     words: 2,
                 },
             ];
-            let voice = speech(1501, &LOW_VOICE, &phrases, 4.48, -32.0);
+            let voice = speech(1501, &LOW_VOICE, &phrases, 4.48, -32.0, false).samples;
             let noise = fan(1502, voice.len(), -40.0);
             let room = room_tone(1503, voice.len(), -72.0);
             sum(&[&voice, &noise, &room])
@@ -809,7 +1108,9 @@ pub fn build(name: &str) -> Vec<f32> {
                 }],
                 4.48,
                 -26.0,
-            );
+                false,
+            )
+            .samples;
             let second = speech(
                 1202,
                 &HIGH_VOICE,
@@ -819,7 +1120,9 @@ pub fn build(name: &str) -> Vec<f32> {
                 }],
                 4.48,
                 -8.0,
-            );
+                false,
+            )
+            .samples;
             let room = room_tone(1203, first.len(), -60.0);
             let mut out = sum(&[&room]);
             let drive = db_to_gain(20.0);

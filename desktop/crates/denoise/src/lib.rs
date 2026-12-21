@@ -5,6 +5,11 @@
 //!
 //! Each takes frames of a fixed size at 48 kHz, floats at full scale 1, and
 //! cleans them in place. Framing the stream is the caller's work.
+//!
+//! [`detector`] is the web's speech detector, gate and leveller, which run
+//! after the suppressor.
+
+pub mod detector;
 
 use std::ffi::{c_int, c_void};
 use std::ptr::NonNull;
