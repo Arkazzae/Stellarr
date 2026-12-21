@@ -31,31 +31,12 @@ impl ChatScene {
 }
 
 impl ChatScene {
-    /// Header and channel menu: the server's invites.
+    /// Header and channel menu: a new invite link to copy. Someone who
+    /// manages the server without the right to invite gets its invite list
+    /// instead. The drawer gives way to either.
     pub(crate) fn open_server_invites(&mut self) {
-        self.shell.drawer = false;
-        self.tools.show(
-            web!("shell.inviteToServer"),
-            "",
-            vec![moderation::task(
-                web!("common.inviteFriends"),
-                Task::Invites,
-            )],
-        );
-        self.choose(0);
-    }
-    /// The channel's own dialog for managers, notification mutes for members.
-    pub(crate) fn open_channel_settings(&mut self, room: stellarr_client::chat_ops::admin::Room) {
-        self.shell.drawer = false;
-        if self.suggestions.allowed("manageChannels") {
-            self.tools.editor_form(Box::new(admin::Edit::Room(room)));
-        } else if room.kind == "text" {
-            self.tools.show(
-                web!("voiceBar.channelSettings"),
-                "",
-                vec![admin::notices::personal()],
-            );
-            self.choose(0);
+        if self.open_invite() || self.open_server_settings(sheet::Pane::Invites) {
+            self.shell.drawer = false;
         }
     }
     pub(crate) fn confirm_channel_delete(&mut self, room: stellarr_client::chat_ops::admin::Room) {

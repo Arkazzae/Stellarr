@@ -436,6 +436,19 @@ impl ChatScene {
                 Manage => web!("shell.editServer"),
                 Invite => web!("shell.inviteToServer"),
                 RailSettings(None) => web!("channel.create"),
+                RailSettings(Some(i)) => match self.loose_kind(i) {
+                    Some("voice") => web!("shell.createVoiceChannel"),
+                    Some(_) => web!("shell.createTextChannel"),
+                    None => {
+                        item = tr_fmt!(
+                            "Ustawienia sekcji {}",
+                            "{} section settings",
+                            "Einstellungen für den Bereich {}",
+                            self.group(i)
+                        );
+                        &item
+                    }
+                },
                 ChannelCog(_) | VoiceCog(_) => web!("voiceBar.channelSettings"),
                 RailMenu(k) => {
                     let Some(Some(entry)) = self.channel_entries().get(usize::from(k)).copied()

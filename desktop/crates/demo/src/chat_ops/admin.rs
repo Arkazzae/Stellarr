@@ -74,20 +74,6 @@ fn permission_labels() -> [(&'static str, &'static str); 18] {
 }
 
 impl ChatScene {
-    pub(crate) fn create_rail_room(&mut self, kind: &'static str) {
-        self.tools.editor_form(Box::new(Edit::Create(kind)));
-    }
-    pub(crate) fn open_rail_section(&mut self, section: Section) {
-        self.tools.show(
-            web!("srv.audit.f.section"),
-            "",
-            vec![request(
-                tr!("Odśwież", "Refresh", "Aktualisieren"),
-                Request::Access(Access::Arrange(section)),
-            )],
-        );
-        self.choose(0);
-    }
     pub(crate) fn open_account_card(&mut self) {
         self.tools.show(
             web!("settings.group.account"),

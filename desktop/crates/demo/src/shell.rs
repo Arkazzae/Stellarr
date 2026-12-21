@@ -611,14 +611,13 @@ impl ChatScene {
                 let launcher = Rect::new(tile, bottom - 62, 46, 46);
                 list.push((Directory, launcher));
                 self.launcher_controls(launcher, |c, r| list.push((c, r)));
-                if ["manageChannels", "manageServer", "administrator"]
-                    .iter()
-                    .any(|key| self.suggestions.allowed(key))
-                {
+                // As on the web: the pencil for anyone with a settings pane,
+                // the plus for channel managers when sections fill the rail.
+                if self.can_open_server_settings() {
                     list.push((Manage, self.header_button(1)));
-                    if self.create_in_header() {
-                        list.push((RailSettings(None), self.header_button(2)));
-                    }
+                }
+                if self.create_in_header() {
+                    list.push((RailSettings(None), self.header_button(2)));
                 }
                 if self.suggestions.allowed("manageServer") {
                     list.push((Invite, self.header_button(0)));
@@ -1018,8 +1017,7 @@ impl ChatScene {
             Directory => self.toggle_launcher(),
             Launch(k) => self.launch_item_run(k),
             Manage => {
-                self.shell.drawer = false;
-                self.open_admin();
+                self.open_server_settings(chat_ops::sheet::Pane::Overview);
             }
             Invite => self.open_server_invites(),
             ChannelCog(_) | VoiceCog(_) => self.rail_cog(c),

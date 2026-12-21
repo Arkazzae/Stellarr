@@ -197,6 +197,7 @@ fn staff_move_checks_identity_at_release_and_self_uses_join() {
 
 #[test]
 fn section_tools_use_the_visible_section_and_require_manage_channels() {
+    use crate::chat_ops::sheet::{Pane, Scope};
     let mut s = scene();
     assert!(s.empty_section(2));
     assert!(
@@ -214,13 +215,47 @@ fn section_tools_use_the_visible_section_and_require_manage_channels() {
     for event in [Event::Move(r.x + 5, r.y + 5), Event::Down, Event::Up] {
         s.event(event, 0);
     }
-    assert!(
-        matches!(s.take_action(),Some(Action::Chat(0,Op::Admin(Request::Access(admin::access::Action::Arrange(section))))) if section.id=="b")
+    assert_eq!(
+        s.sheet_target(),
+        Some((Scope::Section("b".into()), Pane::Room, "text", None)),
+        "a section's gear opens its settings"
     );
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    // With every channel filed, the header's plus names a text channel.
     let mut s = scene();
     s.composer_permissions(vec!["manageChannels".into()]);
     s.activate(RailSettings(None));
-    assert!(s.tools.is_open());
+    assert_eq!(
+        s.sheet_target(),
+        Some((Scope::NewChannel, Pane::Room, "text", None))
+    );
+    // A loose voice room brings its caption back, and the plus moves there.
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    let mut next = (*s.shell.navigation.as_ref().unwrap().layout).clone();
+    next.rooms[3].section_id = None;
+    s.navigation(Arc::new(next), &["one".into(), "two".into()]);
+    let controls = s.controls();
+    assert!(controls.iter().any(|(c, _)| *c == RailSettings(Some(0))));
+    assert!(controls.iter().all(|(c, _)| *c != RailSettings(None)));
+    let labels = |s: &ChatScene| -> Vec<String> {
+        crate::accessibility::Snapshot::new(1., None, Some(s))
+            .items
+            .iter()
+            .filter_map(|i| i.node.label().map(str::to_owned))
+            .collect()
+    };
+    let names = labels(&s);
+    assert!(names.iter().any(|n| n == "Utwórz kanał głosowy"));
+    assert!(names.iter().any(|n| n == "Ustawienia sekcji b"));
+    s.activate(RailSettings(Some(0)));
+    assert_eq!(
+        s.sheet_target(),
+        Some((Scope::NewChannel, Pane::Room, "voice", None))
+    );
 }
 
 fn carry(s: &mut ChatScene, c: Control) {
@@ -623,6 +658,30 @@ fn channel_menu_drops_items_that_lost_their_permission() {
     // The same position now holds a different entry, so nothing runs.
     s.activate(RailMenu(invite));
     assert!(s.take_action().is_none() && !s.tools.is_open());
+    assert!(s.sheet_target().is_none());
+}
+
+#[test]
+fn channel_menu_settings_open_the_channel_sheet() {
+    use crate::chat_ops::sheet::{Pane, Scope};
+    use menu::Item::*;
+    // A member gets their own notifications for a text channel.
+    let mut s = scene();
+    open_menu(&mut s, Channel(1));
+    s.activate(RailMenu(index_of(&s, Settings)));
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::Channel("two".into()), Pane::Alerts))
+    );
+    // A channel manager starts on the overview, voice rooms included.
+    let mut s = scene();
+    s.composer_permissions(vec!["manageChannels".into()]);
+    open_menu(&mut s, Voice(1));
+    s.activate(RailMenu(index_of(&s, Settings)));
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::Channel("Planowanie".into()), Pane::Room))
+    );
 }
 
 #[test]
@@ -667,6 +726,7 @@ fn channel_menu_closes_on_a_press_outside_and_leaves_occupants_alone() {
 
 #[test]
 fn row_cog_and_header_invite_follow_permissions() {
+    use crate::chat_ops::sheet::{Pane, Scope};
     let mut s = scene();
     s.event(point(&s, Channel(0), 10), 0);
     assert!(
@@ -698,8 +758,12 @@ fn row_cog_and_header_invite_follow_permissions() {
         "the cog sits before the toggle"
     );
     s.activate(ChannelCog(0));
-    assert!(s.tools.is_open());
-    s.tools = Default::default();
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::Channel("one".into()), Pane::Room))
+    );
+    let _ = s.take_action();
+    s.close_server_settings();
     let invite = s
         .controls()
         .into_iter()
@@ -713,12 +777,33 @@ fn row_cog_and_header_invite_follow_permissions() {
         .unwrap()
         .1;
     assert_eq!(invite.x - edit.x, 36);
+    // Without the right to invite, the button opens the invite list.
     s.activate(Invite);
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::Server, Pane::Invites))
+    );
+    let _ = s.take_action();
+    s.close_server_settings();
+    s.composer_permissions(vec![
+        "manageChannels".into(),
+        "manageServer".into(),
+        "createInvite".into(),
+    ]);
+    s.activate(Invite);
+    assert!(s.sheet_target().is_none());
     assert!(matches!(
         s.take_action(),
         Some(Action::Chat(
             0,
-            Op::Moderate(stellarr_client::chat_ops::moderation::Task::Invites)
+            Op::Moderate(stellarr_client::chat_ops::moderation::Task::CreateInvite)
         ))
     ));
+    // The pencil opens the server's settings on the overview.
+    s.tools = Default::default();
+    s.activate(Manage);
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::Server, Pane::Overview))
+    );
 }

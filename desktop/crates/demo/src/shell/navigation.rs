@@ -16,7 +16,7 @@ struct Section {
     key: SectionKey,
     rows: Vec<(Control, usize)>,
 }
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum SectionKey {
     Text,
     Voice,
@@ -203,10 +203,23 @@ impl ChatScene {
             .is_some_and(|g| matches!(g.key, SectionKey::Section(_)))
     }
 
+    /// The kind a loose group's plus creates; none for a section, whose
+    /// button is its gear.
+    pub(crate) fn loose_kind(&self, i: usize) -> Option<&'static str> {
+        match self.shell.navigation.as_ref()?.groups.get(i)?.key {
+            SectionKey::Text => Some("text"),
+            SectionKey::Voice => Some("voice"),
+            SectionKey::Section(_) => None,
+        }
+    }
+
     pub(crate) fn create_in_header(&self) -> bool {
         self.suggestions.allowed("manageChannels") && self.section_heading(0)
     }
 
+    /// A group heading's button: a section's gear opens its settings, the
+    /// plus beside a loose caption names a new channel of that kind, as on
+    /// the web.
     pub(super) fn rail_settings(&mut self, group: Option<usize>) {
         if !self.suggestions.allowed("manageChannels") {
             return;
@@ -214,16 +227,12 @@ impl ChatScene {
         let Some(nav) = &self.shell.navigation else {
             return;
         };
-        let key = group.and_then(|i| nav.groups.get(i)).map(|g| &g.key);
+        let key = group.and_then(|i| nav.groups.get(i)).map(|g| g.key.clone());
         match key {
-            Some(SectionKey::Section(id)) => {
-                if let Some(section) = nav.layout.sections.iter().find(|s| s.id == *id) {
-                    self.open_rail_section(section.clone());
-                }
-            }
-            Some(SectionKey::Voice) => self.create_rail_room("voice"),
-            Some(SectionKey::Text) | None => self.create_rail_room("text"),
-        }
+            Some(SectionKey::Section(id)) => self.open_section_settings(&id),
+            Some(SectionKey::Voice) => self.open_channel_create("voice", None),
+            Some(SectionKey::Text) | None => self.open_channel_create("text", None),
+        };
     }
 
     pub(super) fn section_rows(

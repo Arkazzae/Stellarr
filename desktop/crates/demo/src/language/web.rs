@@ -839,6 +839,8 @@ macro_rules! web {
     ("shell.browsePublic") => { tr!("Przeglądaj publiczne serwery", "Browse public servers", "Durchsuchen Sie öffentliche Server") };
     ("shell.createServer") => { tr!("Utwórz serwer", "Create a server", "Server erstellen") };
     ("shell.createServerNext") => { tr!("Dalej", "Next", "Weiter") };
+    ("shell.createTextChannel") => { tr!("Utwórz kanał tekstowy", "Create text channel", "Textkanal erstellen") };
+    ("shell.createVoiceChannel") => { tr!("Utwórz kanał głosowy", "Create voice channel", "Sprachkanal erstellen") };
     ("shell.editServer") => { tr!("Edytuj serwer", "Edit server", "Server bearbeiten") };
     ("shell.findConversation") => { tr!("Znajdź rozmowę", "Find a conversation", "Gespräch suchen") };
     ("shell.findServers") => { tr!("Znajdź serwery", "Find servers", "Server finden") };

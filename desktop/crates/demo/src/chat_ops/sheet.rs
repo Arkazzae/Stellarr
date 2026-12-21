@@ -389,7 +389,6 @@ impl ChatScene {
     }
     /// The rail header's invite: a new link to copy, for anyone who may
     /// invite. False without that right.
-    #[allow(dead_code, reason = "raised by the rail header's invite button")]
     pub(crate) fn open_invite(&mut self) -> bool {
         if self.live.is_none() || !self.can("createInvite") {
             return false;
@@ -955,4 +954,14 @@ fn wait_first() -> &'static str {
         "Wait for the previous change to finish.",
         "Warte, bis die vorige Änderung fertig ist."
     )
+}
+#[cfg(test)]
+impl ChatScene {
+    /// What the open sheet is on, its pane, and the kind and section of a
+    /// channel being created, for tests outside this module.
+    pub(crate) fn sheet_target(&self) -> Option<(Scope, Pane, &'static str, Option<String>)> {
+        let s = &self.sheet;
+        s.open
+            .then(|| (s.scope.clone(), s.pane, s.kind, s.place.clone()))
+    }
 }

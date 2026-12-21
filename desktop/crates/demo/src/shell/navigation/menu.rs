@@ -425,7 +425,9 @@ impl ChatScene {
                 }
             }
             Item::Unfile => self.submit_channel_section(j, None, layout),
-            Item::Settings => self.open_channel_settings(room),
+            Item::Settings => {
+                self.open_channel_settings(&room.id);
+            }
             Item::Delete => self.confirm_channel_delete(room),
             Item::CopyId => self.action = Some(Action::Copy(room.id)),
         }

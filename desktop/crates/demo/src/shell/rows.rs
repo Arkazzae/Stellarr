@@ -11,13 +11,10 @@ impl ChatScene {
     /// 4 px between them and 12 px to the rail's edge.
     pub(super) fn header_button(&self, slot: u8) -> Rect {
         let end = self.geometry.rail.x + self.geometry.rail.width as i32;
-        let edit = ["manageChannels", "manageServer", "administrator"]
-            .iter()
-            .any(|key| self.suggestions.allowed(key));
         let shown = [
             self.suggestions.allowed("manageServer"),
-            edit,
-            edit && self.create_in_header(),
+            self.can_open_server_settings(),
+            self.create_in_header(),
         ];
         let before = shown[..usize::from(slot)].iter().filter(|&&b| b).count() as i32;
         Rect::new(end - 44 - 36 * before, 10, 32, 32)
@@ -67,7 +64,7 @@ impl ChatScene {
             _ => return,
         };
         if let Some(room) = self.rail_room(row) {
-            self.open_channel_settings(room);
+            self.open_channel_settings(&room.id);
         }
     }
 
