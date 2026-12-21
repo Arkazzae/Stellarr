@@ -124,10 +124,17 @@ impl ChatScene {
     }
     fn dm_grid(&self) -> Grid {
         let a = self.social_area();
-        Grid::new(
-            &self.social,
-            Rect::new(a.x - 14, 0, a.width + 28, (a.bottom + 73).max(0) as u32),
-        )
+        let width = a.width + 28;
+        // The space a grid leaves under itself in an area this wide.
+        let under = if width < 560 { 12 } else { 66 };
+        // It stands on the row, however tall the draft is; on a phone the
+        // sheet takes the row's place.
+        let foot = if self.phone() && under == 12 {
+            self.geometry.h.saturating_sub(self.voice_inset())
+        } else {
+            (self.dm_row(a.x, a.width).base().y + under).max(0) as u32
+        };
+        Grid::new(&self.social, Rect::new(a.x - 14, 0, width, foot))
     }
     pub(super) fn dm_grid_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
         self.dm_grid().buttons
@@ -274,6 +281,45 @@ pub(super) fn dm_rows() -> Vec<stellarr_client::chat_ops::agenda::Scheduled> {
         row("c", None, "pending", 1),
     ]
 }
+/// The grid stands on the message row, which keeps its look and its draft;
+/// the keyboard is the search field's meanwhile.
+#[test]
+fn the_message_row_stays_under_the_emoji_grid() {
+    let mut scene = dm_plain(1280, 800);
+    scene.event(Event::Text("Cześć".into()), 0);
+    let row = |scene: &ChatScene| {
+        let a = scene.social_area();
+        scene.dm_row(a.x, a.width).frame
+    };
+    let (before, pastes) = (row(&scene), scene.dm_pastes());
+    assert!(scene.dm_composing() && pastes);
+    dm_press(&mut scene, Button::Emoji);
+    scene.social_result(View::Emoji(vec![]));
+    assert!(scene.social.extra.open() && scene.dm_composing());
+    assert_eq!(row(&scene), before);
+    assert!(!scene.dm_pastes(), "a paste is for the search");
+    scene.event(Event::Text("serce".into()), 0);
+    assert_eq!(scene.social.field.body, "Cześć");
+    // A tall draft lifts the grid with it; on a phone the grid is a sheet
+    // over the row, and nothing of the row shows under it.
+    for w in [1280, 900, 800, 700, 360] {
+        let mut scene = dm_plain(w, 800);
+        scene.event(Event::Text("Raz\nDwa\nTrzy".into()), 0);
+        let row = row(&scene);
+        assert!(row.height > 90, "{w}: {row:?}");
+        dm_press(&mut scene, Button::Emoji);
+        scene.social_result(View::Emoji(vec![]));
+        let grid = scene.dm_grid().rect;
+        let foot = grid.y + grid.height as i32;
+        if w == 360 {
+            assert!(foot >= row.y + row.height as i32, "{w}");
+        } else {
+            assert_eq!(foot, row.y, "{w}");
+        }
+        assert!(grid.y >= room::HEAD, "{w}");
+    }
+}
+
 #[test]
 fn a_conversation_bar_opens_its_scheduled_messages_in_the_shared_list() {
     use stellarr_client::live::{Page as Read, Read as Ask};

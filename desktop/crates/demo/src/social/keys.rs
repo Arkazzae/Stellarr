@@ -56,6 +56,7 @@ impl ChatScene {
     pub(crate) fn dm_pastes(&self) -> bool {
         let p = &self.social;
         self.dm_composing()
+            && !p.extra.open()
             && !p.pending
             && matches!(p.home.focus, None | Some(Button::Input))
             && !p.home.find

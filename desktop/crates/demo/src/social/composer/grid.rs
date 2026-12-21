@@ -26,7 +26,7 @@ fn headings() -> [&'static str; 12] {
 
 pub(super) struct Grid {
     area: Rect,
-    rect: Rect,
+    pub(super) rect: Rect,
     body: Rect,
     search: Rect,
     foot: Rect,

@@ -37,11 +37,7 @@ impl ChatScene {
     /// username field or a security step.
     pub(super) fn dm_composing(&self) -> bool {
         let p = &self.social;
-        p.conversation.is_some()
-            && p.security.is_none()
-            && !p.extra.open()
-            && !p.code()
-            && p.editable()
+        p.conversation.is_some() && p.security.is_none() && !p.code() && p.editable()
     }
     /// The conversation whose field can schedule: a plain one, outside its
     /// history. An encrypted one cannot hold a message for later.
@@ -149,6 +145,8 @@ impl ChatScene {
     }
     pub(super) fn paint_dm_row(&self, s: &mut Surface, row: &Row) {
         let p = &self.social;
+        // The emoji grid searches with the keyboard while it is open.
+        let keys = !p.extra.open();
         let look = |b: &Button| Look {
             hover: p.hover.as_ref() == Some(b),
             focus: p.home.focus.as_ref() == Some(b),
@@ -158,7 +156,7 @@ impl ChatScene {
             .home
             .focus
             .as_ref()
-            .is_none_or(|b| matches!(b, Button::Input | Button::Submit));
+            .map_or(keys, |b| matches!(b, Button::Input | Button::Submit));
         let bar = Button::ShowScheduled;
         self.paint_dm_waiting(s, row.base(), look(&bar).hover, look(&bar).focus);
         self.paint_box(s, row.frame, within);
@@ -204,7 +202,7 @@ impl ChatScene {
                 }
             });
         }
-        self.paint_draft(s, row.text, &p.field, "", true, None);
+        self.paint_draft(s, row.text, &p.field, "", keys, None);
     }
     /// Web `dm.writeTo`.
     fn dm_hint(&self) -> String {
