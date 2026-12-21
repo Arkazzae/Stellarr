@@ -489,7 +489,18 @@ impl ChatScene {
 
     /// Input while the menu is open. False passes the event on, which closes
     /// the menu first for scrolling, focus loss, drops and a new right click.
+    /// The member menu is in this window: a stage tile's goes with the
+    /// stage to its own window, the others stay in the main one.
+    pub(crate) fn menu_here(&self) -> bool {
+        self.shell.menu.as_ref().is_some_and(|m| {
+            let tile = m.origin == Origin::Tile;
+            tile == self.in_popout() || tile && !self.popped()
+        })
+    }
     pub(crate) fn menu_event(&mut self, e: &Event) -> bool {
+        if !self.menu_here() {
+            return false;
+        }
         let Some(menu) = &self.shell.menu else {
             return false;
         };
@@ -636,6 +647,9 @@ impl ChatScene {
     }
 
     pub(crate) fn paint_menu(&self, s: &mut Surface) {
+        if !self.menu_here() {
+            return;
+        }
         let Some(menu) = &self.shell.menu else { return };
         let Some(l) = self.menu_layout(menu) else {
             return;

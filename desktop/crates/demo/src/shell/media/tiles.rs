@@ -227,6 +227,7 @@ pub(super) fn on_tiles(c: Control) -> bool {
             | ShareVolume
             | SharePreview
             | ShareStop
+            | Pip
             | ScreenFull
             | Strip
     )
@@ -491,6 +492,9 @@ impl ChatScene {
                 } else {
                     web!("voiceBar.fullscreen")
                 };
+                // Picture in picture sits left of full screen, as on the web.
+                let pip = Rect::new(b.x - 38, b.y, 32, 32);
+                out.push((Pip, pip, web!("share.pictureInPicture")));
                 out.push((ScreenFull, b, title));
             }
             if own
@@ -640,6 +644,7 @@ impl ChatScene {
                 ShareVolume,
                 SharePreview,
                 ShareStop,
+                Pip,
                 ScreenFull,
             ]);
         let strip = layout.focused.is_some() || layout.activity.is_some();
@@ -713,6 +718,7 @@ impl ChatScene {
                 Unwatch => "x",
                 SharePreview => "monitor",
                 ShareStop => "stop",
+                Pip => "popout",
                 ScreenFull if full => "collapse",
                 ScreenFull => "expand",
                 Strip if v.strip_hidden() => "caretUp",
@@ -1200,6 +1206,10 @@ impl ChatScene {
     /// its input, scrolls the tiles, and on Escape steps out of a screen's
     /// full screen, then out of a focus.
     pub(crate) fn stage_event(&mut self, event: &Event, now: u64) -> bool {
+        // The stage is in its own window, which takes its input.
+        if self.parked() {
+            return false;
+        }
         if matches!(
             event,
             Event::Move(..)
@@ -1285,6 +1295,11 @@ impl ChatScene {
     /// Tells the controller which tiles are on screen, so their cameras come,
     /// and keeps the focus to what the stage may show.
     pub(crate) fn sync_stage_tiles(&mut self) {
+        // In its own window the stage lays out at that window's size.
+        if self.parked() {
+            self.with_popout(Self::sync_stage_tiles);
+            return;
+        }
         self.keep_tile_menu();
         if !self.stage_panel() {
             return;
@@ -1315,6 +1330,9 @@ impl ChatScene {
 
     /// Fades the chrome, drops ended shares and keeps the clock. True to repaint.
     pub(crate) fn stage_tick(&mut self, now: u64) -> bool {
+        if self.parked() {
+            return self.with_popout(|c| c.stage_tick(now)).unwrap_or(false);
+        }
         self.shell.stage.now = now;
         let Some(v) = self.voice.as_mut() else {
             return false;
@@ -1358,7 +1376,7 @@ impl ChatScene {
     /// share that ended losing its tile, a watch no longer fresh or the
     /// call's clock turning over.
     pub(crate) fn stage_deadline(&self) -> Option<u64> {
-        if !self.stage_panel() {
+        if !self.stage_anywhere() {
             return None;
         }
         let st = &self.shell.stage;
@@ -1864,7 +1882,7 @@ mod tests {
         assert!(
             buttons
                 .iter()
-                .all(|b| matches!(b.0, Grid | Unwatch | ShareVolume | ScreenFull))
+                .all(|b| matches!(b.0, Grid | Unwatch | ShareVolume | Pip | ScreenFull))
         );
         assert_eq!(layout(&scene).area, Rect::new(0, 0, 1280, 800));
         let mut gone = sources(&scene);

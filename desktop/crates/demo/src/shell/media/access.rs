@@ -149,7 +149,7 @@ impl ChatScene {
             return;
         };
         let next = match pressed {
-            Strip | ScreenFull | ShareVolume | SharePreview => self
+            Strip | Pip | ScreenFull | ShareVolume | SharePreview => self
                 .media_buttons()
                 .iter()
                 .any(|b| b.0 == pressed)
@@ -162,6 +162,7 @@ impl ChatScene {
                     ShareVolume,
                     SharePreview,
                     ShareStop,
+                    Pip,
                     ScreenFull,
                     Strip,
                 ]

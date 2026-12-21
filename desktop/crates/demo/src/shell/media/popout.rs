@@ -1,0 +1,703 @@
+//! The stage in a window of its own, as the web's `voiceBar.popOut` opens
+//! one, and a watched screen in a small window over the others, as the
+//! web's `share.pictureInPicture` does. The scene says which windows it
+//! wants in `windows`; the app opens and closes them to match.
+//!
+//! The stage's window is a second view of the same scene. While it is drawn
+//! or takes input, its size, pointer, keyboard ring and open stage stand in
+//! for the main window's, which wait in `Popout`; see `with_popout`. The
+//! main window then holds the room, as with the stage closed.
+use super::*;
+use crate::accessibility::{Item, Snapshot};
+use stellarr_ui::icons::draw as icon;
+
+/// The web's call window: `popup,width=1100,height=760`.
+pub const POPOUT_SIZE: (u32, u32) = (1100, 760);
+/// A picture in picture starts at 16:9, as a browser's does.
+pub const PIP_SIZE: (u32, u32) = (400, 225);
+/// How far in from its edge an undecorated window resizes.
+const EDGE: i32 = 6;
+const VEIL: Color = Color::rgba(9, 9, 11, 191);
+const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
+const ON_VEIL: Color = rgb(244, 244, 245);
+
+pub(crate) struct Popout {
+    geometry: Geometry,
+    media_open: bool,
+    pointer: Option<(i32, i32)>,
+    press: Option<Control>,
+    focus: Focus<Control>,
+    /// Its view is the scene's, and the main window's waits here.
+    pub(crate) active: bool,
+    /// Asked to come to the front.
+    pub(crate) raise: bool,
+    /// Asked to close, once its view is put back.
+    pub(crate) closing: bool,
+    /// The main window's layout is due once its view is back.
+    pub(crate) relayout: bool,
+}
+
+impl Popout {
+    fn new(w: u32, h: u32) -> Self {
+        Self {
+            geometry: Geometry::new(w, h, false, false, false),
+            media_open: true,
+            pointer: None,
+            press: None,
+            focus: Focus::default(),
+            active: false,
+            raise: true,
+            closing: false,
+            relayout: false,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PipView {
+    pointer: Option<(i32, i32)>,
+    w: u32,
+    h: u32,
+}
+
+/// The windows the scene wants besides the main one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Windows {
+    /// The stage's own window.
+    pub popout: bool,
+    /// Bring the stage's window to the front.
+    pub raise: bool,
+    /// A screen over the other windows, by its title.
+    pub pip: Option<String>,
+}
+
+/// An edge or a corner of the picture-in-picture window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
+}
+
+/// What the picture-in-picture window does with an input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PipInput {
+    Nothing,
+    Redraw,
+    /// The window follows the pointer.
+    Move,
+    Resize(Edge),
+}
+
+/// The close button over the picture.
+fn pip_close(w: u32) -> Rect {
+    Rect::new(w as i32 - 40, 8, 32, 32)
+}
+
+fn edge(x: i32, y: i32, w: u32, h: u32) -> Option<Edge> {
+    let (n, s) = (y < EDGE, y >= h as i32 - EDGE);
+    let (west, east) = (x < EDGE, x >= w as i32 - EDGE);
+    Some(match (n, s, west, east) {
+        (true, _, true, _) => Edge::NorthWest,
+        (true, _, _, true) => Edge::NorthEast,
+        (_, true, true, _) => Edge::SouthWest,
+        (_, true, _, true) => Edge::SouthEast,
+        (true, ..) => Edge::North,
+        (_, true, ..) => Edge::South,
+        (_, _, true, _) => Edge::West,
+        (_, _, _, true) => Edge::East,
+        _ => return None,
+    })
+}
+
+impl ChatScene {
+    pub(crate) fn popped(&self) -> bool {
+        self.shell.popout.is_some()
+    }
+    /// The stage's window is the one drawn or taking input.
+    pub(crate) fn in_popout(&self) -> bool {
+        self.shell.popout.as_ref().is_some_and(|p| p.active)
+    }
+    /// The stage is in its own window, and this is the main one.
+    pub(crate) fn parked(&self) -> bool {
+        self.shell.popout.as_ref().is_some_and(|p| !p.active)
+    }
+    /// The stage shows, in this window or in its own.
+    pub(crate) fn stage_anywhere(&self) -> bool {
+        self.stage_panel()
+            || self.shell.popout.as_ref().is_some_and(|p| {
+                !p.active
+                    && p.media_open
+                    && self.shell.sound_page.is_none()
+                    && !self.shell.devices_open
+                    && !self.shell.share_warning
+            })
+    }
+    /// Runs `f` with the stage's window in use. None without one.
+    pub fn with_popout<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        match &self.shell.popout {
+            None => return None,
+            Some(p) if p.active => return Some(f(self)),
+            Some(_) => {}
+        }
+        self.swap_views();
+        let result = f(self);
+        self.swap_views();
+        let p = self.shell.popout.as_mut()?;
+        let (closing, relayout) = (p.closing, std::mem::take(&mut p.relayout));
+        if closing {
+            self.finish_close();
+        }
+        if relayout {
+            self.relayout();
+        }
+        Some(result)
+    }
+    fn swap_views(&mut self) {
+        let Some(p) = self.shell.popout.as_mut() else {
+            return;
+        };
+        p.active = !p.active;
+        std::mem::swap(&mut self.geometry, &mut p.geometry);
+        std::mem::swap(&mut self.pointer, &mut p.pointer);
+        std::mem::swap(&mut self.voice_press, &mut p.press);
+        std::mem::swap(&mut self.focus, &mut p.focus);
+        std::mem::swap(&mut self.shell.media_open, &mut p.media_open);
+    }
+    /// A channel call's stage can have its own window, as on the web. A
+    /// direct call's stays, and so does one an activity holds, which draws
+    /// itself into the main window.
+    pub(super) fn can_pop_out(&self) -> bool {
+        !self.popped()
+            && self.stage_panel()
+            && self.shell.stage.activity.is_none()
+            && self
+                .voice
+                .as_ref()
+                .is_some_and(|v| v.connected && v.current.is_some() && v.direct().is_none())
+    }
+    /// Moves the stage into a window of its own.
+    pub(super) fn pop_out(&mut self) {
+        if !self.can_pop_out() {
+            return;
+        }
+        self.shell.stage_full = false;
+        self.shell.stage.screen_full = false;
+        self.shell.media_focus = None;
+        self.shell.pop.menu = None;
+        self.drop_tile_menu();
+        let (w, h) = POPOUT_SIZE;
+        self.shell.popout = Some(Popout::new(w, h));
+        self.shell.media_open = false;
+        self.voice_press = None;
+        self.sync_stage_tiles();
+    }
+    fn drop_tile_menu(&mut self) {
+        if self
+            .shell
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.origin == crate::roster::Origin::Tile)
+        {
+            self.shell.menu = None;
+        }
+    }
+    /// The stage's window closes. While the call goes on the stage comes
+    /// back to the main window.
+    fn finish_close(&mut self) {
+        let Some(p) = self.shell.popout.take() else {
+            return;
+        };
+        let live = self
+            .voice
+            .as_ref()
+            .is_some_and(|v| v.connected && v.current.is_some());
+        self.shell.media_open |= p.media_open && live;
+        self.shell.stage_full = false;
+        self.shell.stage.screen_full = false;
+        self.shell.media_focus = None;
+        if self.shell.pop.popout {
+            self.shell.pop.menu = None;
+            self.shell.pop.popout = false;
+        }
+        self.drop_tile_menu();
+        self.sync_stage_tiles();
+        // An activity that took the stage back shows in its slot at once.
+        self.place_activity();
+    }
+    /// Its window holds the stage while the channel call goes on with
+    /// the stage open and no activity on it.
+    fn settle_popout(&mut self) {
+        let Some(p) = &self.shell.popout else { return };
+        let keep = p.media_open
+            && self.shell.stage.activity.is_none()
+            && self
+                .voice
+                .as_ref()
+                .is_some_and(|v| v.connected && v.current.is_some() && v.direct().is_none());
+        if !p.active && !keep {
+            self.finish_close();
+        }
+    }
+    /// The windows wanted besides the main one, checked once per turn.
+    pub fn windows(&mut self) -> Windows {
+        self.settle_popout();
+        let raise = self
+            .shell
+            .popout
+            .as_mut()
+            .is_some_and(|p| std::mem::take(&mut p.raise));
+        let pip = self.voice.as_ref().and_then(|v| {
+            let t = v.pinned()?;
+            Some(format!(
+                "{} · {}",
+                web!("share.pictureInPicture"),
+                self.tile_name(v, t)
+            ))
+        });
+        Windows {
+            popout: self.popped(),
+            raise,
+            pip,
+        }
+    }
+
+    pub fn popout_resize(&mut self, w: u32, h: u32) {
+        let (w, h) = (w.max(320), h.max(300));
+        self.with_popout(|c| {
+            if (c.geometry.w, c.geometry.h) != (w, h) {
+                c.geometry = Geometry::new(w, h, false, false, false);
+            }
+            c.sync_stage_tiles();
+        });
+    }
+    /// An input in the stage's window: its member menu, the stage, then the
+    /// call's controls, as the main window's reach them.
+    pub fn popout_event(&mut self, event: Event, now: u64) -> bool {
+        self.with_popout(|c| {
+            c.menu_event(&event) || c.stage_event(&event, now) || c.voice_event(&event)
+        })
+        .unwrap_or(false)
+    }
+    pub fn draw_popout(&mut self, s: &mut Surface) {
+        self.with_popout(|c| {
+            s.with_palette(c.appearance.colors, |s| {
+                s.clear(CANVAS);
+                c.paint_media(s);
+                c.paint_menu(s);
+            })
+        });
+    }
+    pub fn popout_cursor(&mut self) -> Cursor {
+        self.with_popout(|c| c.voice_overlay_hit().is_some())
+            .map_or(Cursor::Default, |hot| {
+                if hot {
+                    Cursor::Pointer
+                } else {
+                    Cursor::Default
+                }
+            })
+    }
+    /// Whether the stage's window is hidden, and its scale.
+    pub fn popout_visibility(&mut self, hidden: bool, scale: f64) {
+        self.with_popout(|c| c.stage_visibility(hidden, scale));
+    }
+    /// The stage's window goes full screen for the stage or a screen on it.
+    pub fn popout_fullscreen(&mut self) -> bool {
+        self.with_popout(|c| c.stage_fullscreen()).unwrap_or(false)
+    }
+    /// When the stage's window next changes on its own: its clock, its
+    /// controls going idle, an ended stream's note.
+    pub fn popout_deadline(&self) -> Option<u64> {
+        self.parked().then(|| self.stage_deadline()).flatten()
+    }
+    /// The stage's window was closed; the stage comes back.
+    pub fn popout_closed(&mut self) {
+        if let Some(p) = self.shell.popout.as_mut() {
+            p.closing = true;
+        }
+        self.settle_closing();
+    }
+    fn settle_closing(&mut self) {
+        if self
+            .shell
+            .popout
+            .as_ref()
+            .is_some_and(|p| p.closing && !p.active)
+        {
+            self.finish_close();
+        }
+    }
+    pub fn popout_snapshot(&mut self, scale: f64) -> Snapshot {
+        self.with_popout(|c| Snapshot::new(scale, None, Some(&*c)))
+            .unwrap_or_else(|| Snapshot::new(scale, None, None))
+    }
+    pub fn popout_focus_item(&mut self, item: &Item) -> bool {
+        self.with_popout(|c| item.focus(None, Some(c)))
+            .unwrap_or(false)
+    }
+
+    pub fn pip_resize(&mut self, w: u32, h: u32) {
+        (self.shell.pip.w, self.shell.pip.h) = (w, h);
+    }
+    /// The pinned screen, contained and never cropped, with its close
+    /// button while the pointer is over it.
+    pub fn draw_pip(&self, s: &mut Surface) {
+        s.with_palette(self.appearance.colors, |s| {
+            s.clear(CANVAS);
+            let (w, h) = (s.width(), s.height());
+            let Some(v) = self.voice.as_ref() else { return };
+            let Some(t) = v.pinned() else { return };
+            if let Some(pixels) = v.frame(t) {
+                let fw = w.min(h * 16 / 9);
+                let fh = fw * 9 / 16;
+                let at = Rect::new(((w - fw) / 2) as i32, ((h - fh) / 2) as i32, fw, fh);
+                s.cover(at, 960, 540, pixels, 0);
+            } else {
+                icon(
+                    s,
+                    "screencast",
+                    w as i32 / 2 - 10,
+                    h as i32 / 2 - 10,
+                    20,
+                    DIM,
+                );
+            }
+            if let Some((x, y)) = self.shell.pip.pointer {
+                let b = pip_close(w);
+                s.rounded(b, 8, if b.contains(x, y) { VEIL_HOT } else { VEIL });
+                icon(s, "x", b.x + 8, b.y + 8, 16, ON_VEIL);
+            }
+        })
+    }
+    pub fn pip_event(&mut self, event: Event) -> PipInput {
+        let pip = &mut self.shell.pip;
+        let (w, h) = (pip.w, pip.h);
+        match event {
+            Event::Move(x, y) => {
+                let was = pip.pointer.replace((x, y));
+                let hot = |p: Option<(i32, i32)>| p.map(|(x, y)| pip_close(w).contains(x, y));
+                if hot(was) != hot(Some((x, y))) {
+                    PipInput::Redraw
+                } else {
+                    PipInput::Nothing
+                }
+            }
+            Event::Leave | Event::Blur => {
+                if pip.pointer.take().is_some() {
+                    PipInput::Redraw
+                } else {
+                    PipInput::Nothing
+                }
+            }
+            Event::Down => {
+                let Some((x, y)) = pip.pointer else {
+                    return PipInput::Nothing;
+                };
+                if pip_close(w).contains(x, y) {
+                    self.unpin();
+                    return PipInput::Redraw;
+                }
+                edge(x, y, w, h).map_or(PipInput::Move, PipInput::Resize)
+            }
+            Event::Key(Key::Escape) => {
+                self.unpin();
+                PipInput::Redraw
+            }
+            _ => PipInput::Nothing,
+        }
+    }
+    /// The edge under the pointer, for its resize cursor.
+    pub fn pip_edge(&self) -> Option<Edge> {
+        let pip = &self.shell.pip;
+        let (x, y) = pip.pointer?;
+        edge(x, y, pip.w, pip.h)
+    }
+    pub fn pip_hot(&self) -> bool {
+        let pip = &self.shell.pip;
+        pip.pointer
+            .is_some_and(|(x, y)| pip_close(pip.w).contains(x, y))
+    }
+    /// The picture-in-picture window was closed.
+    pub fn pip_closed(&mut self) {
+        self.unpin();
+    }
+    fn unpin(&mut self) {
+        self.shell.pip.pointer = None;
+        if let Some(v) = self.voice.as_mut() {
+            v.pin(None)
+        }
+    }
+    /// The pinned screen, for tests.
+    #[cfg(test)]
+    fn pinned_seat(&self) -> Option<stellarr_client::voice::Tile> {
+        self.voice.as_ref()?.pinned().cloned()
+    }
+}
+
+#[cfg(test)]
+impl ChatScene {
+    /// Gives every picture of the call a new frame; `n` moves its shape.
+    pub fn fixture_pictures(&mut self, n: u64) {
+        let mut frame = Surface::new(960, 540);
+        frame.clear(rgb(22, 31, 53));
+        let x = 120 + (n % 240) as i32;
+        frame.rounded(Rect::new(x, 90, 480, 360), 24, LILAC);
+        let Some(tracks) = self.voice.as_ref().map(|v| v.sources.clone()) else {
+            return;
+        };
+        for track in tracks {
+            self.voice_update(stellarr_client::voice::Update::Picture(
+                1,
+                track,
+                frame.pixels().to_vec(),
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Update, fixture};
+
+    fn call(people: usize) -> ChatScene {
+        let mut scene = ChatScene::new(1280, 800, 12);
+        scene.voice = Some(fixture());
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene.voice.as_mut().unwrap().fixture_crowd(people, people);
+        scene.media_action(Media);
+        scene
+    }
+    fn has(scene: &ChatScene, c: Control) -> Option<Rect> {
+        scene
+            .media_buttons()
+            .into_iter()
+            .find(|b| b.0 == c)
+            .map(|b| b.1)
+    }
+    fn feed(scene: &mut ChatScene) {
+        scene.fixture_pictures(0);
+    }
+
+    #[test]
+    fn voice_popout_holds_the_stage_and_gives_it_back() {
+        let mut scene = call(4);
+        // Right of full screen, left of close, as the web's bar has it.
+        let full = has(&scene, FullStage).unwrap();
+        let out = has(&scene, PopOut).unwrap();
+        let close = has(&scene, Media).unwrap();
+        assert!(full.x < out.x && out.x < close.x && out.y == full.y);
+        scene.media_action(PopOut);
+        let wanted = scene.windows();
+        assert!(wanted.popout && wanted.raise && wanted.pip.is_none());
+        assert!(!scene.windows().raise);
+        // The main window holds the room; the stage is in its own window,
+        // laid out at the web's size, with no button to pop out again.
+        assert!(!scene.stage_panel() && !scene.stage_fullscreen());
+        assert!(scene.stage_anywhere());
+        let (w, h) = POPOUT_SIZE;
+        let inside = scene
+            .with_popout(|c| {
+                assert!(c.stage_panel() && c.in_popout());
+                assert!(has(c, PopOut).is_none() && has(c, FullStage).is_some());
+                c.stage_rect()
+            })
+            .unwrap();
+        assert_eq!(inside, Rect::new(24, 24, w - 48, h - 48));
+        // Each window has its own pointer.
+        assert!(scene.popout_event(Event::Move(400, 300), 0));
+        assert_eq!(scene.pointer, None);
+        scene.event(Event::Move(10, 10), 0);
+        assert_eq!(scene.with_popout(|c| c.pointer).unwrap(), Some((400, 300)));
+        // Full screen is the stage window's.
+        scene.with_popout(|c| c.media_action(FullStage));
+        assert!(scene.popout_fullscreen() && !scene.stage_fullscreen());
+        scene.popout_event(Event::Key(Key::Escape), 0);
+        assert!(!scene.popout_fullscreen() && scene.windows().popout);
+        // The main window's way to the stage brings its window forward.
+        scene.media_action(Media);
+        assert!(scene.windows().raise && !scene.stage_panel());
+        // Escape there, its close or the window's own close gives it back.
+        scene.popout_event(Event::Key(Key::Escape), 0);
+        assert!(!scene.windows().popout && scene.stage_panel());
+        scene.media_action(PopOut);
+        scene.with_popout(|c| c.media_action(Media));
+        assert!(!scene.windows().popout && scene.stage_panel());
+        scene.media_action(PopOut);
+        scene.popout_closed();
+        assert!(!scene.popped() && scene.stage_panel());
+        // Leaving the call there closes it, with no stage to give back.
+        scene.media_action(PopOut);
+        scene.with_popout(|c| c.leave_voice());
+        assert!(!scene.windows().popout && !scene.stage_panel());
+    }
+
+    #[test]
+    fn voice_popout_waits_out_activities_and_direct_calls() {
+        let mut scene = call(2);
+        scene.media_action(PopOut);
+        assert!(scene.windows().popout);
+        // An activity takes the stage in the main window, as it draws there.
+        scene.shell.stage.activity = Some(StageActivity {
+            key: "a".into(),
+            name: "Quiz".into(),
+            cinema: false,
+        });
+        assert!(!scene.windows().popout && scene.stage_panel());
+        assert!(has(&scene, PopOut).is_none());
+        scene.shell.stage.activity = None;
+        // A call that ends takes the window with it.
+        scene.media_action(PopOut);
+        scene.voice_update(Update::Failed(1, "lost"));
+        assert!(!scene.windows().popout && !scene.stage_panel());
+        // A direct call has no window of its own, as on the web.
+        let mut dm = ChatScene::new(1280, 800, 12);
+        let mut v = fixture();
+        v.call("dm", "Mira", "mira", false);
+        dm.voice = Some(v);
+        dm.voice_update(Update::Connected(1));
+        dm.media_action(Media);
+        assert!(dm.stage_panel() && has(&dm, PopOut).is_none());
+    }
+
+    #[test]
+    fn voice_popout_menus_stay_in_their_window() {
+        let mut scene = call(3);
+        scene.media_action(PopOut);
+        scene.popout_resize(900, 700);
+        // A panel opened from the stage window's bar hangs there only.
+        let trigger = scene
+            .with_popout(|c| has(c, Call(super::Call::Menu(super::Menu::Mic))))
+            .flatten();
+        if let Some(b) = trigger {
+            let (x, y) = (b.x + 4, b.y + 4);
+            scene.popout_event(Event::Move(x, y), 0);
+            scene.popout_event(Event::Down, 0);
+            scene.popout_event(Event::Up, 0);
+            assert!(scene.shell.pop.menu.is_some() && scene.shell.pop.popout);
+            assert!(scene.with_popout(|c| c.pop_layout().is_some()).unwrap());
+            assert!(scene.pop_layout().is_none());
+        }
+        // A main window whose layout was asked for from there catches up
+        // once its own view is back.
+        let rail = scene.geometry.rail;
+        scene.with_popout(|c| c.relayout());
+        assert_eq!(scene.geometry.w, 1280);
+        assert_eq!(scene.geometry.rail.width, rail.width);
+    }
+
+    #[test]
+    fn voice_pip_pins_the_focused_screen_and_goes_with_it() {
+        let mut scene = call(3);
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        let screen = v.tiles().iter().position(|t| t.screen).unwrap();
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        // Left of full screen on the focused screen, as on the web.
+        let pip = has(&scene, Pip).unwrap();
+        let full = has(&scene, ScreenFull).unwrap();
+        assert!(pip.x + pip.width as i32 <= full.x && pip.y == full.y);
+        scene.media_action(Pip);
+        let seat = scene.pinned_seat().unwrap();
+        assert!(seat.screen);
+        let title = scene.windows().pip.unwrap();
+        assert!(title.starts_with(web!("share.pictureInPicture")));
+        // The picture alone, contained, in the small window.
+        let (w, h) = PIP_SIZE;
+        scene.pip_resize(w, h);
+        let mut rec = Surface::recorder(w, h);
+        scene.draw_pip(&mut rec);
+        let pictures = rec
+            .commands()
+            .iter()
+            .filter(|c| c.picture.is_some())
+            .count();
+        assert_eq!(pictures, 1);
+        // With the main window hidden, the pinned screen still plays.
+        scene.stage_visibility(true, 1.);
+        assert!(scene.voice.as_ref().unwrap().listening());
+        scene.stage_visibility(false, 1.);
+        // It moves from its middle, resizes from its edges and closes from
+        // its button.
+        assert_eq!(scene.pip_event(Event::Move(200, 110)), PipInput::Redraw);
+        assert_eq!(scene.pip_event(Event::Down), PipInput::Move);
+        scene.pip_event(Event::Move(w as i32 - 2, h as i32 - 2));
+        assert_eq!(
+            scene.pip_event(Event::Down),
+            PipInput::Resize(Edge::SouthEast)
+        );
+        let close = pip_close(w);
+        scene.pip_event(Event::Move(close.x + 4, close.y + 4));
+        assert!(scene.pip_hot());
+        assert_eq!(scene.pip_event(Event::Down), PipInput::Redraw);
+        assert!(scene.windows().pip.is_none());
+        // The button takes it back too, and so does no longer watching.
+        scene.media_action(Pip);
+        assert!(scene.pinned_seat().is_some());
+        scene.media_action(Pip);
+        assert!(scene.pinned_seat().is_none());
+        scene.media_action(Pip);
+        scene.media_action(Unwatch);
+        assert!(scene.windows().pip.is_none());
+        // It lives in the stage's window as well, and closes with the stage.
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        scene.media_action(PopOut);
+        assert!(scene.with_popout(|c| has(c, Pip).is_some()).unwrap());
+        scene.with_popout(|c| c.media_action(Pip));
+        assert!(scene.windows().pip.is_some());
+        scene.with_popout(|c| c.leave_voice());
+        assert!(scene.windows().pip.is_none() && !scene.windows().popout);
+    }
+
+    /// Writes what the two windows show as PPM files into the directory
+    /// named by `STELLARR_SHOTS`, from synthetic pictures.
+    #[test]
+    #[ignore = "writes window pictures for review"]
+    fn voice_popout_and_pip_pictures() {
+        use std::io::Write;
+        let dir = std::env::var("STELLARR_SHOTS").expect("STELLARR_SHOTS");
+        let save = |name: &str, s: &Surface| {
+            let mut out = Vec::new();
+            write!(out, "P6\n{} {}\n255\n", s.width(), s.height()).unwrap();
+            for px in s.pixels().as_chunks::<4>().0 {
+                out.extend_from_slice(&px[..3]);
+            }
+            std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
+        };
+        let mut scene = call(4);
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        let screen = v.tiles().iter().position(|t| t.screen).unwrap();
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        let mut main = Surface::new(1280, 800);
+        scene.draw(&mut main);
+        save("stage-main", &main);
+        scene.media_action(PopOut);
+        let (w, h) = POPOUT_SIZE;
+        scene.popout_resize(w, h);
+        scene.popout_event(Event::Move(w as i32 / 2, h as i32 / 3), 0);
+        let mut popout = Surface::new(w, h);
+        scene.draw_popout(&mut popout);
+        save("popout", &popout);
+        let mut main = Surface::new(1280, 800);
+        scene.draw(&mut main);
+        save("popout-main", &main);
+        scene.with_popout(|c| c.media_action(Pip));
+        let (w, h) = PIP_SIZE;
+        scene.pip_resize(w, h);
+        scene.pip_event(Event::Move(w as i32 / 2, h as i32 / 2));
+        let mut pip = Surface::new(w, h);
+        scene.draw_pip(&mut pip);
+        save("pip", &pip);
+    }
+}

@@ -29,13 +29,20 @@ pub(super) fn fit(text: &str, size: u32, space: u32) -> String {
 impl ChatScene {
     /// What the window says each frame: whether it is hidden, and its
     /// device pixels per logical pixel, which the activity's slot passes on.
+    /// In its own window the stage follows that window instead. The slot
+    /// is the main window's, as an activity keeps the stage there.
     pub fn stage_visibility(&mut self, hidden: bool, scale: f64) {
-        let slot = &self.shell.stage.slot;
-        let changed = slot.window_hidden != hidden || slot.scale != scale as f32;
-        self.shell.stage.slot.window_hidden = hidden;
-        self.shell.stage.slot.scale = scale as f32;
-        if changed {
-            self.place_activity();
+        if self.parked() {
+            return;
+        }
+        if !self.in_popout() {
+            let slot = &self.shell.stage.slot;
+            let changed = slot.window_hidden != hidden || slot.scale != scale as f32;
+            self.shell.stage.slot.window_hidden = hidden;
+            self.shell.stage.slot.scale = scale as f32;
+            if changed {
+                self.place_activity();
+            }
         }
         let obscured = hidden || !self.stage_panel();
         if let Some(v) = &mut self.voice {
@@ -107,6 +114,10 @@ impl ChatScene {
             end -= 5;
         };
         header(Media, web!("e2ee.safety.close"), 30);
+        // As on the web, the call's own window opens right of full screen.
+        if self.can_pop_out() {
+            header(PopOut, web!("voiceBar.popOut"), 30);
+        }
         header(
             FullStage,
             if self.shell.stage_full {
@@ -224,6 +235,7 @@ impl ChatScene {
                 Cinema => "cinema",
                 FullStage if self.shell.stage_full => "collapse",
                 FullStage => "expand",
+                PopOut => "popout",
                 MicToggle if v.muted => "micSlash",
                 MicToggle => "mic",
                 SoundToggle if v.deaf => "headphonesSlash",

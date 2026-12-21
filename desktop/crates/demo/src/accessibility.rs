@@ -158,9 +158,7 @@ impl Item {
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);
             }
-            (Target::Shell(c), None, Some(chat))
-                if chat.stage_panel() && chat.shell.menu.is_none() =>
-            {
+            (Target::Shell(c), None, Some(chat)) if chat.stage_panel() && !chat.menu_here() => {
                 chat.shell.media_focus = Some(*c);
             }
             (Target::Shell(c), None, Some(chat))
@@ -321,8 +319,12 @@ impl ChatScene {
 
     fn accessible_chat(&self, tree: &mut Snapshot) {
         use Control::*;
-        if self.shell.menu.is_some() {
+        if self.menu_here() {
             return self.accessible_menu(tree);
+        }
+        // The stage's own window holds the stage alone.
+        if self.in_popout() {
+            return self.accessible_stage(tree);
         }
         // The picker, a question or full screen is all there is; a window, the
         // pill or an activity in the room column is read before the chat.

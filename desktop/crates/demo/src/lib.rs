@@ -64,6 +64,7 @@ pub use live::{Action, Message};
 mod login;
 use fixture::PEOPLE;
 pub use login::{Login, LoginAction};
+pub use shell::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub use stellarr_ui::input::{Cursor, Event, Key};
 use stellarr_ui::{animation::Fade, input::Focus, text::caret_at};
 

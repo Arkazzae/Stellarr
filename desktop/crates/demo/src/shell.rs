@@ -61,6 +61,8 @@ pub(super) enum Control {
     Unwatch,
     ScreenFull,
     FullStage,
+    PopOut,
+    Pip,
     StopCamera,
     StopScreen,
     ShareVolume,
@@ -174,6 +176,10 @@ pub(super) struct Shell {
     pub share_warning: bool,
     pub media_focus: Option<Control>,
     pub stage: media::StageView,
+    /// The stage in a window of its own.
+    pub popout: Option<media::Popout>,
+    /// The picture-in-picture window's pointer and size.
+    pub pip: media::PipView,
     pub drawer: bool,
     pub format: bool,
     pub wrapped: crate::composer::LineMemo,
@@ -366,6 +372,13 @@ impl ChatScene {
         self.geometry.w < 1024 && self.expanded(self.geometry.w)
     }
     pub(super) fn relayout(&mut self) {
+        // The main window's layout waits while the stage's window has the scene.
+        if let Some(p) = self.shell.popout.as_mut()
+            && p.active
+        {
+            p.relayout = true;
+            return;
+        }
         self.resize(self.geometry.w, self.geometry.h)
     }
     /// Keeps the rail's scroll within its list once the rail grew.
@@ -953,7 +966,9 @@ impl ChatScene {
             | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
             | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid | FullStage
             | Strip | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume
-            | SharePreview | ShareStop | MicToggle | SoundToggle => self.media_action(c),
+            | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut | Pip => {
+                self.media_action(c)
+            }
             Call(c) => self.call_action(c),
             Social => {
                 if let Some(voice) = &mut self.voice {
@@ -1517,9 +1532,8 @@ impl ChatScene {
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
                 | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid
                 | FullStage | Strip | Unwatch | ScreenFull | StopCamera | StopScreen
-                | ShareVolume | SharePreview | ShareStop | MicToggle | SoundToggle | Call(_) => {
-                    self.media_action(action)
-                }
+                | ShareVolume | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut
+                | Pip | Call(_) => self.media_action(action),
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}
@@ -1531,4 +1545,5 @@ impl ChatScene {
 }
 mod media;
 pub(crate) use media::{ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize};
+pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade};

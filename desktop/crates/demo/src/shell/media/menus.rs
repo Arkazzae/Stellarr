@@ -22,12 +22,15 @@ pub(crate) struct Pop {
     pub(crate) board: bool,
     /// The problem notice's diagnostics went to the clipboard.
     pub(crate) copied: bool,
+    /// The panel hangs from the bar in the stage's own window.
+    pub(crate) popout: bool,
 }
 impl Pop {
-    pub(crate) fn open(&mut self, menu: Menu) {
+    pub(crate) fn open(&mut self, menu: Menu, popout: bool) {
         *self = Self {
             menu: Some(menu),
             copied: self.copied,
+            popout,
             ..Self::default()
         }
     }
@@ -54,7 +57,7 @@ enum Row {
     /// One of More's actions: id, icon, label, pressed.
     Action(u8, &'static str, &'static str, bool),
 }
-struct Laid {
+pub(super) struct Laid {
     panel: Rect,
     inner: Rect,
     rows: Vec<(Row, Rect)>,
@@ -311,8 +314,12 @@ impl ChatScene {
             .find(|b| b.0 == Call::Menu(menu))
             .map(|b| (b.1, true))
     }
-    fn pop_layout(&self) -> Option<Laid> {
+    pub(super) fn pop_layout(&self) -> Option<Laid> {
         let menu = self.shell.pop.menu?;
+        // A panel is drawn and pointed at in the window it opened in.
+        if self.shell.pop.popout != self.in_popout() {
+            return None;
+        }
         let v = self.live_call()?;
         let (anchor, dock) = self.pop_anchor(menu)?;
         let g = &self.geometry;

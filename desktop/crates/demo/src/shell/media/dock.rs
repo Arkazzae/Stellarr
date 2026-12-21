@@ -257,7 +257,10 @@ impl ChatScene {
         if !matches!(c, Call::Pick(_) | Call::Pop) {
             let open = self.shell.pop.menu.take();
             match c {
-                Call::Menu(m) if open != Some(m) => return self.shell.pop.open(m),
+                Call::Menu(m) if open != Some(m) => {
+                    let popout = self.in_popout();
+                    return self.shell.pop.open(m, popout);
+                }
                 Call::Menu(_) => return,
                 Call::Footer | Call::More(_) => return self.menu_action(open, c),
                 _ => {}

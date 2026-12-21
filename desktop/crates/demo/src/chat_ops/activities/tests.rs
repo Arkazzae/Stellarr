@@ -1767,6 +1767,37 @@ fn a_call_activity_runs_on_out_of_sight_and_leaves_with_the_call() {
 }
 
 #[test]
+fn a_call_activity_brings_a_popped_out_stage_back_to_the_main_window() {
+    let mut c = in_call(1280);
+    c.media_action(Control::Media);
+    c.media_action(Control::PopOut);
+    assert!(c.windows().popout && !c.stage_panel());
+    // The list opens over the main window, and the stage goes back there.
+    c.with_popout(|c| c.media_action(Control::Tune(26, true)));
+    assert!(c.activity.picking());
+    assert!(!c.windows().popout && c.stage_panel());
+    // An activity that starts while the stage is out takes it back too.
+    let mut c = in_call(1280);
+    c.media_action(Control::Media);
+    c.media_action(Control::PopOut);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    let log = install(&mut c, 1, true);
+    assert_eq!(log.last("shown"), Some("shown false".into()));
+    // The turn that closes the window shows the body in its slot, before
+    // any input.
+    assert!(!c.windows().popout && c.stage_panel());
+    assert_eq!(c.activity_mode(), Some(Mode::Stage));
+    assert_eq!(log.last("shown"), Some("shown true".into()));
+    let r = slot_rect(&c);
+    assert_eq!(
+        log.last("resize"),
+        Some(format!("resize {}x{} @1", r.width, r.height))
+    );
+    assert!(!c.media_buttons().iter().any(|b| b.0 == Control::PopOut));
+}
+
+#[test]
 fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
     use window::Target as T;
     let mut c = in_call(1280);

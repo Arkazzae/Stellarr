@@ -973,6 +973,7 @@ macro_rules! web {
     ("share.hidePreview") => { tr!("Ukryj podgląd", "Hide preview", "Vorschau ausblenden") };
     ("share.live") => { tr!("Na żywo", "Live", "Live") };
     ("share.noAudio") => { tr!("Bez dźwięku", "No sound", "Kein Sound") };
+    ("share.pictureInPicture") => { tr!("Obraz w obrazie", "Picture in picture", "Bild-in-Bild") };
     ("share.previewHidden") => { tr!("Podgląd ukryty. Inni nadal widzą Twój ekran.", "Preview hidden. Others still see your screen.", "Vorschau ausgeblendet. Die anderen sehen Ihren Bildschirm weiterhin.") };
     ("share.showPreview") => { tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen") };
     ("share.stopWatching") => { tr!("Przestań oglądać", "Stop watching", "Wiedergabe beenden") };
@@ -1330,6 +1331,7 @@ macro_rules! web {
     ("voiceBar.moreSoundSettings") => { tr!("Więcej ustawień dźwięku", "More sound settings", "Mehr Soundeinstellungen") };
     ("voiceBar.moreVideoSettings") => { tr!("Więcej ustawień obrazu", "More video settings", "Mehr Videoeinstellungen") };
     ("voiceBar.mute") => { tr!("Wycisz", "Mute", "Stummschalten") };
+    ("voiceBar.popOut") => { tr!("Otwórz w osobnym oknie", "Open in a separate window", "Öffnen in einem separaten Fenster") };
     ("voiceBar.screenProfile") => { tr!("Profil wysyłania", "Sending profile", "Sendeprofil") };
     ("voiceBar.screenQuality") => { tr!("Jakość udostępniania ekranu", "Screen sharing quality", "Bildschirmfreigabequalität") };
     ("voiceBar.shareScreen") => { tr!("Udostępnij ekran", "Share screen", "Bildschirm teilen") };

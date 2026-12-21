@@ -70,6 +70,10 @@ struct Notice {
     until: Option<u64>,
 }
 impl Activities {
+    /// The picker is open.
+    pub(crate) fn picking(&self) -> bool {
+        self.picker.is_some()
+    }
     fn remember_icons(&mut self, library: &Library) {
         let named = library
             .activities

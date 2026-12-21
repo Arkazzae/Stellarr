@@ -5,6 +5,7 @@ mod bar;
 mod call;
 mod dock;
 mod menus;
+mod popout;
 mod problem;
 mod settings;
 mod stage;
@@ -13,6 +14,8 @@ use crate::view::label;
 pub(crate) use activity_slot::{ActivityBar, SlotInput, SlotKey};
 pub(crate) use dock::{Call, Clock, ellipsize};
 pub(crate) use menus::{Menu, Pop};
+pub use popout::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
+pub(crate) use popout::{PipView, Popout};
 use stellarr_client::voice::{DeviceKind, Source};
 pub(crate) use tiles::{StageActivity, StageView};
 
@@ -56,6 +59,9 @@ impl ChatScene {
         if let Control::Call(c) = c {
             return self.call_action(c);
         }
+        if c == PopOut {
+            return self.pop_out();
+        }
         self.shell.pop.menu = None;
         if let Act(part) = c {
             self.press_activity_part(part);
@@ -70,6 +76,13 @@ impl ChatScene {
         }
         if c == Tune(26, true) && self.stage_panel() {
             self.stage_activities();
+            // An activity draws in the main window, so the stage goes back
+            // there with the list.
+            if self.activity.picking()
+                && let Some(p) = self.shell.popout.as_mut().filter(|p| p.active)
+            {
+                p.closing = true;
+            }
             return;
         }
         if let Tune(n @ (24 | 25), _) = c {
@@ -150,6 +163,16 @@ impl ChatScene {
                     self.shell.share_warning = false;
                     return;
                 }
+                // In its own window the stage's close gives it back; from
+                // here, the stage is that window, which comes to the front.
+                if let Some(p) = self.shell.popout.as_mut() {
+                    if p.active {
+                        p.closing = true
+                    } else {
+                        p.raise = true
+                    }
+                    return;
+                }
                 self.shell.media_open = !self.shell.media_open;
                 self.shell.stage_full = false;
                 if self.shell.media_open {
@@ -206,6 +229,13 @@ impl ChatScene {
             FullStage => self.shell.stage_full = !self.shell.stage_full,
             Strip => v.hide_strip(!v.strip_hidden()),
             ScreenFull => self.shell.stage.screen_full = !self.shell.stage.screen_full,
+            // The focused screen goes into a window of its own, or back.
+            Pip => {
+                if let Some(t) = v.focused().cloned() {
+                    let on = v.pinned() == Some(&t);
+                    v.pin((!on).then_some(t))
+                }
+            }
             Unwatch => v.stop_watching(),
             // The activity waiting in the strip takes the stage back.
             Tile(i) if i == v.tiles().len() => v.show_grid(),
