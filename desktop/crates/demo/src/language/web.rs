@@ -174,6 +174,7 @@ macro_rules! web {
     ("keybinds.voiceControls") => { tr!("Sterowanie rozmową", "Voice controls", "Sprachsteuerung") };
     ("language.interface.description") => { tr!("Daty, elementy sterujące i komunikaty systemowe używają wybranego języka. Treść wiadomości innych osób pozostaje bez zmian.", "Dates, controls and system messages use the selected language. Messages written by people are never changed.", "Datumsangaben, Bedienelemente und Systemmeldungen erscheinen in der gewählten Sprache. Geschriebene Nachrichten bleiben im Original erhalten.") };
     ("language.interface.title") => { tr!("Język interfejsu", "Interface language", "Sprache der Benutzeroberfläche") };
+    ("message.action.copyId") => { tr!("Kopiuj identyfikator", "Copy ID", "ID kopieren") };
     ("message.action.pin") => { tr!("Przypnij", "Pin", "Anheften") };
     ("message.action.thread") => { tr!("Otwórz wątek", "Open thread", "Thread öffnen") };
     ("message.edited") => { tr!("(edytowano)", "(edited)", "(bearbeitet)") };

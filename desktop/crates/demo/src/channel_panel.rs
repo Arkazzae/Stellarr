@@ -435,7 +435,7 @@ impl ChatScene {
             }
             Hit::Detail(i) => {
                 if let Some(m) = p.rows.get(i).and_then(|r| r.raw.clone()) {
-                    self.tools.detail(m, &self.shell.me_id)
+                    self.tools.detail(m, &self.shell)
                 }
             }
             Hit::Entry(i) => {

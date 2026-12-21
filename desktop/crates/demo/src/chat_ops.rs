@@ -190,7 +190,10 @@ impl Tools {
             ..Self::default()
         }
     }
-    pub(super) fn detail(&mut self, m: Arc<Wire>, me: &str) {
+    /// The message menu. Developer mode adds the message ID after its text, as
+    /// on the web.
+    pub(super) fn detail(&mut self, m: Arc<Wire>, shell: &shell::Shell) {
+        let me = shell.me_id.as_str();
         let id = m.id.clone();
         let mut items = vec![];
         if let Some(p) = &m.poll
@@ -275,6 +278,12 @@ impl Tools {
                 Pick::Copy(m.content.clone()),
             ));
         }
+        if shell.developer {
+            items.push((
+                web!("message.action.copyId").into(),
+                Pick::Copy(m.id.clone()),
+            ));
+        }
         for e in &m.embeds {
             items.push((
                 tr_fmt!(
@@ -356,7 +365,7 @@ impl ChatScene {
     }
     pub(super) fn open_more(&mut self, i: usize) {
         if let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() {
-            self.tools.detail(m.clone(), &self.shell.me_id);
+            self.tools.detail(m.clone(), &self.shell);
             if self.geometry.compact_actions {
                 let action = |f: fn(usize) -> Control| Pick::MessageAction(m.id.clone(), f);
                 if self.room().messages[i].own() {
@@ -434,7 +443,7 @@ impl ChatScene {
         thread: bool,
     ) {
         use channel_panel::RowTarget::*;
-        self.tools.detail(m.clone(), &self.shell.me_id);
+        self.tools.detail(m.clone(), &self.shell);
         if thread {
             self.tools.thread_row = Some((self.active, m.clone()));
         }
@@ -1230,7 +1239,7 @@ impl ChatScene {
                 Op::Reply(id, text.into(), nonce)
             }
             Pick::Detail(m) => {
-                self.tools.detail(m, &self.shell.me_id);
+                self.tools.detail(m, &self.shell);
                 return;
             }
             Pick::Palette(m) => {
@@ -1781,6 +1790,50 @@ mod tests {
     use super::*;
     fn scene() -> ChatScene {
         ChatScene::connected(840, 600, "Home".into(), "Me".into(), vec!["channel".into()])
+    }
+    #[test]
+    fn developer_mode_copies_the_message_id_after_its_text() {
+        let wire = Arc::new(Wire {
+            id: "m1".into(),
+            content: "Hej".into(),
+            ..Default::default()
+        });
+        let mut s = scene();
+        s.snapshot(
+            0,
+            [Message {
+                raw: Some(&wire),
+                id: "m1",
+                name: "Ola",
+                author_id: "u1",
+                created_at: "2026-07-14T10:00:00Z",
+                content: "Hej",
+                own: false,
+                edited: false,
+                likes: 0,
+                liked: false,
+                reply: None,
+            }],
+            false,
+        );
+        for developer in [false, true] {
+            s.set_developer_mode(developer);
+            s.open_more(0);
+            let copy = s
+                .tools
+                .choices
+                .iter()
+                .position(|(label, _)| label == web!("message.action.copyId"));
+            assert_eq!(copy.is_some(), developer);
+            if let Some(i) = copy {
+                assert!(matches!(&s.tools.choices[i - 1].1, Pick::Copy(text) if text == "Hej"));
+                s.choose(i);
+                assert_eq!(s.take_action(), Some(Action::Copy("m1".into())));
+                assert!(!s.tools.is_open());
+            } else {
+                s.tools = Tools::default();
+            }
+        }
     }
     #[test]
     fn changing_mfa_requires_explicit_confirmation() {
