@@ -67,9 +67,9 @@ fn tab_switch_send_and_restore() {
 fn hover_interruption_and_drag_cancel() {
     let mut scene = ChatScene::new(420, 580, 1);
     assert!(!scene.tick(0));
-    assert!(scene.event(Event::Move(10, 20), 10));
+    assert!(scene.event(Event::Move(16, 20), 10));
     assert!(scene.tick(75));
-    assert!(!scene.event(Event::Move(11, 20), 76));
+    assert!(!scene.event(Event::Move(17, 20), 76));
     scene.event(Event::Down, 80);
     scene.event(Event::Leave, 90);
     scene.event(Event::Up, 100);

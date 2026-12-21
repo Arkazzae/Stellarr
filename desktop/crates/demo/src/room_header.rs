@@ -1,66 +1,144 @@
-//! The bar above a channel's transcript. It is painted on every frame.
+//! The bar above a channel's transcript, laid out as the web RoomHeader.
+//! It is painted on every frame, so it measures only the title and topic and
+//! allocates nothing.
 use super::*;
 use Control::*;
 use stellarr_ui::icons::draw as icon;
-use view::label;
+
+/// Draws one line, cut with an ellipsis where it would cross `end`.
+pub(super) fn elide(
+    s: &mut Surface,
+    x: i32,
+    y: i32,
+    end: i32,
+    text: &str,
+    size: u32,
+    color: Color,
+) {
+    let room = (end - x).max(0) as u32;
+    let full = width(text, size);
+    if full <= room {
+        draw(s, x, y, text, size, color);
+        return;
+    }
+    let dots = width("…", size);
+    if room < dots {
+        return;
+    }
+    let mut cut = caret_at(text, size, room - dots);
+    while cut > 0 && width(&text[..cut], size) > room - dots {
+        cut = text[..cut].char_indices().next_back().map_or(0, |(i, _)| i);
+    }
+    let head = text[..cut].trim_end();
+    draw(s, x, y, head, size, color);
+    draw(s, x + width(head, size) as i32, y, "…", size, color);
+}
+
+/// The bell's count, as the web badge writes it.
+fn badge(count: u64, buf: &mut [u8; 3]) -> &str {
+    if count > 99 {
+        return "99+";
+    }
+    let n = count as u8;
+    let len = if n >= 10 {
+        buf[0] = b'0' + n / 10;
+        buf[1] = b'0' + n % 10;
+        2
+    } else {
+        buf[0] = b'0' + n;
+        1
+    };
+    std::str::from_utf8(&buf[..len]).unwrap_or_default()
+}
 
 impl ChatScene {
+    /// Round buttons are 34 px, or 44 px for touch, as `.room-header .pill-btn`.
+    fn pill_size(&self) -> u32 {
+        if self.shell.coarse { 44 } else { 34 }
+    }
+    pub(super) fn panel_pressed(&self) -> bool {
+        self.panel.open && !self.panel.reading()
+    }
+    /// The burger below 768 px, then from the right: people below 1024 px,
+    /// the channel panel, the inbox bell and the history pager.
+    pub(super) fn header_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        let v = self.geometry.viewport;
+        let compact = v.x == 0;
+        if compact {
+            let b = if self.shell.coarse { 44 } else { 32 };
+            list.push((Menu, Rect::new(12, (TOP - b as i32) / 2, b, b)));
+        }
+        let side = self.pill_size();
+        let mut right = self.header_end() - if compact { 12 } else { 20 };
+        let mut tool = |c, w: u32, h: u32| {
+            right -= w as i32;
+            list.push((c, Rect::new(right, (TOP - h as i32) / 2, w, h)));
+            right -= 4;
+        };
+        if self.geometry.w < 1024 {
+            tool(Roster, side, side);
+        }
+        if self.live.is_some() {
+            if !self.no_text() {
+                tool(History, side, side);
+            }
+            tool(Notifications, side, side);
+        }
+        if !self.no_text() && self.live.as_ref().is_some_and(|l| l.older) {
+            tool(Older, 64, 32);
+        }
+    }
+    fn pill(&self, s: &mut Surface, c: Control, r: Rect, name: &str, size: u32, pressed: bool) {
+        let hover = self.focus.hovered == Some(c);
+        let radius = if c == Menu { 6 } else { r.width / 2 };
+        if hover || pressed {
+            s.rounded(r, radius, OVER);
+        }
+        if self.focus.focused == Some(c) {
+            s.border(r, radius, 1, LILAC);
+        }
+        let color = if pressed || c == Roster {
+            LILAC
+        } else if hover {
+            INK
+        } else {
+            BODY
+        };
+        let x = r.x + (r.width - size) as i32 / 2;
+        icon(s, name, x, r.y + (r.height - size) as i32 / 2, size, color);
+    }
     pub(super) fn paint_header(&self, s: &mut Surface, list: &[(Control, Rect)]) {
         let g = &self.geometry;
         let v = g.viewport;
-        let end = g.end();
         let compact = v.x == 0;
-        let left = v.x + if compact { 48 } else { 20 };
-        let name = if self.no_text() {
-            web!("srv.audit.kind.server")
-        } else {
-            self.channel(self.active)
-        };
-        let right = list
-            .iter()
-            .filter(|(c, r)| {
-                r.x >= v.x && matches!(c, Older | History | Search | Notifications | Roster)
-            })
-            .map(|(_, r)| r.x - 6)
-            .min()
-            .unwrap_or(end - 12);
-        icon(
-            s,
-            if self.no_text() { "server" } else { "hash" },
-            left,
-            17,
-            18,
-            DIM,
-        );
-        label(s, left + 30, 15, right, name, 16, INK);
-        let start = left + 42 + width(name, 16) as i32;
-        if !compact
-            && right - start > 60
-            && let Some((topic, _)) = self.shell.channels.get(self.active)
-            && !topic.is_empty()
-        {
-            s.fill(Rect::new(start, 17, 1, 18), LINE);
-            label(s, start + 12, 17, right, topic, 13, DIM);
-        }
-        s.fill(
-            Rect::new(v.x, 51, (self.header_end() - v.x) as u32, 1),
-            LINE,
-        );
+        let gap = if compact { 8 } else { 12 };
+        let mut left = v.x + 20;
+        let mut tools = self.header_end() - if compact { 12 } else { 20 };
         for &(c, r) in list {
+            if r.y >= TOP {
+                continue;
+            }
             match c {
-                Menu => self.button(s, c, r, "list"),
-                History => self.button(s, c, r, "channelPanel"),
+                Menu => {
+                    left = r.x + r.width as i32 + 8;
+                    self.pill(s, c, r, "list", 18, self.shell.drawer);
+                    continue;
+                }
+                History => self.pill(s, c, r, "channelPanel", 16, self.panel_pressed()),
+                Roster if g.roster.width == 0 => self.pill(s, c, r, "users", 16, self.overlay()),
                 Notifications => {
-                    self.button(s, c, r, "bell");
+                    self.pill(s, c, r, "bell", 17, false);
                     if self.inbox_unread > 0 {
-                        let text = self.inbox_unread.min(99).to_string();
-                        let w = width(&text, 11) + 8;
-                        let x = r.x + r.width as i32 - w as i32;
-                        s.rounded(Rect::new(x, r.y, w, 15), 7, rgb(182, 38, 58));
-                        draw(s, x + 4, r.y + 1, &text, 11, WHITE);
+                        let mut buf = [0; 3];
+                        let text = badge(self.inbox_unread, &mut buf);
+                        let w = (width(text, 12) + 8).max(18);
+                        let x = r.x + r.width as i32 + 4 - w as i32;
+                        s.rounded(Rect::new(x - 2, r.y - 2, w + 4, 20), 10, ROOM);
+                        s.rounded(Rect::new(x, r.y, w, 16), 8, BRAND);
+                        let at = x + (w - width(text, 12)) as i32 / 2;
+                        draw(s, at, r.y - 1, text, 12, ON_BRAND);
                     }
                 }
-                Search => self.button(s, c, r, "search"),
                 Older => {
                     s.rounded(r, 6, OVER);
                     draw(
@@ -72,10 +150,53 @@ impl ChatScene {
                         BODY,
                     )
                 }
-                Roster if g.roster.width == 0 => self.button(s, c, r, "users"),
-                _ => {}
+                _ => continue,
             }
+            tools = tools.min(r.x);
         }
+        let name = if self.no_text() {
+            web!("srv.audit.kind.server")
+        } else {
+            self.channel(self.active)
+        };
+        icon(
+            s,
+            if self.no_text() { "server" } else { "hash" },
+            left,
+            17,
+            18,
+            DIM,
+        );
+        let title = left + 18 + gap;
+        let limit = tools - gap;
+        elide(s, title, 15, limit, name, 16, INK);
+        let start = title + width(name, 16) as i32 + 12;
+        if !compact
+            && limit - start > 36
+            && let Some((topic, _)) = self.shell.channels.get(self.active)
+            && !topic.is_empty()
+        {
+            s.fill(Rect::new(start, 16, 1, 20), LINE);
+            elide(s, start + 13, 17, limit, topic, 13, DIM);
+        }
+        s.fill(
+            Rect::new(v.x, 51, (self.header_end() - v.x) as u32, 1),
+            LINE,
+        );
+    }
+}
+
+/// Writes a binary PPM named `name` to `STELLARR_PREVIEW_DIR`.
+#[cfg(test)]
+pub(super) fn preview(s: &Surface, name: &str) {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    let (w, h) = (s.width(), s.height());
+    let mut out =
+        std::io::BufWriter::new(std::fs::File::create(dir.join(format!("{name}.ppm"))).unwrap());
+    write!(out, "P6\n{w} {h}\n255\n").unwrap();
+    for p in s.pixels().as_chunks::<4>().0 {
+        out.write_all(&p[..3]).unwrap()
     }
 }
 
@@ -102,6 +223,152 @@ mod tests {
         c.live.as_mut().unwrap().older = true;
         c.relayout();
         c
+    }
+    fn header(c: &ChatScene) -> Vec<(Control, Rect)> {
+        let mut list: Vec<_> = c
+            .controls()
+            .into_iter()
+            .filter(|(_, r)| r.y < TOP && r.x >= c.geometry.viewport.x && r.x < c.header_end())
+            .filter(|(c, _)| matches!(c, Menu | Roster | History | Notifications | Older))
+            .collect();
+        list.sort_by_key(|(_, r)| r.x);
+        list
+    }
+
+    #[test]
+    fn toolbar_follows_the_web_order_and_breakpoints() {
+        for (w, burger, people) in [
+            (320, true, true),
+            (680, true, true),
+            (980, false, true),
+            (1280, false, false),
+            (1440, false, false),
+        ] {
+            let c = scene(w, 800);
+            let list = header(&c);
+            let names: Vec<_> = list.iter().map(|(c, _)| *c).collect();
+            let mut expected = vec![];
+            if burger {
+                expected.push(Menu);
+            }
+            expected.extend([Older, Notifications, History]);
+            if people {
+                expected.push(Roster);
+            }
+            assert_eq!(names, expected, "{w}");
+            let pills: Vec<_> = list
+                .iter()
+                .filter(|(c, _)| *c != Menu && *c != Older)
+                .collect();
+            for pair in pills.windows(2) {
+                assert_eq!(pair[0].1.x + 34 + 4, pair[1].1.x, "{w}");
+            }
+            let last = pills.last().unwrap().1;
+            let pad = if w < 768 { 12 } else { 20 };
+            assert_eq!(last.x + last.width as i32 + pad, c.header_end(), "{w}");
+            assert!(pills.iter().all(|(_, r)| r.width == 34 && r.y == 9));
+            if burger {
+                assert_eq!(list[0].1, Rect::new(12, 10, 32, 32));
+            }
+        }
+    }
+
+    #[test]
+    fn no_search_button_and_touch_targets_grow() {
+        let mut demo = ChatScene::new(1280, 800, 4);
+        assert!(!demo.controls().iter().any(|(c, _)| *c == Search));
+        demo.event(Event::Key(Key::Find), 0);
+        assert!(demo.shell.search, "Ctrl+F keeps the local find");
+        let mut c = scene(680, 700);
+        c.pointer_coarse(true);
+        let list = header(&c);
+        assert!(
+            list.iter()
+                .filter(|(c, _)| *c != Older)
+                .all(|(_, r)| r.width == 44 && r.height == 44 && r.y == 4)
+        );
+    }
+
+    #[test]
+    fn panel_and_roster_buttons_report_their_state() {
+        let mut c = scene(1280, 800);
+        assert!(!c.panel_pressed());
+        c.activate(History);
+        assert!(c.panel_pressed());
+        c.activate(History);
+        assert!(!c.panel_pressed());
+        let mut n = scene(680, 700);
+        n.activate(Roster);
+        assert!(n.overlay());
+    }
+
+    #[test]
+    fn badge_and_elision_match_the_web_limits() {
+        let mut buf = [0; 3];
+        assert_eq!(badge(7, &mut buf), "7");
+        assert_eq!(badge(42, &mut buf), "42");
+        assert_eq!(badge(99, &mut buf), "99");
+        assert_eq!(badge(100, &mut buf), "99+");
+        let text = "Sprawy klubowe i spotkania";
+        let mut s = Surface::new(200, 30);
+        for end in [0, 8, 40, 90, 400] {
+            elide(&mut s, 0, 0, end, text, 13, INK);
+        }
+        let mut wide = Surface::new(400, 30);
+        let mut cut = Surface::new(400, 30);
+        elide(&mut wide, 0, 0, 400, text, 13, INK);
+        draw(&mut cut, 0, 0, text, 13, INK);
+        assert_eq!(wide.pixels(), cut.pixels());
+        let mut narrow = Surface::new(400, 30);
+        elide(&mut narrow, 0, 0, 90, text, 13, INK);
+        let lit = |s: &Surface, from: usize| {
+            s.pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .any(|(i, p)| i % 400 >= from && p[3] > 0)
+        };
+        assert!(lit(&narrow, 60) && !lit(&narrow, 91));
+    }
+
+    #[test]
+    fn title_and_topic_stop_before_the_toolbar() {
+        for w in [320, 680, 1280, 1440] {
+            let c = scene(w, 800);
+            let mut s = Surface::new(w, 800);
+            c.draw(&mut s);
+            let tools = header(&c)
+                .iter()
+                .filter(|(c, _)| *c != Menu)
+                .map(|(_, r)| r.x)
+                .min()
+                .unwrap();
+            // Nothing is painted in the gap between the text and the first tool.
+            let px = s.pixels().as_chunks::<4>().0;
+            let at = |x: i32, y: i32| px[(y * w as i32 + x) as usize];
+            let row = |y: i32| (tools - 7..tools).all(|x| at(x, y) == at(tools - 1, y));
+            assert!((18..34).all(row), "{w}");
+        }
+    }
+
+    #[test]
+    #[ignore = "writes header previews to STELLARR_PREVIEW_DIR"]
+    fn preview_header() {
+        for (w, h) in [(320, 700), (680, 680), (1280, 800), (1440, 900)] {
+            let mut c = scene(w, h);
+            c.status("Połączono");
+            c.rooms[0].messages = fixture::messages(1, 10);
+            let heights = c.rooms[0]
+                .messages
+                .iter()
+                .map(|r| r.height(c.geometry.column(), c.appearance.style))
+                .collect::<Vec<_>>();
+            c.rooms[0].timeline = Timeline::new(&heights, c.geometry.viewport.height);
+            let mut s = Surface::new(w, h);
+            c.draw(&mut s);
+            preview(&s, &format!("header-{w}"));
+        }
     }
 
     #[test]

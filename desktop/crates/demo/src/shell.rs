@@ -539,32 +539,7 @@ impl ChatScene {
         let end = g.end();
         let mut list = Vec::new();
         if !self.shell.drawer && !self.overlay() {
-            if v.x == 0 {
-                list.push((Menu, Rect::new(8, 10, 32, 32)))
-            }
-            let mut right = self.header_end() - 22;
-            let mut tool = |c, width: u32| {
-                right -= width as i32;
-                list.push((c, Rect::new(right, 10, width, 32)));
-                right -= 5;
-            };
-            if g.w < 1024 {
-                tool(Roster, 32);
-            }
-            if self.live.is_some() {
-                if !self.no_text() {
-                    tool(History, 32);
-                }
-                tool(Notifications, 32);
-            }
-            if !self.no_text() {
-                if self.live.is_none() {
-                    tool(Search, 32);
-                }
-                if self.live.as_ref().is_some_and(|l| l.older) {
-                    tool(Older, 64);
-                }
-            }
+            self.header_controls(&mut list);
             if let Some(voice) = &self.voice
                 && voice.current.is_some()
             {
