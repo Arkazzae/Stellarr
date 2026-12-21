@@ -212,6 +212,14 @@ mod tests {
         let mut c = scene(true);
         c.social_result(View::Conversation(list(true), "dm".into(), page()));
         assert!(c.take_profile_send().is_none() && c.social.field.body.is_empty());
+        // The note in place of the composer opens the unlock card.
+        let unlock = c
+            .social_buttons()
+            .into_iter()
+            .find(|b| b.0 == super::Button::Unlock)
+            .unwrap()
+            .1;
+        crate::social::tests::click(&mut c, unlock);
         c.event(Event::Text("code".into()), 0);
         c.event(Event::Key(Key::Enter), 0);
         assert!(

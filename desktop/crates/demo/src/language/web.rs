@@ -431,6 +431,10 @@ macro_rules! web {
     ("e2ee.code.title") => { tr!("Kod bezpieczeństwa", "Safety code", "Sicherheitscode") };
     ("e2ee.code.unverified") => { tr!("Niezweryfikowany. Porównajcie go na żywo albo w rozmowie.", "Not verified. Compare it in person or on a call.", "Noch nicht bestätigt. Vergleichen Sie den Code persönlich oder bei einem Anruf.") };
     ("e2ee.composer.allowPlaintext") => { tr!("Zdecyduj, czy kontynuować bez szyfrowania", "Review whether to continue without encryption", "Prüfen, ob Sie ohne Verschlüsselung fortfahren möchten") };
+    ("e2ee.composer.unlock") => { tr!("Odblokuj rozmowę", "Unlock this conversation", "Unterhaltung entsperren") };
+    ("e2ee.disable.confirm") => { tr!("Wyłącz", "Turn off", "Ausschalten") };
+    ("e2ee.disable.detail") => { tr!("Nowe wiadomości będą zapisane na serwerze bez szyfrowania. Zobaczycie to oboje, a żeby włączyć je znowu, oboje musicie to potwierdzić.", "New messages will be stored on the server without encryption. You will both see it, and turning it on again takes both of you to confirm.", "Neue Nachrichten werden auf dem Server ohne Verschlüsselung gespeichert. Sie werden es beide sehen, und wenn Sie es wieder einschalten, müssen Sie beide bestätigen.") };
+    ("e2ee.disable.title") => { tr!("Wyłączyć szyfrowanie?", "Turn off encryption?", "Verschlüsselung ausschalten?") };
     ("e2ee.forgot.detail") => { tr!("Jeśli masz odblokowane urządzenie, wygeneruj na nim kod zastępczy, żeby zachować historię.", "If you have an unlocked device, generate a replacement recovery code there to keep your history.", "Erstellen Sie auf einem noch entsperrten Gerät einen Ersatzcode, um Ihren Verlauf zu behalten.") };
     ("e2ee.forgot.note") => { tr!("Historii zaszyfrowanej starymi kluczami nie odczytasz już na tym ani na kolejnych urządzeniach. Twoi rozmówcy zobaczą, że zmienił się Twój kod bezpieczeństwa.", "History encrypted with the old keys can no longer be read, on this device or any later one. The people you talk to will see that your safety code changed.", "Mit den alten Schlüsseln verschlüsselte Nachrichten können weder auf diesem noch auf künftigen Geräten gelesen werden. Ihre Gesprächspartner sehen, dass sich Ihr Sicherheitscode geändert hat.") };
     ("e2ee.forgot.submit") => { tr!("Utwórz nowe klucze konta", "Create new account keys", "Neue Kontoschlüssel erstellen") };
@@ -454,7 +458,12 @@ macro_rules! web {
     ("e2ee.recovery.saved") => { tr!("Mam kopię tego kodu poza Stellarr", "I saved this code outside Stellarr", "Ich habe diesen Code außerhalb von Stellarr gesichert") };
     ("e2ee.reset.title") => { tr!("Nowe klucze konta i kod odzyskiwania", "New account keys and recovery code", "Neue Kontoschlüssel und neuer Wiederherstellungscode") };
     ("e2ee.safety.close") => { tr!("Zamknij", "Close", "Schließen") };
+    ("e2ee.safety.detail") => { tr!("Porównajcie te liczby na żywo albo w rozmowie głosowej. Jeśli u Was obojga są takie same, nikt nie podmienił kluczy po drodze.", "Compare these numbers in person or on a voice call. If they are the same for both of you, nobody swapped your keys on the way.", "Vergleichen Sie diese Zahlen persönlich oder in einem Sprachanruf. Stimmen sie auf beiden Seiten überein, wurden die Schlüssel unterwegs nicht ausgetauscht.") };
+    ("e2ee.safety.differ") => { tr!("Liczby się różnią", "The numbers differ", "Die Zahlen unterscheiden sich") };
+    ("e2ee.safety.mismatch") => { tr!("Wysyłanie jest zablokowane. Porównajcie liczby poza Stellarr, zanim potwierdzicie zgodność.", "Sending is blocked. Compare the numbers outside Stellarr before confirming a match.", "Das Senden ist gesperrt. Vergleichen Sie die Zahlen außerhalb von Stellarr, bevor Sie sie bestätigen.") };
+    ("e2ee.safety.same") => { tr!("Liczby są takie same", "The numbers match", "Die Zahlen stimmen überein") };
     ("e2ee.safety.title") => { tr!("Kod bezpieczeństwa", "Safety code", "Sicherheitscode") };
+    ("e2ee.sealed.enterPin") => { tr!("Odblokuj", "Unlock", "Entsperren") };
     ("e2ee.sealed.lost") => { tr!("Zaszyfrowano kluczami, których to urządzenie nie ma i już nie dostanie.", "Encrypted with keys this device does not have and can no longer get.", "Verschlüsselt mit Schlüsseln hat dieses Gerät nicht und kann nicht mehr erhalten.") };
     ("e2ee.sealed.pin") => { tr!("Odblokuj klucz konta na tym urządzeniu, żeby odczytać te wiadomości.", "Unlock your account key on this device to read these messages.", "Entsperren Sie den Kontoschlüssel auf diesem Gerät, um diese Nachrichten zu lesen.") };
     ("e2ee.settings.change") => { tr!("Wygeneruj kod zastępczy", "Generate replacement code", "Ersatzcode erstellen") };

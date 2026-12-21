@@ -534,6 +534,10 @@ fn preview_friends() {
             "dm-asked",
             "dm-lines",
             "dm-refused",
+            "dm-unlock",
+            "dm-safety",
+            "dm-backup",
+            "dm-pin",
         ] {
             let fixture = || {
                 use stellarr_client::social::Request;
@@ -630,6 +634,33 @@ fn preview_friends() {
                     scene.voice = Some(stellarr_client::voice::fixture());
                     scene.social_result(View::Conversation(list, "dm".into(), history));
                 }
+                "dm-unlock" | "dm-safety" | "dm-backup" | "dm-pin" => {
+                    use stellarr_client::social::Secret;
+                    scene.social_result(View::Conversation(fixture(), "dm".into(), page(false)));
+                    match name {
+                        "dm-unlock" => {
+                            press(&mut scene, |b| *b == Button::Unlock);
+                            scene.event(Event::Text("ABCD-1234".into()), 0);
+                        }
+                        "dm-safety" => {
+                            scene.social_result(View::Unlocked("dm".into(), page(true)));
+                            scene.social_result(View::Safety(
+                                "48213 90572 11846 30958 77210 46385 92017 55432 10398 66721 30495 81726"
+                                    .into(),
+                            ));
+                        }
+                        "dm-backup" => {
+                            scene.social.security = Some(Security::Backup(Secret::new(
+                                "9F3A41C2-7B0E55D1-C48A2F96-13E7B0D4-A2C95E18-6F04D37B-E19B82A5-5C7D03F6"
+                                    .into(),
+                            )));
+                        }
+                        _ => {
+                            scene.social.security = Some(Security::Renew(true));
+                            scene.event(Event::Text("1234".into()), 0);
+                        }
+                    }
+                }
                 "dm-refused" => {
                     scene.voice = Some(stellarr_client::voice::fixture());
                     scene.social_result(View::Conversation(fixture(), "dm".into(), page(false)));
@@ -681,7 +712,11 @@ fn a_message_from_a_profile_opens_the_chat_without_the_drawer() {
             scene.take_action(),
             Some(Action::Social(Op::Open("maja".into())))
         );
-        scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+        scene.social_result(View::Conversation(
+            plain(friends()),
+            "dm".into(),
+            page(false),
+        ));
         assert!(!scene.floating() && scene.social.home.profile.is_none());
         scene.event(Event::Text("x".into()), 0);
         assert_eq!(scene.social.field.body, "x", "typing reaches the chat");

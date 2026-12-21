@@ -1,5 +1,6 @@
 mod composer;
 pub(crate) use composer::EmojiPicker;
+mod dialogs;
 mod emoji;
 mod field;
 mod friends;
@@ -43,12 +44,22 @@ pub(super) struct Panel {
     hover: Option<Button>,
     confirm: Option<Op>,
     friends: friends::Friends,
+    /// The new recovery code on screen was ticked as saved.
+    saved: bool,
+    /// The conversation whose safety code the person said differs: writing
+    /// there waits until the numbers are compared again.
+    mismatch: Option<String>,
+    /// The open safety card was answered "the numbers differ".
+    differed: bool,
 }
 enum Security {
     History,
+    /// The recovery code that opens a locked conversation.
+    Unlock,
     Review(String),
     Disable(Op),
-    Renew,
+    /// The current recovery code, or the old six-digit PIN when true.
+    Renew(bool),
     Replacement(Secret, String, bool),
     Migration(String),
     Password(String),
@@ -105,6 +116,14 @@ enum Button {
     CloseNotice,
     /// "Not now" on the other person's request card, by its line id.
     Later(String),
+    /// Opens the card that unlocks the conversation.
+    Unlock,
+    /// The safety code's numbers differ.
+    Differ,
+    /// The box that says the new recovery code was saved.
+    Saved,
+    /// Switches the recovery code field to six PIN boxes and back.
+    PinSwitch,
 }
 struct BoxArea {
     x: i32,
@@ -151,17 +170,22 @@ impl Panel {
     fn backup_input(&self) -> bool {
         matches!(
             self.security,
-            Some(Security::Renew | Security::Password(_) | Security::History)
+            Some(Security::Renew(_) | Security::Password(_) | Security::History | Security::Unlock)
         )
     }
     fn editable(&self) -> bool {
         if self.backup_input() {
             return true;
         }
-        if self.history || self.security.is_some() {
+        if self.history || self.security.is_some() || self.code() {
             return false;
         }
-        if self.code() || self.unlocked {
+        if self.mismatch.is_some()
+            && self.mismatch.as_deref() == self.conversation.as_ref().map(|c| c.0.as_str())
+        {
+            return false;
+        }
+        if self.unlocked {
             return true;
         }
         self.conversation.is_none() || self.current().is_some_and(Conversation::plain)
@@ -484,6 +508,7 @@ impl ChatScene {
                     p.history = false;
                     p.security = None;
                     p.verified = None;
+                    p.mismatch = None;
                     p.extra = Default::default();
                     p.files.clear();
                     p.retry = None;
@@ -520,6 +545,7 @@ impl ChatScene {
                 );
             }
             p.verified = None;
+            p.mismatch = None;
             return None;
         }
         if let View::Changed(id, _) = &view
@@ -576,6 +602,7 @@ impl ChatScene {
                 p.history = false;
                 p.rotate = false;
                 p.verified = None;
+                p.mismatch = None;
                 p.extra = Default::default();
                 p.hover = None;
                 p.pressed = None;
@@ -680,17 +707,18 @@ impl ChatScene {
                 );
             }
             View::Prepared(code) => {
+                p.saved = false;
                 p.security = Some(code.map_or(Security::Enable, Security::Backup))
             }
-            View::Reviewed(code, false) => p.security = Some(Security::Review(code)),
+            View::Reviewed(code, false) => {
+                p.differed = false;
+                p.security = Some(Security::Review(code))
+            }
             View::Reviewed(code, true) => {
+                // The numbers match: the next step is the code that unlocks.
                 p.verified = Some(code);
-                p.notice = tr!(
-                    "Kod zgodny · odblokuj rozmowę",
-                    "Codes match · unlock chat",
-                    "Codes stimmen überein · Chat entsperren"
-                );
-                p.security = None;
+                p.mismatch = None;
+                p.security = p.code().then_some(Security::Unlock);
             }
             View::History(id, page) => {
                 if p.current().is_some_and(|c| c.id == id) {
@@ -706,18 +734,21 @@ impl ChatScene {
                     p.conversation = Some((id, page));
                 }
             }
-            View::Safety(code) => p.security = Some(Security::Compare(code)),
+            View::Safety(code) => {
+                p.differed = false;
+                p.security = Some(Security::Compare(code))
+            }
             View::Error(msg) => {
                 p.friends.call = None;
                 if p.conversation.is_none() {
                     p.profile = None;
                 }
-                if p.backup_input() {
-                    p.security = None;
-                }
+                // A card stays open with the refusal in it; what was typed
+                // went with the attempt.
                 p.notice = language::worker_message(msg);
             }
             View::Replacement(code, ticket, legacy) => {
+                p.saved = false;
                 p.security = Some(Security::Replacement(code, ticket, legacy))
             }
             View::BackupSaved => {
@@ -731,6 +762,7 @@ impl ChatScene {
             View::Unlocked(id, page) => {
                 if p.current().is_some_and(|c| c.id == id) {
                     p.unlocked = true;
+                    p.security = None;
                     p.rotate = false;
                     p.scroll = 0;
                     let mark = page
@@ -846,6 +878,9 @@ impl ChatScene {
         if self.social.extra.open() {
             return self.social.extra.buttons(&self.social_area());
         }
+        if self.social.security.is_some() {
+            return self.dialog_controls();
+        }
         self.overlay_controls()
             .unwrap_or_else(|| self.social_layer())
     }
@@ -871,53 +906,9 @@ impl ChatScene {
                 tr!("Odśwież", "Refresh", "Neu laden"),
             ),
         ];
-        if p.security.is_none() {
-            if self.home_controls(&mut controls) {
-                return controls;
-            }
-        } else if let Some(security) = &p.security {
-            controls.truncate(1);
-            if p.backup_input() {
-                controls.push((
-                    Button::Input,
-                    Rect::new(x, bottom + 15, width.saturating_sub(92), 42),
-                    "",
-                ));
-                controls.push((
-                    Button::Submit,
-                    Rect::new(end - 82, bottom + 15, 82, 42),
-                    if matches!(security, Security::History) {
-                        tr!("Otwórz", "Open", "Öffnen")
-                    } else if matches!(security, Security::Renew) {
-                        web!("shell.createServerNext")
-                    } else {
-                        tr!("Zmień", "Change", "Ändern")
-                    },
-                ));
-                return controls;
-            }
-            let text = match security {
-                Security::Disable(_) => tr!(
-                    "Zezwól bez E2EE",
-                    "Allow without E2EE",
-                    "Ohne E2EE erlauben"
-                ),
-                Security::Renew | Security::Password(_) | Security::History => unreachable!(),
-                Security::Review(_) => tr!("Kody zgodne", "Codes match", "Codes stimmen"),
-                Security::Migration(_) => {
-                    tr!("Przenieś klucze", "Migrate keys", "Schlüssel übertragen")
-                }
-                Security::Replacement(..) => {
-                    tr!("Zapisano kod", "I saved the code", "Code gespeichert")
-                }
-                Security::Backup(_) => tr!("Zapisano kod", "I saved the code", "Code gespeichert"),
-                Security::Enable if p.current().is_some_and(Conversation::plain) => {
-                    tr!("Poproś o E2EE", "Request E2EE", "E2EE anfragen")
-                }
-                Security::Enable => tr!("Akceptuj E2EE", "Accept E2EE", "E2EE annehmen"),
-                Security::Compare(_) => tr!("Kody zgodne", "Codes match", "Codes stimmen"),
-            };
-            controls.push((Button::Confirm, Rect::new(x, bottom + 15, 148, 42), text));
+        // An open step's card takes the input (`dialog_controls`); this
+        // layer is what it covers.
+        if self.home_controls(&mut controls) {
             return controls;
         }
         // The encryption controls live in the profile's rows; with the
@@ -945,53 +936,39 @@ impl ChatScene {
                 controls.push((Button::Submit, r, "send"));
             }
             controls.push((Button::Input, row.frame, ""));
-        } else if p.editable() {
+        } else if p.editable() && p.security.is_none() {
             let plain = p.current().is_some_and(Conversation::plain);
-            if !p.code() {
+            controls.push((
+                Button::Emoji,
+                Rect::new(end - 82, bottom + 15, 36, 42),
+                "smiley",
+            ));
+            if plain {
                 controls.push((
-                    Button::Emoji,
-                    Rect::new(end - 82, bottom + 15, 36, 42),
-                    "smiley",
-                ));
-                if plain {
-                    controls.push((
-                        Button::Queue,
-                        Rect::new(end - 122, bottom + 15, 36, 42),
-                        "clock",
-                    ))
-                }
-                controls.push((
-                    Button::Browse,
-                    Rect::new(x, bottom + 15, 38, 42),
-                    "paperclip",
+                    Button::Queue,
+                    Rect::new(end - 122, bottom + 15, 36, 42),
+                    "clock",
                 ))
             }
             controls.push((
+                Button::Browse,
+                Rect::new(x, bottom + 15, 38, 42),
+                "paperclip",
+            ));
+            controls.push((
                 Button::Input,
-                if p.code() {
-                    Rect::new(x, bottom + 15, width.saturating_sub(92), 42)
-                } else {
-                    Rect::new(
-                        x + 42,
-                        bottom + 15,
-                        width.saturating_sub(if plain { 168 } else { 128 }),
-                        42,
-                    )
-                },
+                Rect::new(
+                    x + 42,
+                    bottom + 15,
+                    width.saturating_sub(if plain { 168 } else { 128 }),
+                    42,
+                ),
                 "",
             ));
             controls.push((
                 Button::Submit,
-                if p.code() {
-                    Rect::new(end - 82, bottom + 15, 82, 42)
-                } else {
-                    Rect::new(end - 42, bottom + 15, 42, 42)
-                },
-                if p.code() {
-                    web!("e2ee.settings.unlock")
-                } else {
-                    "send"
-                },
+                Rect::new(end - 42, bottom + 15, 42, 42),
+                "send",
             ));
         }
         if let Some((id, page)) = &p.conversation {
@@ -1157,17 +1134,22 @@ impl ChatScene {
                 return;
             }
             Event::Text(text) if p.editable() && !p.pending => {
-                if (p.code() || matches!(p.security, Some(Security::Renew)))
-                    && p.field.body.len() + text.len() > 128
-                {
-                    return;
-                }
-                // Shift+Enter and pasted lines stay in a message, as on web.
-                p.field.insert(&if composing {
+                let text = if p.pin() {
+                    let room = 6usize.saturating_sub(p.field.body.len());
+                    text.chars()
+                        .filter(char::is_ascii_digit)
+                        .take(room)
+                        .collect()
+                } else if composing {
+                    // Shift+Enter and pasted lines stay in a message, as on web.
                     text.replace("\r\n", "\n").replace('\r', "\n")
                 } else {
                     text.replace(['\n', '\r'], " ")
-                });
+                };
+                if p.backup_input() && p.field.body.len() + text.len() > 128 {
+                    return;
+                }
+                p.field.insert(&text);
                 p.retry = None;
                 p.notice = "";
                 return;
@@ -1275,12 +1257,48 @@ impl ChatScene {
                     return;
                 }
                 p.security = Some(Security::History);
-                p.notice = tr!(
-                    "Kod odzyskiwania E2EE · limit prób",
-                    "E2EE recovery code · limited attempts",
-                    "E2EE-Code · begrenzte Versuche"
-                );
+                p.notice = "";
                 p.hover = None;
+                return;
+            }
+            Button::Unlock => {
+                if !p.code() {
+                    return;
+                }
+                // The composer is closed while the conversation is locked;
+                // the card's field starts empty.
+                drop(Secret::new(std::mem::take(&mut p.field).body));
+                p.security = Some(Security::Unlock);
+                p.notice = "";
+                p.hover = None;
+                return;
+            }
+            Button::PinSwitch => {
+                if let Some(Security::Renew(pin)) = &mut p.security {
+                    *pin = !*pin;
+                    drop(Secret::new(std::mem::take(&mut p.field).body));
+                    p.notice = "";
+                }
+                return;
+            }
+            Button::Saved => {
+                if matches!(
+                    p.security,
+                    Some(Security::Backup(_) | Security::Replacement(..))
+                ) {
+                    p.saved = !p.saved;
+                }
+                return;
+            }
+            Button::Differ => {
+                if let (Some(Security::Compare(_) | Security::Review(_)), Some(c)) =
+                    (&p.security, p.current())
+                {
+                    // Writing waits until the numbers are compared again.
+                    p.mismatch = Some(c.id.clone());
+                    p.differed = true;
+                    p.verified = None;
+                }
                 return;
             }
             Button::Renew => {
@@ -1304,12 +1322,8 @@ impl ChatScene {
                     );
                     return;
                 }
-                p.security = Some(Security::Renew);
-                p.notice = tr!(
-                    "Obecny kod odzyskiwania · limit prób",
-                    "Current recovery code · limited attempts",
-                    "Aktueller Code · begrenzte Versuche"
-                );
+                p.security = Some(Security::Renew(false));
+                p.notice = "";
                 p.hover = None;
                 return;
             }
@@ -1322,6 +1336,17 @@ impl ChatScene {
                 p.notice = "";
                 return;
             }
+            // The new code's button waits for the box that says it was saved.
+            Button::Confirm
+                if matches!(
+                    p.security,
+                    Some(Security::Backup(_) | Security::Replacement(..))
+                ) && !p.saved =>
+            {
+                return;
+            }
+            // Numbers said to differ are not confirmed from the same card.
+            Button::Confirm if p.differs() => return,
             Button::Confirm => match &p.security {
                 Some(Security::Review(pin)) => {
                     let Some(c) = p.current() else { return };
@@ -1336,20 +1361,23 @@ impl ChatScene {
                 }
                 Some(Security::Replacement(_, ticket, true)) => {
                     p.security = Some(Security::Migration(ticket.clone()));
+                    p.saved = false;
                     p.hover = None;
                     return;
                 }
                 Some(Security::Replacement(_, ticket, false) | Security::Migration(ticket)) => {
                     p.security = Some(Security::Password(ticket.clone()));
-                    p.notice = tr!(
-                        "Hasło konta (puste dla kont bez hasła)",
-                        "Account password (blank if none)",
-                        "Kontopasswort (leer, falls keines)"
-                    );
+                    p.saved = false;
+                    p.notice = "";
                     p.hover = None;
                     return;
                 }
-                Some(Security::Renew | Security::Password(_) | Security::History) => return,
+                Some(
+                    Security::Renew(_)
+                    | Security::Password(_)
+                    | Security::History
+                    | Security::Unlock,
+                ) => return,
                 Some(Security::Backup(code)) => Op::Setup(code.clone()),
                 Some(Security::Enable) => {
                     let Some(c) = p.current() else { return };
@@ -1357,6 +1385,7 @@ impl ChatScene {
                 }
                 Some(Security::Compare(code)) => {
                     p.verified = Some(code.clone());
+                    p.mismatch = None;
                     p.security = None;
                     p.notice = tr!(
                         "Kod zgodny · do końca sesji",
@@ -1445,13 +1474,27 @@ impl ChatScene {
                 op
             }
             Button::Submit if p.backup_input() => {
+                // A PIN goes only once all six digits are there.
+                if p.pin() && p.field.body.len() != 6 {
+                    return;
+                }
                 let value = Secret::new(std::mem::take(&mut p.field).body);
                 match &p.security {
                     Some(Security::History) if !value.reveal().is_empty() => {
                         let Some(c) = p.current() else { return };
                         Op::History(c.id.clone(), c.peer.id.clone(), value)
                     }
-                    Some(Security::Renew) if !value.reveal().is_empty() => Op::RenewBackup(value),
+                    Some(Security::Unlock) if !value.reveal().is_empty() => {
+                        let Some(c) = p.current() else { return };
+                        (if p.rotate { Op::Rotate } else { Op::Unlock })(
+                            c.id.clone(),
+                            c.peer.id.clone(),
+                            value,
+                        )
+                    }
+                    Some(Security::Renew(_)) if !value.reveal().is_empty() => {
+                        Op::RenewBackup(value)
+                    }
                     Some(Security::Password(ticket)) => Op::ReplaceBackup(ticket.clone(), value),
                     _ => return,
                 }
@@ -1475,51 +1518,39 @@ impl ChatScene {
             }
             Button::Submit if p.conversation.is_none() => return,
             Button::Submit if p.editable() => {
-                let text = if p.code() {
-                    std::mem::take(&mut p.field).body
-                } else {
-                    p.field.body.trim().to_owned()
-                };
+                let text = p.field.body.trim().to_owned();
                 if text.is_empty() && p.files.is_empty() {
                     return;
                 }
                 if let Some(c) = p.current() {
                     let conversation = c.id.clone();
                     let peer = c.peer.id.clone();
-                    if p.code() {
-                        (if p.rotate { Op::Rotate } else { Op::Unlock })(
+                    let key = p
+                        .retry
+                        .get_or_insert_with(stellarr_client::new_message_id)
+                        .clone();
+                    if p.unlocked {
+                        Op::Sealed {
+                            paths: p.files.clone(),
                             conversation,
                             peer,
-                            stellarr_client::social::Secret::new(text),
-                        )
+                            text,
+                            key,
+                        }
+                    } else if !p.files.is_empty() {
+                        Op::SendFile {
+                            conversation,
+                            peer,
+                            text,
+                            key,
+                            paths: p.files.clone(),
+                        }
                     } else {
-                        let key = p
-                            .retry
-                            .get_or_insert_with(stellarr_client::new_message_id)
-                            .clone();
-                        if p.unlocked {
-                            Op::Sealed {
-                                paths: p.files.clone(),
-                                conversation,
-                                peer,
-                                text,
-                                key,
-                            }
-                        } else if !p.files.is_empty() {
-                            Op::SendFile {
-                                conversation,
-                                peer,
-                                text,
-                                key,
-                                paths: p.files.clone(),
-                            }
-                        } else {
-                            Op::Send {
-                                conversation,
-                                peer,
-                                text,
-                                key,
-                            }
+                        Op::Send {
+                            conversation,
+                            peer,
+                            text,
+                            key,
                         }
                     }
                 } else {
@@ -1552,180 +1583,22 @@ impl ChatScene {
             self.draw_composer_tool(s);
             return;
         }
-        if p.security.is_none() && !p.code() {
+        if !p.code() {
             let top = room::TOP - 5;
             self.wallpaper(
                 s,
                 Rect::new(x - 8, top, w + 16, (bottom - top).max(0) as u32),
             );
         }
-        if p.security.is_none() && self.draw_home(s) {
+        if self.draw_home(s) {
+            self.draw_dialog(s);
             return;
         }
-        if p.security.is_some() {
-            s.fill(Rect::new(x - 14, 0, w + 28, self.geometry.h), PANEL);
-            let title = p
-                .current()
-                .map_or(web!("friends.title"), |c| &c.peer.display_name);
-            label(s, x + 78, 20, end - 81, title, 17, INK);
-        } else {
-            self.draw_room_head(s);
-        }
+        self.draw_room_head(s);
         let visible = self.social_area().file_grid(p.files.len()).2;
-        let clip = if p.security.is_some() {
-            Rect::new(x, 52, w, (bottom - 70).max(1) as u32)
-        } else {
-            Rect::new(x, room::TOP, w, visible as u32)
-        };
+        let clip = Rect::new(x, room::TOP, w, visible as u32);
         s.with_clip(clip, |s| {
-            if let Some(security) = &p.security {
-                let (title, details, value) = match security {
-                    Security::History => (
-                        tr!("Historia E2EE", "E2EE history", "E2EE-Verlauf"),
-                        tr!(
-                            "Tylko odczyt. Wpisz kod odzyskiwania.",
-                            "Read only. Enter recovery code.",
-                            "Nur lesen. Wiederherstellungscode eingeben."
-                        ),
-                        "",
-                    ),
-                    Security::Review(code) => (
-                        tr!(
-                            "Sprawdź tożsamość rozmówcy",
-                            "Verify the other person",
-                            "Identität prüfen"
-                        ),
-                        tr!(
-                            "Porównaj kod innym kanałem przed zmianą.",
-                            "Compare via another channel first.",
-                            "Erst über anderen Kanal vergleichen."
-                        ),
-                        code.as_str(),
-                    ),
-                    Security::Disable(_) => (
-                        tr!(
-                            "Kontynuować bez E2EE?",
-                            "Continue without E2EE?",
-                            "Ohne E2EE fortfahren?"
-                        ),
-                        tr!(
-                            "Serwer odczyta nowe wiadomości.",
-                            "Server can read new messages.",
-                            "Server kann neue Nachrichten lesen."
-                        ),
-                        "",
-                    ),
-                    Security::Renew => (
-                        tr!(
-                            "Zmień kod odzyskiwania",
-                            "Change recovery code",
-                            "Wiederherstellungscode ändern"
-                        ),
-                        tr!(
-                            "Wpisz aktualny kod lub dawny PIN.",
-                            "Enter current code or old PIN.",
-                            "Aktuellen Code oder alte PIN eingeben."
-                        ),
-                        "",
-                    ),
-                    Security::Migration(_) => (
-                        tr!(
-                            "Zmieni się tożsamość E2EE",
-                            "E2EE identity will change",
-                            "E2EE-Identität ändert sich"
-                        ),
-                        tr!(
-                            "Odłączysz inne urządzenia E2EE.",
-                            "Other E2EE devices will disconnect.",
-                            "Andere E2EE-Geräte werden getrennt."
-                        ),
-                        "",
-                    ),
-                    Security::Replacement(code, ..) => (
-                        tr!(
-                            "Zapisz nowy kod",
-                            "Save the new code",
-                            "Neuen Code speichern"
-                        ),
-                        tr!(
-                            "Zachowaj oba kody do potwierdzenia.",
-                            "Keep both codes until confirmed.",
-                            "Beide Codes bis zur Bestätigung behalten."
-                        ),
-                        code.reveal(),
-                    ),
-                    Security::Password(_) => (
-                        tr!(
-                            "Zastąp kopię E2EE",
-                            "Replace E2EE backup",
-                            "E2EE-Sicherung ersetzen"
-                        ),
-                        tr!(
-                            "Stary kod przestanie działać.",
-                            "The old code will stop working.",
-                            "Der alte Code wird ungültig."
-                        ),
-                        "",
-                    ),
-                    Security::Backup(code) => (
-                        web!("e2ee.recovery.label"),
-                        tr!(
-                            "Zapisz go bezpiecznie przed kontynuacją.",
-                            "Save it securely before continuing.",
-                            "Vor dem Fortfahren sicher aufbewahren."
-                        ),
-                        code.reveal(),
-                    ),
-                    Security::Enable => (
-                        tr!(
-                            "Szyfrowanie E2EE",
-                            "End-to-end encryption",
-                            "Ende-zu-Ende-Verschlüsselung"
-                        ),
-                        tr!(
-                            "Obie osoby muszą wyrazić zgodę.",
-                            "Both people must agree.",
-                            "Beide müssen zustimmen."
-                        ),
-                        "",
-                    ),
-                    Security::Compare(code) => (
-                        if p.verified.as_ref() == Some(code) {
-                            tr!("Kod potwierdzony", "Code verified", "Code bestätigt")
-                        } else {
-                            web!("e2ee.safety.title")
-                        },
-                        tr!(
-                            "Porównaj cyfry z rozmówcą innym kanałem.",
-                            "Compare digits via another channel.",
-                            "Ziffern über anderen Kanal vergleichen."
-                        ),
-                        code.as_str(),
-                    ),
-                };
-                label(s, x, 53, end, title, 15, INK);
-                label(s, x, 74, end, details, 12, BODY);
-                for (i, line) in value
-                    .as_bytes()
-                    .chunks(
-                        if matches!(security, Security::Backup(_) | Security::Replacement(..)) {
-                            18
-                        } else {
-                            24
-                        },
-                    )
-                    .enumerate()
-                {
-                    draw(
-                        s,
-                        x,
-                        93 + i as i32 * 17,
-                        std::str::from_utf8(line).unwrap_or_default(),
-                        13,
-                        MINT,
-                    )
-                }
-            } else if p.conversation.is_some() {
+            if p.conversation.is_some() {
                 let lines = p.lines(w);
                 let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
                 for (i, (text, color, user)) in lines.iter().enumerate() {
@@ -1795,7 +1668,10 @@ impl ChatScene {
             x,
             bottom - 18,
             end,
-            if p.transferring {
+            // An open card says its own errors.
+            if p.security.is_some() {
+                ""
+            } else if p.transferring {
                 tr!(
                     "Transfer… Esc · przerwij",
                     "Transfer… Esc to cancel",
@@ -1829,19 +1705,13 @@ impl ChatScene {
                     "Drop a file to attach it encrypted.",
                     "Für verschlüsselten Anhang Datei ablegen."
                 )
-            } else if p.code() && p.notice.is_empty() {
-                tr!(
-                    "Kod odzyskiwania E2EE · limit prób",
-                    "E2EE recovery code · limited attempts",
-                    "E2EE-Code · begrenzte Versuche"
-                )
             } else {
                 p.notice
             },
             13,
             LILAC,
         );
-        let head = p.current().is_some() && p.security.is_none();
+        let head = p.current().is_some();
         let off = self.composer_off_layout().and_then(|(_, b)| b);
         let transcript = Rect::new(x, room::TOP + 1, w, (visible - 1).max(0) as u32);
         let composing = self.dm_composing();
@@ -1924,7 +1794,7 @@ impl ChatScene {
             if button == Button::Input {
                 s.border(r, 9, 1, BRAND);
                 let field = &p.field;
-                let (value, at) = if p.code() || p.backup_input() {
+                let (value, at) = if p.backup_input() {
                     (
                         "•".repeat(field.body.chars().count()),
                         field.body[..field.caret].chars().count() * '•'.len_utf8(),
@@ -1941,9 +1811,7 @@ impl ChatScene {
                             start,
                             bottom + 25,
                             r.x + r.width as i32 - 5,
-                            if p.code() {
-                                web!("e2ee.recovery.label")
-                            } else if p.conversation.is_some() {
+                            if p.conversation.is_some() {
                                 web!("composer.commands.group.message")
                             } else {
                                 web!("friends.username")
@@ -1970,6 +1838,7 @@ impl ChatScene {
         if p.extra.picking() {
             self.draw_composer_tool(s);
         }
+        self.draw_dialog(s);
     }
 }
 
@@ -2392,6 +2261,14 @@ mod tests {
         ));
         scene.event(Event::Key(Key::Enter), 0);
         assert!(scene.take_action().is_none());
+        // The step's button waits for the box that says the code was saved.
+        assert!(
+            !scene
+                .social_buttons()
+                .iter()
+                .any(|b| b.0 == Button::Confirm)
+        );
+        action(&mut scene, Button::Saved);
         action(&mut scene, Button::Confirm);
         assert!(matches!(
             scene.social.security,
@@ -2601,6 +2478,13 @@ mod tests {
             Some(Action::Social(Op::Read("dm".into(), None)))
         );
         scene.social_result(View::Conversation(state(), "dm".into(), page(false)));
+        let unlock = scene
+            .social_buttons()
+            .into_iter()
+            .find(|b| b.0 == Button::Unlock)
+            .unwrap()
+            .1;
+        click(&mut scene, unlock);
         let pixels = |c: &ChatScene| {
             let mut s = Surface::new(960, 640);
             c.draw(&mut s);
@@ -2701,10 +2585,17 @@ mod tests {
         let mut scene = chat();
         scene.open_social();
         scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+        let unlock = scene
+            .social_buttons()
+            .into_iter()
+            .find(|b| b.0 == Button::Unlock)
+            .unwrap()
+            .1;
+        click(&mut scene, unlock);
         scene.event(Event::Text("secret".into()), 0);
         scene.social_result(View::Sync(friends()));
         scene.social_presence("maja", "idle");
-        assert!(scene.social.code());
+        assert!(scene.social.code() && matches!(scene.social.security, Some(Security::Unlock)));
         assert_eq!(scene.social.field.body, "secret");
         assert_eq!(scene.social.current().unwrap().peer.presence, "idle");
         assert_eq!(scene.social.list.friends[0].user.presence, "idle");

@@ -436,7 +436,13 @@ impl Panel {
                 } else {
                     web!("e2ee.sealed.lost")
                 };
-                let inner = (w - 8 - 16 - 30 - 16).max(40) as u32;
+                let open = web!("e2ee.sealed.enterPin");
+                let button_w = if *unlock {
+                    width(open, 13) as i32 + 28
+                } else {
+                    0
+                };
+                let inner = (w - 8 - 16 - 30 - 16 - button_w - 12).max(40) as u32;
                 let lines: Vec<&str> = wrap(detail, 14, inner).collect();
                 let height = 12 + 21 + 20 * lines.len() as i32 + 12;
                 let block = Rect::new(x, y + 8, (w - 8).max(0) as u32, height as u32);
@@ -448,6 +454,18 @@ impl Panel {
                     for (i, line) in lines.iter().enumerate() {
                         draw(s, tx, block.y + 33 + 20 * i as i32, line, 14, BODY);
                     }
+                }
+                if *unlock {
+                    let r = Rect::new(
+                        block.x + block.width as i32 - 12 - button_w,
+                        block.y + (height - 32) / 2,
+                        button_w as u32,
+                        32,
+                    );
+                    if let Some((_, s)) = paint.as_mut() {
+                        friends::button(s, r, open, OVER, hot(&Button::Unlock));
+                    }
+                    buttons.push((Button::Unlock, r, open));
                 }
                 (height + 16, buttons)
             }

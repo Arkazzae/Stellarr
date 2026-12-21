@@ -406,18 +406,7 @@ impl ChatScene {
                     .into(),
                 };
                 row(Button::Disable, title, detail, MINT, Some(true));
-                let code = if p.can_call(c) {
-                    Some(Button::Run(Op::Safety(c.id.clone())))
-                } else if p.code() {
-                    Some(Button::Run(Op::Review(
-                        c.id.clone(),
-                        c.peer.id.clone(),
-                        None,
-                    )))
-                } else {
-                    None
-                };
-                if let Some(button) = code {
+                if let Some(button) = p.compare_button(c) {
                     let (detail, tone) = if p.verified.is_some() {
                         (
                             tr!(
@@ -485,6 +474,19 @@ impl ChatScene {
             .as_ref()
             .is_some_and(|e| e.requested_by_id.as_ref() == Some(&c.peer.id));
         let action = |b, t| (!self.profile_open()).then_some((b, t));
+        if p.code() {
+            // Unlocking is this note's own step, profile or not.
+            return Some((
+                web!("e2ee.unlock.detail").into(),
+                Some((Button::Unlock, web!("e2ee.composer.unlock"))),
+            ));
+        }
+        if p.mismatch.as_ref() == Some(&c.id) {
+            return Some((
+                web!("e2ee.safety.mismatch").into(),
+                p.compare_button(c).map(|b| (b, web!("e2ee.line.compare"))),
+            ));
+        }
         Some(match state {
             "requested" if asked => (
                 tr_fmt!(
