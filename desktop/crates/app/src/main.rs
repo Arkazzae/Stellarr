@@ -260,6 +260,9 @@ struct Win {
     input: input::Input,
     drawable: bool,
     hidden: bool,
+    /// After a frame the surface could not give: when to ask again, and
+    /// how many times in a row it failed.
+    retry: Option<(Instant, u32)>,
     full: bool,
     ime_allowed: bool,
     title: String,
@@ -314,6 +317,7 @@ impl Win {
             input: Default::default(),
             drawable: false,
             hidden: false,
+            retry: None,
             full: false,
             ime_allowed: false,
             title,
@@ -675,7 +679,9 @@ impl State {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 main.resize(&mut self.scene)?
             }
-            WindowEvent::RedrawRequested if main.drawable => {
+            // A covered or minimized window draws nothing; it draws again
+            // when it shows.
+            WindowEvent::RedrawRequested if main.drawable && !main.hidden => {
                 self.render(events, Role::Main, mode, now)?
             }
             _ if mode == Mode::Interactive => {
@@ -730,7 +736,9 @@ impl State {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 win.resize(&mut self.scene)?
             }
-            WindowEvent::RedrawRequested if win.drawable => self.render(events, role, mode, now)?,
+            WindowEvent::RedrawRequested if win.drawable && !win.hidden => {
+                self.render(events, role, mode, now)?
+            }
             _ if mode != Mode::Interactive => {}
             _ if role == Role::Popout => {
                 let scale = win.window.scale_factor();
@@ -955,6 +963,17 @@ impl State {
                 }
             }
         }
+        for win in [Some(&self.main), self.popout.as_ref(), self.pip.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter(|w| w.drawable && !w.hidden)
+        {
+            match win.retry {
+                Some((at, _)) if at <= now => win.window.request_redraw(),
+                Some((at, _)) => next = Some(next.map_or(at, |n| n.min(at))),
+                None => {}
+            }
+        }
         if let Some((at, _)) = self.recovery {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
@@ -997,9 +1016,20 @@ impl State {
             return Ok(());
         };
         let frame = match gpu.acquire() {
-            gpu::Acquired::Frame(frame) => frame,
-            gpu::Acquired::Retry => {
+            gpu::Acquired::Frame(frame) => {
+                win.retry = None;
+                frame
+            }
+            // The scripted runs keep going; a person's session waits a
+            // little longer after each failure in a row, up to a second.
+            gpu::Acquired::Retry if !mode.live() => {
                 win.window.request_redraw();
+                return Ok(());
+            }
+            gpu::Acquired::Retry => {
+                let tries = win.retry.map_or(0, |(_, n)| n);
+                let wait = Duration::from_millis(16 << tries.min(6));
+                win.retry = Some((Instant::now() + wait, tries + 1));
                 return Ok(());
             }
         };
