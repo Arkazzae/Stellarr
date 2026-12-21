@@ -679,7 +679,7 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
     assert!(vault.ready(&id, &peer).is_ok());
     assert!(vault.sending(&api, &id, &peer).await.is_ok());
     assert_eq!(vault.verification(&peer), Verification::Unverified);
-    let calls = vault.calls.subscribe();
+    let (stops, ends) = (vault.stops.subscribe(), vault.ends.subscribe());
     let transfer = vault.guarded(async { Ok(()) });
 
     vault.differ(&peer);
@@ -690,8 +690,7 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
     // open, as on the web.
     assert!(vault.active.is_some());
     assert_eq!(transfer.await, Ok(()));
-    assert!(!calls.has_changed().unwrap());
-    assert!(calls.borrow().is_none());
+    assert!(!stops.has_changed().unwrap() && !ends.has_changed().unwrap());
     assert!(matches!(
         vault.sending(&api, &id, &peer).await,
         Err(CHANGED)
@@ -707,7 +706,7 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
     assert!(vault.ready(&id, &peer).is_ok());
     assert!(vault.reader(&id, &f["message"]).is_ok());
     assert!(vault.sending(&api, &id, &peer).await.is_ok());
-    assert!(!calls.has_changed().unwrap());
+    assert!(!stops.has_changed().unwrap() && !ends.has_changed().unwrap());
     assert!(matches!(
         vault.verification(&peer),
         Verification::Confirmed { code, .. } if code == pin
@@ -761,8 +760,7 @@ async fn past_messages_stay_readable_after_the_codes_differ_and_a_restart() {
             epoch.decrypt(&peer, &f["message"]).unwrap().text,
             "Zażółć 🌌"
         );
-        assert!(vault.ready(&id, &peer).is_err());
-        assert!(vault.calls.borrow().is_none());
+        assert!(vault.ready(&id, &peer).is_err() && vault.active.is_none());
         assert!(!vault.plain(&id));
         // Confirming the code again opens the conversation for sending.
         vault

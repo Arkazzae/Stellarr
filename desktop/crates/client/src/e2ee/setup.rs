@@ -385,7 +385,7 @@ impl Vault {
         api: &Api,
         current: &str,
     ) -> ResultWire<(Secret, String, bool)> {
-        self.lock();
+        self.shut();
         self.replacement = None;
         let account = Self::account(api).await?;
         self.account = Some(account.clone());
@@ -430,7 +430,7 @@ impl Vault {
     /// New account keys and a recovery code when the old keys are lost.
     /// History encrypted with the old keys stays unreadable.
     pub(crate) async fn prepare_reset(&mut self, api: &Api) -> ResultWire<(Secret, String)> {
-        self.lock();
+        self.shut();
         self.replacement = None;
         let account = Self::account(api).await?;
         if !matches!(account["recoveryVersion"].as_u64(), Some(1 | 2)) {

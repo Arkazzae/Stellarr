@@ -264,9 +264,6 @@ pub(crate) struct Epoch {
     // Snapshot of the public directory and sealed envelopes at unlock.
     directory: Value,
 }
-pub(crate) fn echoes_epoch(name: &str, data: &Value, id: &str) -> bool {
-    name == "DirectEncryptionEpochCreated" && data["epoch"]["id"] == id
-}
 
 impl Epoch {
     pub(crate) fn id(&self) -> &str {
@@ -287,6 +284,22 @@ impl Epoch {
         }
         let sequence = self.sequence.ok_or(LOCKED)?;
         crate::voice::sframe::Session::new(&self.key, &self.id, sequence, id, &self.me, peer)
+    }
+    /// Gives this epoch to an encrypted call under way in `id` with `peer`,
+    /// as the web's CallCrypto.refresh does (callCrypto.ts 225–244). Its
+    /// full sequence comes back, for the senders to move to it.
+    pub(crate) fn give_to(
+        &self,
+        session: &mut crate::voice::sframe::Session,
+        id: &str,
+        peer: &str,
+    ) -> ResultWire<u64> {
+        if self.conversation != id || self.peer != peer {
+            return Err(LOCKED);
+        }
+        let sequence = self.sequence.ok_or(LOCKED)?;
+        session.give(&self.key, &self.id, sequence)?;
+        Ok(sequence)
     }
     fn unwrap_material(
         private: &PrivateKey,
@@ -585,9 +598,14 @@ pub(crate) struct Vault {
     // the unlock when it was made for exactly today's keys. Only a guess:
     // each send and call checks it against the keys read again.
     active: Option<std::sync::Arc<Epoch>>,
-    // The voice task subscribes without prolonging a lock or putting the
-    // account private key, epoch bytes or envelopes in UI state.
-    pub(crate) calls: tokio::sync::watch::Sender<Option<std::sync::Weak<Epoch>>>,
+    // Stops the transfers under way: announced when this device's keys go
+    // or a conversation's keys or switch changed, never on navigation.
+    pub(crate) stops: tokio::sync::watch::Sender<()>,
+    // Ends an encrypted call under way: announced only when this device's
+    // keys go. A key change leaves the call on the epoch it has, as the
+    // web's (callCrypto.ts 219–232), and the voice task follows new keys
+    // itself; switching encryption off ends it on its own socket.
+    pub(crate) ends: tokio::sync::watch::Sender<()>,
     older: HashMap<String, Epoch>,
     pins: HashMap<String, String>,
     // The conversation the last send or call start locked, and the state
@@ -680,10 +698,23 @@ impl Vault {
         }
     }
 
+    /// Sign-out, an account change or a lost connection: every key goes,
+    /// transfers stop and an encrypted call ends.
     pub fn lock(&mut self) {
+        self.shut();
+        self.ends.send_replace(());
+    }
+    // A conversation's keys or switch changed: what is open goes and the
+    // transfers stop, while a call goes on with the epoch it has.
+    fn shut(&mut self) {
+        self.clear();
+        self.stops.send_replace(());
+    }
+    // What was open goes, unannounced: at an unlock, which opens one
+    // conversation in its place, and under `shut`.
+    fn clear(&mut self) {
         self.retry = None;
         self.locked_in = None;
-        self.calls.send_replace(None);
         self.unlocked = None;
         self.active = None;
         self.older.clear();
@@ -706,7 +737,7 @@ impl Vault {
     // Keys that no longer belong to this conversation lock it, as a key
     // event would, in the state they were read in.
     fn revoke(&mut self, id: &str, keys: &Value) {
-        self.lock();
+        self.shut();
         self.protect(id);
         self.locked_in = Some((id.into(), state_of(&keys["encryption"])));
     }
@@ -751,7 +782,7 @@ impl Vault {
         use crate::social::View;
         let id = data["conversationId"].as_str()?;
         if self.reading.as_deref() == Some(id) {
-            self.lock();
+            self.shut();
             self.protect(id);
             return Some(View::Changed(id.to_owned(), None));
         }
@@ -786,7 +817,7 @@ impl Vault {
             return None;
         }
         if open {
-            self.lock();
+            self.shut();
         }
         self.protect(id);
         Some(View::Changed(id.to_owned(), state_of(&encryption)))
@@ -896,7 +927,7 @@ impl Vault {
         self.reading.as_deref() != Some(id) && !self.protected.contains(id)
     }
     pub fn allow_plain(&mut self, id: &str) {
-        self.lock();
+        self.shut();
         self.protected.remove(id);
         self.confirmed_plain.insert(id.into());
     }
@@ -940,13 +971,6 @@ impl Vault {
     /// readable under codes confirmed before; a call under way goes on.
     pub fn differ(&mut self, peer: &str) {
         self.locker.trust.differ(peer);
-        if self.active.as_ref().is_some_and(|e| e.peer == peer) {
-            // Unannounced, so the call and transfers under way keep going.
-            self.calls.send_if_modified(|keys| {
-                *keys = None;
-                false
-            });
-        }
     }
     pub fn safety(&self, id: &str) -> ResultWire<String> {
         setup::safety(&self.open_for(id).ok_or(LOCKED)?.directory)
@@ -961,10 +985,6 @@ impl Vault {
         if let Some(old) = self.active.take() {
             self.older.insert(old.id.clone(), old.reading());
         }
-        self.calls.send_if_modified(|keys| {
-            *keys = None;
-            false
-        });
     }
     pub async fn review(
         &mut self,
@@ -1018,7 +1038,8 @@ impl Vault {
         code: &str,
         purpose: Purpose,
     ) -> ResultWire<bool> {
-        self.lock();
+        // Opening it again stops neither a transfer nor a call.
+        self.clear();
         if purpose != Purpose::Read {
             self.protect(id);
         }
@@ -1143,12 +1164,7 @@ impl Vault {
             peer: peer.into(),
             directory: known,
         });
-        if let Some(active) = active {
-            let active = std::sync::Arc::new(active);
-            self.calls
-                .send_replace(Some(std::sync::Arc::downgrade(&active)));
-            self.active = Some(active);
-        }
+        self.active = active.map(std::sync::Arc::new);
         Ok(true)
     }
     // The open conversation reads while its code may still be read here,
@@ -1284,12 +1300,6 @@ impl Vault {
             open.directory = epoch.directory.clone();
         }
         let epoch = std::sync::Arc::new(epoch);
-        let weak = std::sync::Arc::downgrade(&epoch);
-        // Unannounced: a transfer or call under way keeps its own key.
-        self.calls.send_if_modified(|keys| {
-            *keys = Some(weak);
-            false
-        });
         self.active = Some(epoch.clone());
         epoch
     }
@@ -1338,7 +1348,7 @@ impl Vault {
     where
         F: Future<Output = ResultWire<T>> + Send + 'static,
     {
-        let mut keys = self.calls.subscribe();
+        let mut keys = self.stops.subscribe();
         async move {
             tokio::select! {
                 biased;
@@ -1383,7 +1393,7 @@ mod tests {
                 vault.open_with(epoch());
             }
             vault.older.insert("previous".into(), epoch());
-            let mut calls = vault.calls.subscribe();
+            let (stops, ends) = (vault.stops.subscribe(), vault.ends.subscribe());
             let ready = vault.guarded(async { Ok(()) });
             let running = vault.guarded(std::future::pending::<ResultWire<()>>());
             let crate::social::View::Changed(id, state) = vault.invalidate() else {
@@ -1391,7 +1401,7 @@ mod tests {
             };
             assert_eq!(id, "dm");
             assert_eq!(state.is_none(), history);
-            assert!(calls.has_changed().unwrap() && calls.borrow_and_update().is_none());
+            assert!(stops.has_changed().unwrap() && ends.has_changed().unwrap());
             assert_eq!(ready.await, Err(LOCKED));
             assert_eq!(running.await, Err(LOCKED));
             assert!(vault.reading.is_none() && vault.older.is_empty());
@@ -1434,7 +1444,7 @@ mod tests {
             vault.open_with(epoch());
             vault.older.insert("previous".into(), epoch());
             vault.pins.insert("peer".into(), "pin".into());
-            let calls = vault.calls.subscribe();
+            let (stops, ends) = (vault.stops.subscribe(), vault.ends.subscribe());
             let other = json!({"conversationId":"other"});
             let event = vault.changed(&api, "DirectEncryptionKeysChanged", &other);
             assert!(event.await.is_none());
@@ -1445,9 +1455,10 @@ mod tests {
                 let event = vault.changed(&api, "DirectEncryptionEpochCreated", &echo);
                 assert!(event.await.is_none());
             }
-            assert!(!calls.has_changed().unwrap());
+            assert!(!stops.has_changed().unwrap());
             // Here the keys cannot be read again and the switch moved: each
-            // locks.
+            // locks and stops the transfers. A call goes on: it ends on its
+            // own socket when the switch moves.
             let event = json!({"conversationId":"dm"});
             let Some(crate::social::View::Changed(id, state)) =
                 vault.changed(&api, name, &event).await
@@ -1458,7 +1469,7 @@ mod tests {
             if name != "DirectEncryptionChanged" {
                 assert_eq!(state.unwrap().current_epoch_id.as_deref(), Some("now"));
             }
-            assert!(calls.has_changed().unwrap() && calls.borrow().is_none());
+            assert!(stops.has_changed().unwrap() && !ends.has_changed().unwrap());
             assert!(vault.active.is_none() && vault.older.is_empty());
             assert!(vault.safety("dm").is_err() && !vault.plain("dm"));
             assert_eq!(vault.pins["peer"], "pin");
@@ -1514,10 +1525,7 @@ impl Vault {
             peer: epoch.peer.clone(),
             directory: epoch.directory.clone(),
         });
-        let epoch = std::sync::Arc::new(epoch);
-        self.calls
-            .send_replace(Some(std::sync::Arc::downgrade(&epoch)));
-        self.active = Some(epoch);
+        self.active = Some(std::sync::Arc::new(epoch));
     }
 }
 

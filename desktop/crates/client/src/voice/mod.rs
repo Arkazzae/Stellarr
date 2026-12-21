@@ -803,13 +803,14 @@ impl Controller {
         None
     }
 }
-type CallKeys = watch::Receiver<Option<std::sync::Weak<crate::e2ee::Epoch>>>;
+// Announced when this device's keys go: an encrypted call ends.
+type Ends = watch::Receiver<()>;
 type KeyRequests = tokio::sync::mpsc::Sender<crate::e2ee::CallKeys>;
 pub(super) async fn serve(
     api: Arc<Api>,
     rx: Receiver,
     out: &Output,
-    keys: CallKeys,
+    keys: Ends,
     requests: KeyRequests,
 ) {
     let prefs = async {
@@ -833,7 +834,7 @@ async fn run_calls(
     api: Arc<Api>,
     mut rx: Receiver,
     out: &Output,
-    mut keys: CallKeys,
+    mut keys: Ends,
     requests: KeyRequests,
 ) {
     loop {
@@ -881,7 +882,11 @@ struct Link {
     board: board::Stage,
     api: Api,
     deaf: bool,
-    epoch_id: Option<String>,
+    // The epochs this call was given: their echo asks for nothing.
+    epochs: Vec<String>,
+    // The conversation's keys changed: the call asks for the epoch the next
+    // message would take.
+    rekey: bool,
     ws: Hub,
     direct: bool,
     encrypted: bool,
@@ -955,21 +960,23 @@ impl Link {
                                 return Err(LOST);
                             }
                         }
-                        if self.direct
-                            && matches!(
-                                name,
-                                Some(
-                                    "DirectEncryptionChanged"
-                                        | "DirectEncryptionKeysChanged"
-                                        | "DirectEncryptionEpochCreated"
-                                )
-                            )
-                            && v["data"]["conversationId"] == self.channel
-                            && !self.epoch_id.as_deref().is_some_and(|id| {
-                                crate::e2ee::echoes_epoch(name.unwrap_or_default(), &v["data"], id)
-                            })
-                        {
-                            return Err(ENCRYPTION);
+                        if self.direct && v["data"]["conversationId"] == self.channel {
+                            let epoch = &v["data"]["epoch"]["id"];
+                            match name {
+                                Some("DirectEncryptionChanged") => return Err(ENCRYPTION),
+                                // As the web's call (callCrypto.ts 108–110,
+                                // 219–244): changed keys, or an epoch it was
+                                // not given, ask for the epoch the next
+                                // message would take, and the call goes on
+                                // meanwhile. A plain call has no keys.
+                                Some("DirectEncryptionKeysChanged") => self.rekey |= self.encrypted,
+                                Some("DirectEncryptionEpochCreated")
+                                    if !self.epochs.iter().any(|id| epoch == id.as_str()) =>
+                                {
+                                    self.rekey |= self.encrypted
+                                }
+                                _ => {}
+                            }
                         }
                     }
                     if !self.direct
@@ -1063,7 +1070,8 @@ async fn join(
             api: api.clone(),
             board: Default::default(),
             deaf: target.deaf,
-            epoch_id: None,
+            epochs: Vec::new(),
+            rekey: false,
             ws: socket::open(api).await?,
             direct: target.direct,
             encrypted: target.encrypted,
@@ -1080,7 +1088,7 @@ async fn join(
         let crypto = match (target.direct, target.encrypted) {
             (true, true) => {
                 let epoch = call_keys(requests, target).await?;
-                link.epoch_id = Some(epoch.id().to_owned());
+                link.epochs.push(epoch.id().to_owned());
                 Some(epoch.call(api, &target.id, &target.peer_id).await?)
             }
             (true, false) => {
@@ -1118,7 +1126,7 @@ async fn join(
     })
     .await
     .map_err(|_| CONNECT)??;
-    peer::run(&mut link, target, settings, out, crypto).await
+    peer::run(&mut link, target, settings, out, crypto, requests).await
 }
 
 /// Detached view data for UI tests and snapshot export. No worker or hardware.

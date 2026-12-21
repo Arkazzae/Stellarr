@@ -184,7 +184,7 @@ pub async fn run(
             chat.publish().await;
         }
         let voice_api = chat.api.clone();
-        let call_keys = chat.vault.calls.subscribe();
+        let ends = chat.vault.ends.subscribe();
         let (key_requests, mut key_inbox) = mpsc::channel(1);
         let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
@@ -194,7 +194,7 @@ pub async fn run(
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
-            _=crate::voice::serve(voice_api,voice_rx,out,call_keys,key_requests)=>unreachable!(),
+            _=crate::voice::serve(voice_api,voice_rx,out,ends,key_requests)=>unreachable!(),
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
             result=chat.listen(&mut rx,emoji,&mut key_inbox)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),

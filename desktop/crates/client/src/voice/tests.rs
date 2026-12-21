@@ -253,6 +253,7 @@ enum End {
     Switch,
     Locked,
     Keyed,
+    Ended,
     AccountChanged,
 }
 
@@ -271,29 +272,48 @@ async fn exercise(end: End) {
         events,
         wake: Box::new(|| {}),
     };
-    if matches!(end, End::Locked | End::Keyed | End::AccountChanged) {
+    if matches!(
+        end,
+        End::Locked | End::Keyed | End::Ended | End::AccountChanged
+    ) {
         ui.call("dm", "Mira", "peer", true);
     } else {
         ui.select(Some(0));
     }
-    let (_keep, keys) = watch::channel(None);
+    let (ends, keys) = watch::channel(());
     // The chat task answers for the conversation's keys: with the epoch the
     // next message would go under, or a refusal, as for a safety code that
-    // changed.
-    let directory = json!({
-        "encryption": {"state": "on", "currentEpochId": "now"},
-        "currentEpoch": {"id": "now", "sequence": 3},
-    });
+    // changed. The first answer starts the call; later ones follow its keys.
+    let epoch = |id: &str, sequence: u64| {
+        json!({
+            "encryption": {"state": "on", "currentEpochId": id},
+            "currentEpoch": {"id": id, "sequence": sequence},
+        })
+    };
+    let directory = epoch("now", 3);
     let (requests, mut asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
+    let (told, mut questions) = mpsc::unbounded_channel();
     let answer = async {
+        let mut n = 0;
         while let Some((id, peer, reply)) = asked.recv().await {
             assert_eq!((id.as_str(), peer.as_str()), ("dm", "peer"));
-            let _ = reply.send(if matches!(end, End::Keyed) {
-                let epoch = crate::e2ee::Epoch::sample("dm", "me", "peer", directory.clone());
-                Ok(Arc::new(epoch))
-            } else {
-                Err(crate::encryption::CODE_CHANGED)
+            n += 1;
+            let _ = reply.send(match (end, n) {
+                (End::Keyed | End::Ended, 1) => Ok(Arc::new(crate::e2ee::Epoch::sample(
+                    "dm",
+                    "me",
+                    "peer",
+                    directory.clone(),
+                ))),
+                (End::Keyed, 2) => Ok(Arc::new(crate::e2ee::Epoch::sample(
+                    "dm",
+                    "me",
+                    "peer",
+                    epoch("later", 4),
+                ))),
+                _ => Err(crate::encryption::CODE_CHANGED),
             });
+            let _ = told.send(n);
         }
         std::future::pending::<()>().await
     };
@@ -321,7 +341,8 @@ async fn exercise(end: End) {
             return;
         }
         ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
-        if matches!(end, End::Keyed) {
+        if matches!(end, End::Keyed | End::Ended) {
+            assert_eq!(questions.recv().await, Some(1));
             // The keys are checked against the server's before the seat.
             let (mut http, _) = socket.accept().await.unwrap();
             let (mut request, mut chunk) = (Vec::new(), [0; 1024]);
@@ -338,20 +359,57 @@ async fn exercise(end: End) {
                 body.len()
             );
             http.write_all(reply.as_bytes()).await.unwrap();
-            // The seat is taken under that epoch: its own echo goes by, and
-            // any other epoch ends the call.
-            for (id, method, epoch) in [(1, "JoinVoice", "now"), (2, "OpenMediaSession", "later")] {
+            // The seat is taken under that epoch, and its own echo asks
+            // for nothing.
+            let created = |id: &str| {
+                json!({"type":"event","name":"DirectEncryptionEpochCreated","data":{"conversationId":"dm","epoch":{"id":id}}}).to_string()
+            };
+            for (id, method) in [
+                (1, "JoinVoice"),
+                (2, "OpenMediaSession"),
+                (3, "SendVoiceSignal"),
+                (4, "SendMediaSignal"),
+            ] {
                 let message = ws.next().await.unwrap().unwrap();
                 let req: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
                 assert_eq!((&req["id"], &req["method"]), (&json!(id), &json!(method)));
-                assert_eq!(req["args"], json!(["dm"]));
-                let event = json!({"type":"event","name":"DirectEncryptionEpochCreated","data":{"conversationId":"dm","epoch":{"id":epoch}}});
-                ws.send(Message::text(event.to_string())).await.unwrap();
                 if id == 1 {
-                    let result = json!({"type":"result","id":1,"value":null});
+                    ws.send(Message::text(created("now"))).await.unwrap();
+                }
+                if id < 3 {
+                    assert_eq!(req["args"], json!(["dm"]));
+                    let value = if id == 1 {
+                        json!(null)
+                    } else {
+                        json!({"sessionId":"sid"})
+                    };
+                    let result = json!({"type":"result","id":id,"value":value});
                     ws.send(Message::text(result.to_string())).await.unwrap();
                 }
             }
+            let quiet = timeout(Duration::from_millis(300), questions.recv()).await;
+            assert!(quiet.is_err(), "{quiet:?}");
+            if matches!(end, End::Ended) {
+                // This device's keys went: the call ends.
+                ends.send_replace(());
+                let Some(Event::Voice(Update::Failed(1, reason))) = updates.recv().await else {
+                    panic!()
+                };
+                assert_eq!(reason, LOST);
+                return;
+            }
+            // Someone else's epoch and changed keys each ask for the epoch
+            // the next message would take, as the web's call does; a
+            // refusal keeps the epoch it has, and the call goes on.
+            ws.send(Message::text(created("later"))).await.unwrap();
+            assert_eq!(questions.recv().await, Some(2));
+            let changed = json!({"type":"event","name":"DirectEncryptionKeysChanged","data":{"conversationId":"dm","userId":"peer"}});
+            ws.send(Message::text(changed.to_string())).await.unwrap();
+            assert_eq!(questions.recv().await, Some(3));
+            assert!(updates.try_recv().is_err());
+            // Switching encryption off ends it.
+            let off = json!({"type":"event","name":"DirectEncryptionChanged","data":{"conversationId":"dm","encryption":{"state":"off"}}});
+            ws.send(Message::text(off.to_string())).await.unwrap();
             let Some(Event::Voice(Update::Failed(1, reason))) = updates.recv().await else {
                 panic!()
             };
@@ -519,6 +577,7 @@ async fn hub_wire_and_cleanup() {
         End::Switch,
         End::Locked,
         End::Keyed,
+        End::Ended,
         End::AccountChanged,
     ] {
         exercise(mode).await

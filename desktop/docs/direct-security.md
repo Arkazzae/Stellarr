@@ -16,6 +16,8 @@ A message whose request never reached the server is posted again, twice at most,
 
 Confirming a changed safety code keeps it, as web does, even while the conversation is open. The conversation key made for the earlier code stops sending without ending a call under way, and the next message or call makes one for the new code.
 
+An encrypted call follows the conversation's keys as the web's does (`callCrypto.ts` 108–110, 219–244). The hub's notice of changed keys, or a conversation key the call was not given, makes it ask for the key the next message would use, decided and checked as for a message, while the media goes on. A frame names its key by the top 16 bits of its key id, so frames under every key the call was given keep opening, and its own tracks move to the newer key 1.5 seconds later under fresh key ids with counters from zero. A key that cannot be had, for example while a changed safety code waits for review, leaves the call on the key it has. A call holds at most 16 keys and lets none go. Switching encryption off, a change of this account's keys or a lost hub connection ends it, where web keeps a call when encryption is switched off. Web also looks up a key a frame names that the call was not given (`callCrypto.ts` 259–265); desktop drops such frames until the next notice brings the key.
+
 ## Keys kept on this device
 
 After the recovery code opens the account backup, or after setup or a backup change, desktop keeps the validated backup payload on this device. An encryption device key registered by a backup change is kept the same way. Entering the recovery code again always opens the server backup and replaces the kept copy.

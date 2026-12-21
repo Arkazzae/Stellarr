@@ -1,6 +1,9 @@
-//! Wire-compatible with web/src/stellarr/lib/voice/e2ee/sframe.ts.
-//! Single-epoch calls end on key changes. No authenticated frame ever
-//! falls back to the unencrypted codec path after an error.
+//! Wire-compatible with web/src/stellarr/lib/voice/e2ee/sframe.ts. A call
+//! holds the epochs it was given and sends under one of them. A frame names
+//! its epoch by the top 16 bits of its key id (sframe.ts 49–60), so frames
+//! under an epoch given before still open once the senders moved on. No
+//! authenticated frame ever falls back to the unencrypted codec path after
+//! an error.
 use super::*;
 use ring::{
     aead, hkdf,
@@ -11,7 +14,11 @@ use zeroize::Zeroizing;
 
 const MAX_COUNTER: u64 = (1 << 53) - 1;
 const TAG: usize = 16;
-const KEY_LIMIT: usize = 64;
+const KEY_LIMIT: usize = 128;
+// Epochs one call holds. None is ever let go, so a receive key and its replay
+// window outlive every switch; a call given more keeps sending under what it
+// has.
+const EPOCHS: usize = 16;
 const RATE: u8 = 32;
 
 struct Material;
@@ -36,12 +43,23 @@ impl FrameKey {
 }
 struct Context {
     prk: hkdf::Prk,
-    sequence: u16,
-    room: String,
+    epoch: String,
+    sequence: u64,
 }
 impl Context {
-    fn derive(&self, user: &str, id: u64) -> ResultWire<FrameKey> {
-        let info = format!("stellarr/e2ee/call/v1|{}|{user}|{id:016x}", self.room);
+    fn new(base: &[u8], epoch: &str, sequence: u64) -> Self {
+        Self {
+            prk: hkdf::Salt::new(hkdf::HKDF_SHA256, epoch.as_bytes()).extract(base),
+            epoch: epoch.into(),
+            sequence,
+        }
+    }
+    // The 16 bits of the sequence a key id carries.
+    fn named(&self) -> u16 {
+        self.sequence as u16
+    }
+    fn derive(&self, room: &str, user: &str, id: u64) -> ResultWire<FrameKey> {
+        let info = format!("stellarr/e2ee/call/v1|{room}|{user}|{id:016x}");
         let mut key = Zeroizing::new([0u8; 44]);
         self.prk
             .expand(&[info.as_bytes()], Material)
@@ -144,8 +162,34 @@ struct ReceiveKey {
     codec: Codec,
     replay: Replay,
 }
+// One sender per track, each under a key id of its own: the epoch's 16 bits
+// and random bytes, fresh for every epoch, so a counter never starts again
+// under a key (frameWorker.ts 189–206).
+fn senders(ctx: &Context, room: &str, me: &str) -> ResultWire<[Sender; 4]> {
+    let mut used = std::collections::HashSet::new();
+    let mut fresh = || -> ResultWire<Sender> {
+        let mut bytes = [0u8; 8];
+        bytes[..2].copy_from_slice(&ctx.named().to_be_bytes());
+        SystemRandom::new()
+            .fill(&mut bytes[2..])
+            .map_err(|_| INVALID)?;
+        let id = u64::from_be_bytes(bytes);
+        if !used.insert(id) {
+            return Err(INVALID);
+        }
+        Ok(Sender {
+            id,
+            key: ctx.derive(room, me, id)?,
+            counter: 0,
+        })
+    };
+    Ok([fresh()?, fresh()?, fresh()?, fresh()?])
+}
 pub(crate) struct Session {
-    ctx: Context,
+    room: String,
+    epochs: Vec<Context>,
+    // The full sequence of the epoch senders seal under.
+    sending: u64,
     peer: String,
     pub(super) local_id: String,
     bindings: HashMap<String, (String, String)>,
@@ -163,31 +207,12 @@ impl Session {
         me: &str,
         peer: &str,
     ) -> ResultWire<Self> {
-        let ctx = Context {
-            prk: hkdf::Salt::new(hkdf::HKDF_SHA256, epoch.as_bytes()).extract(base),
-            sequence: sequence as u16,
-            room: room.into(),
-        };
-        let mut used = std::collections::HashSet::new();
-        let mut fresh = || -> ResultWire<Sender> {
-            let mut bytes = [0u8; 8];
-            bytes[..2].copy_from_slice(&ctx.sequence.to_be_bytes());
-            SystemRandom::new()
-                .fill(&mut bytes[2..])
-                .map_err(|_| INVALID)?;
-            let id = u64::from_be_bytes(bytes);
-            if !used.insert(id) {
-                return Err(INVALID);
-            }
-            Ok(Sender {
-                id,
-                key: ctx.derive(me, id)?,
-                counter: 0,
-            })
-        };
-        let send = [fresh()?, fresh()?, fresh()?, fresh()?];
+        let ctx = Context::new(base, epoch, sequence);
+        let send = senders(&ctx, room, me)?;
         Ok(Self {
-            ctx,
+            room: room.into(),
+            epochs: vec![ctx],
+            sending: sequence,
             peer: peer.into(),
             local_id: me.into(),
             bindings: HashMap::new(),
@@ -196,6 +221,43 @@ impl Session {
             remaining: RATE,
             refill: Instant::now(),
         })
+    }
+    /// Holds another epoch of the conversation, as the web's worker is given
+    /// one (callCrypto.ts 212–217): frames that name it open from now on,
+    /// and the senders can move to it. One held already changes nothing; one
+    /// whose 16 bits another epoch held here took, or one past the limit, is
+    /// refused.
+    pub(crate) fn give(&mut self, base: &[u8], epoch: &str, sequence: u64) -> ResultWire<()> {
+        let named = sequence as u16;
+        if let Some(held) = self.epochs.iter().find(|c| c.named() == named) {
+            return if held.sequence == sequence && held.epoch == epoch {
+                Ok(())
+            } else {
+                Err(INVALID)
+            };
+        }
+        if self.epochs.len() >= EPOCHS {
+            return Err(INVALID);
+        }
+        self.epochs.push(Context::new(base, epoch, sequence));
+        Ok(())
+    }
+    /// Moves every sender to a held epoch under new key ids, only ever
+    /// forward (callCrypto.ts 237–243). Whether the senders moved.
+    pub(crate) fn switch(&mut self, sequence: u64) -> ResultWire<bool> {
+        if sequence <= self.sending {
+            return Ok(false);
+        }
+        let ctx = (self.epochs.iter())
+            .find(|c| c.sequence == sequence)
+            .ok_or(INVALID)?;
+        self.send = senders(ctx, &self.room, &self.local_id)?;
+        self.sending = sequence;
+        Ok(true)
+    }
+    /// The full sequence of the epoch the senders seal under.
+    pub(crate) fn sending(&self) -> u64 {
+        self.sending
     }
     // Never let a reassigned MID inherit a decoder, identity or replay state.
     // Keep retired entries pinned until teardown to detect later reuse.
@@ -238,7 +300,7 @@ impl Session {
         let mut end = clear + 1;
         let id = parse(header, &mut end, config >> 4)?;
         let counter = parse(header, &mut end, config & 15)?;
-        if counter > MAX_COUNTER || (id >> 48) as u16 != self.ctx.sequence {
+        if counter > MAX_COUNTER {
             return None;
         }
         let pending = if let Some(existing) = self.recv.get(&id) {
@@ -254,9 +316,11 @@ impl Session {
             if self.remaining == 0 || self.recv.len() >= KEY_LIMIT {
                 return None;
             }
+            // A frame under an epoch this call does not hold is dropped.
+            let ctx = (self.epochs.iter()).find(|c| c.named() == (id >> 48) as u16)?;
             self.remaining -= 1;
             Some(ReceiveKey {
-                key: self.ctx.derive(user, id).ok()?,
+                key: ctx.derive(&self.room, user, id).ok()?,
                 mid: mid.into(),
                 codec,
                 replay: Replay::default(),
@@ -320,6 +384,36 @@ mod tests {
         assert!(tx.seal(1, codec, vec![0; 16]).is_err());
     }
     #[test]
+    fn a_switch_moves_the_senders_while_frames_under_both_epochs_open() {
+        let mut tx = fixture("alice", "bob");
+        let mut rx = fixture("bob", "alice");
+        let codec = Codec::Opus;
+        let before = tx.seal(0, codec, vec![1; 20]).unwrap();
+        // An epoch the call was not given: no switch, and its frames drop.
+        assert!(tx.switch(65540).is_err());
+        tx.give(&[43; 32], "later", 65540).unwrap();
+        assert_eq!(tx.switch(65540), Ok(true));
+        assert_eq!((tx.send[0].counter, (tx.send[0].id >> 48) as u16), (0, 4));
+        // Only ever forward.
+        assert_eq!(tx.switch(65539), Ok(false));
+        assert_eq!(tx.sending(), 65540);
+        let after = tx.seal(0, codec, vec![2; 20]).unwrap();
+        assert!(rx.open("m", "alice", codec, &after).is_none());
+        rx.give(&[43; 32], "later", 65540).unwrap();
+        // During the grace period frames under both open, once each.
+        assert_eq!(rx.open("m", "alice", codec, &before), Some(vec![1; 20]));
+        assert_eq!(rx.open("m", "alice", codec, &after), Some(vec![2; 20]));
+        assert!(rx.open("m", "alice", codec, &after).is_none());
+        // The same epoch again changes nothing; another under its 16 bits,
+        // or one past the limit, is refused.
+        assert!(rx.give(&[43; 32], "later", 65540).is_ok());
+        assert!(rx.give(&[44; 32], "other", 65540 + 65536).is_err());
+        for n in 2..EPOCHS as u64 {
+            rx.give(&[45; 32], &format!("e{n}"), 65539 + n).unwrap();
+        }
+        assert!(rx.give(&[45; 32], "past", 65539 + 99).is_err());
+    }
+    #[test]
     #[ignore = "requires Node 24+ and the browser TypeScript sources"]
     fn web_sframe_interop() {
         use std::{
@@ -342,6 +436,20 @@ mod tests {
                 expected.push((track, codec, plain));
             }
         }
+        // After a rekey: the senders move to a second epoch, whose 16 bits
+        // the key id carries, and the web opens each frame under its own.
+        tx.give(&[43; 32], "later", 65540).unwrap();
+        tx.switch(65540).unwrap();
+        for (track, codec) in [(0, Codec::Opus), (1, Codec::Vp8)] {
+            for counter in [0, 9] {
+                tx.send[track].counter = counter;
+                let plain = vec![3; 41];
+                let clear = prefix(codec, &plain).unwrap();
+                let packet = tx.seal(track, codec, plain.clone()).unwrap();
+                cases.push(json!({"track":track,"counter":counter,"plain":plain,"packet":packet,"clear":clear,"epoch":1}));
+                expected.push((track, codec, plain));
+            }
+        }
         let mut js = Command::new("node")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -361,6 +469,7 @@ mod tests {
         let packets: Vec<Vec<u8>> = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(packets.len(), expected.len());
         let mut rx = fixture("native", "web");
+        rx.give(&[43; 32], "later", 65540).unwrap();
         for (packet, (track, codec, plain)) in packets.into_iter().zip(expected) {
             assert_eq!(
                 rx.open(&track.to_string(), "web", codec, &packet).unwrap(),

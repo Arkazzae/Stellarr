@@ -278,12 +278,18 @@ async fn report(devices: &mut audio::Devices, out: &Output, generation: u64) {
             .await;
     }
 }
+
+// How long senders wait before they move to an epoch the call was just
+// given, by which the other side has it too (callCrypto.ts 49–50).
+const SWITCH_GRACE: Duration = Duration::from_millis(1_500);
+
 pub(super) async fn run(
     link: &mut Link,
     target: &Target,
     settings: &mut Receiver,
     out: &Output,
     crypto: Option<sframe::Session>,
+    requests: &KeyRequests,
 ) -> ResultWire<()> {
     let ip = link
         .ws
@@ -350,9 +356,27 @@ pub(super) async fn run(
     let mut chimes = fx::Watch::new(&target.me);
     let mut sounds_seen = target.fx.iter().map(|(n, _)| *n).max().unwrap_or(0);
     let mut shared = false;
+    // The epoch asked for after a key change, and when the senders move to
+    // the one it brought.
+    let mut asked: Option<tokio::sync::oneshot::Receiver<ResultWire<Arc<crate::e2ee::Epoch>>>> =
+        None;
+    let mut switch: Option<(Instant, u64)> = None;
     loop {
         for user in link.announced.drain(..) {
             chimes.announce(user, Instant::now(), current.board.arrivals);
+        }
+        // The chat task decides it as for the next message, and the media
+        // goes on meanwhile.
+        if link.rekey && asked.is_none() && peer.crypto.is_some() {
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            match requests.try_send((target.id.clone(), target.peer_id.clone(), reply)) {
+                Ok(()) => {
+                    link.rekey = false;
+                    asked = Some(answer);
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => link.rekey = false,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
+            }
         }
         let deadline = loop {
             match peer.rtc.poll_output().map_err(|_| LOST)? {
@@ -590,7 +614,22 @@ pub(super) async fn run(
                 }
             }
             _=sleep_until(deadline.into())=>peer.rtc.handle_input(Input::Timeout(Instant::now())).map_err(|_|LOST)?,
+            answer=async{asked.as_mut().unwrap().await}, if asked.is_some()=>{
+                asked=None;
+                // Keys that cannot be had leave the call on the epoch it has.
+                if let Ok(Ok(epoch))=answer
+                    && let Some(session)=&mut peer.crypto
+                    && let Ok(sequence)=epoch.give_to(session,&target.id,&target.peer_id)
+                {
+                    if !link.epochs.iter().any(|id|id==epoch.id()){link.epochs.push(epoch.id().to_owned());}
+                    if sequence>session.sending(){switch=Some((Instant::now()+SWITCH_GRACE,sequence));}
+                }
+            }
             _=tick.tick()=>{
+                if let Some((at,sequence))=switch && Instant::now()>=at{
+                    switch=None;
+                    if let Some(session)=&mut peer.crypto{session.switch(sequence)?;}
+                }
                 if scan.as_ref().is_some_and(|job|job.is_finished()) && let Ok(list)=scan.take().unwrap().await{
                     out.emit(Event::Voice(Update::Devices(target.generation,list))).await;
                 }
