@@ -6,7 +6,7 @@ The steps below apply to builds from `dev`. The native client uses the Stellarr 
 
 The client prefers UDP. If the call has not connected 350 ms after accepting the SFU answer, the next TCP connectivity checks may open up to two outbound IPv4 connections. The SFU must advertise passive TCP and UDP host candidates at the same IP address and port. The client also works if it cannot bind a local IPv4 UDP socket. Use a media port of 1024 or higher, or 443. A private, carrier-grade NAT or loopback address must match the signalling connection’s remote IP. No inbound TCP listener is needed on the desktop.
 
-TCP carries the same ICE checks, DTLS and protected media using RFC 4571 framing. It does not provide an HTTP proxy tunnel. The client only opens fallback sockets during setup. If a connected call loses its route, rejoin. Each call owns its sockets and cancels them on teardown. Reads, writes and connects time out after 45, 2 and 3 seconds respectively. The frame limit is 2048 bytes. The client queues at most 64 inbound packets and 64 outbound packets per socket. Congested outbound queues drop packets.
+TCP carries the same ICE checks, DTLS and protected media using RFC 4571 framing. It does not provide an HTTP proxy tunnel. The client only opens fallback sockets during setup. If a connected call loses its route, the dock's notice offers **Połącz ponownie**, which joins the same room or calls the same person again; nothing reconnects on its own. Each call owns its sockets and cancels them on teardown. Reads, writes and connects time out after 45, 2 and 3 seconds respectively. The frame limit is 2048 bytes. The client queues at most 64 inbound packets and 64 outbound packets per socket. Congested outbound queues drop packets.
 
 ### Instance TURN relay
 

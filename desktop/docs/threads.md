@@ -1,6 +1,6 @@
 # Wątki w kliencie natywnym
 
-W menu wiadomości wybierz **Otwórz wątek**. Przy szerokości od 1280 px wątek zajmie 480 px obok rozmowy. Przycisk rozwinięcia lub Tab w aktywnym wątku przełącza między widokami. W węższym oknie czytnik zajmuje całą kolumnę rozmowy. Zamknij go przyciskiem × lub Escape. Page Up i Page Down przewijają wątek. Kliknięcie tekstu początku wątku pokazuje go w kanale i na chwilę podświetla. Czytnik o szerokości 480 px zostaje otwarty, czytnik na całą szerokość się zamyka.
+W menu wiadomości wybierz **Otwórz wątek**. Przy szerokości od 1280 px wątek zajmie 480 px obok rozmowy. Przycisk rozwinięcia przełącza między widokami. Tab i Shift+Tab przechodzą po przyciskach nagłówka, plusie, polu, przyciskach pola i wysyłaniu, jak w WWW, a Enter lub spacja naciska przycisk z obwódką. W węższym oknie czytnik zajmuje całą kolumnę rozmowy. Zamknij go przyciskiem × lub Escape. Page Up i Page Down przewijają wątek. Kliknięcie tekstu początku wątku pokazuje go w kanale i na chwilę podświetla. Czytnik o szerokości 480 px zostaje otwarty, czytnik na całą szerokość się zamyka.
 
 Ikona wątku przy nazwie kanału pobiera listę także dla nieaktywnego kanału. Klient utrzymuje jedną rozwiniętą listę. Samo rozwinięcie nie przełącza kanału. Wybór pozycji zmienia kanał i otwiera wątek na szerokość rozmowy. Kolejność zależy od czasu ostatniej odpowiedzi, a przy remisie od rosnącego identyfikatora początku wątku. Wątki pozostają też dostępne w panelu historii kanału.
 
