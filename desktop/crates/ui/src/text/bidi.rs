@@ -62,35 +62,42 @@ pub fn fitting_prefix(value: &str, size: u32, limit: u32) -> usize {
             && value.len() as u64 * u64::from(size) <= 5 * u64::from(limit)
             && directional(value)
         {
-            return fallback::directional_fit(value, size, limit, || {
-                measure_prefix(value, size, limit)
+            // Shaped whole, so the answer is about all of it.
+            let end = fallback::directional_fit(value, size, limit, || {
+                measure_prefix(value, size, limit).0
             });
+            return (end, value.len());
         }
         measure_prefix(value, size, limit)
     })
 }
 
-/// Where right-to-left text fits, kept so that wrapping the same text
-/// again, as the chat and the composer do on every frame, shapes nothing.
-/// Long text would otherwise shape anew each time: its prefixes outgrow
-/// the shaping cache, which then empties.
+/// Where right-to-left lines break, kept so that wrapping the same text
+/// again, as the chat and the composer do on every frame, shapes nothing,
+/// and typing shapes no line before the change. Long text would
+/// otherwise shape anew each time: its prefixes outgrow the shaping
+/// cache, which then empties.
 ///
-/// Breaking a paragraph into lines asks about each rest of it in turn, and
-/// all of them end where the paragraph ends. That address, the size and
-/// the width find the paragraph; its text, kept with it, tells the same
-/// text from other text that came to end at the same address.
+/// Breaking a paragraph asks about each rest of it in turn. The answer
+/// for a rest depends only on its first bytes, those measuring it read:
+/// about two lines' worth. Each answer is kept with those bytes and found
+/// again by them, wherever the rest now starts and whatever follows.
 #[derive(Default)]
 struct Fits {
-    paragraphs: HashMap<(usize, u32, u32), Fit>,
+    /// By size, width and a hash of the rest's first [LEAD] bytes.
+    lines: HashMap<(u32, u32, u64), Vec<Known>>,
     /// Text and answers kept, in bytes, roughly.
     bytes: usize,
 }
-struct Fit {
-    text: Box<str>,
-    /// The fitting prefix of each rest asked about, by the rest's length.
-    ends: HashMap<usize, usize>,
+struct Known {
+    /// The bytes the answer depends on.
+    read: Box<str>,
+    /// Whether they were all of the rest, which then had to end there.
+    whole: bool,
+    end: usize,
 }
 const FITS_BYTES: usize = 4 << 20;
+const LEAD: usize = 32;
 thread_local! {
     static FITS: RefCell<Fits> = RefCell::default();
 }
@@ -100,48 +107,68 @@ pub(super) fn forget_fits() {
     FITS.with_borrow_mut(|fits| *fits = Fits::default());
 }
 
-fn remembered(value: &str, size: u32, limit: u32, measure: impl FnOnce() -> usize) -> usize {
-    let key = (value.as_ptr() as usize + value.len(), size, limit);
+fn lead(value: &str, size: u32, limit: u32) -> (u32, u32, u64) {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    value.as_bytes()[..value.len().min(LEAD)].hash(&mut hash);
+    (size, limit, hash.finish())
+}
+
+fn remembered(
+    value: &str,
+    size: u32,
+    limit: u32,
+    measure: impl FnOnce() -> (usize, usize),
+) -> usize {
+    let key = lead(value, size, limit);
     let known = FITS.with_borrow(|fits| {
-        let fit = fits.paragraphs.get(&key)?;
-        if !fit.text.ends_with(value) {
-            return None;
-        }
-        fit.ends.get(&value.len()).copied()
+        fits.lines.get(&key)?.iter().find_map(|k| {
+            let same = if k.whole {
+                value == &*k.read
+            } else {
+                value.len() > k.read.len() && value.as_bytes().starts_with(k.read.as_bytes())
+            };
+            same.then_some(k.end)
+        })
     });
     if let Some(end) = known {
         return end;
     }
-    let end = measure();
+    let (end, read) = measure();
+    let read = value.floor_char_boundary(read.max(end));
     FITS.with_borrow_mut(|fits| {
         if fits.bytes > FITS_BYTES {
             *fits = Fits::default();
         }
-        let fit = fits.paragraphs.entry(key).or_insert_with(|| Fit {
-            text: "".into(),
-            ends: HashMap::new(),
+        fits.bytes += read + 48;
+        fits.lines.entry(key).or_default().push(Known {
+            read: value[..read].into(),
+            whole: read == value.len(),
+            end,
         });
-        if !fit.text.ends_with(value) {
-            // Longer text that ends the same keeps the answers: each is
-            // about a rest both share.
-            if !value.ends_with(&*fit.text) {
-                fit.ends.clear();
-            }
-            fit.text = value.into();
-            fits.bytes += value.len();
-        }
-        fit.ends.insert(value.len(), end);
-        fits.bytes += 32;
     });
     end
 }
 
-fn measure_prefix(value: &str, size: u32, limit: u32) -> usize {
+/// Where `value` fits, and how many of its first bytes deciding that
+/// read: the answer holds for any text that starts with them and goes on
+/// past them.
+fn measure_prefix(value: &str, size: u32, limit: u32) -> (usize, usize) {
+    // A grapheme ends where the next character says so: one more read.
+    const NEXT: usize = 4;
     let mut consumed = 0;
     let mut remaining = limit;
+    let mut seen = 0;
     while consumed < value.len() {
         let piece = chunk(&value[consumed..]);
         let run = piece.split(['\r', '\n']).next().unwrap();
+        // Reaching the run's end reads what ended it: a line break, the
+        // text's end, or the characters about the shaping job's bound.
+        let tail = if run.len() == piece.len() && consumed + piece.len() < value.len() {
+            fallback::MAX_BYTES + 2 * NEXT
+        } else {
+            run.len() + NEXT
+        };
         let mut ends = vec![0];
         let mut low = 0;
         for (i, g) in units(run) {
@@ -150,6 +177,14 @@ fn measure_prefix(value: &str, size: u32, limit: u32) -> usize {
             if !n.is_power_of_two() && ends[n] != run.len() {
                 continue;
             }
+            seen = seen.max(
+                consumed
+                    + if ends[n] == run.len() {
+                        tail
+                    } else {
+                        ends[n] + NEXT
+                    },
+            );
             let pixels = width(&run[..ends[n]], size);
             if pixels > remaining {
                 let mut high = n;
@@ -161,19 +196,20 @@ fn measure_prefix(value: &str, size: u32, limit: u32) -> usize {
                         high = mid
                     }
                 }
-                return consumed + ends[low.max(usize::from(consumed == 0))];
+                return (consumed + ends[low.max(usize::from(consumed == 0))], seen);
             }
             low = n;
             if ends[n] == run.len() {
                 remaining -= pixels
             }
         }
+        seen = seen.max(consumed + tail);
         consumed += run.len();
         if run.len() != piece.len() {
             break;
         }
     }
-    consumed
+    (consumed, seen)
 }
 
 pub(super) fn wrapped(line: &str, size: u32, limit: u32) -> Option<(&str, Option<&str>)> {
@@ -446,6 +482,63 @@ mod tests {
             );
             assert_eq!(composer_lines(&text, width), composer);
             assert_eq!(fallback::shaped(), shaped);
+        }
+    }
+
+    /// Where each line of each paragraph starts, as the composer breaks
+    /// them.
+    fn composer_starts(text: &str, width: u32) -> Vec<usize> {
+        let mut starts = Vec::new();
+        let mut offset = 0;
+        for paragraph in text.split('\n') {
+            let mut start = 0;
+            while start < paragraph.len() {
+                starts.push(offset + start);
+                start += fitting_prefix(&paragraph[start..], 15, width);
+            }
+            offset += paragraph.len() + 1;
+        }
+        starts
+    }
+
+    #[test]
+    fn typing_shapes_no_line_before_the_change() {
+        let text = prose(12 * 1024);
+        let middle = text.floor_char_boundary(text.len() / 2);
+        let edits = [
+            format!("{text}ש"),
+            format!("{} שלום {}", &text[..middle], &text[middle..]),
+            format!("ש{text}"),
+        ];
+        for width in [380, 700] {
+            forget_fits();
+            fallback::clear_cache();
+            let before = fallback::shaped();
+            composer_starts(&text, width);
+            let first = fallback::shaped() - before;
+            for (i, edited) in edits.iter().enumerate() {
+                let before = fallback::shaped();
+                let starts = composer_starts(edited, width);
+                let shaped = fallback::shaped() - before;
+                // A change shapes the lines about it and those after it,
+                // whose breaks move until they fall in step again, which
+                // in prose may be never; the lines before it shape nothing.
+                // At the end that leaves the last lines, in the middle at
+                // most the later half, and at the start only the answers
+                // are checked.
+                let most = [first / 10, first * 6 / 10];
+                if let Some(&most) = most.get(i) {
+                    assert!(shaped < most, "edit {i} at {width}: {shaped} of {first}");
+                }
+                forget_fits();
+                fallback::clear_cache();
+                assert_eq!(
+                    composer_starts(edited, width),
+                    starts,
+                    "edit {i} at {width}"
+                );
+                composer_starts(&text, width);
+            }
         }
     }
 
