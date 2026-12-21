@@ -357,7 +357,7 @@ macro_rules! web {
     ("message.action.thread") => { tr!("Otwórz wątek", "Open thread", "Thread öffnen") };
     ("message.edited") => { tr!("(edytowano)", "(edited)", "(bearbeitet)") };
     ("message.goLatest") => { tr!("Przejdź do najnowszych wiadomości", "Go to the latest messages", "Gehen Sie zu den neuesten Nachrichten") };
-    ("message.loadOlder") => { tr!("Wczytaj starsze wiadomości", "Load older messages", "Ältere Nachrichten werden geladen") };
+    ("message.loadOlder") => { tr!("Wczytaj starsze wiadomości", "Load older messages", "Ältere Nachrichten laden") };
     ("message.loadingOlder") => { tr!("Wczytywanie starszych wiadomości…", "Loading older messages…", "Ältere Nachrichten werden geladen…") };
     ("message.pinFailed") => { tr!("Nie udało się zmienić przypięcia. Spróbuj ponownie.", "The pin could not be changed. Try again.", "Die angeheftete Nachricht konnte nicht geändert werden. Versuchen Sie es erneut.") };
     ("message.unread") => { tr!("Nowe wiadomości", "New messages", "Neue Nachrichten") };
