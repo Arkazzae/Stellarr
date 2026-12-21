@@ -44,6 +44,7 @@ mod composer;
 pub mod drafts;
 mod editor;
 mod embeds;
+mod face;
 mod fixture;
 mod gifs;
 mod images;

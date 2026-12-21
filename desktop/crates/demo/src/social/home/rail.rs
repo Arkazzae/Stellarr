@@ -456,18 +456,7 @@ impl ChatScene {
             self.rail_wash(s, r, 6, OVER, hot);
         }
         let face = Rect::new(r.x + 8, r.y + 6, 32, 32);
-        view::avatar(self, s, face.x, face.y, 32, &user.id, None);
-        let color = match user.presence.as_str() {
-            "online" => Some(MINT),
-            "idle" => Some(rgb(255, 195, 86)),
-            "dnd" => Some(RED),
-            "offline" | "invisible" | "" => Some(DIM),
-            _ => None,
-        };
-        if let Some(color) = color {
-            s.rounded(Rect::new(face.x + 21, face.y + 21, 14, 14), 7, ground);
-            s.rounded(Rect::new(face.x + 23, face.y + 23, 10, 10), 5, color);
-        }
+        self.person_face(s, face, &user.id, Some(&user.presence), ground);
         let unread = c.unread > 0;
         let call = self.dm_in_call(id);
         let x = r.x + 52;

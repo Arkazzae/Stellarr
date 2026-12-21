@@ -2,7 +2,7 @@ use super::*;
 use stellarr_client::Member;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, centred_in};
-use view::{avatar, label, label_face};
+use view::{label, label_face};
 
 pub(super) fn demo_member(id: String, display_name: String, online: bool) -> Member {
     Member {
@@ -14,7 +14,7 @@ pub(super) fn demo_member(id: String, display_name: String, online: bool) -> Mem
 }
 
 fn online(m: &Member) -> bool {
-    !matches!(m.presence.as_str(), "offline" | "invisible" | "")
+    !face::away(&m.presence)
 }
 /// Someone else's presence, in the web's words for it beside a name.
 pub(super) fn state(m: &Member) -> &'static str {
@@ -155,50 +155,8 @@ impl ChatScene {
         });
     }
     pub(super) fn member_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, m: &Member) {
-        self.face(s, x, y, size, m, false)
-    }
-    /// A seated face drops the presence dot and rings while its owner speaks.
-    fn face(&self, s: &mut Surface, x: i32, y: i32, size: u32, m: &Member, seated: bool) {
-        if seated || online(m) {
-            avatar(self, s, x, y, size, &m.id, None);
-        } else {
-            s.rounded(Rect::new(x, y, size, size), size / 2, rgb(75, 76, 85));
-            if !self.draw_avatar(s, &m.id, Rect::new(x, y, size, size)) {
-                stellarr_ui::icons::avatar(s, stellarr_ui::icons::avatar_index(&m.id), x, y, size);
-            }
-        }
-        if !seated && !online(m) {
-            s.rounded(
-                Rect::new(x, y, size, size),
-                size / 2,
-                Color::rgba(23, 23, 26, 135),
-            );
-        }
-        if seated {
-            if self.speaking(&m.id) {
-                let ring = Rect::new(x - 2, y - 2, size + 4, size + 4);
-                s.border(ring, size / 2 + 2, 2, BRAND);
-            }
-            return;
-        }
-        let (x, y) = (x + size as i32 - 5, y + size as i32 - 5);
-        let tones = &self.appearance.tones;
-        let color = match m.presence.as_str() {
-            "idle" => tones.presence_idle,
-            "dnd" => tones.presence_dnd,
-            _ if online(m) => tones.presence_online,
-            _ => tones.presence_offline,
-        };
-        let d = if size >= 64 { 10 } else { 6 };
-        s.rounded(Rect::new(x - 2, y - 2, d + 4, d + 4), d / 2 + 2, PANEL);
-        s.rounded(Rect::new(x, y, d, d), d / 2, color);
-        let half = (d / 2) as i32;
-        match m.presence.as_str() {
-            "idle" => s.rounded(Rect::new(x + half, y - 1, d - 2, d - 2), d / 2 - 1, PANEL),
-            "dnd" => s.fill(Rect::new(x + 1, y + half - 1, d - 2, 2), PANEL),
-            _ if !online(m) => s.rounded(Rect::new(x + 1, y + 1, d - 2, d - 2), d / 2 - 1, PANEL),
-            _ => {}
-        }
+        let at = Rect::new(x, y, size, size);
+        self.person_face(s, at, &m.id, Some(&m.presence), PANEL)
     }
     pub(super) fn paint_roster(&self, s: &mut Surface) {
         let g = &self.geometry;
@@ -256,7 +214,12 @@ impl ChatScene {
                         s.rounded(row, 8, OVER);
                     }
                     let x = row.x + if mini { 6 } else { 12 };
-                    self.face(s, x, row.y + 6, 32, m, seated);
+                    let at = Rect::new(x, row.y + 6, 32, 32);
+                    // In a call the ring speaks in place of the dot.
+                    let speaking = seated && self.speaking(&m.id);
+                    self.speaking_ring(s, "people", at, &m.id, speaking);
+                    let presence = (!seated).then_some(m.presence.as_str());
+                    self.person_face(s, at, &m.id, presence, PANEL);
                     if mini {
                         return;
                     }

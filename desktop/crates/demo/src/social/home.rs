@@ -39,7 +39,7 @@ pub(super) struct Row<'a> {
     pub sent: Option<&'a str>,
 }
 pub(super) fn online(u: &User) -> bool {
-    !matches!(u.presence.as_str(), "offline" | "" | "invisible")
+    !crate::face::away(&u.presence)
 }
 fn status(u: &User) -> &str {
     u.custom_status
@@ -178,17 +178,8 @@ impl ChatScene {
             && self.social.security.is_none()
     }
     pub(super) fn social_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, u: &User) {
-        view::avatar(self, s, x, y, size, &u.id, None);
-        let x = x + size as i32 - 12;
-        let y = y + size as i32 - 12;
-        let color = match u.presence.as_str() {
-            "online" => MINT,
-            "idle" => rgb(255, 195, 86),
-            "dnd" => RED,
-            _ => DIM,
-        };
-        s.rounded(Rect::new(x, y, 14, 14), 7, PANEL);
-        s.rounded(Rect::new(x + 2, y + 2, 10, 10), 5, color);
+        let at = Rect::new(x, y, size, size);
+        self.person_face(s, at, &u.id, Some(&u.presence), PANEL)
     }
     /// The name is 500, 600 on a conversation with unread messages.
     fn person_row(&self, s: &mut Surface, r: Rect, u: &User, detail: &str, weight: u16) {

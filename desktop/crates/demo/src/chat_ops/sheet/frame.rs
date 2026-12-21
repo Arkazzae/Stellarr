@@ -1942,16 +1942,7 @@ impl ChatScene {
                 // `.av-sm`: the picture or mascot on the person's colour,
                 // drained while away, and the status dot.
                 let face = Rect::new(r.x + 2, r.y + 2, 32, 32);
-                if matches!(presence.as_str(), "offline" | "invisible" | "") {
-                    s.rounded(face, 16, rgb(75, 76, 85));
-                    if !self.draw_avatar(s, id, face) {
-                        avatar(s, avatar_index(id), face.x, face.y, 32);
-                    }
-                } else {
-                    crate::view::avatar(self, s, face.x, face.y, 32, id, None);
-                }
-                let tones = &self.appearance.tones;
-                crate::view::presence_dot(s, face.x, face.y, 32, presence, PANEL, tones);
+                self.person_face(s, face, id, Some(presence), PANEL);
             }
             Mark::Color(color) => s.rounded(Rect::new(r.x + 8, r.y + 8, 20, 20), 10, *color),
             Mark::Icon(name) => {
