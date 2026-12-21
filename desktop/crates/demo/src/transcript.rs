@@ -29,7 +29,7 @@ pub(crate) use older::OLDER_BAND;
 /// device has reacted with anything (`DEFAULT_QUICK_REACTIONS`).
 const QUICK: [&str; 3] = ["👍", "❤️", "😂"];
 /// Recent reactions kept for the quick row, as the picker's recents.
-const RECENT: usize = 24;
+const RECENT: usize = stellarr_client::recent_reactions::LIMIT;
 
 /// A reaction or a pin sent from a message, answered without a dialog.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,6 +50,8 @@ struct Picking {
 pub(crate) struct Entries {
     /// Reactions this device added, newest first.
     recent: Vec<String>,
+    /// Where they are kept between runs; tests keep them in memory.
+    recent_file: Option<std::path::PathBuf>,
     /// The quick row as the toolbars last drew it (`keepPlaces`).
     quick: Vec<String>,
     picker: social::EmojiPicker,

@@ -17,6 +17,7 @@ pub mod language;
 pub mod live;
 pub mod mascot;
 pub mod media;
+pub mod recent_reactions;
 pub mod social;
 mod socket;
 pub mod system;

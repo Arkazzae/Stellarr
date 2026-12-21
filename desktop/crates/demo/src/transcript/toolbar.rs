@@ -78,6 +78,19 @@ impl ChatScene {
         recent.insert(0, emoji.to_owned());
         recent.truncate(RECENT);
         self.entries.quick = self.quick_reactions();
+        if let Some(file) = &self.entries.recent_file {
+            // One that cannot be written still holds until the app quits.
+            let _ = stellarr_client::recent_reactions::keep(file, &self.entries.recent);
+        }
+    }
+    /// Keeps the recent reactions in `file` from now on, starting from
+    /// the list it holds, as the web keeps them in the browser.
+    pub fn recent_reactions(&mut self, file: Option<std::path::PathBuf>) {
+        if let Some(path) = &file {
+            self.entries.recent = stellarr_client::recent_reactions::read(path);
+            self.entries.quick = self.quick_reactions();
+        }
+        self.entries.recent_file = file;
     }
     /// The toolbar's buttons in order; `None` is the rule between the
     /// reactions and the actions. Refused actions are left out.

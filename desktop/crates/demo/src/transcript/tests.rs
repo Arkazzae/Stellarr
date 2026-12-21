@@ -227,6 +227,38 @@ fn toolbar_fades_in_and_the_one_left_fades_out_under_it() {
 }
 
 #[test]
+fn recent_reactions_outlive_the_app_in_their_file() {
+    let dir = std::env::temp_dir().join(format!("stellarr-quick-{}", std::process::id()));
+    let file = dir.join("recent-reactions.json");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&file, r#"["🎉", "🔥"]"#).unwrap();
+    let start = |file: &std::path::Path| {
+        let mut c = scene(1280, 800);
+        c.recent_reactions(Some(file.to_owned()));
+        sync(&mut c, &[wire("a", "emil", "Hej")]);
+        c
+    };
+    let mut c = start(&file);
+    assert_eq!(c.quick_reactions(), ["🎉", "🔥", "👍"]);
+    c.toggle_reaction(0, "😮");
+    assert_eq!(start(&file).quick_reactions(), ["😮", "🎉", "🔥"]);
+    // A damaged file starts with the common three and the next reaction
+    // writes a sound list over it.
+    std::fs::write(&file, b"{not json").unwrap();
+    let mut c = start(&file);
+    assert_eq!(c.quick_reactions(), QUICK);
+    c.toggle_reaction(0, "🎉");
+    assert_eq!(stellarr_client::recent_reactions::read(&file), ["🎉"]);
+    // Without a file the list lives as long as the scene.
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", "emil", "Hej")]);
+    c.toggle_reaction(0, "🔥");
+    assert_eq!(c.quick_reactions()[0], "🔥");
+    assert_eq!(stellarr_client::recent_reactions::read(&file), ["🎉"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn reduced_motion_shows_and_hides_the_toolbar_at_once() {
     let mut c = scene(1280, 800);
     c.images.reduce = true;
