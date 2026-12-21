@@ -1,7 +1,7 @@
 //! The picker and the swap question for a screen reader. Every card is in
 //! the tree, also one scrolled out of view: moving to it scrolls it in, as
 //! Tab does.
-use super::super::access::{At, Lines, holder, masked, public, status, stop};
+use super::super::access::{At, Lines, holder, status, stop};
 use super::*;
 use crate::accessibility::Snapshot;
 use accesskit::{Live, Role, Toggled};
@@ -14,7 +14,7 @@ impl ChatScene {
         let p = self.activity.picker.as_ref().unwrap();
         let l = self.picker_layout();
         let place = if p.voice() {
-            tr_fmt!("Na kanale {}", "On {}", "Auf {}", public(&p.channel))
+            tr_fmt!("Na kanale {}", "On {}", "Auf {}", p.channel)
         } else {
             web!("activities.placeSolo").to_owned()
         };
@@ -44,7 +44,7 @@ impl ChatScene {
         }
         if let Some(t) = &l.top {
             let mut words: Vec<&str> = t.caption.into_iter().collect();
-            words.extend([public(&t.name), public(&t.detail)]);
+            words.extend([t.name.as_str(), t.detail.as_str()]);
             words.extend(t.note.as_deref());
             lines.say(tree, t.rect, &words.join(", "));
         }
@@ -65,7 +65,7 @@ impl ChatScene {
             lines.say(tree, r, &format!("{title}. {body}"));
         }
         if let Some((r, _)) = l.nomatch {
-            let query = public(p.query.body.trim());
+            let query = p.query.body.trim();
             let words = tr_fmt!(
                 "Nic nie pasuje do „{}”.",
                 "Nothing matches “{}”.",
@@ -78,8 +78,7 @@ impl ChatScene {
             self.picker_stop(tree, p, &l, *t, *r);
         }
         if let (Some((r, _)), Some(library)) = (&l.note, &p.library) {
-            let names: Vec<&str> = library.voice_only.iter().map(|n| n.as_str()).collect();
-            lines.say(tree, *r, &masked(voice_only(&library.voice_only), &names));
+            lines.say(tree, *r, &voice_only(&library.voice_only));
         }
     }
     fn picker_stop(&self, tree: &mut Snapshot, p: &Picker, l: &Layout, t: Target, r: Rect) {
@@ -92,7 +91,7 @@ impl ChatScene {
                 .unwrap_or(r),
             _ => r.intersection(l.body).unwrap_or(r),
         };
-        let top = l.top.as_ref().map_or("", |t| public(&t.name));
+        let top = l.top.as_ref().map_or("", |t| t.name.as_str());
         let entry = |i: usize| p.entries().get(i);
         let label = match t {
             Target::Search => web!("activities.search").to_owned(),
@@ -115,7 +114,7 @@ impl ChatScene {
             Target::Clear => web!("activities.clearSearch").to_owned(),
             Target::Card(i) => {
                 let Some(e) = entry(i) else { return };
-                format!("{}, {}", public(&e.name), self.card_action(p, e))
+                format!("{}, {}", e.name, self.card_action(p, e))
             }
             Target::Solo(i) => {
                 let Some(e) = entry(i) else { return };
@@ -123,7 +122,7 @@ impl ChatScene {
                     "Uruchom {} solo, w oknie",
                     "Play {} on your own, in a window",
                     "{} allein spielen, im Fenster",
-                    public(&e.name)
+                    e.name
                 )
             }
         };
@@ -137,7 +136,7 @@ impl ChatScene {
             Target::Group(i) => node.set_toggled(Toggled::from(i == p.group)),
             Target::Card(i) => {
                 let Some(e) = entry(i) else { return };
-                let mut about = public(e.summary()).to_owned();
+                let mut about = e.summary().to_owned();
                 if let Some(why) = p.refusal(&e.install) {
                     about = format!("{about} {}", language::worker_message(why));
                 }
@@ -167,7 +166,7 @@ impl ChatScene {
                 "Uruchom na kanale {}",
                 "Start on {}",
                 "Auf {} starten",
-                public(&p.channel)
+                p.channel
             )
         } else {
             web!("activities.launchSolo").to_owned()
@@ -176,24 +175,8 @@ impl ChatScene {
     fn accessible_swap(&self, tree: &mut Snapshot, card: question::Card) {
         let p = self.activity.picker.as_ref().unwrap();
         let Some(swap) = &p.swap else { return };
-        let others = self.others_inside(p);
-        let channel = self
-            .activity
-            .session
-            .as_ref()
-            .map_or("", |s| s.channel.as_str());
-        let mut names = vec![
-            card.words.name.as_str(),
-            swap.entry.name.as_str(),
-            p.channel.as_str(),
-            channel,
-        ];
-        names.extend(others.iter().map(String::as_str));
-        let title = masked(card.title.join(" "), &names);
-        let about = masked(
-            format!("{} {}", card.detail.join(" "), card.words.line),
-            &names,
-        );
+        let title = card.title.join(" ");
+        let about = format!("{} {}", card.detail.join(" "), card.words.line);
         let question = holder(tree, At::Question, card.rect, Role::AlertDialog, &title);
         question.set_description(about);
         question.set_modal();

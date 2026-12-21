@@ -1,5 +1,9 @@
 //! An allowlist of semantics for the current foreground surface. Never scrape
 //! draw commands: they also contain background panels, secrets and drafts.
+//!
+//! Words are read as they are drawn, as the web's page gives them. What a
+//! reader must not have is left out by the field it is in, a password, a
+//! code or a key, and never by what the text looks like.
 use super::*;
 use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use chat_ops::ActivityLayer;
@@ -15,6 +19,8 @@ pub(super) enum Target {
     Login(usize),
     Shell(Control),
     Message(String),
+    /// A line over a message: the day, the unread mark, what it answers.
+    MessageLine(String, transcript::access::Line),
     /// The member menu, and a stop in it by position.
     Menu,
     MenuStop(usize),
@@ -233,25 +239,6 @@ impl Item {
     }
 }
 
-// Free-form values only come from public channel rows and visible rail names.
-// Fail closed for markup, links, credential-like strings and oversized tokens.
-pub(crate) fn public_text(s: &str) -> bool {
-    let lower = s.to_lowercase();
-    !s.contains(['|', '/', '\\', '=', '<', '>', '#'])
-        && !s.split_whitespace().any(|w| {
-            let word = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '@');
-            word.contains('.')
-                || word.contains(':')
-                || (word.contains('@') && !word.starts_with('@'))
-                || (word.len() >= 24 && word.is_ascii())
-        })
-        && ![
-            "token", "password", "secret", "bearer", "hasło", "passwort", "api_key", "api-key",
-        ]
-        .iter()
-        .any(|w| lower.contains(w))
-}
-
 impl ChatScene {
     /// A control of a rail's footer as a screen reader has it: its name,
     /// and what pressing it does where the name does not say. Both rails
@@ -280,7 +267,7 @@ impl ChatScene {
             Control::Admin => Some((web!("common.openSettings").to_owned(), None)),
             Control::AccountMenu => {
                 let (name, state) = self.account_words();
-                let state = public_text(state).then(|| state.to_owned());
+                let state = (!state.is_empty()).then(|| state.to_owned());
                 Some((name.to_owned(), state))
             }
             _ => None,
@@ -313,7 +300,6 @@ impl ChatScene {
         }
     }
     fn accessible_drag(&self, tree: &mut Snapshot) {
-        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
         let mut node = Node::new(Role::Status);
         node.set_live(Live::Assertive);
         node.set_live_atomic();
@@ -321,11 +307,7 @@ impl ChatScene {
             .rail_drag_status()
             .or_else(|| self.shell.drag_result.map(str::to_owned))
         {
-            node.set_label(if public_text(&status) {
-                &status
-            } else {
-                hidden
-            });
+            node.set_label(status);
         }
         tree.items.push(Item {
             target: Target::Status,
@@ -378,9 +360,7 @@ impl ChatScene {
         let Some(l) = self.menu_layout(menu) else {
             return;
         };
-        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
         let name = self.person_name(&menu.id).unwrap_or_default();
-        let name = if public_text(name) { name } else { hidden };
         let mut node = Node::new(Role::Menu);
         node.set_label(name);
         tree.push(Target::Menu, l.rect, node, false);
@@ -435,9 +415,8 @@ impl ChatScene {
 
     /// The call stage covers the window: its tiles and controls alone.
     fn accessible_stage(&self, tree: &mut Snapshot) {
-        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
         let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
-        for item in self.stage_nodes(public_text, hidden) {
+        for item in self.stage_nodes() {
             let Some(r) = item.rect.intersection(window) else {
                 continue;
             };
@@ -575,7 +554,6 @@ impl ChatScene {
         let shifted = self.shifted_rail(&controls);
         let list = shifted.as_ref().map_or(controls.as_slice(), |p| &p.rows);
         let hint = self.drag_hint();
-        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
         // An activity in the room column lies over the room's own controls;
         // the drawer lies over it, the rail's footer included.
         let under = self.activity_room().filter(|_| !self.shell.drawer);
@@ -633,11 +611,7 @@ impl ChatScene {
                 PersonMore(i) => {
                     let m = &self.shell.members[i];
                     identity = Some(m.id.clone());
-                    let name = if public_text(&m.display_name) {
-                        m.display_name.as_str()
-                    } else {
-                        hidden
-                    };
+                    let name = &m.display_name;
                     more = tr_fmt!(
                         "Więcej działań: {name}",
                         "More actions: {name}",
@@ -781,13 +755,7 @@ impl ChatScene {
                 _ => Role::Button,
             };
             let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
-            let node = tree.control(
-                Target::Shell(c),
-                r,
-                role,
-                if public_text(name) { name } else { hidden },
-                focused,
-            );
+            let node = tree.control(Target::Shell(c), r, role, name, focused);
             match c {
                 Group(i) => node.set_expanded(!self.shell.collapsed.contains(&i)),
                 VoiceGroup => node.set_expanded(!self.shell.voice_folded),
@@ -857,30 +825,7 @@ impl ChatScene {
         let room = self.room();
         let v = g.viewport;
         for i in room.timeline.visible() {
-            let row = &room.messages[i];
-            let top = row.day_inset(self.appearance.style);
-            let rect = Rect::new(
-                v.x,
-                self.row_y(i) + top as i32,
-                v.width,
-                room.timeline.height(i).saturating_sub(top),
-            );
-            let Some(r) = rect.intersection(v) else {
-                continue;
-            };
-            let mut node = Node::new(Role::Label);
-            let author = if public_text(row.name()) {
-                row.name()
-            } else {
-                hidden
-            };
-            let body = if row.rich.is_none() && public_text(&row.body) {
-                &row.body
-            } else {
-                hidden
-            };
-            node.set_value(format!("{author}: {body}"));
-            tree.push(Target::Message(row.id(i)), r, node, false);
+            self.accessible_message(tree, i, v);
             self.accessible_clips(tree, i, v);
         }
         // The older-history button, the toolbars, the editor and the chips,
@@ -898,8 +843,7 @@ impl ChatScene {
                 Role::Button
             };
             let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
-            let name = if public_text(&name) { &name } else { hidden };
-            tree.control(Target::Shell(c), r, role, name, focused);
+            tree.control(Target::Shell(c), r, role, &name, focused);
         }
     }
 }
@@ -910,47 +854,34 @@ mod tests {
     use Control::*;
 
     #[test]
-    fn public_question_and_private_content() {
-        let q = "@Ada Kto idzie dziś na nocny spacer?";
-        assert!(public_text(q));
-        for hidden in [
-            "||secret||",
-            "https://example.test/a?token=123",
-            "example.test",
-            "abc@example.test",
-            "Bearer value",
-            "abcdefghijklmnopqrstuvwxy",
-            "<@role>",
-        ] {
-            assert!(!public_text(hidden));
-        }
+    fn names_read_as_they_are_and_the_conversations_replace_the_channel() {
+        let mut scene = crate::roster::tests::people(1440, 900);
+        scene.shell.members[1].display_name = "ala.kot@example.test".into();
+        let tree = Snapshot::new(1., None, Some(&scene));
+        let named = |label: &str| tree.items.iter().any(|i| i.node.label() == Some(label));
+        assert!(named("ala.kot@example.test"));
+        assert!(named("Więcej działań: ala.kot@example.test"));
         let mut scene = ChatScene::new(1280, 800, 4);
         let room = &mut scene.rooms[scene.active];
-        room.messages[0].body = q.into();
-        room.messages[1].body = "||CANARY||".into();
-        room.messages[2].body = "https://CANARY.invalid".into();
+        room.messages[0].body = "Hasło do sieci jest na https://example.test/a?x=1".into();
         room.draft.body = "CANARY".into();
         let tree = Snapshot::new(1., None, Some(&scene));
-        assert!(
+        let reads = |tree: &Snapshot, words: &str| {
             tree.items
                 .iter()
-                .any(|i| i.node.value().is_some_and(|s| s.contains(q)))
-        );
-        assert!(
-            tree.items
-                .iter()
-                .all(|i| !i.node.value().unwrap_or_default().contains("CANARY"))
-        );
+                .any(|i| i.node.value().is_some_and(|s| s.contains(words)))
+        };
+        assert!(reads(
+            &tree,
+            "Hasło do sieci jest na https://example.test/a?x=1"
+        ));
+        assert!(!reads(&tree, "CANARY"));
         // Friends and messages replace the channel: its rows and draft are
         // gone from the tree, the panel's controls take their place.
         scene.open_social();
         let social = Snapshot::new(1., None, Some(&scene));
         assert!(!social.items.is_empty());
-        assert!(social.items.iter().all(|i| {
-            !i.node.value().unwrap_or_default().contains("CANARY")
-                && !i.node.label().unwrap_or_default().contains("CANARY")
-                && !i.node.value().unwrap_or_default().contains(q)
-        }));
+        assert!(!reads(&social, "Hasło do sieci") && !reads(&social, "CANARY"));
     }
 
     #[test]

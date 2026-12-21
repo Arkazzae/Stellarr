@@ -4,7 +4,7 @@
 use super::notifications::Cell;
 use super::pane::{Target, role_label};
 use super::*;
-use crate::accessibility::{Snapshot, Target as Access, public_text};
+use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Live, Role, Toggled};
 
 impl ChatScene {
@@ -70,14 +70,8 @@ impl ChatScene {
                 Target::Format(3) => node.set_expanded(a.profile.emoji),
                 Target::Format(4) => node.set_toggled(Toggled::from(a.profile.preview)),
                 Target::Unblock(i) => {
-                    // A name only when it reads as a name and nothing else.
-                    if let Some(name) = self
-                        .blocked()
-                        .nth(i as usize)
-                        .map(|u| u.display_name.as_str())
-                        .filter(|n| !n.is_empty() && public_text(n))
-                    {
-                        node.set_description(name)
+                    if let Some(user) = self.blocked().nth(i as usize) {
+                        node.set_description(user.display_name.as_str())
                     }
                 }
                 _ => {}

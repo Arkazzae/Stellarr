@@ -152,8 +152,8 @@ impl ChatScene {
         self.panel.stop = stop;
         true
     }
-    /// The reader's buttons and its field, named as the web's panel names
-    /// them, in its order.
+    /// The reader's header, its messages, then the buttons and the field
+    /// under them, named as the web's panel names them, in its order.
     pub(crate) fn accessible_thread(&self, tree: &mut Snapshot) {
         let Some(reader) = &self.panel.reader else {
             return;
@@ -165,6 +165,10 @@ impl ChatScene {
             .is_some_and(|place| self.chips.blocked(place));
         let schedules = self.thread_later_key().is_some();
         for (i, stop) in self.thread_stops(&laid).into_iter().enumerate() {
+            // Expand and Close stand in the header, over the messages.
+            if i == 2 {
+                self.accessible_thread_messages(tree);
+            }
             let Some(at) = self.thread_stop_rect(r, &laid, stop) else {
                 continue;
             };

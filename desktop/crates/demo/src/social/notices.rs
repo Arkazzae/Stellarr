@@ -66,6 +66,14 @@ fn sealed_heading(count: usize) -> String {
         ),
     }
 }
+/// Why the block is closed: the PIN opens it, or nothing here does.
+fn sealed_detail(unlock: bool) -> &'static str {
+    if unlock {
+        web!("e2ee.sealed.pin")
+    } else {
+        web!("e2ee.sealed.lost")
+    }
+}
 /// Polish counts in three forms, English and German in two.
 fn form(count: usize) -> usize {
     let polish = matches!(language::current(), language::Locale::Pl);
@@ -432,11 +440,7 @@ impl Panel {
             }
             Note::Sealed { count, unlock } => {
                 let heading = sealed_heading(*count);
-                let detail = if *unlock {
-                    web!("e2ee.sealed.pin")
-                } else {
-                    web!("e2ee.sealed.lost")
-                };
+                let detail = sealed_detail(*unlock);
                 let open = web!("e2ee.sealed.enterPin");
                 let button_w = if *unlock {
                     width(open, 13) as i32 + 28
@@ -475,6 +479,25 @@ impl Panel {
     /// The live request's line id, for "not now".
     fn live_request(&self) -> Option<String> {
         self.request_facts().0.map(str::to_owned)
+    }
+}
+
+impl Panel {
+    /// What the notice tagged `id` says, in the order it is drawn; its
+    /// buttons are read among the conversation's controls.
+    pub(super) fn note_words(&self, id: &str) -> Option<String> {
+        Some(match self.note_at(id)? {
+            Note::Intro => {
+                let peer = &self.current()?.peer;
+                let (text, _) = self.intro()?;
+                format!("{}\n@{}\n{text}", peer.display_name, peer.username)
+            }
+            Note::Line { text, .. } => text,
+            Note::Card { title } => format!("{title}\n{}", web!("e2ee.card.body")),
+            Note::Sealed { count, unlock } => {
+                format!("{}\n{}", sealed_heading(count), sealed_detail(unlock))
+            }
+        })
     }
 }
 

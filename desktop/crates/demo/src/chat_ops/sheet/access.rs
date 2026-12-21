@@ -2,9 +2,9 @@
 //! technology. While the sheet takes the input it is all the tree holds: a
 //! dialog named as the sheet is, then every control it offers in Tab order,
 //! named from the same layout that is drawn. Typed values are never read
-//! out, and a free-form name is spoken only when it reads as a name.
+//! out.
 use super::*;
-use crate::accessibility::{Snapshot, Target as Access, public_text};
+use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
 use frame::{Frame, Paint};
 
@@ -53,21 +53,13 @@ impl ChatScene {
     }
 
     pub(crate) fn accessible_server_sheet(&self, tree: &mut Snapshot) {
-        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
-        let said = |s: &str| {
-            if public_text(s) {
-                s.to_owned()
-            } else {
-                hidden.to_owned()
-            }
-        };
         let f = self.sheet_frame();
         let s = &self.sheet;
         let mut dialog = Node::new(Role::Dialog);
         dialog.set_modal();
         if s.scope.dialog() {
             let (title, detail) = self.bar_text();
-            dialog.set_label(said(&title));
+            dialog.set_label(title);
             if !detail.is_empty() {
                 dialog.set_description(detail);
             }
@@ -75,16 +67,16 @@ impl ChatScene {
             let (name, kind, _) = self.sheet_heading();
             dialog.set_label(kind);
             if !name.is_empty() {
-                dialog.set_description(said(&name));
+                dialog.set_description(name);
             }
         }
         tree.plain(Access::ServerSheet, f.dialog, dialog);
         if let (Some(card), Some(q)) = (f.card, &s.confirm) {
             let mut node = Node::new(Role::AlertDialog);
             node.set_modal();
-            node.set_label(said(&q.title));
+            node.set_label(q.title.as_str());
             if !q.detail.is_empty() {
-                node.set_description(said(&q.detail));
+                node.set_description(q.detail.as_str());
             }
             tree.plain(Access::ServerSheet, card, node);
         }
@@ -92,7 +84,7 @@ impl ChatScene {
         for (k, (r, hit, _)) in Self::sheet_stops(&f).into_iter().enumerate() {
             let focused = s.focus.as_ref() == Some(&hit);
             let painted = f.paint.iter().find(|p| p.stop() == Some(r));
-            let title = Self::sheet_row_title(&f, r).map(|t| said(&t));
+            let title = Self::sheet_row_title(&f, r);
             let (role, name, click) = match (&hit, painted) {
                 (Hit::Nav(p), _) => (Role::Tab, p.label().to_owned(), true),
                 (Hit::Close, _) => (Role::Button, web!("common.close").to_owned(), true),
@@ -142,7 +134,7 @@ impl ChatScene {
                     Role::MenuItemRadio,
                     choices
                         .get(*i)
-                        .map(|(name, _)| said(name))
+                        .map(|(name, _)| name.clone())
                         .unwrap_or_default(),
                     true,
                 ),
@@ -184,11 +176,13 @@ impl ChatScene {
                     .to_owned(),
                     false,
                 ),
-                (Hit::Back, Some(Paint::Button(_, b))) => {
-                    (Role::Button, said(b.label.trim_start_matches("←  ")), true)
-                }
+                (Hit::Back, Some(Paint::Button(_, b))) => (
+                    Role::Button,
+                    b.label.trim_start_matches("←  ").to_owned(),
+                    true,
+                ),
                 (Hit::Back, _) => (Role::Button, web!("activities.back").to_owned(), true),
-                (Hit::Act(_), Some(Paint::Button(_, b))) => (Role::Button, said(&b.label), true),
+                (Hit::Act(_), Some(Paint::Button(_, b))) => (Role::Button, b.label.clone(), true),
                 (Hit::Act(_), Some(Paint::Switch(..))) => {
                     (Role::Switch, title.clone().unwrap_or_default(), true)
                 }
@@ -213,7 +207,7 @@ impl ChatScene {
                 ),
                 (Hit::Act(_), Some(Paint::Plus(_))) => {
                     let group = f.paint.iter().find_map(|p| match p {
-                        Paint::Caption(at, text) if at.y == r.y => Some(said(text)),
+                        Paint::Caption(at, text) if at.y == r.y => Some(text.as_str()),
                         _ => None,
                     });
                     let group = group.unwrap_or_default();
@@ -252,7 +246,7 @@ impl ChatScene {
                         node.set_description(row.as_str());
                     }
                 }
-                (_, Some(Paint::Choice(_, value))) => node.set_value(said(value)),
+                (_, Some(Paint::Choice(_, value))) => node.set_value(value.as_str()),
                 _ => {}
             }
             // Enter acts on these as a click does; a field's Enter saves,
@@ -263,7 +257,7 @@ impl ChatScene {
         }
         // A refusal is read at once, a save as it lands.
         let status = if !s.error.is_empty() {
-            Some((said(&s.error), Live::Assertive))
+            Some((s.error.clone(), Live::Assertive))
         } else if s.saved {
             Some((web!("common.saved").to_owned(), Live::Polite))
         } else {

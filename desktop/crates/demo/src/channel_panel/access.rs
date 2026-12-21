@@ -1,10 +1,10 @@
 //! Keyboard entry and screen reader nodes for the channel panel: the five
 //! tabs, the close button, the search field without its value, one button per
-//! result and the current notice. Free text passes the channel row filter.
+//! result with the words of its card, and the current notice.
 use super::list::{Kind, Target};
 use super::materials::Item;
 use super::*;
-use crate::accessibility::{Snapshot, Target as Node, public_text};
+use crate::accessibility::{Snapshot, Target as Node};
 use accesskit::{Live, Role};
 
 impl ChatScene {
@@ -61,7 +61,6 @@ impl ChatScene {
         } else {
             None
         };
-        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
         let frame = self.panel_rect();
         let body = self.panel_body();
         let rects = self.tab_rects().0;
@@ -85,20 +84,12 @@ impl ChatScene {
                 Target::Query => (Role::SearchInput, web!("common.search").to_owned()),
                 Target::Row(i) => {
                     let Some(card) = p.rows.get(i) else { continue };
-                    let author = public(&card.author, hidden);
-                    // Formatting, code and spoilers stay hidden, as in the
-                    // transcript's rows.
-                    let source = card.raw.as_ref().map_or(&card.preview, |m| &m.content);
-                    let text = if inline::Rich::parse(source).is_none() {
-                        public(&card.preview, hidden)
-                    } else {
-                        hidden
-                    };
-                    (Role::Button, format!("{author}, {}: {text}", card.stamp))
+                    let words = format!("{}, {}: {}", card.author, card.stamp, card.preview);
+                    (Role::Button, words)
                 }
                 Target::Unpin(i) => {
                     let Some(card) = p.rows.get(i) else { continue };
-                    let name = public(&card.author, hidden);
+                    let name = &card.author;
                     let label = tr_fmt!(
                         "Odepnij wiadomość od {}",
                         "Unpin message from {}",
@@ -109,7 +100,7 @@ impl ChatScene {
                 }
                 Target::Item(i) => {
                     let Some(item) = p.items.get(i) else { continue };
-                    (Role::Button, item_label(item, hidden))
+                    (Role::Button, item_label(item))
                 }
                 Target::Retry => (Role::Button, web!("room.retry").to_owned()),
                 Target::More => (Role::Button, web!("room.loadOlderIndex").to_owned()),
@@ -133,35 +124,7 @@ impl ChatScene {
     }
 }
 
-fn public<'a>(text: &'a str, hidden: &'a str) -> &'a str {
-    if public_text(text) { text } else { hidden }
-}
-
-/// "Name · stamp" with the name filtered; the stamp is ours.
-fn when_label(when: &str, hidden: &str) -> String {
-    match when.split_once(" · ") {
-        Some((name, stamp)) => format!("{} · {stamp}", public(name, hidden)),
-        None => when.to_owned(),
-    }
-}
-
-/// A file name is read when its stem passes the filter and the extension is
-/// a short word, so `trasa.gpx` is read and `example.org.txt` is hidden.
-fn file_label<'a>(name: &'a str, hidden: &'a str) -> &'a str {
-    let stem = match name.rsplit_once('.') {
-        Some((stem, ext))
-            if !stem.is_empty()
-                && ext.len() <= 8
-                && ext.chars().all(|c| c.is_ascii_alphanumeric()) =>
-        {
-            stem
-        }
-        _ => name,
-    };
-    if public_text(stem) { name } else { hidden }
-}
-
-fn item_label(item: &Item, hidden: &str) -> String {
+fn item_label(item: &Item) -> String {
     match item {
         Item::Tile {
             name,
@@ -172,8 +135,8 @@ fn item_label(item: &Item, hidden: &str) -> String {
             "Powiększ: {} ({})",
             "Zoom: {} ({})",
             "Vergrößern: {} ({})",
-            file_label(name, hidden),
-            when_label(when, hidden)
+            name,
+            when
         ),
         Item::File {
             name,
@@ -185,53 +148,16 @@ fn item_label(item: &Item, hidden: &str) -> String {
             "Play: {} ({})",
             "{} abspielen ({})",
             name,
-            when_label(when, hidden)
+            when
         ),
-        Item::Tile { name, when, .. } => format!(
-            "{}: {} ({})",
-            web!("common.download"),
-            file_label(name, hidden),
-            when_label(when, hidden)
-        ),
+        Item::Tile { name, when, .. } => {
+            format!("{}: {} ({})", web!("common.download"), name, when)
+        }
         Item::File {
             name, size, when, ..
-        } => format!(
-            "{}: {}, {size} ({})",
-            web!("common.download"),
-            file_label(name, hidden),
-            when_label(when, hidden)
-        ),
+        } => format!("{}: {}, {size} ({})", web!("common.download"), name, when),
         Item::Link { title, when, .. } => {
-            format!("{} ({})", public(title, hidden), when_label(when, hidden))
+            format!("{title} ({when})")
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn labels_read_names_and_hide_addresses() {
-        let hidden = "Ukryto";
-        assert_eq!(file_label("trasa.gpx", hidden), "trasa.gpx");
-        assert_eq!(file_label("example.org.txt", hidden), hidden);
-        assert_eq!(file_label("token.txt", hidden), hidden);
-        assert_eq!(
-            when_label("Mira · 3 sty, 14:15", hidden),
-            "Mira · 3 sty, 14:15"
-        );
-        assert_eq!(
-            when_label("a@b.example · 3 sty, 14:15", hidden),
-            "Ukryto · 3 sty, 14:15"
-        );
-        let link = Item::Link {
-            href: "https://example.org/a".into(),
-            title: "https://example.org/a".into(),
-            domain: "example.org".into(),
-            thumb: None,
-            when: "Mira · 3 sty".into(),
-        };
-        assert_eq!(item_label(&link, hidden), "Ukryto (Mira · 3 sty)");
     }
 }

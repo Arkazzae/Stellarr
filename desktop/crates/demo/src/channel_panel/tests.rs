@@ -634,54 +634,41 @@ fn screen_reader_reads_the_panel_and_moves_its_focus() {
 }
 
 #[test]
-fn screen_reader_rows_hide_formatting_links_and_secrets() {
+fn a_reader_hears_the_panels_cards_as_they_are_drawn() {
     use crate::accessibility::Snapshot;
+    let labels = |c: &ChatScene| -> Vec<String> {
+        Snapshot::new(1., None, Some(c))
+            .items
+            .iter()
+            .filter_map(|i| i.node.label().map(str::to_owned))
+            .collect()
+    };
     let mut c = scene(1280, 720);
     c.open_channel_panel(1);
     let t = token(&mut c);
-    let mut pins: Vec<Wire> = [
-        "||CANARY||",
-        "`CANARY`",
-        "**CANARY**",
-        "https://CANARY.invalid",
-        "token CANARY",
-        "Kto idzie na spacer?",
-    ]
-    .iter()
-    .enumerate()
-    .map(|(i, text)| Wire {
-        content: (*text).into(),
-        ..pin(&format!("p{i}"), &format!("2026-01-0{}T00:00:00Z", 9 - i))
-    })
-    .collect();
-    pins[5].attachments = vec![stellarr_client::chat_ops::Attachment {
-        id: "f".into(),
-        name: "CANARY.example.txt".into(),
-        size: 10,
-        content_type: "text/plain".into(),
-        is_voice_message: false,
-        preview_url: None,
-        ..Default::default()
-    }];
+    let mut pins: Vec<Wire> = ["||CANARY||", "token na https://example.test/x"]
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Wire {
+            content: (*text).into(),
+            ..pin(&format!("p{i}"), &format!("2026-01-0{}T00:00:00Z", 9 - i))
+        })
+        .collect();
+    pins[1].author.display_name = "a@b.example".into();
     c.lookup_result(0, t, ResultView::Rows(pins, None));
-    assert_eq!(c.panel.rows.len(), 6);
-    let tree = Snapshot::new(1., None, Some(&c));
-    let labels: Vec<_> = tree.items.iter().filter_map(|i| i.node.label()).collect();
-    assert!(labels.iter().all(|l| !l.contains("CANARY")), "{labels:?}");
-    assert!(labels.iter().any(|l| l.ends_with(": Kto idzie na spacer?")));
-    // Links and files keep their own filter in the other tabs.
+    let said = labels(&c);
+    // The card covers a spoiler by saying there is one.
+    assert!(said.iter().all(|l| !l.contains("CANARY")), "{said:?}");
+    assert!(said.iter().any(|l| l.ends_with(": Wiadomość ze spoilerem")));
+    assert!(said.iter().any(
+        |l| l.starts_with("a@b.example, ") && l.ends_with(": token na https://example.test/x")
+    ));
     c.panel_activate(Target::Tab(3));
     let t = token(&mut c);
-    let link = hit("l", "https://CANARY.invalid/x");
+    let link = hit("l", "https://example.test/x");
     c.lookup_result(0, t, ResultView::Rows(vec![link], None));
-    assert_eq!(c.panel.items.len(), 1);
-    let tree = Snapshot::new(1., None, Some(&c));
-    assert!(
-        tree.items
-            .iter()
-            .filter_map(|i| i.node.label())
-            .all(|l| !l.contains("CANARY"))
-    );
+    let said = labels(&c);
+    assert!(said.iter().any(|l| l.contains("example.test")), "{said:?}");
 }
 
 #[test]

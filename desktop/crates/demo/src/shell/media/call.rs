@@ -412,7 +412,7 @@ mod tests {
         camera.retain(|t| t.source == Source::Camera);
         scene.voice_update(Update::Sources(1, camera.clone()));
         let who = |scene: &ChatScene| {
-            let nodes = scene.stage_nodes(|_| true, "");
+            let nodes = scene.stage_nodes();
             let who = nodes
                 .into_iter()
                 .find(|n| n.identity.as_deref() == Some("who"));

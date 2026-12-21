@@ -8,6 +8,7 @@ use super::*;
 use std::collections::VecDeque;
 use stellarr_client::chat_ops::{Op, ResultView};
 
+pub(crate) mod access;
 mod chips;
 mod confirm;
 mod edit;

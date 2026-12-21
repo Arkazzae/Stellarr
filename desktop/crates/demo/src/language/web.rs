@@ -732,6 +732,7 @@ macro_rules! web {
     ("message.markRead") => { tr!("Oznacz jako przeczytane", "Mark as read", "Als gelesen markieren") };
     ("message.pinFailed") => { tr!("Nie udało się zmienić przypięcia. Spróbuj ponownie.", "The pin could not be changed. Try again.", "Die angeheftete Nachricht konnte nicht geändert werden. Versuchen Sie es erneut.") };
     ("message.pinned") => { tr!("Przypięte", "Pinned", "Angeheftet") };
+    ("message.spoiler") => { tr!("Spoiler (kliknij, aby odsłonić)", "Spoiler (click to reveal)", "Spoiler (zum Enthüllen klicken)") };
     ("message.unread") => { tr!("Nowe wiadomości", "New messages", "Neue Nachrichten") };
     ("notifications.allRead") => { tr!("Wszystko przeczytane", "All read", "Alle gelesen") };
     ("notifications.emptyBody") => { tr!("Tutaj znajdziesz trwałą historię zaproszeń i zdarzeń przekazanych przez rozszerzenia.", "Invitations and durable extension events will remain available here.", "Einladungen und dauerhafte Erweiterungsveranstaltungen bleiben hier verfügbar.") };

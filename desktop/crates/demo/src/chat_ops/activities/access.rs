@@ -2,12 +2,11 @@
 //! question, the window or the room's bar with its settings and the host's
 //! menu, the stops inside the body and the question before ending it. Your
 //! own activity's row in the rail is read with the rail (`rail.rs`).
-//! Labels are the web client's. Names from packages and people pass the
-//! filter channel rows pass.
+//! Labels are the web client's.
 use super::consent::{device_name, device_stop};
 use super::window::{Parts, Target as Bar};
 use super::*;
-use crate::accessibility::{Snapshot, Target as Access, public_text};
+use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Press, Live, Node, Role, Toggled};
 
 /// A place in an activity that a screen reader names, or moves to.
@@ -52,22 +51,6 @@ pub(crate) enum Layer {
     Stage,
 }
 
-pub(super) fn public(text: &str) -> &str {
-    if public_text(text) {
-        text
-    } else {
-        tr!("Ukryto", "Hidden", "Ausgeblendet")
-    }
-}
-/// A sentence of ours with names in it: only the names that do not pass
-/// the filter are hidden.
-pub(super) fn masked(text: String, names: &[&str]) -> String {
-    let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
-    names
-        .iter()
-        .filter(|n| !n.is_empty() && !public_text(n))
-        .fold(text, |text, n| text.replace(n, hidden))
-}
 /// A node that names what lies in it and is not a stop itself.
 pub(super) fn holder<'a>(
     tree: &'a mut Snapshot,
@@ -271,13 +254,13 @@ impl ChatScene {
     }
 
     fn accessible_session(&self, tree: &mut Snapshot, s: &Session, mode: Mode, parts: &Parts) {
-        let title = public(&s.handle.title);
+        let title = s.handle.title.as_str();
         let mut lines = Lines::default();
         // On the stage the stage's own stop names the activity's part.
         if mode != Mode::Stage {
             let frame = holder(tree, At::Frame, parts.frame, Role::Region, title);
             if mode == Mode::Room {
-                frame.set_description(public(&Self::identity_line(s)));
+                frame.set_description(Self::identity_line(s));
             }
         }
         if let Some((_, words)) = Self::status_line(s) {
@@ -297,7 +280,7 @@ impl ChatScene {
                 let area = parts.content;
                 for (r, words) in s.body.reading(area) {
                     if let Some(r) = r.intersection(area) {
-                        lines.say(tree, r, public(&words));
+                        lines.say(tree, r, &words);
                     }
                 }
                 let current = s
@@ -307,7 +290,7 @@ impl ChatScene {
                 for (k, (r, name)) in s.body.stops(area).into_iter().enumerate() {
                     if let Some(r) = r.intersection(area) {
                         let at = At::Inside(k);
-                        stop(tree, at, r, Role::Button, public(&name), current == Some(k));
+                        stop(tree, at, r, Role::Button, &name, current == Some(k));
                     }
                 }
             }
@@ -369,8 +352,7 @@ impl ChatScene {
                 && let Some(m) = parts.menu
             {
                 let note = Rect::new(m.x + 8, r.y + r.height as i32 + 6, r.width, 17);
-                let names = [s.presence.successor.as_str(), s.handle.title.as_str()];
-                lines.say(tree, note, &masked(self.handover(), &names));
+                lines.say(tree, note, &self.handover());
             }
         }
     }
@@ -381,8 +363,7 @@ impl ChatScene {
         let (Some(card), Some(consent)) = (self.consent_card(), consent) else {
             return;
         };
-        let names = [card.words.name.as_str()];
-        let title = masked(card.title.join(" "), &names);
+        let title = card.title.join(" ");
         let about = format!("{} {}", card.detail.join(" "), card.words.line);
         let question = holder(tree, At::Question, card.rect, Role::AlertDialog, &title);
         question.set_description(about);
@@ -395,15 +376,8 @@ impl ChatScene {
 
     fn accessible_confirm(&self, tree: &mut Snapshot, s: &Session) {
         let (r, title, detail, cancel, confirm) = self.confirm_box();
-        let names = [s.handle.title.as_str(), s.channel.as_str()];
-        let question = holder(
-            tree,
-            At::Question,
-            r,
-            Role::AlertDialog,
-            &masked(title.join(" "), &names),
-        );
-        question.set_description(masked(detail.join(" "), &names));
+        let question = holder(tree, At::Question, r, Role::AlertDialog, &title.join(" "));
+        question.set_description(detail.join(" "));
         question.set_modal();
         let end = if s.ending {
             web!("activities.ending")

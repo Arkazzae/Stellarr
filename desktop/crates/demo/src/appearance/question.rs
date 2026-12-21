@@ -4,7 +4,7 @@
 //! replace it. Cancel comes first and has the focus; Escape and a press
 //! beside the card answer the same. Nothing changes until "Replace".
 use super::*;
-use crate::accessibility::{Snapshot, Target as Access, public_text};
+use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::appearance::Imported;
 use stellarr_ui::icons::draw as icon;
@@ -288,11 +288,7 @@ impl ChatScene {
         let mut node = Node::new(Role::AlertDialog);
         node.set_modal();
         node.set_label(web!("theme.custom.replaceTitle"));
-        node.set_description(if public_text(&q.name) {
-            format!("{} {}", q.detail(), q.name)
-        } else {
-            q.detail().to_owned()
-        });
+        node.set_description(format!("{} {}", q.detail(), q.name));
         tree.plain(Access::Settings, card.frame, node);
         for (k, (r, label)) in [
             (card.cancel, web!("common.cancel")),

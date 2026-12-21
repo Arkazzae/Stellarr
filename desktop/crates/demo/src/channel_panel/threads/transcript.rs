@@ -92,6 +92,16 @@ impl ChannelPanel {
     }
 }
 impl ChatScene {
+    /// The thread's messages on screen, each with its place in the list, its
+    /// top and its height.
+    pub(crate) fn thread_rows_on_screen(&self) -> impl Iterator<Item = (usize, i32, u32, &Row)> {
+        let b = self.thread_body();
+        self.panel.reader.iter().flat_map(move |t| {
+            t.timeline
+                .visible()
+                .map(move |n| (n, t.at(b, n), t.timeline.height(n), &t.rows[n]))
+        })
+    }
     /// A message of the open thread by its ID, while the thread is the open
     /// channel's.
     pub(crate) fn thread_message(&self, id: &str) -> Option<&Row> {

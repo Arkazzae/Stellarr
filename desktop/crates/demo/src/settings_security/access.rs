@@ -5,7 +5,7 @@
 //! are drawn as text pieces of their own, and nothing here reads those.
 use super::layout::Tone;
 use super::*;
-use crate::accessibility::{Snapshot, Target as Access, public_text};
+use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Live, Node, Role, Toggled};
 
 /// What one control is to a screen reader.
@@ -24,12 +24,8 @@ impl ChatScene {
             .iter()
             .filter_map(Piece::target)
             .find(|(_, t)| *t == target)?;
-        // Names other people or devices chose are read only when they read
-        // as a name and nothing else.
         let about = list.iter().find_map(|p| match p {
-            Piece::Said(Said::About(t), text) if *t == target && public_text(text) => {
-                Some(text.clone())
-            }
+            Piece::Said(Said::About(t), text) if *t == target => Some(text.clone()),
             _ => None,
         });
         let mut s = Spoken {
@@ -72,27 +68,22 @@ impl ChatScene {
         }
         if s.name.is_empty() {
             // A card button: the first words drawn inside it name it, the
-            // rest say more. Words that may hold an address, such as the
-            // account's e-mail, are not read.
+            // rest say more.
             let mut words = list.iter().filter_map(|p| match p {
                 Piece::Text(x, y, text, ..) if rect.contains(*x, *y) => Some(text.as_str()),
                 _ => None,
             });
-            s.name = words
-                .next()
-                .filter(|name| public_text(name))
-                .unwrap_or_default()
-                .to_owned();
+            s.name = words.next().unwrap_or_default().to_owned();
             let rest = words.collect::<Vec<&str>>().join(" ");
-            if !rest.is_empty() && s.about.is_none() && public_text(&rest) {
+            if !rest.is_empty() && s.about.is_none() {
                 s.about = Some(rest);
             }
         }
         // A name given for a screen reader replaces the drawn words. One
         // that already names the row leaves the row out, so it is not read
-        // twice. A name chosen elsewhere must read as one.
+        // twice.
         if let Some(name) = list.iter().find_map(|p| match p {
-            Piece::Said(Said::Name(t), text) if *t == target && public_text(text) => Some(text),
+            Piece::Said(Said::Name(t), text) if *t == target => Some(text),
             _ => None,
         }) {
             s.name = name.clone();
@@ -102,10 +93,6 @@ impl ChatScene {
             {
                 s.about = None;
             }
-        }
-        if matches!(target, Target::Choice(_)) && !public_text(&s.name) {
-            // Another way to confirm, named by its kind without its name.
-            s.name = s.name.split(" · ").next().unwrap_or_default().to_owned();
         }
         Some(s)
     }
@@ -177,14 +164,6 @@ impl ChatScene {
             _ => Role::Dialog,
         });
         dialog.set_modal();
-        let title = match (step, title) {
-            // Signing out a session names its device, which reads as a
-            // name only sometimes.
-            (Step::Confirm(c), Some(t)) if matches!(c.task, Task::Revoke(_)) && !public_text(t) => {
-                Some(web!("security.sessions.signOut"))
-            }
-            (_, t) => t,
-        };
         match (title, lead) {
             (Some(title), lead) => {
                 dialog.set_label(title);

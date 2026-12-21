@@ -71,7 +71,7 @@ impl ChatScene {
     /// title; and the cross's name.
     pub(crate) fn rail_activity_words(&self) -> Option<(String, String, String)> {
         let s = self.own_activity()?;
-        let title = super::access::public(&s.handle.title);
+        let title = s.handle.title.as_str();
         let (place, windowed) = self.rail_activity_place(s);
         let action = if windowed {
             tr_fmt!("Zminimalizuj {}", "Minimise {}", "{} minimieren", title)

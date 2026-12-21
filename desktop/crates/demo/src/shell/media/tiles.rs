@@ -1725,7 +1725,7 @@ mod tests {
             scene.held_back(v, &v.tiles()[i])
         };
         let read = |scene: &ChatScene| {
-            let nodes = scene.stage_nodes(|_| true, "");
+            let nodes = scene.stage_nodes();
             nodes
                 .iter()
                 .filter(|n| n.description.as_deref() == Some(web!("voice.pictureHeldBack")))

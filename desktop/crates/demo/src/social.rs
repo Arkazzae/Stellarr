@@ -355,11 +355,7 @@ impl Panel {
                     Some(message.author.id.as_str()),
                 ));
                 let body = if message.encrypted.is_some() && !message.decrypted {
-                    tr!(
-                        "Wiadomość zaszyfrowana",
-                        "Encrypted message",
-                        "Verschlüsselte Nachricht"
-                    )
+                    sealed_words()
                 } else {
                     &message.content
                 };
@@ -2284,6 +2280,14 @@ impl ChatScene {
     }
 }
 
+/// In place of the words of a message this device cannot read.
+fn sealed_words() -> &'static str {
+    tr!(
+        "Wiadomość zaszyfrowana",
+        "Encrypted message",
+        "Verschlüsselte Nachricht"
+    )
+}
 /// Encryption is on in this conversation.
 /// A note's line, which belongs to no message.
 fn unowned((text, color, user): (String, Color, Option<&str>)) -> OwnedLine<'_> {

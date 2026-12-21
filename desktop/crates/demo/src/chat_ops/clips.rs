@@ -788,17 +788,12 @@ fn along(track: Rect, x: i32) -> f64 {
 /// values, ranges and steps.
 mod access {
     use super::*;
-    use crate::accessibility::{Snapshot, Target, public_text};
+    use crate::accessibility::{Snapshot, Target};
     use accesskit::{Node, Role};
 
     /// A part's name and role.
     fn describe(f: &Attachment, clip: Option<&Clip>, part: Part, full: bool) -> (String, Role) {
-        let spoken = spoken_name(f);
-        let name = if public_text(&spoken) {
-            spoken
-        } else {
-            tr!("Ukryto", "Hidden", "Ausgeblendet").into()
-        };
+        let name = spoken_name(f);
         let level = clip.map_or(1., |c| c.state.volume());
         match part {
             Part::Surface | Part::Play => (play_label(clip, &name), Role::Button),
@@ -884,12 +879,7 @@ mod access {
             let f = &m.attachments[n];
             let clip = self.clip(&f.id);
             let mut dialog = Node::new(Role::Dialog);
-            let spoken = spoken_name(f);
-            dialog.set_label(if public_text(&spoken) {
-                spoken.as_str()
-            } else {
-                web!("media.video")
-            });
+            dialog.set_label(spoken_name(f));
             tree.plain(Target::Read, stage, dialog);
             let focus = self.clips.full.as_ref().and_then(|v| v.focus);
             for (part, r) in video_parts(stage, true) {

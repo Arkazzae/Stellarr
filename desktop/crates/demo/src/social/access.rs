@@ -1,11 +1,13 @@
 //! Friends and messages in the accessibility tree: the controls in their hit
-//! order, named as the web client names them, and the open step's words.
-//! Drafts and typed codes never enter the tree; a code shown on a step's
-//! card is read, as on web.
+//! order, named as the web client names them, the open step's words and the
+//! conversation's history. Drafts and typed codes never enter the tree; a
+//! code shown on a step's card is read, as on web.
 use super::*;
-use crate::accessibility::{Snapshot, Target, public_text};
+use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::ActivityLayer;
 use crate::chat_ops::agenda::picker::Part;
+use crate::inline::access::{headed, spoken};
+use crate::transcript::access::file_words;
 use accesskit::{HasPopup, Live, Node, Role, Toggled};
 
 /// Icon buttons carry a glyph name where a label would be; it is never read.
@@ -13,6 +15,31 @@ fn glyph(label: &str) -> bool {
     label.is_empty()
         || label.starts_with(|c: char| c.is_ascii_lowercase())
             && label.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+impl Panel {
+    /// A message's words and its files, after its author and the time when
+    /// `whose` asks for them.
+    fn spoken(&self, message: &Message, whose: bool) -> String {
+        let mut body = if message.encrypted.is_some() && !message.decrypted {
+            sealed_words().to_owned()
+        } else {
+            spoken(&message.content)
+        };
+        let private = message.downloads().map(|(name, _)| file_words(name));
+        for file in private.chain(message.plain_files().map(|f| file_words(&f.name))) {
+            if !body.is_empty() {
+                body.push('\n');
+            }
+            body.push_str(&file);
+        }
+        if whose {
+            let time = stellarr_client::chat_ops::agenda::clock::stamp(&message.created_at);
+            headed(&[&message.author.display_name, &time], &body)
+        } else {
+            body
+        }
+    }
 }
 
 impl ChatScene {
@@ -40,20 +67,13 @@ impl ChatScene {
             return;
         }
         let p = &self.social;
-        let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
         let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
         if p.security.is_some()
             && let Some((title, detail, code)) = p.words()
         {
             let mut node = Node::new(Role::Dialog);
-            node.set_label(if public_text(&title) {
-                title.as_str()
-            } else {
-                hidden
-            });
-            if public_text(&detail) {
-                node.set_description(detail);
-            }
+            node.set_label(title);
+            node.set_description(detail);
             node.set_modal();
             tree.push(Target::Read, window, node, false);
             // The safety code is compared aloud and the recovery code is
@@ -90,7 +110,7 @@ impl ChatScene {
             let Some(r) = r.intersection(window) else {
                 continue;
             };
-            let Some(name) = self.social_name(b, label, hidden) else {
+            let Some(name) = self.social_name(b, label) else {
                 continue;
             };
             let role = match b {
@@ -164,13 +184,13 @@ impl ChatScene {
         // A note in place of the composer says why writing waits.
         if let Some((text, _)) = self.composer_off()
             && !text.is_empty()
-            && public_text(&text)
             && let Some((r, _)) = self.composer_off_layout()
         {
             let mut node = Node::new(Role::Label);
             node.set_label(text);
             tree.push(Target::Read, r, node, false);
         }
+        self.accessible_history(tree);
         // One live line: the step's warning, else the panel's notice. Both
         // are our own words.
         let (notice, live): (std::borrow::Cow<str>, _) = if p.security.is_some() && p.differs() {
@@ -185,32 +205,77 @@ impl ChatScene {
         }
     }
 
+    /// The open conversation as far as it shows: its messages, and the notes
+    /// between them. The first one on screen says whose it is, as in a
+    /// channel. Nothing while a card or a menu lies over it.
+    fn accessible_history(&self, tree: &mut Snapshot) {
+        let p = &self.social;
+        let Some((_, page)) = &p.conversation else {
+            return;
+        };
+        if self.rail_only() || self.overlay_open() || p.security.is_some() {
+            return;
+        }
+        let area = self.social_area();
+        let visible = area.file_grid(p.files.len()).2;
+        let clip = Rect::new(area.x, room::TOP, area.width, visible.max(0) as u32);
+        let lines = p.owned_lines(area.width);
+        let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
+        let mut first = true;
+        let mut k = 0;
+        while let Some((tag, _, author, owner)) = lines.get(k) {
+            let start = k;
+            k += 1;
+            while lines
+                .get(k)
+                .is_some_and(|(_, color, _, o)| o == owner && *color != notices::NOTE)
+            {
+                k += 1;
+            }
+            let r = Rect::new(
+                clip.x,
+                top + 22 * start as i32,
+                clip.width,
+                22 * (k - start) as u32,
+            );
+            let Some(r) = r.intersection(clip) else {
+                continue;
+            };
+            let (id, words) = match owner.and_then(|i| page.messages.get(i)) {
+                Some(m) => (m.id.as_str(), p.spoken(m, first || author.is_some())),
+                None => (tag.as_str(), p.note_words(tag).unwrap_or_default()),
+            };
+            first = false;
+            if words.is_empty() {
+                continue;
+            }
+            let mut node = Node::new(Role::Label);
+            node.set_value(words);
+            tree.plain(Target::Message(id.to_owned()), r, node);
+        }
+    }
+
     fn camera_on(&self) -> bool {
         self.in_this_call() && self.voice.as_ref().is_some_and(|v| v.camera())
     }
 
     /// The name a control is read by: its label, or for an icon button the
-    /// web client's name for it. People's and servers' names pass the filter
-    /// for free-form text. None leaves the control out: the scrim, a face
-    /// that only enlarges and anything with nothing to call it.
-    fn social_name(&self, b: &Button, label: &'static str, hidden: &str) -> Option<String> {
+    /// web client's name for it. None leaves the control out: the scrim, a
+    /// face that only enlarges and anything with nothing to call it.
+    fn social_name(&self, b: &Button, label: &'static str) -> Option<String> {
         let p = &self.social;
         let person = |id: &str| -> String {
             p.user(id)
-                .map(|u| u.display_name.as_str())
-                .filter(|n| public_text(n))
-                .unwrap_or(hidden)
-                .to_owned()
+                .map(|u| u.display_name.clone())
+                .unwrap_or_default()
         };
         let asker = |request: &str| -> String {
             p.list
                 .requests
                 .iter()
                 .find(|r| r.id == request)
-                .map(|r| r.user.display_name.as_str())
-                .filter(|n| public_text(n))
-                .unwrap_or(hidden)
-                .to_owned()
+                .map(|r| r.user.display_name.clone())
+                .unwrap_or_default()
         };
         let peer = || p.current().map(|c| person(&c.peer.id)).unwrap_or_default();
         if !glyph(label) {
@@ -219,27 +284,12 @@ impl ChatScene {
         Some(match b {
             Button::Scrim | Button::Avatar(..) => return None,
             // Read as the server rail reads its footer.
-            Button::Footer(c) => {
-                let (name, _) = self.footer_words(*c)?;
-                if public_text(&name) {
-                    name
-                } else {
-                    hidden.to_owned()
-                }
-            }
+            Button::Footer(c) => self.footer_words(*c)?.0,
             Button::Back | Button::HideProfile => web!("common.close").into(),
             Button::Chat => self.chat_name(),
             Button::HideChat => web!("dm.closeChat").into(),
             Button::Exit => web!("shell.friendsAndMessages").into(),
-            Button::Server(i) => {
-                let name = self.shell.servers.get(*i)?;
-                if public_text(name) {
-                    name.as_str()
-                } else {
-                    hidden
-                }
-                .to_owned()
-            }
+            Button::Server(i) => self.shell.servers.get(*i)?.clone(),
             Button::Friends | Button::Run(Op::Refresh) => web!("friends.title").into(),
             Button::Find => web!("shell.findConversation").into(),
             Button::Input if p.conversation.is_none() && p.home.tab == Tab::Add => {
@@ -430,7 +480,7 @@ mod tests {
         scene.open_social();
         scene.take_action();
         let mut list = friends();
-        list.friends[1].user.display_name = "CANARY.invalid".into();
+        list.friends[1].user.display_name = "zofia.example".into();
         scene.social_result(View::List(list));
         let t = tree(&scene);
         // Every node has a name, and no glyph stands in for one.
@@ -439,7 +489,7 @@ mod tests {
                 .iter()
                 .all(|i| !glyph(i.node.label().unwrap_or_default()))
         );
-        assert!(clean(&t), "a name that fails the filter is hidden");
+        assert!(t.items.iter().any(|i| words(i).contains("zofia.example")));
         let online = named(&t, web!("friends.tabOnline"));
         assert_eq!(online.node.role(), Role::Tab);
         assert_eq!(online.node.is_selected(), Some(true));
@@ -490,6 +540,12 @@ mod tests {
         assert_eq!(scene.social.field.body, "CANARY draft");
         let t = tree(&scene);
         assert!(clean(&t));
+        // The history is read: whose, when and what.
+        assert!(t.items.iter().any(|i| {
+            let said = i.node.value().unwrap_or_default();
+            said.starts_with("Maja Nowak, ")
+                && said.ends_with(": Tych z poranka nad Czarnym Stawem.")
+        }));
         let composer = t
             .items
             .iter()

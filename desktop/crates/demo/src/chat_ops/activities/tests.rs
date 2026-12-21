@@ -1691,13 +1691,13 @@ fn screen_readers_read_a_window_the_rail_row_and_full_screen() {
     assert_eq!(c.activity_mode(), Some(Mode::Window));
     press(&mut c, "Zamknij Orbita");
     assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
-    // A name that looks like an address is not read.
+    // A name is read as it is, whatever it looks like.
     let mut c = scene(1280);
     let (handle, _rx) = Handle::fixture("room-2", QUIZ, "orbita.example.com");
     deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     let tree = read(&c);
     let frame = tree.items.iter().find(|i| i.node.role() == Role::Region);
-    assert_eq!(frame.unwrap().node.label(), Some("Ukryto"));
+    assert_eq!(frame.unwrap().node.label(), Some("orbita.example.com"));
 }
 
 /// The slot the stage keeps for the activity, as a box.

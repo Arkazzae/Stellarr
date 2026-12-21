@@ -75,6 +75,84 @@ fn bot(id: &str, invoker: Option<&str>) -> Wire {
     m
 }
 
+/// Every word the tree reads beside the controls, in its order.
+fn read(c: &ChatScene) -> Vec<String> {
+    crate::accessibility::Snapshot::new(1., None, Some(c))
+        .items
+        .iter()
+        .filter(|i| i.node.role() == accesskit::Role::Label)
+        .filter_map(|i| i.node.value().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn a_reader_hears_a_message_as_it_is_on_screen() {
+    let mut c = scene(1280, 1400);
+    let at = |mut m: Wire, minute: u8| {
+        m.created_at = format!("2026-12-19T17:{minute}:00Z");
+        m
+    };
+    let mut edited = at(
+        wire("b", "emil", "**Mapa** jest [tutaj](https://mapy.example/x)"),
+        41,
+    );
+    edited.edited_at = Some(edited.created_at.clone());
+    sync(
+        &mut c,
+        &[
+            at(wire("a", "emil", "Hasło: token_1 \\*z gwiazdką\\*"), 40),
+            edited,
+            at(
+                wire("c", "emil", "Kod:\n```rs\nlet a = **b;\n```\ni tyle"),
+                42,
+            ),
+            at(wire("d", "mira", "@Emil :cat: ||**to** `on`||||ona||"), 43),
+            at(bot("e", Some("Ola K.")), 44),
+        ],
+    );
+    c.emoji_images(Catalog::from([(
+        "cat".into(),
+        Arc::new(Icon::new(1, 1, vec![255; 4])),
+    )]));
+    let words = read(&c);
+    let has = |end: &str| words.iter().any(|w| w.ends_with(end));
+    // A block's first message says whose it is and when; the ones that go
+    // on it say their words alone. No sign that styles is read.
+    let head = words.iter().find(|w| w.starts_with("emil, ")).unwrap();
+    assert!(head.ends_with(": Hasło: token_1 *z gwiazdką*"), "{head}");
+    assert!(words.contains(&"Mapa jest tutaj (edytowano)".to_owned()));
+    assert!(words.contains(&"Kod:\nKod: rs\nlet a = **b;\ni tyle".to_owned()));
+    // A spoiler is one label however it is styled, and its words are read
+    // only once it is uncovered.
+    let label = web!("message.spoiler");
+    assert!(has(&format!(": @Emil :cat: {label} {label}")), "{words:?}");
+    c.rooms[0].messages[3].toggle_spoiler(0);
+    assert!(
+        read(&c)
+            .iter()
+            .any(|w| w.ends_with(&format!(":cat: to on{label}")))
+    );
+    // The command a bot answers is a line of its own over its reply.
+    let used = words.iter().position(|w| w == "Komenda /pogoda od Ola K.");
+    assert!(words[used.unwrap() + 1].starts_with("nocny-bot, Bot, "));
+    // The day stands over the first message.
+    assert!(!words[0].starts_with("emil") && words[1].starts_with("emil"));
+}
+
+#[test]
+fn a_message_being_rewritten_reads_whose_it_is_and_leaves_the_words_to_its_field() {
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", ME, "Stare słowa")]);
+    c.activate(Edit(0));
+    assert!(c.room().messages[0].edit.is_some());
+    let words = read(&c);
+    assert!(words.iter().any(|w| w.starts_with("ada, ")));
+    assert!(
+        words.iter().all(|w| !w.contains("Stare słowa")),
+        "{words:?}"
+    );
+}
+
 #[test]
 fn toolbar_offers_what_the_viewer_may_do_in_the_web_order() {
     let mut c = scene(1280, 800);

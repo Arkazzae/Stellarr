@@ -1,5 +1,6 @@
 //! Parse markup on content changes. Layout, hit testing and paint all wrap
 //! the same visible text. Plain rows keep the allocation-free wrapping path.
+pub(crate) mod access;
 pub(crate) mod profile;
 use super::*;
 use std::ops::Range;
@@ -16,7 +17,8 @@ struct Style {
     spoiler: Option<usize>,
 }
 struct Run {
-    icon: Option<Arc<Icon>>,
+    /// A server emoji and its name.
+    icon: Option<(Arc<Icon>, Box<str>)>,
     range: Range<usize>,
     style: Style,
     href: Option<String>,
@@ -125,7 +127,7 @@ impl Prose {
                     if let Some(icon) = icons.get(code) {
                         shown.push(&text[start..open], run.style, None);
                         shown.push("—•", run.style, None);
-                        shown.runs.last_mut().unwrap().icon = Some(icon.clone());
+                        shown.runs.last_mut().unwrap().icon = Some((icon.clone(), code.into()));
                         start = pos;
                     }
                 }
@@ -501,7 +503,7 @@ impl Canvas<'_> {
                                 s.rounded(r, 4, PANEL)
                             }
                             let color = if st.code || link { LILAC } else { INK };
-                            if let Some(icon) = &run.icon {
+                            if let Some((icon, _)) = &run.icon {
                                 images::paint_icon(s, icon, r);
                             } else if st.italic {
                                 // Four bands of 6 px down to 8 under the baseline.

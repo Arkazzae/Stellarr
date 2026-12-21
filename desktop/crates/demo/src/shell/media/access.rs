@@ -243,22 +243,13 @@ impl ChatScene {
     }
 
     /// What a screen reader is told about the stage, in the order drawn.
-    /// `public` screens the free-form names; a name it refuses reads
-    /// `hidden`.
-    pub(crate) fn stage_nodes(&self, public: fn(&str) -> bool, hidden: &str) -> Vec<StageNode> {
+    pub(crate) fn stage_nodes(&self) -> Vec<StageNode> {
         let Some(v) = self.voice.as_ref() else {
             return vec![];
         };
         let layout = self.stage_layout(v, self.stage_area(v));
         let tiles = v.tiles();
         let me = &self.shell.me_id;
-        let clean = |s: &str| {
-            if public(s) {
-                s.to_owned()
-            } else {
-                hidden.to_owned()
-            }
-        };
         // Why a tile shows no picture, where the web's note says so.
         let held = |t: &Seat| {
             let hidden = t.screen && &t.user == me && v.sharing() && v.share_preview_hidden();
@@ -285,7 +276,7 @@ impl ChatScene {
             out.push(StageNode {
                 control: None,
                 rect,
-                label: clean(name),
+                label: name.to_owned(),
                 description: (!about.is_empty()).then(|| about.join(" · ")),
                 identity: Some("who".into()),
                 value: None,
@@ -299,7 +290,7 @@ impl ChatScene {
             if self.takes_click(v, &layout, &tiles, i) {
                 continue;
             }
-            let name = clean(self.tile_name(v, t));
+            let name = self.tile_name(v, t).to_owned();
             let label = if t.screen && &t.user != me {
                 tr_fmt!("{} (ekran)", "{} (screen)", "{} (Bildschirm)", name)
             } else {
@@ -336,14 +327,14 @@ impl ChatScene {
                 Tile(i) => match tiles.get(i) {
                     None => {
                         let act = self.shell.stage.activity.as_ref();
-                        let name = clean(act.map_or("", |a| a.name.as_str()));
-                        (focus_of(&name), Some("activity".into()))
+                        let name = act.map_or("", |a| a.name.as_str());
+                        (focus_of(name), Some("activity".into()))
                     }
                     Some(t) => {
-                        let name = clean(self.tile_name(v, t));
+                        let name = self.tile_name(v, t);
                         let watched = v.watching().is_some_and(|w| w.user == t.user);
                         let label = if !t.screen || &t.user == me {
-                            focus_of(&name)
+                            focus_of(name)
                         } else if watched {
                             tr_fmt!(
                                 "Pokaż na scenie: {} (ekran)",
@@ -365,14 +356,14 @@ impl ChatScene {
                 Slot => {
                     let act = self.shell.stage.activity.as_ref();
                     (
-                        clean(act.map_or("", |a| a.name.as_str())),
+                        act.map_or(String::new(), |a| a.name.clone()),
                         Some("slot".into()),
                     )
                 }
                 ShareVolume => {
-                    let name = owner.as_deref().map_or(String::new(), |id| {
+                    let name = owner.as_deref().map_or("", |id| {
                         let t = tiles.iter().find(|t| t.user == id && t.screen);
-                        clean(t.map_or("", |t| self.tile_name(v, t)))
+                        t.map_or("", |t| self.tile_name(v, t))
                     });
                     let label = tr_fmt!("Głośność: {}", "Volume: {}", "Lautstärke: {}", name);
                     (label, Some("volume".into()))
@@ -586,15 +577,19 @@ mod tests {
                 && !click(&["Podgląd kamery"])
         );
         assert!(click(&["Rozłącz"]) && click(&[web!("stage.grid")]));
-        // Names that look like secrets are not read out.
+        // A name is read as it is, whatever it looks like.
         let mut people = scene.voice.as_ref().unwrap().participants().to_vec();
-        people[2].display_name = "https://CANARY.invalid".into();
+        people[2].display_name = "kot/pies.example".into();
         scene.voice_update(Update::Roster(Roster {
             channel_id: "Przy ognisku".into(),
             sequence: 9,
             participants: people,
         }));
-        assert!(labels(&scene).iter().all(|l| !l.contains("CANARY")));
+        assert!(
+            labels(&scene)
+                .iter()
+                .any(|l| l.contains("kot/pies.example"))
+        );
         // Closing the stage hands the reader back to the room.
         scene.media_action(Media);
         assert!(!labels(&scene).iter().any(|l| l == web!("stage.grid")));
