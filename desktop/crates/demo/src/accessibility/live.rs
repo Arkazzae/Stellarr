@@ -89,6 +89,8 @@ impl Snapshot {
             node,
             focused: false,
             identity: None,
+            typed: None,
+            leads: None,
         });
     }
 }

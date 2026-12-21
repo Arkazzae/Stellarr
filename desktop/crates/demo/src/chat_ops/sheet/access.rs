@@ -1,9 +1,9 @@
 //! Server, channel and section settings and their dialogs for assistive
 //! technology. While the sheet takes the input it is all the tree holds: a
 //! dialog named as the sheet is, then every control it offers in Tab order,
-//! named from the same layout that is drawn. Typed values are never read
-//! out.
+//! named from the same layout that is drawn.
 use super::*;
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
 use frame::{Frame, Paint};
@@ -253,6 +253,17 @@ impl ChatScene {
             // joins or creates, so a field never offers a click.
             if click && !matches!(role, Role::Button | Role::Tab) {
                 node.add_action(Request::Click);
+            }
+            let empty = Draft::default();
+            let typed = match &hit {
+                Hit::Field(i) => Some(s.field(*i).unwrap_or(&empty)),
+                Hit::Query => Some(&s.query),
+                Hit::Typed => s.confirm.as_ref().map(|q| &q.field),
+                _ => None,
+            };
+            if let Some(draft) = typed {
+                let area = role == Role::MultilineTextInput;
+                tree.typed(draft, if area { Wrap::Paragraphs } else { Wrap::One });
             }
         }
         // A refusal is read at once, a save as it lands.

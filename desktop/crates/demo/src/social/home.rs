@@ -21,7 +21,7 @@ pub(super) struct Home {
     pub find: bool,
     pub focus: Option<Button>,
     pub(super) query: Draft,
-    recent: Draft,
+    pub(super) recent: Draft,
     rail_scroll: i32,
     mouse: i32,
 }

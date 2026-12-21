@@ -5,8 +5,9 @@
 use super::reader::ThreadBox;
 use super::*;
 use crate::accessibility::live::Line;
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
-use accesskit::Role;
+use accesskit::{Node, Role};
 
 impl ChatScene {
     /// The reader's stops in the web panel's order. `None` is the field,
@@ -165,10 +166,21 @@ impl ChatScene {
             .thread_place()
             .is_some_and(|place| self.chips.blocked(place));
         let schedules = self.thread_later_key().is_some();
+        let mut picked = None;
         for (i, stop) in self.thread_stops(&laid).into_iter().enumerate() {
             // Expand and Close stand in the header, over the messages.
             if i == 2 {
                 self.accessible_thread_messages(tree);
+                // The editor over a message, while it has the keys.
+                if let Some((field, Some(draft))) = self.thread_edit_keys()
+                    && let Some(at) = field.intersection(self.thread_body())
+                {
+                    let mut node = Node::new(Role::MultilineTextInput);
+                    node.set_label(web!("message.edit.label"));
+                    tree.push(Access::Thread(usize::MAX), at, node, true);
+                    tree.typed(draft, Wrap::Message(field, false));
+                }
+                picked = self.accessible_suggestions(tree);
             }
             let Some(at) = self.thread_stop_rect(r, &laid, stop) else {
                 continue;
@@ -203,7 +215,10 @@ impl ChatScene {
             } else {
                 Role::Button
             };
-            let focused = self.panel.focused && self.panel.stop == stop;
+            // An editor over a message takes the keys from the field.
+            let focused = self.panel.focused
+                && self.panel.stop == stop
+                && !(stop.is_none() && reader.edit_keys);
             let node = tree.control(Access::Thread(i), at, role, name, focused);
             if stop == Some(Hit::Format) {
                 node.set_expanded(reader.format)
@@ -222,6 +237,12 @@ impl ChatScene {
                 && let Some((count, rest)) = self.thread_waiting_words()
             {
                 node.set_description(format!("{count} {rest}"))
+            }
+            if stop.is_none() {
+                let empty = Draft::default();
+                let draft = self.thread_draft().unwrap_or(&empty);
+                tree.typed(draft, Wrap::Message(at, false));
+                tree.leads(picked);
             }
         }
         if let Some(refused) = &reader.error {

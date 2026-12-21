@@ -1,9 +1,10 @@
 //! The settings sheet for assistive technology: a dialog named after the
-//! sheet, the pane tabs, and every control of the open pane with its state,
-//! built from the same layout that is drawn. Typed values are never exported.
+//! sheet, the pane tabs, and every control of the open pane with its state
+//! and what is typed in it, built from the same layout that is drawn.
 use super::notifications::Cell;
 use super::pane::{Target, role_label};
 use super::*;
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Live, Role, Toggled};
 
@@ -82,6 +83,28 @@ impl ChatScene {
                 Role::Tab | Role::RadioButton | Role::Switch | Role::CheckBox
             ) {
                 node.add_action(accesskit::Action::Click);
+            }
+            let kept;
+            let typed = match item.target {
+                Target::Field(2) => Some((&a.profile.fields[2], Wrap::Paragraphs)),
+                Target::Field(i) => a.profile.fields.get(i as usize).map(|d| (d, Wrap::One)),
+                Target::Name => Some((&a.board.name, Wrap::One)),
+                Target::Css => Some((&a.board.css, Wrap::Message(item.input(), false))),
+                Target::Hex => {
+                    kept = Draft::kept(&format!("#{}", a.hex));
+                    Some((&kept, Wrap::One))
+                }
+                Target::Role(i) => {
+                    let new = a.board.role.as_ref().filter(|(j, _)| *j == i);
+                    let new = new.map(|(_, hex)| hex.clone());
+                    let set = || a.current.custom.as_ref().map(|c| c.hex(i));
+                    kept = Draft::kept(&format!("#{}", new.or_else(set).unwrap_or_default()));
+                    Some((&kept, Wrap::One))
+                }
+                _ => None,
+            };
+            if let Some((draft, wrap)) = typed {
+                tree.typed(draft, wrap);
             }
         }
         // What the save bar or a refused change says, read as it appears.
@@ -380,21 +403,19 @@ mod tests {
     }
 
     #[test]
-    fn typed_values_stay_out_of_the_tree() {
+    fn a_profile_reads_as_it_is_typed_and_its_changes_ask_to_be_saved() {
         let mut c = sheet(Page::Account, &[]);
         c.appearance.focus = Some(Target::Field(2));
-        c.event(Event::Text("CANARY".into()), 0);
+        c.event(Event::Text("Gram na basie\nw piwnicy".into()), 0);
         c.appearance.focus = Some(Target::Field(0));
-        c.event(Event::Text("CANARY".into()), 0);
+        c.event(Event::Text("Basista".into()), 0);
         let t = tree(&c);
         let bio = find(&t, Role::MultilineTextInput, web!("account.aboutMe"));
-        assert!(bio.node.value().is_none());
-        assert!(t.items.iter().all(|i| {
-            [i.node.label(), i.node.value(), i.node.description()]
-                .iter()
-                .flatten()
-                .all(|s| !s.contains("CANARY"))
-        }));
+        let read =
+            |i: &crate::accessibility::Item, words: &str| i.node.value().unwrap().contains(words);
+        assert!(read(bio, "Gram na basie\nw piwnicy"));
+        let name = find(&t, Role::TextInput, web!("account.displayName"));
+        assert!(read(name, "Basista"));
         // The unsaved bar is read out as it appears.
         assert!(t.items.iter().any(|i| i.node.role() == Role::Status
             && i.node.label() == Some(web!("settings.unsaved.title"))));

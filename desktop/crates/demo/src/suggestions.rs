@@ -20,6 +20,8 @@ enum Pick {
     Person(bool),
 }
 
+use crate::accessibility::{Snapshot, Target};
+use accesskit::{Node, Role};
 use stellarr_ui::text::{Face, baseline};
 use view::label_face;
 
@@ -592,6 +594,56 @@ impl ChatScene {
         }
         true
     }
+    /// The people or the commands over the field as a list, as the web's:
+    /// where the picked row is among the tree's items.
+    pub(super) fn accessible_suggestions(&self, tree: &mut Snapshot) -> Option<usize> {
+        if !self.suggesting() || self.shell.drawer || self.overlay() {
+            return None;
+        }
+        let (card, start) = self.suggestion_rect();
+        let p = &self.suggestions;
+        let (name, selected, rows) = if self.naming() {
+            let rows = p.people.spoken(card);
+            (web!("composer.mentionPeople"), p.people.selected, rows)
+        } else {
+            let row = |(i, item): (usize, &Choice)| {
+                let y = card.y + 6 + 36 * (i as i32 - start as i32);
+                let r = Rect::new(card.x + 6, y, card.width.saturating_sub(12), 36);
+                let words = format!("{} {}", item.title, item.detail);
+                (r.intersection(card), words)
+            };
+            let rows = p.choices.iter().enumerate().map(row).collect();
+            (web!("composer.commands.list"), p.selected, rows)
+        };
+        let mut list = Node::new(Role::ListBox);
+        list.set_label(name);
+        list.set_size_of_set(rows.len());
+        tree.plain(Target::Read, card, list);
+        let first = tree.items.len();
+        for (i, (r, words)) in rows.into_iter().enumerate() {
+            // A row scrolled out of the list has a name and no place.
+            let r = r.unwrap_or(Rect::new(card.x, card.y, 0, 0));
+            let target = Target::Suggestion(i);
+            let node = tree.control(target, r, Role::ListBoxOption, words.trim_end(), false);
+            node.add_action(accesskit::Action::Click);
+            node.set_selected(i == selected);
+            node.set_position_in_set(i);
+        }
+        Some(first + selected)
+    }
+    /// A reader picked the `i`th row; the Enter that follows takes it.
+    pub(super) fn focus_suggestion(&mut self, i: usize) -> bool {
+        let (naming, choosing) = (self.naming(), self.choosing());
+        let p = &mut self.suggestions;
+        if naming && i < p.people.found.len() {
+            p.people.selected = i;
+        } else if choosing && i < p.choices.len() {
+            p.selected = i;
+        } else {
+            return false;
+        }
+        true
+    }
     pub(super) fn paint_suggestions(&self, s: &mut Surface) {
         if !self.suggesting() || self.shell.drawer || self.overlay() || self.tools.is_open() {
             return;
@@ -659,6 +711,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accessibility::Item;
     fn scene(w: u32) -> ChatScene {
         let mut scene =
             ChatScene::connected(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
@@ -703,6 +756,31 @@ mod tests {
         c.event(Event::Key(Key::Enter), 0);
         assert_eq!(c.room().draft.body, "hej @ada dalej @żaba ");
         assert!(c.action.is_none());
+    }
+    /// The field stays where it was with what is typed, and the list over
+    /// it reads as the web's, led to from the field.
+    #[test]
+    fn a_reader_keeps_the_field_and_hears_the_picked_row() {
+        let mut c = scene(1280);
+        c.event(Event::Text("hej @ma".into()), 0);
+        let row = |c: &ChatScene| {
+            let tree = Snapshot::new(1., None, Some(c));
+            let field = tree.items.iter().find(|i| i.focused).unwrap();
+            assert_eq!(field.node.value(), Some("hej @ma"));
+            let row = &tree.items[field.leads.unwrap()].node;
+            assert_eq!(row.is_selected(), Some(true));
+            row.label().unwrap().to_owned()
+        };
+        assert_eq!(row(&c), "marta @marta");
+        c.event(Event::Key(Key::Down), 0);
+        assert_eq!(row(&c), "Marta A. @ada");
+        // A click from the reader moves to a row, and its Enter takes it.
+        let tree = Snapshot::new(1., None, Some(&c));
+        let named = |i: &&Item| i.node.label() == Some("marta @marta");
+        let marta = tree.items.iter().find(named).unwrap();
+        assert!(marta.focus(None, Some(&mut c)));
+        c.event(Event::Key(Key::Enter), 0);
+        assert_eq!(c.room().draft.body, "hej @marta ");
     }
     #[test]
     fn groups_require_permission_and_aliases_do_not_impersonate_members() {

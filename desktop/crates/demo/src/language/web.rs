@@ -419,6 +419,7 @@ macro_rules! web {
     ("composer.command.poll.name") => { tr!("ankieta", "poll", "umfrage") };
     ("composer.command.schedule.name") => { tr!("zaplanuj", "schedule", "planen") };
     ("composer.commands.group.message") => { tr!("Wiadomość", "Message", "Nachricht") };
+    ("composer.commands.list") => { tr!("Komendy", "Commands", "Befehle") };
     ("composer.commands.open") => { tr!("Komendy i dodawanie", "Commands and attachments", "Befehle und Anhänge") };
     ("composer.event.announce") => { tr!("Ogłoś na kanale", "Announce in a channel", "In einem Kanal ankündigen") };
     ("composer.event.announceNone") => { tr!("Nie ogłaszaj", "Do not announce", "Nicht ankündigen") };
@@ -461,6 +462,7 @@ macro_rules! web {
     ("composer.formatStrike") => { tr!("Przekreślenie", "Strikethrough", "Durchgestrichen") };
     ("composer.groupMention.everyone") => { tr!("Powiadom wszystkich na kanale", "Notify everyone in this channel", "Alle in diesem Kanal benachrichtigen") };
     ("composer.groupMention.here") => { tr!("Powiadom osoby online na kanale", "Notify everyone online in this channel", "Alle benachrichtigen, die in diesem Kanal gerade online sind") };
+    ("composer.mentionPeople") => { tr!("Oznacz osobę lub bota", "Mention a person or bot", "Erwähnen Sie eine Person oder einen Bot") };
     ("composer.poll.duration.1d") => { tr!("1 dzień", "1 day", "1 Tag") };
     ("composer.poll.duration.3d") => { tr!("3 dni", "3 days", "3 Tage") };
     ("composer.poll.question") => { tr!("Pytanie", "Question", "Frage") };

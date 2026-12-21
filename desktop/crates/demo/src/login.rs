@@ -212,6 +212,11 @@ impl Field {
             Self::Password | Self::Token | Self::Pin | Self::Recovery
         )
     }
+    /// Whether a reader may have what is typed. A code the web shows as it
+    /// is typed, from an app, a mail or the server's log, is a secret too.
+    fn read(self) -> bool {
+        !self.secret() && !matches!(self, Self::Code | Self::Setup)
+    }
     /// A masked field "Show" can lift, so the person can check what they typed.
     fn revealable(self) -> bool {
         matches!(self, Self::Password | Self::Recovery)
@@ -1599,8 +1604,9 @@ impl Login {
     }
 
     /// The page's words and its controls in the order drawn. Controls have
-    /// their visible labels, never their values. Secrets and recovery codes
-    /// are password inputs; the code cells are one input named by their label.
+    /// their visible labels and fields what is typed in them, but for the
+    /// secret ones. Secrets and recovery codes are password inputs; the code
+    /// cells are one input named by their label.
     pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
         use accessibility::live::Kind;
         use accesskit::{Action, Live, Role, Toggled};
@@ -1661,6 +1667,11 @@ impl Login {
             }
             if !hit.about.is_empty() {
                 node.set_description(hit.about.as_str());
+            }
+            if let Id::Field(f) = hit.id
+                && f.read()
+            {
+                tree.typed(self.draft(f), accessibility::typed::Wrap::One);
             }
         }
         speak(tree, hits.len());

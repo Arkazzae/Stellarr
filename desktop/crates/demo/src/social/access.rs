@@ -1,9 +1,10 @@
 //! Friends and messages in the accessibility tree: the controls in their hit
 //! order, named as the web client names them, the open step's words and the
-//! conversation's history. Drafts and typed codes never enter the tree; a
+//! conversation's history. A typed PIN or code never enters the tree; a
 //! code shown on a step's card is read, as on web.
 use super::*;
 use crate::accessibility::live::{Line, Log, Place, TAIL};
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::ActivityLayer;
 use crate::chat_ops::agenda::picker::Part;
@@ -120,6 +121,7 @@ impl ChatScene {
                 Button::Input if p.conversation.is_none() && p.home.tab != Tab::Add => {
                     Role::SearchInput
                 }
+                Button::Input if self.dm_composing() => Role::MultilineTextInput,
                 Button::Input | Button::When(later::Spot::Pick(Part::Time)) => Role::TextInput,
                 Button::SendLater(_) => Role::MenuItem,
                 Button::Find => Role::SearchInput,
@@ -180,6 +182,27 @@ impl ChatScene {
                     }
                 }
                 _ => {}
+            }
+            // A PIN or a recovery code goes into the same field and is left
+            // out: only a message, a search and a name are read.
+            let typed = match b {
+                Button::Input if self.dm_composing() => {
+                    let area = self.social_area();
+                    let text = self.dm_row(area.x, area.width).text;
+                    Some((&p.field, Wrap::Message(text, false)))
+                }
+                Button::Input if p.security.is_some() || p.conversation.is_some() => None,
+                Button::Input if p.home.tab == Tab::Add => Some((&p.friends.add, Wrap::One)),
+                Button::Input => Some((&p.home.query, Wrap::One)),
+                Button::Find => Some((&p.home.recent, Wrap::One)),
+                Button::When(later::Spot::Pick(Part::Time)) => {
+                    let time = self.dm_when().and_then(|w| w.picker.time.as_ref());
+                    time.map(|draft| (draft, Wrap::One))
+                }
+                _ => None,
+            };
+            if let Some((draft, wrap)) = typed {
+                tree.typed(draft, wrap);
             }
         }
         // A note in place of the composer says why writing waits.
@@ -524,7 +547,7 @@ mod tests {
         assert_eq!(online.node.is_selected(), Some(true));
         let search = named(&t, web!("friends.searchFriends"));
         assert_eq!(search.node.role(), Role::SearchInput);
-        assert!(search.focused && search.node.value().is_none());
+        assert!(search.focused && search.node.value() == Some(""));
         // A row's buttons carry the person's name, as on web.
         let maja: Vec<&str> = t
             .items
@@ -547,11 +570,13 @@ mod tests {
         assert!(search.focus(None, Some(&mut scene)));
         scene.event(Event::Text("ma".into()), 0);
         assert_eq!(scene.social.home.query.body, "ma");
-        assert!(tree(&scene).items.iter().all(|i| i.node.value().is_none()));
+        let t = tree(&scene);
+        let search = named(&t, web!("friends.searchFriends"));
+        assert_eq!(search.node.value(), Some("ma"));
     }
 
     #[test]
-    fn a_draft_and_a_typed_code_never_enter_the_tree_and_a_shown_code_does() {
+    fn a_draft_and_a_shown_code_are_read_and_a_typed_code_is_not() {
         let mut scene = chat();
         scene.resize(1280, 720);
         scene.open_social();
@@ -565,10 +590,8 @@ mod tests {
         });
         scene.social_result(View::Conversation(list, "dm".into(), page(true)));
         assert!(scene.social.editable());
-        scene.event(Event::Text("CANARY draft".into()), 0);
-        assert_eq!(scene.social.field.body, "CANARY draft");
+        scene.event(Event::Text("Będę o ósmej".into()), 0);
         let t = tree(&scene);
-        assert!(clean(&t));
         // The history is read: whose, when and what.
         assert!(t.items.iter().any(|i| {
             let said = i.node.value().unwrap_or_default();
@@ -578,9 +601,10 @@ mod tests {
         let composer = t
             .items
             .iter()
-            .find(|i| i.node.role() == Role::TextInput)
+            .find(|i| i.node.role() == Role::MultilineTextInput)
             .expect("composer");
         assert!(composer.focused);
+        assert_eq!(composer.node.value(), Some("Będę o ósmej"));
         // The name in the header raises the profile.
         assert!(
             t.items.iter().any(|i| {

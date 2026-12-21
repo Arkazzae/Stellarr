@@ -4,6 +4,7 @@
 use super::super::access::{At, Lines, holder, status, stop};
 use super::*;
 use crate::accessibility::Snapshot;
+use crate::accessibility::typed::Wrap;
 use accesskit::{Live, Role, Toggled};
 
 impl ChatScene {
@@ -146,6 +147,9 @@ impl ChatScene {
                 }
             }
             _ => {}
+        }
+        if t == Target::Search {
+            tree.typed(&p.query, Wrap::One);
         }
     }
     /// What a press on a card does, in the web client's words.

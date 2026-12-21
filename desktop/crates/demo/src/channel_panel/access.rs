@@ -1,9 +1,10 @@
 //! Keyboard entry and screen reader nodes for the channel panel: the five
-//! tabs, the close button, the search field without its value, one button per
+//! tabs, the close button, the search field and what is typed in it, one button per
 //! result with the words of its card, and the current notice.
 use super::list::{Kind, Target};
 use super::materials::Item;
 use super::*;
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Node};
 use accesskit::{Live, Role};
 
@@ -110,6 +111,9 @@ impl ChatScene {
                 continue;
             };
             tree.control(Node::Panel(t), r, role, &name, focus == Some(t));
+            if t == Target::Query {
+                tree.typed(&p.query, Wrap::One);
+            }
         }
         // One live region: the web marks errors as alerts and the result
         // list as polite.

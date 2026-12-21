@@ -100,6 +100,19 @@ impl People {
             .then(|| (0..self.found.len()).find(|&i| self.row(card, i).contains(x, y)))
             .flatten()
     }
+    /// Every row's words, and where it is while it is in sight.
+    pub fn spoken(&self, card: Rect) -> Vec<(Option<Rect>, String)> {
+        let row = |(i, one): (usize, &Candidate)| {
+            let at = self.row(card, i).intersection(inside(card));
+            let words = if one.id.is_empty() {
+                format!("@{} {}", one.word, one.name)
+            } else {
+                format!("{} @{}", one.name, one.word)
+            };
+            (at, words)
+        };
+        self.found.iter().enumerate().map(row).collect()
+    }
     pub fn scroll_by(&mut self, card: Rect, delta: i64) {
         let max = self.max(card);
         self.scroll = (i64::from(self.scroll).saturating_add(delta)).clamp(0, max.into()) as i32;

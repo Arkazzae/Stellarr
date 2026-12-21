@@ -4634,6 +4634,7 @@ name = "stellarr-desktop"
 version = "0.1.0"
 dependencies = [
  "accesskit",
+ "accesskit_consumer",
  "accesskit_winit",
  "arboard",
  "async-channel",

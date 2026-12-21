@@ -18,6 +18,9 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 open = "5"
 rfd = "0.15"
 
+[dev-dependencies]
+accesskit_consumer = "0.39.3"
+
 [features]
 windows-gui = []
 # A detached call for `--benchmark`, placed by `STELLARR_BENCH_STAGE`.

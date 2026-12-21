@@ -137,6 +137,19 @@ impl Draft {
         }
         lines
     }
+    /// The lines as the field in `r` draws them, each with where it starts.
+    pub(super) fn drawn(&self, r: Rect, code: bool) -> Vec<(Range<usize>, i32, i32)> {
+        let l = self.layout(r, true, code);
+        let (current, first) = (l.current, l.first as i32);
+        let shifted = Lines::origin(r, l.x);
+        let lines = l.lines.into_iter().enumerate();
+        lines
+            .map(|(i, line)| {
+                let x = if i == current { shifted } else { r.x };
+                (line, x, r.y + 22 * (i as i32 - first))
+            })
+            .collect()
+    }
     fn layout(&self, r: Rect, multi: bool, code: bool) -> Lines {
         let lines = if multi {
             self.lines(r, code)
@@ -241,6 +254,10 @@ impl ChatScene {
         if self.room().language().is_some() {
             return web!("composer.codePlaceholder").to_owned();
         }
+        self.composer_name()
+    }
+    /// What the channel's field is called, as the web labels it.
+    pub(super) fn composer_name(&self) -> String {
         let name = self.channel(self.active);
         tr_fmt!(
             "Napisz na #{name}",

@@ -8,6 +8,7 @@
 //! field takes a time the same way, from its plus menu's **Zaplanuj
 //! wiadomość**.
 use super::*;
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::agenda::picker;
 use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
@@ -501,6 +502,11 @@ impl ChatScene {
                     &name,
                     focused,
                 );
+                if spot == Spot::Pick(picker::Part::Time)
+                    && let Some(time) = &when.picker.time
+                {
+                    tree.typed(time, Wrap::One);
+                }
             }
             return true;
         }

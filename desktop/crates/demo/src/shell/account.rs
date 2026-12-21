@@ -1058,6 +1058,10 @@ impl ChatScene {
         });
         Some((l.panel, parts.collect()))
     }
+    /// The status line as it is typed.
+    pub(crate) fn account_typed(&self) -> &Draft {
+        &self.shell.account.words
+    }
     /// A screen reader's focus on a control of the panel.
     pub(crate) fn account_focus(&mut self, part: Part) -> bool {
         let there = self

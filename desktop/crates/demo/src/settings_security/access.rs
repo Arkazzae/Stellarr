@@ -1,10 +1,12 @@
 //! Account security for assistive technology. The pane's controls in the
 //! sheet and the step dialog over it are read from the pieces that are
 //! drawn: each control by its role, the words on it and the row it acts on.
-//! What is typed, the setup key and the recovery codes never leave. They
-//! are drawn as text pieces of their own, and nothing here reads those.
+//! Of what is typed only a new address and a passkey's name are read. The
+//! setup key and the recovery codes never leave: they are drawn as text
+//! pieces of their own, and nothing here reads those.
 use super::layout::Tone;
 use super::*;
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Live, Node, Role, Toggled};
 
@@ -15,6 +17,21 @@ struct Spoken {
     about: Option<String>,
     toggled: Option<bool>,
     off: bool,
+}
+
+impl Pane {
+    /// Reads a new address and a passkey's name as they are typed. The other
+    /// fields hold a password, a code or a link that lets someone in.
+    fn typed(&self, tree: &mut Snapshot, target: Target) {
+        let read = match target {
+            Target::Input(0) => matches!(self.editing, Some(Editing::Email)),
+            Target::Step(1) => matches!(self.step, Some(Step::Passkey)),
+            _ => false,
+        };
+        if read && let Some((draft, false)) = self.draft(target) {
+            tree.typed(draft, Wrap::One);
+        }
+    }
 }
 
 impl ChatScene {
@@ -129,6 +146,7 @@ impl ChatScene {
             return false;
         };
         Self::speak(tree, at, r, spoken, focused);
+        self.account.typed(tree, target);
         true
     }
 
@@ -185,6 +203,7 @@ impl ChatScene {
             if let Some(spoken) = self.spoken(&list, target) {
                 let focused = a.focus == Some(target);
                 Self::speak(tree, Access::SecurityStepControl(k), r, spoken, focused);
+                a.typed(tree, target);
             }
         }
         true

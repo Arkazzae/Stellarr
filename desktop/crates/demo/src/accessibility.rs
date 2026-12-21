@@ -9,6 +9,7 @@ use accesskit::{Action as Request, HasPopup, Live, Node, Role, Toggled};
 use chat_ops::ActivityLayer;
 
 pub(crate) mod live;
+pub(crate) mod typed;
 
 pub(super) fn fresh_scope() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,6 +49,8 @@ pub(super) enum Target {
     Account(shell::AccountPart),
     /// Words read beside the controls, never pressed.
     Read,
+    /// A row of the list a slash or an "@" opens over the message field.
+    Suggestion(usize),
     /// A step of a security change over the sheet, and its control by position.
     SecurityStep,
     SecurityStepControl(usize),
@@ -66,6 +69,11 @@ pub struct Item {
     pub node: Node,
     pub focused: bool,
     identity: Option<String>,
+    /// What is typed, when it is a field whose words a reader may have.
+    pub typed: Option<typed::Typed>,
+    /// The place of the item the arrow keys are on while this one is typed
+    /// in. It stands before this one.
+    pub leads: Option<usize>,
 }
 
 #[derive(PartialEq)]
@@ -118,6 +126,8 @@ impl Snapshot {
             node,
             focused,
             identity: None,
+            typed: None,
+            leads: None,
         });
         &mut self.items.last_mut().unwrap().node
     }
@@ -138,12 +148,13 @@ impl Snapshot {
         let mut node = Node::new(role);
         node.set_label(name);
         node.add_action(Request::Focus);
+        // What opens the microphone, the camera or the screen to others takes
+        // ordinary input.
         if matches!(role, Role::Button | Role::Tab)
             && !matches!(
                 target,
                 Target::Shell(
-                    Control::Send
-                        | Control::Record
+                    Control::Record
                         | Control::Voice(_)
                         | Control::Occupant(..)
                         | Control::MicToggle
@@ -157,6 +168,11 @@ impl Snapshot {
             node.add_action(Request::Click);
         }
         self.push(target, r, node, focused)
+    }
+
+    /// The field pushed last leads to the item at `place`, before it.
+    pub(super) fn leads(&mut self, place: Option<usize>) {
+        self.items.last_mut().unwrap().leads = place;
     }
 
     /// A live status line, read when its text changes.
@@ -191,6 +207,7 @@ impl Item {
             // that follows it, while the sheet holds the input.
             (_, None, Some(chat)) if chat.server_sheet_in_front() => return false,
             (Target::MenuStop(k), None, Some(chat)) => return chat.menu_focus(*k),
+            (Target::Suggestion(i), None, Some(chat)) => return chat.focus_suggestion(*i),
             (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);
@@ -309,6 +326,9 @@ impl ChatScene {
                 (_, Some(on)) => node.set_toggled(Toggled::from(on)),
                 _ => {}
             }
+            if spoken.part == shell::AccountPart::Field {
+                tree.typed(self.account_typed(), typed::Wrap::One);
+            }
         }
     }
     fn accessible_drag(&self, tree: &mut Snapshot) {
@@ -326,6 +346,8 @@ impl ChatScene {
             node,
             focused: false,
             identity: None,
+            typed: None,
+            leads: None,
         });
     }
 
@@ -534,7 +556,6 @@ impl ChatScene {
             || self.appearance.open
             || self.gallery_open()
             || self.shell.card.is_some()
-            || self.suggesting()
             || self.emoji.is_open()
             || self.gifs.open()
             || self.banner().is_some()
@@ -569,6 +590,8 @@ impl ChatScene {
         // An activity in the room column lies over the room's own controls;
         // the drawer lies over it, the rail's footer included.
         let under = self.activity_room().filter(|_| !self.shell.drawer);
+        // The list over the message field comes before it.
+        let picked = self.accessible_suggestions(tree);
         for &(c, mut r) in list {
             let clip = match c {
                 Events | Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_)
@@ -722,7 +745,8 @@ impl ChatScene {
                 Latest => web!("message.goLatest"),
                 Input => {
                     r = g.text;
-                    tr!("Wiadomość", "Message", "Nachricht")
+                    item = self.composer_name();
+                    &item
                 }
                 // Web: the button says what it waits for.
                 Send if self.chips_go() && self.chips.blocked(self.active) => {
@@ -769,6 +793,9 @@ impl ChatScene {
             let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
             let node = tree.control(Target::Shell(c), r, role, name, focused);
             match c {
+                Input if self.room().draft.body.is_empty() => {
+                    node.set_placeholder(self.composer_hint())
+                }
                 Group(i) => node.set_expanded(!self.shell.collapsed.contains(&i)),
                 VoiceGroup => node.set_expanded(!self.shell.voice_folded),
                 Events => {
@@ -826,6 +853,16 @@ impl ChatScene {
                 ));
             }
             tree.items.last_mut().unwrap().identity = identity;
+            match c {
+                Input => {
+                    let room = self.room();
+                    let code = room.language().is_some();
+                    tree.typed(&room.draft, typed::Wrap::Message(g.text, code));
+                    tree.leads(picked);
+                }
+                Query => tree.typed(&self.shell.query, typed::Wrap::One),
+                _ => {}
+            }
         }
         if !self.overlay() && (g.viewport.x > 0 || self.shell.drawer) {
             self.accessible_drag(tree);
@@ -848,6 +885,7 @@ impl ChatScene {
             let Some(name) = self.entry_control_name(c) else {
                 continue;
             };
+            let field = r;
             let Some(r) = r.intersection(v) else { continue };
             let role = if matches!(c, EditField(_)) {
                 Role::MultilineTextInput
@@ -856,6 +894,11 @@ impl ChatScene {
             };
             let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
             tree.control(Target::Shell(c), r, role, &name, focused);
+            if let EditField(i) = c
+                && let Some(edit) = &room.messages[i].edit
+            {
+                tree.typed(&edit.draft, typed::Wrap::Message(field, false));
+            }
         }
     }
 }
@@ -876,7 +919,7 @@ mod tests {
         let mut scene = ChatScene::new(1280, 800, 4);
         let room = &mut scene.rooms[scene.active];
         room.messages[0].body = "Hasło do sieci jest na https://example.test/a?x=1".into();
-        room.draft.body = "CANARY".into();
+        room.draft.body = "Szkic do kanału".into();
         let tree = Snapshot::new(1., None, Some(&scene));
         let reads = |tree: &Snapshot, words: &str| {
             tree.items
@@ -887,13 +930,13 @@ mod tests {
             &tree,
             "Hasło do sieci jest na https://example.test/a?x=1"
         ));
-        assert!(!reads(&tree, "CANARY"));
+        assert!(reads(&tree, "Szkic do kanału"));
         // Friends and messages replace the channel: its rows and draft are
         // gone from the tree, the panel's controls take their place.
         scene.open_social();
         let social = Snapshot::new(1., None, Some(&scene));
         assert!(!social.items.is_empty());
-        assert!(!reads(&social, "Hasło do sieci") && !reads(&social, "CANARY"));
+        assert!(!reads(&social, "Hasło do sieci") && !reads(&social, "Szkic do"));
     }
 
     #[test]
@@ -1018,15 +1061,20 @@ mod tests {
     }
 
     #[test]
-    fn login_does_not_export_values() {
+    fn login_reads_who_signs_in_and_no_secret() {
         let mut login = Login::new(320, 300, "https://klub.example".into());
-        login.event(Event::Text("CANARY".into()));
+        login.event(Event::Text("ada.nowak".into()));
         // Past the forgotten-password link, as on the web.
         login.event(Event::Tab { reverse: false });
         login.event(Event::Tab { reverse: false });
         login.event(Event::Text("CANARY".into()));
         let tree = Snapshot::new(1., Some(&login), None);
         assert!(tree.items.iter().all(|i| !words(i).contains("CANARY")));
+        assert!(
+            tree.items
+                .iter()
+                .any(|i| i.node.value() == Some("ada.nowak"))
+        );
         // The page's own words are read around its controls.
         assert!(tree.items.iter().any(|i| i.node.role() == Role::Heading));
         assert!(tree.items.iter().any(|i| words(i).contains("klub.example")));

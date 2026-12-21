@@ -1,4 +1,7 @@
-use accesskit::{Action, ActionRequest, Live, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
+use accesskit::{
+    Action, ActionRequest, Live, Node, NodeId, Role, TextPosition, TextSelection, TreeId, TreeInfo,
+    TreeUpdate,
+};
 use accesskit_winit::WindowEvent;
 use std::time::{Duration, Instant};
 use stellarr_demo::{
@@ -23,6 +26,8 @@ pub(super) struct Bridge {
 struct Published {
     snapshot: Snapshot,
     ids: Vec<NodeId>,
+    /// The lines of what is typed in each item, for the ones that have any.
+    runs: Vec<Vec<NodeId>>,
     /// The nodes that tell of new messages, after the snapshot's own.
     told: Vec<(NodeId, Instant)>,
     language: &'static str,
@@ -75,6 +80,7 @@ impl Bridge {
         let mut focus = ROOT;
         let mut nodes = Vec::new();
         let mut ids = Vec::with_capacity(snapshot.items.len());
+        let mut runs = Vec::with_capacity(snapshot.items.len());
         // Two items may be alike, but no two of them are one node.
         let mut taken = vec![false; old.map_or(0, |p| p.ids.len())];
         // The snapshot is bounded by the viewport, independent of history size.
@@ -85,21 +91,39 @@ impl Bridge {
                     let mut items = p.snapshot.items.iter().zip(&p.ids).enumerate();
                     items.find(|(k, (prev, _))| !taken[*k] && item.same_target(prev))
                 });
-            let id = match previous {
+            let (id, before, mut lines) = match previous {
                 Some((k, (prev, &id))) => {
                     taken[k] = true;
-                    if item.node != prev.node {
-                        nodes.push((id, item.node.clone()));
-                    }
-                    id
+                    (id, Some(prev), old.map_or(vec![], |p| p.runs[k].clone()))
                 }
-                None => {
-                    self.serial += 1;
-                    let id = NodeId(self.serial);
-                    nodes.push((id, item.node.clone()));
-                    id
-                }
+                None => (next(&mut self.serial), None, vec![]),
             };
+            if before.is_none_or(|prev| prev.typed != item.typed) {
+                let words = item
+                    .typed
+                    .as_ref()
+                    .map_or(&[] as &[_], |t| t.runs.as_slice());
+                lines.resize_with(words.len(), || next(&mut self.serial));
+                for (n, run) in words.iter().enumerate() {
+                    let mut node = run.node.clone();
+                    if run.joined {
+                        node.set_previous_on_line(lines[n - 1]);
+                    }
+                    if words.get(n + 1).is_some_and(|next| next.joined) {
+                        node.set_next_on_line(lines[n + 1]);
+                    }
+                    nodes.push((lines[n], node));
+                }
+            }
+            // The item a field leads to may be another one in the same place.
+            if before.is_none_or(|prev| {
+                prev.node != item.node
+                    || prev.typed != item.typed
+                    || prev.leads.or(item.leads).is_some()
+            }) {
+                nodes.push((id, whole(item, &lines, &ids)));
+            }
+            runs.push(lines);
             if item.focused {
                 focus = id;
             }
@@ -136,6 +160,7 @@ impl Bridge {
         self.last = Some(Published {
             snapshot,
             ids,
+            runs,
             told,
             language,
             label: self.label.clone(),
@@ -149,10 +174,36 @@ impl Bridge {
     }
 }
 
+fn next(serial: &mut u64) -> NodeId {
+    *serial += 1;
+    NodeId(*serial)
+}
+
+/// The item's node, with its lines, the selection and the caret when it is a
+/// field. `ids` are the nodes of the items before it.
+fn whole(item: &Item, lines: &[NodeId], ids: &[NodeId]) -> Node {
+    let mut node = item.node.clone();
+    if let Some(&id) = item.leads.and_then(|k| ids.get(k)) {
+        node.set_active_descendant(id);
+    }
+    if let Some(typed) = &item.typed {
+        let at = |(run, character_index): (usize, usize)| TextPosition {
+            node: lines[run],
+            character_index,
+        };
+        node.set_children(lines);
+        node.set_text_selection(TextSelection {
+            anchor: at(typed.anchor),
+            focus: at(typed.caret),
+        });
+    }
+    node
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_demo::{ChatScene, Event, Login};
+    use stellarr_demo::{ChatScene, Event, Key, Login};
 
     #[test]
     fn activation_actions_diff_and_deactivation() {
@@ -277,6 +328,74 @@ mod tests {
             scene.event(Event::Scroll(delta), 0);
             assert!(told(&scene).is_empty());
         }
+    }
+
+    /// What a reader has of the message field is what is in it, with the
+    /// caret and the selection, after every key.
+    #[test]
+    fn the_message_field_reads_what_is_typed() {
+        use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
+        struct Quiet;
+        impl TreeChangeHandler for Quiet {
+            fn node_added(&mut self, _: &NodeRef) {}
+            fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
+            fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
+            fn node_removed(&mut self, _: &NodeRef) {}
+        }
+        let mut scene = ChatScene::connected(
+            480,
+            620,
+            "Klub Nocny".into(),
+            "Ada Nowak".into(),
+            vec!["ogólny".into()],
+        );
+        let mut bridge = Bridge::default();
+        bridge.event(WindowEvent::InitialTreeRequested);
+        let shown = |scene: &ChatScene| Snapshot::new(1., None, Some(scene));
+        let mut tree = Tree::new(bridge.update(|| shown(&scene)).unwrap(), true);
+        let mut then = |scene: &mut ChatScene, event: Event| {
+            scene.event(event, 0);
+            if let Some(update) = bridge.update(|| shown(scene)) {
+                tree.update_and_process_changes(update, &mut Quiet);
+            }
+            let state = tree.state();
+            let field = state.focus().unwrap();
+            let selected = field.text_selection().unwrap();
+            let mut before = field.document_range();
+            before.set_end(field.text_selection_focus().unwrap());
+            (
+                field.document_range().text(),
+                before.text(),
+                selected.text(),
+            )
+        };
+        let words = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+        let long = "Zażółć gęślą jaźń i 👋🏽 pomachaj wszystkim, którzy jeszcze nie śpią";
+        assert_eq!(
+            then(&mut scene, Event::Text(long.into())),
+            words(long, long, "")
+        );
+        let two = format!("{long}\n");
+        assert_eq!(
+            then(&mut scene, Event::Text("\n".into())),
+            words(&two, &two, "")
+        );
+        assert_eq!(
+            then(&mut scene, Event::Key(Key::SelectAll)),
+            words(&two, &two, &two)
+        );
+        assert_eq!(
+            then(&mut scene, Event::Text("Tak".into())),
+            words("Tak", "Tak", "")
+        );
+        assert_eq!(
+            then(&mut scene, Event::Extend(Key::Left)),
+            words("Tak", "Ta", "k")
+        );
+        assert_eq!(
+            then(&mut scene, Event::Key(Key::Backspace)),
+            words("Ta", "Ta", "")
+        );
     }
 
     #[test]
