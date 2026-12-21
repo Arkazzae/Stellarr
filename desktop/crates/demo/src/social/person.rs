@@ -1,0 +1,489 @@
+//! A person's profile beside or over the conversation, `DmProfilePanel` on
+//! web: the face, the name and the status, how long you have been friends,
+//! then what can be done here, the encryption switch first. One layout at
+//! every size; what does not fit scrolls under the header.
+use super::*;
+use friends::custom;
+use stellarr_client::social::User;
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::{Face, centred, centred_in};
+
+type Controls = Vec<(Button, Rect, &'static str)>;
+
+const FACE: i32 = 64;
+/// `Switch` from `@stellarr/ui`.
+const SWITCH: (u32, u32) = (44, 26);
+/// A line of 13 px text at the page's 1.6.
+const LINE_13: i32 = 21;
+/// `.pp-facts` with its one fact: the rule, the padding and the two lines.
+const FACTS: i32 = 75;
+
+fn name_face() -> Face {
+    Face::new(20, 600)
+}
+
+/// Where everything stands, from the top of the scrolled body.
+struct Sheet {
+    name: Vec<String>,
+    handle: i32,
+    status: Vec<String>,
+    since: Option<(String, i32)>,
+    /// The rule over the actions.
+    rule: i32,
+    rows: Vec<(room::Row, i32, i32)>,
+    height: i32,
+}
+
+impl Panel {
+    /// How far the body named `key` is scrolled, at most `limit`.
+    pub(super) fn slide(&self, key: &str, limit: i32) -> i32 {
+        if self.slid.0 == key {
+            self.slid.1.clamp(0, limit.max(0))
+        } else {
+            0
+        }
+    }
+}
+
+impl ChatScene {
+    /// `.roster-head` is 56 px over a phone.
+    fn person_head(&self) -> i32 {
+        if self.phone() { 56 } else { 52 }
+    }
+    /// The panel inside its left edge, which only the column has.
+    fn person_span(&self) -> (i32, i32) {
+        let r = self.side_rect();
+        let edge = i32::from(!self.floating());
+        (r.x + edge, r.width as i32)
+    }
+    /// The part under the header, which scrolls.
+    fn person_body(&self) -> Rect {
+        let r = self.side_rect();
+        let head = self.person_head();
+        let height = (r.height as i32 - head).max(0) as u32;
+        Rect::new(r.x, r.y + head, r.width, height)
+    }
+    fn person_row_height(&self, row: &room::Row, w: i32) -> i32 {
+        let least = if self.shell.coarse { 44 } else { 32 };
+        if row.detail.is_empty() {
+            return least;
+        }
+        (8 + LINE_13 + 2 + detail_height(&detail_lines(row, w)) + 8).max(least)
+    }
+    fn person_sheet(&self, u: &User) -> Sheet {
+        let w = self.person_span().1;
+        // `.pp-body` keeps 8 px at the sides and the groups 8 more.
+        let room = (w - 32).max(40) as u32;
+        let name: Vec<String> = name_face()
+            .wrap(&u.display_name, room)
+            .map(str::to_owned)
+            .collect();
+        let handle = 20 + FACE + 12 + 2 + 28 * name.len() as i32 + 2;
+        let mut y = handle + LINE_13;
+        let status: Vec<String> = custom(u)
+            .map(|t| wrap(t, 13, room).map(str::to_owned).collect())
+            .unwrap_or_default();
+        if !status.is_empty() {
+            y += 10 + half_lines(status.len());
+        }
+        y += 16;
+        let since = self.friends_since(u).map(|date| (date, y));
+        if since.is_some() {
+            y += FACTS;
+        }
+        let rule = y;
+        y += 9;
+        let mut rows = vec![];
+        for row in self.profile_rows(u) {
+            let h = self.person_row_height(&row, w - 16);
+            rows.push((row, y, h));
+            y += h + 2;
+        }
+        Sheet {
+            name,
+            handle,
+            status,
+            since,
+            rule,
+            rows,
+            height: y - 2 + 16,
+        }
+    }
+    fn person_key(u: &User) -> String {
+        format!("profile {}", u.id)
+    }
+    /// The body, the sheet in it and how far it is scrolled.
+    fn person_view(&self, u: &User) -> (Rect, Sheet, i32) {
+        let body = self.person_body();
+        let sheet = self.person_sheet(u);
+        let limit = sheet.height - body.height as i32;
+        let at = self.social.slide(&Self::person_key(u), limit);
+        (body, sheet, at)
+    }
+    /// The controls of a person's profile, its close button first. A row
+    /// scrolled out of sight keeps its place in the order, so the keyboard
+    /// still reaches it, and no room to be pressed in.
+    pub(super) fn person_controls(&self, u: &User, out: &mut Controls) {
+        let (x, w) = self.person_span();
+        let end = x + w - if self.phone() { 12 } else { 8 };
+        let top = (self.person_head() - 32) / 2;
+        out.push((Button::HideProfile, Rect::new(end - 32, top, 32, 32), "x"));
+        let (body, sheet, at) = self.person_view(u);
+        let bottom = body.y + body.height as i32;
+        for (row, y, h) in sheet.rows {
+            let r = Rect::new(x + 8, body.y + y - at, (w - 16) as u32, h as u32);
+            let r = if row.switch.is_some() {
+                // Only the switch answers; a finger gets 44 px of it.
+                let track = switch_track(r);
+                if self.shell.coarse {
+                    Rect::new(track.x, track.y - 9, track.width, 44)
+                } else {
+                    track
+                }
+            } else {
+                r
+            };
+            let shown = r.intersection(body).unwrap_or(Rect::new(
+                r.x,
+                r.y.clamp(body.y, bottom),
+                r.width,
+                0,
+            ));
+            out.push((row.button, shown, row.label));
+        }
+    }
+    /// The wheel over the profile turns its body.
+    pub(super) fn person_wheel(&mut self, delta: i64) -> bool {
+        let Some((body, key, limit)) = self.shown_person().map(|u| {
+            let (body, sheet, _) = self.person_view(u);
+            (body, Self::person_key(u), sheet.height - body.height as i32)
+        }) else {
+            return false;
+        };
+        if !self.pointer.is_some_and(|(x, y)| body.contains(x, y)) {
+            return false;
+        }
+        let at = self.social.slide(&key, limit) + delta.clamp(-640, 640) as i32;
+        self.social.slid = (key, at.clamp(0, limit.max(0)));
+        self.social.hover = None;
+        true
+    }
+    /// Brings the row the keyboard went to into view.
+    pub(super) fn follow_row(&mut self) {
+        let Some(focus) = &self.social.home.focus else {
+            return;
+        };
+        let Some((key, at)) = self.shown_person().and_then(|u| {
+            let (body, sheet, at) = self.person_view(u);
+            let (_, y, h) = sheet.rows.iter().find(|(row, ..)| row.button == *focus)?;
+            // The ring stands 4 px out of the row.
+            let (from, to) = (y - 4, y + h + 4);
+            let limit = sheet.height - body.height as i32;
+            let at = at.min(from).max(to - body.height as i32);
+            Some((Self::person_key(u), at.clamp(0, limit.max(0))))
+        }) else {
+            return;
+        };
+        self.social.slid = (key, at);
+    }
+    pub(super) fn draw_person(&self, s: &mut Surface, u: &User) {
+        let p = &self.social;
+        let tones = &self.appearance.tones;
+        let r = self.side_rect();
+        let (x, w) = self.person_span();
+        let drawer = self.floating();
+        if drawer {
+            self.drawer_shadow(s, r);
+        }
+        s.fill(r, PANEL);
+        if !drawer {
+            s.fill(Rect::new(r.x, r.y, 1, r.height), LINE);
+        }
+        let head = self.person_head();
+        s.fill(Rect::new(x, head - 1, w as u32, 1), tones.line_subtle);
+        icon(s, "user", x + 16, (head - 18) / 2, 18, BODY);
+        let phone = self.phone();
+        let end = x + w - if phone { 12 } else { 8 } - 32;
+        let title = web!("common.profile");
+        label(
+            s,
+            x + 44,
+            centred(18, head as u32 - 1),
+            end - 10,
+            title,
+            18,
+            INK,
+        );
+        let close = Rect::new(end, (head - 32) / 2, 32, 32);
+        let hot = p.hover.as_ref() == Some(&Button::HideProfile);
+        if hot {
+            s.rounded(close, 6, OVER);
+        }
+        if p.home.focus.as_ref() == Some(&Button::HideProfile) {
+            self.focus_ring(s, close, 6);
+        }
+        // Over a phone the way out is no fainter than the rest, and stays so.
+        let ink = match (phone, hot) {
+            (true, _) => BODY,
+            (_, true) => INK,
+            _ => DIM,
+        };
+        icon(s, "x", close.x + 7, close.y + 7, 17, ink);
+
+        let (body, sheet, at) = self.person_view(u);
+        s.with_clip(body, |s| {
+            let top = body.y - at;
+            let left = x + 16;
+            let end = x + w - 16;
+            self.person_face(s, (left, top + 20), FACE as u32, u, PANEL);
+            let mut y = top + 20 + FACE + 14;
+            for line in &sheet.name {
+                name_face().draw(s, left, y + centred_in(20, 2800, 28), line, INK);
+                y += 28;
+            }
+            let handle = format!("@{}", u.username);
+            let room = (end - left).max(0) as u32;
+            let handle = crate::shell::ellipsize(&handle, 13, room);
+            let y = top + sheet.handle + centred(13, LINE_13 as u32);
+            label(s, left, y, end, &handle, 13, DIM);
+            let status = top + sheet.handle + LINE_13 + 10;
+            for (i, line) in sheet.status.iter().enumerate() {
+                let y = status + half_lines(i) + centred_in(13, 1950, 20);
+                draw(s, left, y, line, 13, BODY);
+            }
+            let rule = |s: &mut Surface, y: i32| {
+                let across = Rect::new(x + 8, y, (w - 16) as u32, 1);
+                s.fill(across, tones.line_subtle);
+            };
+            if let Some((date, y)) = &sheet.since {
+                let y = top + y;
+                rule(s, y);
+                let since = y + 17 + centred(12, 19);
+                draw(s, left, since, web!("dm.friendsSince"), 12, DIM);
+                let day = y + 38 + centred(13, LINE_13 as u32);
+                label(s, left, day, end, date, 13, INK);
+            }
+            rule(s, top + sheet.rule);
+            for (row, y, h) in &sheet.rows {
+                let r = Rect::new(x + 8, top + y, (w - 16) as u32, *h as u32);
+                self.draw_person_row(s, row, r);
+            }
+        });
+        let limit = sheet.height - body.height as i32;
+        if limit > 0 {
+            draw_thumb(s, body, at, limit);
+        }
+    }
+    fn draw_person_row(&self, s: &mut Surface, row: &room::Row, r: Rect) {
+        let p = &self.social;
+        let b = &row.button;
+        let hot = p.hover.as_ref() == Some(b);
+        let focus = p.home.focus.as_ref() == Some(b);
+        let glyph = match b {
+            Button::Ask(Op::Remove(_)) => "userMinus",
+            Button::FullProfile => "user",
+            Button::Run(Op::Open(_)) => "thread",
+            Button::Run(Op::Safety(_) | Op::Review(..)) => "key",
+            _ if row.switch.is_some() => "lock",
+            Button::Disable => "unlock",
+            _ => "ban",
+        };
+        let two = !row.detail.is_empty();
+        // The switch's row is no button: nothing in it answers but the switch.
+        let lit = hot && row.switch.is_none();
+        let danger = matches!(b, Button::Ask(Op::Block(_)));
+        let (ink, mark) = match (lit, danger) {
+            (true, true) => (RED, RED),
+            (true, false) => (INK, BODY),
+            _ => (if two { INK } else { BODY }, DIM),
+        };
+        if lit {
+            let ground = if danger {
+                self.appearance.tones.danger_soft
+            } else {
+                OVER
+            };
+            s.rounded(r, 10, ground);
+        }
+        let left = r.x + 32;
+        let end = r.x + r.width as i32 - 8;
+        if !two {
+            let mid = r.y + r.height as i32 / 2;
+            icon(s, glyph, r.x + 8, mid - 8, 16, mark);
+            label(
+                s,
+                left,
+                r.y + centred(13, r.height),
+                end,
+                row.label,
+                13,
+                ink,
+            );
+        } else {
+            icon(s, glyph, r.x + 8, r.y + 9, 16, mark);
+            let end = end - row.switch.map_or(0, |_| SWITCH.0 as i32 + 8);
+            let face = Face::new(13, 500);
+            let room = (end - left).max(0) as u32;
+            let name = crate::shell::ellipsize_face(row.label, face, room);
+            let y = r.y + 8 + centred(13, LINE_13 as u32);
+            view::label_face(s, left, y, end, &name, face, ink);
+            let tone = self.said(row.tone);
+            let top = r.y + 8 + LINE_13 + 2;
+            for (i, line) in detail_lines(row, r.width as i32).iter().enumerate() {
+                let y = top + detail_offset(i) + centred_in(12, 1680, 17);
+                draw(s, left, y, line, 12, tone);
+            }
+        }
+        if let Some(on) = row.switch {
+            let track = switch_track(r);
+            let (ground, line, knob, at) = if on {
+                (BRAND, BRAND, ON_BRAND, 21)
+            } else {
+                (OVER, LINE, DIM, 3)
+            };
+            s.rounded(track, 13, ground);
+            s.border(track, 13, 1, line);
+            s.rounded(Rect::new(track.x + at, track.y + 3, 20, 20), 10, knob);
+            if focus {
+                self.focus_ring(s, track, 13);
+            }
+        } else if focus {
+            self.focus_ring(s, r, 10);
+        }
+    }
+    /// A notice's tone as this theme has it: the warning's is only a tag.
+    pub(super) fn said(&self, tone: Color) -> Color {
+        if tone == notices::WARN {
+            self.appearance.tones.presence_idle
+        } else {
+            tone
+        }
+    }
+}
+
+/// The switch at the end of its row, 2 px under the row's padding.
+fn switch_track(row: Rect) -> Rect {
+    let right = row.x + row.width as i32 - 8;
+    Rect::new(right - SWITCH.0 as i32, row.y + 10, SWITCH.0, SWITCH.1)
+}
+/// The second line of a row `w` wide: 12 px at 1.4.
+fn detail_lines(row: &room::Row, w: i32) -> Vec<String> {
+    let taken = 40 + row.switch.map_or(0, |_| SWITCH.0 as i32 + 8);
+    wrap(&row.detail, 12, (w - taken).max(40) as u32)
+        .map(str::to_owned)
+        .collect()
+}
+fn detail_offset(line: usize) -> i32 {
+    (168 * line as i32 + 5) / 10
+}
+fn detail_height(lines: &[String]) -> i32 {
+    detail_offset(lines.len())
+}
+/// `n` lines of 13 px at 1.5.
+pub(super) fn half_lines(n: usize) -> i32 {
+    (39 * n as i32 + 1) / 2
+}
+/// The web's scrollbar: a short mark 3 px wide in the middle of its 8.
+pub(super) fn draw_thumb(s: &mut Surface, body: Rect, at: i32, limit: i32) {
+    let h = body.height as i32;
+    let native = (h * h / (h + limit)).max(16);
+    let y = body.y + (h - native) * at / limit.max(1);
+    let mark = native.min(48);
+    let x = body.x + body.width as i32 - 6;
+    s.fill(
+        Rect::new(x, y + (native - mark) / 2, 3, mark.max(0) as u32),
+        LINE,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::social::tests::{chat, friends, page};
+    use stellarr_client::social::Encryption;
+
+    fn dm(w: u32, h: u32, state: &str) -> ChatScene {
+        let mut scene = chat();
+        scene.resize(w, h);
+        scene.open_social();
+        scene.take_action();
+        let mut list = friends();
+        list.conversations[0].encryption = Some(Encryption {
+            state: state.into(),
+            requested_by_id: None,
+            enabled_at: None,
+            current_epoch_id: None,
+        });
+        let status = "Bardzo długi status, który zajmie kilka wierszy w wąskiej kolumnie.";
+        for u in list
+            .conversations
+            .iter_mut()
+            .map(|c| &mut c.peer)
+            .chain(list.friends.iter_mut().map(|f| &mut f.user))
+        {
+            u.profile.custom_status = Some(status.into());
+        }
+        scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+        scene.take_action();
+        if scene.shown_person().is_none() {
+            scene.friends_nav(&Button::Who);
+        }
+        scene
+    }
+    fn rect(scene: &ChatScene, b: &Button) -> Option<Rect> {
+        let found = |(c, r, _): (Button, Rect, _)| (c == *b).then_some(r);
+        scene.social_buttons().into_iter().find_map(found)
+    }
+
+    #[test]
+    fn every_row_is_reached_however_low_the_window_is() {
+        for (w, h) in [
+            (1440, 300),
+            (1440, 520),
+            (1024, 720),
+            (800, 300),
+            (360, 300),
+        ] {
+            for state in ["off", "on"] {
+                let mut scene = dm(w, h, state);
+                let u = scene.shown_person().expect("the profile is open");
+                let rows = scene.profile_rows(u);
+                assert!(rows.iter().any(|r| r.label == web!("common.block")));
+                for row in rows {
+                    // By keyboard the row comes into view by itself.
+                    scene.social.home.focus = Some(row.button.clone());
+                    scene.follow_row();
+                    let r = rect(&scene, &row.button).unwrap();
+                    let body = scene.person_body();
+                    assert!(r.height >= 26 && r.intersection(body) == Some(r), "{w}×{h}");
+                }
+                let mut s = Surface::new(w, h);
+                scene.draw(&mut s);
+                // The wheel over the profile goes to its end and back.
+                let body = scene.person_body();
+                scene.event(Event::Move(body.x + 20, body.y + 20), 0);
+                scene.event(Event::Scroll(-9999), 0);
+                scene.event(Event::Scroll(-9999), 0);
+                let first = scene.profile_rows(scene.shown_person().unwrap()).remove(0);
+                let hidden = rect(&scene, &first.button).unwrap().height == 0;
+                assert_eq!(hidden, h == 300, "{w}×{h}");
+                scene.event(Event::Scroll(640), 0);
+                scene.event(Event::Scroll(640), 0);
+                let block = Button::Ask(Op::Block("maja".into()));
+                assert!(rect(&scene, &block).unwrap().height >= 32);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_switch_answers_in_its_row() {
+        let mut scene = dm(1440, 900, "off");
+        let switch = rect(&scene, &Button::Run(Op::Prepare)).unwrap();
+        assert_eq!((switch.width, switch.height), SWITCH);
+        scene.event(Event::Move(switch.x - 60, switch.y + 9), 0);
+        assert!(scene.social.hover.is_none());
+        scene.pointer_coarse(true);
+        assert!(rect(&scene, &Button::Run(Op::Prepare)).unwrap().height >= 44);
+        assert!(rect(&scene, &Button::FullProfile).unwrap().height >= 44);
+    }
+}

@@ -744,11 +744,10 @@ fn dm_header_carries_face_call_and_profile_and_the_profile_carries_encryption() 
     scene.social_result(View::Unlocked("dm".into(), page(true)));
     assert!(has(&scene, |b| *b == Button::Call));
     assert!(has(&scene, |b| *b == Button::Run(Op::Safety("dm".into()))));
-    // A plain chat: the switch asks for encryption, history stays reachable.
+    // A plain chat: the switch asks for encryption.
     let mut plain = dm(1440, 900, with("off", None, None));
     assert!(plain.profile_width() > 0);
     assert!(has(&plain, |b| *b == Button::Run(Op::Prepare)));
-    assert!(has(&plain, |b| *b == Button::History));
     press(&mut plain, |b| *b == Button::Run(Op::Prepare));
     assert_eq!(plain.take_action(), Some(Action::Social(Op::Prepare)));
     paint(&plain);
@@ -781,8 +780,8 @@ fn composer_note_offers_the_unblocking_action_only_without_the_profile() {
     let mut protected = dm(960, 640, with("off", None, Some("2026-01-01T00:00:00Z")));
     press(&mut protected, |b| *b == Button::Disable);
     assert!(matches!(
-        protected.social.security,
-        Some(Security::Disable(_))
+        protected.social.friends.ask,
+        Some(Op::Disable(..))
     ));
     assert!(
         dm(960, 640, with("off", None, None))

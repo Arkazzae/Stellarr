@@ -58,7 +58,6 @@ impl Panel {
     }
     fn card(&self) -> Option<Card> {
         let security = self.security.as_ref()?;
-        let name = self.current().map_or("", |c| c.peer.display_name.as_str());
         let cancel = (Button::Back, web!("common.cancel"), OVER, true);
         let pin = self.pin();
         // The recovery code, or six boxes for an old PIN.
@@ -164,100 +163,6 @@ impl Panel {
                 card.foot.push((
                     Button::Confirm,
                     tr!("Przenieś klucze", "Migrate keys", "Schlüssel übertragen"),
-                    BRAND,
-                    true,
-                ));
-            }
-            Security::Disable(Op::Disable(_, _, expected)) => {
-                let state = expected.as_ref().map_or("", |e| e.state.as_str());
-                let peer = self.current().map(|c| c.peer.id.as_str());
-                let mine = expected
-                    .as_ref()
-                    .and_then(|e| e.requested_by_id.as_deref())
-                    .is_some_and(|by| Some(by) != peer);
-                let (title, detail, label, look) = match state {
-                    "on" => (
-                        web!("e2ee.disable.title"),
-                        web!("e2ee.disable.detail"),
-                        web!("e2ee.disable.confirm"),
-                        friends::DANGER,
-                    ),
-                    "requested" if mine => (
-                        tr!(
-                            "Wycofać prośbę o szyfrowanie?",
-                            "Withdraw the encryption request?",
-                            "Verschlüsselungsanfrage zurückziehen?"
-                        ),
-                        tr!(
-                            "Rozmowa zostanie bez szyfrowania.",
-                            "The conversation stays unencrypted.",
-                            "Der Chat bleibt unverschlüsselt."
-                        ),
-                        web!("e2ee.line.cancelRequest"),
-                        BRAND,
-                    ),
-                    "requested" => (
-                        tr!(
-                            "Odmówić szyfrowania?",
-                            "Decline encryption?",
-                            "Verschlüsselung ablehnen?"
-                        ),
-                        tr!(
-                            "Rozmowa zostanie bez szyfrowania.",
-                            "The conversation stays unencrypted.",
-                            "Der Chat bleibt unverschlüsselt."
-                        ),
-                        tr!(
-                            "Odmów szyfrowania",
-                            "Decline encryption",
-                            "Verschlüsselung ablehnen"
-                        ),
-                        BRAND,
-                    ),
-                    _ => (
-                        tr!(
-                            "Kontynuować bez E2EE?",
-                            "Continue without E2EE?",
-                            "Ohne E2EE fortfahren?"
-                        ),
-                        tr!(
-                            "Szyfrowanie było tu włączone. Serwer odczyta nowe wiadomości.",
-                            "Encryption was on here. The server will read new messages.",
-                            "Hier war Verschlüsselung an. Der Server liest neue Nachrichten."
-                        ),
-                        tr!(
-                            "Zezwól bez E2EE",
-                            "Allow without E2EE",
-                            "Ohne E2EE erlauben"
-                        ),
-                        friends::DANGER,
-                    ),
-                };
-                card.title = title.into();
-                card.detail = detail.into();
-                card.foot.push((Button::Confirm, label, look, true));
-            }
-            Security::Disable(_) => return None,
-            Security::Enable => {
-                let plain = self.current().is_some_and(Conversation::plain);
-                if plain {
-                    card.title = web!("e2ee.switch.title").into();
-                    card.detail = web!("e2ee.switch.off").into();
-                } else {
-                    card.title = tr_fmt!(
-                        "{name} chce szyfrować tę rozmowę end-to-end",
-                        "{name} wants to encrypt this conversation end to end",
-                        "{name} möchte dieses Gespräch Ende-zu-Ende verschlüsseln"
-                    );
-                    card.detail = web!("e2ee.card.body").into();
-                }
-                card.foot.push((
-                    Button::Confirm,
-                    if plain {
-                        tr!("Poproś o E2EE", "Request E2EE", "E2EE anfragen")
-                    } else {
-                        web!("e2ee.card.confirm")
-                    },
                     BRAND,
                     true,
                 ));
@@ -1215,16 +1120,8 @@ mod tests {
                     )
                 }),
                 Box::new(|| Security::Migration("t".into())),
-                Box::new(|| Security::Enable),
                 Box::new(|| Security::Compare(CODE.into())),
                 Box::new(|| Security::Review(CODE.into())),
-                Box::new(|| {
-                    Security::Disable(Op::Disable(
-                        "dm".into(),
-                        "maja".into(),
-                        state().conversations[0].encryption.clone(),
-                    ))
-                }),
             ];
             // Each step also with an old PIN backup and the attempts line.
             for (step, legacy) in steps.iter().flat_map(|s| [(s, false), (s, true)]) {

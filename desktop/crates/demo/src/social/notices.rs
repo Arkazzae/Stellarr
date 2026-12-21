@@ -7,14 +7,17 @@
 //! The transcript lays out 22 px rows. A notice takes whole rows: the first
 //! carries the tag colour [`NOTE`] and the message id (empty for the intro),
 //! the rest are blank, and [`ChatScene::draw_note`] paints over them.
+use super::person::half_lines;
 use super::*;
 use stellarr_client::chat_ops::agenda::clock::{Timestamp, day_heading, profile_date, stamp};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, baseline};
+use stellarr_ui::text::{Face, baseline, centred, centred_in};
 
 /// The tag of a notice's first transcript row. Never painted.
 pub(super) const NOTE: Color = Color::rgb(1, 2, 3);
 const ROW: i32 = 22;
+/// Where words start beside a 40 px face: a message's and a notice's.
+pub(super) const TEXT: i32 = 52;
 pub(super) const WARN: Color = rgb(255, 195, 86);
 /// The widest a request card grows, as `.dm-req` on web.
 const CARD: i32 = 600;
@@ -67,10 +70,50 @@ enum Note {
     },
     Sealed {
         count: usize,
-        unlock: bool,
+        why: Why,
     },
 }
+/// Why a message stays sealed, as `reason` of the web's notice.
+#[derive(Clone, PartialEq)]
+enum Why {
+    /// The recovery code opens it: the button that asks for one.
+    Locked(Button),
+    /// It would, but the backup is gone.
+    NoBackup,
+    /// This device has not got the key and will not get it.
+    Lost,
+}
 
+/// The transcript rows under something `height` tall.
+fn rows_of(height: i32) -> i32 {
+    ((height + ROW - 1) / ROW).max(1)
+}
+/// A border of 3 px strokes 2 px apart, as Chrome dashes a thin one.
+fn dashed(s: &mut Surface, r: Rect, radius: i32, color: Color) {
+    let (right, bottom) = (r.x + r.width as i32, r.y + r.height as i32);
+    let side = radius as u32;
+    for (x, y) in [
+        (r.x, r.y),
+        (right - radius, r.y),
+        (r.x, bottom - radius),
+        (right - radius, bottom - radius),
+    ] {
+        s.with_clip(Rect::new(x, y, side, side), |s| s.border(r, side, 1, color));
+    }
+    let strokes = |from: i32, to: i32| {
+        (from + 2..to)
+            .step_by(5)
+            .map(move |at| (at, (to - at).min(3) as u32))
+    };
+    for (x, len) in strokes(r.x + radius, right - radius) {
+        s.fill(Rect::new(x, r.y, len, 1), color);
+        s.fill(Rect::new(x, bottom - 1, len, 1), color);
+    }
+    for (y, len) in strokes(r.y + radius, bottom - radius) {
+        s.fill(Rect::new(r.x, y, 1, len), color);
+        s.fill(Rect::new(right - 1, y, 1, len), color);
+    }
+}
 /// The kind of a system line, as the server names it.
 pub(super) fn kind(message: &Message) -> Option<&str> {
     message.system.as_ref()?.get("kind")?.as_str()
@@ -100,11 +143,11 @@ fn sealed_heading(count: usize) -> String {
     }
 }
 /// Why the block is closed: the PIN opens it, or nothing here does.
-fn sealed_detail(unlock: bool) -> &'static str {
-    if unlock {
-        web!("e2ee.sealed.pin")
-    } else {
-        web!("e2ee.sealed.lost")
+fn sealed_detail(why: &Why) -> &'static str {
+    match why {
+        Why::Locked(_) => web!("e2ee.sealed.pin"),
+        Why::NoBackup => web!("e2ee.sealed.noBackup"),
+        Why::Lost => web!("e2ee.sealed.lost"),
     }
 }
 /// Polish counts in three forms, English and German in two.
@@ -164,10 +207,18 @@ impl Panel {
                 return Some(None);
             }
             let count = page.messages[i..].iter().take_while(|m| sealed(m)).count();
-            // Only a locked conversation has a key to ask for; history the
-            // unlocked key cannot open stays closed.
-            let unlock = self.code() && !self.history;
-            return Some(Some(Note::Sealed { count, unlock }));
+            // What the unlocked key cannot open stays closed. Without
+            // encryption now, what was sent under it opens to read only.
+            let why = if self.unlocked || self.history {
+                Why::Lost
+            } else if self.gone {
+                Why::NoBackup
+            } else if self.code() {
+                Why::Locked(Button::Unlock)
+            } else {
+                Why::Locked(Button::History)
+            };
+            return Some(Some(Note::Sealed { count, why }));
         }
         let kind = kind(message)?;
         let own = message.author.id != c.peer.id;
@@ -256,8 +307,6 @@ impl Panel {
             .into(),
         };
         let action = match kind {
-            // Withdrawing a request leaves the conversation without
-            // encryption, so it asks first, like the switch.
             "encryption_requested" if live && own => {
                 Some((Button::Disable, web!("e2ee.line.cancelRequest")))
             }
@@ -308,8 +357,9 @@ impl Panel {
             ),
             None => web!("dm.intro").into(),
         };
-        let action = (c.plain() && self.can_call(c))
-            .then_some((Button::Run(Op::Prepare), web!("e2ee.intro.enable")));
+        let off = c.encryption.as_ref().is_none_or(|e| e.state == "off");
+        let action =
+            (off && !self.history).then_some((Button::Run(Op::Prepare), web!("e2ee.intro.enable")));
         Some((text, action))
     }
     /// The transcript rows a notice takes, or `None` for a message.
@@ -322,9 +372,8 @@ impl Panel {
             },
         };
         let height = self.note_block(&note, 0, 0, w, None).0;
-        let n = ((height + ROW - 1) / ROW).max(1) as usize;
         let mut rows = vec![(id, NOTE, None)];
-        rows.extend((1..n).map(|_| (String::new(), DIM, None)));
+        rows.extend((1..rows_of(height)).map(|_| (String::new(), DIM, None)));
         Some(rows)
     }
     fn note_at(&self, id: &str) -> Option<Note> {
@@ -350,9 +399,11 @@ impl Panel {
         mut paint: Option<(&ChatScene, &mut Surface)>,
     ) -> (i32, Vec<(Button, Rect, &'static str)>) {
         let mut buttons = vec![];
-        let hot =
-            |b: &Button| self.hover.as_ref() == Some(b) || self.home.focus.as_ref() == Some(b);
+        let hot = |b: &Button| self.hover.as_ref() == Some(b);
+        let focus = |b: &Button| self.home.focus.as_ref() == Some(b);
         let w = w as i32;
+        // The rows leave a rest, shared by what is over and under a notice.
+        let middle = |height: i32| (rows_of(height) * ROW - height) / 2;
         match note {
             Note::Intro => {
                 let Some(c) = self.current() else {
@@ -361,39 +412,43 @@ impl Panel {
                 let Some((text, action)) = self.intro() else {
                     return (0, buttons);
                 };
-                let lines: Vec<&str> = wrap(&text, 14, (w - 8).clamp(40, 560) as u32).collect();
+                let name = Face::new(20, 600);
                 let mut at = y + 24;
                 if let Some((scene, s)) = paint.as_mut() {
-                    view::avatar(scene, s, x, at, 72, &c.peer.id, None);
+                    view::avatar(scene, s, x, at, 64, &c.peer.id, None);
                 }
-                at += 84;
-                if let Some((_, s)) = paint.as_mut() {
-                    label(s, x, at - 1, x + w, &c.peer.display_name, 25, INK);
-                    label(
-                        s,
-                        x,
-                        at + 32,
-                        x + w,
-                        &format!("@{}", c.peer.username),
-                        14,
-                        DIM,
-                    );
-                }
-                at += 58;
-                for line in &lines {
+                at += 64 + 12 + 2;
+                for line in name.wrap(&c.peer.display_name, w.max(40) as u32) {
                     if let Some((_, s)) = paint.as_mut() {
-                        draw(s, x, at + 1, line, 14, BODY);
+                        name.draw(s, x, at + centred_in(20, 2800, 28), line, INK);
+                    }
+                    at += 28;
+                }
+                at += 2;
+                if let Some((_, s)) = paint.as_mut() {
+                    let handle = format!("@{}", c.peer.username);
+                    label(s, x, at + centred(14, 22), x + w, &handle, 14, DIM);
+                }
+                at += 22 + 2 + 8;
+                // `--measure`: 72 of the digit nought.
+                let measure = width(&"0".repeat(72), 14).min(w.max(40) as u32);
+                for line in wrap(&text, 14, measure) {
+                    if let Some((_, s)) = paint.as_mut() {
+                        draw(s, x, at + centred_in(14, 2100, 21), line, 14, BODY);
                     }
                     at += 21;
                 }
                 if let Some((b, t)) = action {
-                    at += 16;
+                    at += 2 + 16;
                     let r = Rect::new(x, at, (width(t, 13) as i32 + 52) as u32, 32);
-                    if let Some((_, s)) = paint.as_mut() {
+                    if let Some((scene, s)) = paint.as_mut() {
                         friends::button(s, r, "", OVER, hot(&b));
                         icon(s, "lock", r.x + 14, r.y + 8, 15, INK);
                         let y = r.y + centred(13, r.height);
                         label(s, r.x + 36, y, r.x + r.width as i32 - 8, t, 13, INK);
+                        if focus(&b) {
+                            scene.focus_ring(s, r, 8);
+                        }
                     }
                     buttons.push((b, r, t));
                     at += 32;
@@ -418,110 +473,153 @@ impl Panel {
                 text,
                 action,
             } => {
-                let lines: Vec<&str> = wrap(text, 14, (w - 48).max(40) as u32).collect();
-                let mut at = y + 8;
-                if let Some((_, s)) = paint.as_mut() {
-                    icon(s, glyph, x + 10, at + 2, 16, *tone);
+                // `.dm-sys`: the words, and the action where they end.
+                let room = (w - TEXT).max(40);
+                let lines: Vec<&str> = wrap(text, 13, room as u32).collect();
+                let act = Face::new(13, 500);
+                let last = lines.last().map_or(0, |line| width(line, 13)) as i32;
+                let (mut n, mut after) = (lines.len(), last + width(" ", 13) as i32);
+                if let Some((_, t)) = action
+                    && after + act.width(t) as i32 > room
+                {
+                    n += 1;
+                    after = 0;
+                }
+                let height = half_lines(n);
+                let top = y + 8 + middle(height + 16);
+                if let Some((scene, s)) = paint.as_mut() {
+                    let tone = scene.said(*tone);
+                    icon(s, glyph, x + 12, top + (height - 16) / 2, 16, tone);
                     for (i, line) in lines.iter().enumerate() {
-                        draw(s, x + 48, at + 1 + 21 * i as i32, line, 14, BODY);
+                        let y = top + half_lines(i) + centred_in(13, 1950, 20);
+                        draw(s, x + TEXT, y, line, 13, BODY);
                     }
                 }
-                at += 21 * lines.len() as i32;
                 if let Some((b, t)) = action {
-                    let r = Rect::new(x + 44, at, (width(t, 14) as i32 + 8) as u32, 22);
-                    if let Some((_, s)) = paint.as_mut() {
-                        if hot(b) {
-                            s.rounded(r, 6, OVER)
+                    let wide = act.width(t);
+                    let r = Rect::new(x + TEXT + after, top + half_lines(n - 1), wide, 20);
+                    if let Some((scene, s)) = paint.as_mut() {
+                        // Pressed already: the answer is on the way.
+                        let alpha = if self.pending { 153 } else { 255 };
+                        let ink = Color::rgba(LILAC.r, LILAC.g, LILAC.b, alpha);
+                        let end = x + w;
+                        let line = r.y + centred_in(13, 1950, 20);
+                        view::label_face(s, r.x, line, end, t, act, ink);
+                        if hot(b) && !self.pending {
+                            let under = line + baseline(13) + 3;
+                            s.fill(Rect::new(r.x, under, wide, 1), ink);
                         }
-                        draw(s, r.x + 4, r.y + centred(14, r.height), t, 14, LILAC);
+                        if focus(b) {
+                            scene.focus_ring(s, r, 4);
+                        }
                     }
                     buttons.push((b.clone(), r, *t));
-                    at += 22;
                 }
-                (at + 8 - y, buttons)
+                (height + 16, buttons)
             }
             Note::Card { title } => {
-                let card_w = (w - 8).min(CARD);
-                let inner = (card_w - 16 - 30 - 16).max(40) as u32;
-                let titles: Vec<&str> = wrap(title, 15, inner).collect();
-                let body: Vec<&str> = wrap(web!("e2ee.card.body"), 14, inner).collect();
-                let height =
-                    16 + 21 * titles.len() as i32 + 4 + 21 * body.len() as i32 + 12 + 32 + 16;
-                let card = Rect::new(x, y + 8, card_w as u32, height as u32);
-                let tx = x + 16 + 30;
-                let mut at = card.y + 16;
-                if let Some((_, s)) = paint.as_mut() {
-                    s.rounded(card, 14, OVER);
-                    s.border(card, 14, 1, LINE);
-                    icon(s, "lock", x + 16, at + 2, 18, BODY);
-                    for (i, line) in titles.iter().enumerate() {
-                        draw(s, tx, at + 1 + 21 * i as i32, line, 15, INK);
-                    }
-                }
-                at += 21 * titles.len() as i32 + 4;
-                if let Some((_, s)) = paint.as_mut() {
-                    for (i, line) in body.iter().enumerate() {
-                        draw(s, tx, at + 1 + 21 * i as i32, line, 14, BODY);
-                    }
-                }
-                at += 21 * body.len() as i32 + 12;
+                // `.dm-req`: the border, 16 px, the lock and 12 px more.
+                let card_w = w.min(CARD);
+                let inner = (card_w - 17 - 30 - 17).max(40);
+                let name = Face::new(14, 600);
+                let titles: Vec<&str> = name.wrap(title, inner as u32).collect();
+                let body: Vec<&str> = wrap(web!("e2ee.card.body"), 13, inner as u32).collect();
                 let confirm = web!("e2ee.card.confirm");
                 let later = web!("e2ee.card.later");
-                let yes = Rect::new(tx, at, (width(confirm, 13) as i32 + 28) as u32, 32);
-                let no = Rect::new(
-                    yes.x + yes.width as i32 + 8,
-                    at,
-                    (width(later, 13) as i32 + 28) as u32,
-                    32,
-                );
+                let wide = |t| width(t, 13) as i32 + 28;
+                // Side by side while they fit.
+                let beside = wide(confirm) + 8 + wide(later) <= inner;
+                let acts = if beside { 32 } else { 2 * 32 + 8 };
+                let words = 20 * titles.len() as i32 + 4 + half_lines(body.len());
+                let height = 17 + words + 12 + acts + 17;
+                let top = y + 8 + middle(height + 16);
+                let card = Rect::new(x, top, card_w as u32, height as u32);
+                let tx = x + 17 + 30;
+                let mut at = top + 17;
+                if let Some((_, s)) = paint.as_mut() {
+                    s.rounded(card, 14, PANEL);
+                    s.border(card, 14, 1, LINE);
+                    icon(s, "lock", x + 17, at + 2, 18, BODY);
+                    for (i, line) in titles.iter().enumerate() {
+                        let y = at + 20 * i as i32 + centred_in(14, 2000, 20);
+                        name.draw(s, tx, y, line, INK);
+                    }
+                    let from = at + 20 * titles.len() as i32 + 4;
+                    for (i, line) in body.iter().enumerate() {
+                        let y = from + half_lines(i) + centred_in(13, 1950, 20);
+                        draw(s, tx, y, line, 13, BODY);
+                    }
+                }
+                at += words + 12;
+                let yes = Rect::new(tx, at, wide(confirm) as u32, 32);
+                let no = if beside {
+                    Rect::new(yes.x + wide(confirm) + 8, at, wide(later) as u32, 32)
+                } else {
+                    Rect::new(tx, at + 40, wide(later).min(inner) as u32, 32)
+                };
                 let id = self.live_request().unwrap_or_default();
                 let answers = [
                     (Button::Run(Op::Prepare), yes, confirm, BRAND),
                     (Button::Later(id), no, later, OVER),
                 ];
                 for (b, r, t, look) in answers {
-                    if let Some((_, s)) = paint.as_mut() {
+                    if let Some((scene, s)) = paint.as_mut() {
                         friends::button(s, r, t, look, hot(&b));
+                        if focus(&b) {
+                            scene.focus_ring(s, r, 8);
+                        }
                     }
                     buttons.push((b, r, t));
                 }
                 (height + 16, buttons)
             }
-            Note::Sealed { count, unlock } => {
+            Note::Sealed { count, why } => {
                 let heading = sealed_heading(*count);
-                let detail = sealed_detail(*unlock);
-                let open = web!("e2ee.sealed.enterPin");
-                let button_w = if *unlock {
-                    width(open, 13) as i32 + 28
-                } else {
-                    0
+                let detail = sealed_detail(why);
+                let open = match why {
+                    Why::Locked(b) => Some(b),
+                    _ => None,
                 };
-                let inner = (w - 8 - 16 - 30 - 16 - button_w - 12).max(40) as u32;
-                let lines: Vec<&str> = wrap(detail, 14, inner).collect();
-                let height = 12 + 21 + 20 * lines.len() as i32 + 12;
-                let block = Rect::new(x, y + 8, (w - 8).max(0) as u32, height as u32);
-                let tx = x + 16 + 30;
-                if let Some((_, s)) = paint.as_mut() {
-                    s.border(block, 10, 1, LINE);
-                    icon(s, "lock", x + 16, block.y + (height - 18) / 2, 18, DIM);
-                    draw(s, tx, block.y + 13, &heading, 14, INK);
+                let unlock = web!("e2ee.sealed.enterPin");
+                let button_w = open.map_or(0, |_| width(unlock, 13) as i32 + 28);
+                let taken = open.map_or(0, |_| button_w + 12);
+                let inner = (w - 17 - 30 - 17 - taken).max(40) as u32;
+                let name = Face::new(14, 500);
+                let heads: Vec<&str> = name.wrap(&heading, inner).collect();
+                let lines: Vec<&str> = wrap(detail, 13, inner).collect();
+                // 1.45 of 14 px and of 13.
+                let part = |n: usize, hundredths: i32| (hundredths * n as i32 + 50) / 100;
+                let words = part(heads.len(), 2030) + part(lines.len(), 1885);
+                let height = 13 + words.max(open.map_or(0, |_| 32)) + 13;
+                let top = y + 4 + middle(height + 8);
+                let block = Rect::new(x, top, w as u32, height as u32);
+                let tx = x + 17 + 30;
+                if let Some((scene, s)) = paint.as_mut() {
+                    dashed(s, block, 10, scene.appearance.tones.line_strong);
+                    icon(s, "lock", x + 17, top + (height - 18) / 2, 18, DIM);
+                    let mut at = top + (height - words) / 2;
+                    for (i, line) in heads.iter().enumerate() {
+                        let y = at + part(i, 2030) + centred_in(14, 2030, 20);
+                        name.draw(s, tx, y, line, INK);
+                    }
+                    at += part(heads.len(), 2030);
                     for (i, line) in lines.iter().enumerate() {
-                        draw(s, tx, block.y + 34 + 20 * i as i32, line, 14, BODY);
+                        let y = at + part(i, 1885) + centred_in(13, 1885, 19);
+                        draw(s, tx, y, line, 13, BODY);
                     }
                 }
-                if *unlock {
-                    let r = Rect::new(
-                        block.x + block.width as i32 - 12 - button_w,
-                        block.y + (height - 32) / 2,
-                        button_w as u32,
-                        32,
-                    );
-                    if let Some((_, s)) = paint.as_mut() {
-                        friends::button(s, r, open, OVER, hot(&Button::Unlock));
+                if let Some(b) = open {
+                    let left = x + w - 17 - button_w;
+                    let r = Rect::new(left, top + (height - 32) / 2, button_w as u32, 32);
+                    if let Some((scene, s)) = paint.as_mut() {
+                        friends::button(s, r, unlock, OVER, hot(b));
+                        if focus(b) {
+                            scene.focus_ring(s, r, 8);
+                        }
                     }
-                    buttons.push((Button::Unlock, r, open));
+                    buttons.push((b.clone(), r, unlock));
                 }
-                (height + 16, buttons)
+                (height + 8, buttons)
             }
         }
     }
@@ -541,10 +639,10 @@ impl Panel {
                 let (text, _) = self.intro()?;
                 format!("{}\n@{}\n{text}", peer.display_name, peer.username)
             }
-            Note::Line { text, .. } => text,
+            Note::Day(text) | Note::Line { text, .. } => text,
             Note::Card { title } => format!("{title}\n{}", web!("e2ee.card.body")),
-            Note::Sealed { count, unlock } => {
-                format!("{}\n{}", sealed_heading(count), sealed_detail(unlock))
+            Note::Sealed { count, why } => {
+                format!("{}\n{}", sealed_heading(count), sealed_detail(&why))
             }
         })
     }
@@ -568,11 +666,11 @@ impl ChatScene {
             return;
         };
         let id = message.author.id.as_str();
-        view::avatar(self, s, x, y + 2, 36, id, None);
+        view::avatar(self, s, x, y + 2, 40, id, None);
         let local = stamp(&message.created_at);
         let time = crate::live::localized_stamp(&local).unwrap_or(local);
         let (name, small) = (Face::new(15, 600), Face::new(12, 400).tabular());
-        let x = x + 48;
+        let x = x + TEXT;
         let room = (end - x - 8 - small.width(&time) as i32).max(0) as u32;
         let shown = crate::shell::ellipsize_face(&message.author.display_name, name, room);
         // As in a channel, whose light theme keeps one readable colour.
@@ -657,6 +755,14 @@ mod tests {
         scene.social_result(View::Conversation(list, "dm".into(), page));
         scene
     }
+    fn scene_encryption(state: &str, by: Option<&str>) -> Encryption {
+        Encryption {
+            state: state.into(),
+            requested_by_id: by.map(Into::into),
+            enabled_at: None,
+            current_epoch_id: None,
+        }
+    }
     fn note(scene: &ChatScene, i: usize) -> Option<Note> {
         let p = &scene.social;
         p.note(&p.conversation.as_ref().unwrap().1, i)?
@@ -721,15 +827,20 @@ mod tests {
     }
 
     #[test]
-    fn an_own_request_can_be_withdrawn_only_through_the_confirmation() {
+    fn an_own_request_is_withdrawn_at_once() {
         let history = vec![line("1", "encryption_requested", "leon")];
         let mut scene = room("requested", Some("leon"), history, false);
         let (words, action) = said(&scene, 0);
         assert!(words.contains("gdy Maja Nowak ją potwierdzi"));
         assert!(action == Some(Button::Disable));
+        paint(&scene);
         press(&mut scene, Button::Disable);
-        assert!(scene.take_action().is_none());
-        assert!(matches!(scene.social.security, Some(Security::Disable(_))));
+        assert!(scene.social.friends.ask.is_none());
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(Op::Disable(id, peer, Some(e))))
+                if id == "dm" && peer == "maja" && e.state == "requested"
+        ));
     }
 
     #[test]
@@ -773,7 +884,7 @@ mod tests {
             note(&scene, 0),
             Some(Note::Sealed {
                 count: 6,
-                unlock: true
+                why: Why::Locked(Button::Unlock)
             })
         ));
         for i in 1..6 {
@@ -790,6 +901,19 @@ mod tests {
         paint(&scene);
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         assert!(note(&scene, 0).is_none());
+        // Without encryption now, what was sent under it still opens.
+        let mut plain = room("off", None, page(false).messages, false);
+        press(&mut plain, Button::History);
+        assert!(matches!(plain.social.security, Some(Security::History)));
+        // Without a backup no code opens anything, so none is asked for.
+        plain.social_result(View::BackupState(stellarr_client::encryption::Backup {
+            legacy: false,
+            remaining: None,
+        }));
+        let Some(Note::Sealed { why, .. }) = note(&plain, 0) else {
+            panic!()
+        };
+        assert!(why == Why::NoBackup);
         for (n, words) in [
             (1, "1 zaszyfrowana"),
             (3, "3 zaszyfrowane"),
@@ -824,6 +948,28 @@ mod tests {
         paint(&scene);
         press(&mut scene, Button::Run(Op::Prepare));
         assert_eq!(scene.take_action(), Some(Action::Social(Op::Prepare)));
+        // With the keys there the request goes at once; theirs is confirmed.
+        scene.social_result(View::Prepared(None));
+        assert!(scene.social.security.is_none());
+        let sent = |confirm| Some(Action::Social(Op::Enable("dm".into(), confirm)));
+        assert_eq!(scene.take_action(), sent(false));
+        scene.social_result(View::Error("x"));
+        assert!(scene.social.switching == Some(Switching::Failed));
+        let asked = vec![line("1", "encryption_requested", "maja")];
+        let mut asked = room("requested", Some("maja"), asked, false);
+        press(&mut asked, Button::Run(Op::Prepare));
+        asked.take_action();
+        asked.social_result(View::Prepared(None));
+        assert_eq!(asked.take_action(), sent(true));
+        // What the press was for has changed meanwhile: nothing is sent.
+        let mut late = room("off", None, vec![], false);
+        press(&mut late, Button::Run(Op::Prepare));
+        late.take_action();
+        let on = scene_encryption("requested", Some("maja"));
+        late.social_result(View::Changed("dm".into(), Some(on)));
+        late.take_action();
+        late.social_result(View::Prepared(None));
+        assert!(late.take_action().is_none());
         let older = room("off", None, vec![text("1", "maja")], true);
         let first = &older.social.lines(1000)[0].0;
         assert!(first.starts_with(DAY), "older pages first");

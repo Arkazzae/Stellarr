@@ -4,32 +4,19 @@
 //! confirmation cards sit above everything else.
 use super::*;
 use beside::Side;
-use friends::{DANGER, button_face, custom};
 use home::Tab;
 use stellarr_client::social::User;
-use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, LineBox};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
-/// The confirm dialog: the title at the web's 700 but 16 px, as its 20 px
-/// would need taller lines, and the foot buttons, `.foot` at 14 px 550.
-fn ask_title() -> Face {
-    Face::new(16, 700)
-}
-fn ask_button() -> Face {
-    Face::new(14, 550)
-}
 /// `--roster-w`, the profile's and the activity column's width.
 pub(super) const COLUMN: i32 = 264;
-const SCRIM: Color = Color::rgba(0, 0, 0, 140);
-
 impl ChatScene {
     /// Friends keeps activity beside the lists from 1200 px. A conversation
     /// keeps the profile as a track from 1024 px, open by default from 1440.
     pub(super) fn column_open(&self) -> bool {
         let p = &self.social;
         let w = self.geometry.w;
-        if p.security.is_some() || self.cinema_here() {
+        if self.cinema_here() {
             return false;
         }
         if self.call_has_room() {
@@ -61,14 +48,13 @@ impl ChatScene {
     }
     pub(super) fn overlay_open(&self) -> bool {
         let p = &self.social;
-        p.security.is_none()
-            && (p.friends.ask.is_some()
-                || p.friends.menu.is_some()
-                || self.floating()
-                || self.rail_only()
-                || self.chat_drawer())
+        p.friends.ask.is_some()
+            || p.friends.menu.is_some()
+            || self.floating()
+            || self.rail_only()
+            || self.chat_drawer()
     }
-    fn side_rect(&self) -> Rect {
+    pub(super) fn side_rect(&self) -> Rect {
         let w = self.geometry.w as i32;
         let h = self.geometry.h;
         let width = if self.floating() {
@@ -80,7 +66,7 @@ impl ChatScene {
     }
     /// The profile's action rows: in a conversation the encryption rows
     /// first, as `DmEncryptionRows` sits above the relationship on web.
-    fn profile_rows(&self, u: &User) -> Vec<room::Row> {
+    pub(super) fn profile_rows(&self, u: &User) -> Vec<room::Row> {
         let p = &self.social;
         let friend = p.list.friends.iter().any(|f| f.user.id == u.id);
         let blocked = p.list.blocked.iter().any(|b| b.id == u.id);
@@ -121,32 +107,7 @@ impl ChatScene {
         }
         rows
     }
-    /// A short panel shows a smaller face beside the name, so the actions
-    /// stay in reach.
-    fn compact(&self) -> bool {
-        self.side_rect().height < 560
-    }
-    fn row_height(&self, row: &room::Row) -> i32 {
-        if row.detail.is_empty() {
-            return 32;
-        }
-        let w = self.side_rect().width as i32 - 56 - if row.switch.is_some() { 44 } else { 0 };
-        20 + 20 + 17 * wrap(&row.detail, 12, w.max(40) as u32).count() as i32
-    }
-    /// Below the handle: the status, the facts and the first action row.
-    fn person_layout(&self, u: &User) -> (i32, i32) {
-        let r = self.side_rect();
-        let mut y = if self.compact() { 124 } else { 212 };
-        if let Some(status) = custom(u) {
-            y += 8 + 20 * wrap(status, 13, r.width.saturating_sub(32)).count() as i32;
-        }
-        let facts = y;
-        if self.friends_since(u).is_some() {
-            y += 64;
-        }
-        (facts, y + 12)
-    }
-    fn friends_since(&self, u: &User) -> Option<String> {
+    pub(super) fn friends_since(&self, u: &User) -> Option<String> {
         let since = self
             .social
             .list
@@ -163,32 +124,9 @@ impl ChatScene {
         if r.width == 0 {
             return;
         }
-        let right = r.x + r.width as i32;
-        let Some(u) = self.shown_person() else {
-            self.nearby_controls(out, false);
-            return;
-        };
-        out.push((Button::HideProfile, Rect::new(right - 40, 10, 32, 32), "x"));
-        if let Some(url) = &u.avatar_url {
-            let face = if self.compact() { 48 } else { 80 };
-            out.push((
-                Button::Avatar(url.clone(), u.display_name.clone()),
-                Rect::new(r.x + 16, if self.compact() { 64 } else { 72 }, face, face),
-                "",
-            ));
-        }
-        let (_, mut y) = self.person_layout(u);
-        let bottom = r.y + r.height as i32;
-        for row in self.profile_rows(u) {
-            let h = self.row_height(&row);
-            if y + h <= bottom {
-                out.push((
-                    row.button,
-                    Rect::new(r.x + 8, y, r.width - 16, h as u32),
-                    row.label,
-                ));
-            }
-            y += h + 2;
+        match self.shown_person() {
+            Some(u) => self.person_controls(u, out),
+            None => self.nearby_controls(out, false),
         }
     }
     /// Overlay controls in hit order, with the scrim last. None when nothing
@@ -201,18 +139,8 @@ impl ChatScene {
         let w = self.geometry.w;
         let h = self.geometry.h;
         let mut out = Controls::new();
-        if let Some(op) = &p.friends.ask {
-            let (_, cancel, agree) = self.ask_layout();
-            out.push((Button::Dismiss, cancel, web!("common.cancel")));
-            out.push((
-                Button::Agree,
-                agree,
-                if matches!(op, Op::Block(_)) {
-                    web!("common.block")
-                } else {
-                    web!("common.remove")
-                },
-            ));
+        if let Some(q) = self.ask_question() {
+            self.question_controls(&q, &mut out);
         } else if p.friends.menu.is_some() {
             // No scrim: a press beside the menu still lands on the page.
             self.menu_controls(&mut out);
@@ -238,231 +166,111 @@ impl ChatScene {
         out.push((Button::Scrim, Rect::new(0, 0, w, h), ""));
         Some(out)
     }
-    fn ask_layout(&self) -> (Rect, Rect, Rect) {
-        let w = self.geometry.w as i32;
-        let h = self.geometry.h as i32;
-        let cw = (w - 32).min(420);
-        let (title, detail) = self.ask_copy();
-        let lines = ask_title().line_count(title, (cw - 40) as u32) as i32
-            + wrap(detail, 14, (cw - 40) as u32).count() as i32;
-        let ch = 20 + lines * 22 + 12 + 56 + 20 + 36 + 20;
-        let card = Rect::new((w - cw) / 2, ((h - ch) / 2).max(8), cw as u32, ch as u32);
-        let bottom = card.y + ch - 20 - 36;
-        let face = ask_button();
-        let agree_w = face
-            .width(web!("common.block"))
-            .max(face.width(web!("common.remove"))) as i32
-            + 32;
-        let cancel_w = face.width(web!("common.cancel")) as i32 + 32;
-        let right = card.x + cw - 20;
-        (
-            card,
-            Rect::new(right - agree_w - 8 - cancel_w, bottom, cancel_w as u32, 36),
-            Rect::new(right - agree_w, bottom, agree_w as u32, 36),
-        )
-    }
-    fn ask_copy(&self) -> (&'static str, &'static str) {
-        match self.social.friends.ask {
-            Some(Op::Block(_)) => (web!("confirm.blockTitle"), web!("confirm.blockDescription")),
-            _ => (
+    /// The question under way about a person.
+    pub(super) fn ask_question(&self) -> Option<question::Question<'_>> {
+        let p = &self.social;
+        let (id, danger, title, detail, agree) = match p.friends.ask.as_ref()? {
+            Op::Block(id) => (
+                id,
+                true,
+                web!("confirm.blockTitle"),
+                web!("confirm.blockDescription"),
+                web!("common.block"),
+            ),
+            Op::Remove(id) => (
+                id,
+                true,
                 web!("confirm.removeFriendTitle"),
                 web!("confirm.removeFriendDescription"),
+                web!("common.remove"),
             ),
+            // Theirs still waits: web only puts such a request off.
+            Op::Disable(_, id, Some(e)) if e.state == "requested" => (
+                id,
+                false,
+                tr!(
+                    "Odmówić szyfrowania?",
+                    "Decline encryption?",
+                    "Verschlüsselung ablehnen?"
+                ),
+                tr!(
+                    "Rozmowa zostanie bez szyfrowania.",
+                    "The conversation stays unencrypted.",
+                    "Der Chat bleibt unverschlüsselt."
+                ),
+                tr!(
+                    "Odmów szyfrowania",
+                    "Decline encryption",
+                    "Verschlüsselung ablehnen"
+                ),
+            ),
+            Op::Disable(_, id, _) => (
+                id,
+                false,
+                web!("e2ee.disable.title"),
+                web!("e2ee.disable.detail"),
+                web!("e2ee.disable.confirm"),
+            ),
+            _ => return None,
+        };
+        Some(question::Question {
+            title,
+            detail,
+            subject: p.user(id),
+            agree: (Button::Agree, agree),
+            danger,
+            cancel: Button::Dismiss,
+        })
+    }
+    /// The wheel over a card or a person's profile. An open card keeps it
+    /// from everything it lies over.
+    pub(super) fn slide_event(&mut self, event: &Event) -> bool {
+        let Event::Scroll(delta) = event else {
+            return false;
+        };
+        if self.social.security.is_some() {
+            return true;
         }
+        if self.social.friends.ask.is_some() {
+            self.question_wheel(*delta);
+            return true;
+        }
+        self.social.friends.menu.is_none() && self.person_wheel(*delta)
     }
     /// The column beside the room, never a drawer.
     pub(super) fn draw_column(&self, s: &mut Surface) {
-        if self.shown_person().is_none() {
-            self.draw_nearby(s)
-        } else if self.profile_width() > 0 {
-            self.draw_panel(s, self.side_rect(), &self.social_layer());
-        }
-    }
-    fn draw_panel(&self, s: &mut Surface, r: Rect, controls: &Controls) {
-        let right = r.x + r.width as i32;
-        s.fill(r, PANEL);
-        s.fill(Rect::new(r.x, r.y, 1, r.height), LINE);
-        s.fill(Rect::new(r.x, 51, r.width, 1), LINE);
-        icon(s, "user", r.x + 16, 17, 18, DIM);
-        let title = web!("common.profile");
-        let y = LineBox::in_head(18, 2250, 0, 52);
-        label(s, r.x + 44, y, right - 48, title, 18, INK);
-        if let Some(u) = self.shown_person() {
-            let status_top = if self.compact() {
-                self.social_avatar(s, r.x + 16, 64, 48, u);
-                label(s, r.x + 76, 66, right - 16, &u.display_name, 20, INK);
-                let handle = format!("@{}", u.username);
-                label(s, r.x + 76, 93, right - 16, &handle, 13, DIM);
-                134
-            } else {
-                self.social_avatar(s, r.x + 16, 72, 80, u);
-                label(s, r.x + 16, 164, right - 16, &u.display_name, 20, INK);
-                let handle = format!("@{}", u.username);
-                label(s, r.x + 16, 193, right - 16, &handle, 13, DIM);
-                222
-            };
-            if let Some(status) = custom(u) {
-                for (i, line) in wrap(status, 13, r.width.saturating_sub(32)).enumerate() {
-                    draw(s, r.x + 16, status_top + 20 * i as i32, line, 13, BODY);
-                }
-            }
-            let (facts, rows) = self.person_layout(u);
-            if let Some(date) = self.friends_since(u) {
-                s.fill(Rect::new(r.x + 16, facts + 4, r.width - 32, 1), LINE);
-                draw(s, r.x + 16, facts + 21, web!("dm.friendsSince"), 12, DIM);
-                label(s, r.x + 16, facts + 39, right - 16, &date, 13, INK);
-            }
-            s.fill(Rect::new(r.x + 16, rows - 8, r.width - 32, 1), LINE);
-        }
-        for (b, cr, t) in controls {
-            if cr.x >= r.x && cr.x < right {
-                self.draw_profile_row(s, b, *cr, t);
-            }
-        }
-    }
-    fn draw_profile_row(&self, s: &mut Surface, b: &Button, r: Rect, t: &str) {
-        let p = &self.social;
-        let hot = p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b);
-        let focus = p.home.focus.as_ref() == Some(b);
-        match b {
-            Button::HideProfile => {
-                if hot {
-                    s.rounded(r, 8, OVER)
-                }
-                icon(s, "x", r.x + 8, r.y + 8, 17, if hot { INK } else { BODY });
-            }
-            Button::Avatar(..) => {
-                if hot {
-                    s.border(r, 40, 2, LILAC)
-                }
-            }
-            _ => {
-                let row = self.shown_person().and_then(|u| {
-                    self.profile_rows(u)
-                        .into_iter()
-                        .find(|row| &row.button == b)
-                });
-                let danger = matches!(b, Button::Ask(Op::Block(_)));
-                if hot {
-                    s.rounded(
-                        r,
-                        8,
-                        if danger {
-                            Color::rgba(229, 72, 77, 40)
-                        } else {
-                            OVER
-                        },
-                    )
-                }
-                if focus {
-                    s.border(r, 8, 1, LILAC)
-                }
-                let glyph = match b {
-                    Button::Ask(Op::Remove(_)) => "userMinus",
-                    Button::FullProfile => "user",
-                    Button::Run(Op::Open(_)) => "thread",
-                    Button::Run(Op::Safety(_) | Op::Review(..)) => "key",
-                    Button::History => "history",
-                    Button::Run(Op::Prepare) => "lock",
-                    Button::Disable if row.as_ref().is_some_and(|r| r.switch.is_some()) => "lock",
-                    Button::Disable => "unlock",
-                    _ => "ban",
-                };
-                let ink = match (danger, hot) {
-                    (true, true) => RED,
-                    (_, true) => INK,
-                    _ => BODY,
-                };
-                let right = r.x + r.width as i32 - 8;
-                let Some(row) = row.filter(|row| !row.detail.is_empty()) else {
-                    icon(s, glyph, r.x + 8, r.y + 8, 16, if hot { ink } else { DIM });
-                    label(s, r.x + 32, r.y + centred(13, r.height), right, t, 13, ink);
-                    return;
-                };
-                icon(s, glyph, r.x + 8, r.y + 10, 16, if hot { ink } else { DIM });
-                let end = right - if row.switch.is_some() { 44 } else { 0 };
-                // `.pp-row.two .pp-row-label` is 500.
-                view::label_face(s, r.x + 32, r.y + 10, end, t, Face::new(13, 500), ink);
-                let w = (end - r.x - 32).max(40) as u32;
-                for (i, line) in wrap(&row.detail, 12, w).enumerate() {
-                    draw(s, r.x + 32, r.y + 31 + 17 * i as i32, line, 12, row.tone);
-                }
-                if let Some(on) = row.switch {
-                    // `Switch` from the primitives: a 36 by 20 track.
-                    let track = Rect::new(right - 36, r.y + 10, 36, 20);
-                    s.rounded(track, 10, if on { BRAND } else { LINE });
-                    let knob = if on { track.x + 18 } else { track.x + 2 };
-                    s.rounded(Rect::new(knob, track.y + 2, 16, 16), 8, INK);
-                }
-            }
+        match self.shown_person() {
+            Some(u) if self.profile_width() > 0 => self.draw_person(s, u),
+            Some(_) => {}
+            None => self.draw_nearby(s),
         }
     }
     /// Scrim, drawer, menu and confirmation card, above the room.
     pub(super) fn draw_overlays(&self, s: &mut Surface) {
         self.draw_rail_drawer(s);
         let p = &self.social;
-        let Some(controls) = self.overlay_controls() else {
+        if !self.overlay_open() {
             return;
-        };
+        }
         let h = self.geometry.h;
         if p.friends.ask.is_none() && self.chat_drawer() {
             return;
         }
-        if p.friends.ask.is_some() || self.floating() {
-            s.fill(Rect::new(0, 0, self.geometry.w, h), SCRIM);
-        }
-        if p.friends.ask.is_none() {
-            if p.friends.menu.is_some() {
-                self.draw_menu(s)
-            } else if !self.rail_only() {
-                self.draw_panel(s, self.side_rect(), &controls)
-            }
+        let whole = Rect::new(0, 0, self.geometry.w, h);
+        if let Some(q) = self.ask_question() {
+            s.fill(whole, self.strong_scrim());
+            self.draw_question(s, &q);
             return;
         }
-        if let Some(op) = &p.friends.ask {
-            let (card, ..) = self.ask_layout();
-            s.rounded(card, 12, OVER);
-            s.border(card, 12, 1, LINE);
-            let (title, detail) = self.ask_copy();
-            let (x, end) = (card.x + 20, card.x + card.width as i32 - 20);
-            let mut y = card.y + 20;
-            let head = ask_title();
-            for line in head.wrap(title, (end - x) as u32) {
-                head.draw(s, x, y + 1, line, INK);
-                y += 22;
-            }
-            for line in wrap(detail, 14, (end - x) as u32) {
-                draw(s, x, y + 2, line, 14, BODY);
-                y += 22;
-            }
-            y += 12;
-            let subject = Rect::new(x, y, (end - x) as u32, 56);
-            s.rounded(subject, 8, FIELD);
-            let (Op::Block(id) | Op::Remove(id)) = op else {
-                return;
-            };
-            if let Some(u) = p.user(id) {
-                view::avatar(self, s, x + 12, y + 12, 32, &u.id, None);
-                let name = Face::new(14, 600);
-                view::label_face(s, x + 56, y + 8, end - 12, &u.display_name, name, INK);
-                label(
-                    s,
-                    x + 56,
-                    y + 29,
-                    end - 12,
-                    &format!("@{}", u.username),
-                    13,
-                    DIM,
-                );
-            }
+        if self.floating() {
+            s.fill(whole, self.appearance.tones.scrim);
         }
-        for (b, r, t) in &controls {
-            let hot = p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b);
-            match b {
-                Button::Agree => button_face(s, *r, t, DANGER, hot, ask_button()),
-                Button::Dismiss => button_face(s, *r, t, OVER, hot, ask_button()),
-                _ => {}
-            }
+        if p.friends.menu.is_some() {
+            self.draw_menu(s)
+        } else if !self.rail_only()
+            && let Some(u) = self.shown_person()
+        {
+            self.draw_person(s, u)
         }
     }
     /// A row in the friends lists, or "Pełny profil" in a conversation's
@@ -583,6 +391,9 @@ impl ChatScene {
             Some(Op::Block(id)) => {
                 p.user(id).is_some() && !p.list.blocked.iter().any(|u| &u.id == id)
             }
+            Some(Op::Disable(id, _, state)) => p
+                .current()
+                .is_some_and(|c| c.id == *id && c.encryption == *state),
             _ => true,
         };
         if !alive {

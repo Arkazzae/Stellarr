@@ -21,7 +21,9 @@ mod message_menu;
 mod notices;
 mod order;
 mod panel;
+mod person;
 mod profile;
+mod question;
 mod room;
 use super::*;
 use drafts::Parked;
@@ -84,6 +86,14 @@ pub(super) struct Panel {
     pressed: Option<Button>,
     hover: Option<Button>,
     confirm: Option<Op>,
+    /// The account has no key backup, so no code opens what is sealed.
+    gone: bool,
+    /// The encryption switch was pressed and its answer is on the way, or
+    /// it failed: the switch's row says so.
+    switching: Option<Switching>,
+    /// The body scrolled last, a profile or a card, by its name, and how
+    /// far: whatever opens next starts at its top.
+    slid: (String, i32),
     /// What the call waiting in `friends.call` is besides a call.
     wanted: Option<Wanted>,
     friends: friends::Friends,
@@ -100,6 +110,11 @@ enum Wanted {
     /// Their call is being answered: it is joined only while it rings.
     Answer,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Switching {
+    UnderWay,
+    Failed,
+}
 /// Why a conversation is being unlocked with the key kept on this device.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kept {
@@ -113,18 +128,15 @@ enum Security {
     /// The recovery code that opens a locked conversation.
     Unlock,
     Review(String),
-    Disable(Op),
     Replacement(Secret, String, bool),
     Migration(String),
     Password(String),
     Backup(Secret),
-    Enable,
     Compare(String),
 }
 #[derive(Clone, PartialEq, Eq)]
 enum Button {
     Preview(String),
-    Avatar(String, String),
     Tab(Tab),
     Drawer,
     Server(usize),
@@ -248,10 +260,11 @@ impl Panel {
         )
     }
     fn editable(&self) -> bool {
-        if self.backup_input() {
-            return true;
-        }
-        if self.history || self.security.is_some() || self.code() {
+        self.backup_input() || self.security.is_none() && self.writable()
+    }
+    /// The conversation takes a message, whatever step lies over it.
+    pub(super) fn writable(&self) -> bool {
+        if self.history || self.code() {
             return false;
         }
         if self.current().is_some_and(|c| self.differs_from(c)) {
@@ -474,17 +487,19 @@ impl Panel {
                     &message.content
                 };
                 for paragraph in body.split('\n') {
-                    own.extend(wrap(paragraph, 15, w.saturating_sub(48)).map(|s| {
-                        (
-                            s.to_owned(),
-                            if message.encrypted.is_some() && !message.decrypted {
-                                DIM
-                            } else {
-                                INK
-                            },
-                            None,
-                        )
-                    }));
+                    own.extend(
+                        wrap(paragraph, 15, w.saturating_sub(notices::TEXT as u32)).map(|s| {
+                            (
+                                s.to_owned(),
+                                if message.encrypted.is_some() && !message.decrypted {
+                                    DIM
+                                } else {
+                                    INK
+                                },
+                                None,
+                            )
+                        }),
+                    );
                 }
                 if message.decrypted {
                     for (name, _) in message.private_previews() {
@@ -678,6 +693,7 @@ impl ChatScene {
             let p = &mut self.social;
             let pin = p.pin();
             p.backup = Some(backup);
+            p.gone = backup.remaining.is_none();
             if p.pin() != pin {
                 // The field changes kind: what was typed for the other goes.
                 drop(Secret::new(std::mem::take(&mut p.field).body));
@@ -912,6 +928,8 @@ impl ChatScene {
                     p.transferring = false;
                 }
                 p.security = None;
+                p.switching = None;
+                p.friends.ask = None;
                 p.retry = None;
                 p.files.clear();
                 p.unlocked = false;
@@ -936,6 +954,11 @@ impl ChatScene {
         }
         let preview_allowed = p.pending && p.transferring && (p.unlocked || p.history);
         let asked = p.friends.answered(&view);
+        let under_way = p.switching == Some(Switching::UnderWay);
+        p.switching = match (&view, p.switching) {
+            (View::Error(_), Some(_)) => Some(Switching::Failed),
+            _ => None,
+        };
         p.pending = !p.friends.asked.is_empty();
         p.transferring = false;
         // An answer to the lists leaves the keyboard, and what another one
@@ -1016,7 +1039,24 @@ impl ChatScene {
                 p.saved = false;
                 // Keys set up here may be kept on this device.
                 p.keyless &= code.is_some();
-                p.security = Some(code.map_or(Security::Enable, Security::Backup))
+                p.security = code.map(Security::Backup);
+                // As web, the keys are all it waited for: the request or
+                // the consent goes at once, unless what it was pressed for
+                // has changed meanwhile.
+                if p.security.is_none()
+                    && under_way
+                    && let Some(c) = p.current().filter(|c| !encrypted(c))
+                {
+                    // Their request is confirmed; without one, ours is sent.
+                    let theirs = c.encryption.as_ref().is_some_and(|e| {
+                        e.state == "requested" && e.requested_by_id.as_ref() == Some(&c.peer.id)
+                    });
+                    let op = Op::Enable(c.id.clone(), theirs);
+                    if self.quietly(op) {
+                        self.social.pending = true;
+                        self.social.switching = Some(Switching::UnderWay);
+                    }
+                }
             }
             View::Reviewed(code, false) => {
                 p.differed = false;
@@ -1092,6 +1132,8 @@ impl ChatScene {
                         b.remaining = None;
                     }
                     self.quietly(Op::BackupState);
+                } else if msg == stellarr_client::encryption::BACKUP_DELETED {
+                    p.gone = true;
                 } else if msg == stellarr_client::encryption::CODE_CHANGED {
                     // An unlock or a send refused because the code changed:
                     // the note under the transcript offers the comparison.
@@ -1110,6 +1152,7 @@ impl ChatScene {
                     "Wiederherstellungscode geändert."
                 );
                 p.security = None;
+                p.gone = false;
                 // The new backup's key is kept here: a locked conversation
                 // opens with it.
                 p.keyless = false;
@@ -1242,7 +1285,7 @@ impl ChatScene {
     fn social_area(&self) -> BoxArea {
         let (x, w) = self.talk_span();
         // A taller message row lifts the transcript, file list and status.
-        let lift = if self.dm_composing() {
+        let lift = if self.row_shown() {
             let row = self.dm_row(x, w);
             row.frame.height as i32 - 42 + row.strip + self.dm_waiting_reserve()
         } else {
@@ -1400,7 +1443,7 @@ impl ChatScene {
                     .enumerate()
                     .filter(|(_, (_, color, _))| *color == SOFT)
                 {
-                    let rect = Rect::new(x + 48, top + i as i32 * 22 + 2, 104, 104);
+                    let rect = Rect::new(x + notices::TEXT, top + i as i32 * 22 + 2, 104, 104);
                     if let Some(r) =
                         rect.intersection(Rect::new(x, room::TOP, width, visible as u32))
                     {
@@ -1438,7 +1481,12 @@ impl ChatScene {
                     if y >= room::TOP && y + 22 <= start {
                         controls.push((
                             Button::Run(op),
-                            Rect::new(x + 48, y, width.saturating_sub(48), 22),
+                            Rect::new(
+                                x + notices::TEXT,
+                                y,
+                                width.saturating_sub(notices::TEXT as u32),
+                                22,
+                            ),
                             "",
                         ));
                     }
@@ -1479,6 +1527,9 @@ impl ChatScene {
         if self.dm_message_menu_event(&event) {
             return;
         }
+        if self.slide_event(&event) {
+            return;
+        }
         let area = self.social_area();
         let controls = self.social_buttons();
         let composing = self.dm_composing();
@@ -1491,7 +1542,7 @@ impl ChatScene {
         let shown = self.talk_shown() && !self.floating();
         let event = match self.home_event(event, &controls) {
             Some(e) => e,
-            None => return,
+            None => return self.follow_row(),
         };
         let p = &mut self.social;
         let action = match event {
@@ -1651,10 +1702,6 @@ impl ChatScene {
             self.composer_action(action);
             return;
         }
-        if let Button::Avatar(url, name) = action {
-            self.gallery(vec![(url.clone(), name)], &url);
-            return;
-        }
         if let Button::Preview(source) = action {
             if let Some((_, page)) = &self.social.conversation {
                 let items = page
@@ -1692,14 +1739,19 @@ impl ChatScene {
                     );
                     return;
                 }
-                p.security = Some(Security::Disable(Op::Disable(
-                    c.id.clone(),
-                    c.peer.id.clone(),
-                    c.encryption.clone(),
-                )));
-                p.hover = None;
-                p.notice = "";
-                return;
+                let mine = c.encryption.as_ref().is_some_and(|e| {
+                    e.state == "requested" && e.requested_by_id.as_ref() != Some(&c.peer.id)
+                });
+                let op = Op::Disable(c.id.clone(), c.peer.id.clone(), c.encryption.clone());
+                if !mine {
+                    p.friends.menu = None;
+                    p.friends.ask = Some(op);
+                    p.hover = None;
+                    p.notice = "";
+                    return;
+                }
+                // Our own request goes back without a question, as on web.
+                op
             }
             Button::History => {
                 if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
@@ -1776,13 +1828,6 @@ impl ChatScene {
                     let Some(c) = p.current() else { return };
                     Op::Review(c.id.clone(), c.peer.id.clone(), Some(pin.clone()))
                 }
-                Some(Security::Disable(op)) => {
-                    let op = op.clone();
-                    p.security = None;
-                    p.extra = Default::default();
-                    p.later = Default::default();
-                    op
-                }
                 Some(Security::Replacement(_, ticket, true)) => {
                     p.security = Some(Security::Migration(ticket.clone()));
                     p.saved = false;
@@ -1798,10 +1843,6 @@ impl ChatScene {
                 }
                 Some(Security::Password(_) | Security::History | Security::Unlock) => return,
                 Some(Security::Backup(code)) => Op::Setup(code.clone()),
-                Some(Security::Enable) => {
-                    let Some(c) = p.current() else { return };
-                    Op::Enable(c.id.clone(), !c.plain())
-                }
                 None => return,
             },
             Button::Browse if p.current().is_some_and(|c| p.can_call(c)) => {
@@ -1916,7 +1957,13 @@ impl ChatScene {
                 }
             }
             Button::Agree => match p.friends.ask.take() {
-                Some(op) => op,
+                Some(op) => {
+                    if matches!(op, Op::Disable(..)) {
+                        p.extra = Default::default();
+                        p.later = Default::default();
+                    }
+                    op
+                }
                 None => return,
             },
             Button::CallPerson(id) => {
@@ -1987,6 +2034,8 @@ impl ChatScene {
         }
         p.confirm = None;
         p.notice = "";
+        p.switching = matches!(op, Op::Prepare | Op::Enable(..) | Op::Disable(..))
+            .then_some(Switching::UnderWay);
         if !matches!(op, Op::Unlock(..)) {
             p.profile = None;
         }
@@ -2064,21 +2113,21 @@ impl ChatScene {
                     }
                     if *color == SOFT {
                         if y + 108 > room::TOP && y < bottom - 22 {
-                            let rect = Rect::new(x + 48, y + 2, 104, 104);
+                            let rect = Rect::new(x + notices::TEXT, y + 2, 104, 104);
                             if !self.draw_image(s, text, rect, false) {
                                 s.rounded(rect, 9, FIELD);
-                                stellarr_ui::icons::draw(s, "image", x + 88, y + 42, 24, DIM)
+                                stellarr_ui::icons::draw(s, "image", rect.x + 40, y + 42, 24, DIM)
                             }
                         }
                         continue;
                     }
-                    if y + 38 > room::TOP && y < bottom - 22 {
+                    if y + 42 > room::TOP && y < bottom - 22 {
                         if user.is_some() {
                             self.draw_block_head(s, x, y, end, *owner);
                             continue;
                         }
                         let line = y + centred_in(15, 2200, 22);
-                        label(s, x + 48, line, end, text, 15, *color)
+                        label(s, x + notices::TEXT, line, end, text, 15, *color)
                     }
                 }
                 if lines.is_empty() {
@@ -2133,29 +2182,13 @@ impl ChatScene {
                 && let Some(file) = &filename
             {
                 file
-            } else if p.security.is_none()
-                && p.notice.is_empty()
-                && !p.history
-                && p.current().is_some_and(Conversation::plain)
-            {
-                tr!(
-                    "Bez E2EE · serwer odczyta treść i pliki",
-                    "No E2EE · server can read text and files",
-                    "Ohne E2EE · Server liest Text und Dateien"
-                )
-            } else if p.unlocked && p.notice.is_empty() && p.security.is_none() {
-                tr!(
-                    "Upuść plik, aby dodać zaszyfrowany załącznik.",
-                    "Drop a file to attach it encrypted.",
-                    "Für verschlüsselten Anhang Datei ablegen."
-                )
             } else {
                 p.notice
             },
             13,
             LILAC,
         );
-        if self.dm_composing() {
+        if self.row_shown() {
             self.paint_dm_row(s, &self.dm_row(x, w));
         }
         self.draw_layer(s, controls);
@@ -2864,9 +2897,12 @@ mod tests {
         press(&mut scene, Button::Who);
         press(&mut scene, Button::Disable);
         assert!(scene.take_action().is_none());
-        assert!(!scene.social.editable());
         assert_eq!(scene.social.field.body, "draft");
-        press(&mut scene, Button::Confirm);
+        // The question is about the person, as every confirm card is.
+        assert!(scene.ask_question().is_some_and(|q| q.subject.is_some()));
+        scene.event(Event::Text("x".into()), 0);
+        assert_eq!(scene.social.field.body, "draft");
+        press(&mut scene, Button::Agree);
         assert!(
             matches!(scene.take_action(),Some(Action::Social(Op::Disable(id,peer,Some(e)))) if id=="dm" && peer=="maja" && e.state=="on")
         );

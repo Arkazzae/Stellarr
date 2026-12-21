@@ -497,43 +497,30 @@ impl ChatScene {
                 switch,
             })
         };
-        if c.plain() {
-            if p.can_call(c) {
-                row(
-                    Button::Run(Op::Prepare),
-                    title,
-                    web!("e2ee.switch.off").into(),
-                    DIM,
-                    Some(false),
-                );
-            }
-            row(
-                Button::History,
-                tr!("Historia E2EE", "E2EE history", "E2EE-Verlauf"),
-                tr!(
-                    "Odczytaj dawne szyfrowane wiadomości kodem odzyskiwania.",
-                    "Read earlier encrypted messages with the recovery code.",
-                    "Frühere verschlüsselte Nachrichten mit dem Wiederherstellungscode lesen."
-                )
-                .into(),
-                DIM,
-                None,
-            );
-            return rows;
-        }
+        // Why the last press of the switch did nothing, in its own row.
+        let failed = p.switching == Some(Switching::Failed);
+        let mut switch = |button, detail: String, tone, on| {
+            let (detail, tone) = if failed {
+                (web!("e2ee.switch.failed").into(), RED)
+            } else {
+                (detail, tone)
+            };
+            row(button, title, detail, tone, Some(on))
+        };
         match state {
             "requested" if asked => {
-                row(
+                switch(
                     Button::Run(Op::Prepare),
-                    title,
                     tr_fmt!(
                         "{name} prosi o szyfrowanie. Włącz, żeby potwierdzić.",
                         "{name} asks to encrypt. Switch it on to confirm.",
                         "{name} möchte die Verschlüsselung aktivieren. Schalten Sie sie ein, um zuzustimmen."
                     ),
-                    LILAC,
-                    Some(false),
+                    notices::WARN,
+                    false,
                 );
+                // Web has no such row, but writes on while a request waits.
+                // Here writing waits with it, so there has to be a way out.
                 row(
                     Button::Disable,
                     tr!(
@@ -551,16 +538,15 @@ impl ChatScene {
                     None,
                 );
             }
-            "requested" => row(
+            "requested" => switch(
                 Button::Disable,
-                title,
                 tr_fmt!(
                     "Czeka, aż {name} potwierdzi.",
                     "Waiting for {name} to confirm.",
                     "Warten auf die Bestätigung von {name}."
                 ),
-                LILAC,
-                Some(true),
+                notices::WARN,
+                true,
             ),
             "on" => {
                 let date = c
@@ -581,7 +567,7 @@ impl ChatScene {
                     )
                     .into(),
                 };
-                row(Button::Disable, title, detail, MINT, Some(true));
+                switch(Button::Disable, detail, MINT, true);
                 if let Some(button) = p.compare_button(c) {
                     let (detail, tone) = if p.differs_from(c) {
                         (web!("e2ee.code.changed").into(), notices::WARN)
@@ -604,28 +590,33 @@ impl ChatScene {
                     row(button, web!("e2ee.code.title"), detail, tone, None);
                 }
             }
-            _ => row(
-                Button::Disable,
-                web!("e2ee.composer.allowPlaintext"),
-                tr!(
-                    "Szyfrowanie było tu włączone. Nowe wiadomości przeczyta serwer.",
-                    "Encryption was on here. The server will read new messages.",
-                    "Hier war Verschlüsselung an. Der Server liest neue Nachrichten."
-                )
-                .into(),
-                LILAC,
-                None,
+            // Off, whether or not it ever was on.
+            _ => switch(
+                Button::Run(Op::Prepare),
+                web!("e2ee.switch.off").into(),
+                DIM,
+                false,
             ),
         }
         rows
+    }
+    /// The message row is on screen: ready to write in, or behind a step's
+    /// card that has no use of the field itself.
+    pub(super) fn row_shown(&self) -> bool {
+        let p = &self.social;
+        self.dm_composing()
+            || p.security.is_some()
+                && !p.backup_input()
+                && p.conversation.is_some()
+                && !p.extra.open()
+                && p.writable()
     }
     /// Why the composer is not there, and the one action that helps, when
     /// the profile with its rows is not on screen.
     pub(super) fn composer_off(&self) -> Option<(String, Option<(Button, &'static str)>)> {
         let p = &self.social;
         let c = p.current()?;
-        if p.editable() || p.history && !encrypted(c) || p.security.is_some() || !self.talk_shown()
-        {
+        if p.writable() || p.history && !encrypted(c) || !self.talk_shown() {
             return None;
         }
         let name = c.peer.display_name.as_str();
@@ -672,14 +663,10 @@ impl ChatScene {
                 ),
                 None,
             ),
+            // As web, one button again: encryption was on here before.
             _ => (
-                tr!(
-                    "Szyfrowanie było tu włączone.",
-                    "Encryption was on here.",
-                    "Hier war Verschlüsselung an."
-                )
-                .into(),
-                action(Button::Disable, tr!("Zdecyduj", "Decide", "Entscheiden")),
+                String::new(),
+                Some((Button::Disable, web!("e2ee.composer.allowPlaintext"))),
             ),
         })
     }
@@ -689,7 +676,7 @@ impl ChatScene {
     pub(super) fn composer_off_lines(&self, width: u32) -> Vec<&'static str> {
         match self.composer_off() {
             Some((text, Some((_, t)))) if text.is_empty() => {
-                let room = width.saturating_sub(42 + 24);
+                let room = width.saturating_sub((NOTE_TEXT + NOTE_PAD) as u32 + 28);
                 if width_of(t) as u32 <= room {
                     vec![t]
                 } else {
@@ -699,9 +686,19 @@ impl ChatScene {
             _ => Vec::new(),
         }
     }
-    /// How much a wrapped note lifts the transcript above it.
+    /// How much more room the note takes than the row of the composer.
     pub(super) fn composer_off_lift(&self, width: u32) -> i32 {
-        self.composer_off_lines(width).len().saturating_sub(1) as i32 * NOTE_LINE
+        let Some((text, action)) = self.composer_off() else {
+            return 0;
+        };
+        let inside = if text.is_empty() {
+            32 + (self.composer_off_lines(width).len() as i32 - 1).max(0) * NOTE_LINE
+        } else {
+            let lines = note_lines(&text, action.as_ref().map(|a| a.1), width).len() as i32;
+            (21 * lines).max(if action.is_some() { 32 } else { 0 })
+        };
+        let under = if self.phone() { 12 } else { 20 };
+        inside + 26 + under - 58
     }
     /// The note in place of the composer and its button's rectangle.
     pub(super) fn composer_off_layout(&self) -> Option<(Rect, Option<Rect>)> {
@@ -709,16 +706,19 @@ impl ChatScene {
         let BoxArea {
             x, width, bottom, ..
         } = self.social_area();
-        let lift = self.composer_off_lift(width);
-        let note = Rect::new(x, bottom + 15, width, 42 + lift as u32);
+        let under = if self.phone() { 12 } else { 20 };
+        let height = self.composer_off_lift(width) + 58 - under;
+        let note = Rect::new(x, bottom + 15, width, height as u32);
         let button = action.map(|(_, t)| {
-            let w = width_of(t) + 24;
+            let w = width_of(t) + 28;
             if text.is_empty() {
                 // A note that is only a button puts it beside the lock.
-                let w = (w as u32).min(width.saturating_sub(42));
-                Rect::new(x + 36, bottom + 20, w, 32 + lift as u32)
+                let room = width as i32 - NOTE_TEXT - NOTE_PAD;
+                let w = w.min(room).max(0) as u32;
+                Rect::new(x + NOTE_TEXT, note.y + 13, w, note.height - 26)
             } else {
-                Rect::new(x + width as i32 - w - 6, bottom + 20, w as u32, 32)
+                let left = x + width as i32 - NOTE_PAD - w;
+                Rect::new(left, note.y + (height - 32) / 2, w as u32, 32)
             }
         });
         Some((note, button))
@@ -730,16 +730,20 @@ impl ChatScene {
         let Some((note, button)) = self.composer_off_layout() else {
             return;
         };
-        s.rounded(note, 12, FIELD);
+        s.rounded(note, 14, FIELD);
+        s.border(note, 14, 1, self.appearance.tones.line_subtle);
         // Centred beside a wrapped button, as the web's note centres it.
         let lock = note.y + (note.height as i32 - 16) / 2;
-        icon(s, "lock", note.x + 16, lock, 16, DIM);
-        let right = button.map_or(note.x + note.width as i32 - 12, |b| b.x - 8);
-        let y = note.y + centred_in(14, 14 * 145, note.height);
-        label(s, note.x + 42, y, right, &text, 14, BODY);
+        icon(s, "lock", note.x + NOTE_PAD, lock, 16, INK);
+        let lines = note_lines(&text, action.as_ref().map(|a| a.1), note.width);
+        let top = note.y + (note.height as i32 - 21 * lines.len() as i32) / 2;
+        for (i, line) in lines.iter().enumerate() {
+            let y = top + 21 * i as i32 + centred(13, 21);
+            draw(s, note.x + NOTE_TEXT, y, line, 13, INK);
+        }
         if let (Some(r), Some((b, t))) = (button, action) {
             let p = &self.social;
-            let hot = p.hover.as_ref() == Some(&b) || p.home.focus.as_ref() == Some(&b);
+            let hot = p.hover.as_ref() == Some(&b);
             let lines = self.composer_off_lines(note.width);
             if lines.len() > 1 {
                 friends::button(s, r, "", OVER, hot);
@@ -760,8 +764,23 @@ impl ChatScene {
             } else {
                 friends::button(s, r, t, OVER, hot);
             }
+            if p.home.focus.as_ref() == Some(&b) {
+                self.focus_ring(s, r, 8);
+            }
         }
     }
+}
+/// The note's border and padding, and where its words start past the lock.
+const NOTE_PAD: i32 = 17;
+const NOTE_TEXT: i32 = 41;
+/// The note's words beside its button, if it has both.
+fn note_lines(text: &str, action: Option<&str>, width: u32) -> Vec<String> {
+    if text.is_empty() {
+        return vec![];
+    }
+    let taken = action.map_or(0, |t| width_of(t) + 28 + 8);
+    let room = (width as i32 - NOTE_TEXT - NOTE_PAD - taken).max(40);
+    wrap(text, 13, room as u32).map(str::to_owned).collect()
 }
 /// The height of a line in a wrapped button label.
 const NOTE_LINE: i32 = 18;

@@ -91,6 +91,16 @@ impl ChatScene {
                 tree.push(Target::Read, window, node, false);
             }
         }
+        // A question about a person: what is asked and what it costs.
+        if p.security.is_none()
+            && let Some(q) = self.ask_question()
+        {
+            let mut node = Node::new(Role::Dialog);
+            node.set_label(q.title);
+            node.set_description(q.detail);
+            node.set_modal();
+            tree.push(Target::Read, window, node, false);
+        }
         // The time popover over the field is a modal dialog named by its
         // month, as on the web; its controls follow.
         if let (Some(when), Some(card)) = (self.dm_when(), self.dm_when_card()) {
@@ -206,7 +216,8 @@ impl ChatScene {
             }
         }
         // A note in place of the composer says why writing waits.
-        if let Some((text, _)) = self.composer_off()
+        if p.security.is_none()
+            && let Some((text, _)) = self.composer_off()
             && !text.is_empty()
             && let Some((r, _)) = self.composer_off_layout()
         {
@@ -334,7 +345,7 @@ impl ChatScene {
             return Some(label.to_owned());
         }
         Some(match b {
-            Button::Scrim | Button::Card | Button::Avatar(..) => return None,
+            Button::Scrim | Button::Card => return None,
             // Read as the server rail reads its footer.
             Button::Footer(c) => self.footer_words(*c)?.0,
             Button::Back | Button::HideProfile => web!("common.close").into(),
@@ -461,7 +472,7 @@ impl ChatScene {
         self.give_field_keys(b == Button::Input);
         let p = &mut self.social;
         match b {
-            Button::Scrim | Button::Card | Button::Avatar(..) => return false,
+            Button::Scrim | Button::Card => return false,
             Button::When(spot) => {
                 if let Some(when) = p.later.when.as_deref_mut() {
                     when.focus = spot;

@@ -684,6 +684,7 @@ macro_rules! web {
     ("e2ee.safety.title") => { tr!("Kod bezpieczeństwa", "Safety code", "Sicherheitscode") };
     ("e2ee.sealed.enterPin") => { tr!("Odblokuj", "Unlock", "Entsperren") };
     ("e2ee.sealed.lost") => { tr!("Zaszyfrowano kluczami, których to urządzenie nie ma i już nie dostanie.", "Encrypted with keys this device does not have and can no longer get.", "Verschlüsselt mit Schlüsseln hat dieses Gerät nicht und kann nicht mehr erhalten.") };
+    ("e2ee.sealed.noBackup") => { tr!("Kopia kluczy została usunięta, więc tej historii nie odczytasz na tym urządzeniu.", "The key backup was deleted, so this history cannot be read on this device.", "Die Schlüsselsicherung wurde gelöscht, so dass dieser Verlauf auf diesem Gerät nicht gelesen werden kann.") };
     ("e2ee.sealed.pin") => { tr!("Odblokuj klucz konta na tym urządzeniu, żeby odczytać te wiadomości.", "Unlock your account key on this device to read these messages.", "Entsperren Sie den Kontoschlüssel auf diesem Gerät, um diese Nachrichten zu lesen.") };
     ("e2ee.settings.change") => { tr!("Wygeneruj kod zastępczy", "Generate replacement code", "Ersatzcode erstellen") };
     ("e2ee.settings.conversations") => { tr!("Szyfrowane rozmowy", "Encrypted conversations", "Verschlüsselte Gespräche") };
@@ -706,6 +707,7 @@ macro_rules! web {
     ("e2ee.setup.done") => { tr!("Aktywuj kod", "Activate code", "Code aktivieren") };
     ("e2ee.setup.title") => { tr!("Zapisz kod odzyskiwania", "Save your recovery code", "Wiederherstellungscode sichern") };
     ("e2ee.setup.working") => { tr!("Szyfruję klucze…", "Encrypting the keys…", "Die Schlüssel verschlüsseln...") };
+    ("e2ee.switch.failed") => { tr!("Nie udało się zmienić szyfrowania. Spróbuj ponownie.", "Encryption could not be changed. Try again.", "Die Verschlüsselung konnte nicht geändert werden. Versuchen Sie es noch einmal.") };
     ("e2ee.switch.off") => { tr!("Włączy się, gdy potwierdzicie je oboje. Wcześniejsze wiadomości zostaną niezaszyfrowane.", "It starts once you have both confirmed it. Earlier messages stay unencrypted.", "Die Verschlüsselung beginnt, sobald Sie beide zugestimmt haben. Frühere Nachrichten bleiben unverschlüsselt.") };
     ("e2ee.switch.title") => { tr!("Szyfrowanie end-to-end", "End-to-end encryption", "Ende-zu-Ende-Verschlüsselung") };
     ("e2ee.unlock.detail") => { tr!("Wpisz zapisany kod odzyskiwania, żeby odblokować historię na tym urządzeniu.", "Enter your saved recovery code to unlock your history on this device.", "Geben Sie Ihren gesicherten Wiederherstellungscode ein, um den Verlauf auf diesem Gerät zu entsperren.") };

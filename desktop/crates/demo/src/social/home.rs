@@ -197,11 +197,7 @@ impl Panel {
 impl ChatScene {
     pub(super) fn side_width(&self) -> i32 {
         // The web's rail stops being a drawer at 768 px, on both sides.
-        if self.geometry.w >= 768 && self.social.security.is_none() {
-            SIDE
-        } else {
-            0
-        }
+        if self.geometry.w >= 768 { SIDE } else { 0 }
     }
     pub(super) fn profile_width(&self) -> i32 {
         if self.column_open() { panel::COLUMN } else { 0 }
@@ -217,11 +213,7 @@ impl ChatScene {
         } else {
             self.social.home.profile.is_some()
         };
-        self.profile_width() == 0 && shown && !self.cinema_here() && self.social.security.is_none()
-    }
-    pub(super) fn social_avatar(&self, s: &mut Surface, x: i32, y: i32, size: u32, u: &User) {
-        let at = Rect::new(x, y, size, size);
-        self.person_face(s, at, &u.id, Some(&u.presence), PANEL)
+        self.profile_width() == 0 && shown && !self.cinema_here()
     }
     /// What a press at the pointer would land on.
     pub(super) fn under_pointer(&self) -> Option<Button> {
@@ -452,13 +444,13 @@ impl ChatScene {
     /// Paints a button of the rail or of the servers' column. False leaves it
     /// to the room.
     pub(super) fn nav_button(&self, s: &mut Surface, b: &Button, r: Rect) -> bool {
-        self.social.security.is_none() && self.dm_rail_shown() && self.rail_button(s, b, r)
+        self.dm_rail_shown() && self.rail_button(s, b, r)
     }
     /// Under 768 px both columns are one drawer over the room. The rail
     /// comes out from under the servers, so the two travel different ways in
     /// the same time. Ask every frame, open or not: it leaves as it came.
     pub(super) fn draw_rail_drawer(&self, s: &mut Surface) {
-        if !self.phone() || self.social.security.is_some() {
+        if !self.phone() {
             return;
         }
         let away = if self.rail_only() { 0f32 } else { 1. };

@@ -169,7 +169,7 @@ mod tests {
         scene.social.home.drawer = true;
         assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));
         scene.social.home.drawer = false;
-        scene.social.security = Some(Security::Enable);
+        scene.social.security = Some(Security::Unlock);
         assert_eq!(scene.incoming(arrival("m31")), Some("dm".into()));
         scene.social.security = None;
         scene.gallery(vec![("/a.png".into(), "a".into())], "/a.png");
