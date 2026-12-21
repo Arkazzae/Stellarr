@@ -662,6 +662,60 @@ fn channel_menu_drops_items_that_lost_their_permission() {
 }
 
 #[test]
+fn a_quiet_mute_takes_its_answer_before_the_sheet_reads() {
+    use crate::chat_ops::sheet::{Pane, Scope};
+    use menu::Item::*;
+    use stellarr_client::chat_ops::ResultView;
+    let mut s = scene();
+    open_menu(&mut s, Channel(1));
+    s.activate(RailMenu(index_of(&s, Mute(false))));
+    assert!(s.take_action().is_some());
+    open_menu(&mut s, Channel(1));
+    s.activate(RailMenu(index_of(&s, Settings)));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    // Answers arrive in the order asked: the rail's mute, then the sheet.
+    let room = s.shell.navigation.as_ref().unwrap().layout.rooms[2].clone();
+    let view = admin::notices::View {
+        defaults: None,
+        channels: vec![(room, true)],
+    };
+    s.chat_result(0, ResultView::Admin(admin::Panel::Notices(view)));
+    assert!(s.shell.rail_quiet.is_none() && s.shell.muted.contains("two"));
+    let context = admin::Context {
+        menu: stellarr_client::from_json(
+            r#"{"server":{"iconUrl":null,"id":"s","name":"Test","description":"","isPublic":false},
+            "channels":[{"sectionId":"b","id":"two","name":"two","topic":"","kind":"text"}],
+            "sections":[{"id":"b","name":"b"}],"permissions":[],"user":{"id":"ja"}}"#,
+        ),
+        roles: vec![],
+        members: vec![],
+        invites: None,
+        bans: None,
+        audit: None,
+        emoji: None,
+        board: None,
+        paces: vec![],
+    };
+    s.chat_result(0, ResultView::Admin(admin::Panel::Sheet(Box::new(context))));
+    // The sheet kept its own answer and goes on to read the channel's mute.
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::Channel("two".into()), Pane::Alerts))
+    );
+    s.event(Event::Move(2, 2), 0);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(
+            0,
+            Op::Admin(Request::Notices(admin::notices::Source::Personal, None))
+        ))
+    ));
+}
+
+#[test]
 fn channel_menu_settings_open_the_channel_sheet() {
     use crate::chat_ops::sheet::{Pane, Scope};
     use menu::Item::*;
