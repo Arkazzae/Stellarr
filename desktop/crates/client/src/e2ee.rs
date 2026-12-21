@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 const LOCKED: &str = "Zmiana kluczy. Sprawdź zabezpieczenia rozmowy.";
 const BACKUP: &str = "Potrzebna kopia klucza E2EE w wersji 2.";
 const FAILED: &str = "Nie można otworzyć kopii. Sprawdź kod odzyskiwania.";
-const CHANGED: &str = "Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.";
+const CHANGED: &str = crate::encryption::CODE_CHANGED;
 const CODE: &str = "Wpisz kod odzyskiwania.";
 type Bytes = Zeroizing<Vec<u8>>;
 
@@ -618,14 +618,33 @@ impl Vault {
                 .map(|n| n.min(u64::from(u32::MAX)) as u32),
         })
     }
-    /// The safety code confirmed for this person on this device, if any.
-    pub fn verification(&self, peer: &str) -> Option<String> {
-        self.locker.trust.verification(peer).map(Into::into)
+    /// What this device keeps about this person's safety code.
+    pub fn verification(&self, peer: &str) -> crate::encryption::Verification {
+        use crate::encryption::Verification;
+        match self.locker.trust.verification(peer) {
+            None => Verification::Unverified,
+            Some(v) => match &v.code {
+                Some(code) => Verification::Confirmed {
+                    code: code.clone(),
+                    at: v.at.clone(),
+                },
+                None => Verification::Differs,
+            },
+        }
     }
-    /// Forgets the confirmed code, as the web does when the codes differ.
-    pub fn unverify(&mut self, peer: &str) {
-        self.pins.remove(peer);
-        self.locker.trust.unverify(peer);
+    /// The person says the codes differ. As on the web, sends and new
+    /// encrypted calls with them are refused, here and after a restart,
+    /// until the code is compared and confirmed again. Messages already
+    /// open stay readable and a call under way goes on.
+    pub fn differ(&mut self, peer: &str) {
+        self.locker.trust.differ(peer);
+        if self.active.as_ref().is_some_and(|e| e.peer == peer) {
+            // Unannounced, so the call and transfers under way keep going.
+            self.calls.send_if_modified(|keys| {
+                *keys = None;
+                false
+            });
+        }
     }
     pub fn safety(&self, id: &str) -> ResultWire<String> {
         let epoch = self
@@ -668,6 +687,14 @@ impl Vault {
             }
             self.remember(peer, pin.clone(), &keys);
             self.locker.trust.verify(peer, &pin);
+            // Calls with the open conversation may start again.
+            if let Some(active) = self.active.as_ref().filter(|e| e.peer == peer) {
+                let active = std::sync::Arc::downgrade(active);
+                self.calls.send_if_modified(|keys| {
+                    *keys = Some(active);
+                    false
+                });
+            }
         }
         Ok(pin)
     }
@@ -764,7 +791,17 @@ impl Vault {
         }
     }
     pub fn sender(&self) -> ResultWire<std::sync::Arc<Epoch>> {
-        self.active.clone().ok_or(LOCKED)
+        let epoch = self.active.clone().ok_or(LOCKED)?;
+        // As the web's send path: a kept verification must still match the
+        // code the conversation was opened with. Codes said to differ never do.
+        let changed = match self.pins.get(&epoch.peer) {
+            Some(pin) => self.locker.trust.changed(&epoch.peer, pin),
+            None => self.locker.trust.verification(&epoch.peer).is_some(),
+        };
+        if changed {
+            return Err(CHANGED);
+        }
+        Ok(epoch)
     }
     // A transfer must not outlive a lock or use a replacement key, even
     // when the user unlocks the same conversation again.

@@ -581,12 +581,36 @@ async fn exercise(encrypted: bool) {
             View::Error(_)
         ));
         assert!(matches!(
-            submit(Op::Review(id.clone(), peer.clone(), Some(pin))).await,
+            submit(Op::Review(id.clone(), peer.clone(), Some(pin.clone()))).await,
             View::Reviewed(_, true)
         ));
         assert!(matches!(
             submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await,
             View::Unlocked(..)
+        ));
+        // Codes said to differ refuse sends until the code is confirmed again.
+        use stellarr_client::encryption::{CODE_CHANGED, Verification};
+        let differ = submit(Op::Differ(peer.clone())).await;
+        assert!(
+            matches!(differ, View::Verification(ref p, Verification::Differs) if p == &peer),
+            "{differ:?}"
+        );
+        let refused = submit(Op::Sealed {
+            conversation: id.clone(),
+            peer: peer.clone(),
+            text: "refused".into(),
+            key: new_message_id(),
+            paths: vec![],
+        })
+        .await;
+        assert!(matches!(refused, View::Error(CODE_CHANGED)), "{refused:?}");
+        assert!(matches!(
+            submit(Op::Review(id.clone(), peer.clone(), Some(pin.clone()))).await,
+            View::Reviewed(_, true)
+        ));
+        assert!(matches!(
+            submit(Op::Verification(peer.clone())).await,
+            View::Verification(_, Verification::Confirmed { code: ref kept, .. }) if kept == &pin
         ));
         assert!(matches!(
             submit(Op::Sealed {

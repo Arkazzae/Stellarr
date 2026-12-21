@@ -146,12 +146,13 @@ pub enum Op {
     /// Whether the backup is a PIN backup and the unlock attempts left.
     /// Answers with `View::BackupState`.
     BackupState,
-    /// The safety code confirmed for a person on this device. Answers with
+    /// What this device keeps about a person's safety code. Answers with
     /// `View::Verification`. `Review` with a code confirms one.
     Verification(String),
-    /// Forgets the confirmed code for a person. Answers with
-    /// `View::Verification(peer, None)`.
-    Unverify(String),
+    /// The person says the safety codes differ. Kept on this device; sends
+    /// and new encrypted calls with them are refused until `Review` confirms
+    /// a code again. Answers with `View::Verification`.
+    Differ(String),
     Setup(Secret),
     Enable(String, bool),
     Disable(String, String, Option<Encryption>),
@@ -223,8 +224,8 @@ pub enum View {
     Marked(String),
     Encryption(crate::encryption::Report),
     BackupState(crate::encryption::Backup),
-    /// A person and the safety code confirmed for them on this device.
-    Verification(String, Option<String>),
+    /// A person and what this device keeps about their safety code.
+    Verification(String, crate::encryption::Verification),
     Error(&'static str),
 }
 
@@ -641,13 +642,14 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         }
         Op::Verification(peer) => {
             identifier(&peer)?;
-            let code = vault.verification(&peer);
-            return Ok(View::Verification(peer, code));
+            let kept = vault.verification(&peer);
+            return Ok(View::Verification(peer, kept));
         }
-        Op::Unverify(peer) => {
+        Op::Differ(peer) => {
             identifier(&peer)?;
-            vault.unverify(&peer);
-            return Ok(View::Verification(peer, None));
+            vault.differ(&peer);
+            let kept = vault.verification(&peer);
+            return Ok(View::Verification(peer, kept));
         }
         Op::Disable(id, peer, expected) => {
             // Bind the confirmation to this conversation and peer. An

@@ -467,7 +467,8 @@ pub(super) struct Trust {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Verified {
-    pub(super) code: String,
+    /// None once the codes were said to differ, as the web stores it.
+    pub(super) code: Option<String>,
     pub(super) previous: Vec<String>,
     pub(super) at: String,
 }
@@ -502,7 +503,7 @@ impl Trust {
         self.version == 1
             && self.verified.iter().all(|(peer, v)| {
                 http::valid_id(peer)
-                    && safety_code(&v.code)
+                    && v.code.as_deref().is_none_or(safety_code)
                     && v.previous.len() <= KNOWN
                     && v.previous.iter().all(|c| safety_code(c))
                     && v.at.len() <= 64
@@ -536,30 +537,42 @@ impl Trust {
         true
     }
 
-    /// A confirmed code that no longer matches must be compared again.
+    /// A confirmed code that no longer matches must be compared again. Codes
+    /// said to differ never match.
     pub(super) fn changed(&self, peer: &str, code: &str) -> bool {
-        self.verified.get(peer).is_some_and(|v| v.code != code)
+        self.verified
+            .get(peer)
+            .is_some_and(|v| v.code.as_deref() != Some(code))
     }
 
     pub(super) fn verify(&mut self, peer: &str, code: &str) {
-        let mut previous = self
-            .verified
-            .remove(peer)
-            .map(|v| {
-                let mut list = v.previous;
-                list.push(v.code);
-                list
-            })
-            .unwrap_or_default();
-        previous.retain(|c| c != code);
-        previous.dedup();
+        self.record(peer, Some(code));
+    }
+
+    /// The codes differ: kept like a confirmation, so the block outlives a
+    /// restart until the code is compared and confirmed again.
+    pub(super) fn differ(&mut self, peer: &str) {
+        self.record(peer, None);
+    }
+
+    // As the web: the code it replaces joins the earlier ones.
+    fn record(&mut self, peer: &str, code: Option<&str>) {
+        let mut previous = Vec::new();
+        if let Some(old) = self.verified.remove(peer) {
+            for c in old.previous.into_iter().chain(old.code) {
+                if !previous.contains(&c) {
+                    previous.push(c);
+                }
+            }
+        }
+        previous.retain(|c| Some(c.as_str()) != code);
         if previous.len() > KNOWN {
             previous.drain(..previous.len() - KNOWN);
         }
         self.verified.insert(
             peer.into(),
             Verified {
-                code: code.into(),
+                code: code.map(Into::into),
                 previous,
                 at: jiff::Timestamp::now().to_string(),
             },
@@ -567,16 +580,8 @@ impl Trust {
         self.save();
     }
 
-    /// The code confirmed for this person, if any.
-    pub(super) fn verification(&self, peer: &str) -> Option<&str> {
-        self.verified.get(peer).map(|v| v.code.as_str())
-    }
-
-    /// Forgets a confirmation; unlocking no longer waits for a comparison.
-    pub(super) fn unverify(&mut self, peer: &str) {
-        if self.verified.remove(peer).is_some() {
-            self.save();
-        }
+    pub(super) fn verification(&self, peer: &str) -> Option<&Verified> {
+        self.verified.get(peer)
     }
 
     pub(super) fn known(&self, peer: &str) -> &[Value] {

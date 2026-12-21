@@ -58,6 +58,25 @@ pub const WRONG_CODE: &str = "Błędny kod odzyskiwania.";
 /// The last wrong attempt deleted the backup; only new keys help.
 pub const BACKUP_DELETED: &str = "Po dziesięciu błędnych próbach kopia klucza została usunięta. Na odblokowanym urządzeniu możesz utworzyć nową kopię.";
 
+/// A send, encrypted call or unlock refused because the safety code changed
+/// or was said to differ. Compare the code and confirm it again first.
+pub const CODE_CHANGED: &str = "Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.";
+
+/// What this device keeps about a person's safety code, as the web keeps
+/// its verifications.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verification {
+    /// Never compared on this device.
+    Unverified,
+    /// Compared and confirmed: the code as five-digit groups joined by
+    /// spaces, and when, as an RFC 3339 time. A different code shown now
+    /// means the keys changed since.
+    Confirmed { code: String, at: String },
+    /// The codes were said to differ. Sends and new encrypted calls are
+    /// refused with [`CODE_CHANGED`] until the code is confirmed again.
+    Differs,
+}
+
 /// Where this device keeps the account key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keeping {
