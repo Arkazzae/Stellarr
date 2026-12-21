@@ -35,6 +35,7 @@ const INK_SLOT: usize = 4;
 const BODY_SLOT: usize = 5;
 const BRAND_SLOT: usize = 7;
 const OVER_SLOT: usize = 10;
+const CANVAS_SLOT: usize = 13;
 fn launcher_control(c: Option<Control>) -> bool {
     matches!(c, Some(Directory | Launch(_)))
 }
@@ -43,9 +44,14 @@ impl ChatScene {
     fn tone(&self, slot: usize) -> Color {
         self.appearance.colors[slot]
     }
-    /// `--accent-edge`: the accent mixed 40% toward black.
+    /// `--accent-edge`: the accent 40% toward black in oklab, about half its
+    /// sRGB value.
     pub(in crate::shell) fn accent_edge(&self) -> Color {
-        mix(self.tone(BRAND_SLOT), Color::rgb(0, 0, 0), 40)
+        mix(self.tone(BRAND_SLOT), Color::rgb(0, 0, 0), 52)
+    }
+    /// `--accent-soft` over the column: the accent at 14% on the canvas.
+    fn accent_soft(&self) -> Color {
+        mix(self.tone(CANVAS_SLOT), self.tone(BRAND_SLOT), 14)
     }
     /// `--rail-edge`: the raised surface mixed 30% toward a strong line.
     pub(in crate::shell) fn rail_edge(&self) -> Color {
@@ -112,6 +118,7 @@ impl ChatScene {
         self.shell.launcher.shut = true;
         self.shell.launcher.pinned = false;
         self.shell.drawer = false;
+        self.focus.focused = Some(Directory);
         match k {
             0 => self.open_server_create(),
             1 => self.open_server_discovery(),
@@ -178,7 +185,7 @@ impl ChatScene {
             s.rounded(Rect::new(r.x, r.y + 3, 46, 46), radius, edge);
         }
         let fill = if on {
-            SOFT
+            self.accent_soft()
         } else if hover || open {
             OVER
         } else {
@@ -189,10 +196,12 @@ impl ChatScene {
             s.rounded(Rect::new(-3, r.y + 8, 7, 30), 3, BRAND);
         }
     }
+    /// `.srv-badge`: a 20 px content box with 5 px padding and a 2 px canvas
+    /// ring, two pixels past the tile's lower right corner.
     fn badge(s: &mut Surface, r: Rect, value: &str) {
-        let w = (heavy_width(value, 11) + 10).max(20);
-        let x = r.x + 48 - w as i32;
-        let y = r.y + 28;
+        let w = heavy_width(value, 11).max(20) + 10;
+        let x = r.x + 46 - w as i32;
+        let y = r.y + 26;
         s.rounded(Rect::new(x - 2, y - 2, w + 4, 24), 12, CANVAS);
         s.rounded(Rect::new(x, y, w, 20), 10, BRAND);
         draw_heavy(
@@ -324,7 +333,8 @@ impl ChatScene {
         let h = if hint.is_some() { 46 } else { 30 };
         let top = r.y + 23 - h / 2;
         let x = self.geometry.servers.width as i32 + 6;
-        let card = Rect::new(x, top, w.min(320), h as u32);
+        let room = (self.geometry.w as i32 - x - 6).max(0) as u32;
+        let card = Rect::new(x, top, w.min(320).min(room), h as u32);
         s.rounded(
             Rect::new(card.x, card.y + 4, card.width, card.height),
             8,

@@ -412,6 +412,7 @@ fn rail_preview() {
                 .1;
             s.event(Event::Move(r.x + 20, r.y + 20), 0);
             s.tick(1000);
+            s.tick(2000);
             shot(&s, &dir, name);
         }
     }
