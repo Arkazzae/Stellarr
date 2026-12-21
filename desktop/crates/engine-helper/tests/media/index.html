@@ -6,6 +6,9 @@
 <style>
   body { margin: 0; background: #20203a; color: #fff; font: 14px sans-serif; overflow: hidden }
   button { position: absolute; top: 20px; width: 100px; height: 40px }
+  .second { top: 80px }
+  #room { position: absolute; left: 20px; top: 140px; width: 400px; height: 300px; overflow: hidden; background: #303058 }
+  #room div { width: 160px; height: 120px; margin: 0 0 20px 40px }
 </style>
 </head>
 <body>
@@ -14,6 +17,11 @@
 <button id="stop" style="left:260px">stop</button>
 <button id="hurry" style="left:380px">hurry</button>
 <button id="raw" style="left:500px">getUserMedia</button>
+<button id="tiles" style="left:620px">tiles</button>
+<button id="scroll" class="second" style="left:20px">scroll</button>
+<button id="edge" class="second" style="left:140px">edge</button>
+<button id="full" class="second" style="left:260px">full</button>
+<div id="room"><div id="ola"></div><div id="me"></div><div id="below"></div></div>
 <script type="module">
   // Every finding goes to the console as one line: "media <what> <json>".
   const log = (what, value = "") => console.log("media " + what + " " + JSON.stringify(value));
@@ -42,6 +50,21 @@
   el("level").onclick = () => use("microphoneLevel");
   el("camera").onclick = () => use("cameraTile");
   el("stop").onclick = () => { for (const device of Object.values(open)) device.stop(); log("stopped"); };
+
+  // Places for cameras, one of them for a name no one can have.
+  let mounts = [];
+  el("tiles").onclick = () => {
+    if (mounts.length) for (const remove of mounts.splice(0)) remove();
+    else mounts = ["ola", "me", "no one"].map((who, i) => media.cameraTile.mount(who, el("room").children[i]));
+    log("tiles", mounts.length);
+  };
+  el("scroll").onclick = () => { el("room").scrollTop = el("room").scrollTop ? 0 : 50; log("scroll", el("room").scrollTop); };
+  el("edge").onclick = () => { el("room").style.left = el("room").style.left ? "" : "-100px"; log("edge"); };
+  el("full").onclick = async () => {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+    log("full", !!document.fullscreenElement);
+  };
 
   // Neither device itself is ever the page's, whatever the person allowed.
   el("raw").onclick = async () => {

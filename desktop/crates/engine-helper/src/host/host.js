@@ -9,6 +9,7 @@ import { bindMediaHost } from "./sdk/host/media-host.js";
 import { fileTransferLimits } from "./sdk/host/shared-files.js";
 import { fileCodes, fileError } from "./sdk/media.js";
 import { bridge } from "./bridge.js";
+import { cameraTiles } from "./tiles.js";
 
 // Failures of this page reach the app's log through the console.
 addEventListener("error", event => console.error("host: " + event.message));
@@ -123,7 +124,7 @@ const gifs = {
 let media;
 try {
   media = bindMediaHost({ frame, origin: "null", nonce, embedHosts, title: config.title, permissions, volume,
-    language: () => config.locale, overlay: document.body, ask,
+    language: () => config.locale, overlay: document.body, ask, camera: cameraTiles,
     files: offersFiles ? files : undefined, gifs: offersGifs ? gifs : undefined });
 } catch (error) {
   console.error("media host: " + (error?.message ?? error));

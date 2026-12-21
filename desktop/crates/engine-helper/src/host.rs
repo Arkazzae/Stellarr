@@ -40,6 +40,7 @@ fn file(path: &str) -> Option<(&'static str, &'static str)> {
         "index.html" => ("text/html", include_str!("host/index.html")),
         "host.js" => (JS, include_str!("host/host.js")),
         "bridge.js" => (JS, include_str!("host/bridge.js")),
+        "tiles.js" => (JS, include_str!("host/tiles.js")),
         "sdk/host/frame.js" => (JS, include_str!("../../../../sdk/host/frame.js")),
         "sdk/host/media-host.js" => (JS, include_str!("../../../../sdk/host/media-host.js")),
         "sdk/host/devices.js" => (JS, include_str!("host/devices.js")),
