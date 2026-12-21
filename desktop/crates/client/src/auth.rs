@@ -1,5 +1,7 @@
 //! No cookie jar. A pre-authentication cookie is confined to the challenge
 //! endpoints, and only the final session is handed to the chat worker.
+#[cfg(test)]
+mod handoff_tests;
 pub(super) mod passkey;
 mod qr;
 use crate::{Command, Event, INVALID, NETWORK, Output, ResultWire, http, social::Secret};
@@ -40,36 +42,69 @@ pub(super) fn cookie(response: &Response, origin: &str, kind: &str) -> Option<He
 struct Started {
     request_id: String,
     secret: String,
-    verification_url: String,
+}
+
+/// Whether `path` is a provider's sign-in route on this instance, as
+/// `/api/auth/oidc` names them: the first provider's or a named one's.
+pub(crate) fn login_route(path: &str) -> bool {
+    path == "/api/auth/oidc/login"
+        || path
+            .strip_prefix("/api/auth/oidc/")
+            .and_then(|s| s.strip_suffix("/login"))
+            .is_some_and(|id| {
+                (1..=64).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
 }
 
 impl Started {
-    // Match the exact relative approval route built by desktop_login/start.rs.
-    // Never pass a server-provided absolute URL or arbitrary query to the OS.
-    fn address(&self, origin: &str) -> ResultWire<String> {
+    /// The address the browser opens: the chosen provider's sign-in, which
+    /// comes back to this request's approval page. It is built here from the
+    /// request id alone, never taken from the server, and the secret stays
+    /// in the app.
+    fn address(&self, origin: &str, login: &str) -> ResultWire<String> {
         let id = uuid::Uuid::parse_str(&self.request_id).map_err(|_| INVALID)?;
-        let suffix = format!("?returnUrl=%2Fapi%2Fauth%2Fdesktop%2Fbrowser%2Fverify%2F{id}");
-        let path = self.verification_url.strip_suffix(&suffix).ok_or(INVALID)?;
-        let provider = path
-            .strip_prefix("/api/auth/oidc/")
-            .and_then(|s| s.strip_suffix("/login"));
-        if self.secret.is_empty()
-            || self.secret.len() > 512
-            || !(matches!(path, "/login" | "/api/auth/oidc/login")
-                || provider.is_some_and(|s| {
-                    !s.is_empty()
-                        && s.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                }))
-        {
+        if !login_route(login) || !(16..=512).contains(&self.secret.len()) {
             return Err(INVALID);
         }
-        Ok(format!("{origin}{}", self.verification_url))
+        Ok(format!(
+            "{origin}{login}?returnUrl=%2Fapi%2Fauth%2Fdesktop%2Fbrowser%2Fverify%2F{}",
+            id.hyphenated()
+        ))
     }
 }
 
-pub(super) async fn browser(client: &Client, origin: &str, out: &Output) -> ResultWire<Response> {
+/// How often the app asks whether the browser approved, and how long it
+/// waits: the server keeps a request for two minutes.
+const POLL: Duration = if cfg!(test) {
+    Duration::from_millis(20)
+} else {
+    Duration::from_secs(2)
+};
+const HANDOFF: Duration = Duration::from_secs(120);
+
+/// Signs in through one of the instance's providers in the system browser,
+/// with the API's desktop handoff. The app asks for a request and keeps its
+/// secret, opens the provider's sign-in at `login`, which comes back to the
+/// request's approval page, and trades the approved request for a session of
+/// its own. The browser never learns the secret, and the app never sees the
+/// browser's cookie. The provider round trip itself, with its state, nonce
+/// and PKCE, is between the API and the provider.
+///
+/// `Enroll::Cancel`, or the app dropping the worker, stops the wait.
+pub(super) async fn browser(
+    client: &Client,
+    origin: &str,
+    login: &str,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<Response> {
     const EXPIRED: &str = "Link wygasł. Rozpocznij logowanie ponownie.";
+    if !login_route(login) {
+        return Err(INVALID);
+    }
     let base = format!("{origin}/api/auth/desktop/browser");
     let response = client
         .post(format!("{base}/start"))
@@ -81,11 +116,13 @@ pub(super) async fn browser(client: &Client, origin: &str, out: &Output) -> Resu
     }
     http::status(response.status().as_u16())?;
     let started: Started = http::decode(response).await?;
-    out.emit(Event::Browser(started.address(origin)?)).await;
-    let body = json!({"requestId": started.request_id,"secret":started.secret});
-    timeout(Duration::from_secs(120), async {
+    let address = started.address(origin, login)?;
+    let body =
+        json!({"requestId": started.request_id, "secret": Secret::new(started.secret).reveal()});
+    out.emit(Event::Browser(address)).await;
+    let exchange = async {
         loop {
-            sleep(Duration::from_secs(2)).await;
+            sleep(POLL).await;
             let response = client
                 .post(format!("{base}/exchange"))
                 .json(&body)
@@ -103,9 +140,82 @@ pub(super) async fn browser(client: &Client, origin: &str, out: &Output) -> Resu
                 }
             }
         }
+    };
+    let cancel = async {
+        loop {
+            match rx.recv().await {
+                None | Some(Command::Enroll(Enroll::Cancel)) => {
+                    return Err(crate::chat_ops::security::say::CANCELLED);
+                }
+                Some(_) => {}
+            }
+        }
+    };
+    timeout(HANDOFF, async {
+        tokio::select! {
+            result = exchange => result,
+            result = cancel => result,
+        }
     })
     .await
     .map_err(|_| EXPIRED)?
+}
+
+/// A fresh sign-in through the provider `provider` for a change in the
+/// security settings: the same handoff as signing in. The new session must
+/// be this account's; one of another account is signed out again and
+/// refused. The session it replaces is signed out, since nothing holds it
+/// any more.
+async fn again(
+    api: &http::Api,
+    provider: &str,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &Output,
+) -> ResultWire<HeaderValue> {
+    use crate::chat_ops::security::say;
+    #[derive(Deserialize)]
+    struct Who {
+        id: String,
+    }
+    let offered: serde_json::Value =
+        http::read(api.client.get(format!("{}/api/auth/oidc", api.origin))).await?;
+    let login = crate::entry::providers(&offered)
+        .into_iter()
+        .find(|p| p.id == provider)
+        .ok_or(say::PROVIDER_GONE)?
+        .login;
+    let reply = browser(&api.client, &api.origin, &login, rx, out).await?;
+    let mut fresh = api.clone();
+    fresh.cookie = cookie(&reply, &api.origin, "session").ok_or(INVALID)?;
+    let who = |api: &http::Api| {
+        http::read::<Who>(api.session(api.client.get(format!("{}/api/me", api.origin))))
+    };
+    let (was, now) = tokio::join!(who(api), who(&fresh));
+    let same = matches!((&was, &now), (Ok(a), Ok(b)) if a.id == b.id);
+    if !same {
+        let _ = fresh.logout().await;
+        was?;
+        now?;
+        return Err(say::OTHER_ACCOUNT);
+    }
+    let _ = api.logout().await;
+    Ok(fresh.cookie)
+}
+
+/// Which provider the person chose to confirm with, by its index among `n`.
+async fn provider_within(
+    rx: &mut mpsc::Receiver<Command>,
+    n: usize,
+    wait: Duration,
+) -> ResultWire<usize> {
+    use crate::chat_ops::security::say;
+    loop {
+        match timeout(wait, rx.recv()).await.map_err(|_| say::EXPIRED)? {
+            Some(Command::Enroll(Enroll::Provider(i))) if i < n => return Ok(i),
+            None | Some(Command::Enroll(Enroll::Cancel)) => return Err(say::CANCELLED),
+            _ => continue,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -293,6 +403,9 @@ pub enum Enroll {
     Password(Secret),
     /// The name the new method shows in the list, sent before its code or key.
     Name(String),
+    /// Confirm with a fresh sign-in at the provider at this index of
+    /// `Event::ProviderProof`.
+    Provider(usize),
 }
 
 #[derive(Deserialize)]
@@ -338,24 +451,33 @@ pub(crate) struct Outcome {
 
 /// Run one change, proving it is the account holder first when the server
 /// asks, in the web client's order: a second step when the account has one,
-/// else its password, else a fresh sign-in through the provider.
+/// else its password, else a fresh sign-in through one of its providers.
 pub(crate) async fn change_security(
     action: crate::chat_ops::security::Op,
     api: &http::Api,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> Outcome {
-    use crate::chat_ops::security::{Account, say};
+    use crate::chat_ops::security::{Account, Op, say};
     let mut api = api.clone();
     let mut cookie = None;
     let mut proof: Option<Secret> = None;
     let mut reverified = false;
+    let mut signed_in_again = false;
     loop {
         let result = match attempt(&action, proof.as_ref(), &api, rx, out).await {
             Ok(Some(session)) => {
+                let result = match &action {
+                    Op::Link(provider) => {
+                        let mut linked = api.clone();
+                        linked.cookie = session.clone();
+                        linked_now(&linked, provider).await
+                    }
+                    _ => Ok(action.done()),
+                };
                 return Outcome {
                     cookie: Some(session),
-                    result: Ok(action.done()),
+                    result,
                 };
             }
             Ok(None) => Ok(action.done()),
@@ -404,12 +526,59 @@ pub(crate) async fn change_security(
                     };
                 }
             }
-        } else {
-            return Outcome {
-                cookie,
-                result: Err(say::PROVIDER),
+        } else if !signed_in_again {
+            // web providerProof: the configured providers the account is
+            // linked to, the ones the server accepts that sign-in from.
+            signed_in_again = true;
+            let linked: Vec<_> = page
+                .identity_providers
+                .iter()
+                .filter(|p| {
+                    page.identities
+                        .iter()
+                        .any(|i| i.provider_id.as_deref() == Some(p.id.as_str()))
+                })
+                .collect();
+            out.emit(Event::ProviderProof(
+                linked.iter().map(|p| p.display_name.clone()).collect(),
+            ))
+            .await;
+            let fresh = match provider_within(rx, linked.len(), WAIT).await {
+                Ok(i) => again(&api, &linked[i].id, rx, out).await,
+                Err(error) => Err(error),
             };
+            match fresh {
+                Ok(session) => {
+                    api.cookie = session.clone();
+                    cookie = Some(session);
+                }
+                Err(error) => {
+                    return Outcome {
+                        cookie,
+                        result: Err(error),
+                    };
+                }
+            }
+        } else {
+            return Outcome { cookie, result };
         }
+    }
+}
+
+/// Whether the account now signs in through `provider`, read on the session
+/// a link came back with.
+async fn linked_now(api: &http::Api, provider: &str) -> ResultWire<&'static str> {
+    use crate::chat_ops::security::{Account, say};
+    let url = format!("{}/api/me/security", api.origin);
+    let page: Account = http::read(api.session(api.client.get(url))).await?;
+    if page
+        .identities
+        .iter()
+        .any(|i| i.provider_id.as_deref() == Some(provider))
+    {
+        Ok(say::LINKED)
+    } else {
+        Err(say::NOT_LINKED)
     }
 }
 
@@ -487,6 +656,11 @@ async fn attempt(
                 .map(|_| None);
         }
         Op::Reverify => return reverify(api, rx, out).await.map(Some),
+        // Linking in the system browser: the sign-in at the provider finds
+        // no account linked to the identity, and the web's page for that
+        // links it to the account that signs in there with its password.
+        // The app then holds the session that browser approved.
+        Op::Link(provider) => return again(api, provider, rx, out).await.map(Some),
         Op::Enroll => format!("{base}/mfa/enroll/start"),
         Op::RemoveMethod(id) if http::valid_id(id) => format!("{base}/mfa/{id}/remove"),
         Op::Regenerate => format!("{base}/recovery/regenerate"),
@@ -672,7 +846,12 @@ async fn finish(
 pub enum Access {
     Passkey,
     Password,
-    Browser,
+    /// Through the identity provider whose sign-in route is `login`, in the
+    /// system browser, then joining the server of an invite when there is one.
+    Provider {
+        login: String,
+        join: Option<String>,
+    },
     Register {
         email: String,
         display_name: String,
@@ -783,34 +962,47 @@ mod tests {
         assert_eq!(named("ż".repeat(80)).map(|n| n.chars().count()), Some(64));
     }
     #[test]
-    fn only_a_matching_local_approval_is_opened() {
+    fn the_approval_address_is_built_from_the_request_id_alone() {
         let id = crate::new_message_id();
-        let start = |url: String| Started {
-            request_id: id.clone(),
-            secret: "exchange-secret".into(),
-            verification_url: url,
+        let start = |request_id: &str, secret: &str| Started {
+            request_id: request_id.into(),
+            secret: secret.into(),
         };
-        let suffix = format!("?returnUrl=%2Fapi%2Fauth%2Fdesktop%2Fbrowser%2Fverify%2F{id}");
+        let secret = "exchange-secret-0123456789";
         let origin = "https://chat.example";
-        for path in [
-            "/login",
-            "/api/auth/oidc/login",
-            "/api/auth/oidc/work/login",
-        ] {
-            let url = start(format!("{path}{suffix}")).address(origin).unwrap();
-            assert_eq!(url, format!("{origin}{path}{suffix}"));
+        let suffix = format!("?returnUrl=%2Fapi%2Fauth%2Fdesktop%2Fbrowser%2Fverify%2F{id}");
+        for login in ["/api/auth/oidc/login", "/api/auth/oidc/work/login"] {
+            let url = start(&id, secret).address(origin, login).unwrap();
+            assert_eq!(url, format!("{origin}{login}{suffix}"));
+            assert!(!url.contains(secret));
         }
-        for path in [
-            "https://evil.example/login",
-            "//evil.example/login",
-            "/api/auth/oidc/../login",
-            "/api/auth/oidc/%2F/login",
-            "/login?secret=exchange-secret",
-            "/api/auth/oidc/a/b/login",
-        ] {
-            assert!(start(format!("{path}{suffix}")).address(origin).is_err());
+        // The same request id written another way still opens one form.
+        let braced = format!("{{{}}}", id.to_uppercase());
+        assert_eq!(
+            start(&braced, secret)
+                .address(origin, "/api/auth/oidc/login")
+                .unwrap(),
+            format!("{origin}/api/auth/oidc/login{suffix}")
+        );
+        for bad in ["", "../x", "0f8bcc00-f25f-4084-9a08-62e11f1fab2"] {
+            assert!(
+                start(bad, secret)
+                    .address(origin, "/api/auth/oidc/login")
+                    .is_err()
+            );
         }
-        assert!(start(format!("/login{suffix}x")).address(origin).is_err());
+        for short_or_long in ["short".to_owned(), "x".repeat(513)] {
+            assert!(
+                start(&id, &short_or_long)
+                    .address(origin, "/api/auth/oidc/login")
+                    .is_err()
+            );
+        }
+        assert!(!login_route(&format!(
+            "/api/auth/oidc/{}/login",
+            "a".repeat(65)
+        )));
+        assert!(login_route("/api/auth/oidc/a-1_b/login"));
     }
     #[test]
     fn reset_links_belong_to_the_chosen_instance() {

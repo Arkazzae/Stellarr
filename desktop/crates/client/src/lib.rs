@@ -150,6 +150,11 @@ pub enum Event {
     /// A change in the security settings needs the account's password; the
     /// text says why it is asked again. Answered with `Enroll::Password`.
     PasswordProof(Option<&'static str>),
+    /// A change needs a fresh sign-in, and the account has neither a password
+    /// nor a second step: the names of the providers it can sign in again
+    /// with, as web ProviderConfirmStep lists them. Answered with
+    /// `Enroll::Provider` or `Enroll::Cancel`.
+    ProviderProof(Vec<String>),
     ReducedMotion(bool),
     DeveloperMode(bool),
     Wallpaper(Option<images::Wallpaper>),
@@ -158,6 +163,8 @@ pub enum Event {
     Direct(social::Message),
     EmojiImages(images::emoji::Catalog),
     Image(String, u32, u32, Vec<u8>),
+    /// The address to open in the system browser: a provider's sign-in that
+    /// comes back to the desktop approval page.
     Browser(String),
     Challenge(Vec<Way>),
     ChallengeWithKey(Vec<Way>),
@@ -235,13 +242,6 @@ impl Client {
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, &'static str> {
         Self::connect(credentials, Access::Password, wake)
-    }
-
-    pub fn start_browser(
-        credentials: Credentials,
-        wake: impl Fn() + Send + 'static,
-    ) -> Result<Self, &'static str> {
-        Self::connect(credentials, Access::Browser, wake)
     }
 
     pub fn connect(

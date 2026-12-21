@@ -27,10 +27,57 @@ pub struct Facts {
     pub name: String,
     /// No account exists yet: the owner sets the instance up.
     pub setup: bool,
-    /// Provider names in the server's order. Desktop sign-in goes through the
-    /// browser, which offers the choice when there is more than one.
-    pub providers: Vec<String>,
+    /// The identity providers in the server's order, as the web sign-in
+    /// page offers them: one button each.
+    pub providers: Vec<SignInProvider>,
     pub passkey: bool,
+}
+
+/// One identity provider of the instance, as web `SignInProvider`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignInProvider {
+    pub id: String,
+    pub name: String,
+    /// The provider's sign-in route on this instance, checked to be one:
+    /// `/api/auth/oidc/login` or `/api/auth/oidc/<id>/login`.
+    pub login: String,
+    /// The owner lets it create accounts for people with an invite.
+    pub sign_up: bool,
+}
+
+impl SignInProvider {
+    /// The address that makes an account through this provider in the
+    /// browser, as the web registration page links it. The browser keeps
+    /// the identity, so the account is made there.
+    pub fn sign_up_url(&self, origin: &str) -> String {
+        format!(
+            "{origin}{}?returnUrl=%2Fregister%3Fwith%3Dprovider",
+            self.login
+        )
+    }
+}
+
+/// The providers `/api/auth/oidc` lists, in its order. One that does not
+/// name its own sign-in route on this instance is left out.
+pub(crate) fn providers(oidc: &Value) -> Vec<SignInProvider> {
+    if oidc["enabled"] != true {
+        return Vec::new();
+    }
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    oidc["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let login = text(&p["loginUrl"]).filter(|l| crate::auth::login_route(l))?;
+            Some(SignInProvider {
+                id: text(&p["id"]).filter(|id| !id.is_empty())?,
+                name: text(&p["displayName"]).filter(|n| !n.trim().is_empty())?,
+                login,
+                sign_up: p["signUp"] == true,
+            })
+        })
+        .collect()
 }
 
 /// Where an invite leads, as web InvitePage shows it.
@@ -71,14 +118,7 @@ pub(crate) async fn facts(client: &Client, origin: &str) -> ResultWire<Facts> {
     Ok(Facts {
         name: text(&about["instanceName"]).ok_or(INVALID)?,
         setup: registration["setupRequired"].as_bool().ok_or(INVALID)?,
-        providers: oidc
-            .ok()
-            .filter(|o| o["enabled"] == true)
-            .and_then(|o| o["providers"].as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|p| text(&p["displayName"]))
-            .collect(),
+        providers: oidc.map(|o| providers(&o)).unwrap_or_default(),
         passkey: passkey.is_ok_and(|p| p["available"] == true),
     })
 }
@@ -220,6 +260,36 @@ mod tests {
         assert_eq!(
             refusal(&json!({"title": "Conflict"})),
             "Sprawdź dane, hasło i kod rejestracji."
+        );
+    }
+    #[test]
+    fn providers_keep_the_server_order_and_only_its_own_routes() {
+        let oidc = json!({"enabled": true, "providers": [
+            {"id": "default", "displayName": "Firma", "loginUrl": "/api/auth/oidc/login", "signUp": false},
+            {"id": "work", "displayName": "Praca", "loginUrl": "/api/auth/oidc/work/login", "signUp": true},
+            {"id": "evil", "displayName": "Obca", "loginUrl": "https://evil.example/login"},
+            {"id": "dots", "displayName": "Kropki", "loginUrl": "/api/auth/oidc/../login"},
+            {"id": "", "displayName": "Bez id", "loginUrl": "/api/auth/oidc/x/login"},
+            {"id": "lab", "displayName": "Lab", "loginUrl": "/api/auth/oidc/lab/login", "signUp": "yes"},
+        ]});
+        let shown: Vec<_> = providers(&oidc)
+            .into_iter()
+            .map(|p| (p.name, p.login, p.sign_up))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Firma".into(), "/api/auth/oidc/login".into(), false),
+                ("Praca".into(), "/api/auth/oidc/work/login".into(), true),
+                ("Lab".into(), "/api/auth/oidc/lab/login".into(), false),
+            ]
+        );
+        // An instance whose providers are off offers none.
+        assert!(providers(&json!({"enabled": false, "providers": oidc["providers"]})).is_empty());
+        let work = &providers(&oidc)[1];
+        assert_eq!(
+            work.sign_up_url("https://chat.example"),
+            "https://chat.example/api/auth/oidc/work/login?returnUrl=%2Fregister%3Fwith%3Dprovider"
         );
     }
 }

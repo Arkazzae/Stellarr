@@ -12,6 +12,8 @@ pub enum Op {
     Email(Secret, Option<Secret>),
     ConfirmEmail(Secret),
     Unlink(String, Option<Secret>),
+    /// Link the provider with this id, through the system browser.
+    Link(String),
     Enroll,
     RemoveMethod(String),
     Regenerate,
@@ -28,7 +30,16 @@ pub mod say {
     pub const LAST_REQUIRED: &str =
         "To ostatnia metoda, a serwer wymaga drugiego kroku. Najpierw dodaj inną.";
     pub const LAST_PROVIDER: &str = "Ten dostawca to jedyny sposób logowania na Twoje konto. Najpierw ustaw hasło albo dodaj klucz dostępu, a potem go odłącz.";
-    pub const PROVIDER: &str = "Twoje konto nie ma hasła. Zaloguj się ponownie przez dostawcę i w ciągu 5 minut wprowadź zmianę.";
+    /// web linkAccount.linked
+    pub const LINKED: &str = "Możesz już logować się przez tego dostawcę.";
+    /// The browser approved without linking, most often because it was
+    /// already signed in and skipped the page that links.
+    pub const NOT_LINKED: &str = "Nie połączono konta. Jeśli przeglądarka była już zalogowana, wyloguj się w niej i spróbuj jeszcze raz.";
+    /// The browser approved a session of another account.
+    pub const OTHER_ACCOUNT: &str = "Przeglądarka potwierdziła inne konto. Nic nie zmieniono.";
+    pub const PROVIDER_GONE: &str = "Tego dostawcy nie ma już na tej instancji.";
+    /// Linking in the browser ends in a password sign-in.
+    pub const LINK_IN_WEB: &str = "Konto bez hasła połączysz z kolejnym dostawcą w kliencie web.";
     pub const EXPIRED: &str = "Minął czas na potwierdzenie. Zacznij jeszcze raz.";
     pub const CANCELLED: &str = "Anulowano.";
     pub const PASSWORD_CHANGED: &str = "Hasło zostało zmienione.";
@@ -58,6 +69,7 @@ impl Op {
                 | Self::FirstPassword(_)
                 | Self::Email(..)
                 | Self::Unlink(..)
+                | Self::Link(_)
         )
     }
     /// The password typed with the change itself, if any.
@@ -76,6 +88,7 @@ impl Op {
             Self::FirstPassword(_) => say::PASSWORD_SET,
             Self::Email(..) => say::EMAIL_SENT,
             Self::Unlink(..) => say::UNLINKED,
+            Self::Link(_) => say::LINKED,
             Self::Revoke(_) => say::SIGNED_OUT,
             Self::RevokeOthers => say::SIGNED_OUT_OTHERS,
             Self::Untrust(_) => say::UNTRUSTED,

@@ -144,7 +144,10 @@ impl Api {
         let registering = matches!(access, Access::Register { .. } | Access::Found { .. });
         let founding = matches!(access, Access::Found { .. });
         let joining = match &access {
-            Access::Join { code } => Some(code.clone()),
+            Access::Join { code }
+            | Access::Provider {
+                join: Some(code), ..
+            } => Some(code.clone()),
             _ => None,
         };
         let cookie = if matches!(access, Access::Passkey) {
@@ -154,12 +157,15 @@ impl Api {
                 &passkey::perform(&client, &origin, passkey::Kind::Login, None, None, rx, out)
                     .await?,
             )?
-        } else if matches!(access, Access::Browser) {
-            session(&crate::auth::browser(&client, &origin, out).await?)?
+        } else if let Access::Provider { login, .. } = &access {
+            session(&crate::auth::browser(&client, &origin, login, rx, out).await?)?
         } else {
             let post = |path: &str| client.post(format!("{origin}/api/auth/{path}"));
             let (request, reason) = match access {
-                Access::Browser | Access::Passkey | Access::Probe | Access::Invite { .. } => {
+                Access::Provider { .. }
+                | Access::Passkey
+                | Access::Probe
+                | Access::Invite { .. } => {
                     unreachable!()
                 }
                 Access::Found {
