@@ -13,7 +13,7 @@ mod video;
 pub use devices::{DeviceKind, Fallback};
 pub use fx::Fx;
 pub use stage::Tile;
-pub use video::Source;
+pub use video::{Picture, Source};
 mod audio;
 pub use audio::memo;
 pub use audio::player;

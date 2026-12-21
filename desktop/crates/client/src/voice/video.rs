@@ -5,11 +5,13 @@ use super::*;
 pub(super) mod allocator;
 mod capture;
 pub mod clip;
+mod picture;
 #[cfg(target_os = "linux")]
 mod portal;
 pub mod profile;
 mod screen;
 pub(super) use capture::{Capture, Encoded, Layer, Plan};
+pub use picture::Picture;
 pub(super) use screen::Screen;
 use std::{
     env,
