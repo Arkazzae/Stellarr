@@ -212,9 +212,15 @@ fn make_runtime(base: Option<&Path>) -> Option<Runtime> {
 /// Makes a folder only this user enters. `fresh` refuses one already there;
 /// otherwise one there must be a folder, and is closed to others.
 fn private(path: &Path, fresh: bool) -> io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     match builder.create(path) {
         Err(e) if !fresh && e.kind() == io::ErrorKind::AlreadyExists => {
             let meta = std::fs::symlink_metadata(path)?;
@@ -340,6 +346,8 @@ impl Setup {
         setup.fake = Some(std::sync::Arc::new(std::sync::Mutex::new(mode)));
         setup
     }
+    /// Only the real engine's tests, on Linux, pass switches.
+    #[cfg(target_os = "linux")]
     pub(super) fn switches(&mut self, switches: Vec<String>) {
         self.switches = switches;
     }
