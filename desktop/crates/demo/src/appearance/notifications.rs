@@ -152,6 +152,11 @@ impl ChatScene {
             inbox(true),
         ]
     }
+    /// The name a screen reader gives a cell: its column and its event.
+    pub(super) fn cell_name(cell: u8) -> String {
+        let (row, col) = (cell as usize / COLUMNS, cell as usize % COLUMNS);
+        format!("{}: {}", outcome(col).1, example(row).1)
+    }
     pub(super) fn notifications_pane(&self, p: &mut Pane) {
         if self.account_missing(p) {
             return;
@@ -654,6 +659,7 @@ mod tests {
                 Target::Switch("pushNotifications")
             ]
         );
+        assert_eq!(ChatScene::cell_name(3), "Dźwięk: Nils oznacza Cię");
     }
 
     #[test]

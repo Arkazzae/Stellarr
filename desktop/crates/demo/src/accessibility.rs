@@ -22,6 +22,9 @@ pub(super) enum Target {
     PanelStatus,
     /// A name on the call stage that takes no click.
     Stage,
+    /// The settings sheet, and a control of its open pane by position.
+    Settings,
+    Setting(usize),
 }
 
 #[derive(PartialEq)]
@@ -75,6 +78,11 @@ impl Snapshot {
             identity: None,
         });
         &mut self.items.last_mut().unwrap().node
+    }
+
+    /// A node that is not a control, such as a dialog or a status line.
+    pub(super) fn plain(&mut self, target: Target, r: Rect, node: Node) {
+        self.push(target, r, node, false);
     }
 
     pub(super) fn control(
@@ -131,6 +139,7 @@ impl Item {
         match (&self.target, login, chat) {
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
             (Target::MenuStop(k), None, Some(chat)) => return chat.menu_focus(*k),
+            (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
             (Target::Shell(c), None, Some(chat))
                 if chat.stage_panel() && chat.shell.menu.is_none() =>
             {
@@ -276,6 +285,19 @@ impl ChatScene {
         if self.stage_panel() && self.banner().is_none() {
             self.accessible_stage(tree);
             return;
+        }
+        // The sheet is in front when its events reach it and nothing drawn
+        // over it, the call's panels included, takes them first.
+        if self.appearance.open
+            && !self.shell.media_open
+            && !self.tools.is_open()
+            && !self.social.open
+            && !self.gallery_open()
+            && !self.gifs.open()
+            && !self.emoji.is_open()
+            && self.banner().is_none()
+        {
+            return self.accessible_settings(tree);
         }
         if self.social.open
             || self.stage_panel()

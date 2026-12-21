@@ -1,5 +1,6 @@
 //! Shared transcript metrics and scene-scoped colours, rebuilt only on change.
 use super::*;
+mod access;
 mod board;
 use std::sync::Arc;
 use stellarr_client::chat_ops::appearance::Custom;

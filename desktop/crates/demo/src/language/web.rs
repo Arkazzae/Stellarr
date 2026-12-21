@@ -342,12 +342,14 @@ macro_rules! web {
     ("notifications.stage.message") => { tr!("Nowa wiadomość", "A new message", "Eine neue Nachricht") };
     ("notifications.stage.muted") => { tr!("Wzmianka na wyciszonym kanale", "A mention in a muted channel", "Eine Erwähnung in einem gedeckten Kanal") };
     ("notifications.stage.mutedQuiet") => { tr!("Wyciszony kanał nie gra i nie wyskakuje.", "A muted channel makes no sound and never pops up.", "Ein gedeckter Kanal macht keinen Sound und taucht nie auf.") };
+    ("notifications.stage.no") => { tr!("Nie", "No", "Nein") };
     ("notifications.stage.popup") => { tr!("Okienko", "Pop-up", "Pop-up") };
     ("notifications.stage.popupBlocked") => { tr!("Okienka są zablokowane w przeglądarce lub systemie.", "Pop-ups are blocked in your browser or system.", "Pop-ups werden in Ihrem Browser oder System blockiert.") };
     ("notifications.stage.popupMentionsOnly") => { tr!("Okienka wyskakują tylko dla połączeń i wzmianek.", "Only calls and mentions pop up.", "Nur Anrufe und Erwähnungen tauchen auf.") };
     ("notifications.stage.popupUnsupported") => { tr!("To urządzenie nie pokazuje okienek.", "This device does not show pop-ups.", "Dieses Gerät zeigt keine Pop-Ups an.") };
     ("notifications.stage.sound") => { tr!("Dźwięk", "Sound", "Ton") };
     ("notifications.stage.title") => { tr!("Co do Ciebie dociera", "What reaches you", "Ihre Benachrichtigungen") };
+    ("notifications.stage.yes") => { tr!("Tak", "Yes", "Ja") };
     ("notifications.title") => { tr!("Powiadomienia", "Notifications", "Benachrichtigungen") };
     ("preference.advanced") => { tr!("Zaawansowane", "Advanced", "Erweitert") };
     ("preference.blocked") => { tr!("Zablokowani", "Blocked", "Blockiert") };

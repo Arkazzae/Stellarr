@@ -201,7 +201,7 @@ impl ChatScene {
         }
     }
     /// People this account blocked, as the privacy pane lists them.
-    fn blocked(&self) -> impl Iterator<Item = &stellarr_client::social::User> {
+    pub(super) fn blocked(&self) -> impl Iterator<Item = &stellarr_client::social::User> {
         let gone = &self.appearance.switches.unblocked;
         self.social
             .list

@@ -1023,6 +1023,24 @@ impl ChatScene {
             _ => false,
         }
     }
+    /// Whether a choice is the current one: the open pane, the language,
+    /// the mode, the palette and the like.
+    pub(super) fn setting_active(&self, target: Target) -> bool {
+        use Target::*;
+        let a = &self.appearance;
+        let t = &a.current;
+        match target {
+            Nav(page) => page == a.page,
+            Language(i) => language::current() == language::Locale::ALL[i],
+            Scheme(i) => i == if t.system { 2 } else { u8::from(t.light) },
+            Size(i) => t.size == i,
+            Density(compact) => t.compact == compact,
+            Own => t.own,
+            Contrast => t.high,
+            Preset(i) => !t.own && t.preset == i,
+            _ => false,
+        }
+    }
     fn paint_item(&self, s: &mut Surface, l: &Layout, item: &Item) {
         use Target::*;
         let a = &self.appearance;
@@ -1033,17 +1051,7 @@ impl ChatScene {
         let focus = a.focus == Some(item.target);
         let hover = |rect: Rect| self.pointer.is_some_and(|(x, y)| rect.contains(x, y));
         let hot = hover(rect) && hover(l.clip(item));
-        let active = match item.target {
-            Nav(page) => page == a.page,
-            Language(i) => language::current() == language::Locale::ALL[i],
-            Scheme(i) => i == if t.system { 2 } else { u8::from(t.light) },
-            Size(i) => t.size == i,
-            Density(compact) => t.compact == compact,
-            Own => t.own,
-            Contrast => t.high,
-            Preset(i) => !t.own && t.preset == i,
-            _ => false,
-        };
+        let active = self.setting_active(item.target);
         let fill = if active {
             SOFT
         } else if hot {
@@ -1370,7 +1378,7 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
     }
 }
 
-fn role_label(i: usize) -> &'static str {
+pub(super) fn role_label(i: usize) -> &'static str {
     [
         tr!("Najciemniejsze", "Darkest", "Dunkelste"),
         tr!("Ciemne", "Dark", "Dunkel"),
