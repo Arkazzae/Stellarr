@@ -2,8 +2,8 @@
 //! example `orbita` installed on a disposable API, framed by the host page at
 //! the instance's own origin under the instance's unchanged headers, its
 //! calls performed by the owner's client, its state read by a second
-//! participant. Needs the engine pack, `STELLARR_API_BIN` and `sqlite3`.
-#![cfg(target_os = "linux")]
+//! participant. Needs the engine pack and `STELLARR_API_BIN`.
+#![cfg(any(target_os = "linux", windows))]
 
 #[path = "../../engine/tests/common/scene.rs"]
 mod scene;
@@ -12,10 +12,10 @@ mod support;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use stellarr_engine::{FromHelper, Open, Sandbox, ToHelper};
+use stellarr_engine::{FromHelper, Open, ToHelper};
 use stellarr_ui::paint::{Rect, Surface};
 use support::instance::{Instance, Launch, ORIGIN, uuid};
-use support::{Run, shots};
+use support::{APP_SANDBOX, Run, shots};
 
 /// Orbita's option buttons.
 const OPTION: [u8; 3] = [0x39, 0x31, 0x5b];
@@ -67,7 +67,7 @@ fn stage(run: &Run, scale: f32, name: &str) {
 }
 
 #[test]
-#[ignore = "needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
 fn orbita_runs_under_the_instance_headers_and_a_second_player_sees_its_answer() {
     let instance = Instance::start();
     let install = instance.install(&orbita(), "orbita");
@@ -78,7 +78,7 @@ fn orbita_runs_under_the_instance_headers_and_a_second_player_sees_its_answer() 
         launch.src
     );
     let started = Instant::now();
-    let mut run = Run::start("orbita", Sandbox::Off, &instance.switches()).unwrap();
+    let mut run = Run::start("orbita", APP_SANDBOX, &instance.switches()).unwrap();
     let (host, relayed) = (&instance, launch.clone());
     run.relay = Some(Box::new(move |body| host.relay(&relayed, body)));
     run.send(ToHelper::Resize {
@@ -230,7 +230,7 @@ fn orbita_runs_under_the_instance_headers_and_a_second_player_sees_its_answer() 
 /// The same frame under a host page at another origin: the instance's
 /// `frame-ancestors` keeps it out, and the activity never connects.
 #[test]
-#[ignore = "needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
 fn another_origin_cannot_frame_the_activity() {
     let instance = Instance::start();
     let install = instance.install(&orbita(), "orbita");
@@ -243,7 +243,7 @@ fn another_origin_cannot_frame_the_activity() {
         "ip-address-space-overrides={}:{}=public",
         instance.front.ip, instance.front.port
     ));
-    let mut run = Run::start("other", Sandbox::Off, &switches).unwrap();
+    let mut run = Run::start("other", APP_SANDBOX, &switches).unwrap();
     let (host, relayed) = (&instance, launch.clone());
     run.relay = Some(Box::new(move |body| host.relay(&relayed, body)));
     run.send(open("https://other.test", &launch));

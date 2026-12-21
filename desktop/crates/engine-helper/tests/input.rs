@@ -3,19 +3,17 @@
 //! page copies reaching the app, keys held down with their place on the
 //! keyboard, and `<select>` lists drawn into the picture. The `input`
 //! package (`tests/input`) logs each finding to the console as
-//! `input <what> <json>`. Needs the engine pack, `STELLARR_API_BIN` and
-//! `sqlite3`.
-#![cfg(target_os = "linux")]
+//! `input <what> <json>`. Needs the engine pack and `STELLARR_API_BIN`.
+#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 use stellarr_engine::wire::{Key, KeyKind, Pointer, modifiers};
-use stellarr_engine::{FromHelper, Open, Sandbox, ToHelper};
-use support::Run;
+use stellarr_engine::{FromHelper, Open, ToHelper};
 use support::instance::{Instance, ORIGIN};
-use support::{cpu_ticks, family};
+use support::{APP_SANDBOX, Place, Run, native, place};
 
 /// The `<option>` background the page sets, which only the list shows.
 const OPTION: [u8; 3] = [12, 200, 34];
@@ -52,12 +50,12 @@ fn expect(run: &mut Run, what: &str, value: Option<&str>, patience: Duration) ->
 }
 
 /// The helper with the input package open at 800 × 600, its page loaded
-/// and focused.
+/// and focused; in the engine's sandbox on Windows, as the app starts it.
 fn open(instance: &Instance, name: &str) -> Run<'static> {
     let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
     let install = instance.install(&package, "input");
     let launch = instance.launch(&install);
-    let mut run = Run::start(name, Sandbox::Off, &instance.switches()).unwrap();
+    let mut run = Run::start(name, APP_SANDBOX, &instance.switches()).unwrap();
     run.send(ToHelper::Resize {
         width: 800,
         height: 600,
@@ -80,12 +78,12 @@ fn open(instance: &Instance, name: &str) -> Run<'static> {
     run
 }
 
-fn key(run: &Run, kind: KeyKind, vk: i32, x11: i32, character: char, mods: u32) {
+fn key(run: &Run, kind: KeyKind, vk: i32, at: Place, character: char, mods: u32) {
     let c = character as u16;
     run.send(ToHelper::Key(Key {
         kind,
         code: vk,
-        native: x11,
+        native: native(at, kind, mods & modifiers::IS_REPEAT != 0),
         character: c,
         unmodified: c,
         modifiers: mods,
@@ -98,7 +96,7 @@ fn heard(run: &mut Run, wanted: &FromHelper, patience: Duration) -> bool {
 }
 
 #[test]
-#[ignore = "needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
 fn pointer_lock_is_stood_in_for_and_held_by_the_app() {
     let instance = Instance::start();
     let mut run = open(&instance, "input-lock");
@@ -188,8 +186,8 @@ fn pointer_lock_is_stood_in_for_and_held_by_the_app() {
         )
         .is_some()
     );
-    key(&run, KeyKind::Down, 0x55, 30, 'u', 0);
-    key(&run, KeyKind::Up, 0x55, 30, 'u', 0);
+    key(&run, KeyKind::Down, 0x55, place::U, 'u', 0);
+    key(&run, KeyKind::Up, 0x55, place::U, 'u', 0);
     assert!(heard(
         &mut run,
         &FromHelper::PointerLock(false),
@@ -215,7 +213,7 @@ fn pointer_lock_is_stood_in_for_and_held_by_the_app() {
 }
 
 #[test]
-#[ignore = "needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
 fn what_the_page_copies_reaches_the_app() {
     let instance = Instance::start();
     let mut run = open(&instance, "input-copy");
@@ -233,9 +231,9 @@ fn what_the_page_copies_reaches_the_app() {
     run.click(200, 275);
     run.idle(Duration::from_millis(200));
     let command = modifiers::CONTROL;
-    for (vk, x11, c) in [(0x41, 38, 'a'), (0x43, 54, 'c')] {
-        key(&run, KeyKind::Down, vk, x11, c, command);
-        key(&run, KeyKind::Up, vk, x11, c, command);
+    for (vk, at, c) in [(0x41, place::A, 'a'), (0x43, place::C, 'c')] {
+        key(&run, KeyKind::Down, vk, at, c, command);
+        key(&run, KeyKind::Up, vk, at, c, command);
     }
     let copied = FromHelper::Clipboard {
         text: "kopia ą".into(),
@@ -249,7 +247,7 @@ fn what_the_page_copies_reaches_the_app() {
 }
 
 #[test]
-#[ignore = "needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
 fn held_keys_reach_the_page_with_their_place() {
     let instance = Instance::start();
     let mut run = open(&instance, "input-keys");
@@ -257,8 +255,15 @@ fn held_keys_reach_the_page_with_their_place() {
     run.click(700, 500);
     run.idle(Duration::from_millis(200));
     // W held: down, the system's repeat, and up only when it is let go.
-    key(&run, KeyKind::Down, 0x57, 25, 'w', 0);
-    key(&run, KeyKind::Down, 0x57, 25, 'w', modifiers::IS_REPEAT);
+    key(&run, KeyKind::Down, 0x57, place::W, 'w', 0);
+    key(
+        &run,
+        KeyKind::Down,
+        0x57,
+        place::W,
+        'w',
+        modifiers::IS_REPEAT,
+    );
     assert!(
         expect(
             &mut run,
@@ -272,7 +277,7 @@ fn held_keys_reach_the_page_with_their_place() {
     );
     run.idle(Duration::from_millis(300));
     assert!(findings(&run, "keyup").is_empty(), "let go too early");
-    key(&run, KeyKind::Up, 0x57, 25, 'w', 0);
+    key(&run, KeyKind::Up, 0x57, place::W, 'w', 0);
     assert!(
         expect(
             &mut run,
@@ -284,8 +289,8 @@ fn held_keys_reach_the_page_with_their_place() {
     );
     assert_eq!(findings(&run, "keydown")[0], r#"["w","KeyW",false]"#);
     // A layout where A sits on Q's place: the page hears both.
-    key(&run, KeyKind::Down, 0x41, 24, 'a', 0);
-    key(&run, KeyKind::Up, 0x41, 24, 'a', 0);
+    key(&run, KeyKind::Down, 0x41, place::Q, 'a', 0);
+    key(&run, KeyKind::Up, 0x41, place::Q, 'a', 0);
     assert!(
         expect(
             &mut run,
@@ -301,7 +306,7 @@ fn held_keys_reach_the_page_with_their_place() {
 }
 
 #[test]
-#[ignore = "needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
 fn select_lists_are_drawn_into_the_picture() {
     let instance = Instance::start();
     let mut run = open(&instance, "input-select");
@@ -319,12 +324,16 @@ fn select_lists_are_drawn_into_the_picture() {
     assert!(shown.is_some_and(|(_, y)| y > 50), "the list is not drawn");
     // Down and Enter pick the second; the list goes.
     for vk in [0x28, 0x0d] {
-        let x11 = if vk == 0x28 { 116 } else { 36 };
-        key(&run, KeyKind::Down, vk, x11, '\0', 0);
+        let at = if vk == 0x28 {
+            place::DOWN
+        } else {
+            place::ENTER
+        };
+        key(&run, KeyKind::Down, vk, at, '\0', 0);
         if vk == 0x0d {
-            key(&run, KeyKind::Char, 13, x11, '\r', 0);
+            key(&run, KeyKind::Char, 13, at, '\r', 0);
         }
-        key(&run, KeyKind::Up, vk, x11, '\0', 0);
+        key(&run, KeyKind::Up, vk, at, '\0', 0);
         run.idle(Duration::from_millis(150));
     }
     assert!(expect(&mut run, "pick", Some("\"two\""), Duration::from_secs(5)).is_some());
@@ -339,7 +348,9 @@ fn select_lists_are_drawn_into_the_picture() {
 /// CPU of the helper's processes over `time`, in percent of one core, the
 /// pictures a second the app got, and what the page said of its last
 /// second: animation frames, timer ticks of ten a second, visibility.
+#[cfg(target_os = "linux")]
 fn sample(run: &mut Run, time: Duration) -> (f64, f64, String) {
+    use support::{cpu_ticks, family};
     let root = run.engine.pid().expect("a helper process");
     let before: Vec<(u32, u64)> = family(root)
         .into_iter()
@@ -364,24 +375,25 @@ fn sample(run: &mut Run, time: Duration) -> (f64, f64, String) {
 /// Why a page out of the app's sight runs on at full speed: the web client
 /// parks an activity's frame with `visibility: hidden` in a shown page, and
 /// the engine keeps animating such a frame of another origin. What a page
-/// repainting every frame costs meanwhile.
+/// repainting every frame costs meanwhile. A measurement read from `/proc`.
+#[cfg(target_os = "linux")]
 #[test]
-#[ignore = "a measurement; needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "a measurement; needs the engine pack and STELLARR_API_BIN"]
 fn a_hidden_frame_animates_on_as_on_the_web() {
     let instance = Instance::start();
     let mut run = open(&instance, "input-hidden");
     run.click(700, 200);
     run.idle(Duration::from_millis(200));
-    key(&run, KeyKind::Down, 0x4d, 58, 'm', 0);
-    key(&run, KeyKind::Up, 0x4d, 58, 'm', 0);
+    key(&run, KeyKind::Down, 0x4d, place::M, 'm', 0);
+    key(&run, KeyKind::Up, 0x4d, place::M, 'm', 0);
     assert!(expect(&mut run, "second", None, Duration::from_secs(5)).is_some());
     let (cpu, frames, second) = sample(&mut run, Duration::from_secs(5));
     eprintln!(
         "REPORT repainting every frame: helper {cpu:.1}% of a core, {frames:.1} pictures/s; the page's last second [frames, ticks, visibility]: {second}"
     );
     let shown = expect(&mut run, "inner", None, Duration::from_secs(3));
-    key(&run, KeyKind::Down, 0x48, 43, 'h', 0);
-    key(&run, KeyKind::Up, 0x48, 43, 'h', 0);
+    key(&run, KeyKind::Down, 0x48, place::H, 'h', 0);
+    key(&run, KeyKind::Up, 0x48, place::H, 'h', 0);
     run.idle(Duration::from_millis(3500));
     let hidden = findings(&run, "inner").pop();
     eprintln!(

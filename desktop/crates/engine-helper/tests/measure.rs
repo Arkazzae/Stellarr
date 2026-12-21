@@ -1,8 +1,8 @@
 //! Measurements of the real engine: memory of the helper's processes with
 //! one activity idle, and CPU while the activity repaints its whole view or
 //! one small box at 1280×720 and 2560×1440. Prints `MEASURE` lines; asserts
-//! only that the numbers exist. Needs the engine pack, `STELLARR_API_BIN`
-//! and `sqlite3`; Linux only (reads `/proc`).
+//! only that the numbers exist. Needs the engine pack and
+//! `STELLARR_API_BIN`; Linux only (reads `/proc`).
 #![cfg(target_os = "linux")]
 
 mod support;
@@ -40,7 +40,7 @@ fn kind(kind: &str) -> &str {
 }
 
 #[test]
-#[ignore = "a measurement; needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "a measurement; needs the engine pack and STELLARR_API_BIN"]
 fn memory_with_one_activity_idle() {
     let instance = Instance::start();
     let install = instance.install(&package("orbita"), "orbita");
@@ -105,7 +105,7 @@ fn sample(run: &mut Run, time: Duration) -> (BTreeMap<String, f64>, f64, usize) 
 }
 
 #[test]
-#[ignore = "a measurement; needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "a measurement; needs the engine pack and STELLARR_API_BIN"]
 fn cpu_while_the_activity_repaints() {
     let instance = Instance::start();
     let install = instance.install(&package("motion"), "motion");

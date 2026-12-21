@@ -63,8 +63,13 @@ fn start_api() -> (Api, String, String) {
     let dir = std::env::temp_dir().join(format!("stellarr-engine-api-{}", random()));
     std::fs::create_dir_all(&dir).unwrap();
     let bin = std::env::var_os("STELLARR_API_BIN").expect("set STELLARR_API_BIN to the API");
-    let mut child = Command::new(bin)
-        .env_clear()
+    let mut command = Command::new(bin);
+    command.env_clear();
+    // Windows opens no socket for a process that does not know its own folder.
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    let mut child = command
         .env("STELLARR_ENVIRONMENT", "Testing")
         .env("STELLARR_API_LISTEN", "127.0.0.1:0")
         .env("STELLARR_DATA_ROOT", &dir)
@@ -410,31 +415,42 @@ impl Instance {
     pub fn install(&self, package: &Path, activity: &str) -> String {
         let id = uuid().to_uppercase();
         let digest = random() + &random();
-        let manifest = std::fs::read_to_string(package.join("stellarr.json"))
+        let manifest = std::fs::read_to_string(package.join("stellarr.json")).unwrap();
+        let files: Vec<(String, Vec<u8>)> = std::fs::read_dir(package)
             .unwrap()
-            .replace('\'', "''");
-        let mut files = String::new();
-        let mut bytes = 0u64;
-        for entry in std::fs::read_dir(package).unwrap() {
-            let path = entry.unwrap().path();
-            bytes += std::fs::metadata(&path).unwrap().len();
-            files.push_str(&format!(
-                "INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{id}','{digest}','{}',readfile('{}'));\n",
-                path.file_name().unwrap().to_string_lossy(),
-                path.display()
-            ));
-        }
-        let sql = format!(
-            "INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled) VALUES('{id}','https://github.com/test/{activity}','{activity}','{digest}',1);
-INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES('{id}','{digest}','commit','release','{manifest}',{bytes});
-{files}"
-        );
-        let status = Command::new("sqlite3")
-            .arg(&self.db)
-            .arg(sql)
-            .status()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read(&path).unwrap())
+            })
+            .collect();
+        let bytes: usize = files.iter().map(|(_, content)| content.len()).sum();
+        let mut db = rusqlite::Connection::open(&self.db).unwrap();
+        db.busy_timeout(Duration::from_secs(10)).unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled) VALUES(?1,?2,?3,?4,1)",
+            (
+                &id,
+                format!("https://github.com/test/{activity}"),
+                activity,
+                &digest,
+            ),
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES(?1,?2,'commit','release',?3,?4)",
+            (&id, &digest, &manifest, bytes as i64),
+        )
+        .unwrap();
+        for (name, content) in &files {
+            tx.execute(
+                "INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES(?1,?2,?3,?4)",
+                (&id, &digest, name, content),
+            )
             .unwrap();
-        assert!(status.success());
+        }
+        tx.commit().unwrap();
         id
     }
 

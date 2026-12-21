@@ -4,9 +4,9 @@
 //! the session's dock, shared files and GIFs answered by the app, input at
 //! device scale 2 and focus leaving the page. The probe package
 //! (`tests/probe`) logs each finding to the console as `probe <what> <json>`;
-//! the test drives it and prints a report. Needs the engine pack,
-//! `STELLARR_API_BIN` and `sqlite3`.
-#![cfg(target_os = "linux")]
+//! the test drives it and prints a report. Needs the engine pack and
+//! `STELLARR_API_BIN`.
+#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
@@ -16,9 +16,9 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use stellarr_engine::wire::{Button, Key, KeyKind, Pointer, modifiers};
-use stellarr_engine::{FromHelper, Open, Sandbox, ToHelper};
-use support::Run;
+use stellarr_engine::{FromHelper, Open, ToHelper};
 use support::instance::{Instance, ORIGIN};
+use support::{APP_SANDBOX, Place, Run, native, place};
 
 /// Findings the probe logged, in order: `(what, json)`.
 fn findings(run: &Run) -> Vec<(String, String)> {
@@ -58,7 +58,7 @@ fn expect(run: &mut Run, what: &str, patience: Duration) -> Option<String> {
     }
 }
 
-fn press(run: &Run, code: i32, native: i32, character: char, mods: u32) {
+fn press(run: &Run, code: i32, at: Place, character: char, mods: u32) {
     let c = {
         let mut units = [0u16; 2];
         character.encode_utf16(&mut units)[0]
@@ -67,7 +67,7 @@ fn press(run: &Run, code: i32, native: i32, character: char, mods: u32) {
         run.send(ToHelper::Key(Key {
             kind,
             code,
-            native,
+            native: native(at, kind, false),
             character: c,
             unmodified: c,
             modifiers: mods,
@@ -93,7 +93,7 @@ fn type_char(run: &Run, character: char) {
 fn tab_out(run: &mut Run, back: bool, times: usize) -> Option<usize> {
     let mods = if back { modifiers::SHIFT } else { 0 };
     for pressed in 1..=times {
-        press(run, 0x09, 23, '\t', mods);
+        press(run, 0x09, place::TAB, '\t', mods);
         let left = run.wait(Duration::from_millis(400), |e| {
             matches!(e, FromHelper::TakeFocus { .. })
         });
@@ -126,7 +126,7 @@ fn cursors(run: &Run) -> Vec<u32> {
 }
 
 #[test]
-#[ignore = "needs the engine pack, STELLARR_API_BIN and sqlite3"]
+#[ignore = "needs the engine pack and STELLARR_API_BIN"]
 fn what_reaches_an_activity_through_the_engine() {
     let instance = Instance::start();
     let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/probe");
@@ -135,7 +135,8 @@ fn what_reaches_an_activity_through_the_engine() {
     // A microphone that is there, so that only a refusal keeps it out.
     let mut switches = instance.switches();
     switches.push("use-fake-device-for-media-stream".into());
-    let mut run = Run::start("probe", Sandbox::Off, &switches).unwrap();
+    // As the app starts it: in the engine's sandbox on Windows.
+    let mut run = Run::start("probe", APP_SANDBOX, &switches).unwrap();
     // The app's part of the session: calls go to the instance; the dock,
     // shared files and GIFs are answered here as the app would, and every
     // request is noted with the frame it came for.
@@ -315,8 +316,8 @@ fn what_reaches_an_activity_through_the_engine() {
     note("cursor over input", format!("{:?}", cursors(&run).last()));
     run.click(100, 160);
     run.idle(Duration::from_millis(200));
-    press(&run, 0x41, 38, 'a', 0);
-    press(&run, 0x5A, 52, 'ż', modifiers::ALT_GR);
+    press(&run, 0x41, place::A, 'a', 0);
+    press(&run, 0x5A, place::Z, 'ż', modifiers::ALT_GR);
     for c in ['ą', 'ę', 'ł', 'Ż'] {
         type_char(&run, c);
     }
@@ -548,8 +549,11 @@ fn what_reaches_an_activity_through_the_engine() {
             .collect::<Vec<_>>(),
         ["probe.txt", "probe (2).txt"]
     );
+    // The same file, however the engine spells its folder: Windows may give
+    // the temporary folder's long name where the app gave its short one.
     for (name, path) in &saved {
-        assert_eq!(Path::new(path), downloads.join(name));
+        let same = |p: &Path| std::fs::canonicalize(p).unwrap();
+        assert_eq!(same(Path::new(path)), same(&downloads.join(name)));
         assert_eq!(std::fs::read_to_string(path).unwrap(), "probe");
     }
 

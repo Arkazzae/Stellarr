@@ -6,13 +6,12 @@
 //! `STELLARR_ENGINE_SHOTS` when it is set.
 #![allow(dead_code)]
 
-#[cfg(target_os = "linux")]
 pub mod instance;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
-use stellarr_engine::wire::{Button, Pointer};
+use stellarr_engine::wire::{Button, KeyKind, Pointer};
 use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Sandbox, ToHelper};
 
 /// The sandbox the app asks for where no package says otherwise: always on
@@ -226,13 +225,67 @@ impl<'a> Run<'a> {
     }
 }
 
+/// Where a key sits on the keyboard: its X11 keycode and its scan code.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub x11: i32,
+    pub scan: u32,
+    pub extended: bool,
+}
+
+pub mod place {
+    use super::Place;
+
+    const fn at(x11: i32, scan: u32) -> Place {
+        Place {
+            x11,
+            scan,
+            extended: false,
+        }
+    }
+
+    pub const A: Place = at(38, 0x1e);
+    pub const C: Place = at(54, 0x2e);
+    pub const H: Place = at(43, 0x23);
+    pub const M: Place = at(58, 0x32);
+    pub const Q: Place = at(24, 0x10);
+    pub const U: Place = at(30, 0x16);
+    pub const W: Place = at(25, 0x11);
+    pub const Z: Place = at(52, 0x2c);
+    pub const TAB: Place = at(23, 0x0f);
+    pub const ENTER: Place = at(36, 0x1c);
+    pub const DOWN: Place = Place {
+        x11: 116,
+        scan: 0x50,
+        extended: true,
+    };
+}
+
+/// A key's own code as the app sends it on this system: the X11 keycode, or
+/// on Windows a WM_KEYDOWN's lParam with the scan code, the repeat bit and on
+/// release the previous state and transition bits.
+pub fn native(place: Place, kind: KeyKind, repeat: bool) -> i32 {
+    if !cfg!(windows) {
+        return place.x11;
+    }
+    let mut param = 1 | (place.scan << 16) | (u32::from(place.extended) << 24);
+    if kind == KeyKind::Up {
+        param |= 0xc000_0000;
+    } else if repeat {
+        param |= 0x4000_0000;
+    }
+    param as i32
+}
+
 /// A process of the helper's family: its id and CEF's `--type` (empty for
 /// the browser process itself).
+#[cfg(target_os = "linux")]
 pub struct Process {
     pub pid: u32,
     pub kind: String,
 }
 
+#[cfg(target_os = "linux")]
 fn stat(pid: u32) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The name in parentheses may hold spaces; fields follow the last ')'.
@@ -240,6 +293,7 @@ fn stat(pid: u32) -> Option<Vec<String>> {
     Some(rest.split(' ').map(String::from).collect())
 }
 
+#[cfg(target_os = "linux")]
 /// The helper and every process below it.
 pub fn family(root: u32) -> Vec<Process> {
     let mut parents = Vec::new();
@@ -297,6 +351,7 @@ pub fn family(root: u32) -> Vec<Process> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 /// User plus system CPU time of a process, in clock ticks (1/100 s).
 pub fn cpu_ticks(pid: u32) -> u64 {
     stat(pid)
@@ -304,6 +359,7 @@ pub fn cpu_ticks(pid: u32) -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(target_os = "linux")]
 /// A `kB` line of `/proc/<pid>/<file>`.
 pub fn kilobytes(pid: u32, file: &str, key: &str) -> u64 {
     std::fs::read_to_string(format!("/proc/{pid}/{file}"))
