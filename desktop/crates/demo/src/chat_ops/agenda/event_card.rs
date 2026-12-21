@@ -1049,6 +1049,16 @@ impl ChatScene {
         self.choose(0);
         self.tools.agenda = Some(Box::new(Sheet::card(Card::loading(id))));
     }
+    /// Opens the list of coming events: under `anchor` when a row in the
+    /// rail asks for it, else at the corner of the room.
+    pub fn open_events(&mut self, anchor: Option<(i32, i32)>) {
+        self.tools.show(
+            web!("event.list"),
+            "",
+            vec![local("", super::Step::Events(anchor))],
+        );
+        self.choose(0);
+    }
     /// An event on another server opens once the app is there: the app takes
     /// this after asking to switch, and opens the card when it arrives.
     pub fn take_event_after_switch(&mut self) -> Option<(usize, String)> {
@@ -1418,12 +1428,15 @@ pub(super) fn show_list(t: &mut Tools, rows: Vec<Meeting>) {
         .and_then(|s| s.list)
         .map(|b| *b)
         .unwrap_or_default();
+    // Focus follows its event, wherever the new rows put it.
+    let focused = match list.focus {
+        Some(Item::Row(i)) => list.rows.get(i).map(|e| e.id.clone()),
+        _ => None,
+    };
     list.rows = rows;
     list.loading = false;
-    if let Some(Item::Row(i)) = list.focus
-        && i >= list.rows.len()
-    {
-        list.focus = None
+    if let Some(id) = focused {
+        list.focus = list.rows.iter().position(|e| e.id == id).map(Item::Row)
     }
     let error = std::mem::take(&mut t.error);
     t.show(web!("event.list"), "", vec![]);
@@ -1545,9 +1558,7 @@ pub(super) mod tests {
         c
     }
     fn open_events(c: &mut ChatScene) {
-        c.tools
-            .show("", "", vec![local("", super::super::Step::Events(None))]);
-        c.choose(0);
+        c.open_events(None);
     }
     fn card(c: &mut ChatScene) -> &mut Card {
         c.event_card_mut().unwrap()
@@ -1743,6 +1754,78 @@ pub(super) mod tests {
                 Op::Agenda(Request::Calendar(Calendar::Edit(None)))
             ))
         ));
+    }
+    #[test]
+    fn a_refresh_keeps_the_open_menu_and_the_list_focus() {
+        use stellarr_client::live::{Changes, Page, Target};
+        let channels = ["general".to_string()];
+        let read = |c: &ChatScene, target: Target| {
+            c.reads("me", "S", &channels, false)
+                .into_iter()
+                .find(|r| r.target == target)
+                .unwrap()
+        };
+        let mut c = scene();
+        let mut e = meeting("e", "2026-11-28T19:00:00Z", Some("2026-11-28T21:00:00Z"));
+        e.created_by = Some("me".into());
+        opened(&mut c, e.clone());
+        press(&mut c, Spot::More);
+        assert!(card(&mut c).menu);
+        c.invalidate(Changes {
+            events: true,
+            ..Default::default()
+        });
+        let r = read(&c, Target::Meeting("e".into()));
+        e.signed_up = 4;
+        c.refreshed(&channels, r, Ok(Page::Agenda(View::Meeting(Box::new(e)))));
+        assert!(card(&mut c).menu, "the menu stays open");
+        assert_eq!(card(&mut c).focus, Some(Spot::Edit));
+        assert_eq!(card(&mut c).event.as_ref().unwrap().signed_up, 4);
+
+        let mut c = scene();
+        open_events(&mut c);
+        c.take_action();
+        let a = meeting("a", "2026-11-27T19:00:00Z", None);
+        let b = meeting("b", "2026-11-29T19:00:00Z", None);
+        c.chat_result(
+            0,
+            ResultView::Agenda(View::Events(vec![a.clone(), b.clone()])),
+        );
+        c.events_list_mut().unwrap().now = Some(at("2026-11-26T12:00:00Z"));
+        c.event(Event::Key(Key::Down), 0);
+        c.event(Event::Key(Key::Down), 0);
+        assert_eq!(c.events_list().unwrap().focus, Some(Item::Row(1)));
+        c.invalidate(Changes {
+            events: true,
+            ..Default::default()
+        });
+        let r = read(&c, Target::Events);
+        let new = meeting("c", "2026-11-28T19:00:00Z", None);
+        c.refreshed(
+            &channels,
+            r,
+            Ok(Page::Agenda(View::Events(vec![b, new, a]))),
+        );
+        let list = c.events_list().unwrap();
+        assert_eq!(list.rows.len(), 3);
+        assert_eq!(list.focus, Some(Item::Row(0)), "still on event b");
+    }
+    #[test]
+    fn a_loading_card_still_closes_with_escape() {
+        let mut c = scene();
+        c.open_event("e".into());
+        assert!(c.tools.busy);
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.tools.is_open());
+        open_events(&mut c);
+        assert!(c.tools.busy);
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.tools.is_open());
+        c.open_notifications();
+        assert!(c.tools.busy);
+        c.event(Event::Move(5, 5), 0);
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.tools.is_open(), "the loading inbox closes too");
     }
     #[test]
     #[ignore = "writes preview images"]

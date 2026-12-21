@@ -1300,3 +1300,64 @@ fn the_channel_on_screen_shows_no_unread_count() {
     // A server without text channels has nothing to hide.
     assert!(shown(&[], 0).is_empty());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::place_notices;
+    use stellarr_client::chat_ops::agenda::{Inbox, Notification, Target, View};
+
+    fn notice(channel: Option<&str>, server: Option<&str>) -> Notification {
+        Notification {
+            id: "n".into(),
+            sequence: 1,
+            title: String::new(),
+            body: String::new(),
+            read_at: None,
+            created_at: None,
+            source: None,
+            target: Some(Box::new(Target {
+                kind: "event".into(),
+                channel_id: channel.map(Into::into),
+                event_id: Some("e".into()),
+                server_name: None,
+                invite_code: None,
+                invited_by_name: None,
+                server_id: server.map(Into::into),
+                server_index: None,
+            })),
+            channel_index: None,
+        }
+    }
+
+    #[test]
+    fn notices_learn_where_their_channel_and_server_stand() {
+        let ids = ["c1".to_string(), "c2".to_string()];
+        let servers = ["s1".to_string(), "s2".to_string()];
+        let mut view = View::Inbox(Inbox {
+            items: vec![
+                notice(Some("c2"), Some("s2")),
+                notice(Some("gone"), Some("elsewhere")),
+                notice(None, None),
+            ],
+            unread_count: 0,
+            next_before_sequence: None,
+        });
+        place_notices(&mut view, &ids, &servers);
+        let View::Inbox(page) = &view else {
+            unreachable!()
+        };
+        let placed: Vec<_> = page
+            .items
+            .iter()
+            .map(|n| (n.channel_index, n.target.as_ref().unwrap().server_index))
+            .collect();
+        assert_eq!(placed, [(Some(1), Some(1)), (None, None), (None, None)]);
+        let mut one = View::Notification(Box::new(notice(Some("c1"), Some("s1"))));
+        place_notices(&mut one, &ids, &servers);
+        let View::Notification(n) = &one else {
+            unreachable!()
+        };
+        assert_eq!(n.channel_index, Some(0));
+        assert_eq!(n.target.as_ref().unwrap().server_index, Some(0));
+    }
+}

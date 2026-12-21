@@ -1506,6 +1506,9 @@ impl ChatScene {
             return false;
         }
         if self.tools.busy {
+            if self.agenda_busy_event(e) {
+                return true;
+            }
             if self.tools.transferring {
                 let hit = self
                     .pointer

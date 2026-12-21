@@ -413,6 +413,26 @@ impl ChatScene {
             _ => {}
         }
     }
+    /// Input while a request runs. The event card keeps its own rules for
+    /// that; the other cards still follow the pointer and close on Escape.
+    pub(in crate::chat_ops) fn agenda_busy_event(&mut self, e: &Event) -> bool {
+        let Some(sheet) = self.tools.agenda.as_deref() else {
+            return false;
+        };
+        if sheet.card.is_some() {
+            return self.event_card_event(e);
+        }
+        if sheet.inbox.is_none() && sheet.list.is_none() && sheet.event.is_none() {
+            return false;
+        }
+        match e {
+            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Leave | Event::Blur => self.pointer = None,
+            Event::Key(Key::Escape) => self.tools = Tools::default(),
+            _ => {}
+        }
+        true
+    }
     /// Pointer, keyboard and text for the open agenda sheet. Returns false
     /// when no sheet is open, so the shared dialog handles the event.
     pub(in crate::chat_ops) fn agenda_event(&mut self, e: &Event) -> bool {

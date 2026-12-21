@@ -45,7 +45,13 @@ impl ChatScene {
         }
     }
 
-    fn reads(&self, user: &str, server: &str, channels: &[String], busy: bool) -> Vec<Read> {
+    pub(in crate::chat_ops) fn reads(
+        &self,
+        user: &str,
+        server: &str,
+        channels: &[String],
+        busy: bool,
+    ) -> Vec<Read> {
         let mut reads = vec![];
         let mut add = |target: Target, nonce: &str| {
             if target.affected(self.pending_changes) {
