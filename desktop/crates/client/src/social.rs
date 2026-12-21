@@ -720,13 +720,14 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             return Ok(View::Reviewed(pin, confirmed.is_some()));
         }
         Op::Unlock(id, peer, code) | Op::Rotate(id, peer, code) | Op::History(id, peer, code) => {
-            let reading = purpose == Purpose::Read;
-            vault.unlock(api, me, &id, &peer, &code.0, purpose).await?;
+            // A changed or differing code opens an encrypted conversation
+            // read only, like history.
+            let sending = vault.unlock(api, me, &id, &peer, &code.0, purpose).await?;
             let data = page(api, &id, None).await?;
-            return Ok(if reading {
-                View::History(id, data)
-            } else {
+            return Ok(if sending {
                 View::Unlocked(id, data)
+            } else {
+                View::History(id, data)
             });
         }
         Op::Sealed { .. } => return Err(INVALID),

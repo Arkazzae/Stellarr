@@ -588,7 +588,19 @@ async fn exercise(encrypted: bool) {
             submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await,
             View::Unlocked(..)
         ));
-        // Codes said to differ refuse sends until the code is confirmed again.
+        assert!(matches!(
+            submit(Op::Sealed {
+                conversation: id.clone(),
+                peer: peer.clone(),
+                text: "first epoch".into(),
+                key: new_message_id(),
+                paths: vec![]
+            })
+            .await,
+            View::Sent(_)
+        ));
+        // Codes said to differ: sends wait for a new confirmation, while
+        // messages under the code confirmed before still open, read only.
         use stellarr_client::encryption::{CODE_CHANGED, Verification};
         let differ = submit(Op::Differ(peer.clone())).await;
         assert!(
@@ -604,6 +616,11 @@ async fn exercise(encrypted: bool) {
         })
         .await;
         assert!(matches!(refused, View::Error(CODE_CHANGED)), "{refused:?}");
+        let reopened = submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await;
+        assert!(
+            matches!(&reopened, View::History(_, page) if page.messages.iter().any(|m| m.decrypted && m.content == "first epoch")),
+            "{reopened:?}"
+        );
         assert!(matches!(
             submit(Op::Review(id.clone(), peer.clone(), Some(pin.clone()))).await,
             View::Reviewed(_, true)
@@ -613,15 +630,8 @@ async fn exercise(encrypted: bool) {
             View::Verification(_, Verification::Confirmed { code: ref kept, .. }) if kept == &pin
         ));
         assert!(matches!(
-            submit(Op::Sealed {
-                conversation: id.clone(),
-                peer,
-                text: "first epoch".into(),
-                key: new_message_id(),
-                paths: vec![]
-            })
-            .await,
-            View::Sent(_)
+            submit(Op::Unlock(id.clone(), peer.clone(), code.clone())).await,
+            View::Unlocked(..)
         ));
         let View::Unlocked(_, page) = owner_call(Op::Unlock(
             id.clone(),

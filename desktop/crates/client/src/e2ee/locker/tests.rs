@@ -542,12 +542,14 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
     vault.differ(&peer);
     assert_eq!(vault.verification(&peer), Verification::Differs);
     assert!(matches!(vault.sender(), Err(CHANGED)));
-    // What is open stays open: the transfer and a call under way are not
-    // stopped, but a new call finds no keys.
+    // The transfer and a call under way are not stopped, but a new call
+    // finds no keys. With no code confirmed before, new messages no longer
+    // open, as on the web.
     assert!(vault.active.is_some());
     assert_eq!(transfer.await, Ok(()));
     assert!(!calls.has_changed().unwrap());
     assert!(calls.borrow().is_none());
+    assert!(vault.reader(&id, &f["message"]).is_err());
 
     // Comparing again and confirming the code lets sends and calls through.
     let pin = setup::safety(&keys).unwrap();
@@ -556,6 +558,7 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
         .await
         .unwrap();
     assert!(vault.sender().is_ok());
+    assert!(vault.reader(&id, &f["message"]).is_ok());
     assert!(!calls.has_changed().unwrap());
     assert!(
         calls
@@ -568,17 +571,78 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
         vault.verification(&peer),
         Verification::Confirmed { code, .. } if code == pin
     ));
+}
 
-    // The answer outlives a restart: unlocking waits for a new comparison.
-    vault.differ(&peer);
-    let mut restarted = Vault::new(Locker::with(store, dir.path(), ORIGIN, &me).await);
-    assert_eq!(restarted.verification(&peer), Verification::Differs);
-    assert_eq!(
-        restarted
+#[tokio::test]
+async fn past_messages_stay_readable_after_the_codes_differ_and_a_restart() {
+    use crate::encryption::Verification;
+    let f = fixture();
+    let keys = f["keys"].clone();
+    let (me, peer, id) = parties(&keys);
+    let own = &keys["self"]["accountKey"];
+    let (_, enc) = backup_keys(f["code"].as_str().unwrap(), &f["params"]).unwrap();
+    let payload = account_key(&enc, &f["answer"], own).unwrap().payload;
+    let account =
+        json!({"accountKey":own,"device":null,"recoveryVersion":2,"backup":{"version":2}});
+    let (api, _) = serve(keys.clone(), account);
+    let pin = setup::safety(&keys).unwrap();
+    for confirmed_before in [true, false] {
+        let dir = Dir::new();
+        let store = Arc::new(Memory::default());
+        {
+            let mut locker = Locker::with(store.clone(), dir.path(), ORIGIN, &me).await;
+            locker.keep(own, &payload).await;
+            let mut vault = Vault::new(locker);
+            if confirmed_before {
+                vault
+                    .review(&api, &me, &id, &peer, Some(&pin))
+                    .await
+                    .unwrap();
+            }
+            vault.differ(&peer);
+        }
+        let mut vault = Vault::new(Locker::with(store.clone(), dir.path(), ORIGIN, &me).await);
+        assert_eq!(vault.verification(&peer), Verification::Differs);
+        let opened = vault
             .unlock(&api, &me, &id, &peer, "", Purpose::Active)
-            .await,
-        Err(CHANGED)
-    );
+            .await;
+        if !confirmed_before {
+            // As the web: with no code confirmed before, no message opens.
+            assert_eq!(opened, Err(CHANGED));
+            assert!(vault.reader(&id, &f["message"]).is_err());
+            continue;
+        }
+        // Read only, like history: the past message opens under the code
+        // confirmed before; sending and calls wait.
+        assert_eq!(opened, Ok(false));
+        let epoch = vault.reader(&id, &f["message"]).unwrap();
+        assert_eq!(
+            epoch.decrypt(&peer, &f["message"]).unwrap().text,
+            "Zażółć 🌌"
+        );
+        assert!(vault.sender().is_err());
+        assert!(vault.calls.borrow().is_none());
+        assert!(!vault.plain(&id));
+        // A new conversation key waits too.
+        assert_eq!(
+            vault
+                .unlock(&api, &me, &id, &peer, "", Purpose::Rotate)
+                .await,
+            Err(CHANGED)
+        );
+        // Confirming the code again opens the conversation for sending.
+        vault
+            .review(&api, &me, &id, &peer, Some(&pin))
+            .await
+            .unwrap();
+        assert_eq!(
+            vault
+                .unlock(&api, &me, &id, &peer, "", Purpose::Active)
+                .await,
+            Ok(true)
+        );
+        assert!(vault.sender().is_ok());
+    }
 }
 
 #[tokio::test]

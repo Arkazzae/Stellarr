@@ -584,6 +584,21 @@ impl Trust {
         self.verified.get(peer)
     }
 
+    /// As the web's history check: messages under a code may be read when
+    /// nothing is kept for this person, or the code is the confirmed one or
+    /// one confirmed before. Codes said to differ keep the earlier ones.
+    pub(super) fn may_read(&self, peer: &str, code: &str) -> bool {
+        self.verified
+            .get(peer)
+            .is_none_or(|v| v.code.as_deref() == Some(code) || v.previous.iter().any(|c| c == code))
+    }
+
+    /// The codes `may_read` accepts, or None when it accepts any.
+    pub(super) fn readable(&self, peer: &str) -> Option<Vec<String>> {
+        let v = self.verified.get(peer)?;
+        Some(v.code.iter().chain(&v.previous).cloned().collect())
+    }
+
     pub(super) fn known(&self, peer: &str) -> &[Value] {
         self.known.get(peer).map_or(&[], Vec::as_slice)
     }

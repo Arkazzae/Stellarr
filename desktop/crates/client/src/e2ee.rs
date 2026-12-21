@@ -29,6 +29,7 @@ const BACKUP: &str = "Potrzebna kopia klucza E2EE w wersji 2.";
 const FAILED: &str = "Nie można otworzyć kopii. Sprawdź kod odzyskiwania.";
 const CHANGED: &str = crate::encryption::CODE_CHANGED;
 const CODE: &str = "Wpisz kod odzyskiwania.";
+const NO_HISTORY: &str = "Brak dostępnych kluczy historii.";
 type Bytes = Zeroizing<Vec<u8>>;
 
 fn decode(s: &str) -> ResultWire<Bytes> {
@@ -634,8 +635,8 @@ impl Vault {
     }
     /// The person says the codes differ. As on the web, sends and new
     /// encrypted calls with them are refused, here and after a restart,
-    /// until the code is compared and confirmed again. Messages already
-    /// open stay readable and a call under way goes on.
+    /// until the code is compared and confirmed again. Messages stay
+    /// readable under codes confirmed before; a call under way goes on.
     pub fn differ(&mut self, peer: &str) {
         self.locker.trust.differ(peer);
         if self.active.as_ref().is_some_and(|e| e.peer == peer) {
@@ -706,7 +707,7 @@ impl Vault {
         peer: &str,
         code: &str,
         purpose: Purpose,
-    ) -> ResultWire<()> {
+    ) -> ResultWire<bool> {
         self.lock();
         if purpose != Purpose::Read {
             self.protect(id);
@@ -727,11 +728,14 @@ impl Vault {
             return Err(LOCKED);
         }
         let pin = setup::safety(&keys)?;
-        // Session pins and persisted confirmations both refuse a new code
-        // until it is compared again.
-        if self.pins.get(peer).is_some_and(|known| known != &pin)
-            || self.locker.trust.changed(peer, &pin)
-        {
+        // A code that changed during this session is compared again first.
+        if self.pins.get(peer).is_some_and(|known| known != &pin) {
+            return Err(CHANGED);
+        }
+        // As the web: sending, a new epoch and calls need the confirmed
+        // code. Reading checks each epoch against the codes confirmed here.
+        let confirmed = !self.locker.trust.changed(peer, &pin);
+        if purpose == Purpose::Rotate && !confirmed {
             return Err(CHANGED);
         }
         let account = Self::account(api).await?;
@@ -745,15 +749,30 @@ impl Vault {
             .account_key(api, code, &keys["self"]["accountKey"])
             .await?;
         let previous = self.locker.trust.known(peer).to_vec();
-        if purpose == Purpose::Read {
-            let history = setup::history(api, &private, &keys, &previous).await?;
-            if history.is_empty() || directory(api, id).await? != keys {
-                return Err("Brak dostępnych kluczy historii.");
+        let codes = self.locker.trust.readable(peer);
+        if purpose == Purpose::Read || !confirmed {
+            let reading = purpose == Purpose::Read;
+            let mut history =
+                setup::history(api, &private, &keys, &previous, codes.as_deref()).await?;
+            // An encrypted conversation opens read only, with its current
+            // epoch when that code may still be read.
+            if !reading
+                && self.locker.trust.may_read(peer, &pin)
+                && let Ok(mut current) = Epoch::load(&private.active, keys.clone(), me, peer, id)
+            {
+                current.directory = Value::Null;
+                history.insert(current.id.clone(), current);
+            }
+            if history.is_empty() {
+                return Err(if reading { NO_HISTORY } else { CHANGED });
+            }
+            if directory(api, id).await? != keys {
+                return Err(if reading { NO_HISTORY } else { LOCKED });
             }
             self.older = history;
             self.reading = Some(id.into());
             self.remember(peer, pin, &keys);
-            return Ok(());
+            return Ok(false);
         }
         let keys = if purpose == Purpose::Rotate || keys["encryption"]["currentEpochId"].is_null() {
             setup::rotate(api, &keys).await?
@@ -761,7 +780,14 @@ impl Vault {
             keys
         };
         let active = Epoch::load(&private.active, keys, me, peer, id)?;
-        self.older = setup::history(api, &private, &active.directory, &previous).await?;
+        self.older = setup::history(
+            api,
+            &private,
+            &active.directory,
+            &previous,
+            codes.as_deref(),
+        )
+        .await?;
         if directory(api, id).await? != active.directory {
             return Err(LOCKED);
         }
@@ -770,13 +796,21 @@ impl Vault {
         self.calls
             .send_replace(Some(std::sync::Arc::downgrade(&active)));
         self.active = Some(active);
-        Ok(())
+        Ok(true)
+    }
+    // The open conversation reads while its code may still be read here,
+    // which saying the codes differ can end, as on the web.
+    fn current_readable(&self, epoch: &Epoch) -> bool {
+        match self.pins.get(&epoch.peer) {
+            Some(pin) => self.locker.trust.may_read(&epoch.peer, pin),
+            None => self.locker.trust.verification(&epoch.peer).is_none(),
+        }
     }
     fn reader(&self, conversation: &str, data: &Value) -> ResultWire<&Epoch> {
         let id = field(data, "epochId")?;
         self.older
             .get(id)
-            .or(self.active.as_deref())
+            .or(self.active.as_deref().filter(|e| self.current_readable(e)))
             .filter(|e| e.conversation == conversation && e.id == id)
             .ok_or(LOCKED)
     }

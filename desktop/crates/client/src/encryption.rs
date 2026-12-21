@@ -72,8 +72,10 @@ pub enum Verification {
     /// spaces, and when, as an RFC 3339 time. A different code shown now
     /// means the keys changed since.
     Confirmed { code: String, at: String },
-    /// The codes were said to differ. Sends and new encrypted calls are
-    /// refused with [`CODE_CHANGED`] until the code is confirmed again.
+    /// The codes were said to differ. Sends, a new conversation key and new
+    /// encrypted calls are refused with [`CODE_CHANGED`] until the code is
+    /// confirmed again. `Op::Unlock` then answers `View::History`: messages
+    /// under codes confirmed before still open, as on the web.
     Differs,
 }
 

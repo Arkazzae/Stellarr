@@ -192,6 +192,7 @@ pub(super) async fn history(
     private: &Account,
     keys: &Value,
     previous_keys: &[Value],
+    codes: Option<&[String]>,
 ) -> ResultWire<HashMap<String, Epoch>> {
     let id = field(keys, "conversationId")?;
     let current = &keys["encryption"]["currentEpochId"];
@@ -222,7 +223,7 @@ pub(super) async fn history(
             if current == epoch_id {
                 continue;
             }
-            if let Ok(old) = historical(private, keys, item, previous_keys) {
+            if let Ok(old) = historical(private, keys, item, previous_keys, codes) {
                 older.insert(old.id.clone(), old);
             }
         }
@@ -242,6 +243,7 @@ fn historical(
     directory: &Value,
     item: &Value,
     previous: &[Value],
+    codes: Option<&[String]>,
 ) -> ResultWire<Epoch> {
     let me = field(&directory["self"], "userId")?;
     let peer = field(&directory["peer"], "userId")?;
@@ -298,6 +300,20 @@ fn historical(
             .clone();
     }
     keys["self"]["accountKey"] = own.clone();
+    // As the web: the epoch's code must be one confirmed here, unless
+    // nothing was. An epoch for the archived key may match under the
+    // current key too.
+    if let Some(codes) = codes {
+        let mut under = vec![safety(&keys)?];
+        if own != current {
+            let mut active = keys.clone();
+            active["self"]["accountKey"] = current.clone();
+            under.push(safety(&active)?);
+        }
+        if !under.iter().any(|code| codes.contains(code)) {
+            return Err(LOCKED);
+        }
+    }
     keys["currentEpoch"] = item.clone();
     keys["recipients"] = item["recipients"].clone();
     keys["encryption"]["currentEpochId"] = item["id"].clone();
@@ -565,12 +581,38 @@ mod tests {
             id: "next".into(),
             key: Zeroizing::new(vec![3; 32]),
         };
-        let historical_epoch =
-            historical(&account, &active.directory, &keys["currentEpoch"], &[]).unwrap();
+        let historical_epoch = historical(
+            &account,
+            &active.directory,
+            &keys["currentEpoch"],
+            &[],
+            None,
+        )
+        .unwrap();
         assert_eq!(
             historical_epoch.decrypt(peer, &f["message"]).unwrap().text,
             "Zażółć 🌌"
         );
+        // As the web: once a code is kept, an epoch opens under a confirmed
+        // code, for the archived key also under the current key's code.
+        let under_old = safety(keys).unwrap();
+        let under_current = safety(&active.directory).unwrap();
+        assert_ne!(under_old, under_current);
+        for (code, opens) in [
+            (under_old, true),
+            (under_current, true),
+            ("other".into(), false),
+        ] {
+            let codes = [code];
+            let opened = historical(
+                &account,
+                &active.directory,
+                &keys["currentEpoch"],
+                &[],
+                Some(&codes),
+            );
+            assert_eq!(opened.is_ok(), opens);
+        }
         let (secret, public) = new_key().unwrap();
         let wrap = derive(
             &secret,
@@ -585,7 +627,7 @@ mod tests {
         envelope["ephemeralPublicKey"] = json!(public);
         let legacy = json!({"id":"legacy","version":1,"recipients":keys["recipients"],"envelopes":[envelope]});
         assert_eq!(
-            historical(&account, &active.directory, &legacy, &[])
+            historical(&account, &active.directory, &legacy, &[], None)
                 .unwrap()
                 .key
                 .as_slice(),
