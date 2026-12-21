@@ -868,3 +868,113 @@ fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
     c.event(Event::Text(" ".into()), 0);
     assert!(!c.panel.reading());
 }
+
+/// One of the author's messages for later on the first channel: a reply to
+/// thread `root`, or the channel's own without one, going out `days` ahead.
+fn later(id: &str, root: Option<&str>, days: i64) -> stellarr_client::chat_ops::agenda::Scheduled {
+    use stellarr_client::chat_ops::agenda::{Destination, Scheduled, clock::Timestamp};
+    let now = Timestamp::now().as_millisecond();
+    Scheduled {
+        reply_to_message_id: root.map(Into::into),
+        attachments: vec![],
+        failure: None,
+        id: id.into(),
+        content: Some(format!("Słowa {id}")),
+        send_at: Timestamp::from_millisecond(now + days * 86_400_000)
+            .unwrap()
+            .to_string(),
+        state: if days < 0 { "failed" } else { "pending" }.into(),
+        target: Destination {
+            kind: "channel".into(),
+            channel_name: Some("ogólny".into()),
+            server_name: None,
+            conversation_id: None,
+            channel_id: Some("00000000-0000-4000-9000-000000000000".into()),
+            server_id: None,
+            elsewhere: false,
+            channel_index: Some(0),
+        },
+    }
+}
+/// Two replies waiting in thread "0", one there that did not go out, one
+/// for the channel itself and one for another thread.
+fn waiting_rows() -> Vec<stellarr_client::chat_ops::agenda::Scheduled> {
+    vec![
+        later("b", Some("0"), 3),
+        later("c", None, 1),
+        later("a", Some("0"), 1),
+        later("o", Some("9"), 1),
+        later("f", Some("0"), -1),
+    ]
+}
+
+#[test]
+fn the_thread_field_counts_its_scheduled_replies() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    for (w, h, expanded) in [(1280, 800, false), (420, 760, true)] {
+        let mut c = scene(w, h);
+        load(&mut c, expanded, 3);
+        let body = c.thread_body();
+        let field = c.thread_box(c.panel_rect()).frame;
+        // Only the channel's own message waits: the thread has no bar.
+        c.take_scheduled(vec![later("c", None, 1)]);
+        assert_eq!(c.thread_waiting(), None);
+        assert!(c.thread_waiting_show(field).is_none());
+        assert_eq!(c.thread_body(), body);
+        c.take_scheduled(waiting_rows());
+        // Pending replies to this thread only, as the web's thread place.
+        assert_eq!(c.thread_waiting().map(|w| w.count), Some(2));
+        let (count, rest) = c.thread_waiting_words().unwrap();
+        assert_eq!(count, "2 zaplanowane");
+        assert!(rest.starts_with("w tym wątku, jutro o "), "{rest}");
+        // The replies make room for the bar; the field stays.
+        assert_eq!(c.thread_body().height, body.height - 35);
+        assert_eq!(c.thread_box(c.panel_rect()).frame, field);
+        // The thread's field stands in for the channel's, which counts
+        // nothing meanwhile, as on the web.
+        assert_eq!(c.waiting_here(), None);
+        let show = c.thread_waiting_show(field).expect("Pokaż");
+        // The web's bar: inset 14 px on the box, its last pixel over the
+        // box's border, under the replies.
+        let bar = Rect::new(field.x + 14, field.y - 35, field.width - 28, 36);
+        let replies = c.thread_body();
+        assert!(bar.contains(show.x, show.y) && bar.contains(show.x, show.y + 29));
+        assert!(replies.y + replies.height as i32 <= bar.y - 8);
+        let mut surface = Surface::new(w, h);
+        c.draw(&mut surface);
+        // Pokaż opens the thread's list: its replies, the failed one last.
+        click(&mut c, show.x + 4, show.y + 4);
+        assert!(c.tools.is_open());
+        assert!(c.take_action().is_none());
+        let (_, ids) = c.scheduled_list().unwrap();
+        assert_eq!(ids, ["a", "b", "f"]);
+        c.draw(&mut surface);
+        // Escape closes the list over the thread, which stays.
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.tools.is_open());
+        assert!(c.panel.reading());
+        // Sent elsewhere: the bar goes and the replies take the room back.
+        c.hear_scheduled(stellarr_client::live::Queued::Removed("a".into()));
+        assert_eq!(c.thread_waiting().map(|w| w.count), Some(1));
+        c.take_scheduled(vec![]);
+        assert_eq!(c.thread_body(), body);
+    }
+}
+
+#[test]
+#[ignore = "writes thread bar previews to STELLARR_PREVIEW_DIR"]
+fn preview_thread_bar() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    for (w, h, expanded) in [(1280, 800, false), (420, 760, true)] {
+        let mut c = scene(w, h);
+        load(&mut c, expanded, 3);
+        c.take_scheduled(waiting_rows());
+        let mut surface = Surface::new(w, h);
+        c.draw(&mut surface);
+        crate::room_header::preview(&surface, &format!("thread-bar-{w}"));
+        c.open_thread_scheduled();
+        let mut surface = Surface::new(w, h);
+        c.draw(&mut surface);
+        crate::room_header::preview(&surface, &format!("thread-bar-list-{w}"));
+    }
+}

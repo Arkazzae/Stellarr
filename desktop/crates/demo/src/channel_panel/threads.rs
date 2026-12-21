@@ -40,6 +40,13 @@ pub(super) struct Reader {
 }
 
 impl ChannelPanel {
+    /// The channel and the first message of the open thread: where its
+    /// field sends, and what the bar over that field counts.
+    pub(crate) fn thread_place(&self) -> Option<(usize, &str)> {
+        self.reader
+            .as_ref()
+            .map(|r| (r.target.0, r.target.1.as_str()))
+    }
     pub(crate) fn reply_target(&self) -> Option<(usize, String)> {
         self.reader
             .as_ref()

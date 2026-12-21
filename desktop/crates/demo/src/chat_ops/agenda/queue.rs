@@ -26,6 +26,9 @@ pub(in crate::chat_ops) enum Source {
     /// The messages going to a channel of the server on screen, by its
     /// place in the reader's list, its threads included.
     Channel(usize),
+    /// The replies going to one thread of such a channel, by the channel's
+    /// place and the thread's first message.
+    Thread(usize, String),
     /// The messages going to one conversation.
     Conversation(String),
     /// Every message the author has waiting, on every server and in every
@@ -36,6 +39,7 @@ impl Source {
     fn holds(&self, row: &Scheduled) -> bool {
         match self {
             Self::Channel(i) => row.target.channel_index == Some(*i),
+            Self::Thread(i, root) => row.target.channel_index == Some(*i) && row.in_thread(root),
             Self::Conversation(id) => row.target.conversation_id.as_ref() == Some(id),
             Self::Account => true,
         }
@@ -1489,7 +1493,7 @@ impl ChatScene {
     }
     /// The author's list as read, with what the hub said meanwhile applied
     /// over it, as the web's adapter does.
-    pub(in crate::chat_ops) fn take_scheduled(&mut self, mut rows: Vec<Scheduled>) {
+    pub(crate) fn take_scheduled(&mut self, mut rows: Vec<Scheduled>) {
         // A newer read is still to come: it needs the same changes.
         let heard = if self.scheduled_stale {
             self.scheduled_heard.clone()
@@ -1541,7 +1545,7 @@ impl ChatScene {
                 q.take(rows.clone())
             }
         }
-        let before = self.waiting_here();
+        let before = (self.waiting_here(), self.thread_waiting());
         self.scheduled = Some(rows);
         self.waiting_changed(before);
     }
@@ -1576,6 +1580,18 @@ impl ChatScene {
     /// field does.
     pub fn open_scheduled(&mut self) {
         self.open_scheduled_list(Source::Channel(self.active))
+    }
+    /// Opens the open thread's scheduled replies, as the bar over the web's
+    /// thread field does. The list is the author's, not a post to the
+    /// thread, so nothing the thread's composer left in the tools carries
+    /// its changes there.
+    pub(crate) fn open_thread_scheduled(&mut self) {
+        let Some((channel, root)) = self.panel.thread_place() else {
+            return;
+        };
+        let source = Source::Thread(channel, root.to_owned());
+        self.close_thread_tools();
+        self.open_scheduled_list(source)
     }
     /// A list of the author's messages for one place, from the list at
     /// hand, or waiting for it while it is read.

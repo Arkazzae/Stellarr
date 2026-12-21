@@ -149,6 +149,8 @@ enum Hit {
     Emoji,
     Style(Key),
     Send,
+    /// **Pokaż** on the bar of scheduled messages over the field.
+    ShowScheduled,
     /// Composer actions shared with the channel row.
     Tool(Control),
 }

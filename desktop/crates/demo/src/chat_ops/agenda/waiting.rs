@@ -199,11 +199,57 @@ impl ChatScene {
             line,
         );
     }
-    /// The bar comes and goes with what waits on the channel on screen;
-    /// the conversation above makes room for it.
-    pub(super) fn waiting_changed(&mut self, before: Option<Waiting>) {
-        if before.is_some() != self.waiting_here().is_some() {
+    /// What the author has waiting for the open thread: replies to its
+    /// first message in its channel, as the web's thread place counts them.
+    pub(crate) fn thread_waiting(&self) -> Option<Waiting> {
+        let (channel, root) = self.panel.thread_place()?;
+        self.live.as_ref()?;
+        Waiting::among(self.scheduled.as_deref()?, |r| {
+            r.target.channel_index == Some(channel) && r.in_thread(root)
+        })
+    }
+    /// How much the bar lifts the thread's replies above its field.
+    pub(crate) fn thread_waiting_reserve(&self) -> i32 {
+        if self.thread_waiting().is_some() {
+            RESERVE
+        } else {
+            0
+        }
+    }
+    /// **Pokaż** over the thread's field.
+    pub(crate) fn thread_waiting_show(&self, field: Rect) -> Option<Rect> {
+        self.thread_waiting().map(|_| show_button(frame(field)))
+    }
+    /// The thread bar's words now, in the web's words for a thread.
+    pub(crate) fn thread_waiting_words(&self) -> Option<(String, String)> {
+        let w = self.thread_waiting()?;
+        let place = web!("scheduled.bar.place.thread");
+        Some(w.words(place, Timestamp::now(), &clock::zone()))
+    }
+    pub(crate) fn paint_thread_waiting(&self, s: &mut Surface, field: Rect, hover: bool) {
+        let Some((count, rest)) = self.thread_waiting_words() else {
+            return;
+        };
+        let bar = frame(field);
+        let line = self.role_tint(4, 15);
+        paint(
+            s,
+            bar,
+            show_button(bar),
+            (&count, &rest),
+            hover,
+            false,
+            line,
+        );
+    }
+    /// The bars come and go with what waits on the channel on screen and in
+    /// its open thread; what lies above each makes room for it.
+    pub(super) fn waiting_changed(&mut self, before: (Option<Waiting>, Option<Waiting>)) {
+        if before.0.is_some() != self.waiting_here().is_some() {
             self.relayout()
+        }
+        if before.1.is_some() != self.thread_waiting().is_some() {
+            self.fit_thread()
         }
     }
 }

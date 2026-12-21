@@ -54,7 +54,9 @@ impl ChatScene {
             payload,
         );
         let count = draft.map_or(1, |d| self.shell.wrapped.count(d, probe.text) as u32);
-        let room = r.height.saturating_sub(52 + 24 + 88);
+        let room = r
+            .height
+            .saturating_sub(52 + 24 + 88 + self.thread_waiting_reserve() as u32);
         let rows = count
             .min(composer::max_rows(self.geometry.h))
             .min(room / ROW + 1)
@@ -71,16 +73,26 @@ impl ChatScene {
             touch,
         }
     }
+    /// The top of what stands on the thread's field: the bar of scheduled
+    /// replies over it, or the field itself.
+    pub(crate) fn thread_field_top(&self, b: &ThreadBox) -> i32 {
+        b.frame.y - self.thread_waiting_reserve()
+    }
+    /// The transcript between the header and what stands on the field.
+    fn thread_body_over(&self, r: Rect, b: &ThreadBox) -> Rect {
+        let bottom = self.thread_field_top(b) - 8;
+        Rect::new(r.x, r.y + 52, r.width, (bottom - r.y - 52).max(0) as u32)
+    }
     /// The thread transcript between the header and the composer.
     pub(super) fn thread_body_in(&self, r: Rect) -> Rect {
-        let bottom = self.thread_box(r).frame.y - 8;
-        Rect::new(r.x, r.y + 52, r.width, (bottom - r.y - 52).max(0) as u32)
+        self.thread_body_over(r, &self.thread_box(r))
     }
     pub(crate) fn thread_body(&self) -> Rect {
         self.thread_body_in(self.panel_rect())
     }
-    /// Keeps the transcript above a composer that grew or shrank.
-    pub(super) fn fit_thread(&mut self) {
+    /// Keeps the transcript above a composer that grew or shrank, or a bar
+    /// that came or went over it.
+    pub(crate) fn fit_thread(&mut self) {
         if self.panel.reader.is_none() {
             return;
         }
@@ -90,7 +102,7 @@ impl ChatScene {
         }
     }
     pub(crate) fn thread_format(&self, b: &ThreadBox) -> Vec<(Control, Rect)> {
-        composer::format_bar(b.frame, b.frame.y, b.touch)
+        composer::format_bar(b.frame, self.thread_field_top(b), b.touch)
     }
     /// Opens the formatting bar from the touch plus menu.
     pub(crate) fn open_thread_format(&mut self) {
@@ -122,12 +134,8 @@ impl ChatScene {
             return spent;
         }
         let laid = self.thread_box(r);
-        let b = Rect::new(
-            r.x,
-            r.y + 52,
-            r.width,
-            (laid.frame.y - 8 - r.y - 52).max(0) as u32,
-        );
+        let b = self.thread_body_over(r, &laid);
+        let show = self.thread_waiting_show(laid.frame);
         let row_hit = if matches!(e, Event::Down | Event::Up) {
             self.panel
                 .pointer
@@ -176,6 +184,8 @@ impl ChatScene {
                     Control::Style(k) => Hit::Style(k),
                     other => Hit::Tool(other),
                 })
+        } else if show.is_some_and(|s| s.contains(x, y)) {
+            Some(Hit::ShowScheduled)
         } else if laid.lead.contains(x, y) {
             Some(Hit::Extras)
         } else if laid.send.is_some_and(|s| s.contains(x, y)) {
@@ -286,6 +296,11 @@ impl ChatScene {
                             self.open_recorder()
                         }
                         Some(Hit::Send) => self.send_thread(),
+                        Some(Hit::ShowScheduled) => {
+                            current.format = false;
+                            self.open_thread_scheduled();
+                            return true;
+                        }
                         _ => {}
                     }
                 }
@@ -369,8 +384,8 @@ impl ChatScene {
         let end = x + r.width as i32;
         let y = r.y;
         let laid = self.thread_box(r);
-        let f = laid.frame;
-        let b = Rect::new(r.x, r.y + 52, r.width, (f.y - 8 - y - 52).max(0) as u32);
+        let top = self.thread_field_top(&laid);
+        let b = self.thread_body_over(r, &laid);
         s.with_clip(r, |s| {
             s.fill(r, PANEL);
             s.fill(Rect::new(x, y, 1, r.height), LINE);
@@ -475,8 +490,8 @@ impl ChatScene {
             if let Some(msg) = &t.error
                 && !t.format
             {
-                s.fill(Rect::new(x + 1, f.y - 30, r.width - 1, 24), PANEL);
-                label(s, x + 16, f.y - 26, end - 16, msg, 13, RED)
+                s.fill(Rect::new(x + 1, top - 30, r.width - 1, 24), PANEL);
+                label(s, x + 16, top - 26, end - 16, msg, 13, RED)
             }
             self.paint_thread_box(s, &laid, t);
             self.paint_thread_stop(s, r, &laid);
@@ -496,6 +511,9 @@ impl ChatScene {
             .live
             .as_ref()
             .is_some_and(|l| l.pending[self.active].is_some());
+        if let Some(show) = self.thread_waiting_show(laid.frame) {
+            self.paint_thread_waiting(s, laid.frame, look(show).hover);
+        }
         self.paint_box(s, laid.frame, focused);
         self.paint_lead(s, laid.lead, look(laid.lead), focused);
         for &(c, r) in &laid.slots {

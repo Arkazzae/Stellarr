@@ -40,7 +40,7 @@ impl ChatScene {
             Some(Hit::Format) => slot(Control::Format),
             Some(Hit::Emoji) => slot(Control::Emoji),
             Some(Hit::Tool(c)) => slot(c),
-            Some(Hit::Discard | Hit::Style(_)) => None,
+            Some(Hit::Discard | Hit::Style(_) | Hit::ShowScheduled) => None,
         }
     }
     /// The keys the reader's buttons take before the field does. `Some`

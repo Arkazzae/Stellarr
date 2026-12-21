@@ -698,3 +698,61 @@ fn preview_scheduled() {
     still(c.queue_mut().unwrap());
     save(&c, "inbox-scheduled");
 }
+
+/// The channel's thread "root" open beside it.
+fn reading(c: &mut ChatScene) {
+    c.open_thread(0, "root".into(), false);
+    let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = c.take_action() else {
+        panic!("the thread is read")
+    };
+    let first = stellarr_client::Message {
+        id: "root".into(),
+        content: "Kto idzie?".into(),
+        created_at: NOW.into(),
+        ..Default::default()
+    };
+    c.lookup_result(0, token, ResultView::Thread(id, vec![first]));
+    assert!(c.panel.reading());
+}
+fn reply(id: &str, send_at: &str, root: &str) -> Scheduled {
+    Scheduled {
+        reply_to_message_id: Some(root.into()),
+        ..row(id, send_at)
+    }
+}
+
+#[test]
+fn a_threads_list_changes_its_replies_through_the_authors_list() {
+    let mut c = sized(1280, 800);
+    reading(&mut c);
+    let mut gone = reply("f", "2026-11-25T08:00:00Z", "root");
+    gone.state = "failed".into();
+    c.take_scheduled(vec![
+        reply("b", MONDAY, "root"),
+        row("c", TODAY),
+        reply("o", TODAY, "other"),
+        gone,
+        reply("a", TOMORROW, "root"),
+    ]);
+    // What the thread's composer left behind would make a change a reply.
+    c.tools.thread = Some((0, "root".into()));
+    c.open_thread_scheduled();
+    assert!(c.take_action().is_none());
+    still(c.queue_mut().unwrap());
+    assert_eq!(c.queue().unwrap().source, Source::Thread(0, "root".into()));
+    assert_eq!(ids(&c), ["a", "b", "f"]);
+    let version = c.queue().unwrap().rows[0].version();
+    press(&mut c, Spot::Send(0));
+    // The author's list changes it, as the channel's does: no thread post.
+    assert_eq!(managed(&mut c), (version, Change::Deliver));
+    changed(&mut c);
+    assert!(c.tools.is_open() && c.queue().is_some());
+    assert!(c.panel.reading());
+    // The hub's row reaches the list and the bar alike.
+    c.hear_scheduled(Queued::Removed("a".into()));
+    assert_eq!(ids(&c), ["b", "f"]);
+    assert_eq!(c.thread_waiting().map(|w| w.count), Some(1));
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.tools.is_open());
+    assert!(c.panel.reading());
+}
