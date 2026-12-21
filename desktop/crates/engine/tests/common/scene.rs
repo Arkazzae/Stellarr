@@ -149,13 +149,17 @@ pub fn stage(surface: &mut Surface, rect: Rect, scale: f32, frame: &Picture, tit
     }
 }
 
-/// Writes a binary PPM, which the snapshot tools turn into PNG.
+/// Writes a binary PPM, which the snapshot tools turn into PNG, creating
+/// its directory.
 pub fn save(surface: &Surface, path: &std::path::Path) {
     use std::io::Write;
     let mut out = Vec::with_capacity((surface.width() * surface.height() * 3) as usize + 32);
     write!(out, "P6\n{} {}\n255\n", surface.width(), surface.height()).unwrap();
     for px in surface.pixels().as_chunks::<4>().0 {
         out.extend_from_slice(&px[..3]);
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).unwrap();
     }
     std::fs::write(path, out).unwrap();
 }
