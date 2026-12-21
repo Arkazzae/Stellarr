@@ -9,6 +9,7 @@
 #   packaging/ffmpeg.sh check FILE           proves a built executable on its
 #                                            own OS: licence, parts, round trips
 #   packaging/ffmpeg.sh line linux|windows   the configure line, one argument a line
+#   packaging/ffmpeg.sh fetch                downloads the sources and stops
 #
 # OUT defaults to target/ffmpeg/<os>, relative to desktop/. Sources download
 # to $FFMPEG_WORK/downloads (default target/ffmpeg-work) and must match the
@@ -20,26 +21,53 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 desktop=$(dirname "$here")
 
-# Pins: name, URL, SHA-256 of the file at that URL.
-FFMPEG=(ffmpeg-9.1.tar.xz https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-    1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433)
+# Pins: name, SHA-256, and the addresses that serve that very file: the
+# project's own first, then distributions' copies for when it is down. www.x.org
+# is no copy, it redirects to xorg.freedesktop.org.
+FEDORA=https://src.fedoraproject.org/lookaside/pkgs/rpms
+DEBIAN=https://snapshot.debian.org/file
+PKGSRC=https://cdn.netbsd.org/pub/pkgsrc/distfiles
+FFMPEG=(ffmpeg-9.1.tar.xz
+    1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+    https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+    "$DEBIAN/07adb31107dce005427868ee912b961cd74fc304"
+    "$PKGSRC/ffmpeg-9.1.tar.xz")
 # GitHub's archive of the v1.17.0 tag of chromium.googlesource.com/webm/libvpx.
-LIBVPX=(libvpx-1.17.0.tar.gz https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz
-    1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a)
+LIBVPX=(libvpx-1.17.0.tar.gz
+    1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a
+    https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz
+    "$FEDORA/libvpx/v1.17.0.tar.gz/sha512/be98d1b913575e538fefefe657c9944df85118fe2d0558361495a72c75ac6a2251048cb645fca49e60d6941c823a923f31d4ebc4de9b778008c267c42805b339/v1.17.0.tar.gz"
+    "$DEBIAN/421f075d49c983054af842556c5aaac164f1aac8")
 LIBVPX_COMMIT=6df3ec34557879fff673706f4a1d9fbd0f3a6f0e
 # The assembler for FFmpeg's and libvpx's x86 code; it ships nothing.
-NASM=(nasm-3.02.tar.xz https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.xz
-    87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d)
+NASM=(nasm-3.02.tar.xz
+    87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d
+    https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.xz
+    "$FEDORA/nasm/nasm-3.02.tar.xz/sha512/dc80d8a9a582423e62703da3cc3f37ee57735939b975faa8a72d061a8b596f763d206c7cc3e48c32d2ad726f38e430dc3b85cffd0c3b32e71e20ad9cc24f4804/nasm-3.02.tar.xz"
+    "$PKGSRC/nasm-3.02.tar.xz")
 # libxcb for X11 screen capture, linked in so ffmpeg starts without X11
 # libraries on the system.
-XORGPROTO=(xorgproto-2026.1.tar.xz https://xorg.freedesktop.org/archive/individual/proto/xorgproto-2026.1.tar.xz
-    f9bfe4a9ed8c8ab9d2a3b0d49797f046052dadd06b7a8b45dbffaffb137e8290)
-LIBXAU=(libXau-1.0.12.tar.xz https://xorg.freedesktop.org/archive/individual/lib/libXau-1.0.12.tar.xz
-    74d0e4dfa3d39ad8939e99bda37f5967aba528211076828464d2777d477fc0fb)
-XCBPROTO=(xcb-proto-1.17.0.tar.xz https://xorg.freedesktop.org/archive/individual/proto/xcb-proto-1.17.0.tar.xz
-    2c1bacd2110f4799f74de6ebb714b94cf6f80fb112316b1219480fd22562148c)
-LIBXCB=(libxcb-1.17.0.tar.xz https://xorg.freedesktop.org/archive/individual/lib/libxcb-1.17.0.tar.xz
-    599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55)
+XORGPROTO=(xorgproto-2026.1.tar.xz
+    f9bfe4a9ed8c8ab9d2a3b0d49797f046052dadd06b7a8b45dbffaffb137e8290
+    https://xorg.freedesktop.org/archive/individual/proto/xorgproto-2026.1.tar.xz
+    "$FEDORA/xorg-x11-proto-devel/xorgproto-2026.1.tar.xz/sha512/5d89ffd23edb3c57cbc33d3572b20b356f83ca0cef5c82e66c9073734fb1962c9a28b3169c9517a4d960256883dfd553078a47fd1149e91e86189d58c5079aea/xorgproto-2026.1.tar.xz"
+    "$PKGSRC/xorgproto-2026.1.tar.xz")
+LIBXAU=(libXau-1.0.12.tar.xz
+    74d0e4dfa3d39ad8939e99bda37f5967aba528211076828464d2777d477fc0fb
+    https://xorg.freedesktop.org/archive/individual/lib/libXau-1.0.12.tar.xz
+    "$FEDORA/libXau/libXau-1.0.12.tar.xz/sha512/4bbe8796f4a14340499d5f75046955905531ea2948944dfc3d6069f8b86c1710042bfc7918d459320557883e6631359d48e6173c69c62ff572314e864ff97c5e/libXau-1.0.12.tar.xz"
+    "$PKGSRC/libXau-1.0.12.tar.xz")
+XCBPROTO=(xcb-proto-1.17.0.tar.xz
+    2c1bacd2110f4799f74de6ebb714b94cf6f80fb112316b1219480fd22562148c
+    https://xorg.freedesktop.org/archive/individual/proto/xcb-proto-1.17.0.tar.xz
+    "$FEDORA/xcb-proto/xcb-proto-1.17.0.tar.xz/sha512/34c3795e5a48a66d89b72ee1777fb0bede489d5ec07018e6c9ef3c13bdd60b0358fc2c04a1f0ed0acb5b681aeeb92033db579036e4f5edd967fe56714c03acdf/xcb-proto-1.17.0.tar.xz"
+    "$PKGSRC/xcb-proto-1.17.0.tar.xz")
+LIBXCB=(libxcb-1.17.0.tar.xz
+    599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55
+    https://xorg.freedesktop.org/archive/individual/lib/libxcb-1.17.0.tar.xz
+    "$FEDORA/libxcb/libxcb-1.17.0.tar.xz/sha512/945b1f28e8b407a4d0ebf88c99ef3cbef763fd75e6eaa8e971946e44ce8dbe9b478c56ae85aaaadab7fdb25987e88570d9d4fb9ad2febd6d6bf21d644a0e10d0/libxcb-1.17.0.tar.xz"
+    "$PKGSRC/libxcb-1.17.0.tar.xz")
+PINS=(FFMPEG LIBVPX NASM XORGPROTO LIBXAU XCBPROTO LIBXCB)
 
 # What the client asks of ffmpeg and nothing more. Names are configure's.
 #
@@ -134,14 +162,46 @@ line() {
     for arg; do printf '%s\n' "$arg"; done
 }
 
+# Downloads one pin. Each address gets one try a round, so a dead host costs
+# ten seconds a file, not a long wait, and a passing fault gets two more
+# rounds. Only the pinned bytes take the file's name.
 fetch() {
-    local name=$1 url=$2 sum=$3 file="$work/downloads/$1"
+    local name=$1 sum=$2 file="$work/downloads/$1" round url got
+    shift 2
     mkdir -p "$work/downloads"
-    if [[ ! -f $file ]] || [[ $(sha256 "$file") != "$sum" ]]; then
-        curl -fsSL --retry 3 -o "$file.part" "$url"
-        mv "$file.part" "$file"
+    if [[ -f $file && $(sha256 "$file") == "$sum" ]]; then
+        echo "$name: already here"
+        return
     fi
-    [[ $(sha256 "$file") == "$sum" ]] || die "$url is $(sha256 "$file"), the pin is $sum"
+    for round in 1 2 3; do
+        for url; do
+            rm -f "$file.part"
+            # Ten seconds to connect, then no slower than 10 kB/s for 20
+            # seconds, and five minutes in all.
+            if ! curl -fsSL --connect-timeout 10 --speed-limit 10000 --speed-time 20 --max-time 300 \
+                -o "$file.part" "$url"; then
+                echo "$name: round $round, no file from $url" >&2
+                continue
+            fi
+            got=$(sha256 "$file.part")
+            if [[ $got == "$sum" ]]; then
+                mv "$file.part" "$file"
+                echo "$name: from $url"
+                return
+            fi
+            echo "$name: refused $url, which is $got, not the pinned $sum" >&2
+        done
+        ((round == 3)) || sleep $((round * 10))
+    done
+    rm -f "$file.part"
+    die "no address gave $name with the pinned SHA-256"
+}
+fetch_all() {
+    local pin list
+    for pin in "${PINS[@]}"; do
+        list="$pin[@]"
+        fetch "${!list}"
+    done
 }
 unpack() {
     local name=$1 dir=$2
@@ -154,11 +214,7 @@ build() {
     local os=$1 out=$2
     local jobs=${JOBS:-$(nproc)}
     local src="$work/src-$os" prefix="$work/prefix-$os" tools="$work/tools"
-    local pin list
-    for pin in FFMPEG LIBVPX NASM XORGPROTO LIBXAU XCBPROTO LIBXCB; do
-        list="$pin[@]"
-        fetch "${!list}"
-    done
+    fetch_all
     [[ $(gzip -dc "$work/downloads/${LIBVPX[0]}" | git get-tar-commit-id) == "$LIBVPX_COMMIT" ]] ||
         die "the libvpx archive is not commit $LIBVPX_COMMIT"
     rm -rf "$src" "$prefix"
@@ -354,14 +410,19 @@ check() {
     echo "ok: $exe"
 }
 
+# Runs from desktop/ and makes the folder the sources and the build go to.
+enter_work() {
+    cd "$desktop"
+    work=$(mkdir -p "${FFMPEG_WORK:-target/ffmpeg-work}" && cd "${FFMPEG_WORK:-target/ffmpeg-work}" && pwd)
+}
+
 cmd=${1:-}
 case $cmd in
 build)
     os=${2:-}
     [[ $os == linux || $os == windows ]] || die 'usage: ffmpeg.sh build linux|windows [OUT]'
     [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'builds run on x86-64 Linux'
-    cd "$desktop"
-    work=$(mkdir -p "${FFMPEG_WORK:-target/ffmpeg-work}" && cd "${FFMPEG_WORK:-target/ffmpeg-work}" && pwd)
+    enter_work
     out=$(mkdir -p "${3:-target/ffmpeg/$os}" && cd "${3:-target/ffmpeg/$os}" && pwd)
     build "$os" "$out"
     ;;
@@ -370,5 +431,9 @@ check)
     check "$2"
     ;;
 line) line "${2:-}" ;;
-*) die 'usage: ffmpeg.sh build linux|windows [OUT] | check FILE | line linux|windows' ;;
+fetch)
+    enter_work
+    fetch_all
+    ;;
+*) die 'usage: ffmpeg.sh build linux|windows [OUT] | check FILE | line linux|windows | fetch' ;;
 esac
