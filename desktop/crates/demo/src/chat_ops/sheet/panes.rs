@@ -31,6 +31,8 @@ pub(super) enum Act {
     BotAcceptVersion,
     BotAcceptOperator,
     BotUninstall,
+    /// Opens a page of whoever wrote or runs a bot.
+    Visit(String),
     NewChannel(&'static str),
     EditChannel(String),
     NewSection,
@@ -567,7 +569,8 @@ impl ChatScene {
             | Act::BotChannels
             | Act::BotAcceptVersion
             | Act::BotAcceptOperator
-            | Act::BotUninstall => self.bot_acts(act),
+            | Act::BotUninstall
+            | Act::Visit(_) => self.bot_acts(act),
             Act::AddSound
             | Act::EditSound(_)
             | Act::PlaySound(_)

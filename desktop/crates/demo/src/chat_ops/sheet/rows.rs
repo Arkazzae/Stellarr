@@ -363,16 +363,17 @@ impl Drawn for Back {
 
 /// A line of words in a card in place of its rows.
 pub(super) struct Words {
-    text: &'static str,
+    text: String,
     pad: u32,
     ink: Color,
     ruled: bool,
 }
 impl Words {
-    /// `.acc-security-empty`: the list has nothing in it.
-    pub fn empty(text: &'static str) -> Block {
+    /// `.acc-security-empty`: the list has nothing in it, or what its rows
+    /// come to.
+    pub fn empty(text: impl Into<String>) -> Block {
         Block::Own(Box::new(Self {
-            text,
+            text: text.into(),
             pad: 16,
             ink: BODY,
             ruled: true,
@@ -381,7 +382,7 @@ impl Words {
     /// `.ss-none`: nobody matches what is searched for.
     pub fn none(text: &'static str) -> Block {
         Block::Own(Box::new(Self {
-            text,
+            text: text.into(),
             pad: 18,
             ink: DIM,
             ruled: false,
@@ -391,10 +392,9 @@ impl Words {
 impl Piece for Words {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         let face = Face::regular(13);
-        let h = 21 * face.line_count(self.text, at.width.max(1));
+        let h = 21 * face.line_count(&self.text, at.width.max(1));
         let r = Rect::new(at.x, at.y + self.pad as i32, at.width, h);
-        f.paint
-            .push(Paint::Faced(r, self.text.into(), face, 21, self.ink));
+        f.paint.push(Paint::Faced(r, self.text, face, 21, self.ink));
         h + 2 * self.pad
     }
     fn ruled(&self) -> bool {
@@ -402,6 +402,6 @@ impl Piece for Words {
     }
     #[cfg(test)]
     fn words(&self) -> String {
-        self.text.into()
+        self.text.clone()
     }
 }

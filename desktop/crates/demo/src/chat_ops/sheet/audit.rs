@@ -6,6 +6,7 @@ use super::frame::{Frame, Paint};
 use super::panes::{Block, Tone, button, hex};
 use super::picks::Picked;
 use super::piece::{Drawn, Piece, Said};
+use super::prose::{Faces, Run, wrapped};
 use super::roles::permission_name;
 use super::*;
 use crate::controls::{Place, State, select_height};
@@ -425,84 +426,11 @@ impl Line {
     }
 }
 
-/// Words in one face, from `x` in 1/64 px.
-#[derive(Debug, PartialEq)]
-struct Run {
-    x: u64,
-    text: String,
-    bold: bool,
-}
-fn line_face(bold: bool) -> Face {
-    if bold {
-        Face::new(14, 600)
-    } else {
-        Face::regular(14)
-    }
-}
-/// Breaks a sentence set in two weights into lines at most `room` wide, at
-/// its spaces, or inside a word that is wider than a line by itself.
-fn wrapped(spans: &[(String, bool)], room: u32) -> Vec<Vec<Run>> {
-    let limit = u64::from(room.max(1)) * 64;
-    let mut words: Vec<Vec<(&str, bool)>> = vec![vec![]];
-    for (text, bold) in spans {
-        for (i, word) in text.split([' ', '\n', '\t']).enumerate() {
-            if i > 0 {
-                words.push(vec![]);
-            }
-            if !word.is_empty() {
-                words.last_mut().expect("a word").push((word, *bold));
-            }
-        }
-    }
-    let mut lines: Vec<Vec<Run>> = vec![vec![]];
-    let mut pen = 0;
-    for word in words.into_iter().filter(|w| !w.is_empty()) {
-        let wide: u64 = word
-            .iter()
-            .map(|(t, bold)| line_face(*bold).run_advance(t))
-            .sum();
-        let mut gap = if pen == 0 {
-            0
-        } else {
-            line_face(false).run_advance(" ")
-        };
-        if pen > 0 && pen + gap + wide > limit {
-            lines.push(vec![]);
-            (pen, gap) = (0, 0);
-        }
-        for (text, bold) in word {
-            let face = line_face(bold);
-            for (i, piece) in face.wrap(text, room.max(1)).enumerate() {
-                if i > 0 {
-                    lines.push(vec![]);
-                    pen = 0;
-                }
-                let line = lines.last_mut().expect("a line");
-                match line.last_mut().filter(|run| run.bold == bold) {
-                    // One run keeps the spacing between its words.
-                    Some(run) => {
-                        if gap > 0 {
-                            run.text.push(' ');
-                        }
-                        run.text.push_str(piece);
-                        pen = run.x + face.run_advance(&run.text);
-                    }
-                    None => {
-                        let x = pen + gap;
-                        pen = x + face.run_advance(piece);
-                        line.push(Run {
-                            x,
-                            text: piece.into(),
-                            bold,
-                        });
-                    }
-                }
-                gap = 0;
-            }
-        }
-    }
-    lines
-}
+/// A line's words, and the names in it.
+const SAID: Faces = Faces {
+    plain: Face::regular(14),
+    bold: Face::new(14, 600),
+};
 
 /// Lays tokens in rows `room` wide, 8 px apart and 6 px under each other,
 /// each centred in its row. Returns their places and the height.
@@ -587,7 +515,7 @@ impl Piece for Line {
         let opens = !self.changes.is_empty();
         // A 32 px face and 12 px, and the chevron's 16 px with as much.
         let copy_w = at.width.saturating_sub(44 + if opens { 28 } else { 0 });
-        let said = wrapped(&self.spans, copy_w);
+        let said = wrapped(&self.spans, SAID, copy_w);
         let meta = META.line_count(&self.meta, copy_w.max(1));
         // Lines of 14 and 12 px at 1.45, 2 px apart.
         let copy = (203 * said.len() as u32 + 20 + 174 * meta + 5) / 10;
@@ -644,7 +572,7 @@ impl Drawn for Laid {
             for run in runs {
                 let ink = if run.bold || line.plain { INK } else { BODY };
                 let x = (i64::from(self.copy) << 6) + run.x as i64;
-                line_face(run.bold).draw_run(s, x, y, &run.text, ink);
+                SAID.of(run.bold).draw_run(s, x, y, &run.text, ink);
             }
         }
         let under = top + (203 * self.said.len() as i32 + 25) / 10;

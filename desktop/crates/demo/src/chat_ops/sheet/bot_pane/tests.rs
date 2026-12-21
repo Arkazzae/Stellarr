@@ -1,0 +1,134 @@
+use super::super::tests::{
+    ADMIN, bot_sent, catalogue, click, full, handed_to_kuba, opened, press, shown,
+};
+use super::*;
+use stellarr_client::chat_ops::admin::bots;
+
+#[test]
+fn a_bot_view_closes_when_the_bot_or_the_ownership_goes() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Bots);
+    // Pogoda leaves the catalogue while its review is open: the refusal
+    // reads the list again and the review closes.
+    press(&mut s, |a| *a == Act::BotOpen("pogoda".into()));
+    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(bot_sent(&mut s).is_some());
+    s.chat_result(0, ResultView::Error("Dane bota lub kanałów zmieniły się."));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    let ResultView::Admin(Panel::Bots(list)) = catalogue(false, false) else {
+        unreachable!()
+    };
+    let mut list = Arc::into_inner(list).unwrap();
+    list.bots.retain(|e| e.app.id != "pogoda");
+    s.chat_result(0, ResultView::Admin(Panel::Bots(Arc::new(list))));
+    assert!(s.sheet.bots.open.is_none() && !shown(&s).contains("Pogoda"));
+
+    // The server is handed to Kuba elsewhere while a review is open.
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    s.reload_sheet();
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(handed_to_kuba())));
+    assert_eq!(s.sheet.pane, Pane::Overview);
+    assert!(s.sheet.bots.open.is_none() && !s.sheet.error.is_empty());
+}
+
+#[test]
+fn bots_install_after_review_and_manage_what_waits() {
+    let s = opened(1280, 800, ADMIN, "me", Pane::Overview);
+    assert!(!s.pane_offered(Pane::Bots));
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    click(&mut s, Hit::Nav(Pane::Bots));
+    assert!(shown(&s).contains(web!("srv.bots.loading")));
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    s.chat_result(0, catalogue(false, true));
+    assert!(shown(&s).contains("Kostka") && shown(&s).contains(web!("srv.bots.state.none")));
+
+    // The review starts with no channel ticked and needs one.
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    let text = shown(&s);
+    assert!(text.contains("Instalacja") && text.contains("rzuc") && text.contains("Ile ścianek"));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(s.take_action().is_none());
+    // Whoever wrote it has a page.
+    press(&mut s, |a| matches!(a, Act::Visit(_)));
+    assert_eq!(
+        s.take_action(),
+        Some(Action::OpenWeb("https://ola.test".into()))
+    );
+    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    press(&mut s, |a| *a == Act::BotInstall);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply { app, change: bots::ChangeSet::Install(rooms), .. })
+            if app == "kostka" && rooms == ["c1"]
+    ));
+    s.chat_result(0, catalogue(true, true));
+    assert!(s.sheet.bots.open.is_none());
+    assert!(shown(&s).contains("zainstalowany"));
+
+    // What waits on an installed bot: the operator and the revision.
+    press(&mut s, |a| *a == Act::BotOpen("pogoda".into()));
+    assert_eq!(s.sheet.bots.rooms, ["c1"]);
+    let text = shown(&s);
+    assert!(text.contains(web!("srv.bots.operator.title")) && text.contains("/prognoza"));
+    press(&mut s, |a| *a == Act::BotAcceptVersion);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply {
+            change: bots::ChangeSet::AcceptVersion,
+            ..
+        })
+    ));
+    // The bot changed meanwhile: nothing is accepted and the list is read
+    // again.
+    s.chat_result(0, ResultView::Error("Dane bota lub kanałów zmieniły się."));
+    assert!(!s.sheet.error.is_empty());
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    assert_eq!(bot_sent(&mut s), Some(bots::Action::List));
+    s.chat_result(0, catalogue(true, true));
+    assert!(
+        s.sheet.bots.done.is_none(),
+        "nothing said done after a refusal"
+    );
+
+    // Unticking every channel is allowed and saved as is.
+    press(&mut s, |a| *a == Act::BotRoom("c1".into()));
+    assert!(shown(&s).contains(web!("srv.bots.manage.channelsEmpty")));
+    press(&mut s, |a| *a == Act::BotChannels);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply { change: bots::ChangeSet::Channels(rooms), .. }) if rooms.is_empty()
+    ));
+    s.chat_result(0, catalogue(true, true));
+
+    // Uninstalling asks first.
+    press(&mut s, |a| *a == Act::BotUninstall);
+    assert!(s.take_action().is_none());
+    click(&mut s, Hit::Yes);
+    assert!(matches!(
+        bot_sent(&mut s),
+        Some(bots::Action::Apply {
+            change: bots::ChangeSet::Remove,
+            ..
+        })
+    ));
+    s.chat_result(0, catalogue(true, false));
+    assert!(s.sheet.bots.open.is_none() && shown(&s).contains("odinstalowany"));
+
+    // Escape leaves a bot's view, not the sheet.
+    press(&mut s, |a| *a == Act::BotOpen("kostka".into()));
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.sheet.open && s.sheet.bots.open.is_none());
+}

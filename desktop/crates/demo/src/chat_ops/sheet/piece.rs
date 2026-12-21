@@ -52,6 +52,8 @@ pub(super) struct Said {
     pub detail: String,
     /// Whether it is picked, for one choice of a group.
     pub chosen: Option<bool>,
+    /// Whether it is ticked, for a checkbox.
+    pub ticked: Option<bool>,
     /// It cannot be used now.
     pub off: bool,
 }

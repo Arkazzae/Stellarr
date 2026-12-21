@@ -85,6 +85,28 @@ pub enum Action {
     },
 }
 const STALE: &str = "Dane bota lub kanałów zmieniły się. Otwórz ponownie listę botów.";
+const NOT_READY: &str = "Tego bota nie można teraz zainstalować: jest wyłączony albo jeszcze się nie połączył. Lista została wczytana ponownie.";
+const INSTALLED: &str =
+    "Ten bot jest już tu zainstalowany z innymi kanałami. Lista została wczytana ponownie.";
+const VERSION: &str = "Bot zmienił się w międzyczasie, więc nic nie zostało przyjęte. Lista została wczytana ponownie: przejrzyj to, co czeka teraz, zanim przyjmiesz.";
+const OPERATOR: &str = "Operator zmienił się w międzyczasie, więc nic nie zostało przyjęte. Lista została wczytana ponownie: przejrzyj operatora, zanim przyjmiesz.";
+const CHANNELS: &str = "Wybierz tylko kanały tekstowe tego serwera.";
+const GONE: &str = "Tego bota już tu nie ma. Lista została wczytana ponownie.";
+
+/// What a refused change says, by its status and problem code.
+fn refusal(status: u16, code: Option<&str>) -> Option<&'static str> {
+    Some(match (status, code) {
+        (400, _) => CHANNELS,
+        (403, _) => "Sprawdź uprawnienia właściciela i zaloguj się ponownie.",
+        (404, _) => GONE,
+        (409, Some("bot-not-ready")) => NOT_READY,
+        (409, Some("bot-installed")) => INSTALLED,
+        (409, Some("bot-version-changed")) => VERSION,
+        (409, Some("bot-operator-changed")) => OPERATOR,
+        (409, _) => STALE,
+        _ => return None,
+    })
+}
 
 async fn list(api: &Api, scope: &Scope) -> ResultWire<Catalogue> {
     #[derive(Deserialize)]
@@ -148,20 +170,19 @@ fn valid_channels(ids: &[String], rooms: &[(String, String)]) -> bool {
         .all(|id| seen.insert(id) && rooms.iter().any(|(room, _)| room == id))
 }
 impl Catalogue {
+    /// The bot as it is now, unless it is not what was reviewed any more.
     fn reviewed(&self, was: &Self, app: &str) -> ResultWire<&Entry> {
-        let entry = self.bots.iter().find(|e| e.app.id == app).ok_or(STALE)?;
-        let mut previous = was
-            .bots
-            .iter()
-            .find(|e| e.app.id == app)
-            .ok_or(STALE)?
-            .clone();
+        let find = |list: &Self| list.bots.iter().position(|e| e.app.id == app);
+        let entry = &self.bots[find(self).ok_or(GONE)?];
+        let mut previous = was.bots[find(was).ok_or(GONE)?].clone();
         previous.app.online = entry.app.online;
-        if was.server != self.server
-            || was.name != self.name
-            || was.channels != self.channels
-            || previous != *entry
-        {
+        if previous.app.operator != entry.app.operator {
+            return Err(OPERATOR);
+        }
+        if previous != *entry {
+            return Err(VERSION);
+        }
+        if was.server != self.server || was.name != self.name || was.channels != self.channels {
             return Err(STALE);
         }
         Ok(entry)
@@ -207,10 +228,65 @@ pub(super) async fn execute(
         _ => return Err(INVALID),
     };
     let reply = api.session(req).send().await.map_err(|_| NETWORK)?;
-    match reply.status().as_u16() {
-        403 => return Err("Sprawdź uprawnienia właściciela i zaloguj się ponownie."),
-        400 | 404 | 409 => return Err(STALE),
-        n => crate::http::status(n)?,
+    let status = reply.status().as_u16();
+    let code = if status == 409 {
+        let problem: serde_json::Value = crate::http::decode(reply).await.unwrap_or_default();
+        problem["code"].as_str().map(str::to_owned)
+    } else {
+        None
+    };
+    if let Some(why) = refusal(status, code.as_deref()) {
+        return Err(why);
     }
+    crate::http::status(status)?;
     Ok(Arc::new(list(api, scope).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_review_says_what_changed_since_it_was_read() {
+        let party = |name: &str| Party {
+            name: name.into(),
+            url: "https://op.test".into(),
+        };
+        let was = Catalogue {
+            server: "s".into(),
+            name: "Ognisko".into(),
+            channels: vec![("c1".into(), "ogólny".into())],
+            bots: vec![Entry {
+                app: App {
+                    id: "b".into(),
+                    slug: "b".into(),
+                    name: "Kostka".into(),
+                    description: String::new(),
+                    author: party("Ola"),
+                    operator: party("Ola"),
+                    version: "1.0".into(),
+                    enabled: true,
+                    online: false,
+                    commands: vec![],
+                },
+                installation: None,
+            }],
+        };
+        let after = |change: fn(&mut Catalogue)| {
+            let mut now = was.clone();
+            change(&mut now);
+            now.reviewed(&was, "b").err()
+        };
+        assert_eq!(after(|c| c.bots[0].app.online = true), None);
+        assert_eq!(
+            after(|c| c.bots[0].app.version = "2.0".into()),
+            Some(VERSION)
+        );
+        assert_eq!(
+            after(|c| c.bots[0].app.operator.name = "Kuba".into()),
+            Some(OPERATOR)
+        );
+        assert_eq!(after(|c| c.channels.clear()), Some(STALE));
+        assert_eq!(after(|c| c.bots.clear()), Some(GONE));
+    }
 }

@@ -1,10 +1,17 @@
 //! The bots pane, as the web's: the instance's bots for the owner, a review
 //! before anything is installed, and what an installed bot does here.
-use super::panes::{Block, Control, Mark, Tone, button};
+use super::frame::{Frame, Paint};
+use super::panes::{Block, Tone, button};
+use super::piece::{Drawn, Piece, Said};
+use super::prose::Prose;
+use super::rows::{DETAIL, End, NAME, Row, Words};
 use super::*;
+use crate::controls::{Place, State};
 use stellarr_client::chat_ops::admin::bots::{
     Action as Bot, App, Catalogue, Change as Difference, ChangeSet, Entry, Party,
 };
+use stellarr_client::chat_ops::agenda::clock;
+use stellarr_ui::text::centred_in;
 
 /// What the pane shows besides the list: a bot being installed or managed,
 /// the channels ticked for it, and what the last change did.
@@ -25,9 +32,6 @@ fn isolate(text: &str) -> String {
 }
 fn same(a: &Party, b: &Party) -> bool {
     a.name == b.name && a.url == b.url
-}
-fn party(p: &Party) -> String {
-    format!("{} · {}", isolate(&p.name), p.url)
 }
 fn connection(app: &App, installed: bool) -> &'static str {
     if installed && !app.enabled {
@@ -64,65 +68,79 @@ fn option_kind(kind: &str) -> &'static str {
 }
 /// One difference between two revisions, worded for a person.
 fn difference(c: &Difference) -> String {
+    let form = match (c.what.as_str(), &c.command, &c.option) {
+        ("description", None, _) => web_form!("srv.bots.change.description"),
+        ("description", _, None) => web_form!("srv.bots.change.descriptionCommand"),
+        ("description", ..) => web_form!("srv.bots.change.descriptionOption"),
+        ("name", ..) => web_form!("srv.bots.change.name"),
+        ("author", ..) => web_form!("srv.bots.change.author"),
+        ("command.added", ..) => web_form!("srv.bots.change.commandAdded"),
+        ("command.removed", ..) => web_form!("srv.bots.change.commandRemoved"),
+        ("option.added", ..) => web_form!("srv.bots.change.optionAdded"),
+        ("option.removed", ..) => web_form!("srv.bots.change.optionRemoved"),
+        ("option.type", ..) => web_form!("srv.bots.change.optionType"),
+        ("option.required", ..) => web_form!("srv.bots.change.optionRequired"),
+        ("permission.added", ..) => web_form!("srv.bots.change.permissionAdded"),
+        ("permission.removed", ..) => web_form!("srv.bots.change.permissionRemoved"),
+        _ => web_form!("srv.bots.change.other"),
+    };
     let command = isolate(&format!("/{}", c.command.as_deref().unwrap_or("")));
     let option = isolate(c.option.as_deref().unwrap_or(""));
-    match c.what.as_str() {
-        "description" => match (&c.command, &c.option) {
-            (None, _) => web!("srv.bots.change.description").into(),
-            (Some(_), None) => tr_fmt!(
-                "Zmienia opis polecenia {command}.",
-                "Changes the description of {command}.",
-                "Ändert die Beschreibung von {command}."
-            ),
-            (Some(_), Some(_)) => tr_fmt!(
-                "Zmienia opis opcji {option} polecenia {command}.",
-                "Changes the description of the option {option} of {command}.",
-                "Ändert die Beschreibung der Option {option} von {command}."
-            ),
-        },
-        "name" => web!("srv.bots.change.name").into(),
-        "author" => web!("srv.bots.change.author").into(),
-        "command.added" => tr_fmt!(
-            "Dodaje polecenie {command}.",
-            "Adds the command {command}.",
-            "Fügt den Befehl {command} hinzu."
-        ),
-        "command.removed" => tr_fmt!(
-            "Usuwa polecenie {command}.",
-            "Removes the command {command}.",
-            "Entfernt den Befehl {command}."
-        ),
-        "option.added" => tr_fmt!(
-            "Dodaje opcję {option} do polecenia {command}.",
-            "Adds the option {option} to {command}.",
-            "Fügt die Option {option} zu {command} hinzu."
-        ),
-        "option.removed" => tr_fmt!(
-            "Usuwa opcję {option} z polecenia {command}.",
-            "Removes the option {option} from {command}.",
-            "Entfernt die Option {option} aus {command}."
-        ),
-        "option.type" => tr_fmt!(
-            "Zmienia typ opcji {option} polecenia {command}.",
-            "Changes the type of the option {option} of {command}.",
-            "Ändert den Typ der Option {option} von {command}."
-        ),
-        "option.required" => tr_fmt!(
-            "Zmienia to, czy opcja {option} polecenia {command} jest wymagana.",
-            "Changes whether the option {option} of {command} is required.",
-            "Ändert, ob die Option {option} von {command} erforderlich ist."
-        ),
-        "permission.added" => web!("srv.bots.change.permissionAdded").into(),
-        "permission.removed" => web!("srv.bots.change.permissionRemoved").into(),
-        _ => web!("srv.bots.change.other").into(),
-    }
+    language::filled(form, &[("command", &command), ("option", &option)])
 }
-fn fact(b: &mut Vec<Block>, label: &str, value: String) {
-    b.push(Block::Row(
-        label.into(),
-        String::new(),
-        Control::Value(value),
-    ));
+/// `CommandList`: what a member can type, each command over its options.
+fn commands(app: &App) -> Prose {
+    let mut list = Prose::default().last();
+    for (i, command) in app.commands.iter().enumerate() {
+        let name = format!("/{}", isolate(&command.name));
+        let words = format!(" {}", isolate(&command.description));
+        list.push(
+            vec![(name, true), (words, false)],
+            0,
+            if i == 0 { 0 } else { 10 },
+        );
+        for o in &command.options {
+            let needed = if o.required {
+                web!("srv.bots.option.required")
+            } else {
+                web!("srv.bots.option.optional")
+            };
+            let words = format!(
+                "{} {}, {needed}: {}",
+                isolate(&o.name),
+                option_kind(&o.kind),
+                isolate(&o.description)
+            );
+            list.push(vec![(words, false)], 14, 2);
+        }
+    }
+    list
+}
+fn fact(label: &'static str, value: impl Into<String>) -> Block {
+    Block::Own(Box::new(Fact {
+        label,
+        value: value.into(),
+        page: None,
+    }))
+}
+/// A name and the address that goes with it, which opens when it is a safe
+/// one.
+fn party(label: &'static str, p: &Party) -> Block {
+    let name = isolate(&p.name);
+    let safe = p.url.starts_with("https://");
+    Block::Own(Box::new(Fact {
+        label,
+        value: if safe {
+            format!("{name} · ")
+        } else {
+            format!("{name} · {}", p.url)
+        },
+        page: safe.then(|| Page {
+            url: p.url.clone(),
+            of: p.name.clone(),
+            what: label,
+        }),
+    }))
 }
 
 impl ChatScene {
@@ -135,223 +153,176 @@ impl ChatScene {
         if let Some(done) = &v.done {
             b.push(Block::Note(done.clone()));
         }
+        let title = web!("srv.bots.title");
         let Some(list) = &v.list else {
-            return self.sheet.unread(web!("srv.bots.title"), b);
+            return self.sheet.unread(title, b);
         };
         if let Some(entry) = v.open.as_deref().and_then(|id| self.bot(id)) {
-            b.push(Block::Back(web!("srv.bots.back").into()));
-            match &entry.installation {
+            return match &entry.installation {
                 None => self.bot_review(&entry.app, &list.channels, b),
                 Some(_) => self.bot_manage(entry, &list.channels, b),
-            }
-            return;
-        }
-        b.push(Block::Section(format!(
-            "{} · {}",
-            web!("srv.bots.title"),
-            list.bots.len()
-        )));
-        if list.bots.is_empty() {
-            b.push(Block::Note(web!("srv.bots.empty").into()));
-        }
-        for entry in &list.bots {
-            let app = &entry.app;
-            let parties = if same(&app.author, &app.operator) {
-                tr_fmt!(
-                    "Autor i operator: {}",
-                    "Made and run by {}",
-                    "Erstellt und betrieben von {}",
-                    isolate(&app.author.name)
-                )
-            } else {
-                tr_fmt!(
-                    "Autor: {}, operator: {}",
-                    "Made by {}, run by {}",
-                    "Erstellt von {}, betrieben von {}",
-                    isolate(&app.author.name),
-                    isolate(&app.operator.name)
-                )
             };
-            let installed = entry.installation.as_ref();
-            b.push(Block::Item {
-                mark: Mark::Icon("bot"),
-                title: isolate(&app.name),
-                detail: format!(
-                    "{} · {parties} · {} · {}",
-                    isolate(&app.description),
-                    connection(app, installed.is_some()),
-                    state(installed.map(|i| i.state.as_str()))
-                ),
-                tag: None,
-                buttons: vec![button(
-                    if installed.is_none() {
-                        web!("srv.bots.install")
-                    } else {
-                        web!("srv.bots.manage")
-                    },
-                    Act::BotOpen(app.id.clone()),
-                    Tone::Plain,
-                )],
-            });
         }
-        b.push(Block::Note(web!("srv.bots.note").into()));
+        b.push(Block::Section(format!("{title} · {}", list.bots.len())));
+        if list.bots.is_empty() {
+            b.push(Words::empty(web!("srv.bots.empty")));
+        }
+        let off = self.sheet.busy();
+        b.extend(list.bots.iter().map(|entry| bot_row(entry, off)));
+        b.push(Block::Foot(web!("srv.bots.note").into(), vec![]));
     }
     /// What the owner reads before anything is sent, with the channels
     /// starting unticked.
     fn bot_review(&self, app: &App, channels: &[(String, String)], b: &mut Vec<Block>) {
-        b.push(Block::Section(tr_fmt!(
-            "Instalacja: {}",
-            "Install {}",
-            "Installieren: {}",
-            isolate(&app.name)
+        let busy = self.sheet.busy();
+        let operator = isolate(&app.operator.name);
+        let run_by = [("operator", operator.as_str())];
+        b.push(Block::Section(language::filled(
+            web_form!("srv.bots.review.title"),
+            &[("name", &isolate(&app.name))],
         )));
-        b.push(Block::Note(isolate(&app.description)));
+        b.push(Words::empty(isolate(&app.description)));
         if same(&app.author, &app.operator) {
-            fact(b, web!("srv.bots.review.madeAndRunBy"), party(&app.author));
+            b.push(party(web!("srv.bots.review.madeAndRunBy"), &app.author));
         } else {
-            fact(b, web!("srv.bots.review.madeBy"), party(&app.author));
-            fact(b, web!("srv.bots.review.runBy"), party(&app.operator));
-            let operator = isolate(&app.operator.name);
-            b.push(Block::Note(tr_fmt!(
-                "Ten bot działa u operatora {operator}, który nie jest jego autorem. Ten, kto go uruchamia, otrzymuje to, co członkowie wpisują w jego poleceniach, więc oceń operatora tak samo jak autora.",
-                "{operator} runs this bot and is not its author. Whoever runs it receives what members type into its commands, so judge the operator as well as the author.",
-                "{operator} betreibt diesen Bot und ist nicht sein Autor. Wer ihn betreibt, erhält, was Mitglieder in seine Befehle tippen, also prüfe den Betreiber wie den Autor."
+            b.push(party(web!("srv.bots.review.madeBy"), &app.author));
+            b.push(party(web!("srv.bots.review.runBy"), &app.operator));
+            b.push(Words::empty(language::filled(
+                web_form!("srv.bots.review.differs"),
+                &run_by,
             )));
         }
-        fact(b, web!("srv.bots.review.version"), app.version.clone());
+        b.push(fact(web!("srv.bots.review.version"), app.version.as_str()));
+
         b.push(Block::Section(web!("srv.bots.commands").into()));
-        for command in &app.commands {
-            let mut line = format!(
-                "/{}  {}",
-                isolate(&command.name),
-                isolate(&command.description)
-            );
-            for o in &command.options {
-                line.push_str(&format!(
-                    "\n  {} ({}, {}): {}",
-                    isolate(&o.name),
-                    option_kind(&o.kind),
-                    if o.required {
-                        web!("srv.bots.option.required")
-                    } else {
-                        web!("srv.bots.option.optional")
-                    },
-                    isolate(&o.description)
-                ));
-            }
-            b.push(Block::Note(line));
-        }
+        b.push(Block::Own(Box::new(commands(app))));
+
         b.push(Block::Section(web!("srv.bots.review.sendsTitle").into()));
-        let operator = isolate(&app.operator.name);
-        b.push(Block::Note(tr_fmt!(
-            "Gdy członek użyje polecenia, {operator} otrzymuje to polecenie i to, co członek wpisał po nim, razem z nieprzejrzystymi identyfikatorami tego członka, tego serwera i kanału.",
-            "When a member uses a command, {operator} receives the command and what the member typed after it, together with opaque identifiers for that member, this server and the channel.",
-            "Wenn ein Mitglied einen Befehl nutzt, erhält {operator} den Befehl und was danach getippt wurde, zusammen mit undurchsichtigen Kennungen für das Mitglied, diesen Server und den Kanal."
-        )));
-        b.push(Block::Note(web!("srv.bots.review.sendsNot").into()));
-        b.push(Block::Note(web!("srv.bots.review.reply").into()));
+        let sends = Prose::default()
+            .last()
+            .note(language::filled(
+                web_form!("srv.bots.review.sends"),
+                &run_by,
+            ))
+            .note(web!("srv.bots.review.sendsNot"))
+            .note(web!("srv.bots.review.reply"));
+        b.push(Block::Own(Box::new(sends)));
+
         b.push(Block::Section(web!("srv.bots.channels").into()));
-        b.push(Block::Note(web!("srv.bots.review.channelsHelp").into()));
-        self.bot_rooms(channels, b);
-        b.push(Block::Head(vec![
-            button(web!("common.cancel"), Act::BotBack, Tone::Plain),
-            button(web!("srv.bots.install"), Act::BotInstall, Tone::Plain),
-        ]));
+        self.bot_rooms(web!("srv.bots.review.channelsHelp"), false, channels, b);
+        let install = button(web!("srv.bots.install"), Act::BotInstall, Tone::Plain);
+        b.push(Block::Foot(
+            String::new(),
+            vec![
+                button(web!("common.cancel"), Act::BotBack, Tone::Plain).off(busy),
+                install.off(busy || self.ticked().is_empty()),
+            ],
+        ));
     }
     fn bot_manage(&self, entry: &Entry, channels: &[(String, String)], b: &mut Vec<Block>) {
         let Some(i) = &entry.installation else { return };
+        let busy = self.sheet.busy();
         let app = &entry.app;
+        let accept = |label: &str, act: Act| {
+            Block::Foot(
+                String::new(),
+                vec![button(label, act, Tone::Plain).off(busy)],
+            )
+        };
         b.push(Block::Section(isolate(&app.name)));
-        b.push(Block::Note(explanation(&i.state).into()));
+        b.push(Words::empty(explanation(&i.state)));
         if !app.enabled {
-            b.push(Block::Note(web!("srv.bots.explain.disabled").into()));
+            b.push(Words::empty(web!("srv.bots.explain.disabled")));
         }
-        fact(b, web!("srv.bots.review.madeBy"), party(&app.author));
-        fact(b, web!("srv.bots.manage.operator"), party(&i.operator));
-        fact(b, web!("srv.bots.manage.version"), i.version.clone());
-        fact(
-            b,
-            web!("srv.bots.manage.status"),
-            connection(app, true).into(),
+        b.push(party(web!("srv.bots.review.madeBy"), &app.author));
+        b.push(party(web!("srv.bots.manage.operator"), &i.operator));
+        b.push(fact(web!("srv.bots.manage.version"), i.version.as_str()));
+        b.push(fact(web!("srv.bots.manage.status"), connection(app, true)));
+        let uninstall = button(web!("srv.bots.uninstall"), Act::BotUninstall, Tone::Danger).said(
+            language::filled(web_form!("srv.bots.uninstallLabel"), &[("name", &app.name)]),
         );
-        b.push(Block::Head(vec![button(
-            web!("srv.bots.uninstall"),
-            Act::BotUninstall,
-            Tone::Danger,
-        )]));
+        b.push(Block::Foot(
+            String::new(),
+            vec![
+                button(web!("srv.bots.back"), Act::BotBack, Tone::Plain).off(busy),
+                uninstall.off(busy),
+            ],
+        ));
         if !same(&i.operator, &app.operator) {
             b.push(Block::Section(web!("srv.bots.operator.title").into()));
-            b.push(Block::Note(web!("srv.bots.operator.help").into()));
-            fact(b, web!("srv.bots.operator.new"), party(&app.operator));
-            fact(b, web!("srv.bots.operator.accepted"), party(&i.operator));
-            b.push(Block::Head(vec![button(
+            b.push(Words::empty(web!("srv.bots.operator.help")));
+            b.push(party(web!("srv.bots.operator.new"), &app.operator));
+            b.push(party(web!("srv.bots.operator.accepted"), &i.operator));
+            b.push(accept(
                 web!("srv.bots.operator.accept"),
                 Act::BotAcceptOperator,
-                Tone::Plain,
-            )]));
+            ));
         }
         if let Some(p) = &i.pending {
-            let (version, at) = (&i.version, date(&p.expires_at));
-            b.push(Block::Section(tr_fmt!(
-                "Wersja {} czeka na przyjęcie",
-                "Revision {} is waiting",
-                "Version {} wartet",
-                p.version
+            let newer = [("version", p.version.as_str())];
+            b.push(Block::Section(language::filled(
+                web_form!("srv.bots.revision.title"),
+                &newer,
             )));
-            b.push(Block::Note(if i.state == "awaiting-revision" {
-                tr_fmt!(
-                    "Używasz wersji {version}. Przestała działać dnia {at}. Przyjmij nowszą wersję, aby przywrócić polecenia.",
-                    "You are on revision {version}. It stopped working on {at}. Accept the newer revision to bring the commands back.",
-                    "Du nutzt Version {version}. Sie funktioniert seit {at} nicht mehr. Nimm die neuere Version an, um die Befehle zurückzubringen."
-                )
+            let form = if i.state == "awaiting-revision" {
+                web_form!("srv.bots.revision.stopped")
             } else {
-                tr_fmt!(
-                    "Używasz wersji {version}. Przestaje działać dnia {at}; potem bot nie udostępnia tu poleceń, dopóki nie przyjmiesz nowszej wersji.",
-                    "You are on revision {version}. It stops working on {at}; after that the bot exposes no commands here until you accept the newer revision.",
-                    "Du nutzt Version {version}. Sie funktioniert bis {at}; danach bietet der Bot hier keine Befehle an, bis du die neuere Version annimmst."
-                )
-            }));
-            let mut changes = web!("srv.bots.revision.differences").to_owned();
-            for c in &p.difference.changes {
-                changes.push_str("\n• ");
-                changes.push_str(&difference(c));
+                web_form!("srv.bots.revision.stops")
+            };
+            let mut waits = Prose::default()
+                .note(language::filled(
+                    form,
+                    &[
+                        ("version", &i.version),
+                        ("date", &clock::short_date(&p.expires_at)),
+                    ],
+                ))
+                .note(web!("srv.bots.revision.differences"));
+            for (n, c) in p.difference.changes.iter().enumerate() {
+                let line = format!("• {}", difference(c));
+                waits.push(vec![(line, false)], 0, if n == 0 { 10 } else { 0 });
             }
-            b.push(Block::Note(changes));
-            b.push(Block::Head(vec![button(
-                tr_fmt!(
-                    "Przyjmij wersję {}",
-                    "Accept revision {}",
-                    "Version {} annehmen",
-                    p.version
-                ),
-                Act::BotAcceptVersion,
-                Tone::Plain,
-            )]));
+            b.push(Block::Own(Box::new(waits)));
+            let label = language::filled(web_form!("srv.bots.revision.accept"), &newer);
+            b.push(accept(&label, Act::BotAcceptVersion));
         }
         b.push(Block::Section(web!("srv.bots.channels").into()));
-        b.push(Block::Note(web!("srv.bots.manage.channelsHelp").into()));
-        if self.sheet.bots.rooms.is_empty() {
-            b.push(Block::Note(web!("srv.bots.manage.channelsEmpty").into()));
-        }
-        self.bot_rooms(channels, b);
-        b.push(Block::Head(vec![button(
+        let none = self.ticked().is_empty();
+        self.bot_rooms(web!("srv.bots.manage.channelsHelp"), none, channels, b);
+        let changed = channels
+            .iter()
+            .any(|(id, _)| i.channel_ids.contains(id) != self.sheet.bots.rooms.contains(id));
+        let save = button(
             web!("srv.bots.manage.saveChannels"),
             Act::BotChannels,
             Tone::Plain,
-        )]));
+        );
+        b.push(Block::Foot(String::new(), vec![save.off(busy || !changed)]));
     }
-    fn bot_rooms(&self, channels: &[(String, String)], b: &mut Vec<Block>) {
+    /// The channels it may answer in, each with a checkbox.
+    fn bot_rooms(
+        &self,
+        help: &'static str,
+        empty: bool,
+        channels: &[(String, String)],
+        b: &mut Vec<Block>,
+    ) {
+        let mut notes = Prose::default().note(help);
+        if empty {
+            notes = notes.note(web!("srv.bots.manage.channelsEmpty"));
+        }
         if channels.is_empty() {
-            b.push(Block::Note(web!("srv.bots.noChannels").into()));
+            notes = notes.note(web!("srv.bots.noChannels"));
         }
-        for (id, name) in channels {
-            let on = self.sheet.bots.rooms.contains(id);
-            b.push(Block::Row(
-                format!("#{name}"),
-                String::new(),
-                Control::Switch(on, Some(Act::BotRoom(id.clone()))),
-            ));
-        }
+        b.push(Block::Own(Box::new(notes)));
+        b.extend(channels.iter().map(|(id, name)| {
+            Block::Own(Box::new(Tick {
+                id: id.clone(),
+                name: format!("#{name}"),
+                on: self.sheet.bots.rooms.contains(id),
+                off: self.sheet.busy(),
+            }))
+        }));
     }
     pub(super) fn refresh_bots(&mut self) {
         let wait = Wait::List(Pane::Bots);
@@ -363,35 +334,18 @@ impl ChatScene {
     pub(super) fn bots_read(&mut self, list: Arc<Catalogue>) {
         let v = &mut self.sheet.bots;
         if let Some((name, change)) = v.sent.take() {
-            let name = isolate(&name);
-            v.done = Some(match change {
-                ChangeSet::Install(_) => {
-                    v.open = None;
-                    tr_fmt!(
-                        "Bot {name} jest zainstalowany.",
-                        "{name} is installed.",
-                        "{name} ist installiert."
-                    )
+            let form = match change {
+                ChangeSet::Install(_) => web_form!("srv.bots.done.installed"),
+                ChangeSet::Channels(_) => web_form!("srv.bots.done.channels"),
+                ChangeSet::AcceptVersion | ChangeSet::AcceptOperator => {
+                    web_form!("srv.bots.done.accepted")
                 }
-                ChangeSet::Channels(_) => tr_fmt!(
-                    "Zapisano kanały bota {name}.",
-                    "Channels of {name} saved.",
-                    "Kanäle von {name} gespeichert."
-                ),
-                ChangeSet::AcceptVersion | ChangeSet::AcceptOperator => tr_fmt!(
-                    "Bot {name} został zaktualizowany tym, co przyjęto.",
-                    "{name} was updated with what you accepted.",
-                    "{name} wurde mit dem Angenommenen aktualisiert."
-                ),
-                ChangeSet::Remove => {
-                    v.open = None;
-                    tr_fmt!(
-                        "Bot {name} został odinstalowany.",
-                        "{name} was uninstalled.",
-                        "{name} wurde deinstalliert."
-                    )
-                }
-            });
+                ChangeSet::Remove => web_form!("srv.bots.done.uninstalled"),
+            };
+            if matches!(change, ChangeSet::Install(_) | ChangeSet::Remove) {
+                v.open = None;
+            }
+            v.done = Some(language::filled(form, &[("name", &isolate(&name))]));
         }
         // A bot gone from the list closes its view; an installed one shows
         // its channels as saved.
@@ -450,6 +404,8 @@ impl ChatScene {
                 self.sheet.bots.done = None;
                 self.sheet.scroll = 0;
             }
+            Act::Visit(url) => self.action = Some(Action::OpenWeb(url)),
+            _ if busy => {}
             Act::BotRoom(id) => {
                 let rooms = &mut self.sheet.bots.rooms;
                 if rooms.contains(&id) {
@@ -458,14 +414,11 @@ impl ChatScene {
                     rooms.push(id)
                 }
             }
-            _ if busy => {}
             Act::BotInstall => {
-                if self.sheet.bots.rooms.is_empty() {
-                    self.sheet.error = web!("srv.bots.review.channelsHelp").into();
-                    return;
-                }
                 let rooms = self.ticked();
-                self.bot_apply(ChangeSet::Install(rooms))
+                if !rooms.is_empty() {
+                    self.bot_apply(ChangeSet::Install(rooms))
+                }
             }
             Act::BotChannels => {
                 let rooms = self.ticked();
@@ -514,6 +467,150 @@ impl ChatScene {
         self.bot_apply(ChangeSet::Remove)
     }
 }
-fn date(at: &str) -> &str {
-    at.get(..10).unwrap_or(at)
+/// A bot in the list, with who made and runs it and how it is doing.
+fn bot_row(entry: &Entry, off: bool) -> Block {
+    let app = &entry.app;
+    let author = isolate(&app.author.name);
+    let parties = if same(&app.author, &app.operator) {
+        language::filled(web_form!("srv.bots.byBoth"), &[("name", &author)])
+    } else {
+        language::filled(
+            web_form!("srv.bots.by"),
+            &[
+                ("author", &author),
+                ("operator", &isolate(&app.operator.name)),
+            ],
+        )
+    };
+    let installed = entry.installation.as_ref();
+    let (label, said) = if installed.is_none() {
+        (web!("srv.bots.install"), web_form!("srv.bots.installLabel"))
+    } else {
+        (web!("srv.bots.manage"), web_form!("srv.bots.manageLabel"))
+    };
+    let open = button(label, Act::BotOpen(app.id.clone()), Tone::Plain);
+    Block::Own(Box::new(Row {
+        title: isolate(&app.name),
+        detail: format!(
+            "{}\n{parties} · {} · {}",
+            isolate(&app.description),
+            connection(app, installed.is_some()),
+            state(installed.map(|i| i.state.as_str()))
+        ),
+        ends: vec![End::Button(
+            open.said(language::filled(said, &[("name", &app.name)]))
+                .off(off),
+        )],
+        fold: Some(0),
+        ..Row::default()
+    }))
 }
+
+/// One thing about a bot: what it is over what it says, with the page it
+/// leads to at its end.
+struct Fact {
+    label: &'static str,
+    value: String,
+    page: Option<Page>,
+}
+struct Page {
+    url: String,
+    /// Whose it is, for a reader, and what they are to the bot.
+    of: String,
+    what: &'static str,
+}
+impl Piece for Fact {
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        // 14 px, the label's 22, 2 more and the lines at 17.
+        let r = Rect::new(at.x, at.y + 14, at.width, 22);
+        f.paint
+            .push(Paint::Faced(r, self.label.into(), NAME, 22, INK));
+        let top = at.y + 38;
+        let lines = DETAIL.line_count(&self.value, at.width.max(1)).max(1);
+        let r = Rect::new(at.x, top, at.width, 17 * lines);
+        let end = DETAIL.width(&self.value);
+        f.paint.push(Paint::Faced(r, self.value, DETAIL, 17, DIM));
+        let mut high = 17 * lines;
+        if let Some(page) = self.page {
+            let wide = DETAIL.width(&page.url);
+            // On the name's line, or on one of its own.
+            let (x, y) = if lines == 1 && end + wide <= at.width {
+                (at.x + end as i32, top)
+            } else {
+                high += 17;
+                (at.x, top + 17 * lines as i32)
+            };
+            let r = Rect::new(x, y, wide.min(at.width), 17);
+            let act = Act::Visit(page.url.clone());
+            f.targets.push((r, Hit::Act(act), true));
+            f.paint.push(Paint::Own(r, Box::new(page)));
+        }
+        38 + high + 14
+    }
+    #[cfg(test)]
+    fn words(&self) -> String {
+        let url = self.page.as_ref().map_or("", |p| &p.url);
+        format!("{} | {}{url}", self.label, self.value)
+    }
+}
+impl Drawn for Page {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
+        let y = r.y + centred_in(12, 12 * 145, 17);
+        let url = crate::shell::ellipsize_face(&self.url, DETAIL, r.width);
+        DETAIL.draw(s, r.x, y, &url, DIM);
+        if at.hot {
+            s.fill(Rect::new(r.x, r.y + 15, r.width, 1), DIM);
+        }
+        if at.focus {
+            c.kit(Place::Sheet, PANEL).ring(s, r, 3);
+        }
+    }
+    fn said(&self) -> Said {
+        Said {
+            name: self.of.clone(),
+            detail: self.what.into(),
+            ..Said::default()
+        }
+    }
+}
+/// A channel with a checkbox, which the whole row ticks.
+struct Tick {
+    id: String,
+    name: String,
+    on: bool,
+    off: bool,
+}
+impl Piece for Tick {
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        let row = Rect::new(at.x, at.y, at.width, 50);
+        let act = Act::BotRoom(self.id.clone());
+        f.targets.push((row, Hit::Act(act), true));
+        f.paint.push(Paint::Own(row, self));
+        50
+    }
+    #[cfg(test)]
+    fn words(&self) -> String {
+        self.name.clone()
+    }
+}
+impl Drawn for Tick {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
+        let mark = Rect::new(r.x, r.y + 18, 13, 13);
+        c.kit(Place::Sheet, PANEL).check(s, mark, self.on, at);
+        let room = r.width.saturating_sub(29);
+        let name = crate::shell::ellipsize_face(&self.name, NAME, room);
+        let y = r.y + 14 + centred_in(14, 14 * 160, 22);
+        NAME.draw(s, r.x + 29, y, &name, INK);
+    }
+    fn said(&self) -> Said {
+        Said {
+            name: self.name.clone(),
+            ticked: Some(self.on),
+            off: self.off,
+            ..Said::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

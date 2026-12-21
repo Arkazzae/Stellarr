@@ -217,9 +217,14 @@ impl ChatScene {
                 }
                 (Hit::Act(_), Some(Paint::Own(_, own))) => {
                     let own = own.said();
-                    let role = match own.chosen {
-                        Some(_) => Role::RadioButton,
-                        None => Role::Button,
+                    let role = if matches!(hit, Hit::Act(Act::Visit(_))) {
+                        Role::Link
+                    } else if own.ticked.is_some() {
+                        Role::CheckBox
+                    } else if own.chosen.is_some() {
+                        Role::RadioButton
+                    } else {
+                        Role::Button
                     };
                     (role, own.name, true)
                 }
@@ -284,7 +289,7 @@ impl ChatScene {
                     if let Some(open) = own.open {
                         node.set_expanded(open);
                     }
-                    if let Some(chosen) = own.chosen {
+                    if let Some(chosen) = own.chosen.or(own.ticked) {
                         node.set_toggled(Toggled::from(chosen));
                     }
                     if !own.detail.is_empty() {

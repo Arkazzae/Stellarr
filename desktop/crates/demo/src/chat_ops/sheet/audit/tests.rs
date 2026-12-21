@@ -111,11 +111,11 @@ fn a_long_sentence_breaks_within_its_width_and_keeps_its_words() {
         ),
     ];
     let room = 90;
-    let lines = wrapped(&spans, room);
+    let lines = wrapped(&spans, SAID, room);
     assert!(lines.len() > 3);
     for line in &lines {
         for run in line {
-            let end = run.x + line_face(run.bold).run_advance(&run.text);
+            let end = run.x + SAID.of(run.bold).run_advance(&run.text);
             assert!(end <= u64::from(room) * 64, "{run:?}");
         }
     }

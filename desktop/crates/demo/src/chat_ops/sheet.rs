@@ -21,6 +21,7 @@ mod panes;
 mod picks;
 mod piece;
 mod preview;
+mod prose;
 mod roles;
 mod rows;
 mod scope;
