@@ -1380,6 +1380,12 @@ impl ApplicationHandler<Wake> for App {
         }
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // An activity's helper closes with the app rather than being cut off.
+        if let Some(s) = &mut self.state {
+            s.scene.stop_activities(Duration::from_millis(1500));
+        }
+    }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if let Some(state) = &mut self.state
             && let Err(err) = state.handle(events, id, event, self.mode)

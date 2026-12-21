@@ -999,15 +999,23 @@ impl Session {
         let action = login.restart(worker_message(reason));
         self.login_action(action);
     }
+    /// Stops what the chat's activity runs, waiting up to `patience`: the
+    /// app is closing.
+    pub fn stop_activities(&mut self, patience: std::time::Duration) {
+        if let Some(chat) = &mut self.chat {
+            chat.stop_activities(patience)
+        }
+    }
     pub fn receive(&mut self, now: u64) -> bool {
         self.stage_only = false;
-        let theme = self
+        // What the chat's own workers finished: a theme file, an activity page.
+        let own = self
             .chat
             .as_mut()
-            .is_some_and(ChatScene::receive_theme_file);
+            .is_some_and(|chat| chat.receive_theme_file() | chat.receive_activity(now));
         // The worker posts one wake per successful enqueue. Bound UI work per turn.
         let Some(update) = self.client.as_ref().and_then(Client::try_recv) else {
-            return theme;
+            return own;
         };
         match update {
             Update::Alerts(settings) => {
@@ -1133,7 +1141,7 @@ impl Session {
             _ if self.signing_out => {}
             Update::Voice(update) => {
                 use stellarr_client::voice::Update as Call;
-                self.stage_only = !theme
+                self.stage_only = !own
                     && matches!(
                         update,
                         Call::Picture(..) | Call::Preview(..) | Call::SharePreview(..)
@@ -1199,6 +1207,12 @@ impl Session {
                 chat.me_id(self.me.clone());
                 chat.voice = Some(*voice);
                 chat.activity_dock(stellarr_client::chat_ops::activities::dock::location());
+                let wake = std::sync::Mutex::new(self.wake.clone());
+                chat.activity_pages(move || {
+                    if let Ok(wake) = wake.lock() {
+                        let _ = wake.send_event(crate::Wake::Client);
+                    }
+                });
                 chat.servers(names, current);
                 for (i, path) in icons.into_iter().enumerate() {
                     chat.server_icon(i, path);
