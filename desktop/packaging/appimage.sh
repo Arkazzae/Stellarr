@@ -18,6 +18,8 @@ trap 'rm -rf "$tmp"' EXIT
 if [[ -n ${APPIMAGE_RUNTIME:-} ]]; then
     cp "$APPIMAGE_RUNTIME" "$tmp/runtime"
 else
+    # Another release needs its libraries' versions and licences in
+    # APPIMAGE.txt, and its sources in ffmpeg.sh.
     curl -fsSL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$tmp/runtime"
 fi
 (cd "$tmp" && echo '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime' | shasum -a 256 -c -)
@@ -40,7 +42,7 @@ if [[ -f $ship/stellarr-engine-helper && -d $ship/engine ]]; then
     # namespaces; without it where the system refuses them.
     printf 'format=appimage\nsandbox=try\n' > "$app/usr/bin/packaged"
 fi
-cp packaging/PULSE.txt packaging/SONORA.txt packaging/SPEEXDSP.txt packaging/RNNOISE.txt packaging/GTCRN.txt packaging/PFFFT.txt packaging/OGG.txt packaging/SYMPHONIA.txt packaging/OPUS.txt packaging/TURN.txt packaging/ACCESSKIT.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
+cp packaging/APPIMAGE.txt packaging/PULSE.txt packaging/SONORA.txt packaging/SPEEXDSP.txt packaging/RNNOISE.txt packaging/GTCRN.txt packaging/PFFFT.txt packaging/OGG.txt packaging/SYMPHONIA.txt packaging/OPUS.txt packaging/TURN.txt packaging/ACCESSKIT.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
 # Video runs FFmpeg from beside the app; packaging/ffmpeg.sh builds it.
 ffmpeg="$(dirname "$binary")/ffmpeg"
 if [[ -f $ffmpeg ]]; then

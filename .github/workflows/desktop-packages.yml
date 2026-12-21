@@ -225,6 +225,7 @@ jobs:
             cmp ../ship/stellarr-monitor squashfs-root/usr/bin/stellarr-monitor
             cmp ../ship/ffmpeg squashfs-root/usr/bin/ffmpeg
             cmp ../../packaging/FFMPEG.txt squashfs-root/usr/share/doc/stellarr/FFMPEG.txt
+            cmp ../../packaging/APPIMAGE.txt squashfs-root/usr/share/doc/stellarr/APPIMAGE.txt
             cmp ../../packaging/PULSE.txt squashfs-root/usr/share/doc/stellarr/PULSE.txt
             cmp ../../packaging/TURN.txt squashfs-root/usr/share/doc/stellarr/TURN.txt
             cmp ../../packaging/ACCESSKIT.txt squashfs-root/usr/share/doc/stellarr/ACCESSKIT.txt
