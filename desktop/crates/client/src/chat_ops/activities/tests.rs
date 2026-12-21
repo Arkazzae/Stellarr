@@ -247,11 +247,11 @@ async fn real_activity() {
         .find(|e| e.install.eq_ignore_ascii_case(&web))
         .unwrap()
         .clone();
-    assert_eq!(undeclared.support(), Support::Undeclared);
+    assert_eq!(undeclared.support(), Support::Page);
     let refused = run(Request::Launch("personal".into(), Box::new(undeclared)))
         .await
         .unwrap();
-    assert!(matches!(refused, View::Refused(_, Some(_), r) if r == Support::Undeclared.reason()));
+    assert!(matches!(refused, View::Refused(_, Some(_), r) if r == Support::Page.reason()));
     let View::Catalogue(_, library) = list().await.unwrap() else {
         panic!()
     };
@@ -647,7 +647,7 @@ async fn undeclared_packages_are_refused_before_any_request() {
         e
     };
     for (description, supported, support) in [
-        ("Piaskownica cząstek.", true, Support::Undeclared),
+        ("Piaskownica cząstek.", true, Support::Page),
         ("[native:chess-v1] Szachy.", true, Support::Unknown),
         ("[native:quiz-v1] Quiz.", false, Support::Device),
         ("[native:quiz-v1]Quiz.", true, Support::Invalid),

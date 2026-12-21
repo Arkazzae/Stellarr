@@ -73,8 +73,9 @@ pub enum Support {
     Ready,
     /// The manifest leaves out desktop devices.
     Device,
-    /// No `[native:<kind>]` declaration: the package is HTML and JavaScript.
-    Undeclared,
+    /// No `[native:<kind>]` declaration: the package is HTML and JavaScript,
+    /// which runs as a page where the app can show one.
+    Page,
     /// A declared kind this version does not know.
     Unknown,
     /// A known kind whose package breaks its rules.
@@ -85,7 +86,7 @@ impl Support {
         match self {
             Self::Ready => "",
             Self::Device => "Ta aktywność nie działa na komputerze.",
-            Self::Undeclared => "Ta aktywność działa tylko w kliencie WWW.",
+            Self::Page => "Ta aktywność działa tylko w kliencie WWW.",
             Self::Unknown => "Ta wersja aplikacji nie zna tego rodzaju aktywności.",
             Self::Invalid => UNSUPPORTED,
         }
@@ -108,7 +109,11 @@ impl Entry {
             return Support::Device;
         }
         if !self.description.starts_with("[native:") {
-            return Support::Undeclared;
+            return if uuid::Uuid::parse_str(&self.install).is_ok() {
+                Support::Page
+            } else {
+                Support::Invalid
+            };
         }
         let Some(kind) = self.kind() else {
             return Support::Invalid;
@@ -125,8 +130,13 @@ impl Entry {
         }
         Support::Ready
     }
+    /// A declared native kind that runs.
     pub fn native(&self) -> bool {
         self.support() == Support::Ready
+    }
+    /// An HTML package, which runs as a page.
+    pub fn page(&self) -> bool {
+        self.support() == Support::Page
     }
     /// The description people read, without the declaration.
     pub fn summary(&self) -> &str {

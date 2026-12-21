@@ -231,7 +231,7 @@ fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
             .clone();
         assert_eq!(
             unsupported(&web),
-            Some(language::worker_message(Support::Undeclared.reason()))
+            Some(language::worker_message(Support::Page.reason()))
         );
         let card = picker_target(&c, picker::Target::Card(1));
         if let Some(r) = card.filter(|r| r.y + 20 < layout.body.y + layout.body.height as i32) {
