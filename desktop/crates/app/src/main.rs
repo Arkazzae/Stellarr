@@ -730,7 +730,7 @@ impl State {
             if let Some(win) = popout.as_ref() {
                 chat.popout_visibility(win.hidden || !win.drawable, win.window.scale_factor());
             }
-            full = chat.stage_fullscreen();
+            full = chat.stage_fullscreen() || chat.clip_fullscreen();
             popout_full = chat.popout_fullscreen();
         }
         main.fullscreen(full);
