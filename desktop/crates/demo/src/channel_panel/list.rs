@@ -1262,24 +1262,29 @@ impl ChatScene {
         let unpin = p.tab == 1 && self.suggestions.allowed("manageMessages");
         let end = right(at) - pad - if unpin { 36 } else { 0 };
         let x = at.x + pad;
+        // Both heads stand on the 13 px name's baseline, 11 px text 2 px lower.
+        let small = Face::new(11, 400);
+        let stamp = small.width(&card.stamp) as i32;
+        let name = |s: &mut Surface, end: i32| {
+            room_header::elide_cut(s, (x, top + 2, end), &card.author, 13, Some(600), INK)
+        };
         if search {
-            let stamp = width(&card.stamp, 12) as i32;
-            draw(s, end - stamp, top + 3, &card.stamp, 12, DIM);
-            room_header::elide(s, x, top + 2, end - stamp - 10, &card.author, 13, INK);
+            small.draw(s, end - stamp, top + 4, &card.stamp, DIM);
+            name(s, end - stamp - 10);
         } else {
-            let mut cursor = x;
-            let name = width(&card.author, 13) as i32;
-            let room = end - x - 6 - width(&card.stamp, 12) as i32;
-            room_header::elide(s, x, top + 2, x + room.max(0), &card.author, 13, INK);
-            cursor += name.min(room.max(0)) + 6;
-            if let Some(tag) = card.tag {
-                let w = width(tag, 12) as i32 + 12;
-                s.rounded(Rect::new(cursor, top + 2, w as u32, 17), 5, SOFT);
-                draw(s, cursor + 6, top + 3, tag, 12, LILAC);
+            let face = Face::new(11, 600);
+            let tag = card.tag.map(|t| (t, face.width(t) as i32 + 12));
+            let room = end - x - stamp - 6 - tag.map_or(0, |(_, w)| w + 6);
+            let own = Face::new(13, 600).width(&card.author) as i32;
+            name(s, x + room.max(0));
+            let mut cursor = x + own.min(room.max(0)) + 6;
+            if let Some((tag, w)) = tag {
+                s.rounded(Rect::new(cursor, top + 3, w as u32, 18), 5, SOFT);
+                face.draw(s, cursor + 6, top + 4, tag, LILAC);
                 cursor += w + 6;
             }
             if !card.stamp.is_empty() {
-                room_header::elide(s, cursor, top + 3, end, &card.stamp, 12, DIM)
+                room_header::elide(s, cursor, top + 4, end, &card.stamp, 11, DIM)
             }
         }
         let text = top + 20 + if search { 3 } else { 2 };
@@ -1300,8 +1305,9 @@ impl ChatScene {
             }
         }
         if search && !card.detail.is_empty() {
-            let y = text + 20 * slot.lines.len() as i32 + 3;
-            room_header::elide(s, x, y, end, &card.detail, 12, DIM)
+            // The web's lines are 19.5 px tall, so theirs end sooner than ours.
+            let y = text + (195 * slot.lines.len() as i32 + 38) / 10;
+            room_header::elide(s, x, y, end, &card.detail, 11, DIM)
         }
         if unpin && (hot || near || self.shell.coarse) {
             let b = Self::unpin_rect(at);

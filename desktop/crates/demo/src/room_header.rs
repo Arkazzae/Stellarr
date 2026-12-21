@@ -19,7 +19,7 @@ pub(super) fn elide(
     elide_cut(s, (x, y, end), text, size, None, color)
 }
 /// One line in one of the web's other weights, cut as `elide` cuts.
-fn elide_cut(
+pub(super) fn elide_cut(
     s: &mut Surface,
     (x, y, end): (i32, i32, i32),
     text: &str,
