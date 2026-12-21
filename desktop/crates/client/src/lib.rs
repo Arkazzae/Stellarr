@@ -7,6 +7,7 @@ pub mod chat_ops;
 mod e2ee;
 pub use e2ee::keep_on_device;
 pub mod encryption;
+pub mod entry;
 pub mod gifs;
 mod http;
 pub mod images;
@@ -136,6 +137,9 @@ pub enum Event {
         Result<Option<language::Locale>, &'static str>,
     ),
     Recovery(Recovery),
+    /// The owner's account and first server exist. Carries the first invite
+    /// link when one could be made; the worker waits for Enroll::Acknowledge.
+    Founded(Option<String>),
     Enrollment(Enrollment),
     EnrollmentCancelled,
     ReducedMotion(bool),
@@ -283,7 +287,8 @@ impl Client {
 type ResultWire<T> = Result<T, &'static str>;
 const SESSION: &str = "Sesja wygasła. Zaloguj się ponownie.";
 const ACCESS: &str = "Zmienił się dostęp do kanału. Zaloguj się ponownie.";
-const NETWORK: &str = "Brak połączenia z serwerem.";
+/// No answer from the server: the account screens offer to try again.
+pub const NETWORK: &str = "Brak połączenia z serwerem.";
 const INVALID: &str = "Nieprawidłowa odpowiedź serwera.";
 
 /// A transient channel notice. Expiry is monotonic once received.

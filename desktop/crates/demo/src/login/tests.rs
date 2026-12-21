@@ -25,6 +25,29 @@ fn type_in(login: &mut Login, f: Field, text: &str) {
     login.event(Event::Key(Key::End));
     login.event(Event::Text(text.into()));
 }
+fn facts(name: &str, setup: bool, passkey: bool) -> Facts {
+    Facts {
+        name: name.into(),
+        setup,
+        providers: Vec::new(),
+        passkey,
+    }
+}
+fn preview() -> Preview {
+    Preview {
+        server: "Nocna ekipa".into(),
+        description: "Gramy w piątki.".into(),
+        channel: Some("ogólny".into()),
+        inviter: "Ola".into(),
+        expires: Some("2027-01-31T12:00:00Z".into()),
+    }
+}
+fn offline() -> String {
+    language::worker_message(stellarr_client::NETWORK).to_owned()
+}
+fn refused(raw: &'static str) -> String {
+    language::worker_message(raw).to_owned()
+}
 /// A sign-in that went out and waits for its answer.
 fn signing_in(w: u32, h: u32) -> Login {
     let mut login = Login::new(w, h, "https://example.test".into());
@@ -49,7 +72,11 @@ fn instance_page_leads_to_sign_in_and_back() {
     assert!(matches!(login.problem, Some((Some(Field::Origin), _))));
     login.event(Event::Text("chat.example.test/".into()));
     assert!(login.problem.is_none());
-    login.event(Event::Key(Key::Enter));
+    assert!(matches!(
+        login.event(Event::Key(Key::Enter)),
+        Some(LoginAction::Connect { access: Access::Probe, origin, .. }) if origin == "https://chat.example.test"
+    ));
+    login.recovery(Recovery::Instance(facts("Stellarr", false, true)));
     assert_eq!(login.page, Page::SignIn);
     assert_eq!(login.origin, "https://chat.example.test");
     assert_eq!(login.focus.focused, Some(Id::Field(Field::Identifier)));
@@ -289,6 +316,7 @@ fn keyboard_demo_and_password_visibility() {
     login.event(Event::Tab { reverse: false });
     login.event(Event::Text("https://example.test".into()));
     login.event(Event::Key(Key::Enter));
+    login.recovery(Recovery::Instance(facts("Stellarr", false, true)));
     assert_eq!(
         &ids(&login)[..6],
         [
@@ -329,6 +357,13 @@ fn register_from_an_invite_checks_fields_in_web_order() {
         login.event(Event::Key(Key::Backspace));
     }
     login.event(Event::Text("https://example.test/invite/Ab_9".into()));
+    assert!(matches!(
+        login.event(Event::Key(Key::Enter)),
+        Some(LoginAction::Connect { access: Access::Invite { code }, .. }) if code == "Ab_9"
+    ));
+    assert_eq!(ids(&login), [Id::Cancel]);
+    login.recovery(Recovery::Invite(Some(preview())));
+    assert_eq!(login.page, Page::Invite);
     login.event(Event::Key(Key::Enter));
     assert_eq!(login.page, Page::Register);
     assert_eq!(login.value(Field::Invite), "Ab_9");
@@ -368,10 +403,178 @@ fn owner_setup_asks_for_the_code_first() {
     type_in(&mut login, Field::Display, "Owner");
     type_in(&mut login, Field::Email, "owner@example.test");
     type_in(&mut login, Field::Password, "kotek mruczy w oknie");
+    assert!(login.event(Event::Key(Key::Enter)).is_none());
+    assert_eq!(login.page, Page::Server);
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Server)));
+    assert_eq!(login.value(Field::Text), "ogólny");
+    assert_eq!(login.value(Field::Password), "kotek mruczy w oknie");
+    login.event(Event::Key(Key::Enter));
+    assert!(matches!(login.problem, Some((Some(Field::Server), _))));
+    login.event(Event::Text("Nocna ekipa".into()));
+    click(&mut login, Id::Field(Field::Voice));
+    login.event(Event::Key(Key::End));
+    for _ in 0..8 {
+        login.event(Event::Key(Key::Backspace));
+    }
+    login.event(Event::Text("ogólny".into()));
+    login.event(Event::Key(Key::Enter));
     assert!(
-        matches!(login.event(Event::Key(Key::Enter)), Some(LoginAction::Connect { access: Access::Register { code, founder: true, .. }, username, .. })
-            if code.reveal() == "setup-code" && username == "owner")
+        matches!(login.problem, Some((Some(Field::Voice), ref m)) if m == web!("auth.setup.collision"))
     );
+    click(&mut login, Id::Voice);
+    assert!(!ids(&login).contains(&Id::Field(Field::Voice)));
+    click(&mut login, Id::Back);
+    assert_eq!(login.page, Page::Setup);
+    assert_eq!(login.value(Field::Password), "kotek mruczy w oknie");
+    login.event(Event::Key(Key::Enter));
+    assert_eq!(login.value(Field::Server), "Nocna ekipa");
+    assert!(
+        matches!(login.event(Event::Key(Key::Enter)), Some(LoginAction::Connect { access: Access::Found { code, server, email, .. }, username, password, .. })
+            if code.reveal() == "setup-code" && username == "owner" && email == "owner@example.test"
+            && password == "kotek mruczy w oknie" && server.name == "Nocna ekipa" && server.text == "ogólny" && server.voice.is_none())
+    );
+}
+
+#[test]
+fn owner_setup_returns_to_the_refused_step_and_shows_the_first_invite() {
+    let mut login = Login::new(320, 640, "https://example.test".into());
+    login.go(Page::Setup);
+    type_in(&mut login, Field::Setup, "wrong");
+    type_in(&mut login, Field::Display, "Owner");
+    type_in(&mut login, Field::Email, "owner@example.test");
+    type_in(&mut login, Field::Password, "kotek mruczy w oknie");
+    login.event(Event::Key(Key::Enter));
+    type_in(&mut login, Field::Server, "Nocna ekipa");
+    assert!(login.event(Event::Key(Key::Enter)).is_some());
+    login.error(&refused(entry::SERVER_REFUSED));
+    assert_eq!(login.page, Page::Server);
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Server)));
+    assert_eq!(login.value(Field::Password), "kotek mruczy w oknie");
+    assert!(login.event(Event::Key(Key::Enter)).is_some());
+    login.error(&refused(entry::SETUP_REFUSED));
+    assert_eq!(login.page, Page::Setup);
+    assert!(
+        matches!(login.problem, Some((Some(Field::Setup), ref m)) if m == web!("auth.setup.codeRefused"))
+    );
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Setup)));
+    login.event(Event::Key(Key::Enter));
+    type_in(&mut login, Field::Password, "kotek mruczy w oknie");
+    login.event(Event::Key(Key::Enter));
+    assert!(login.event(Event::Key(Key::Enter)).is_some());
+    login.founded(Some("http://localhost:8080/invite/Ab-1".into()));
+    assert_eq!(login.page, Page::Founded);
+    assert!(login.value(Field::Password).is_empty());
+    assert!(login.event(Event::Key(Key::Escape)).is_none());
+    assert_eq!(login.page, Page::Founded);
+    assert!(
+        matches!(click(&mut login, Id::Copy), Some(LoginAction::Copy(code)) if code.reveal() == "Ab-1")
+    );
+    login.copied(true);
+    assert!(matches!(
+        click(&mut login, Id::Submit),
+        Some(LoginAction::Enroll(Enroll::Acknowledge))
+    ));
+    assert!(ids(&login).is_empty());
+}
+
+#[test]
+fn instance_answers_lead_to_setup_sign_in_or_offline() {
+    let mut login = Login::new(680, 900, String::new());
+    login.event(Event::Text("chat.example.test".into()));
+    login.event(Event::Key(Key::Enter));
+    login.error(&offline());
+    assert_eq!(login.page, Page::Offline);
+    assert!(login.geometry().scene.is_none());
+    assert!(matches!(
+        login.event(Event::Key(Key::Enter)),
+        Some(LoginAction::Connect {
+            access: Access::Probe,
+            ..
+        })
+    ));
+    login.recovery(Recovery::Instance(facts("Nocna ekipa", true, true)));
+    assert_eq!(login.page, Page::Setup);
+    click(&mut login, Id::Change);
+    assert_eq!(login.page, Page::Instance);
+    login.event(Event::Key(Key::Enter));
+    login.recovery(Recovery::Instance(facts("Nocna ekipa", false, false)));
+    assert_eq!(login.page, Page::SignIn);
+    let shown = ids(&login);
+    assert!(
+        shown.contains(&Id::Browser)
+            && !shown.contains(&Id::Passkey)
+            && !shown.contains(&Id::Owner)
+    );
+    // The probe's answer for another address is about a page that is gone.
+    click(&mut login, Id::Change);
+    login.event(Event::Key(Key::Enter));
+    login.event(Event::Key(Key::Escape));
+    login.recovery(Recovery::Instance(facts("Inna", true, true)));
+    assert_eq!(login.page, Page::Instance);
+}
+
+#[test]
+fn invite_sign_in_joins_and_late_previews_are_ignored() {
+    let mut login = Login::new(320, 640, "https://example.test".into());
+    click(&mut login, Id::Invite);
+    login.event(Event::Text("Ab_9".into()));
+    login.event(Event::Key(Key::Enter));
+    assert!(matches!(
+        login.event(Event::Key(Key::Escape)),
+        Some(LoginAction::Cancel)
+    ));
+    login.recovery(Recovery::Invite(Some(preview())));
+    assert_eq!(login.page, Page::SignIn);
+    type_in(&mut login, Field::Identifier, "qa");
+    type_in(&mut login, Field::Password, "secret password");
+    login.event(Event::Key(Key::Enter));
+    login.recovery(Recovery::Invite(Some(preview())));
+    assert_eq!(login.page, Page::SignIn);
+    login.error("");
+    click(&mut login, Id::Invite);
+    login.event(Event::Key(Key::Enter));
+    login.recovery(Recovery::Invite(None));
+    assert_eq!(login.page, Page::Invite);
+    assert_eq!(login.outcome(), Some("27-connecting"));
+    login.event(Event::Key(Key::Enter));
+    assert_eq!(login.page, Page::SignIn);
+    click(&mut login, Id::Invite);
+    login.event(Event::Key(Key::Enter));
+    login.recovery(Recovery::Invite(Some(preview())));
+    click(&mut login, Id::Account);
+    assert_eq!(login.page, Page::SignIn);
+    assert!(!ids(&login).contains(&Id::Invite));
+    type_in(&mut login, Field::Password, "secret password");
+    assert!(matches!(
+        login.event(Event::Key(Key::Enter)),
+        Some(LoginAction::Connect { access: Access::Join { code }, username, .. }) if code == "Ab_9" && username == "qa"
+    ));
+}
+
+#[test]
+fn operator_recovery_credential_is_masked_and_redeemed() {
+    let mut login = signing_in(320, 640);
+    login.recovery(Recovery::Redeem);
+    assert_eq!(login.page, Page::Redeem);
+    assert!(Field::Recovery.secret());
+    login.event(Event::Key(Key::Enter));
+    assert!(matches!(login.problem, Some((Some(Field::Recovery), _))));
+    login.event(Event::Text("CANARY-CREDENTIAL-0001".into()));
+    assert!(!login.shown_value(Field::Recovery).0.contains("CANARY"));
+    assert!(matches!(
+        login.event(Event::Key(Key::Enter)),
+        Some(LoginAction::Connect { access: Access::Redeem { credential }, .. }) if credential.reveal() == "CANARY-CREDENTIAL-0001"
+    ));
+    assert!(login.value(Field::Recovery).is_empty());
+    login.error(&refused(entry::REDEEM_REFUSED));
+    assert_eq!(login.page, Page::Redeem);
+    assert!(
+        matches!(login.problem, Some((Some(Field::Recovery), ref m)) if m == web!("auth.recover.invalid"))
+    );
+    // A late redeem prompt after going back is ignored.
+    click(&mut login, Id::Home);
+    login.recovery(Recovery::Redeem);
+    assert_eq!(login.page, Page::SignIn);
 }
 
 #[test]
@@ -435,17 +638,55 @@ fn every_page_fits_at_web_widths_in_three_languages() {
 }
 
 fn sample_pages(w: u32, h: u32) -> Vec<Login> {
+    sample(w, h).into_iter().map(|(_, login)| login).collect()
+}
+fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     let origin = || "https://chat.example.test".to_string();
-    let mut pages = vec![Login::new(w, h, String::new()), Login::new(w, h, origin())];
+    let mut named = vec![
+        ("instance", Login::new(w, h, String::new())),
+        ("signin", Login::new(w, h, origin())),
+    ];
+    let mut known = Login::new(w, h, origin());
+    known.facts = Some(facts("Nocna ekipa", false, false));
+    named.push(("known", known));
     let mut register = Login::new(w, h, origin());
     register.set(Field::Invite, "abc");
+    register.preview = Some(Some(preview()));
     register.go(Page::Register);
-    pages.push(register);
-    for page in [Page::Setup, Page::Forgot, Page::Reset, Page::Changed] {
+    named.push(("register", register));
+    for (name, page) in [
+        ("setup", Page::Setup),
+        ("server", Page::Server),
+        ("forgot", Page::Forgot),
+        ("reset", Page::Reset),
+        ("changed", Page::Changed),
+        ("offline", Page::Offline),
+        ("redeem", Page::Redeem),
+    ] {
         let mut login = Login::new(w, h, origin());
+        login.set(Field::Text, "ogólny");
+        login.set(Field::Voice, "rozmowa");
         login.go(page);
-        pages.push(login);
+        named.push((name, login));
     }
+    for (name, preview) in [("invite", Some(preview())), ("unusable", None)] {
+        let mut login = Login::new(w, h, origin());
+        login.preview = Some(preview);
+        login.go(Page::Invite);
+        named.push((name, login));
+    }
+    for (name, link) in [
+        ("founded", Some("https://chat.example.test/invite/Ab_9XyZ")),
+        ("local", Some("http://localhost:8080/invite/Ab_9XyZ")),
+        ("nolink", None),
+    ] {
+        let mut login = Login::new(w, h, origin());
+        login.set(Field::Server, "Nocna ekipa");
+        login.link = link.map(str::to_owned);
+        login.go(Page::Founded);
+        named.push((name, login));
+    }
+    let mut pages: Vec<Login> = Vec::new();
     let mut challenge = Login::new(w, h, String::new());
     challenge.challenge_with_key(vec![
         way(WayKind::App, "Phone"),
@@ -469,7 +710,9 @@ fn sample_pages(w: u32, h: u32) -> Vec<Login> {
         login.enrollment(state);
         pages.push(login);
     }
-    pages
+    let rest = ["challenge", "choose", "key", "totp", "codes"];
+    named.extend(rest.into_iter().zip(pages));
+    named
 }
 
 #[test]
@@ -508,25 +751,11 @@ fn first_frame_cost() {
 fn preview_account() {
     use std::io::Write;
     let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
-    let names = [
-        "instance",
-        "signin",
-        "register",
-        "setup",
-        "forgot",
-        "reset",
-        "changed",
-        "challenge",
-        "choose",
-        "key",
-        "totp",
-        "codes",
-    ];
     use language::Locale::*;
     for (locale, tag) in [(Pl, "pl"), (En, "en"), (De, "de")] {
         language::sign_in(locale);
         for (w, h) in [(320, 720), (680, 900), (1280, 800)] {
-            for (mut login, name) in sample_pages(w, h).into_iter().zip(names) {
+            for (name, mut login) in sample(w, h) {
                 if name == "signin" {
                     login.set(Field::Identifier, "ola");
                     login.problem = Some((None, web!("auth.login.missing").into()));

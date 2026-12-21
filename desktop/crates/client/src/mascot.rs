@@ -29,7 +29,6 @@ macro_rules! art {
 
 art!(
     "61-launch-mission" "400",
-    "63-translation-orbit" "400",
     "64-shared-cinema" "400",
     "65-home-server-workshop" "400",
     "66-cockpit-observation" "400",

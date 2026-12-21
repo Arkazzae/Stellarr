@@ -127,6 +127,25 @@ impl Api {
         let session = |response: &reqwest::Response| {
             crate::auth::cookie(response, &origin, "session").ok_or(INVALID)
         };
+        match &access {
+            Access::Probe => {
+                let facts = crate::entry::facts(&client, &origin).await?;
+                out.emit(Event::Recovery(Recovery::Instance(facts))).await;
+                return Ok(None);
+            }
+            Access::Invite { code } => {
+                let preview = crate::entry::invite(&client, &origin, code).await?;
+                out.emit(Event::Recovery(Recovery::Invite(preview))).await;
+                return Ok(None);
+            }
+            _ => {}
+        }
+        let registering = matches!(access, Access::Register { .. } | Access::Found { .. });
+        let founding = matches!(access, Access::Found { .. });
+        let joining = match &access {
+            Access::Join { code } => Some(code.clone()),
+            _ => None,
+        };
         let cookie = if matches!(access, Access::Passkey) {
             use crate::auth::passkey;
             drop(creds.password);
@@ -138,7 +157,38 @@ impl Api {
         } else {
             let post = |path: &str| client.post(format!("{origin}/api/auth/{path}"));
             let (request, reason) = match access {
-                Access::Browser | Access::Passkey => unreachable!(),
+                Access::Browser | Access::Passkey | Access::Probe | Access::Invite { .. } => {
+                    unreachable!()
+                }
+                Access::Found {
+                    email,
+                    display_name,
+                    code,
+                    server,
+                } => {
+                    let body = json!({
+                        "email":email, "username":creds.username,
+                        "displayName":display_name, "password":creds.password,
+                        "setupCode":code.reveal().trim(),
+                        "initialServer":{
+                            "name":server.name, "description":server.description,
+                            "textChannelName":server.text,
+                            "voiceChannelName":server.voice.unwrap_or_default(),
+                        }
+                    });
+                    (
+                        post("register").json(&body),
+                        "Sprawdź dane, hasło i kod rejestracji.",
+                    )
+                }
+                Access::Redeem { credential } => {
+                    let body =
+                        json!({"credential":credential.reveal().trim(),"keepSignedIn":false});
+                    (
+                        post("recovery/redeem").json(&body),
+                        crate::entry::REDEEM_REFUSED,
+                    )
+                }
                 Access::Forgot { email } => {
                     checked(post("password/forgot").json(&json!({"email":email}))).await?;
                     out.emit(Event::Recovery(Recovery::Requested)).await;
@@ -190,7 +240,7 @@ impl Api {
                         "Sprawdź dane, hasło i kod rejestracji.",
                     )
                 }
-                Access::Password => {
+                Access::Password | Access::Join { .. } => {
                     let body = json!({
                         "username":creds.username, "password":creds.password,"keepSignedIn":false
                     });
@@ -202,21 +252,51 @@ impl Api {
             };
             drop(creds.password);
             let response = request.send().await.map_err(|_| NETWORK)?;
-            if matches!(response.status().as_u16(), 400 | 401 | 403 | 409) {
+            let code = response.status().as_u16();
+            if registering && code == 400 {
+                let problem: serde_json::Value = decode(response).await.unwrap_or_default();
+                return Err(crate::entry::refusal(&problem));
+            }
+            if registering && code == 429 {
+                return Err(crate::entry::TOO_MANY);
+            }
+            if matches!(code, 400 | 401 | 403 | 409) {
                 return Err(reason);
             }
-            status(response.status().as_u16())?;
+            status(code)?;
             if let Some(preauth) = crate::auth::cookie(&response, &origin, "preauth") {
                 crate::auth::challenge(&client, &origin, preauth, response, rx, out).await?
+            } else if let Ok(cookie) = session(&response) {
+                cookie
             } else {
-                session(&response)?
+                #[derive(Deserialize, Default)]
+                struct Answer {
+                    #[serde(default)]
+                    status: String,
+                }
+                let answer: Answer = decode(response).await.unwrap_or_default();
+                if answer.status != "security_recovery_required" {
+                    return Err(INVALID);
+                }
+                out.emit(Event::Recovery(Recovery::Redeem)).await;
+                return Ok(None);
             }
         };
+        if founding {
+            crate::entry::founded(&client, &origin, &cookie, rx, out).await?;
+        }
+        let mut server = creds.server_id.unwrap_or_default();
+        if let Some(code) = joining {
+            // An invite that stopped working still leaves the person signed in.
+            if let Ok(joined) = crate::entry::join(&client, &origin, &cookie, &code).await {
+                server = joined;
+            }
+        }
         Ok(Some(Self {
             origin,
             client,
             cookie,
-            server: creds.server_id.unwrap_or_default(),
+            server,
         }))
     }
 

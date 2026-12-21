@@ -328,6 +328,17 @@ impl Session {
                         Err(error) => login.error(worker_message(error)),
                     }
                 }
+                Some(LoginAction::Copy(text)) => {
+                    // Keep ownership of the selection alive on X11.
+                    if self.clipboard.is_none() {
+                        self.clipboard = arboard::Clipboard::new().ok()
+                    }
+                    let copied = self
+                        .clipboard
+                        .as_mut()
+                        .is_some_and(|c| c.set_text(text.reveal()).is_ok());
+                    login.copied(copied);
+                }
                 Some(LoginAction::Demo) => {
                     self.login = None;
                     self.chat = Some(ChatScene::new(self.w, self.h, 10_000));
@@ -773,6 +784,11 @@ impl Session {
                 self.client = None;
                 if let Some(login) = &mut self.login {
                     login.recovery(result)
+                }
+            }
+            Update::Founded(link) => {
+                if let Some(login) = &mut self.login {
+                    login.founded(link)
                 }
             }
             Update::Enrollment(state) => {

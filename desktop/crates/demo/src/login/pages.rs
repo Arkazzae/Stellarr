@@ -21,6 +21,17 @@ fn host(origin: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
+/// Up to two initials of a server's name, like web serverMark.
+fn mark(name: &str) -> String {
+    let mark: String = name
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    if mark.is_empty() { "ST".into() } else { mark }
+}
+
 fn initial(value: &str) -> String {
     value
         .chars()
@@ -31,7 +42,7 @@ fn initial(value: &str) -> String {
 impl Login {
     pub(super) fn geometry(&self) -> Geometry {
         let (w, h) = (self.w, self.h);
-        if w >= 960 {
+        if w >= 960 && self.outcome().is_none() {
             let gap = (w * 8 / 100).clamp(56, 96);
             let x = (w as i32 - (392 + gap + 400) as i32) / 2;
             let height = h.saturating_sub(96).min(600);
@@ -111,27 +122,43 @@ impl Login {
         let mut pen = self.pen(Some(s), top);
         if self.busy {
             pen.hover = pen.hover.filter(|&id| id == Id::Cancel);
+            pen.focus = pen.focus.filter(|&id| id == Id::Cancel);
         }
         self.compose(&mut pen);
     }
 
     fn scene(&self) -> &'static str {
         match self.page {
-            Page::Instance | Page::SignIn => "69-late-night-chat",
+            Page::Instance | Page::SignIn | Page::Offline => "69-late-night-chat",
             Page::Register => "70-launch-party",
             Page::Setup => "65-home-server-workshop",
+            Page::Server => "61-launch-mission",
+            Page::Founded => "64-shared-cinema",
+            Page::Invite => "68-zero-g-game-night",
             Page::Forgot | Page::Reset | Page::Changed => "67-signal-rescue",
-            Page::Challenge | Page::Enroll => "66-cockpit-observation",
+            Page::Challenge | Page::Enroll | Page::Redeem => "66-cockpit-observation",
         }
     }
     fn sticker(&self) -> &'static str {
         match self.page {
-            Page::Instance | Page::SignIn => "01-welcome",
+            Page::Instance | Page::SignIn | Page::Offline => "01-welcome",
             Page::Register => "38-high-five",
             Page::Setup => "25-self-hosting",
-            Page::Forgot | Page::Reset => "33-finding-message",
-            Page::Changed => "30-release",
-            Page::Challenge | Page::Enroll => "41-avatar-online",
+            Page::Server => "04-creating-channel",
+            Page::Founded => "30-release",
+            Page::Invite => "05-invite-friends",
+            Page::Forgot | Page::Reset | Page::Changed => "33-finding-message",
+            Page::Challenge | Page::Enroll | Page::Redeem => "41-avatar-online",
+        }
+    }
+    /// Outcome pages, after web AuthFrame `outcome`: their sticker at every
+    /// width and no scene, the column alone in the middle.
+    pub(super) fn outcome(&self) -> Option<&'static str> {
+        match self.page {
+            Page::Changed => Some("30-release"),
+            Page::Offline => Some("28-offline"),
+            Page::Invite if matches!(self.preview, Some(None)) => Some("27-connecting"),
+            _ => None,
         }
     }
 
@@ -139,12 +166,21 @@ impl Login {
     /// sticker at every width; others show it on narrow windows tall enough
     /// to keep the form in view.
     fn header(&self, p: &mut Pen, title: &str, description: &str) {
+        self.above(p);
+        self.titles(p, title, description);
+    }
+    fn above(&self, p: &mut Pen) {
         p.lockup();
-        if self.page == Page::Changed || (self.w < 960 && self.h >= 656) {
+        if let Some(sticker) = self.outcome() {
+            p.space(18);
+            p.sticker(sticker);
+        } else if self.w < 960 && self.h >= 656 {
             p.space(18);
             p.sticker(self.sticker());
         }
         p.space(18);
+    }
+    fn titles(&self, p: &mut Pen, title: &str, description: &str) {
         p.heading(title);
         if !description.is_empty() {
             p.space(8);
@@ -264,7 +300,7 @@ impl Login {
             } else {
                 name
             },
-            &detail,
+            &[("", &detail)],
             Some(End::Tag(tag)),
         );
         p.space(16);
@@ -290,11 +326,17 @@ impl Login {
             Page::Instance => self.instance(p),
             Page::SignIn => self.sign_in(p),
             Page::Register => {
-                self.header(
-                    p,
-                    web!("auth.register.title"),
-                    web!("auth.register.description"),
-                );
+                let description = match &self.preview {
+                    Some(Some(invite)) => tr_fmt!(
+                        "Po założeniu od razu dołączysz do serwera {}. Zaprasza {}.",
+                        "Once it is created, you join {} right away. {} invited you.",
+                        "Nach der Registrierung treten Sie {} bei. Die Einladung stammt von {}.",
+                        invite.server,
+                        invite.inviter
+                    ),
+                    _ => web!("auth.register.description").into(),
+                };
+                self.header(p, web!("auth.register.title"), &description);
                 self.account(p, web!("auth.register.previewTag"));
                 self.problem(p);
                 self.primary(
@@ -316,21 +358,70 @@ impl Login {
                     "Das erste Konto auf {}. Es erhält vollen Zugriff auf die Instanz und auf Cockpit.",
                     host(&self.origin)
                 );
-                self.header(p, web!("auth.setup.ownerTitle"), &description);
+                self.above(p);
+                self.steps(p, 1, web!("auth.setup.stepOwner"));
+                self.titles(p, web!("auth.setup.ownerTitle"), &description);
                 self.field(
                     p,
                     Field::Setup,
                     web!("auth.setup.code"),
-                    "",
+                    "XXXX-XXXX-XXXX",
                     Some(web!("auth.setup.codeHint")),
                 );
                 self.account(p, web!("auth.setup.ownerTag"));
                 self.problem(p);
-                self.primary(p, web!("auth.setup.create"), web!("auth.setup.pending"));
+                p.button(Id::Submit, web!("auth.setup.continue"), true, None);
                 p.space(21);
                 p.foot();
-                p.line_link(Id::Home, web!("auth.invite.backToLogin"));
+                if self.facts.as_ref().is_some_and(|f| f.setup) {
+                    p.line_link(
+                        Id::Change,
+                        tr!("Zmień serwer", "Change server", "Server ändern"),
+                    );
+                } else {
+                    p.line_link(Id::Home, web!("auth.invite.backToLogin"));
+                }
                 self.utility(p, false);
+            }
+            Page::Server => self.server_page(p),
+            Page::Founded => self.founded_page(p),
+            Page::Invite => self.invite_page(p),
+            Page::Offline => {
+                self.header(
+                    p,
+                    web!("auth.offline.title"),
+                    web!("auth.offline.description"),
+                );
+                self.primary(p, web!("auth.offline.retry"), web!("auth.offline.retry"));
+                p.space(21);
+                p.foot();
+                p.line_link(
+                    Id::Change,
+                    tr!(
+                        "Zmień adres serwera",
+                        "Change the server address",
+                        "Serveradresse ändern"
+                    ),
+                );
+            }
+            Page::Redeem => {
+                self.header(
+                    p,
+                    web!("auth.recover.title"),
+                    web!("auth.recover.description"),
+                );
+                self.field(
+                    p,
+                    Field::Recovery,
+                    web!("auth.recover.credential"),
+                    "",
+                    None,
+                );
+                self.problem(p);
+                self.primary(p, web!("auth.recover.submit"), web!("auth.mfa.pending"));
+                p.space(21);
+                p.foot();
+                p.line_link(Id::Home, web!("auth.recover.back"));
             }
             Page::Forgot => {
                 self.header(
@@ -415,12 +506,28 @@ impl Login {
     }
 
     fn sign_in(&self, p: &mut Pen) {
-        self.header(p, web!("auth.login.title"), web!("auth.login.description"));
+        let named = self.facts.as_ref().map(|f| f.name.as_str());
+        let description = match (&self.joining, named) {
+            (Some((_, server)), _) => tr_fmt!(
+                "Zaloguj się, aby dołączyć do serwera {}.",
+                "Log in to join {}.",
+                "Melden Sie sich an, um {} beizutreten.",
+                server
+            ),
+            (None, Some(name)) => tr_fmt!(
+                "Wróć do rozmów na serwerze {}.",
+                "Get back to your conversations on {}.",
+                "Zurück zu Ihren Gesprächen auf {}.",
+                name
+            ),
+            (None, None) => web!("auth.login.description").into(),
+        };
+        self.header(p, web!("auth.login.title"), &description);
         let host = host(&self.origin);
         p.chip(
-            Tile::Letter(&initial(host), SOFT, LILAC),
-            host,
-            &self.origin,
+            Tile::Letter(&initial(named.unwrap_or(host)), SOFT, LILAC),
+            named.unwrap_or(host),
+            &[("", if named.is_some() { host } else { &self.origin })],
             Some(End::Link(Id::Change, tr!("Zmień", "Change", "Ändern"))),
         );
         p.space(16);
@@ -438,58 +545,305 @@ impl Login {
             Some((Id::Forgot, web!("auth.login.forgot"))),
         );
         self.problem(p);
-        self.primary(
-            p,
-            web!("auth.login.submit"),
-            if self.browser {
-                tr!(
-                    "Potwierdź w przeglądarce…",
-                    "Confirm in your browser…",
-                    "Im Browser bestätigen…"
-                )
-            } else {
-                web!("auth.login.pending")
-            },
-        );
+        let inviting = self.busy && self.inviting;
+        if inviting {
+            p.button(Id::Submit, web!("auth.login.submit"), true, None);
+        } else {
+            self.primary(
+                p,
+                web!("auth.login.submit"),
+                if self.browser {
+                    tr!(
+                        "Potwierdź w przeglądarce…",
+                        "Confirm in your browser…",
+                        "Im Browser bestätigen…"
+                    )
+                } else {
+                    web!("auth.login.pending")
+                },
+            );
+        }
         p.space(21);
         p.divider(web!("auth.login.or"));
         p.space(24);
-        p.alternatives(&[
-            (Id::Passkey, web!("auth.login.passkey"), "key"),
-            (
-                Id::Browser,
-                tr!("Przez przeglądarkę", "With the browser", "Über den Browser"),
-                "login",
-            ),
-        ]);
+        let browser = (
+            Id::Browser,
+            tr!("Przez przeglądarkę", "With the browser", "Über den Browser"),
+            "login",
+        );
+        // An instance known to have no passkey sign-in does not offer it.
+        if self.facts.as_ref().is_none_or(|f| f.passkey) {
+            p.alternatives(&[(Id::Passkey, web!("auth.login.passkey"), "key"), browser]);
+        } else {
+            p.alternatives(&[browser]);
+        }
         p.space(24);
         p.foot();
-        p.text(web!("auth.login.inviteOnly"), 14, BODY, 21);
-        p.space(10);
-        if self.invite_open {
-            self.field(
-                p,
-                Field::Invite,
-                web!("auth.invite.linkLabel"),
-                "https://…/invite/…",
+        if self.joining.is_none() {
+            match named {
+                Some(name) => {
+                    let line = tr_fmt!(
+                        "Nie masz konta? Na serwer {} dołącza się z zaproszenia.",
+                        "No account? You join {} with an invite.",
+                        "Noch kein Konto? Für {} benötigen Sie eine Einladung.",
+                        name
+                    );
+                    p.text(&line, 14, BODY, 21);
+                }
+                None => p.text(web!("auth.login.inviteOnly"), 14, BODY, 21),
+            }
+            p.space(10);
+            if self.invite_open {
+                self.field(
+                    p,
+                    Field::Invite,
+                    web!("auth.invite.linkLabel"),
+                    "https://…/invite/…",
+                    None,
+                );
+                p.space(-6);
+                if inviting {
+                    p.waiting(web!("auth.invite.checking"));
+                    p.space(10);
+                    p.button(
+                        Id::Cancel,
+                        tr!("Anuluj", "Cancel", "Abbrechen"),
+                        false,
+                        None,
+                    );
+                } else {
+                    p.button(Id::Invite, web!("auth.invite.open"), false, None);
+                }
+                p.space(10);
+            } else {
+                p.line_link(Id::Invite, web!("auth.login.haveInvite"));
+                p.space(6);
+            }
+        }
+        // Known instances already have their owner.
+        if self.facts.is_none() {
+            p.line_link(
+                Id::Owner,
+                tr!(
+                    "Nowa instancja? Utwórz konto właściciela",
+                    "New instance? Create the owner account",
+                    "Neue Instanz? Eigentümerkonto anlegen"
+                ),
+            );
+        } else {
+            p.space(-22);
+        }
+        self.utility(p, true);
+    }
+
+    fn steps(&self, p: &mut Pen, step: usize, name: &str) {
+        let label = tr_fmt!("Krok {} z 3", "Step {} of 3", "Schritt {} von 3", step);
+        p.steps(step, &label, name);
+        p.space(8);
+    }
+
+    /// Setup step two: the first server, with a live preview chip.
+    fn server_page(&self, p: &mut Pen) {
+        self.above(p);
+        self.steps(p, 2, web!("auth.setup.stepServer"));
+        self.titles(
+            p,
+            web!("auth.setup.serverTitle"),
+            web!("auth.setup.serverDescription"),
+        );
+        let name = self.value(Field::Server).trim();
+        let text = check::channel(self.value(Field::Text));
+        let voice = check::channel(self.value(Field::Voice));
+        let blank = web!("auth.setup.channelPlaceholder");
+        let mut channels = vec![(
+            "hash",
+            if text.is_empty() {
+                blank
+            } else {
+                text.as_str()
+            },
+        )];
+        if self.voice {
+            channels.push((
+                "speaker",
+                if voice.is_empty() {
+                    blank
+                } else {
+                    voice.as_str()
+                },
+            ));
+        }
+        p.chip(
+            Tile::Letter(&mark(name), SOFT, LILAC),
+            if name.is_empty() {
+                web!("auth.setup.emptyName")
+            } else {
+                name
+            },
+            &channels,
+            Some(End::Tag(web!("auth.setup.preview"))),
+        );
+        p.space(16);
+        self.field(
+            p,
+            Field::Server,
+            web!("auth.setup.name"),
+            web!("auth.setup.namePlaceholder"),
+            None,
+        );
+        p.label(
+            web!("auth.setup.descriptionLabel"),
+            Some(web!("auth.setup.optional")),
+            None,
+        );
+        let shown = self.shown_value(Field::About);
+        p.input(self.input(
+            Field::About,
+            &shown,
+            web!("auth.setup.descriptionPlaceholder"),
+        ));
+        p.space(16);
+        self.field(
+            p,
+            Field::Text,
+            web!("auth.setup.textChannel"),
+            "",
+            Some(web!("auth.setup.channelHint")),
+        );
+        p.switch(Id::Voice, web!("auth.setup.voice"), self.voice);
+        p.space(16);
+        if self.voice {
+            self.field(p, Field::Voice, web!("auth.setup.voiceChannel"), "", None);
+        }
+        self.problem(p);
+        self.primary(p, web!("auth.setup.create"), web!("auth.setup.pending"));
+        p.space(21);
+        p.foot();
+        p.line_link(Id::Back, web!("auth.setup.back"));
+    }
+
+    /// Setup step three: the first invite to pass on, then the server.
+    fn founded_page(&self, p: &mut Pen) {
+        self.above(p);
+        self.steps(p, 3, web!("auth.setup.stepInvite"));
+        let description = tr_fmt!(
+            "Serwer {} jest gotowy.",
+            "The server {} is ready.",
+            "Der Server {} ist bereit.",
+            self.value(Field::Server).trim()
+        );
+        self.titles(p, web!("auth.setup.inviteTitle"), &description);
+        let code = self.link.as_deref().and_then(check::local_invite);
+        match self.link.as_deref() {
+            None => {
+                p.error(web!("auth.setup.inviteFailed"));
+                p.space(16);
+            }
+            Some(link) => {
+                p.label(
+                    if code.is_some() {
+                        web!("auth.invite.codeLabel")
+                    } else {
+                        web!("auth.invite.linkLabel")
+                    },
+                    None,
+                    None,
+                );
+                let (label, icon) = if self.copied {
+                    (web!("auth.setup.copied"), "check")
+                } else {
+                    (web!("auth.setup.copy"), "copy")
+                };
+                p.output(
+                    code.as_deref().unwrap_or(link),
+                    Id::Copy,
+                    label,
+                    icon,
+                    !self.copied,
+                );
+                p.space(7);
+                p.text(
+                    if code.is_some() {
+                        web!("auth.setup.localInvite")
+                    } else {
+                        web!("auth.setup.inviteHint")
+                    },
+                    12,
+                    FAINT,
+                    17,
+                );
+                p.space(16);
+            }
+        }
+        self.problem(p);
+        if self.busy {
+            p.waiting(web!("auth.setup.goToServer"));
+        } else {
+            p.button(
+                Id::Submit,
+                web!("auth.setup.goToServer"),
+                self.link.is_none(),
                 None,
             );
-            p.space(-6);
-            p.button(Id::Invite, web!("auth.invite.open"), false, None);
-            p.space(10);
-        } else {
-            p.line_link(Id::Invite, web!("auth.login.haveInvite"));
-            p.space(6);
         }
-        p.line_link(
-            Id::Owner,
-            tr!(
-                "Nowa instancja? Utwórz konto właściciela",
-                "New instance? Create the owner account",
-                "Neue Instanz? Eigentümerkonto anlegen"
-            ),
+    }
+
+    /// Where an invite leads, or why it leads nowhere, like web InvitePage.
+    fn invite_page(&self, p: &mut Pen) {
+        let Some(Some(invite)) = &self.preview else {
+            self.header(
+                p,
+                web!("auth.invite.unusableTitle"),
+                web!("auth.invite.unusable"),
+            );
+            p.button(Id::Submit, web!("auth.invite.backToLogin"), true, None);
+            return;
+        };
+        self.above(p);
+        let from = tr_fmt!(
+            "{} zaprasza Cię na serwer",
+            "{} invites you to a server",
+            "{} lädt Sie zu einem Server ein",
+            invite.inviter
         );
-        self.utility(p, true);
+        let face = view::identity(&invite.inviter).0;
+        p.invite(
+            &mark(&invite.server),
+            (&initial(&invite.inviter), face),
+            &from,
+        );
+        p.space(12);
+        self.titles(p, &invite.server, &invite.description);
+        let until = invite
+            .expires
+            .as_deref()
+            .and_then(stellarr_client::chat_ops::agenda::clock::profile_date)
+            .map(|date| tr_fmt!("Ważne do {}", "Valid until {}", "Gültig bis {}", date));
+        let mut facts = Vec::new();
+        if let Some(channel) = &invite.channel {
+            facts.push(("hash", channel.as_str()));
+        }
+        if let Some(until) = &until {
+            facts.push(("clock", until.as_str()));
+        }
+        if !facts.is_empty() {
+            p.facts(&facts);
+            p.space(24);
+        }
+        p.button(Id::Submit, web!("auth.invite.register"), true, None);
+        p.space(7);
+        p.button(Id::Account, web!("auth.invite.login"), false, None);
+        p.space(7);
+        let after = tr_fmt!(
+            "Zaloguj się lub załóż konto, aby dołączyć do serwera {}.",
+            "Log in or create an account to join {}.",
+            "Loggen Sie sich ein oder erstellen Sie ein Konto, um {} beizutreten.",
+            invite.server
+        );
+        p.text(&after, 12, FAINT, 17);
+        p.space(21);
+        p.foot();
+        p.line_link(Id::Home, web!("auth.invite.backToLogin"));
     }
 
     fn reset(&self, p: &mut Pen) {
@@ -790,7 +1144,14 @@ impl Login {
                         let rows: Vec<String> = groups.chunks(4).map(|g| g.join(" ")).collect();
                         let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
                         p.plate(&rows, 15);
-                        p.space(16);
+                        p.space(10);
+                        let copy = if self.copied {
+                            web!("auth.enroll.copied")
+                        } else {
+                            web!("auth.enroll.copy")
+                        };
+                        p.button(Id::Copy, copy, false, Some("copy"));
+                        p.space(13);
                     }
                     None => self.header(
                         p,
@@ -818,7 +1179,14 @@ impl Login {
                     .collect();
                 let lines: Vec<&str> = numbered.iter().flat_map(|l| wrap(l, 13, room)).collect();
                 p.plate(&lines, 13);
-                p.space(16);
+                p.space(10);
+                let copy = if self.copied {
+                    web!("auth.codes.copied")
+                } else {
+                    web!("auth.codes.copy")
+                };
+                p.button(Id::Copy, copy, false, Some("copy"));
+                p.space(13);
                 p.check(Id::Saved, web!("auth.codes.saved"), self.saved);
                 p.space(16);
                 if self.busy {

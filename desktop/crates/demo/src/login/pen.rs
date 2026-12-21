@@ -285,6 +285,7 @@ impl<'a> Pen<'a> {
         self.hit(id, r, label);
         let (focus, hover, active) = self.state(id);
         let y = r.y + if active { 3 } else { 0 };
+        let middle = (r.height as i32 - 20) / 2;
         if let Some(s) = self.paint() {
             let edge = if primary { EDGE } else { NEUTRAL_EDGE };
             s.rounded(Rect { y: r.y + 3, ..r }, 10, edge);
@@ -300,20 +301,22 @@ impl<'a> Pen<'a> {
             if !primary {
                 s.border(b, 10, 1, LINE);
             }
-            let (tw, iw) = if primary {
-                (author_width(label) as i32, 0)
+            let tw = if primary {
+                author_width(label)
             } else {
-                (width(label, 15) as i32, icon.map_or(0, |_| 29))
-            };
+                width(label, 15)
+            } as i32;
+            let iw = icon.map_or(0, |_| 29);
             let left = r.x + (r.width as i32 - tw - iw) / 2;
             if let Some(icon) = icon {
-                icons::draw(s, icon, left, y + 12, 20, INK);
+                let ink = if primary { ON_BRAND } else { INK };
+                icons::draw(s, icon, left, y + middle, 20, ink);
             }
             s.with_clip(b, |s| {
                 if primary {
-                    draw_author(s, left, y + 12, label, ON_BRAND)
+                    draw_author(s, left + iw, y + middle, label, ON_BRAND)
                 } else {
-                    draw(s, left + iw, y + 12, label, 15, INK)
+                    draw(s, left + iw, y + middle, label, 15, INK)
                 }
             });
         }
@@ -391,7 +394,8 @@ impl<'a> Pen<'a> {
     }
 
     /// A tile with a letter or face, a name, a detail line and an end part.
-    pub fn chip(&mut self, tile: Tile, name: &str, detail: &str, end: Option<End>) {
+    /// The detail is runs of text, each after an optional icon.
+    pub fn chip(&mut self, tile: Tile, name: &str, detail: &[(&str, &str)], end: Option<End>) {
         let r = Rect::new(self.x, self.y, self.w, 52);
         let room = match end {
             Some(End::Link(_, t)) => width(t, 13) as i32 + 14,
@@ -417,7 +421,15 @@ impl<'a> Pen<'a> {
             );
             s.with_clip(text, |s| {
                 draw_author(s, text.x, r.y + 7, name, INK);
-                draw(s, text.x, r.y + 27, detail, 13, FAINT);
+                let mut x = text.x;
+                for &(icon, run) in detail {
+                    if !icon.is_empty() {
+                        icons::draw(s, icon, x, r.y + 28, 14, FAINT);
+                        x += 18;
+                    }
+                    draw(s, x, r.y + 27, run, 13, FAINT);
+                    x += width(run, 13) as i32 + 12;
+                }
             });
             if let Some(End::Tag(tag)) = end {
                 let tw = width(tag, 12);
@@ -431,6 +443,115 @@ impl<'a> Pen<'a> {
             self.link(id, r.x + r.width as i32 - tw - 12, r.y + 17, label, true);
         }
         self.y += 52;
+    }
+
+    /// Where a three-step flow stands: the mark's bars lit up to the step,
+    /// then "Step 2 of 3 · Server".
+    pub fn steps(&mut self, lit: usize, label: &str, name: &str) {
+        let (x, y) = (self.x, self.y);
+        if let Some(s) = self.paint() {
+            for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
+                let on = i < lit;
+                s.rounded(
+                    Rect::new(x + 8 * i as i32, y + 18 - height as i32, 5, height),
+                    2,
+                    if on { BRAND } else { LINE },
+                );
+            }
+            let at = x + 31;
+            draw(s, at, y + 2, label, 13, BODY);
+            let after = at + width(label, 13) as i32;
+            draw(s, after, y + 2, &format!(" · {name}"), 13, FAINT);
+        }
+        self.y += 20;
+    }
+
+    /// The invite's heading part: the server's 60 px tile, then who asks.
+    pub fn invite(&mut self, mark: &str, face: (&str, Color), from: &str) {
+        let (x, y) = (self.x, self.y);
+        let lines: Vec<&str> = wrap(from, 14, self.w.saturating_sub(28)).collect();
+        if let Some(s) = self.paint() {
+            let tile = Rect::new(x, y, 60, 60);
+            s.rounded(tile, 19, SOFT);
+            let tw = width(mark, 20) as i32;
+            draw(s, x + (60 - tw) / 2, y + 18, mark, 20, LILAC);
+            let f = Rect::new(x, y + 72, 20, 20);
+            s.rounded(f, 10, face.1);
+            let fw = width(face.0, 12) as i32;
+            draw(s, f.x + (20 - fw) / 2, f.y + 2, face.0, 12, ON_BRAND);
+            for (i, l) in lines.iter().enumerate() {
+                draw(s, x + 28, y + 72 + 21 * i as i32, l, 14, BODY);
+            }
+        }
+        self.y += 72 + 21 * lines.len().max(1) as i32;
+    }
+
+    /// Short facts in one wrapping line, each after its icon.
+    pub fn facts(&mut self, items: &[(&str, &str)]) {
+        let (mut x, mut y) = (self.x, self.y);
+        for &(icon, text) in items {
+            let w = 21 + width(text, 13) as i32;
+            if x > self.x && x + w > self.x + self.w as i32 {
+                x = self.x;
+                y += 24;
+            }
+            if let Some(s) = self.paint() {
+                icons::draw(s, icon, x, y + 1, 15, FAINT);
+                draw(s, x + 21, y, text, 13, FAINT);
+            }
+            x += w + 16;
+        }
+        self.y = y + 18;
+    }
+
+    /// A label on the left and a switch on the right, like web switchRow.
+    pub fn switch(&mut self, id: Id, label: &str, on: bool) {
+        let r = Rect::new(self.x, self.y, self.w, 24);
+        self.hit(id, r, label);
+        let (focus, hover, _) = self.state(id);
+        let knob = Rect::new(r.x + r.width as i32 - 40, r.y + 2, 40, 22);
+        if let Some(s) = self.paint() {
+            draw(s, r.x, r.y + 3, label, 14, BODY);
+            s.rounded(
+                knob,
+                11,
+                if on {
+                    BRAND
+                } else if hover {
+                    STRONG
+                } else {
+                    LINE
+                },
+            );
+            let dot = Rect::new(knob.x + if on { 21 } else { 3 }, knob.y + 3, 16, 16);
+            s.rounded(dot, 8, if on { ON_BRAND } else { BODY });
+        }
+        if focus {
+            self.ring(knob, 11);
+        }
+        self.y += 24;
+    }
+
+    /// A value to copy in a 48 px box, with its button inside on the right.
+    pub fn output(&mut self, value: &str, id: Id, label: &str, icon: &str, primary: bool) {
+        let r = Rect::new(self.x, self.y, self.w, 48);
+        let tw = if primary {
+            author_width(label)
+        } else {
+            width(label, 15)
+        };
+        let bw = tw + 29 + 24;
+        let b = Rect::new(r.x + r.width as i32 - bw as i32 - 6, r.y + 6, bw, 36);
+        if let Some(s) = self.paint() {
+            s.rounded(r, 10, FIELD);
+            s.border(r, 10, 1, LINE);
+            let text = Rect::new(r.x + 14, r.y, (b.x - r.x - 22).max(1) as u32, 48);
+            s.with_clip(text, |s| {
+                draw(s, text.x, r.y + 15, value, 13, INK);
+            });
+        }
+        self.button_at(id, b, label, primary, Some(icon));
+        self.y += 48;
     }
 
     /// A choice row: icon, name and detail, with a caret at the end.

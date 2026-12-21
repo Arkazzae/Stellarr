@@ -3,7 +3,11 @@
 //! and the second step. Each page is one column composed in [pages]; the
 //! same pass measures it for hit tests and paints it.
 use super::*;
-use stellarr_client::{Access, Enroll, Enrollment, Recovery, Way, WayKind, social::Secret};
+use stellarr_client::{
+    Access, Enroll, Enrollment, Recovery, Way, WayKind,
+    entry::{self, Facts, Plan, Preview},
+    social::Secret,
+};
 use stellarr_ui::icons;
 mod cells;
 mod check;
@@ -18,6 +22,8 @@ pub enum LoginAction {
     Demo,
     Browser(String),
     Cancel,
+    /// Text the person asked to copy: an invite link, a key or recovery codes.
+    Copy(Secret),
     Verify(usize, String),
     SendEmail(usize),
     Connect {
@@ -41,8 +47,13 @@ pub(super) enum Field {
     Token,
     Code,
     Pin,
+    Recovery,
+    Server,
+    About,
+    Text,
+    Voice,
 }
-const FIELDS: usize = 11;
+const FIELDS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum Id {
@@ -65,6 +76,9 @@ pub(super) enum Id {
     Send,
     Saved,
     Cancel,
+    Copy,
+    Account,
+    Voice,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,6 +90,11 @@ pub(super) enum Page {
     Forgot,
     Reset,
     Changed,
+    Offline,
+    Invite,
+    Server,
+    Founded,
+    Redeem,
     Challenge,
     Enroll,
 }
@@ -109,6 +128,16 @@ pub struct Login {
     enrollment: Option<Enrollment>,
     code_page: usize,
     saved: bool,
+    facts: Option<Facts>,
+    /// The previewed invite; `Some(None)` when it cannot be used.
+    preview: Option<Option<Preview>>,
+    /// An invite code to join after password sign-in, and its server's name.
+    joining: Option<(String, String)>,
+    /// The invite form's request is the one running.
+    inviting: bool,
+    voice: bool,
+    link: Option<String>,
+    copied: bool,
     scroll: i32,
     pointer: i32,
 }
@@ -130,7 +159,10 @@ fn wipe(draft: &mut Draft) {
 
 impl Field {
     fn secret(self) -> bool {
-        matches!(self, Self::Password | Self::Token | Self::Pin)
+        matches!(
+            self,
+            Self::Password | Self::Token | Self::Pin | Self::Recovery
+        )
     }
 }
 
@@ -159,6 +191,13 @@ impl Login {
             enrollment: None,
             code_page: 0,
             saved: false,
+            facts: None,
+            preview: None,
+            joining: None,
+            inviting: false,
+            voice: true,
+            link: None,
+            copied: false,
             scroll: 0,
             pointer: 0,
         };
@@ -206,7 +245,13 @@ impl Login {
         std::mem::take(&mut d.body)
     }
     fn clear_secrets(&mut self) {
-        for f in [Field::Password, Field::Token, Field::Code, Field::Pin] {
+        for f in [
+            Field::Password,
+            Field::Token,
+            Field::Code,
+            Field::Pin,
+            Field::Recovery,
+        ] {
             wipe(self.draft_mut(f));
         }
         self.shown = false;
@@ -216,15 +261,25 @@ impl Login {
     /// Opens a page with a fresh accessibility scope, no message and the first
     /// field focused. Typed account details stay; secrets never do.
     fn go(&mut self, page: Page) {
-        self.clear_secrets();
+        // The owner's password waits while the setup steps go back and forth.
+        if matches!(
+            (self.page, page),
+            (Page::Setup | Page::Server, Page::Setup | Page::Server)
+        ) {
+            self.shown = false;
+        } else {
+            self.clear_secrets();
+        }
         self.page = page;
         self.access_scope = accessibility::fresh_scope();
         self.problem = None;
         self.notice.clear();
         self.busy = false;
         self.browser = false;
+        self.inviting = false;
         self.scroll = 0;
         self.invite_open = false;
+        self.copied = false;
         self.focus = Focus {
             focused: self.first_field(),
             ..Default::default()
@@ -240,10 +295,10 @@ impl Login {
 
     /// Where the sign-in flow returns after a cancelled or failed step.
     fn home(&self) -> Page {
-        if self.origin.is_empty() {
-            Page::Instance
-        } else {
-            Page::SignIn
+        match &self.facts {
+            _ if self.origin.is_empty() => Page::Instance,
+            Some(facts) if facts.setup => Page::Setup,
+            _ => Page::SignIn,
         }
     }
     fn second_step(&self) -> bool {
@@ -259,6 +314,20 @@ impl Login {
             Recovery::Reset if self.busy && self.page == Page::Reset => {
                 self.sent_to = None;
                 self.go(Page::Changed);
+            }
+            Recovery::Instance(facts)
+                if self.busy && matches!(self.page, Page::Instance | Page::Offline) =>
+            {
+                let setup = facts.setup;
+                self.facts = Some(facts);
+                self.go(if setup { Page::Setup } else { Page::SignIn });
+            }
+            Recovery::Invite(preview) if self.busy && self.inviting => {
+                self.preview = Some(preview);
+                self.go(Page::Invite);
+            }
+            Recovery::Redeem if self.busy && self.page == Page::SignIn && !self.inviting => {
+                self.go(Page::Redeem)
             }
             // The person went back meanwhile: the answer is about a form
             // that is no longer on screen.
@@ -325,19 +394,134 @@ impl Login {
             ..Default::default()
         };
     }
+    /// The owner's account and server exist; the last setup step shows the
+    /// first invite until the owner moves on.
+    pub fn founded(&mut self, link: Option<String>) {
+        // A second step the instance asked for may come between.
+        if self.busy && matches!(self.page, Page::Server | Page::Challenge | Page::Enroll) {
+            self.enrollment = None;
+            self.ways.clear();
+            self.key_available = false;
+            self.link = link;
+            self.go(Page::Founded);
+        }
+    }
+    pub fn copied(&mut self, done: bool) {
+        self.copied = done;
+        if !done {
+            self.problem = Some((
+                None,
+                tr!(
+                    "Nie udało się skopiować do schowka.",
+                    "Could not copy to the clipboard.",
+                    "Kopieren in die Zwischenablage fehlgeschlagen."
+                )
+                .into(),
+            ));
+        }
+    }
+
+    /// A refusal the worker names by field, as the web form shows it: the
+    /// page it belongs on, the field and the web text.
+    fn refusal(msg: &str) -> Option<(Option<Page>, Option<Field>, &'static str)> {
+        let is = |raw: &'static str| msg == language::worker_message(raw);
+        Some(if is(entry::SETUP_REFUSED) {
+            (
+                Some(Page::Setup),
+                Some(Field::Setup),
+                web!("auth.setup.codeRefused"),
+            )
+        } else if is(entry::NAME_REFUSED) {
+            (
+                None,
+                Some(Field::Display),
+                web!("auth.register.displayNameInvalid"),
+            )
+        } else if is(entry::USERNAME_TAKEN) {
+            (
+                None,
+                Some(Field::Username),
+                web!("auth.register.usernameTaken"),
+            )
+        } else if is(entry::EMAIL_REFUSED) {
+            (None, Some(Field::Email), web!("auth.register.emailRefused"))
+        } else if is(entry::PASSWORD_REFUSED) {
+            (None, Some(Field::Password), web!("auth.password.length"))
+        } else if is(entry::INVITE_REFUSED) {
+            (None, None, web!("auth.register.inviteRefused"))
+        } else if is(entry::SERVER_REFUSED) {
+            (
+                Some(Page::Server),
+                Some(Field::Server),
+                web!("auth.setup.serverRefused"),
+            )
+        } else if is(entry::CHANNEL_REFUSED) {
+            (
+                Some(Page::Server),
+                Some(Field::Text),
+                web!("auth.setup.invalidChannel"),
+            )
+        } else if is(entry::TOO_MANY) {
+            (None, None, web!("auth.register.tooMany"))
+        } else if is(entry::REDEEM_REFUSED) {
+            (None, Some(Field::Recovery), web!("auth.recover.invalid"))
+        } else {
+            return None;
+        })
+    }
+
     pub fn error(&mut self, msg: &str) {
         stellarr_ui::text::clear_cache();
-        if self.second_step() || self.page == Page::Changed {
+        if self.busy
+            && matches!(self.page, Page::Instance | Page::Offline)
+            && msg == language::worker_message(stellarr_client::NETWORK)
+        {
+            self.go(Page::Offline);
+            return;
+        }
+        let refusal = Self::refusal(msg);
+        let owner = matches!(
+            refusal,
+            Some((
+                None,
+                Some(Field::Display | Field::Username | Field::Email | Field::Password),
+                _
+            ))
+        );
+        if let Some((page, _, _)) = refusal
+            && self.page == Page::Server
+            && (page == Some(Page::Setup) || owner)
+        {
+            self.go(Page::Setup);
+        }
+        if self.second_step() || matches!(self.page, Page::Changed | Page::Founded) {
             self.enrollment = None;
             self.ways.clear();
             self.key_available = false;
             self.go(self.home());
         }
-        self.clear_secrets();
+        // A refused server name keeps the owner's password for the retry.
+        if self.page == Page::Server {
+            self.shown = false;
+        } else {
+            self.clear_secrets();
+        }
         self.busy = false;
         self.browser = false;
+        self.inviting = false;
         self.notice.clear();
-        self.problem = (!msg.is_empty()).then(|| (None, msg.to_owned()));
+        self.problem = match refusal {
+            Some((_, field, text)) => Some((field, text.to_owned())),
+            None => (!msg.is_empty()).then(|| (None, msg.to_owned())),
+        };
+        if let Some((Some(field), _)) = self.problem.as_ref().map(|(f, m)| (*f, m)) {
+            self.focus = Focus {
+                focused: Some(Id::Field(field)),
+                ..Default::default()
+            };
+            self.reveal(Id::Field(field));
+            return;
+        }
         let hits = self.layout().0;
         self.focus = Focus {
             focused: hits
@@ -383,7 +567,11 @@ impl Login {
             caret: (self.focus.focused == Some(id) && !self.busy).then_some(shown.1),
             placeholder,
             invalid: self.problem.as_ref().is_some_and(|(p, _)| *p == Some(f)),
-            lead: (f == Field::Username).then_some("@"),
+            lead: match f {
+                Field::Username => Some("@"),
+                Field::Text => Some("#"),
+                _ => None,
+            },
             toggle: (f == Field::Password).then(|| {
                 if self.shown {
                     web!("auth.password.hideShort")
@@ -624,7 +812,10 @@ impl Login {
     }
 
     fn escape(&mut self) -> Option<LoginAction> {
-        if matches!(self.enrollment, Some(Enrollment::Save(_))) && self.page == Page::Enroll {
+        // Saved codes and a founded server have no way back.
+        if (matches!(self.enrollment, Some(Enrollment::Save(_))) && self.page == Page::Enroll)
+            || self.page == Page::Founded
+        {
             return None;
         }
         if self.busy || self.second_step() {
@@ -655,6 +846,12 @@ impl Login {
                 self.focus.focused = Some(Id::Field(Field::Identifier));
             }
             Page::Reset if self.sent_to.is_none() => self.go(Page::Forgot),
+            Page::Server => self.go(Page::Setup),
+            Page::Invite => {
+                self.preview = None;
+                self.go(Page::SignIn)
+            }
+            Page::Offline => self.go(Page::Instance),
             _ => self.go(self.home()),
         }
         None
@@ -690,8 +887,37 @@ impl Login {
             Id::Change => {
                 let origin = self.origin.clone();
                 self.set(Field::Origin, &origin);
+                self.facts = None;
+                self.preview = None;
+                self.joining = None;
                 self.go(Page::Instance);
                 None
+            }
+            Id::Voice => {
+                self.voice = !self.voice;
+                None
+            }
+            Id::Account => {
+                self.remember_invite();
+                self.go(Page::SignIn);
+                None
+            }
+            Id::Copy => {
+                let text = match (&self.page, &self.enrollment) {
+                    // A loopback link is shared as its code, as shown.
+                    (Page::Founded, _) => {
+                        let link = self.link.as_deref()?;
+                        check::local_invite(link).unwrap_or_else(|| link.to_owned())
+                    }
+                    (_, Some(Enrollment::Save(codes))) => codes
+                        .iter()
+                        .map(|c| c.reveal())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    (_, Some(Enrollment::Enter(Some(key)))) => key.reveal().to_owned(),
+                    _ => return None,
+                };
+                Some(LoginAction::Copy(Secret::new(text)))
             }
             Id::Forgot => {
                 let identifier = self.value(Field::Identifier).trim().to_owned();
@@ -709,6 +935,7 @@ impl Login {
             Id::Back => {
                 let page = match self.page {
                     Page::Reset => Page::Forgot,
+                    Page::Server => Page::Setup,
                     _ => self.home(),
                 };
                 self.sent_to = None;
@@ -721,6 +948,11 @@ impl Login {
             }
             Id::Home => {
                 self.sent_to = None;
+                // From registration, signing in still joins the invite.
+                if self.page == Page::Register {
+                    self.remember_invite();
+                }
+                self.preview = None;
                 self.go(self.home());
                 None
             }
@@ -795,8 +1027,17 @@ impl Login {
         match check::invite_code(self.value(Field::Invite)) {
             Some(code) => {
                 self.set(Field::Invite, &code);
-                self.go(Page::Register);
-                None
+                self.clear_secrets();
+                self.busy = true;
+                self.inviting = true;
+                self.problem = None;
+                self.focus.focused = None;
+                Some(LoginAction::Connect {
+                    access: Access::Invite { code },
+                    origin: self.origin.clone(),
+                    username: String::new(),
+                    password: String::new(),
+                })
             }
             None => self.fail(Field::Invite, web!("auth.invite.notALink")),
         }
@@ -825,9 +1066,9 @@ impl Login {
                     origin.insert_str(0, "https://");
                 }
                 self.origin = origin;
-                self.go(Page::SignIn);
-                None
+                self.probe()
             }
+            Page::Offline => self.probe(),
             Page::SignIn => {
                 let username = self.value(Field::Identifier).trim().to_owned();
                 if username.is_empty() {
@@ -836,7 +1077,33 @@ impl Login {
                 if self.value(Field::Password).is_empty() {
                     return self.fail(Field::Password, web!("auth.login.missing"));
                 }
-                self.request(Access::Password, username)
+                let access = match &self.joining {
+                    Some((code, _)) => Access::Join { code: code.clone() },
+                    None => Access::Password,
+                };
+                self.request(access, username)
+            }
+            Page::Invite => {
+                if matches!(self.preview, Some(Some(_))) {
+                    self.go(Page::Register);
+                } else {
+                    self.preview = None;
+                    self.go(self.home());
+                }
+                None
+            }
+            Page::Server => self.found(),
+            Page::Founded => {
+                self.busy = true;
+                self.focus.focused = None;
+                Some(LoginAction::Enroll(Enroll::Acknowledge))
+            }
+            Page::Redeem => {
+                if self.value(Field::Recovery).trim().is_empty() {
+                    return self.fail(Field::Recovery, web!("auth.mfa.codeMissing"));
+                }
+                let credential = Secret::new(self.take(Field::Recovery).trim().to_owned());
+                self.request(Access::Redeem { credential }, String::new())
             }
             Page::Register | Page::Setup => {
                 let founder = self.page == Page::Setup;
@@ -861,11 +1128,15 @@ impl Login {
                 if !check::password_length(self.value(Field::Password)) {
                     return self.fail(Field::Password, web!("auth.password.length"));
                 }
-                let code = Secret::new(
-                    self.value(if founder { Field::Setup } else { Field::Invite })
-                        .trim()
-                        .to_owned(),
-                );
+                if founder {
+                    if self.value(Field::Text).is_empty() {
+                        self.set(Field::Text, web!("auth.setup.defaultText"));
+                        self.set(Field::Voice, web!("auth.setup.defaultVoice"));
+                    }
+                    self.go(Page::Server);
+                    return None;
+                }
+                let code = Secret::new(self.value(Field::Invite).trim().to_owned());
                 self.request(
                     Access::Register {
                         email,
@@ -913,14 +1184,82 @@ impl Login {
         }
     }
 
+    fn probe(&mut self) -> Option<LoginAction> {
+        self.busy = true;
+        self.problem = None;
+        self.facts = None;
+        self.focus.focused = None;
+        Some(LoginAction::Connect {
+            access: Access::Probe,
+            origin: self.origin.clone(),
+            username: String::new(),
+            password: String::new(),
+        })
+    }
+
+    /// The second setup step: the first server, checked like the web form.
+    fn found(&mut self) -> Option<LoginAction> {
+        if !check::password_length(self.value(Field::Password)) {
+            self.go(Page::Setup);
+            return self.fail(Field::Password, web!("auth.password.length"));
+        }
+        let name = self.value(Field::Server).trim().to_owned();
+        if name.is_empty() || name.encode_utf16().count() > 80 {
+            return self.fail(Field::Server, web!("auth.setup.invalidName"));
+        }
+        let description = self.value(Field::About).trim().to_owned();
+        if description.encode_utf16().count() > 280 {
+            return self.fail(Field::About, web!("auth.setup.serverRefused"));
+        }
+        let text = check::channel(self.value(Field::Text));
+        if !check::valid_channel(&text) {
+            return self.fail(Field::Text, web!("auth.setup.invalidChannel"));
+        }
+        let voice = self.voice.then(|| check::channel(self.value(Field::Voice)));
+        if let Some(voice) = &voice {
+            if !check::valid_channel(voice) {
+                return self.fail(Field::Voice, web!("auth.setup.invalidChannel"));
+            }
+            if *voice == text {
+                return self.fail(Field::Voice, web!("auth.setup.collision"));
+            }
+        }
+        let access = Access::Found {
+            email: self.value(Field::Email).trim().to_owned(),
+            display_name: self.value(Field::Display).trim().to_owned(),
+            code: Secret::new(self.value(Field::Setup).trim().to_owned()),
+            server: Box::new(Plan {
+                name,
+                description,
+                text,
+                voice,
+            }),
+        };
+        let username = self.value(Field::Username).trim().to_owned();
+        // The password stays for a retry after a refused server name.
+        let password = self.value(Field::Password).to_owned();
+        self.send(access, username, password)
+    }
+
+    /// Remembers the previewed invite, so signing in joins its server.
+    fn remember_invite(&mut self) {
+        if let Some(Some(invite)) = self.preview.take() {
+            let code = self.value(Field::Invite).to_owned();
+            self.joining = Some((code, invite.server));
+        }
+    }
+
     fn request(&mut self, access: Access, username: String) -> Option<LoginAction> {
+        let password = self.take(Field::Password);
+        self.send(access, username, password)
+    }
+    fn send(&mut self, access: Access, username: String, password: String) -> Option<LoginAction> {
         self.busy = true;
         self.problem = None;
         self.notice.clear();
         self.shown = false;
         // A second Enter must not cancel what the first one sent.
         self.focus.focused = None;
-        let password = self.take(Field::Password);
         stellarr_ui::text::clear_cache();
         Some(LoginAction::Connect {
             access,

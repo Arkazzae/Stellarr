@@ -1349,6 +1349,9 @@ async fn native_settings() {
 #[path = "support/security.rs"]
 mod security;
 
+#[path = "support/entry.rs"]
+mod account_entry;
+
 #[path = "support/servers.rs"]
 mod servers;
 

@@ -484,11 +484,37 @@ pub enum Access {
     Reset {
         token: Secret,
     },
+    /// What the instance offers before sign-in. Answers Recovery::Instance.
+    Probe,
+    /// Where an invite leads. Answers Recovery::Invite.
+    Invite {
+        code: String,
+    },
+    /// The owner's account with the instance's first server, then its first
+    /// invite through Event::Founded.
+    Found {
+        email: String,
+        display_name: String,
+        code: Secret,
+        server: Box<crate::entry::Plan>,
+    },
+    /// Password sign-in, then joining the server of an invite.
+    Join {
+        code: String,
+    },
+    /// The credential an operator printed after resetting an account's security.
+    Redeem {
+        credential: Secret,
+    },
 }
 #[derive(Debug)]
 pub enum Recovery {
     Requested,
     Reset,
+    Instance(crate::entry::Facts),
+    Invite(Option<crate::entry::Preview>),
+    /// Sign-in needs the operator's recovery credential first.
+    Redeem,
 }
 
 /// Accept a pasted token or an exact same-origin mail link. No URL is fetched.

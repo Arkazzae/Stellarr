@@ -175,6 +175,41 @@ pub(crate) fn invite_code(input: &str) -> Option<String> {
     .then(|| code.to_owned())
 }
 
+/// A channel name as the server stores it: trimmed and in lower case.
+pub(crate) fn channel(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+/// The code of an invite link that points at a loopback address: such a
+/// link would open on the recipient's own machine, so the code is shared.
+pub(crate) fn local_invite(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if host.starts_with('[') {
+        host.split_once(']')
+            .map_or(host, |(h, _)| h)
+            .trim_start_matches('[')
+    } else {
+        host.split(':').next().unwrap_or(host)
+    }
+    .trim_end_matches('.')
+    .to_ascii_lowercase();
+    let loopback = host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "::1"
+        || host.starts_with("::ffff:7f")
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    loopback.then(|| invite_code(&format!("/{path}"))).flatten()
+}
+
+/// 1–60 letters, numbers or hyphens, as the web setup hint says.
+pub(crate) fn valid_channel(name: &str) -> bool {
+    (1..=60).contains(&units(name)) && name.chars().all(|c| c.is_alphanumeric() || c == '-')
+}
+
 /// Six digits for a code cell row; other characters of a pasted code drop.
 pub(crate) fn digits(value: &str, limit: usize) -> String {
     value
@@ -235,5 +270,21 @@ mod tests {
         assert_eq!(code("abc def"), None);
         assert_eq!(code(&"a".repeat(129)), None);
         assert_eq!(digits("12 34-5a6789", 6), "123456");
+        assert_eq!(channel(" Ogólny "), "ogólny");
+        assert!(valid_channel("ogólny") && !valid_channel("a_b") && !valid_channel("a b"));
+        assert!(!valid_channel(""));
+        assert_eq!(
+            local_invite("http://localhost:8080/invite/Ab-1").as_deref(),
+            Some("Ab-1")
+        );
+        assert_eq!(
+            local_invite("http://127.0.0.1/invite/x").as_deref(),
+            Some("x")
+        );
+        assert_eq!(
+            local_invite("http://[::1]:80/invite/x").as_deref(),
+            Some("x")
+        );
+        assert_eq!(local_invite("https://chat.example.org/invite/x"), None);
     }
 }
