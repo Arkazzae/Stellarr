@@ -321,6 +321,13 @@ impl ChatScene {
                         (label, Some(identity(t)))
                     }
                 },
+                Slot => {
+                    let act = self.shell.stage.activity.as_ref();
+                    (
+                        clean(act.map_or("", |a| a.name.as_str())),
+                        Some("slot".into()),
+                    )
+                }
                 _ if title.is_empty() => continue,
                 _ => (title.to_owned(), None),
             };

@@ -180,7 +180,7 @@ impl State {
         let scene = self.scene.shortcut_scene();
         let full = scene.as_ref().is_some_and(|s| s.stage_fullscreen());
         if let Some(chat) = scene {
-            chat.stage_visibility(self.hidden || !self.drawable);
+            chat.stage_visibility(self.hidden || !self.drawable, self.window.scale_factor());
             chat.gif_visibility(!self.hidden && self.drawable && self.window.has_focus());
         }
         if self.stage_full != full {

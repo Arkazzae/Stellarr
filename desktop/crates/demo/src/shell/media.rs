@@ -190,6 +190,7 @@ impl ChatScene {
             Camera if self.shell.media_open => v.preview_camera(),
             PublishCamera if self.shell.media_open => v.publish_camera(),
             Grid => v.show_grid(),
+            Slot => self.shell.stage.slot.keys = true,
             FullStage => self.shell.stage_full = !self.shell.stage_full,
             Strip => self.shell.stage.strip_hidden = !self.shell.stage.strip_hidden,
             ScreenFull => self.shell.stage.screen_full = !self.shell.stage.screen_full,

@@ -1,12 +1,217 @@
-//! Where the activity you are inside meets the call's stage. The stage
-//! decides where the activity sits (`StageView::activity` puts it there) and
-//! hands it one rectangle; the activity paints itself into it and takes the
-//! input over it. Until an activity view takes this place, the slot shows
-//! the activity's mark and name.
+//! Where the activity you are inside meets the call's stage. The activities
+//! view puts the activity on the stage by setting `StageView::activity`; the
+//! stage decides where it sits and tells it through `activity_slot`, in plain
+//! numbers, and hands it the input meant for it through
+//! `stage_activity_input`, already translated into the slot. Nothing here
+//! names a type of the window system or of the drawing engine, so the
+//! content may draw itself however it likes.
+//!
+//! The rules the two sides agree on:
+//!
+//! - Placement. `activity_slot` is current on every call: after a resize, a
+//!   new layout, cinema or full screen. Coordinates are logical pixels from
+//!   the window's top left, the scene's own units; `scale` turns them into
+//!   device pixels.
+//! - Hidden. When nothing of the activity shows, `hidden` is set: the stage
+//!   is closed or replaced by its settings, the window is hidden or
+//!   minimised, or a screen has the stage. The activity keeps running out of
+//!   sight; it stops drawing and takes no input until `hidden` clears.
+//! - Pointer. A move over the slot arrives as `Move`, relative to the slot's
+//!   top left. The first move off it arrives as `Leave`. A press the
+//!   activity takes holds the pointer for it until the release, which
+//!   arrives even outside the slot.
+//! - Keyboard. The slot is one stop in the stage's Tab order. A press the
+//!   activity takes, or Enter on that stop, gives the activity the keyboard:
+//!   text, keys and Tab go to it. Tab and Shift+Tab ask the activity to move
+//!   within itself; false means it was at its last (or first) stop, and the
+//!   stage moves on. Escape never reaches the activity: it gives the
+//!   keyboard back to the stage, on the slot's stop, so an activity can
+//!   always be left. The call's own shortcuts stay the call's.
+//! - Full screen. An activity asks for it with `activity_full_screen`; it is
+//!   the stage's full screen, which the window follows. Cinema is the
+//!   activity's own flag in `StageActivity`.
+//!
+//! Until an activity view takes this place, the slot shows the activity's
+//! mark and name and takes no input.
 use super::*;
 use stellarr_ui::icons::draw as icon;
 
+/// The activity's part of the stage, as the activity needs it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the activities branch drives the slot; delete this once it calls in"
+    )
+)]
+pub(crate) struct ActivitySlot {
+    /// Logical pixels from the window's top left.
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// Device pixels per logical pixel.
+    pub scale: f32,
+    /// Nothing of the activity shows; see the module's rules.
+    pub hidden: bool,
+    /// The stage, and with it the window, is full screen.
+    pub full: bool,
+    /// The activity alone, edge to edge, nobody under it.
+    pub cinema: bool,
+}
+
+/// Input for the activity. Positions are logical pixels from the slot's
+/// top left, and may lie outside it while a press is held.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SlotInput {
+    Move {
+        x: i32,
+        y: i32,
+    },
+    /// The pointer left the slot.
+    Leave,
+    Press {
+        x: i32,
+        y: i32,
+    },
+    Release {
+        x: i32,
+        y: i32,
+    },
+    /// The secondary button.
+    Secondary {
+        x: i32,
+        y: i32,
+    },
+    /// Positive lines scroll down.
+    Scroll {
+        x: i32,
+        y: i32,
+        lines: i64,
+    },
+    Text(String),
+    /// Text an input method is still composing.
+    Preedit(String),
+    Key(SlotKey),
+    /// The activity answers true when it moved within itself.
+    Tab {
+        reverse: bool,
+    },
+}
+
+/// The keys an activity is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotKey {
+    Enter,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+impl SlotKey {
+    fn of(key: Key) -> Option<Self> {
+        Some(match key {
+            Key::Enter | Key::Submit => Self::Enter,
+            Key::Backspace => Self::Backspace,
+            Key::Delete => Self::Delete,
+            Key::Left => Self::Left,
+            Key::Right => Self::Right,
+            Key::Up => Self::Up,
+            Key::Down => Self::Down,
+            Key::Home => Self::Home,
+            Key::End => Self::End,
+            Key::PageUp => Self::PageUp,
+            Key::PageDown => Self::PageDown,
+            _ => return None,
+        })
+    }
+}
+
+/// What the stage keeps of the activity's pointer and keyboard, and what
+/// the window says about itself.
+#[derive(Default)]
+pub(crate) struct SlotState {
+    /// The activity has the keyboard.
+    pub keys: bool,
+    /// The pointer was over the slot at its last move.
+    over: bool,
+    /// A press the activity took is held.
+    held: bool,
+    /// Logical to device pixels; zero until the window says.
+    pub scale: f32,
+    /// The window is hidden or minimised.
+    pub window_hidden: bool,
+    /// What a test's stand-in activity was given, and whether it takes it.
+    #[cfg(test)]
+    pub given: Vec<SlotInput>,
+    #[cfg(test)]
+    pub takes: bool,
+}
+
 impl ChatScene {
+    /// Where the activity is now, or None without one on the stage.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the activities branch drives the slot; delete this once it calls in"
+        )
+    )]
+    pub(crate) fn activity_slot(&self) -> Option<ActivitySlot> {
+        let a = self.shell.stage.activity.as_ref()?;
+        let st = &self.shell.stage.slot;
+        let r = self.activity_rect();
+        let at = r.unwrap_or_default();
+        Some(ActivitySlot {
+            x: at.x,
+            y: at.y,
+            width: at.width,
+            height: at.height,
+            scale: if st.scale > 0. { st.scale } else { 1. },
+            hidden: r.is_none() || st.window_hidden,
+            full: self.shell.media_open && self.shell.stage_full,
+            cinema: a.cinema,
+        })
+    }
+
+    /// The activity asks for full screen, or to leave it: the stage's.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the activities branch drives the slot; delete this once it calls in"
+        )
+    )]
+    pub(crate) fn activity_full_screen(&mut self, full: bool) {
+        if self.activity_rect().is_some() {
+            self.shell.stage_full = full;
+        }
+    }
+
+    /// The slot while the activity shows on the stage.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the activities branch drives the slot; delete this once it calls in"
+        )
+    )]
+    pub(super) fn activity_rect(&self) -> Option<Rect> {
+        let v = self.voice.as_ref()?;
+        if !self.stage_panel() {
+            return None;
+        }
+        self.stage_layout(v, self.stage_area(v)).activity
+    }
+
     /// Paints the activity into `r`, its part of the stage.
     pub(crate) fn paint_stage_activity(&self, s: &mut Surface, r: Rect) {
         let Some(StageActivity { name, .. }) = &self.shell.stage.activity else {
@@ -19,11 +224,248 @@ impl ChatScene {
         let text = super::stage::fit(name, 14, r.width.saturating_sub(32));
         let tx = x - width(&text, 14) as i32 / 2;
         label(s, tx, y + 12, r.x + r.width as i32, &text, 14, INK);
+        if self.shell.media_focus == Some(Slot) {
+            s.border(r, 14, 2, LILAC);
+        }
     }
 
-    /// Input over the activity's part of the stage, or typed while nothing
-    /// else on the stage has the keyboard. True when the activity took it.
-    pub(crate) fn stage_activity_event(&mut self, _event: &Event, _r: Rect) -> bool {
+    /// Input for the activity, already in its slot. True when it took it.
+    /// The activities view replaces the stand-in below.
+    pub(crate) fn stage_activity_input(&mut self, input: SlotInput) -> bool {
+        self.slot_stand_in(input)
+    }
+    #[cfg(not(test))]
+    fn slot_stand_in(&mut self, _input: SlotInput) -> bool {
         false
+    }
+    #[cfg(test)]
+    fn slot_stand_in(&mut self, input: SlotInput) -> bool {
+        let st = &mut self.shell.stage.slot;
+        st.given.push(input);
+        st.takes
+    }
+
+    /// Before the stage's own handling: what the activity is given, by the
+    /// module's rules. True when the event is spent.
+    pub(super) fn slot_event(&mut self, event: &Event, slot: Option<Rect>) -> bool {
+        let Some(r) = slot else {
+            let st = &mut self.shell.stage.slot;
+            (st.keys, st.over, st.held) = (false, false, false);
+            return false;
+        };
+        let local = |(x, y): (i32, i32)| (x - r.x, y - r.y);
+        let (held, keys) = (self.shell.stage.slot.held, self.shell.stage.slot.keys);
+        let at = match event {
+            Event::Move(x, y) => Some((*x, *y)),
+            _ => self.pointer,
+        };
+        let over = at.is_some_and(|(x, y)| r.contains(x, y));
+        let (x, y) = local(at.unwrap_or_default());
+        match event {
+            Event::Move(px, py) if over || held => {
+                self.shell.stage.slot.over = over;
+                let taken = self.stage_activity_input(SlotInput::Move { x, y });
+                if taken {
+                    self.pointer = Some((*px, *py));
+                }
+                taken
+            }
+            Event::Move(..) | Event::Leave => {
+                if std::mem::take(&mut self.shell.stage.slot.over) {
+                    self.stage_activity_input(SlotInput::Leave);
+                }
+                false
+            }
+            Event::Down if over => {
+                let taken = self.stage_activity_input(SlotInput::Press { x, y });
+                if taken {
+                    let st = &mut self.shell.stage.slot;
+                    (st.held, st.keys) = (true, true);
+                    self.shell.media_focus = None;
+                }
+                taken
+            }
+            // A press anywhere else takes the keyboard back.
+            Event::Down => {
+                self.shell.stage.slot.keys = false;
+                false
+            }
+            Event::Up if held => {
+                self.shell.stage.slot.held = false;
+                self.stage_activity_input(SlotInput::Release { x, y });
+                true
+            }
+            Event::Secondary if over => self.stage_activity_input(SlotInput::Secondary { x, y }),
+            Event::Scroll(lines) if over => {
+                let lines = *lines;
+                self.stage_activity_input(SlotInput::Scroll { x, y, lines })
+            }
+            _ if !keys => false,
+            Event::Key(Key::Escape) => {
+                self.shell.stage.slot.keys = false;
+                self.shell.media_focus = Some(Slot);
+                true
+            }
+            Event::Tab { reverse } => {
+                let reverse = *reverse;
+                if !self.stage_activity_input(SlotInput::Tab { reverse }) {
+                    self.shell.stage.slot.keys = false;
+                    self.shell.media_focus = Some(Slot);
+                    self.stage_tab(reverse);
+                }
+                true
+            }
+            Event::Text(t) => {
+                self.stage_activity_input(SlotInput::Text(t.clone()));
+                true
+            }
+            Event::Preedit(t) => {
+                self.stage_activity_input(SlotInput::Preedit(t.clone()));
+                true
+            }
+            Event::Key(k) => match SlotKey::of(*k) {
+                Some(key) => {
+                    self.stage_activity_input(SlotInput::Key(key));
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stellarr_client::voice::{Update, fixture};
+
+    fn inside(w: u32, h: u32) -> ChatScene {
+        let mut scene = ChatScene::new(w, h, 12);
+        scene.voice = Some(fixture());
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene.voice.as_mut().unwrap().fixture_crowd(3, 0);
+        scene.media_action(Media);
+        scene.shell.stage.activity = Some(StageActivity {
+            key: "quiz-1".into(),
+            name: "Quiz".into(),
+            cinema: false,
+        });
+        scene.sync_stage_tiles();
+        scene
+    }
+    fn rect(slot: ActivitySlot) -> Rect {
+        Rect::new(slot.x, slot.y, slot.width, slot.height)
+    }
+    fn given(scene: &mut ChatScene) -> Vec<SlotInput> {
+        std::mem::take(&mut scene.shell.stage.slot.given)
+    }
+
+    /// The slot follows the layout, scales with the window and says when
+    /// nothing of it shows.
+    #[test]
+    fn voice_activity_slot_places_scales_and_hides() {
+        let mut scene = inside(1280, 800);
+        assert!(scene.activity_slot().is_some_and(|s| s.scale == 1.));
+        scene.stage_visibility(false, 2.);
+        let v = scene.voice.as_ref().unwrap();
+        let area = scene.stage_area(v);
+        let slot = scene.activity_slot().unwrap();
+        assert_eq!(Some(rect(slot)), scene.stage_layout(v, area).activity);
+        assert!(slot.scale == 2. && !slot.hidden && !slot.full && !slot.cinema);
+        assert_eq!(rect(slot).width, area.width);
+        // A screen takes the stage: the activity runs on out of sight.
+        scene.media_action(Tile(0));
+        assert!(scene.activity_slot().unwrap().hidden);
+        let n = scene.voice.as_ref().unwrap().tiles().len();
+        scene.media_action(Tile(n));
+        assert!(!scene.activity_slot().unwrap().hidden);
+        scene.stage_visibility(true, 2.);
+        assert!(scene.activity_slot().unwrap().hidden);
+        scene.stage_visibility(false, 1.5);
+        // Cinema is the whole stage; full screen is the stage's.
+        scene.shell.stage.activity.as_mut().unwrap().cinema = true;
+        let slot = scene.activity_slot().unwrap();
+        assert!(slot.cinema && slot.scale == 1.5 && rect(slot) == area);
+        scene.activity_full_screen(true);
+        assert!(scene.stage_fullscreen() && scene.activity_slot().unwrap().full);
+        scene.activity_full_screen(false);
+        assert!(!scene.stage_fullscreen());
+        scene.media_action(Media);
+        let slot = scene.activity_slot().unwrap();
+        assert!(slot.hidden && !slot.full);
+        scene.activity_full_screen(true);
+        assert!(!scene.shell.stage_full);
+    }
+
+    /// Pointer input arrives in the slot's own coordinates, the keyboard
+    /// once the activity has it, and Escape always takes it back.
+    #[test]
+    fn voice_activity_slot_gets_input_in_its_own_place() {
+        let mut scene = inside(1280, 800);
+        scene.shell.stage.slot.takes = true;
+        let r = rect(scene.activity_slot().unwrap());
+        let (x, y) = (r.x + 40, r.y + 30);
+        assert!(scene.event(Event::Move(x, y), 0));
+        assert_eq!(given(&mut scene), [SlotInput::Move { x: 40, y: 30 }]);
+        scene.event(Event::Scroll(3), 0);
+        scene.event(Event::Down, 0);
+        assert!(scene.shell.stage.slot.keys);
+        // The press holds the pointer for the activity off the slot.
+        scene.event(Event::Move(r.x - 10, y), 0);
+        scene.event(Event::Up, 0);
+        scene.event(Event::Text("a".into()), 0);
+        scene.event(Event::Key(Key::Left), 0);
+        assert_eq!(
+            given(&mut scene),
+            [
+                SlotInput::Scroll {
+                    x: 40,
+                    y: 30,
+                    lines: 3
+                },
+                SlotInput::Press { x: 40, y: 30 },
+                SlotInput::Move { x: -10, y: 30 },
+                SlotInput::Release { x: -10, y: 30 },
+                SlotInput::Text("a".into()),
+                SlotInput::Key(SlotKey::Left),
+            ]
+        );
+        // Off the slot with nothing held: one Leave, then nothing.
+        scene.event(Event::Move(x, y), 0);
+        scene.event(Event::Move(r.x - 10, y), 0);
+        scene.event(Event::Move(r.x - 20, y), 0);
+        assert_eq!(
+            given(&mut scene),
+            [SlotInput::Move { x: 40, y: 30 }, SlotInput::Leave]
+        );
+        // Tab stays inside while the activity moves within itself.
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert!(scene.shell.stage.slot.keys && scene.shell.media_focus.is_none());
+        // At its end the stage moves on to its next stop.
+        scene.shell.stage.slot.takes = false;
+        scene.event(Event::Tab { reverse: false }, 0);
+        assert!(!scene.shell.stage.slot.keys);
+        assert!(!matches!(scene.shell.media_focus, None | Some(Slot)));
+        assert_eq!(
+            given(&mut scene),
+            [
+                SlotInput::Tab { reverse: false },
+                SlotInput::Tab { reverse: false }
+            ]
+        );
+        // Enter on the slot's stop gives the activity the keyboard again;
+        // Escape never reaches it.
+        scene.shell.media_focus = Some(Slot);
+        scene.event(Event::Key(Key::Enter), 0);
+        assert!(scene.shell.stage.slot.keys);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.shell.stage.slot.keys && scene.shell.media_focus == Some(Slot));
+        assert!(given(&mut scene).is_empty() && scene.stage_panel());
+        // Without the stage the activity is given nothing.
+        scene.media_action(Tile(0));
+        scene.event(Event::Move(x, y), 0);
+        assert!(given(&mut scene).is_empty());
     }
 }

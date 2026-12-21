@@ -56,6 +56,8 @@ pub(crate) struct StageView {
     /// The tile under the keyboard and where it was, to follow it when
     /// tiles come or go before it.
     pub(super) keyed: Option<(usize, Seat)>,
+    /// The activity's pointer and keyboard, and the window's scale.
+    pub slot: super::activity_slot::SlotState,
 }
 
 /// `tileGrid.ts`: the column count that gives the largest tile of `ratio`.
@@ -129,6 +131,15 @@ pub(super) enum Look {
     Strip,
     Corner,
     Frame,
+}
+
+/// The controls the tiles draw over themselves, rather than the bar or
+/// the header.
+pub(super) fn on_tiles(c: Control) -> bool {
+    matches!(
+        c,
+        Tile(_) | Slot | Grid | Unwatch | ListenShare | ScreenFull | Strip
+    )
 }
 
 fn chip(text: &str) -> u32 {
@@ -293,6 +304,10 @@ impl ChatScene {
         let me = &self.shell.me_id;
         let watched = |t: &Seat| v.watching().is_some_and(|w| t.screen && w.user == t.user);
         let mut out: Vec<Button> = vec![];
+        // The activity's slot is a stop of its own; see `activity_slot`.
+        if let Some(r) = layout.activity {
+            out.push((Slot, r, ""));
+        }
         let middle = layout.focused.and_then(|i| tiles.get(i));
         if let (Some(f), Some(t)) = (layout.focus, middle) {
             let ended = v.ended(t);
@@ -512,7 +527,7 @@ impl ChatScene {
             }
         });
         for &(c, b, title) in controls {
-            if matches!(c, Tile(_)) {
+            if matches!(c, Tile(_) | Slot) {
                 continue;
             }
             let on_focus = layout.focus.is_some_and(|f| f.contains(b.x, b.y));
@@ -883,26 +898,8 @@ impl ChatScene {
         let layout = self.stage_layout(v, self.stage_area(v));
         // A direct call has no grid to go back to.
         let focus = self.stage_focus(v).is_some() && v.direct().is_none();
-        if let Some(r) = layout.activity {
-            let at = match event {
-                Event::Move(x, y) => Some((*x, *y)),
-                _ => self.pointer,
-            };
-            let pointing = matches!(
-                event,
-                Event::Move(..) | Event::Down | Event::Up | Event::Scroll(_)
-            );
-            let typing = matches!(event, Event::Text(_) | Event::Preedit(_))
-                || matches!(event, Event::Key(k) if *k != Key::Escape);
-            let over = at.is_some_and(|(x, y)| r.contains(x, y));
-            if (pointing && over || typing && self.shell.media_focus.is_none())
-                && self.stage_activity_event(event, r)
-            {
-                if let Event::Move(x, y) = event {
-                    self.pointer = Some((*x, *y));
-                }
-                return true;
-            }
+        if self.shell.stage.activity.is_some() && self.slot_event(event, layout.activity) {
+            return true;
         }
         match event {
             Event::Scroll(delta) => {

@@ -27,7 +27,11 @@ pub(super) fn fit(text: &str, size: u32, space: u32) -> String {
     result
 }
 impl ChatScene {
-    pub fn stage_visibility(&mut self, hidden: bool) {
+    /// What the window says each frame: whether it is hidden, and its
+    /// device pixels per logical pixel, which the activity's slot passes on.
+    pub fn stage_visibility(&mut self, hidden: bool, scale: f64) {
+        self.shell.stage.slot.window_hidden = hidden;
+        self.shell.stage.slot.scale = scale as f32;
         let obscured = hidden || !self.stage_panel();
         if let Some(v) = &mut self.voice {
             v.stage_hidden(obscured)
@@ -178,10 +182,7 @@ impl ChatScene {
         };
         for (c, b, title) in buttons {
             // The tiles paint their own controls.
-            if matches!(
-                c,
-                Tile(_) | Grid | Unwatch | ListenShare | ScreenFull | Strip
-            ) {
+            if super::tiles::on_tiles(c) {
                 continue;
             }
             let hot = hover == Some(c);

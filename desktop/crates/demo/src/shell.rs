@@ -43,6 +43,8 @@ pub(super) enum Control {
     ShareAudio,
     ConfirmShare,
     Tile(usize),
+    /// The activity's part of the stage, as a keyboard stop.
+    Slot,
     Grid,
     Strip,
     Unwatch,
@@ -922,7 +924,7 @@ impl ChatScene {
         match c {
             Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
             | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-            | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | Strip | Unwatch
+            | ShareAudio | ConfirmShare | Tile(_) | Slot | Grid | FullStage | Strip | Unwatch
             | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle => {
                 self.media_action(c)
             }
@@ -1481,9 +1483,9 @@ impl ChatScene {
                 Hangup => self.leave_voice(),
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
-                | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | Strip | Unwatch
-                | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle
-                | Call(_) => self.media_action(action),
+                | ShareAudio | ConfirmShare | Tile(_) | Slot | Grid | FullStage | Strip
+                | Unwatch | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle
+                | SoundToggle | Call(_) => self.media_action(action),
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}
