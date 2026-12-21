@@ -339,9 +339,25 @@ impl Session {
         self.login = None;
         self.chat = Some(ChatScene::call_fixture(self.w, self.h, 8, out, pin));
         // Its channels are known as a server's are, so that a busy server's
-        // updates find them.
+        // updates find them, and the rail lists them so.
         let channels = 4;
         self.ids = (0..channels).map(|i| format!("bench-{i}")).collect();
+        if let Some(chat) = &mut self.chat {
+            use stellarr_client::chat_ops::admin::{Room, order::Layout};
+            let room = |id: &String| Room {
+                section_id: None,
+                id: id.clone(),
+                name: id.clone(),
+                topic: String::new(),
+                user_limit: 0,
+                kind: "text".into(),
+            };
+            let layout = Layout {
+                rooms: self.ids.iter().map(room).collect(),
+                sections: vec![],
+            };
+            chat.navigation(std::sync::Arc::new(layout), &self.ids);
+        }
         self.unread = vec![0; channels];
         self.latest = vec![None; channels];
         self.read = vec![None; channels];

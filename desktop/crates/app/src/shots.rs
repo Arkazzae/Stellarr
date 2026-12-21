@@ -12,7 +12,8 @@
 //! - `text WORDS`, `key NAME`, `tab`, `backtab`, `drop PATH`
 //! - `hold` stops the scene's clock, `step MS` moves it on, `run` lets it go
 //! - `tree` lists what a screen reader finds on the main window
-//! - `state` says how much was drawn and received, and what is still due
+//! - `state` says how much each window drew and what was received, whether
+//!   anything moves and what is still due
 //! - `shot PATH` draws a frame and writes the GPU's picture as raw RGBA
 use super::*;
 use stellarr_demo::Key;
@@ -158,12 +159,17 @@ impl State {
                 Ok(tree.items.len().to_string())
             }
             "state" => Ok(format!(
-                "frames={} received={} animating={} due={} width={} height={} scale={}",
+                "frames={} stage={} received={} animating={} due={} width={} height={} scale={}",
                 self.main.frames,
+                self.popout.as_ref().map_or(0, |win| win.frames),
                 self.shots.received,
-                self.ticked.is_some_and(|(_, animating)| animating),
+                self.ticked.is_some_and(|(_, animating)| animating)
+                    || self.main.canvas.next_frame().is_some_and(|at| at <= now),
                 self.scene
                     .next_frame()
+                    .into_iter()
+                    .chain(self.main.canvas.next_frame())
+                    .min()
                     .map_or(-1, |at| at.saturating_sub(now) as i64),
                 self.main.canvas.width(),
                 self.main.canvas.height(),
