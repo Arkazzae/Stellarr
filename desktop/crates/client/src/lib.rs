@@ -11,6 +11,8 @@ pub mod entry;
 pub mod gifs;
 mod http;
 pub mod images;
+mod kept;
+pub use kept::last_instance;
 pub mod language;
 pub mod live;
 pub mod mascot;
@@ -249,6 +251,19 @@ impl Client {
         access: Access,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, &'static str> {
+        Self::connect_kept(credentials, access, false, wake)
+    }
+
+    /// As `connect`, with the web's "keep me signed in": `keep` seals the
+    /// session on this device after it signs in, so `Access::Restore` signs
+    /// in with it on the next run. Without it any session kept for the
+    /// instance is deleted.
+    pub fn connect_kept(
+        credentials: Credentials,
+        access: Access,
+        keep: bool,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, &'static str> {
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
         std::thread::Builder::new()
@@ -271,7 +286,7 @@ impl Client {
                 runtime.block_on(async {
                     tokio::select! {
                         _ = out.events.closed() => {},
-                        result = worker::run(credentials, access, rx, &out) => if let Err(error) = result {
+                        result = worker::run(credentials, access, keep, rx, &out) => if let Err(error) = result {
                             out.emit(Event::Ended(error)).await;
                         }
                     }

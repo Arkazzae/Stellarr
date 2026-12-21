@@ -846,6 +846,10 @@ async fn finish(
 pub enum Access {
     Passkey,
     Password,
+    /// With the session this device kept for the instance. When none is
+    /// kept, or the server no longer takes it, asks what the instance offers
+    /// instead, as `Probe`.
+    Restore,
     /// Through the identity provider whose sign-in route is `login`, in the
     /// system browser, then joining the server of an invite when there is one.
     Provider {

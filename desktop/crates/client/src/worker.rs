@@ -26,15 +26,40 @@ const DISK_ERROR: &str = "Błąd lokalnej pamięci wiadomości.";
 pub async fn run(
     mut credentials: Credentials,
     access: crate::Access,
+    keep: bool,
     mut rx: mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<()> {
     out.emit(Event::Status("Connecting")).await;
     let dir = credentials.cache_dir.take();
-    let Some(mut api) = Api::login(credentials, access, &mut rx, out).await? else {
+    let restoring = matches!(access, crate::Access::Restore);
+    // A restored session was kept by choice. The operator's credential signs
+    // in only to set up a new second step, as on the web.
+    let keep = restoring || (keep && !matches!(access, crate::Access::Redeem { .. }));
+    let Some(mut api) = Api::login(credentials, access, keep, &mut rx, out).await? else {
         return Ok(());
     };
-    let mut data = api.bootstrap().await?;
+    let mut data = match api.bootstrap().await {
+        // The server no longer takes the kept session, or will not open with
+        // it: ask again, with every way in shown. One it refused is deleted.
+        Err(error) if restoring && error != NETWORK => {
+            if error == SESSION {
+                crate::kept::forget(&api.origin).await;
+            }
+            let facts = crate::entry::facts(&api.client, &api.origin).await?;
+            out.emit(Event::Recovery(crate::Recovery::Instance(facts)))
+                .await;
+            return Ok(());
+        }
+        data => data?,
+    };
+    // A restored session is kept already; a sign-in keeps or forgets its own.
+    if restoring {
+        crate::kept::opened(&api.origin);
+    } else {
+        crate::kept::signed_in(&api, keep).await;
+    }
+    let mut kept = api.cookie.clone();
     let mut selected = None;
     loop {
         let layout = crate::chat_ops::admin::order::navigation(&data);
@@ -176,9 +201,11 @@ pub async fn run(
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
         };
-        // An ended session takes this device's encryption keys with it.
+        // An ended session takes this device's encryption keys and its kept
+        // session with it.
         if matches!(result, Err(SESSION)) {
             chat.vault.forget().await;
+            crate::kept::forget(&chat.api.origin).await;
         }
         if matches!(result, Err(ACCESS | SESSION))
             && retain(chat.dir.as_deref(), chat.cache.scope(), &[]).is_err()
@@ -193,6 +220,11 @@ pub async fn run(
                 api = (*chat.api).clone();
                 api.server.clone_from(&next.server.id);
                 data = next;
+                // A security change signs in again: keep the new session.
+                if keep && api.cookie != kept {
+                    crate::kept::signed_in(&api, keep).await;
+                    kept = api.cookie.clone();
+                }
             }
             None => return Ok(()),
         }
@@ -1521,8 +1553,10 @@ impl Chat<'_> {
                 Some(Command::Logout) => {
                     drop(transfer);
                     drop(direct);
-                    // This device's encryption keys go before the session does.
+                    // This device's encryption keys and kept session go before
+                    // the session does.
                     self.vault.forget().await;
+                    crate::kept::forget(&self.api.origin).await;
                     // The sign-out screen only consumes Ended. Report both
                     // outcomes there, even when local cleanup failed first.
                     let cleared = retain(self.dir.as_deref(), self.cache.scope(), &[]).is_ok();

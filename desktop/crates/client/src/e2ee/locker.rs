@@ -105,14 +105,19 @@ pub fn keep_on_device() {
     KEEP.store(true, Ordering::Relaxed)
 }
 
+/// Whether the app asked to keep things on this device; tests do not.
+pub(crate) fn kept_on_device() -> bool {
+    KEEP.load(Ordering::Relaxed)
+}
+
 // A keystore that does not answer must not hold up sign-in or unlocking.
-async fn timed<T>(job: Pending<'_, T>) -> Result<T, Fault> {
+pub(crate) async fn timed<T>(job: Pending<'_, T>) -> Result<T, Fault> {
     tokio::time::timeout(std::time::Duration::from_secs(3), job)
         .await
         .unwrap_or(Err(Fault::Failed))
 }
 
-fn directory() -> Option<PathBuf> {
+pub(crate) fn directory() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {
@@ -126,15 +131,15 @@ fn directory() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn system(_: &Path) -> Option<Arc<dyn Keystore>> {
+pub(crate) fn system(_: &Path) -> Option<Arc<dyn Keystore>> {
     Some(Arc::new(linux::SecretService))
 }
 #[cfg(windows)]
-fn system(dir: &Path) -> Option<Arc<dyn Keystore>> {
+pub(crate) fn system(dir: &Path) -> Option<Arc<dyn Keystore>> {
     Some(Arc::new(windows::Dpapi(dir.to_owned())))
 }
 #[cfg(not(any(windows, target_os = "linux")))]
-fn system(_: &Path) -> Option<Arc<dyn Keystore>> {
+pub(crate) fn system(_: &Path) -> Option<Arc<dyn Keystore>> {
     None
 }
 
@@ -148,7 +153,7 @@ fn item(origin: &str, user: &str) -> String {
     data_encoding::HEXLOWER.encode(&hash.finish().as_ref()[..16])
 }
 
-pub(super) fn read_limited(path: &Path, limit: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_limited(path: &Path, limit: u64) -> Option<Vec<u8>> {
     let meta = path.symlink_metadata().ok()?;
     if !meta.is_file() || meta.len() > limit {
         return None;
@@ -162,7 +167,7 @@ pub(super) fn read_limited(path: &Path, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-pub(super) fn store_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn store_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -190,7 +195,7 @@ pub(super) fn store_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 // An unremovable file still needs the deleted wrapping key.
-fn remove(path: &Path) {
+pub(crate) fn remove(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 

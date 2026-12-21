@@ -3,7 +3,7 @@
 //! on this device (see `locker`), and opening a conversation, a send that
 //! needs a new epoch and a new epoch from someone else open it briefly.
 mod files;
-mod locker;
+pub(crate) mod locker;
 mod settings;
 mod setup;
 use crate::{
@@ -69,7 +69,7 @@ fn aes(key: &[u8]) -> ResultWire<aead::LessSafeKey> {
         aead::UnboundKey::new(&aead::AES_256_GCM, key).map_err(|_| INVALID)?,
     ))
 }
-fn open(key: &[u8], payload: &Value, aad: &[u8]) -> ResultWire<Bytes> {
+pub(crate) fn open(key: &[u8], payload: &Value, aad: &[u8]) -> ResultWire<Bytes> {
     let iv = decode(field(payload, "iv")?)?;
     let nonce = aead::Nonce::try_assume_unique_for_key(&iv).map_err(|_| INVALID)?;
     let mut body = decode(field(payload, "ciphertext")?)?;
@@ -156,7 +156,7 @@ const DER: &[u8] = &[
     0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20,
 ];
 
-fn seal(key: &[u8], plain: &[u8], aad: &[u8]) -> ResultWire<Value> {
+pub(crate) fn seal(key: &[u8], plain: &[u8], aad: &[u8]) -> ResultWire<Value> {
     let mut iv = [0; 12];
     SystemRandom::new().fill(&mut iv).map_err(|_| INVALID)?;
     let mut body = Zeroizing::new(Vec::with_capacity(plain.len() + 16));

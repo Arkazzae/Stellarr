@@ -1396,6 +1396,8 @@ async fn native_settings() {
     assert_ne!(reader.channel, channel);
 }
 
+#[path = "support/kept.rs"]
+mod kept;
 #[path = "support/providers.rs"]
 mod providers;
 #[path = "support/security.rs"]

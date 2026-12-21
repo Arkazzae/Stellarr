@@ -61,13 +61,13 @@ fn rejects_wrong_origin_scope_and_missing_verification() {
         "https://chat.example/path",
         "https://evil@chat.example",
     ] {
-        assert!(Options::parse(bad, Kind::Login, v.clone()).is_err());
+        assert!(Options::parse(bad, Kind::Login { keep: false }, v.clone()).is_err());
     }
     assert!(Options::parse(origin, Kind::Second, v.clone()).is_err());
     let mut weak = v.clone();
     weak["userVerification"] = json!("preferred");
-    assert!(Options::parse(origin, Kind::Login, weak).is_err());
-    let options = Options::parse(origin, Kind::Login, v).unwrap();
+    assert!(Options::parse(origin, Kind::Login { keep: false }, weak).is_err());
+    let options = Options::parse(origin, Kind::Login { keep: false }, v).unwrap();
     let client: Value = serde_json::from_slice(&options.client).unwrap();
     assert_eq!(client["origin"], origin);
     let mut auth = digest(&SHA256, b"chat.example").as_ref().to_vec();

@@ -109,6 +109,7 @@ impl Api {
     pub(super) async fn login(
         creds: Credentials,
         access: crate::Access,
+        keep: bool,
         rx: &mut tokio::sync::mpsc::Receiver<crate::Command>,
         out: &crate::Output,
     ) -> ResultWire<Option<Self>> {
@@ -129,6 +130,19 @@ impl Api {
             crate::auth::cookie(response, &origin, "session").ok_or(INVALID)
         };
         match &access {
+            Access::Restore => {
+                if let Some(cookie) = crate::kept::take(&origin).await {
+                    return Ok(Some(Self {
+                        origin,
+                        client,
+                        cookie,
+                        server: creds.server_id.unwrap_or_default(),
+                    }));
+                }
+                let facts = crate::entry::facts(&client, &origin).await?;
+                out.emit(Event::Recovery(Recovery::Instance(facts))).await;
+                return Ok(None);
+            }
             Access::Probe => {
                 let facts = crate::entry::facts(&client, &origin).await?;
                 out.emit(Event::Recovery(Recovery::Instance(facts))).await;
@@ -154,8 +168,16 @@ impl Api {
             use crate::auth::passkey;
             drop(creds.password);
             session(
-                &passkey::perform(&client, &origin, passkey::Kind::Login, None, None, rx, out)
-                    .await?,
+                &passkey::perform(
+                    &client,
+                    &origin,
+                    passkey::Kind::Login { keep },
+                    None,
+                    None,
+                    rx,
+                    out,
+                )
+                .await?,
             )?
         } else if let Access::Provider { login, .. } = &access {
             session(&crate::auth::browser(&client, &origin, login, rx, out).await?)?
@@ -164,6 +186,7 @@ impl Api {
             let (request, reason) = match access {
                 Access::Provider { .. }
                 | Access::Passkey
+                | Access::Restore
                 | Access::Probe
                 | Access::Invite { .. } => {
                     unreachable!()
@@ -250,7 +273,7 @@ impl Api {
                 }
                 Access::Password | Access::Join { .. } => {
                     let body = json!({
-                        "username":creds.username, "password":creds.password,"keepSignedIn":false
+                        "username":creds.username, "password":creds.password,"keepSignedIn":keep
                     });
                     (
                         post("login").json(&body),

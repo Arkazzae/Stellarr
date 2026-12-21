@@ -18,7 +18,11 @@ const ORIGIN: &str = "Klucz dostępu wymaga zgodnej domeny HTTPS instancji.";
 const UNAVAILABLE: &str = "Klucze dostępu są niedostępne na tej instancji.";
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
-    Login,
+    /// `keep` asks the instance for the long session the web's "keep me
+    /// signed in" box asks for.
+    Login {
+        keep: bool,
+    },
     Second,
     Create,
 }
@@ -101,7 +105,7 @@ impl Options {
             .as_array()
             .filter(|d| d.len() <= 128)
             .ok_or(INVALID)?;
-        if !create && ((kind == Kind::Login) != descriptors.is_empty()) {
+        if !create && (matches!(kind, Kind::Login { .. }) != descriptors.is_empty()) {
             return Err(INVALID);
         }
         let mut ids = Vec::new();
@@ -247,7 +251,7 @@ pub(crate) async fn perform(
 ) -> ResultWire<Response> {
     domain(origin)?;
     let (path, begin, end) = match kind {
-        Kind::Login => ("passkey", "options", "login"),
+        Kind::Login { .. } => ("passkey", "options", "login"),
         Kind::Second => ("mfa/passkey", "options", "verify"),
         Kind::Create => ("mfa/enroll/passkey", "start", "confirm"),
     };
@@ -299,8 +303,8 @@ pub(crate) async fn perform(
     if kind == Kind::Create {
         body["name"] = json!(name.unwrap_or("Stellarr Desktop"));
     }
-    if kind == Kind::Login {
-        body["keepSignedIn"] = json!(false);
+    if let Kind::Login { keep } = kind {
+        body["keepSignedIn"] = json!(keep);
     }
     let result = post(end)
         .header(COOKIE, token)
