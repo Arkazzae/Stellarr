@@ -20,7 +20,7 @@ pub fn author_width(value: &str) -> u32 {
     measured(value, 15, SEMIBOLD.1)
 }
 pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Color) {
-    draw_with_atlas(surface, x, y, value, 15, color, SEMIBOLD)
+    draw_with_atlas(surface, i64::from(x) << 6, y, value, 15, color, SEMIBOLD)
 }
 
 /// The web's heavier small cuts: 11 and 13 px at 600 for rail captions,
@@ -30,7 +30,15 @@ pub fn heavy_width(value: &str, size: u32) -> u32 {
     measured(value, size, heavy(size).1)
 }
 pub fn draw_heavy(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
-    draw_with_atlas(surface, x, y, value, size, color, heavy(size))
+    draw_with_atlas(
+        surface,
+        i64::from(x) << 6,
+        y,
+        value,
+        size,
+        color,
+        heavy(size),
+    )
 }
 const fn heavy(size: u32) -> Atlas {
     match size {
@@ -64,7 +72,15 @@ pub fn draw_weighted(
     weight: u16,
     color: Color,
 ) {
-    draw_with_atlas(surface, x, y, value, size, color, weighted(size, weight))
+    draw_with_atlas(
+        surface,
+        i64::from(x) << 6,
+        y,
+        value,
+        size,
+        color,
+        weighted(size, weight),
+    )
 }
 const fn weighted(size: u32, weight: u16) -> Atlas {
     match (size, weight) {
@@ -119,7 +135,7 @@ pub(crate) const FONT_CUTS: u32 = 20;
 // adding up, then an eight byte placement record per character and phase
 // followed by tightly packed 8-bit coverage masks.
 const GLYPHS: usize = 130;
-const PHASES: usize = 4;
+pub(crate) const PHASES: usize = 4;
 const RECORDS: usize = 4 + 2 * GLYPHS;
 const fn versioned(bin: &'static [u8]) -> &'static [u8] {
     assert!(bin[0] == 2 && bin[1] as usize == PHASES && bin[2] as usize == GLYPHS && bin[3] == 0);
@@ -413,7 +429,7 @@ fn wrap_inner(
 pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
     draw_with_atlas(
         surface,
-        x,
+        i64::from(x) << 6,
         y,
         value,
         size,
@@ -421,9 +437,12 @@ pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color
         (source(size), atlas(size)),
     )
 }
+/// `x` is in 1/64 pixels. As in the browser, each glyph lands on the
+/// nearest quarter pixel with the mask baked at that phase, so spacing
+/// follows the advances instead of whole-pixel rounding.
 fn draw_with_atlas(
     surface: &mut Surface,
-    x: i32,
+    x: i64,
     y: i32,
     value: &str,
     size: u32,
@@ -431,17 +450,19 @@ fn draw_with_atlas(
     (source, atlas): (u32, &'static [u8]),
 ) {
     let color = surface.resolve(color);
-    let mut pen = 32_u64;
-    let draw_glyph = |surface: &mut Surface, pen: u64, ch| {
+    let mut pen = x;
+    let draw_glyph = |surface: &mut Surface, pen: i64, ch| {
         let i = index(ch);
-        let (offset, bx, top, w, h) = placement(atlas, i, 0);
-        let left = i64::from(x) + (pen / 64) as i64 + i64::from(bx);
+        let quarter = (pen + 8) >> 4;
+        let phase = (quarter & 3) as usize;
+        let (offset, bx, top, w, h) = placement(atlas, i, phase);
+        let left = (quarter >> 2) + i64::from(bx);
         if left > i64::from(i32::MAX) {
             return 0;
         }
         if w > 0 && left >= i64::from(i32::MIN) {
             let rect = Rect::new(left as i32, y.saturating_add(top), w, h);
-            let id = source * PER_SOURCE + i as u32;
+            let id = (source * PHASES as u32 + phase as u32) * PER_SOURCE + i as u32;
             surface.glyph(rect, id, &atlas[offset..offset + (w * h) as usize], color);
         }
         advance_at(atlas, i).into()
@@ -451,13 +472,13 @@ fn draw_with_atlas(
             pen += draw_glyph(surface, pen, c);
         }
     } else if bidi::directional(value) {
-        bidi::render(value, size, Some((surface, x, y, color)));
+        bidi::render(value, size, Some((surface, (x >> 6) as i32, y, color)));
     } else {
         for (_, unit) in units(value) {
             if let Some(c) = baked(unit) {
                 pen += draw_glyph(surface, pen, c);
-            } else if let Ok(left) = i32::try_from(i64::from(x) + (pen / 64) as i64) {
-                pen += fallback::render(unit, size, Some((surface, left, y, color)));
+            } else if let Ok(left) = i32::try_from((pen + 32) >> 6) {
+                pen += fallback::render(unit, size, Some((surface, left, y, color))) as i64;
             }
         }
     }
@@ -666,38 +687,96 @@ mod tests {
 
     #[test]
     fn every_glyph_keeps_its_cache_slot() {
-        // A second pass finds every mask in its own slot, so hits follow
-        // from what is drawn rather than from where the bytes live.
-        let sizes = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28];
-        let mut sources: Vec<_> = sizes.map(source).into();
-        sources.extend([11, 13, 14, 15].map(|size| heavy(size).0));
-        sources.extend(WEIGHTED.map(|(size, weight)| weighted(size, weight).0));
-        sources.sort();
-        sources.dedup();
-        assert_eq!(sources, (0..FONT_CUTS).collect::<Vec<_>>());
-        assert!(sources.iter().all(|&s| s < crate::paint::ICON_SOURCE));
-        assert!(CHARACTERS.chars().count() as u32 <= PER_SOURCE);
+        // A second pass finds every mask at every phase in its own slot, so
+        // hits follow from what is drawn rather than from where bytes live.
+        let mut cuts: Vec<_> = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
+            .map(|size| (source(size), atlas(size)))
+            .into();
+        cuts.extend([11, 13, 14, 15].map(heavy));
+        cuts.extend(WEIGHTED.map(|(size, weight)| weighted(size, weight)));
+        cuts.sort_by_key(|c| c.0);
+        cuts.dedup_by_key(|c| c.0);
+        assert!(cuts.iter().map(|c| c.0).eq(0..FONT_CUTS));
+        assert!(FONT_CUTS * PHASES as u32 <= crate::paint::ICON_SOURCE);
+        assert!(GLYPHS as u32 <= PER_SOURCE);
         let white = Color::rgb(255, 255, 255);
         let mut s = Surface::recorder(64, 64);
         let mut pass = || {
             for c in CHARACTERS.chars().map(String::from) {
-                for size in sizes {
-                    draw(&mut s, 0, 0, &c, size, white);
-                }
-                draw_author(&mut s, 0, 0, &c, white);
-                for size in [11, 13, 14] {
-                    draw_heavy(&mut s, 0, 0, &c, size, white);
-                }
-                for (size, weight) in WEIGHTED {
-                    draw_weighted(&mut s, 0, 0, &c, size, weight, white);
+                for &cut in &cuts {
+                    for phase in 0..PHASES as i64 {
+                        draw_with_atlas(&mut s, 16 * phase, 0, &c, 14, white, cut);
+                    }
                 }
             }
             s.reset();
             (s.glyph_lookups(), s.atlas_revision())
         };
         let first = pass();
+        assert_eq!(
+            first.1,
+            u64::from(FONT_CUTS) * PHASES as u64 * (GLYPHS as u64 - 1)
+        );
         assert_eq!(first.0 as u64, first.1);
         assert_eq!(pass(), first);
+    }
+
+    #[test]
+    fn a_space_reads_wider_than_the_letter_gap_beside_it() {
+        // Ink centres of the recorded masks, from every pen fraction: the
+        // distance across a space, less the distance between the same two
+        // letters beside it, stays within 0.6 px of the space's advance.
+        let white = Color::rgb(255, 255, 255);
+        let mut s = Surface::recorder(400, 40);
+        for size in 12..=16 {
+            let space = advance(atlas(size), ' ') as f64 / 64.;
+            for text in [
+                "2026-11-01 11:00",
+                "Połączone 2026-11-01 11:00",
+                "Dodana 2026-12-01 11:00",
+                "ll ll",
+                "nn nn",
+                "00 00",
+            ] {
+                let chars: Vec<_> = text.chars().collect();
+                let gap = chars.iter().rposition(|&c| c == ' ').unwrap();
+                assert!(chars[gap - 1] == chars[gap + 1] && chars[gap + 1] == chars[gap + 2]);
+                // Spaces draw nothing, so the n-th mask is the n-th letter.
+                let nth = |i: usize| chars[..i].iter().filter(|&&c| c != ' ').count();
+                for fraction in 0..64 {
+                    s.reset();
+                    draw_with_atlas(
+                        &mut s,
+                        640 + fraction,
+                        0,
+                        text,
+                        size,
+                        white,
+                        (source(size), atlas(size)),
+                    );
+                    let (bytes, stride, _) = s.atlas();
+                    let centre = |i: usize| {
+                        let c = s.commands()[nth(i)];
+                        let (x, y) = c.mask.unwrap();
+                        let (mut ink, mut moment) = (0., 0.);
+                        for row in y..y + c.rect.height {
+                            for col in 0..c.rect.width {
+                                let a = f64::from(bytes[(row * stride + x + col) as usize]);
+                                ink += a;
+                                moment += a * (f64::from(col) + 0.5);
+                            }
+                        }
+                        f64::from(c.rect.x) + moment / ink
+                    };
+                    let across = centre(gap + 1) - centre(gap - 1);
+                    let beside = centre(gap + 2) - centre(gap + 1);
+                    assert!(
+                        (across - beside - space).abs() <= 0.6,
+                        "{text} at {size} px from {fraction}/64: {across:.2} across, {beside:.2} beside"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

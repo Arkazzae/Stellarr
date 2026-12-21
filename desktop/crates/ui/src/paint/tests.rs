@@ -292,8 +292,11 @@ fn reset_reclaims_custom_mask_space() {
 fn glyph_hits_reuse_only_masks_and_expire_on_repack() {
     let mut s = Surface::recorder(96, 48);
     let draw = |s: &mut Surface, ink| {
+        // Two letters on whole pixels share a phase, and so a mask.
         s.with_palette([ink; 16], |s| {
-            crate::text::draw(s, 0, 0, "AA", 16, Color::rgb(20, 30, 40).role(1))
+            for x in [0, 20] {
+                crate::text::draw(s, x, 0, "A", 16, Color::rgb(20, 30, 40).role(1))
+            }
         });
     };
     let blue = Color::rgba(0, 0, 255, 170);
