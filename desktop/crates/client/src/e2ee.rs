@@ -710,6 +710,16 @@ impl Vault {
         self.clear();
         self.stops.send_replace(());
     }
+    /// Navigation: history read with the recovery code closes, while a
+    /// conversation open for sending stays open, so a transfer or a call in
+    /// it can still take new keys. Nothing is signalled: leaving stops no
+    /// transfer and no call, as the web keeps every conversation's keys
+    /// (client.ts 787–795).
+    pub(crate) fn leave(&mut self) {
+        if self.reading.is_some() {
+            self.clear();
+        }
+    }
     // What was open goes, unannounced: at an unlock, which opens one
     // conversation in its place, and under `shut`.
     fn clear(&mut self) {

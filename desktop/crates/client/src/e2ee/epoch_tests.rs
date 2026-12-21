@@ -233,6 +233,21 @@ impl Stand {
                 (200, keys)
             }
             ("GET", "/api/me/encryption") => (200, self.account.clone()),
+            // The friends list with this one conversation, and its page.
+            ("GET", "/api/social") => {
+                let (id, peer) = (&self.keys["conversationId"], self.peer());
+                let encryption = &self.keys["encryption"];
+                let user = json!({"id":peer,"username":"peer","displayName":"Peer"});
+                let conversation = json!({"id":id,"peer":user,"unread":0,"encryption":encryption});
+                let list =
+                    json!({"friends":[],"requests":[],"blocked":[],"conversations":[conversation]});
+                (200, list)
+            }
+            ("GET", p)
+                if p.starts_with("/api/social/conversations/") && p.contains("/messages") =>
+            {
+                (200, json!({"messages":[],"nextCursor":null}))
+            }
             ("GET", "/api/me/encryption/backup") => (200, self.params.clone()),
             ("POST", "/api/me/encryption/backup/unlock") => (200, self.answer.clone()),
             ("GET", p) if p.contains("/encryption/epochs?after=") => {
@@ -1016,4 +1031,40 @@ async fn a_call_takes_the_epoch_for_new_keys_and_goes_on() {
     let sequence = next.give_to(&mut session, &id, &peer).unwrap();
     assert_eq!(session.switch(sequence), Ok(true));
     assert!(!ends.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn navigation_stops_neither_a_call_nor_a_transfer() {
+    // As the web, which keeps every conversation's keys (client.ts
+    // 787–795): the list and the conversation shown again leave it open,
+    // and another one opened in its place leaves a call on the epoch it has
+    // and a transfer running.
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let (api, me) = (chat.api.clone(), chat.me.clone());
+    let (id, peer) = (chat.id.clone(), chat.peer.clone());
+    let started = chat.vault.call_keys(&api, &id, &peer).await.0.unwrap();
+    let (stops, ends) = (chat.vault.stops.subscribe(), chat.vault.ends.subscribe());
+    let transfer = chat.vault.guarded(std::future::pending::<ResultWire<()>>());
+    let mut transfer = std::pin::pin!(transfer);
+    for op in [Op::Refresh, Op::Read(id.clone(), None)] {
+        assert!(social::run(&api, op, &mut chat.vault, &me).await.is_ok());
+        let again = chat.vault.call_keys(&api, &id, &peer).await.0.unwrap();
+        assert_eq!(again.id(), started.id());
+    }
+    let other = crate::new_message_id();
+    let code = social::Secret::new(String::new());
+    let unlock = Op::Unlock(other, peer.clone(), code);
+    assert!(
+        social::run(&api, unlock, &mut chat.vault, &me)
+            .await
+            .is_err()
+    );
+    assert!(!stops.has_changed().unwrap() && !ends.has_changed().unwrap());
+    let waited = tokio::time::timeout(Duration::from_millis(50), transfer.as_mut());
+    assert!(waited.await.is_err());
+    // A lost connection still ends both.
+    chat.vault.invalidate();
+    assert!(stops.has_changed().unwrap() && ends.has_changed().unwrap());
+    assert_eq!(transfer.await, Err(LOCKED));
 }

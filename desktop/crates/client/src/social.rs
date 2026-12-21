@@ -539,14 +539,22 @@ pub(crate) async fn run(
     me: &str,
 ) -> ResultWire<View> {
     let mut result = execute(api, op, vault, me).await?;
+    // Navigation stops neither a transfer nor a call, as on the web: only
+    // history read with the recovery code closes. Unlocking another
+    // conversation replaces the one open for sending.
     match &result {
-        View::Conversation(_, id, _) => vault.opened = Some(id.clone()),
-        View::List(_) | View::Invited(..) => vault.opened = None,
+        View::Conversation(_, id, _) => {
+            vault.leave();
+            vault.opened = Some(id.clone())
+        }
+        View::List(_) | View::Invited(..) => {
+            vault.leave();
+            vault.opened = None
+        }
         _ => {}
     }
     match &mut result {
         View::List(list) | View::Conversation(list, ..) | View::Invited(_, _, list) => {
-            vault.lock();
             for c in &mut list.conversations {
                 if !c.plain() {
                     vault.protect(&c.id)
