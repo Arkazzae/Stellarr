@@ -1,9 +1,12 @@
 //! Starting the real helper against the engine pack in `STELLARR_ENGINE_DIR`.
-//! Extra engine switches for the machine at hand (for example
-//! `ozone-platform=headless`) come from `STELLARR_ENGINE_SWITCHES`, separated
-//! by `;`; screenshots go to `STELLARR_ENGINE_SHOTS` when it is set.
+//! The helper is this build's, or the one `STELLARR_ENGINE_HELPER` names, so
+//! a package's own helper and pack can be tested. Extra engine switches for
+//! the machine at hand (for example `ozone-platform=headless`) come from
+//! `STELLARR_ENGINE_SWITCHES`, separated by `;`; screenshots go to
+//! `STELLARR_ENGINE_SHOTS` when it is set.
 #![allow(dead_code)]
 
+#[cfg(target_os = "linux")]
 pub mod instance;
 
 use std::path::{Path, PathBuf};
@@ -73,7 +76,10 @@ impl<'a> Run<'a> {
             .collect();
         all.extend(switches.iter().cloned());
         let config = Config {
-            helper: env!("CARGO_BIN_EXE_stellarr-engine-helper").into(),
+            helper: std::env::var_os("STELLARR_ENGINE_HELPER").map_or_else(
+                || env!("CARGO_BIN_EXE_stellarr-engine-helper").into(),
+                Into::into,
+            ),
             engine: engine_dir(),
             profile: dir.join("profile"),
             runtime: dir.clone(),

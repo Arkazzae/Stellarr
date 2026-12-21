@@ -1,5 +1,5 @@
 //! The real engine: start, first picture, sandbox. Needs the engine pack.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
@@ -79,7 +79,10 @@ fn the_engine_starts_and_paints_the_host_page() {
 }
 
 /// What the engine's own sandbox does on this machine. Prints the outcome;
-/// passes either way, since the answer depends on the system.
+/// passes either way, since the answer depends on the system. Windows runs
+/// the sandbox only under CEF's bootstrap executable, which the packages do
+/// not ship.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR"]
 fn the_sandbox_on_this_machine() {
