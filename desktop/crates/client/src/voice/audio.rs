@@ -1,6 +1,7 @@
 //! CPAL streams for negotiated calls and explicit local capture. Audio callbacks
 //! never wait on the network and queues are bounded even during stalls.
 pub mod memo;
+mod opener;
 pub mod player;
 pub(super) mod probe;
 mod processing;
@@ -20,6 +21,7 @@ use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+use opener::{Answer, Ask, Opened, Request};
 pub(super) use processing::{Noise, RATES, Tuning};
 pub(super) use share::Share;
 use std::{
@@ -27,6 +29,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
 };
@@ -49,9 +52,13 @@ pub(super) struct Devices {
     /// microphone it opens is the join's, which no microphone at all ends.
     started: bool,
     changes: Vec<(DeviceKind, Fallback)>,
+    /// Where the device thread answers the opens asked of it.
+    answer: Sender<Answer<Opened>>,
+    answers: Receiver<Answer<Opened>>,
 }
 impl Default for Devices {
     fn default() -> Self {
+        let (answer, answers) = channel();
         Self {
             speaker: side::Side::new(Route::speaker(None)),
             microphone: side::Side::new(Route::microphone(None)),
@@ -59,8 +66,14 @@ impl Default for Devices {
             input_epoch: 0,
             started: false,
             changes: vec![],
+            answer,
+            answers,
         }
     }
+}
+/// Asks the device thread for an open, to be answered on `answer`.
+fn asking(answer: &Sender<Answer<Opened>>, input: bool) -> impl FnMut(Request) + '_ {
+    move |request| opener::DEVICES.open(Ask { input, request }, answer)
 }
 /// Moves a side to the person's choice, or reopens it for `reopen`. A choice
 /// the call has already made itself, by giving way to the system's device,
@@ -95,11 +108,38 @@ impl Devices {
     /// unless `closed` or deafened. A deafened seat keeps the speaker only
     /// while a call sound plays, as the web's sounds ignore deafening. A
     /// device that fails gives way or is retried while the call goes on;
-    /// only a join with no microphone at all ends it, as on the web.
+    /// only a join with no microphone at all ends it, as on the web. Opens
+    /// are made on the device thread, and what it answered since is taken
+    /// first.
     pub fn update(&mut self, closed: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
         let now = Instant::now();
         let joining = !std::mem::replace(&mut self.started, true);
         let mut changes = vec![];
+        let mut ended = None;
+        let answer = &self.answer;
+        while let Ok(Answer::Opened {
+            input,
+            ticket,
+            opened,
+        }) = self.answers.try_recv()
+        {
+            if input {
+                let source = opened.and_then(Opened::microphone);
+                let mut ask = asking(answer, true);
+                let failure = self
+                    .microphone
+                    .opened(ticket, source, now, &mut ask, &mut changes);
+                ended = ended.or(failure);
+                self.changes
+                    .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
+            } else {
+                let sink = opened.and_then(Opened::speaker);
+                self.speaker
+                    .opened(ticket, sink, now, &mut asking(answer, false), &mut changes);
+                self.changes
+                    .extend(changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
+            }
+        }
         if closed || deaf {
             self.microphone.close();
         }
@@ -109,27 +149,20 @@ impl Devices {
                 self.speaker.close();
             }
         } else {
-            let mut open = |name: Option<&str>, failed: Flag| {
-                device(name, false)
-                    .and_then(|(dev, config)| sink::Sink::open(dev, config, failed))
-                    .ok()
-            };
-            self.speaker.keep(false, now, &mut open, &mut changes);
+            self.speaker
+                .keep(false, now, &mut asking(answer, false), &mut changes);
             self.changes
                 .extend(changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
         }
         if !deaf && !closed {
-            let mut open = |name: Option<&str>, failed: Flag| {
-                device(name, true)
-                    .and_then(|(dev, config)| source::Source::open(dev, config, failed))
-                    .ok()
-            };
-            let ended = self.microphone.keep(joining, now, &mut open, &mut changes);
+            let mut ask = asking(answer, true);
+            let failure = self.microphone.keep(joining, now, &mut ask, &mut changes);
+            ended = ended.or(failure);
             self.changes
                 .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
-            if ended.is_some() {
-                return Err(DEVICE);
-            }
+        }
+        if ended.is_some() {
+            return Err(DEVICE);
         }
         Ok(())
     }

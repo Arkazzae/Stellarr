@@ -6,6 +6,7 @@
 use super::{
     super::media::resample::Resampler,
     DEVICE, Flag, N, ResultWire,
+    opener::Held,
     ring::{Reader, Writer, ring},
 };
 use cpal::{
@@ -42,7 +43,8 @@ struct Shared {
 }
 
 pub(in crate::voice) struct Sink {
-    _stream: Stream,
+    /// Its stream stays on the device thread, and closes when this goes.
+    _held: Held,
     ring: Writer,
     resampler: Resampler,
     /// A frame at the device's rate, on its way into the ring.
@@ -55,11 +57,14 @@ pub(in crate::voice) struct Sink {
 }
 
 impl Sink {
+    /// Starts the device's stream, which stays with the caller, and what
+    /// the call feeds it through.
     pub fn open(
         dev: Device,
         config: cpal::SupportedStreamConfig,
         failed: Flag,
-    ) -> ResultWire<Self> {
+        held: Held,
+    ) -> ResultWire<(Stream, Self)> {
         let rate = config.sample_rate().0;
         if config.channels() == 0 || !(8000..=192_000).contains(&rate) {
             return Err(DEVICE);
@@ -76,8 +81,8 @@ impl Sink {
             _ => return Err(DEVICE),
         }(&dev, config.config(), from, shared.clone(), failed)?;
         stream.play().map_err(|_| DEVICE)?;
-        Ok(Self {
-            _stream: stream,
+        let sink = Self {
+            _held: held,
             ring,
             resampler: Resampler::new(48_000, rate),
             scratch: Vec::with_capacity(N * 4 + 64),
@@ -86,7 +91,8 @@ impl Sink {
             slack_ms: SLACK_MS,
             starved: 0,
             calm_since: Instant::now(),
-        })
+        };
+        Ok((stream, sink))
     }
     /// Samples waiting to play, at the device's rate.
     pub fn queued(&self) -> usize {

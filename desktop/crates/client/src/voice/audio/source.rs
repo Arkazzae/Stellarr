@@ -6,6 +6,7 @@
 use super::{
     super::media::{downmix::Downmix, resample::Resampler},
     DEVICE, Flag, ResultWire,
+    opener::Held,
     ring::{Reader, Writer, ring},
 };
 use cpal::{
@@ -18,16 +19,20 @@ use std::sync::atomic::Ordering;
 const RING: usize = 48_000;
 
 pub(in crate::voice) struct Source {
-    _stream: Stream,
+    /// Its stream stays on the device thread, and closes when this goes.
+    _held: Held,
     ring: Reader,
 }
 
 impl Source {
+    /// Starts the device's stream, which stays with the caller, and what
+    /// the call reads it through.
     pub fn open(
         dev: Device,
         config: cpal::SupportedStreamConfig,
         failed: Flag,
-    ) -> ResultWire<Self> {
+        held: Held,
+    ) -> ResultWire<(Stream, Self)> {
         let rate = config.sample_rate().0;
         if config.channels() == 0 || !(8000..=192_000).contains(&rate) {
             return Err(DEVICE);
@@ -41,10 +46,7 @@ impl Source {
             _ => return Err(DEVICE),
         }(&dev, config.config(), into, failed)?;
         stream.play().map_err(|_| DEVICE)?;
-        Ok(Self {
-            _stream: stream,
-            ring,
-        })
+        Ok((stream, Self { _held: held, ring }))
     }
     /// What the device has recorded and the call has not read yet.
     pub fn frames(&mut self) -> &mut Reader {
