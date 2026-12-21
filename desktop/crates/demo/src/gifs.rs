@@ -600,23 +600,28 @@ mod tests {
         let mut c = ChatScene::new(1280, 800, 10000);
         let mut s = Surface::recorder(1280, 800);
         let measure = |c: &mut ChatScene, s: &mut Surface| {
-            let mut samples = Vec::new();
+            let (mut samples, mut copied) = (Vec::new(), 0);
             for i in 0..110 {
                 let t = Instant::now();
                 c.tick_gifs(i);
                 s.reset();
                 c.draw(s);
                 if i >= 10 {
-                    samples.push(t.elapsed().as_nanos())
+                    samples.push(t.elapsed().as_nanos());
+                    // What the frame hands the GPU: its own pictures and
+                    // the kept rows it wrote.
+                    let kept = s.kept_rows().1.len() * 2048 * 4;
+                    copied += s.sprites().len() + kept;
                 }
             }
             samples.sort_unstable();
             eprintln!(
-                "p50 {} ns p95 {} ns, {} clips, {} RGBA bytes",
+                "p50 {} ns p95 {} ns, {} clips, {} RGBA bytes, {} picture bytes a frame",
                 samples[49],
                 samples[94],
                 c.gifs.visible.len(),
-                c.gifs.visible.values().map(Clip::size).sum::<usize>()
+                c.gifs.visible.values().map(Clip::size).sum::<usize>(),
+                copied / 100
             )
         };
         measure(&mut c, &mut s);
