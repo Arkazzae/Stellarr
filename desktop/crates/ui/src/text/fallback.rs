@@ -202,10 +202,9 @@ fn with_run<T>(
     } else {
         value
     };
-    let size = match size {
-        12..=16 | 18..=20 | 25 | 28 | 40 => size,
-        _ => 14,
-    };
+    // The baked sizes' range, and the web's 40 px cheer of emoji: other
+    // sizes no longer fall back to 14 px.
+    let size = if size == 40 { 40 } else { size.clamp(10, 28) };
     let h = size + 4;
     FONTS.with_borrow_mut(|slot| {
         let fonts = slot.get_or_insert_with(|| Fonts::new(system_fonts()));

@@ -11,51 +11,280 @@ use unicode_segmentation::UnicodeSegmentation;
 #[cfg(test)]
 const CHARACTERS: &str = include_str!("text/characters.txt");
 
-/// A baked cut and its source number in the glyph cache, see
-/// paint::PER_SOURCE. The regular sizes are sources 0 to 9.
-type Atlas = (u32, &'static Cut);
-const SEMIBOLD: Atlas = (10, &const { cut(include_bytes!("text/15-semibold.bin")) });
-/// The channel author uses Outfit 600 at the same size as regular chat.
-pub fn author_width(value: &str) -> u32 {
-    measured(value, 15, SEMIBOLD.1)
+/// Text as the web sets it on an element: its CSS font size and weight,
+/// and whether it asks for tabular figures or letter-spacing. A size and
+/// weight that are not baked resolve as CSS font matching does among the
+/// cuts baked at that size, see [Face::new].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct Face {
+    half: u16,
+    weight: u16,
+    tabular: bool,
+    track: u16,
 }
-pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Color) {
-    draw_with_atlas(surface, i64::from(x) << 6, y, value, 15, color, SEMIBOLD)
-}
-
-/// The web's heavier small cuts: 11 and 13 px at 600 for rail captions,
-/// badges and unread names, 14 px at 700 for server marks. Other sizes use
-/// the regular cut, which is already 600 from 16 px up.
-pub fn heavy_width(value: &str, size: u32) -> u32 {
-    measured(value, size, heavy(size).1)
-}
-pub fn draw_heavy(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
-    draw_with_atlas(
-        surface,
-        i64::from(x) << 6,
-        y,
-        value,
-        size,
-        color,
-        heavy(size),
-    )
-}
-const fn heavy(size: u32) -> Atlas {
-    match size {
-        11 => (11, &const { cut(include_bytes!("text/11-semibold.bin")) }),
-        13 => (12, &const { cut(include_bytes!("text/13-semibold.bin")) }),
-        14 => (13, &const { cut(include_bytes!("text/14-bold.bin")) }),
-        15 => SEMIBOLD,
-        _ => (source(size), atlas(size)),
+impl Face {
+    /// `size` px at CSS `weight`. Sizes with no cut near the weight take
+    /// the nearest size that has one; the weight then resolves as CSS font
+    /// matching does, so 14/550 draws the 600 cut and 12/600 the 400 one
+    /// until those pairs are baked. Weights round to a multiple of 50.
+    pub const fn new(size: u32, weight: u16) -> Self {
+        Self {
+            half: if size > 200 { 400 } else { size as u16 * 2 },
+            weight,
+            tabular: false,
+            track: 0,
+        }
+    }
+    /// What [draw] draws: the web's body weight, 400, up to 15 px, and 600
+    /// from 16 px up, where plain text serves headings.
+    pub const fn regular(size: u32) -> Self {
+        Self::new(size, if size >= 16 { 600 } else { 400 })
+    }
+    /// Half a pixel larger, for the web's 16.5 px message text.
+    pub const fn and_a_half(self) -> Self {
+        Self {
+            half: self.half + 1,
+            ..self
+        }
+    }
+    /// CSS `font-variant-numeric: tabular-nums`: digits of one width.
+    /// Baked for 12 px at 400; other cuts keep their own digits.
+    pub const fn tabular(self) -> Self {
+        Self {
+            tabular: true,
+            ..self
+        }
+    }
+    /// CSS `letter-spacing` in thousandths of an em, added after every
+    /// character as the browser does.
+    pub const fn tracking(self, thousandths: u16) -> Self {
+        Self {
+            track: thousandths,
+            ..self
+        }
+    }
+    /// Whole pixels: the line box is four taller, see [draw].
+    pub const fn size(self) -> u32 {
+        self.half as u32 / 2
+    }
+    fn font(self) -> Font {
+        let half = if self.half > MAX_HALF {
+            MAX_HALF
+        } else {
+            self.half
+        } as usize;
+        let weight = (self.weight as usize + 25) / 50;
+        let mut source = PICK[half][if weight > 18 { 18 } else { weight }];
+        if self.tabular && source == 0 {
+            source = TABULAR;
+        }
+        Font {
+            source: source.into(),
+            cut: &CUTS[source as usize],
+            size: self.size(),
+            track: (u64::from(self.half) * u64::from(self.track) * 64 + 1000) / 2000,
+        }
+    }
+    pub fn width(self, value: &str) -> u32 {
+        measured(value, self.font())
+    }
+    /// Draws at the top left of a line box four pixels taller than the size.
+    pub fn draw(self, surface: &mut Surface, x: i32, y: i32, value: &str, color: Color) {
+        draw_with(surface, i64::from(x) << 6, y, value, self.font(), color)
+    }
+    /// The unrounded advance in 1/64 pixels, see [run_advance].
+    pub fn run_advance(self, value: &str) -> u64 {
+        advance_of(value, self.font())
+    }
+    /// Draws from a pen position in 1/64 pixels, see [run_advance].
+    pub fn draw_run(self, surface: &mut Surface, x: i64, y: i32, value: &str, color: Color) {
+        draw_with(surface, x, y, value, self.font(), color)
+    }
+    /// See [wrap].
+    pub fn wrap(self, value: &str, max_width: u32) -> impl Iterator<Item = &str> {
+        wrap_inner(value, self.font(), max_width, true)
+    }
+    /// See [line_count].
+    pub fn line_count(self, value: &str, max_width: u32) -> u32 {
+        count_lines(value, self.font(), max_width)
+    }
+    /// See [caret_at].
+    pub fn caret_at(self, value: &str, x: u32) -> usize {
+        caret(value, self.font(), x)
     }
 }
 
-/// The web's other weights where the rail and room header use them: 10 px
-/// at 700 for the bell's count, 11 px at 500 for voice counts, 13 and 16 px
-/// at 550 for the account name and the channel title, and 14 px at 500 and
-/// 600 for conversation names. Other pairs take the regular or heavier cut.
+/// The offset of the baseline from the top of the line box [draw] takes,
+/// as the masks are baked: two sizes share a baseline when the smaller is
+/// drawn `baseline(big) - baseline(small)` lower.
+pub const fn baseline(size: u32) -> i32 {
+    // Math.round(4 + size * 0.77) in tools/bake-font.mjs.
+    (400 + size as i32 * 77 + 50) / 100
+}
+
+/// A resolved face: the cut, its glyph cache source and the size the
+/// system fallback draws at.
+#[derive(Clone, Copy)]
+struct Font {
+    source: u32,
+    cut: &'static Cut,
+    size: u32,
+    track: u64,
+}
+
+/// Every baked cut in glyph cache source order, see paint::PER_SOURCE, by
+/// size in half pixels and weight. Plain sizes are 0 to 9, the heavier
+/// cuts 10 to 13 and the other weights the rail and header use 14 to 19.
+/// The last is the 12 px cut with tabular figures. Icons take the sources
+/// after these.
+const FACES: [(u16, u16); FONT_CUTS as usize] = [
+    (24, 400),
+    (26, 400),
+    (28, 400),
+    (30, 400),
+    (32, 600),
+    (36, 600),
+    (38, 600),
+    (40, 600),
+    (50, 600),
+    (56, 600),
+    (30, 600),
+    (22, 600),
+    (26, 600),
+    (28, 700),
+    (20, 700),
+    (22, 500),
+    (26, 550),
+    (28, 500),
+    (28, 600),
+    (32, 550),
+    (22, 400),
+    (33, 400),
+    (24, 400),
+];
+static CUTS: [Cut; FONT_CUTS as usize] = [
+    cut(include_bytes!("text/12.bin")),
+    cut(include_bytes!("text/13.bin")),
+    cut(include_bytes!("text/14.bin")),
+    cut(include_bytes!("text/15.bin")),
+    cut(include_bytes!("text/16.bin")),
+    cut(include_bytes!("text/18.bin")),
+    cut(include_bytes!("text/19.bin")),
+    cut(include_bytes!("text/20.bin")),
+    cut(include_bytes!("text/25.bin")),
+    cut(include_bytes!("text/28.bin")),
+    cut(include_bytes!("text/15-semibold.bin")),
+    cut(include_bytes!("text/11-semibold.bin")),
+    cut(include_bytes!("text/13-semibold.bin")),
+    cut(include_bytes!("text/14-bold.bin")),
+    cut(include_bytes!("text/10-700.bin")),
+    cut(include_bytes!("text/11-500.bin")),
+    cut(include_bytes!("text/13-550.bin")),
+    cut(include_bytes!("text/14-500.bin")),
+    cut(include_bytes!("text/14-600.bin")),
+    cut(include_bytes!("text/16-550.bin")),
+    cut(include_bytes!("text/11.bin")),
+    cut(include_bytes!("text/16.5-400.bin")),
+    tabular(cut(include_bytes!("text/12.bin"))),
+];
+/// The 12 px cut's twin with tabular figures.
+const TABULAR: u8 = 22;
+pub(crate) const FONT_CUTS: u32 = 23;
+/// Larger sizes take the 28 px cut.
+const MAX_HALF: u16 = 64;
+/// The source for every size in half pixels up to [MAX_HALF] and every
+/// weight in steps of 50, worked out while compiling.
+static PICK: [[u8; 19]; MAX_HALF as usize + 1] = {
+    let mut table = [[0; 19]; MAX_HALF as usize + 1];
+    let mut half = 0;
+    while half <= MAX_HALF {
+        let mut step = 0;
+        while step < 19 {
+            table[half as usize][step] = resolve(half, step as u16 * 50);
+            step += 1;
+        }
+        half += 1;
+    }
+    table
+};
+const fn resolve(half: u16, weight: u16) -> u8 {
+    // A size counts when it has a cut within 200 of the weight, so 10 px
+    // plain text does not take the 700 cut. Half pixel sizes serve only
+    // half pixel requests. Ties between sizes go to the smaller.
+    let mut size: u16 = 0;
+    let mut i = 0;
+    while i < TABULAR as usize {
+        let (h, w) = FACES[i];
+        let near = w.abs_diff(weight) <= 200 && h % 2 == half % 2;
+        let (gap, best) = (h.abs_diff(half), size.abs_diff(half));
+        if near && (size == 0 || gap < best || (gap == best && h < size)) {
+            size = h;
+        }
+        i += 1;
+    }
+    if size == 0 {
+        size = 28;
+    }
+    // CSS font matching among that size's cuts.
+    let (mut best, mut key) = (0, (u16::MAX, u16::MAX));
+    let mut i = 0;
+    while i < TABULAR as usize {
+        let (h, w) = FACES[i];
+        let r = rank(weight, w);
+        if h == size && (r.0 < key.0 || r.0 == key.0 && r.1 < key.1) {
+            (best, key) = (i, r);
+        }
+        i += 1;
+    }
+    best as u8
+}
+
+/// The order CSS font matching tries an available weight `w` in for a
+/// wanted `weight`: lower first.
+const fn rank(weight: u16, w: u16) -> (u16, u16) {
+    if weight >= 400 && weight <= 500 {
+        if w >= weight && w <= 500 {
+            (0, w - weight)
+        } else if w < weight {
+            (1, weight - w)
+        } else {
+            (2, w - weight)
+        }
+    } else if weight < 400 {
+        if w <= weight {
+            (0, weight - w)
+        } else {
+            (1, w - weight)
+        }
+    } else if w >= weight {
+        (0, w - weight)
+    } else {
+        (1, weight - w)
+    }
+}
+
+/// The channel author uses Outfit 600 at the same size as regular chat.
+pub fn author_width(value: &str) -> u32 {
+    Face::new(15, 600).width(value)
+}
+pub fn draw_author(surface: &mut Surface, x: i32, y: i32, value: &str, color: Color) {
+    Face::new(15, 600).draw(surface, x, y, value, color)
+}
+
+/// The web's heavier small cuts: 600, and 700 at 14 px for server marks.
+pub fn heavy_width(value: &str, size: u32) -> u32 {
+    heavy(size).width(value)
+}
+pub fn draw_heavy(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
+    heavy(size).draw(surface, x, y, value, color)
+}
+const fn heavy(size: u32) -> Face {
+    Face::new(size, if size == 14 { 700 } else { 600 })
+}
+
+/// Text at a CSS weight, see [Face::new].
 pub fn weighted_width(value: &str, size: u32, weight: u16) -> u32 {
-    measured(value, size, weighted(size, weight).1)
+    Face::new(size, weight).width(value)
 }
 pub fn draw_weighted(
     surface: &mut Surface,
@@ -66,75 +295,26 @@ pub fn draw_weighted(
     weight: u16,
     color: Color,
 ) {
-    draw_with_atlas(
-        surface,
-        i64::from(x) << 6,
-        y,
-        value,
-        size,
-        color,
-        weighted(size, weight),
-    )
+    Face::new(size, weight).draw(surface, x, y, value, color)
 }
-const fn weighted(size: u32, weight: u16) -> Atlas {
-    match (size, weight) {
-        (10, 700) => (14, &const { cut(include_bytes!("text/10-700.bin")) }),
-        (11, 500) => (15, &const { cut(include_bytes!("text/11-500.bin")) }),
-        (13, 550) => (16, &const { cut(include_bytes!("text/13-550.bin")) }),
-        (14, 500) => (17, &const { cut(include_bytes!("text/14-500.bin")) }),
-        (14, 600) => (18, &const { cut(include_bytes!("text/14-600.bin")) }),
-        (16, 550) => (19, &const { cut(include_bytes!("text/16-550.bin")) }),
-        (_, 600..) => heavy(size),
-        _ => (source(size), atlas(size)),
-    }
-}
-
-const fn atlas(size: u32) -> &'static Cut {
-    match size {
-        13 => &const { cut(include_bytes!("text/13.bin")) },
-        18 => &const { cut(include_bytes!("text/18.bin")) },
-        19 => &const { cut(include_bytes!("text/19.bin")) },
-        25 => &const { cut(include_bytes!("text/25.bin")) },
-        28 => &const { cut(include_bytes!("text/28.bin")) },
-
-        12 => &const { cut(include_bytes!("text/12.bin")) },
-        15 => &const { cut(include_bytes!("text/15.bin")) },
-        16 => &const { cut(include_bytes!("text/16.bin")) },
-        20 => &const { cut(include_bytes!("text/20.bin")) },
-        _ => &const { cut(include_bytes!("text/14.bin")) },
-    }
-}
-
-const fn source(size: u32) -> u32 {
-    match size {
-        12 => 0,
-        13 => 1,
-        15 => 3,
-        16 => 4,
-        18 => 5,
-        19 => 6,
-        20 => 7,
-        25 => 8,
-        28 => 9,
-        _ => 2,
-    }
-}
-/// Every baked cut above is one glyph cache source: the regular sizes 0 to
-/// 9, the heavier cuts 10 to 13 and the other weights 14 to 19. Icons take
-/// the sources after them.
-pub(crate) const FONT_CUTS: u32 = 20;
 
 // Format version 2 from tools/bake-font.mjs: a four byte header, one
 // advance per character in 1/64 pixels, which keeps rounding errors from
 // adding up, then an eight byte placement record per character and phase
-// followed by tightly packed 8-bit coverage masks.
-const GLYPHS: usize = 130;
+// followed by tightly packed 8-bit coverage masks. A cut baked with
+// tabular figures has ten more characters, the digits, at the end.
+pub(crate) const GLYPHS: usize = 130;
+pub(crate) const FIGURES: usize = 10;
 pub(crate) const PHASES: usize = 4;
-const RECORDS: usize = 4 + 2 * GLYPHS;
 /// One baked cut, its header and records read into typed tables while
 /// compiling, so drawing a glyph reads one entry instead of decoding bytes.
 struct Cut {
     glyphs: [Glyph; GLYPHS],
+    /// Tabular digits, when baked.
+    figures: Option<[Glyph; FIGURES]>,
+    /// Advances by code point below 384; zero where a line needs
+    /// grapheme segmentation.
+    latin: [u16; 384],
     bytes: &'static [u8],
 }
 #[derive(Clone, Copy)]
@@ -152,20 +332,58 @@ struct Place {
     h: u8,
 }
 const fn cut(bin: &'static [u8]) -> Cut {
-    assert!(bin[0] == 2 && bin[1] as usize == PHASES && bin[2] as usize == GLYPHS && bin[3] == 0);
-    let first = place(bin, RECORDS);
-    let mut glyphs = [Glyph {
-        advance: 0,
-        places: [first; PHASES],
-    }; GLYPHS];
-    let mut k = 0;
-    while k < GLYPHS * PHASES {
-        let i = k / PHASES;
-        glyphs[i].advance = u16::from_le_bytes([bin[4 + 2 * i], bin[5 + 2 * i]]);
-        glyphs[i].places[k % PHASES] = place(bin, RECORDS + k * 8);
-        k += 1;
+    let n = u16::from_le_bytes([bin[2], bin[3]]) as usize;
+    assert!(bin[0] == 2 && bin[1] as usize == PHASES && (n == GLYPHS || n == GLYPHS + FIGURES));
+    let mut glyphs = [glyph(bin, n, 0); GLYPHS];
+    let mut i = 1;
+    while i < GLYPHS {
+        glyphs[i] = glyph(bin, n, i);
+        i += 1;
     }
-    Cut { glyphs, bytes: bin }
+    let figures = if n > GLYPHS {
+        let mut f = [glyph(bin, n, GLYPHS); FIGURES];
+        let mut d = 1;
+        while d < FIGURES {
+            f[d] = glyph(bin, n, GLYPHS + d);
+            d += 1;
+        }
+        Some(f)
+    } else {
+        None
+    };
+    Cut {
+        latin: latin(&glyphs),
+        glyphs,
+        figures,
+        bytes: bin,
+    }
+}
+/// Character `i` of a cut of `n` characters.
+const fn glyph(bin: &[u8], n: usize, i: usize) -> Glyph {
+    let records = 4 + 2 * n;
+    let mut g = Glyph {
+        advance: u16::from_le_bytes([bin[4 + 2 * i], bin[5 + 2 * i]]),
+        places: [place(bin, records); PHASES],
+    };
+    let mut phase = 0;
+    while phase < PHASES {
+        g.places[phase] = place(bin, records + (i * PHASES + phase) * 8);
+        phase += 1;
+    }
+    g
+}
+/// The same cut with its tabular figures in place of the digits.
+const fn tabular(mut cut: Cut) -> Cut {
+    let Some(figures) = cut.figures else {
+        panic!("no tabular figures baked")
+    };
+    let mut d = 0;
+    while d < FIGURES {
+        cut.glyphs['0' as usize - 32 + d] = figures[d];
+        d += 1;
+    }
+    cut.latin = latin(&cut.glyphs);
+    cut
 }
 const fn place(bin: &[u8], g: usize) -> Place {
     let offset = u32::from_le_bytes([bin[g], bin[g + 1], bin[g + 2], bin[g + 3]]);
@@ -195,24 +413,17 @@ fn advance(atlas: &Cut, ch: char) -> u64 {
 fn hidden(c: char) -> bool {
     c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r')
 }
-/// Size and bytes of every baked mask, all cuts and phases.
+/// Size and bytes of every baked mask, all cuts and phases, each once.
 #[cfg(test)]
 pub(crate) fn every_mask() -> impl Iterator<Item = (u32, u32, &'static [u8])> {
-    let cuts = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28].map(atlas);
-    let heavy = [SEMIBOLD.1, heavy(11).1, heavy(13).1, heavy(14).1];
-    let other = [
-        (10, 700),
-        (11, 500),
-        (13, 550),
-        (14, 500),
-        (14, 600),
-        (16, 550),
-    ];
-    let other = other.map(|(size, weight)| weighted(size, weight).1);
-    cuts.into_iter().chain(heavy).chain(other).flat_map(|cut| {
-        let places = cut.glyphs.iter().flat_map(|g| g.places);
-        places.map(move |p| (p.w.into(), p.h.into(), p.mask(cut)))
-    })
+    let mut seen = std::collections::HashSet::new();
+    CUTS.iter()
+        .flat_map(|cut| {
+            let figures = cut.figures.iter().flatten();
+            let places = cut.glyphs.iter().chain(figures).flat_map(|g| g.places);
+            places.map(move |p| (p.w.into(), p.h.into(), p.mask(cut)))
+        })
+        .filter(move |m| seen.insert((m.2.as_ptr(), m.2.len())))
 }
 /// A tab, or a line break drawn on one line, takes a space as where the
 /// browser collapses white space. Other controls are [hidden].
@@ -275,37 +486,37 @@ fn baked(unit: &str) -> Option<char> {
     let c = unit.chars().next()?;
     (unit.len() == c.len_utf8() && bundled(c)).then_some(c)
 }
-fn measure(atlas: &Cut, size: u32, unit: &str) -> u64 {
+fn measure(font: Font, unit: &str) -> u64 {
     if let Some(ch) = baked(unit) {
-        advance(atlas, ch)
+        advance(font.cut, ch) + font.track
     } else {
-        fallback::render(unit, size, None)
+        fallback::render(unit, font.size, None)
     }
 }
-/// Rounded advance in pixels, saturated at u32::MAX. Sizes are 12, 13, 14, 15, 16, 18, 19, 20, 25
-/// and 28 pixels. Other sizes select 14.
+/// Rounded advance in pixels, saturated at u32::MAX, of [Face::regular].
 pub fn width(value: &str, size: u32) -> u32 {
-    measured(value, size, atlas(size))
+    Face::regular(size).width(value)
 }
-fn measured(value: &str, size: u32, atlas: &Cut) -> u32 {
-    let mut pen = 32_u64;
+fn measured(value: &str, font: Font) -> u32 {
+    ((advance_of(value, font) + 32) / 64).min(u32::MAX.into()) as u32
+}
+fn advance_of(value: &str, font: Font) -> u64 {
     if value.chars().all(bundled) {
-        for c in value.chars() {
-            pen = pen.saturating_add(advance(atlas, c));
-        }
+        value.chars().fold(0_u64, |pen, c| {
+            pen.saturating_add(advance(font.cut, c) + font.track)
+        })
     } else if bidi::directional(value) {
-        return bidi::render(value, size, None);
+        u64::from(bidi::render(value, font.size, None)) << 6
     } else {
-        for (_, unit) in units(value) {
-            pen = pen.saturating_add(measure(atlas, size, unit));
-        }
+        units(value).fold(0_u64, |pen, (_, unit)| {
+            pen.saturating_add(measure(font, unit))
+        })
     }
-    (pen / 64).min(u32::MAX.into()) as u32
 }
 
 // Keep the common Latin range in a small direct lookup. Zero means the
 // current line needs grapheme segmentation. All baked advances are positive.
-const fn latin(atlas: &Cut) -> [u16; 384] {
+const fn latin(glyphs: &[Glyph; GLYPHS]) -> [u16; 384] {
     let mut widths = [0; 384];
     let mut n = 0;
     while n < widths.len() {
@@ -316,45 +527,35 @@ const fn latin(atlas: &Cut) -> [u16; 384] {
             _ => extended_index(c),
         };
         if let Some(i) = index {
-            widths[n] = atlas.glyphs[i].advance;
+            widths[n] = glyphs[i].advance;
         }
         n += 1;
     }
     widths
 }
-fn advances(size: u32) -> &'static [u16; 384] {
-    match size {
-        12 => &const { latin(atlas(12)) },
-        13 => &const { latin(atlas(13)) },
-        15 => &const { latin(atlas(15)) },
-        16 => &const { latin(atlas(16)) },
-        18 => &const { latin(atlas(18)) },
-        19 => &const { latin(atlas(19)) },
-        20 => &const { latin(atlas(20)) },
-        25 => &const { latin(atlas(25)) },
-        28 => &const { latin(atlas(28)) },
-        _ => &const { latin(atlas(14)) },
-    }
-}
 
 /// Count wrapped lines without computing break positions for short Latin messages.
 pub fn line_count(value: &str, size: u32, max_width: u32) -> u32 {
+    Face::regular(size).line_count(value, max_width)
+}
+fn count_lines(value: &str, font: Font, max_width: u32) -> u32 {
     // Avoid scanning long paragraphs twice when wrapping is likely.
-    if value.len() <= 1024 && value.len() as u64 * u64::from(size) <= 3 * u64::from(max_width) {
-        let widths = advances(size);
-        let mut pen = 32u32;
+    if value.len() <= 1024 && value.len() as u64 * u64::from(font.size) <= 3 * u64::from(max_width)
+    {
+        let widths = &font.cut.latin;
+        let mut pen = 32u64;
         for c in value.chars() {
             let advance = widths.get(c as usize).copied().unwrap_or_default();
             if advance == 0 || matches!(c, '\r' | '\n') {
-                return wrap(value, size, max_width).count() as u32;
+                return wrap_inner(value, font, max_width, true).count() as u32;
             }
-            pen += u32::from(advance);
+            pen += u64::from(advance) + font.track;
         }
-        if pen / 64 <= max_width {
+        if pen / 64 <= u64::from(max_width) {
             return 1;
         }
     }
-    wrap(value, size, max_width).count() as u32
+    wrap_inner(value, font, max_width, true).count() as u32
 }
 
 /// Greedily wraps by rounded pixel advance, returning borrowed lines.
@@ -366,17 +567,16 @@ pub fn line_count(value: &str, size: u32, max_width: u32) -> u32 {
 /// ordinary glyph fallback. Overlong words split at grapheme
 /// boundaries, allowing one character to exceed the limit even at zero width.
 pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str> {
-    wrap_inner(value, size, max_width, true)
+    Face::regular(size).wrap(value, max_width)
 }
 
 fn wrap_inner(
     value: &str,
-    size: u32,
+    font: Font,
     max_width: u32,
     mut simple: bool,
 ) -> impl Iterator<Item = &str> {
-    let atlas = atlas(size);
-    let widths = advances(size);
+    let widths = &font.cut.latin;
     let mut remaining = Some(value);
     std::iter::from_fn(move || {
         let line = remaining.take()?.trim_start_matches(' ');
@@ -410,7 +610,7 @@ fn wrap_inner(
             for (i, c) in line.char_indices() {
                 let n = widths.get(c as usize).copied().unwrap_or_else(|| {
                     if bundled(c) {
-                        advance(atlas, c) as u16
+                        advance(font.cut, c) as u16
                     } else {
                         0
                     }
@@ -419,7 +619,9 @@ fn wrap_inner(
                     simple = false;
                     break;
                 }
-                if let Some((head, tail)) = scan(i, c, n.into(), &mut pen, &mut last_space) {
+                if let Some((head, tail)) =
+                    scan(i, c, u64::from(n) + font.track, &mut pen, &mut last_space)
+                {
                     // A combining mark can change the width of the scalar
                     // that overflowed. Recheck that line by grapheme.
                     if !matches!(c, '\n' | '\r')
@@ -437,7 +639,7 @@ fn wrap_inner(
             }
         }
         if !simple {
-            if let Some((head, tail)) = bidi::wrapped(line, size, max_width) {
+            if let Some((head, tail)) = bidi::wrapped(line, font.size, max_width) {
                 remaining = tail;
                 return Some(head);
             }
@@ -448,7 +650,7 @@ fn wrap_inner(
                 if let Some((head, tail)) = scan(
                     i,
                     u.chars().next().unwrap(),
-                    measure(atlas, size, u),
+                    measure(font, u),
                     &mut pen,
                     &mut last_space,
                 ) {
@@ -461,61 +663,30 @@ fn wrap_inner(
     })
 }
 
-/// Draws at the top left of a line box four pixels taller than the selected
-/// font size. Uses the same size fallback as [width].
+/// Draws [Face::regular] at the top left of a line box four pixels taller
+/// than the size.
 pub fn draw(surface: &mut Surface, x: i32, y: i32, value: &str, size: u32, color: Color) {
-    draw_with_atlas(
-        surface,
-        i64::from(x) << 6,
-        y,
-        value,
-        size,
-        color,
-        (source(size), atlas(size)),
-    )
+    Face::regular(size).draw(surface, x, y, value, color)
 }
 /// The unrounded advance of a run in 1/64 pixels. Runs that follow one
 /// another on a line add these and round once, as the browser does, where
 /// adding [width]s would round every run.
 pub fn run_advance(value: &str, size: u32) -> u64 {
-    let atlas = atlas(size);
-    if value.chars().all(bundled) {
-        value.chars().map(|c| advance(atlas, c)).sum()
-    } else if bidi::directional(value) {
-        u64::from(bidi::render(value, size, None)) << 6
-    } else {
-        units(value)
-            .map(|(_, unit)| measure(atlas, size, unit))
-            .sum()
-    }
+    Face::regular(size).run_advance(value)
 }
 /// Draws from a pen position in 1/64 pixels, see [run_advance].
 pub fn draw_run(surface: &mut Surface, x: i64, y: i32, value: &str, size: u32, color: Color) {
-    draw_with_atlas(
-        surface,
-        x,
-        y,
-        value,
-        size,
-        color,
-        (source(size), atlas(size)),
-    )
+    Face::regular(size).draw_run(surface, x, y, value, color)
 }
 /// `x` is in 1/64 pixels. As in the browser, each glyph lands on the
 /// nearest quarter pixel with the mask baked at that phase, so spacing
 /// follows the advances instead of whole-pixel rounding.
-fn draw_with_atlas(
-    surface: &mut Surface,
-    x: i64,
-    y: i32,
-    value: &str,
-    size: u32,
-    color: Color,
-    (source, cut): Atlas,
-) {
+fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, color: Color) {
     let color = surface.resolve(color);
+    let Font { cut, track, .. } = font;
     let mut pen = x;
-    let slots = source * PHASES as u32 * PER_SOURCE;
+    let slots = font.source * PHASES as u32 * PER_SOURCE;
+    let track = track as i64;
     let draw_glyph = |surface: &mut Surface, pen: i64, ch| {
         if hidden(ch) {
             return 0;
@@ -535,7 +706,7 @@ fn draw_with_atlas(
             let id = slots + phase * PER_SOURCE + i as u32;
             surface.glyph(rect, id, p.mask(cut), color);
         }
-        glyph.advance.into()
+        i64::from(glyph.advance) + track
     };
     if value.chars().all(bundled) {
         for c in value.chars() {
@@ -544,7 +715,7 @@ fn draw_with_atlas(
     } else if bidi::directional(value) {
         bidi::render(
             value,
-            size,
+            font.size,
             Some((surface, ((x + 32) >> 6) as i32, y, color)),
         );
     } else {
@@ -552,7 +723,7 @@ fn draw_with_atlas(
             if let Some(c) = baked(unit) {
                 pen += draw_glyph(surface, pen, c);
             } else if let Ok(left) = i32::try_from((pen + 32) >> 6) {
-                pen += fallback::render(unit, size, Some((surface, left, y, color))) as i64;
+                pen += fallback::render(unit, font.size, Some((surface, left, y, color))) as i64;
             }
         }
     }
@@ -560,13 +731,15 @@ fn draw_with_atlas(
 
 /// Byte boundary nearest to a horizontal pixel in one line of text.
 pub fn caret_at(value: &str, size: u32, x: u32) -> usize {
+    Face::regular(size).caret_at(value, x)
+}
+fn caret(value: &str, font: Font, x: u32) -> usize {
     if bidi::directional(value) {
-        return bidi::hit(value, size, x);
+        return bidi::hit(value, font.size, x);
     }
     let mut pen = 32_u64;
-    let atlas = atlas(size);
     for (i, unit) in units(value) {
-        let next = pen + measure(atlas, size, unit);
+        let next = pen + measure(font, unit);
         if 2 * u64::from(x) < pen / 64 + next / 64 {
             return i;
         }
@@ -579,15 +752,90 @@ pub fn caret_at(value: &str, size: u32, x: u32) -> usize {
 mod tests {
     use super::*;
 
-    /// The weight cuts by size and weight.
-    const WEIGHTED: [(u32, u16); 6] = [
-        (10, 700),
-        (11, 500),
-        (13, 550),
-        (14, 500),
-        (14, 600),
-        (16, 550),
-    ];
+    /// Each baked face as a [Face], in source order.
+    fn faces() -> impl Iterator<Item = Face> {
+        FACES.iter().enumerate().map(|(i, &(half, weight))| Face {
+            half,
+            weight,
+            tabular: i == TABULAR as usize,
+            track: 0,
+        })
+    }
+
+    #[test]
+    fn every_face_resolves_to_its_own_cut() {
+        // One table: each baked face picks its own source, and any size
+        // and weight picks a source of the table.
+        for (i, face) in faces().enumerate() {
+            assert_eq!(face.font().source, i as u32);
+            assert!(std::ptr::eq(face.font().cut, &CUTS[i]));
+        }
+        for size in 0..80 {
+            for weight in (0..1000).step_by(10) {
+                let font = Face::new(size, weight).font();
+                assert!(
+                    font.source < FONT_CUTS && std::ptr::eq(font.cut, &CUTS[font.source as usize])
+                );
+            }
+        }
+        let pick = |size, weight| {
+            let (half, weight) = FACES[Face::new(size, weight).font().source as usize];
+            (half as f32 / 2., weight)
+        };
+        // Sizes that were drawn with the 14 px cut take their own or the
+        // nearest one, and weights match as CSS does.
+        assert_eq!(pick(11, 400), (11., 400));
+        assert_eq!(pick(10, 400), (11., 400));
+        assert_eq!(pick(10, 650), (10., 700));
+        assert_eq!(pick(17, 600), (16., 600));
+        assert_eq!(pick(23, 600), (25., 600));
+        assert_eq!(pick(40, 600), (28., 600));
+        assert_eq!(pick(14, 550), (14., 600));
+        assert_eq!(pick(14, 450), (14., 500));
+        assert_eq!(pick(13, 500), (13., 400));
+        assert_eq!(pick(12, 600), (12., 400));
+        assert_eq!(pick(16, 500), (16., 550));
+        assert_eq!(pick(16, 400), (16., 550));
+        assert_eq!(pick(20, 700), (20., 600));
+        assert_eq!(Face::new(16, 400).and_a_half().font().source, 21);
+        assert_eq!(Face::regular(16), Face::new(16, 600));
+        assert_eq!(Face::regular(15), Face::new(15, 400));
+        assert_eq!(Face::new(12, 400).tabular().font().source, TABULAR.into());
+        assert_eq!(Face::new(13, 400).tabular().font().source, 1);
+    }
+
+    #[test]
+    fn tabular_figures_share_one_advance() {
+        let face = Face::new(12, 400).tabular();
+        let one = face.run_advance("0");
+        assert!(
+            "0123456789"
+                .chars()
+                .all(|d| face.run_advance(&d.to_string()) == one)
+        );
+        assert_ne!(Face::new(12, 400).run_advance("1"), one);
+        assert_eq!(face.width("21:07"), face.width("10:00"));
+        assert_eq!(face.run_advance("a:"), Face::new(12, 400).run_advance("a:"));
+    }
+
+    #[test]
+    fn tracking_follows_every_character() {
+        let face = Face::new(11, 600);
+        // 0.06 em at 11 px is 0.66 px, 42/64.
+        assert_eq!(
+            face.tracking(60).run_advance("NOWE"),
+            face.run_advance("NOWE") + 4 * 42
+        );
+        assert_eq!(face.tracking(60).width(""), 0);
+    }
+
+    #[test]
+    fn baselines_follow_the_bake() {
+        assert_eq!(baseline(12), 13);
+        assert_eq!(baseline(15), 16);
+        assert_eq!(baseline(11), 12);
+        assert_eq!(baseline(28), 26);
+    }
 
     #[test]
     fn extended_indices_match_the_atlas() {
@@ -609,10 +857,8 @@ mod tests {
                 .chain(CHARACTERS.chars())
                 .filter(|&c| (c as usize) < 384)
             {
-                assert_eq!(
-                    u64::from(advances(size)[c as usize]),
-                    advance(atlas(size), c)
-                );
+                let cut = Face::regular(size).font().cut;
+                assert_eq!(u64::from(cut.latin[c as usize]), advance(cut, c));
             }
         }
         for text in [
@@ -623,7 +869,12 @@ mod tests {
         ] {
             for limit in 0..=96 {
                 assert!(
-                    wrap(text, 15, limit).eq(wrap_inner(text, 15, limit, false)),
+                    wrap(text, 15, limit).eq(wrap_inner(
+                        text,
+                        Face::regular(15).font(),
+                        limit,
+                        false
+                    )),
                     "{text} at {limit}"
                 );
             }
@@ -695,25 +946,8 @@ mod tests {
 
     #[test]
     fn widths_and_line_breaks_stay_pinned() {
-        // Every cut in source order: the regular sizes, the author cut, the
-        // heavy ones and the other weights.
-        let widths = |t: &str| {
-            let mut w: Vec<_> = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
-                .map(|n| width(t, n))
-                .into();
-            w.push(author_width(t));
-            w.extend([11, 13, 14].map(|n| heavy_width(t, n)));
-            let other = [
-                (10, 700),
-                (11, 500),
-                (13, 550),
-                (14, 500),
-                (14, 600),
-                (16, 550),
-            ];
-            w.extend(other.map(|(n, weight)| weighted_width(t, n, weight)));
-            w
-        };
+        // Every cut in source order.
+        let widths = |t: &str| faces().map(|f| f.width(t)).collect::<Vec<_>>();
         let table: Vec<_> = PINNED.iter().map(|t| widths(t)).collect();
         // Line breaks, line counts and carets at every limit up to the
         // full width, folded into one FNV-1a digest.
@@ -724,13 +958,13 @@ mod tests {
             }
         };
         for t in PINNED {
-            for size in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28] {
-                for limit in 0..=width(t, size) + 1 {
-                    wrap(t, size, limit).for_each(|line| {
+            for face in faces() {
+                for limit in 0..=face.width(t) + 1 {
+                    face.wrap(t, limit).for_each(|line| {
                         fold(line.as_ptr() as usize - t.as_ptr() as usize + line.len() * 4096)
                     });
-                    fold(line_count(t, size, limit) as usize);
-                    fold(caret_at(t, size, limit));
+                    fold(face.line_count(t, limit) as usize);
+                    fold(face.caret_at(t, limit));
                 }
             }
         }
@@ -741,45 +975,39 @@ mod tests {
         );
     }
     #[rustfmt::skip]
-    const PINNED_WIDTHS: [[u32; 20]; 14] = [
-        [92, 99, 107, 115, 124, 140, 148, 155, 194, 217, 116, 85, 101, 110, 79, 84, 100, 107, 109, 123],
-        [121, 131, 141, 151, 163, 183, 193, 204, 254, 285, 153, 112, 132, 144, 103, 111, 131, 141, 142, 162],
-        [148, 161, 173, 185, 201, 226, 238, 251, 313, 351, 188, 138, 163, 178, 127, 136, 162, 173, 175, 199],
-        [137, 148, 160, 171, 185, 208, 220, 231, 289, 324, 173, 127, 150, 164, 117, 126, 149, 160, 162, 184],
-        [204, 221, 238, 255, 277, 312, 329, 346, 433, 485, 260, 191, 225, 246, 176, 188, 223, 239, 242, 275],
-        [58, 63, 68, 72, 78, 88, 93, 97, 122, 136, 73, 54, 63, 69, 49, 53, 63, 68, 68, 78],
-        [176, 191, 206, 220, 238, 268, 283, 298, 372, 417, 223, 164, 194, 212, 151, 162, 192, 206, 209, 237],
-        [165, 178, 192, 205, 223, 251, 265, 279, 349, 391, 209, 154, 182, 198, 142, 151, 180, 193, 195, 222],
-        [140, 152, 163, 174, 191, 215, 227, 239, 299, 335, 179, 132, 155, 170, 122, 129, 154, 164, 167, 190],
-        [235, 255, 274, 294, 319, 358, 378, 398, 498, 557, 299, 219, 259, 283, 202, 216, 257, 274, 279, 316],
-        [91, 99, 106, 113, 125, 141, 149, 156, 195, 219, 117, 86, 102, 112, 80, 84, 100, 107, 110, 124],
-        [117, 127, 137, 147, 158, 178, 187, 197, 247, 276, 148, 109, 128, 139, 100, 107, 128, 137, 138, 157],
-        [172, 186, 201, 214, 233, 262, 277, 292, 364, 408, 219, 160, 189, 207, 148, 158, 188, 201, 204, 231],
-        [827, 896, 964, 1031, 1123, 1263, 1333, 1404, 1755, 1965, 1053, 772, 913, 998, 713, 760, 905, 967, 983, 1114],
+    const PINNED_WIDTHS: [[u32; 23]; 14] = [
+        [92, 99, 107, 115, 124, 140, 148, 155, 194, 217, 116, 85, 101, 110, 79, 84, 100, 107, 109, 123, 84, 126, 92],
+        [120, 130, 140, 151, 163, 183, 193, 204, 254, 285, 153, 112, 132, 144, 103, 111, 131, 141, 142, 162, 110, 166, 120],
+        [148, 161, 173, 185, 201, 226, 238, 251, 313, 351, 188, 138, 163, 178, 127, 136, 162, 173, 175, 199, 136, 204, 161],
+        [137, 148, 160, 171, 185, 208, 220, 231, 289, 324, 173, 127, 150, 164, 117, 126, 149, 160, 162, 184, 125, 188, 147],
+        [204, 221, 238, 255, 277, 312, 329, 346, 433, 485, 260, 191, 225, 246, 176, 188, 223, 239, 242, 275, 187, 281, 204],
+        [58, 63, 68, 72, 78, 88, 93, 97, 122, 136, 73, 54, 63, 69, 49, 53, 63, 68, 68, 78, 53, 80, 58],
+        [176, 191, 205, 220, 238, 268, 283, 298, 372, 417, 223, 164, 194, 212, 151, 162, 192, 206, 209, 237, 161, 242, 192],
+        [164, 178, 192, 205, 223, 251, 265, 279, 349, 391, 209, 154, 182, 198, 142, 151, 180, 193, 195, 222, 151, 226, 164],
+        [139, 151, 162, 174, 191, 215, 227, 239, 299, 335, 179, 132, 155, 170, 122, 129, 154, 164, 167, 190, 127, 191, 139],
+        [235, 255, 274, 294, 319, 358, 378, 398, 498, 557, 299, 219, 259, 283, 202, 216, 257, 274, 279, 316, 215, 323, 235],
+        [91, 98, 106, 113, 125, 141, 149, 156, 195, 219, 117, 86, 102, 112, 80, 84, 100, 107, 110, 124, 83, 124, 91],
+        [118, 128, 137, 147, 158, 178, 187, 197, 247, 276, 148, 109, 128, 139, 100, 107, 128, 137, 138, 157, 108, 162, 118],
+        [171, 186, 200, 214, 233, 262, 277, 292, 364, 408, 219, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 236, 173],
+        [824, 893, 962, 1031, 1123, 1263, 1333, 1404, 1755, 1965, 1053, 772, 913, 998, 713, 760, 905, 967, 983, 1114, 756, 1134, 830],
     ];
-    const PINNED_BREAKS: u64 = 0x89c5794a9d6c5814;
+    const PINNED_BREAKS: u64 = 0x1ec0ef7b85f18dce;
 
     #[test]
     fn every_glyph_keeps_its_cache_slot() {
         // A second pass finds every mask at every phase in its own slot, so
         // hits follow from what is drawn rather than from where bytes live.
-        let mut cuts: Vec<_> = [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
-            .map(|size| (source(size), atlas(size)))
-            .into();
-        cuts.extend([11, 13, 14, 15].map(heavy));
-        cuts.extend(WEIGHTED.map(|(size, weight)| weighted(size, weight)));
-        cuts.sort_by_key(|c| c.0);
-        cuts.dedup_by_key(|c| c.0);
-        assert!(cuts.iter().map(|c| c.0).eq(0..FONT_CUTS));
+        let fonts: Vec<_> = faces().map(Face::font).collect();
+        assert!(fonts.iter().map(|f| f.source).eq(0..FONT_CUTS));
         assert!(FONT_CUTS * PHASES as u32 <= crate::paint::ICON_SOURCE);
-        assert!(GLYPHS as u32 <= PER_SOURCE);
+        assert!((GLYPHS + FIGURES) as u32 <= PER_SOURCE);
         let white = Color::rgb(255, 255, 255);
         let mut s = Surface::recorder(64, 64);
         let mut pass = || {
             for c in CHARACTERS.chars().map(String::from) {
-                for &cut in &cuts {
+                for &font in &fonts {
                     for phase in 0..PHASES as i64 {
-                        draw_with_atlas(&mut s, 16 * phase, 0, &c, 14, white, cut);
+                        draw_with(&mut s, 16 * phase, 0, &c, font, white);
                     }
                 }
             }
@@ -787,11 +1015,11 @@ mod tests {
             (s.glyph_lookups(), s.atlas_revision())
         };
         let first = pass();
-        assert_eq!(
-            first.1,
-            u64::from(FONT_CUTS) * PHASES as u64 * (GLYPHS as u64 - 1)
-        );
-        assert_eq!(first.0 as u64, first.1);
+        // Every slot misses once; the tabular cut packs only its figures.
+        let slots = u64::from(FONT_CUTS) * PHASES as u64 * (GLYPHS as u64 - 1);
+        assert_eq!(first.0 as u64, slots);
+        let shared = PHASES as u64 * (GLYPHS - 1 - FIGURES) as u64;
+        assert_eq!(first.1, slots - shared);
         assert_eq!(pass(), first);
     }
 
@@ -803,7 +1031,8 @@ mod tests {
         let white = Color::rgb(255, 255, 255);
         let mut s = Surface::recorder(400, 40);
         for size in 12..=16 {
-            let space = advance(atlas(size), ' ') as f64 / 64.;
+            let font = Face::regular(size).font();
+            let space = advance(font.cut, ' ') as f64 / 64.;
             for text in [
                 "2026-11-01 11:00",
                 "Połączone 2026-11-01 11:00",
@@ -819,15 +1048,7 @@ mod tests {
                 let nth = |i: usize| chars[..i].iter().filter(|&&c| c != ' ').count();
                 for fraction in 0..64 {
                     s.reset();
-                    draw_with_atlas(
-                        &mut s,
-                        640 + fraction,
-                        0,
-                        text,
-                        size,
-                        white,
-                        (source(size), atlas(size)),
-                    );
+                    draw_with(&mut s, 640 + fraction, 0, text, font, white);
                     let (bytes, stride, _) = s.atlas();
                     let centre = |i: usize| {
                         let c = s.commands()[nth(i)];
@@ -856,24 +1077,27 @@ mod tests {
     #[test]
     fn masks_carry_the_ink_of_page_text() {
         // Phase 0 ink against the same glyphs as page text in Chrome 159,
-        // faint text on the dark card. Canvas text, where the masks once
-        // came from, carries 10 to 17% more and reads bolder than the web.
+        // faint text on the dark card, as tools/bake-font.mjs prints it.
+        // Canvas text, where the masks once came from, carries 10 to 17%
+        // more and reads bolder than the web.
         let ink = |cut: &Cut, ch| {
             let mask = cut.glyphs[index(ch)].places[0].mask(cut);
             mask.iter().map(|&a| f64::from(a)).sum::<f64>() / 255.
         };
-        for (cut, size, page) in [
-            (atlas(12), 12, [23.8, 28.5, 20.6, 12.2]),
-            (atlas(13), 13, [28.2, 33.4, 23.9, 14.4]),
-            (atlas(15), 15, [35.4, 42.6, 30.3, 18.0]),
-            (atlas(16), 16, [53.1, 63.5, 46.0, 28.4]),
-            (heavy(14).1, 14, [46.4, 55.5, 40.4, 25.4]),
+        for (face, page) in [
+            (Face::new(11, 400), [18.1, 21.8, 15.6, 9.3]),
+            (Face::new(12, 400), [21.7, 26.1, 18.7, 11.0]),
+            (Face::new(13, 400), [25.7, 30.5, 21.8, 12.9]),
+            (Face::new(15, 400), [35.4, 42.6, 30.3, 18.0]),
+            (Face::new(16, 400).and_a_half(), [41.0, 49.3, 35.6, 20.8]),
+            (Face::new(16, 600), [53.1, 63.6, 46.0, 28.4]),
+            (Face::new(14, 700), [46.4, 55.5, 40.4, 25.4]),
         ] {
             for (ch, page) in "0D21".chars().zip(page) {
-                let baked = ink(cut, ch);
+                let baked = ink(face.font().cut, ch);
                 assert!(
                     (baked / page - 1.).abs() <= 0.02,
-                    "{ch} at {size}: {baked}, page {page}"
+                    "{ch} in {face:?}: {baked}, page {page}"
                 );
             }
         }
@@ -883,30 +1107,21 @@ mod tests {
     fn all_masks_fit_their_lines() {
         assert!(CHARACTERS.bytes().take(95).eq(b' '..=b'~'));
         assert_eq!(CHARACTERS.chars().count(), GLYPHS);
-        for (size, data) in [12, 13, 14, 15, 16, 18, 19, 20, 25, 28]
-            .into_iter()
-            .map(|size| (size, atlas(size)))
-            .chain([
-                (15, SEMIBOLD.1),
-                (11, heavy(11).1),
-                (13, heavy(13).1),
-                (14, heavy(14).1),
-                (10, weighted(10, 700).1),
-                (11, weighted(11, 500).1),
-                (13, weighted(13, 550).1),
-                (14, weighted(14, 500).1),
-                (14, weighted(14, 600).1),
-                (16, weighted(16, 550).1),
-            ])
-        {
+        // The tabular cut is the 12 px cut's bytes read again.
+        for (&(half, _), data) in FACES.iter().zip(&CUTS).take(TABULAR.into()) {
+            let box_height = u32::from(half).div_ceil(2) + 4;
+            let n = GLYPHS + data.figures.map_or(0, |f| f.len());
+            let figures = data.figures.iter().flatten();
+            let glyphs: Vec<_> = data.glyphs.iter().chain(figures).collect();
+            let characters = CHARACTERS.chars().chain("0123456789".chars());
             // Masks follow the records phase by phase, in character order.
-            let mut next = RECORDS + GLYPHS * PHASES * 8;
+            let mut next = 4 + 2 * n + n * PHASES * 8;
             for phase in 0..PHASES {
-                for (glyph, ch) in data.glyphs.iter().zip(CHARACTERS.chars()) {
+                for (glyph, ch) in glyphs.iter().zip(characters.clone()) {
                     let p = glyph.places[phase];
                     assert!(glyph.advance > 0);
                     assert_eq!(p.offset as usize, next);
-                    assert!(p.top >= 0 && p.top as u32 + u32::from(p.h) <= size + 4);
+                    assert!(p.top >= 0 && p.top as u32 + u32::from(p.h) <= box_height);
                     next += p.mask(data).len();
                     if ch != ' ' {
                         assert!(p.mask(data).iter().any(|&a| a > 0 && a < 255));
@@ -949,7 +1164,9 @@ mod tests {
 
     #[test]
     fn fallback_and_clipped_text() {
-        assert_eq!(width("🦀", 48), width("🦀", 14));
+        assert_eq!(width("🦀", 48), width("🦀", 28));
+        assert!(width("🦀", 40) > width("🦀", 28));
+        assert!(width("🦀", 11) < width("🦀", 14));
         assert_eq!(width("", 12), 0);
         assert!(width("WWW", 16) > width("iii", 16));
         let mut surface = Surface::new(40, 20);

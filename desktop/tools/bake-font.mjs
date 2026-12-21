@@ -10,7 +10,8 @@
 //   records: characters × phases × [mask offset u32, left i8, top i8, width u8, height u8]
 //   masks: every phase 0 mask in character order, then phases 1, 2 and 3
 // Phase p is the glyph drawn p/4 px right of a whole pixel, as the browser
-// places text at quarter pixels.
+// places text at quarter pixels. Cuts the web draws with tabular figures
+// end with the ten tabular digits, after the characters in characters.txt.
 //
 // Masks are cut from page text, which is what the web shows: canvas text
 // draws 10 to 17% more ink. Page text keeps baselines on whole pixels, here
@@ -39,7 +40,10 @@ const SIDE = 52;
 const ORIGIN = 9;
 const COLUMNS = 26;
 // Glyphs whose page text ink the masks must match within 2%, in two colour pairs.
-const CHECKED = "0Da2";
+const CHECKED = "0D21a";
+// Cuts the web draws with tabular figures, CSS font-variant-numeric: tabular-nums.
+const TABULAR = new Set(["12"]);
+const DIGITS = "0123456789";
 const PAIRS = [["154,160,173", "34,35,39"], ["30,31,36", "250,250,252"]];
 
 async function setup(fonts, ranges) {
@@ -55,6 +59,7 @@ async function setup(fonts, ranges) {
 
 // Lays each character out once per phase, one cell apart, and returns the advances.
 async function lay(cells, size, weight, side, origin, columns, colours) {
+  const tnum = ";font-variant-numeric:tabular-nums";
   document.body.textContent = "";
   document.body.style.background = `rgb(${colours[1]})`;
   const style = `position:absolute;font:${weight} ${size}px/${size + 4}px Outfit;white-space:pre;-webkit-font-smoothing:antialiased;color:rgb(${colours[0]})`;
@@ -70,14 +75,21 @@ async function lay(cells, size, weight, side, origin, columns, colours) {
   const baseline = Math.round(4 + size * 0.77);
   cells.forEach(([char, phase], k) => {
     const div = document.createElement("div");
-    div.style.cssText = `${style};left:${(k % columns) * side + origin}px;top:${Math.floor(k / columns) * side + origin + baseline - natural}px;text-indent:${phase / 4}px`;
+    div.style.cssText = `${style};left:${(k % columns) * side + origin}px;top:${Math.floor(k / columns) * side + origin + baseline - natural}px;text-indent:${phase / 4}px${cells[k][2] ? tnum : ""}`;
     div.textContent = char;
     document.body.append(div);
   });
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   const ctx = document.createElement("canvas").getContext("2d");
   ctx.font = `${weight} ${size}px Atlas0, Atlas1`;
-  return cells.map(([char]) => Math.round(ctx.measureText(char).width * 64));
+  // Canvas has no tabular figures: a run of a hundred in the page gives their advance.
+  const run = document.createElement("span");
+  run.style.cssText = `${style}${tnum}`;
+  run.textContent = "0123456789".repeat(10);
+  document.body.append(run);
+  const figure = run.getBoundingClientRect().width / 100;
+  run.remove();
+  return cells.map(([char, , tabular]) => Math.round((tabular ? figure : ctx.measureText(char).width) * 64));
 }
 
 // The green channel of a screenshot, which is the coverage for white on black.
@@ -121,9 +133,11 @@ async function shoot(page, cells, size, weight, colours) {
   return {advances, cell};
 }
 
-async function rasterize(page, size, weight) {
-  const cells = Array.from(chars).flatMap((char) => Array.from({length: PHASES}, (_, phase) => [char, phase]));
+async function rasterize(page, size, weight, tabular) {
+  const set = Array.from(chars).map((c) => [c, false]).concat(tabular ? Array.from(DIGITS, (c) => [c, true]) : []);
+  const cells = set.flatMap(([char, tnum]) => Array.from({length: PHASES}, (_, phase) => [char, phase, tnum]));
   const {advances, cell} = await shoot(page, cells, size, weight, ["255,255,255", "0,0,0"]);
+  const lost = new Map();
   const mask = (char, k) => {
     const alpha = cell(k);
     let left = SIDE, top = SIDE, right = 0, bottom = 0;
@@ -137,31 +151,38 @@ async function rasterize(page, size, weight) {
     });
     if (char === " ") return {bounds: [0, 0, 0, 0], mask: []};
     if (!right || !left || !top || right === SIDE || bottom === SIDE) throw Error("Invalid glyph " + char);
-    // Keep faint antialiasing at the tips of capitals within the line box.
-    top = Math.max(ORIGIN, top);
-    bottom = Math.min(ORIGIN + size + 4, bottom);
+    // Keep faint antialiasing at the tips of capitals within the line box,
+    // and note how much ink that cuts off.
+    const box = [ORIGIN, Math.ceil(ORIGIN + size + 4)];
+    let all = 0, out = 0;
+    alpha.forEach((a, i) => { const y = Math.floor(i / SIDE); all += a; if (y < box[0] || y >= box[1]) out += a; });
+    if (out) lost.set(char, Math.max(lost.get(char) ?? 0, out / all));
+    top = Math.max(box[0], top);
+    bottom = Math.min(box[1], bottom);
     const rows = [];
     for (let y = top; y < bottom; y++) {
       rows.push(...alpha.slice(y * SIDE + left, y * SIDE + right));
     }
     return {bounds: [left - ORIGIN, top - ORIGIN, right - left, bottom - top], mask: rows};
   };
-  const glyphs = Array.from(chars, (char, i) => ({
+  const glyphs = set.map(([char], i) => ({
     advance: advances[i * PHASES],
     phases: Array.from({length: PHASES}, (_, phase) => mask(char, i * PHASES + phase)),
   }));
   // The same glyphs in other colours carry the same ink as their masks.
   let worst = 0;
+  const ink = [];
   for (const colours of PAIRS) {
     const {cell} = await shoot(page, Array.from(CHECKED, (char) => [char, 0]), size, weight, colours);
     Array.from(CHECKED).forEach((char, k) => {
       const page = cell(k).reduce((sum, a) => sum + a, 0);
+      if (colours === PAIRS[0]) ink.push(`${char} ${(page / 255).toFixed(1)}`);
       const baked = glyphs[chars.indexOf(char)].phases[0].mask.reduce((sum, a) => sum + a, 0);
       worst = Math.max(worst, Math.abs(baked / page - 1));
       if (Math.abs(baked / page - 1) > 0.02) throw Error(`${char} at ${size} px: mask ink ${baked}, page text ${page} in ${colours}`);
     });
   }
-  return {glyphs, worst};
+  return {glyphs, worst, ink, lost};
 }
 
 function encode(glyphs) {
@@ -198,19 +219,23 @@ try {
   // The heavier small cuts serve rail captions, badges and server marks, and
   // cuts named by their weight serve the rest of the rail and room header.
   // Names given on the command line bake only those masks.
+  // Plain sizes are the web's body weight, 400, up to 15 px and 600 from 16
+  // px up, where they serve headings. 16.5 px is the large message text.
   const all = [12, 13, 14, 15, "15-semibold", 16, 18, 19, 20, 25, 28, "11-semibold", "13-semibold", "14-bold",
-    "10-700", "11-500", "13-550", "14-500", "14-600", "16-550"];
+    "10-700", "11-500", "13-550", "14-500", "14-600", "16-550", 11, "16.5-400"];
   const asked = process.argv.slice(2);
   const names = asked.length ? all.filter((n) => asked.includes(String(n))) : all;
   let worst = 0;
   for (const name of names) {
-    const size = parseInt(name, 10);
+    const size = parseFloat(name);
     const cut = String(name).split("-")[1];
     const weight = /^\d+$/.test(cut ?? "") ? Number(cut)
-      : cut === "bold" ? 700 : cut === "semibold" || size >= 16 ? 600 : size === 15 ? 400 : 450;
-    const baked = await rasterize(page, size, weight);
+      : cut === "bold" ? 700 : cut === "semibold" || size >= 16 ? 600 : 400;
+    const baked = await rasterize(page, size, weight, TABULAR.has(String(name)));
     worst = Math.max(worst, baked.worst);
     await writeFile(new URL(`${name}.bin`, target), encode(baked.glyphs));
+    const lost = [...baked.lost].filter(([, f]) => f >= 0.001).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    console.log(`${name}: ${weight}, page ink ${baked.ink.join(", ")}; line box cuts ${lost.map(([c, f]) => `${c} ${(f * 100).toFixed(2)}%`).join(", ") || "nothing"}`);
   }
   const chrome = execFileSync(browser.executable, ["--version"], {encoding: "utf8"}).trim();
   const sha = (data) => createHash("sha256").update(data).digest("hex");
@@ -218,6 +243,7 @@ try {
     `command: node desktop/tools/bake-font.mjs${asked.length ? " " + asked.join(" ") : ""}`,
     `masks: ${names.join(" ")}`,
     "source: page text, white on black at 1x, -webkit-font-smoothing: antialiased",
+    `tabular figures: ${[...TABULAR].join(" ")}, from page text with font-variant-numeric: tabular-nums`,
     `check: ${CHECKED} in ${PAIRS.map(([fg, bg]) => `rgb(${fg}) on rgb(${bg})`).join(" and ")} within ${(worst * 100).toFixed(2)}% of the masks' ink`,
     `chrome: ${chrome} (${browser.executable})`,
     `platform: ${platform()} ${release()} ${arch()}`,
