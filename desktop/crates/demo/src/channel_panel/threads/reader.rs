@@ -639,6 +639,7 @@ impl ChatScene {
                     self.draw_row_extra(s, row, None, t.extra(b, n, self.appearance.style));
                     self.paint_thread_chips(s, b, t, n);
                 }
+                self.paint_thread_poll_tip(s, b, t);
                 self.paint_thread_bars(s, b, t);
             });
             if let Some(msg) = &t.error

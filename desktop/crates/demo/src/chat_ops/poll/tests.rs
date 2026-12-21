@@ -304,6 +304,49 @@ fn the_card_is_as_tall_as_the_browsers() {
 }
 
 #[test]
+fn a_finger_gets_taller_answers_and_buttons() {
+    let mut c = scene(1280);
+    post(&mut c, open(), false);
+    let mouse = height(&c);
+    c.pointer_coarse(true);
+    c.polls_at(0, at("2026-12-21T11:00:00Z"));
+    // Three answers of 44 px for 36, and a foot of 36 px for 32.
+    assert_eq!(height(&c), mouse + 3 * 8 + 4);
+    let tall = |part| {
+        let list = c.poll_controls(0).into_iter();
+        { list }
+            .find(|(k, _)| *k == Control::Poll(0, part))
+            .map(|(_, r)| r.height)
+    };
+    assert_eq!(tall(Part::Answer(0)), Some(44));
+    assert_eq!(tall(Part::Reveal), Some(36));
+}
+
+#[test]
+fn a_bar_grows_to_its_new_share_and_rests() {
+    use stellarr_ui::motion::Reduce;
+    for (reduce, moves) in [(Reduce::Off, true), (Reduce::System, false)] {
+        let mut c = scene(1280);
+        let mut s = Surface::new(420, 260);
+        let mut draw = |c: &ChatScene, now| {
+            let place = Place {
+                w: 420,
+                ..Default::default()
+            };
+            s.frame(now, reduce);
+            c.paint_poll(&mut s, &c.rooms[0].messages[0], &place);
+            s.next_frame()
+        };
+        post(&mut c, poll(&[("Tak", 1), ("Nie", 3)], 4, &[1]), false);
+        assert_eq!(draw(&c, 1000), None, "the first results do not grow");
+        post(&mut c, poll(&[("Tak", 2), ("Nie", 3)], 5, &[1]), false);
+        assert_eq!(draw(&c, 2000), moves.then_some(2000));
+        assert_eq!(draw(&c, 2070), moves.then_some(2070));
+        assert_eq!(draw(&c, 2140), None);
+    }
+}
+
+#[test]
 fn times_and_counts_read_as_on_the_web() {
     let now = at("2026-12-21T11:00:00Z");
     let left = |end: &str| left_words(at(end), now);

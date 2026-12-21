@@ -11,11 +11,9 @@ pub(crate) enum Target {
     Text(inline::Hit),
     Card(usize),
     CardAction(cards::Hit),
-    /// A part of the poll's card.
-    Poll(chat_ops::PollPart),
     /// The root's own text, which shows the root in the channel.
     Root,
-    /// The toolbar hanging over the message.
+    /// The toolbar hanging over the message, or a part of the message.
     Entry(Part),
 }
 
@@ -90,6 +88,10 @@ impl ChannelPanel {
             let shown = t.timeline.visible();
             t.rows[shown].iter_mut()
         })
+    }
+    /// The open thread's `n`th message.
+    pub(crate) fn thread_row(&self, n: usize) -> Option<&Row> {
+        self.reader.as_ref()?.rows.get(n)
     }
     /// The open thread's message `id`, while the thread is channel `room`'s.
     pub(crate) fn thread_row_mut(&mut self, room: usize, id: &str) -> Option<&mut Row> {
@@ -261,12 +263,8 @@ impl ChatScene {
                 .then_some(Target::CardAction(cards::Hit::Download(i)))
                 .and_then(hit);
         }
-        let top = area.y + row.files_height(area.width, style) as i32;
-        let parts = row.poll_parts((area.x, top), area.width);
-        if let Some((part, _)) = parts.into_iter().find(|(_, r)| r.contains(x, y)) {
-            return hit(Target::Poll(part));
-        }
-        None
+        let part = t.poll_part(b, n, style, (x, y))?;
+        hit(Target::Entry(Part::Poll(part)))
     }
     pub(super) fn activate_thread_row(&mut self, n: usize, target: Target, b: Rect) {
         let Some(t) = &mut self.panel.reader else {
@@ -301,7 +299,6 @@ impl ChatScene {
             Target::CardAction(cards::Hit::Clip(i, part, along)) => {
                 self.clip_use(&m, i, part, Some(along))
             }
-            Target::Poll(part) => self.poll_press(true, &m.id, part),
             Target::Entry(Part::Button(button)) => self.press_thread_button(n, button, b),
             Target::Entry(Part::Chip(k)) => {
                 let emoji = row
@@ -312,6 +309,7 @@ impl ChatScene {
                     self.toggle_thread_reaction(&m.id, &emoji)
                 }
             }
+            Target::Entry(Part::Poll(part)) => self.poll_press(true, &m.id, part),
             Target::Entry(Part::Bar) => {}
             Target::Entry(Part::Edit(part)) => self.press_thread_edit(n, part, b),
             Target::More => self.open_thread_more(&m.id),

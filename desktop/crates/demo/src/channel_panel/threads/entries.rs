@@ -3,16 +3,18 @@
 //! toolbar over the message the pointer or the keyboard is on, the wash
 //! under it, and the reaction picker it raises.
 use super::*;
+use crate::chat_ops::{PollPart, PollPlace};
 use crate::transcript::{BarKey, Button, EditPart, Source, bar_layout};
 
 /// What of a message's entry the pointer is on: one of its toolbar's
-/// buttons, the toolbar between them, one of its reaction chips, or a part
-/// of the editor rewriting it.
+/// buttons, the toolbar between them, one of its reaction chips, a part of
+/// its poll, or a part of the editor rewriting it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     Button(Button),
     Bar,
     Chip(u8),
+    Poll(PollPart),
     Edit(EditPart),
 }
 
@@ -34,6 +36,29 @@ impl Reader {
             .into_iter()
             .map(|r| Rect::new(area.x + r.x, top + 6 + r.y, r.width, r.height))
             .collect()
+    }
+    /// The corner of message `n`'s poll and the width it may take.
+    fn poll(&self, b: Rect, n: usize, style: Type) -> (i32, i32, u32) {
+        let area = self.extra(b, n, style);
+        let row = &self.rows[n];
+        let pin = 24 * i32::from(row.wire().is_some_and(|m| m.pinned_at.is_some()));
+        let files = row.files_height(area.width, style) as i32;
+        (area.x, area.y + pin + files, area.width)
+    }
+    /// The part of message `n`'s poll under `(x, y)`.
+    pub(super) fn poll_part(
+        &self,
+        b: Rect,
+        n: usize,
+        style: Type,
+        (x, y): (i32, i32),
+    ) -> Option<PollPart> {
+        self.rows[n].poll_card.as_ref()?;
+        let (left, top, w) = self.poll(b, n, style);
+        let parts = self.rows[n].poll_parts((left, top), w).into_iter();
+        { parts }
+            .find(|(_, r)| r.contains(x, y))
+            .map(|(part, _)| part)
     }
     /// The row of message `id`.
     pub(super) fn position(&self, id: &str) -> Option<usize> {
@@ -124,7 +149,41 @@ impl ChatScene {
         if let Some(part) = t.edit_part(b, n, x, y) {
             return Some((n, Some(Part::Edit(part))));
         }
+        if let Some(part) = t.poll_part(b, n, self.appearance.style, (x, y)) {
+            return Some((n, Some(Part::Poll(part))));
+        }
         t.entry(b, n).contains(x, y).then_some((n, None))
+    }
+    /// The part of a poll under the pointer in the thread, and its message.
+    pub(crate) fn thread_poll_hover(&self) -> Option<(usize, PollPart)> {
+        match self.shown_thread()?.hover? {
+            (n, Some(Part::Poll(part))) => Some((n, part)),
+            _ => None,
+        }
+    }
+    /// Where the thread draws the poll of `row`, whose corner is `area`'s.
+    pub(crate) fn thread_poll_place(&self, row: &Row, area: Rect) -> PollPlace {
+        let hovered = self.thread_poll_hover().filter(|(n, _)| {
+            let t = self.panel.reader.as_ref();
+            t.is_some_and(|t| std::ptr::eq(&t.rows[*n], row))
+        });
+        PollPlace {
+            thread: true,
+            x: area.x,
+            y: area.y,
+            w: area.width,
+            pointer: self.panel.pointer.filter(|_| hovered.is_some()),
+            focus: None,
+        }
+    }
+    /// The names of those who chose the answer pointed at in the thread,
+    /// over its messages.
+    pub(super) fn paint_thread_poll_tip(&self, s: &mut Surface, b: Rect, t: &Reader) {
+        if let Some((n, _)) = self.thread_poll_hover() {
+            let (x, y, w) = t.poll(b, n, self.appearance.style);
+            let at = self.thread_poll_place(&t.rows[n], Rect::new(x, y, w, 0));
+            self.paint_poll_tip(s, &t.rows[n], &at)
+        }
     }
     /// Finds the pointer's message again once the messages moved under it.
     pub(crate) fn rehover_thread(&mut self) {

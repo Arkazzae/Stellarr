@@ -420,12 +420,14 @@ impl ChatScene {
             .and_then(|(n, _)| r.rows.get(n).map(|row| row.id(n)));
         r.down = None;
         let mut previous = std::mem::take(&mut r.rows);
-        // An editor open on a message stays open over its new copy.
-        let mut edits: HashMap<String, Box<crate::transcript::Editing>> = previous
+        // An editor open on a message stays open over its new copy, and a
+        // poll keeps what was picked in it.
+        let mut kept: HashMap<String, _> = previous
             .iter_mut()
             .filter_map(|row| {
                 let id = row.wire()?.id.clone();
-                Some((id, row.edit.take()?))
+                let kept = (row.edit.take(), row.poll_card.take());
+                (kept.0.is_some() || kept.1.is_some()).then_some((id, kept))
             })
             .collect();
         match result {
@@ -463,7 +465,12 @@ impl ChatScene {
                     if let Some(old) = revealed.get(row.wire().unwrap().id.as_str()) {
                         row.keep_revealed(old);
                     }
-                    row.edit = edits.remove(row.wire().unwrap().id.as_str());
+                    if let Some((edit, poll)) = kept.remove(row.wire().unwrap().id.as_str()) {
+                        row.edit = edit;
+                        if let Some(poll) = poll {
+                            row.keep_poll(*poll)
+                        }
+                    }
                     let date = row.time.get(..10);
                     row.remote.as_mut().unwrap().day_start = date != day;
                     day = date;

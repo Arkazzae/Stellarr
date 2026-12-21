@@ -31,7 +31,9 @@ const INSET: i32 = 28;
 const BLEED: i32 = 8;
 /// Between the count, the dot, the time and the buttons, across and down.
 const FOOT_GAP: u32 = 6;
-const BUTTON: u32 = 28;
+/// How tall a button and an answer to pick are, and for a finger.
+const BUTTON: (u32, u32) = (28, 36);
+const PICK: (u32, u32) = (36, 44);
 /// The tint under a result, 6 px tall.
 const TRACK: u32 = 6;
 /// Names before "and N others" among those who chose an answer.
@@ -69,6 +71,8 @@ pub(crate) enum Part {
 /// part the keyboard is on.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Place {
+    /// In the open thread, not in the channel.
+    pub thread: bool,
     pub x: i32,
     pub y: i32,
     pub w: u32,
@@ -109,8 +113,11 @@ pub(crate) struct Card {
     lists: Vec<(u32, List)>,
     /// The time the card is read at, moved on once a minute and at the end.
     now: Timestamp,
-    /// The reader wrote it or may manage messages here.
-    can_end: bool,
+    /// The reader wrote it, or may manage messages here: either may end it.
+    own: bool,
+    may: bool,
+    /// A finger is the pointer, so what it presses is taller.
+    coarse: bool,
 }
 
 fn closed(p: &Poll, now: Timestamp) -> bool {
@@ -216,7 +223,7 @@ fn others_words(n: u64) -> String {
 }
 
 impl Card {
-    fn new(can_end: bool, now: Timestamp) -> Self {
+    fn new(own: bool, now: Timestamp) -> Self {
         Self {
             picked: vec![],
             revealed: false,
@@ -225,8 +232,13 @@ impl Card {
             problem: None,
             lists: vec![],
             now,
-            can_end,
+            own,
+            may: false,
+            coarse: false,
         }
+    }
+    fn size(&self, (mouse, finger): (u32, u32)) -> u32 {
+        if self.coarse { finger } else { mouse }
     }
     fn view(&self, p: &Poll) -> View {
         if closed(p, self.now) {
@@ -357,7 +369,7 @@ fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {
         let lines: Vec<_> = face.wrap(&a.text, (end - x).max(1) as u32).collect();
         let text = 2240 * lines.len() as u32;
         let (tall, text_top) = if view == View::Vote {
-            let tall = (text.max(1800) + 800).max(3600);
+            let tall = (text.max(1800) + 800).max(100 * c.size(PICK));
             (tall, y + (tall - text) / 2)
         } else {
             (text + 2500, y + 600)
@@ -415,7 +427,7 @@ fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {
                 web!("poll.changeVote")
             };
             let mut list = vec![(Part::Change, again, !c.busy)];
-            if c.can_end {
+            if c.own || c.may {
                 list.push((Part::End, web!("poll.end"), !c.busy));
             }
             list
@@ -438,10 +450,11 @@ fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {
         at[n] = (left + x as i32, line);
         x += size + FOOT_GAP;
     }
+    let button = c.size(BUTTON);
     let tall = |line: usize| {
         let on = |n: usize| n < items.len() && at[n].1 == line;
         if on(3) {
-            2800
+            100 * button
         } else if on(0) || on(2) {
             1920
         } else {
@@ -451,7 +464,7 @@ fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {
     let last = at[items.len() - 1].1;
     // One line alone stretches to the foot's 32 px.
     let tops: Vec<(u32, u32)> = if last == 0 {
-        vec![(y, 3200)]
+        vec![(y, tall(0).max(3200))]
     } else {
         let mut top = y;
         (0..=last)
@@ -471,7 +484,7 @@ fn layout<'a>(p: &'a Poll, c: &'a Card, w: u32) -> Layout<'a> {
         .into_iter()
         .zip(sizes)
         .map(|((part, label, on), size)| {
-            let rect = Rect::new(bx, px(centre(3, 2800)), size, BUTTON);
+            let rect = Rect::new(bx, px(centre(3, 100 * button)), size, button);
             bx += (size + FOOT_GAP) as i32;
             Button {
                 part,
@@ -536,6 +549,13 @@ impl Row {
             self.poll_card = Some(Box::new(Card::new(self.own(), Timestamp::now())))
         }
     }
+    /// Carries over what an older copy of the message had on its card.
+    pub(crate) fn keep_poll(&mut self, old: Card) {
+        if let Some(new) = self.poll_card.as_deref_mut() {
+            let own = new.own;
+            *new = Card { own, ..old };
+        }
+    }
     /// The card with the gap over it, in a column `w` wide; 0 without a poll.
     pub(crate) fn poll_height(&self, w: u32) -> u32 {
         self.poll_state().map_or(0, |(p, c)| layout(p, c, w).height)
@@ -560,9 +580,9 @@ impl Row {
             .then(|| p.answers.get(usize::from(n)))?
             .filter(|a| a.votes > 0)
     }
-    /// Reads the card at `now` and by the reader's rights. True when what it
-    /// says changed.
-    fn poll_sync(&mut self, now: Timestamp, may: bool) -> bool {
+    /// Reads the card at `now`, by the reader's rights and for a finger or a
+    /// mouse. True when how it looks changed.
+    fn poll_sync(&mut self, now: Timestamp, may: bool, coarse: bool) -> bool {
         let own = self.own();
         let Some(m) = self.remote.as_ref().and_then(|m| m.raw.as_ref()) else {
             return false;
@@ -570,14 +590,15 @@ impl Row {
         let (Some(p), Some(c)) = (&m.poll, self.poll_card.as_deref_mut()) else {
             return false;
         };
-        let was = (c.can_end, c.view(p), c.when_words(p));
-        c.can_end = own || may;
+        let look = |c: &Card| (c.own || c.may, c.coarse, c.view(p), c.when_words(p));
+        let was = look(c);
+        (c.own, c.may, c.coarse) = (own, may, coarse);
         if c.wait(p)
             .is_some_and(|ms| now.as_millisecond() - c.now.as_millisecond() >= ms)
         {
             c.now = now;
         }
-        was != (c.can_end, c.view(p), c.when_words(p))
+        was != look(c)
     }
     /// When the card has to be read again.
     fn poll_due(&self) -> Option<i64> {
@@ -593,12 +614,19 @@ fn moved(r: Rect, x: i32, y: i32) -> Rect {
 #[derive(Default)]
 pub(crate) struct Polls {
     asks: Vec<Ask>,
-    /// The answer pointed at: its message and place.
-    pointed: Option<(String, Part)>,
+    /// The answer pointed at: whether in the thread, its message and place.
+    pointed: Option<(bool, String, Part)>,
     /// A press on that answer put its list away again.
     away: bool,
     /// When a card on screen has to be read again, on the window's clock.
     due: Option<u64>,
+}
+/// An answer whose voters show: its row in the channel or the open thread.
+#[derive(Clone, Copy)]
+struct Spot {
+    thread: bool,
+    row: usize,
+    part: Part,
 }
 struct Ask {
     tag: u64,
@@ -620,6 +648,7 @@ impl ChatScene {
             _ => None,
         };
         Place {
+            thread: false,
             x: area.x,
             y: area.y + files as i32,
             w: area.width,
@@ -770,42 +799,54 @@ impl ChatScene {
     }
     /// The answer whose voters show: under the pointer, or under the
     /// keyboard while its focus is visible.
-    fn poll_pointed(&self) -> Option<(usize, Part)> {
+    fn poll_pointed(&self) -> Option<Spot> {
+        let spot = |thread: bool, row: usize, part: Part| {
+            let spot = Spot { thread, row, part };
+            self.poll_at(spot)?.poll_voters_of(part).map(|_| spot)
+        };
+        if let Some((row, part)) = self.thread_poll_hover() {
+            return spot(true, row, part);
+        }
         let keyboard = self.focus.focused.filter(|_| self.focus_visible());
         [self.focus.hovered, keyboard]
             .into_iter()
             .flatten()
             .find_map(|c| match c {
-                Control::Poll(i, part) => {
-                    let row = self.room().messages.get(i)?;
-                    row.poll_voters_of(part).map(|_| (i, part))
-                }
+                Control::Poll(i, part) => spot(false, i, part),
                 _ => None,
             })
+    }
+    fn poll_at(&self, spot: Spot) -> Option<&Row> {
+        if spot.thread {
+            return self.panel.thread_row(spot.row);
+        }
+        self.room().messages.get(spot.row)
     }
     /// Asks for the voters of the answer pointed at, once no other request
     /// waits to go out.
     pub(crate) fn flush_polls(&mut self) {
-        let pointed = self.poll_pointed();
-        let spot = pointed.and_then(|(i, part)| {
-            let id = self.room().messages[i].wire()?.id.clone();
-            Some((id, part))
+        let pointed = self.poll_pointed().and_then(|spot| {
+            let id = self.poll_at(spot)?.wire()?.id.clone();
+            Some((spot.thread, id, spot.part))
         });
-        if self.polls.pointed != spot {
+        let room = self.active;
+        if self.polls.pointed != pointed {
             self.polls.away = false;
             // What failed is asked for again on the next visit.
-            if let Some(c) =
-                pointed.and_then(|(i, _)| self.rooms[self.active].messages[i].poll_card.as_mut())
+            if let Some((thread, id, _)) = &pointed
+                && let Some(row) = self.poll_row(room, *thread, id)
+                && let Some(c) = &mut row.poll_card
             {
                 c.lists.retain(|(_, list)| !matches!(list, List::Failed));
             }
-            self.polls.pointed = spot;
+            self.polls.pointed = pointed.clone();
         }
-        let Some((i, part)) = pointed.filter(|_| !self.polls.away) else {
+        let Some((thread, id, part)) = pointed.filter(|_| !self.polls.away) else {
             return;
         };
-        let row = &mut self.rooms[self.active].messages[i];
-        let message = row.id(i);
+        let Some(row) = self.poll_row(room, thread, &id) else {
+            return;
+        };
         let Some(a) = row.poll_voters_of(part).cloned() else {
             return;
         };
@@ -813,8 +854,8 @@ impl ChatScene {
             return;
         };
         c.put(a.id, List::Loading);
-        let request = wire::Request::Voters(message.clone(), a.id, None);
-        self.poll_ask(false, &message, Some((a.id, a.votes)), Op::Agenda(request));
+        let request = wire::Request::Voters(id.clone(), a.id, None);
+        self.poll_ask(thread, &id, Some((a.id, a.votes)), Op::Agenda(request));
     }
     /// Reads the polls on screen at the time it is; true when one says
     /// something else than before.
@@ -823,6 +864,7 @@ impl ChatScene {
     }
     fn polls_at(&mut self, now: u64, at: Timestamp) -> bool {
         let may = self.suggestions.allowed("manageMessages");
+        let coarse = self.shell.coarse;
         let (column, style) = (self.geometry.column(), self.appearance.style);
         let mut due = None::<i64>;
         let mut soonest = |row: &Row| {
@@ -832,7 +874,7 @@ impl ChatScene {
         if let Some(room) = self.rooms.get_mut(self.active) {
             for i in room.timeline.visible() {
                 let row = &mut room.messages[i];
-                if row.poll_sync(at, may) {
+                if row.poll_sync(at, may, coarse) {
                     room.timeline.set_height(i, row.height(column, style));
                     changed = true;
                 }
@@ -841,7 +883,7 @@ impl ChatScene {
         }
         let mut thread = false;
         for row in self.panel.shown_thread_rows_mut() {
-            thread |= row.poll_sync(at, may);
+            thread |= row.poll_sync(at, may, coarse);
             soonest(row);
         }
         if thread {

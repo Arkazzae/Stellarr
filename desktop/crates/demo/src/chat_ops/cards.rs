@@ -6,7 +6,7 @@ use accesskit::{Node, Role};
 use stellarr_client::chat_ops::Attachment;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
-use stellarr_ui::text::{Face, baseline, centred_in};
+use stellarr_ui::text::{Face, baseline, centred, centred_in};
 
 /// `.att-file`'s padding with its hairline, the badge and the download
 /// button, a small icon button of the web's.

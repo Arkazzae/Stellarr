@@ -19,7 +19,7 @@ mod memo;
 mod moderation;
 pub(crate) mod person;
 mod poll;
-pub(crate) use poll::{Card as PollCard, Part as PollPart, Polls};
+pub(crate) use poll::{Card as PollCard, Part as PollPart, Place as PollPlace, Polls};
 mod rail;
 mod servers;
 mod settings;
@@ -39,7 +39,6 @@ impl Row {
     }
     /// The previews, the files and the poll under the message's text.
     pub(super) fn material_height(&self, column: u32, style: Type) -> u32 {
-        let Some(m) = self.wire() else { return 0 };
         self.files_height(column, style) + self.poll_height(column)
     }
     /// Everything under the message's text in the channel: its material,

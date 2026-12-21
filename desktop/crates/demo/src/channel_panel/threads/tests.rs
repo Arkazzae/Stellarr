@@ -874,6 +874,52 @@ fn poll_part(c: &ChatScene, part: PollPart) -> Rect {
 }
 
 #[test]
+fn a_polls_pick_outlives_new_replies_and_its_voters_show_under_the_pointer() {
+    use stellarr_client::chat_ops::agenda::{Request, View, Voters, events::Person};
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 1);
+    c.thread_result(ResultView::Thread("0".into(), rich_rows(1)));
+    // The second answer's names, asked for once.
+    let r = poll_part(&c, PollPart::Answer(1));
+    c.event(Event::Move(r.x + 20, r.y + 10), 0);
+    let Some(Action::Chat(0, Op::Tagged(tag, op))) = c.take_action() else {
+        panic!("the voters are asked for")
+    };
+    assert_eq!(*op, Op::Agenda(Request::Voters("0".into(), 2, None)));
+    let page = Voters {
+        voters: vec![Person {
+            id: "ola".into(),
+            display_name: "Ola".into(),
+        }],
+        next_cursor: None,
+    };
+    let page = ResultView::Agenda(View::Voters("0".into(), 2, page));
+    c.chat_result(0, ResultView::Tagged(tag, Box::new(page)));
+    assert!(c.take_action().is_none());
+    let shot = |c: &ChatScene| {
+        let mut s = Surface::new(1440, 900);
+        c.draw(&mut s);
+        let at = ((r.y + r.height as i32 + 8) * 1440 + r.x + 60) as usize;
+        s.pixels()[at * 4..][..4].to_vec()
+    };
+    let shown = shot(&c);
+    c.event(Event::Move(r.x - 40, r.y + 10), 0);
+    assert_ne!(shown, shot(&c), "the names lie under the answer");
+
+    // The vote is being changed when somebody answers in the thread.
+    click_poll(&mut c, PollPart::Change);
+    click_poll(&mut c, PollPart::Answer(1));
+    let mut more = rich_rows(1);
+    more.extend(rows(2).pop());
+    c.thread_result(ResultView::Thread("0".into(), more));
+    click_poll(&mut c, PollPart::Vote);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(0, Op::Tagged(_, op))) if *op == Op::Vote("0".into(), vec![2])
+    ));
+}
+
+#[test]
 fn detached_targets_follow_painted_geometry_and_current_permissions() {
     for w in [320, 680, 1440] {
         let mut c = scene(w, 900);
@@ -1088,6 +1134,14 @@ fn thread_voice_playback_and_ended_poll_are_scoped() {
     let parts = row.poll_parts((poll.x, poll.y), poll.width);
     assert!(parts.iter().all(|(p, _)| matches!(p, PollPart::Answer(_))));
     click(&mut c, poll.x + 16, poll.y + 75);
+    // The pointer over an answer asks who gave it, and the press asks nothing.
+    use stellarr_client::chat_ops::agenda::Request;
+    let asked = c.take_action();
+    assert!(
+        matches!(&asked, Some(Action::Chat(0, Op::Tagged(_, op)))
+            if matches!(&**op, Op::Agenda(Request::Voters(id, ..)) if id == "0")),
+        "{asked:?}"
+    );
     assert!(!c.tools.is_open() && c.take_action().is_none());
     // The voice note's own play button asks for the file.
     click(&mut c, audio.x + 16, audio.y + 25);

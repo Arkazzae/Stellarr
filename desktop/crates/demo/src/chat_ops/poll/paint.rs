@@ -2,10 +2,13 @@
 //! of it.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{BASE, Calm, Timing};
 
 /// `--av-xs`, each face 6 px over the one before it.
 const FACE: u32 = 24;
 const STEP: i32 = 18;
+/// How a bar grows to a new share; at once for who asks for less motion.
+const GROW: Timing = BASE.calm(Calm::None);
 
 /// Who chose an answer, laid out under it: the faces, then the words in
 /// lines of runs, bold for the names.
@@ -129,7 +132,7 @@ impl Row {
 impl ChatScene {
     /// Draws the card of the poll `row` holds; nothing without one.
     pub(crate) fn paint_poll(&self, s: &mut Surface, row: &Row, at: &Place) {
-        let Some((p, c)) = row.poll_state() else {
+        let (Some((p, c)), Some(m)) = (row.poll_state(), row.wire()) else {
             return;
         };
         let l = layout(p, c, at.w);
@@ -187,10 +190,11 @@ impl ChatScene {
                 SHARE.draw(s, x, y0 + line_y(*top, 13, 2080), text, tone);
                 let track = on(*track);
                 s.rounded(track, 3, OVER);
-                let part = u64::from(share(a.votes, p.voters).min(100));
-                let width = (u64::from(track.width) * part + 50) / 100;
+                let part = share(a.votes, p.voters).min(100) as f32;
+                let part = s.ease("poll.bar", (at.thread, &m.id, a.id), part, GROW);
+                let width = (track.width as f32 * part / 100.).round() as u32;
                 if width > 0 {
-                    let bar = Rect::new(track.x, track.y, width as u32, TRACK);
+                    let bar = Rect::new(track.x, track.y, width, TRACK);
                     let tone = if own || win { BRAND } else { tones.line_strong };
                     s.with_clip(track, |s| s.rounded(bar, 3, tone));
                 }
@@ -247,7 +251,7 @@ impl ChatScene {
         if let Some(fill) = fill {
             s.rounded(r, 6, fill);
         }
-        let y = r.y + centred_in(ACTION.size(), 2000, BUTTON);
+        let y = r.y + centred_in(ACTION.size(), 2000, r.height);
         ACTION.draw(s, r.x + 10, y, b.label, ink);
     }
     /// Draws who chose the answer pointed at. It hangs over the rows below,
@@ -286,14 +290,14 @@ impl ChatScene {
     }
     /// The channel's cards' tips, over every row.
     pub(crate) fn paint_poll_tips(&self, s: &mut Surface) {
-        if let Some((i, _)) = self.poll_pointed() {
-            let mut at = self.poll_place(i);
+        if let Some(spot) = self.poll_pointed().filter(|spot| !spot.thread) {
+            let mut at = self.poll_place(spot.row);
             at.focus = at.focus.filter(|_| self.focus_visible());
-            self.paint_poll_tip(s, &self.room().messages[i], &at);
+            self.paint_poll_tip(s, &self.room().messages[spot.row], &at);
         }
     }
     /// Draws row `row`'s card inside `area`: in the channel with the pointer
-    /// and the keyboard on it, elsewhere under the pointer alone.
+    /// and the keyboard on it, in the thread under the pointer alone.
     pub(crate) fn draw_poll(
         &self,
         s: &mut Surface,
@@ -301,17 +305,10 @@ impl ChatScene {
         channel_index: Option<usize>,
         area: Rect,
     ) {
-        let mut at = Place {
-            x: area.x,
-            y: area.y,
-            w: area.width,
-            pointer: self.pointer,
-            focus: None,
+        let at = match channel_index {
+            Some(i) => self.poll_place(i),
+            None => self.thread_poll_place(row, area),
         };
-        if let Some(i) = channel_index {
-            let own = self.poll_place(i);
-            (at.pointer, at.focus) = (own.pointer, own.focus);
-        }
         self.paint_poll(s, row, &at)
     }
 }
