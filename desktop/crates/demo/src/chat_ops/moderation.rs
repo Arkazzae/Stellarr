@@ -58,47 +58,6 @@ impl Tools {
                     choices,
                 )
             }
-            View::Friends(invite, server, people) => {
-                let mut choices = vec![task(
-                    tr!(
-                        "Wróć do zaproszeń",
-                        "Back to invites",
-                        "Zurück zu Einladungen"
-                    ),
-                    Task::Invites,
-                )];
-                if people.is_empty() {
-                    choices.push((
-                        tr!("Brak znajomych", "No friends", "Keine Freunde").into(),
-                        Pick::Info,
-                    ))
-                }
-                for (user, joined) in people {
-                    let person = format!("@{} · {}", user.username, user.display_name);
-                    if joined {
-                        choices.push((
-                            tr_fmt!(
-                                "Już na serwerze · {person}",
-                                "Already a member · {person}",
-                                "Schon Mitglied · {person}"
-                            ),
-                            Pick::Info,
-                        ));
-                    } else {
-                        choices.push(confirm(
-                            tr_fmt!(
-                                "Zaproś @{} na serwer {server}",
-                                "Invite @{} to {server}",
-                                "@{} auf {server} einladen",
-                                user.username
-                            ),
-                            Task::SendInvite(invite.clone(), user.id),
-                        ));
-                        choices.push((user.display_name, Pick::Info));
-                    }
-                }
-                self.show(web!("common.inviteFriends"), "", choices)
-            }
             View::Invites(invites) => {
                 let mut choices = vec![];
                 for item in invites {
@@ -112,14 +71,6 @@ impl Tools {
                             item.uses
                         ),
                         Pick::Copy(item.url.clone()),
-                    ));
-                    choices.push(task(
-                        tr_fmt!(
-                            "Zaproś znajomych… · {tag}",
-                            "Invite friends… · {tag}",
-                            "Freunde einladen… · {tag}"
-                        ),
-                        Task::InviteFriends(item.id.clone()),
                     ));
                     choices.push(confirm(
                         tr_fmt!(

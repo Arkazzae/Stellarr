@@ -153,7 +153,6 @@ In settings, choose **+ Nowa sekcja** to create a section. Select an existing se
 
 - **Kolejność i sekcje kanałów** moves a channel within its group or to the end of another section. Review inherited access before confirming a section change.
 - **Uczestnicy rozmów** lists other participants. Confirm the person and room to disconnect someone or move them to another voice channel.
-- **Aktywne zaproszenia → Zaproś znajomych…** sends an inbox invitation to a friend. Existing members are marked.
 - **Ikona i emoji serwera** accepts PNG, JPEG, GIF and WebP files. Icons can be up to 4 MiB and emoji up to 512 KiB. Check the filename before sharing the image with members.
 - **Domyślne powiadomienia serwera** changes the server defaults. For personal channel mutes, choose **Mój profil i preferencje → Moje wyciszenia kanałów** or the channel's menu in the rail.
 

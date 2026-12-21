@@ -357,8 +357,6 @@ pub(crate) struct Sheet {
     wanted: Option<Pane>,
     /// The roles offered by the open role question, as names and IDs.
     choices: Vec<(String, String)>,
-    /// A list dialog opened from a pane; the sheet reloads once it closes.
-    stale: bool,
     /// The people the server can be handed to, read when the transfer card
     /// opens.
     heirs: Option<(ServerKey, Vec<ownership::Member>)>,
@@ -692,10 +690,6 @@ impl ChatScene {
         if !self.sheet.open {
             return;
         }
-        if self.sheet.stale && !self.tools.is_open() {
-            self.sheet.stale = false;
-            self.reload_sheet();
-        }
         if self.pane_offered(self.sheet.pane) {
             return;
         }
@@ -992,13 +986,6 @@ impl ChatScene {
                 if let Scope::Channel(id) = &s.scope {
                     s.muted = view.channels.iter().find(|r| &r.0.id == id).map(|r| r.1);
                 }
-            }
-            (_, ResultView::Moderated(Moderated::Friends(invite, server, people))) => {
-                self.tools.moderation(
-                    Moderated::Friends(invite, server, people),
-                    &self.shell.me_id,
-                );
-                self.sheet.stale = true;
             }
             (_, ResultView::Moderated(_) | ResultView::Done) => {
                 // A write landed; read again what it may have changed.

@@ -191,8 +191,16 @@ async fn friend_invite(reader: &mut Reader, host: &Http, origin: &str, crew: &st
             .client
             .command(Command::Social(social::Op::Accept(request.take().unwrap())))
     );
+    // The friend the invite goes to, from the list the dialog reads.
+    let mut user = None;
     reader
-        .wait(|e, _| matches!(e,Event::Social(social::View::List(list)) if list.friends.len()==1))
+        .wait(|e, _| match e {
+            Event::Social(social::View::List(list)) if list.friends.len() == 1 => {
+                user = Some(list.friends[0].user.id.clone());
+                list.friends[0].user.username == "hostuser"
+            }
+            _ => false,
+        })
         .await;
     let invite = std::cell::RefCell::new(None);
     reader
@@ -205,21 +213,10 @@ async fn friend_invite(reader: &mut Reader, host: &Http, origin: &str, crew: &st
         })
         .await;
     let invite = invite.take().unwrap();
-    let user = std::cell::RefCell::new(None);
     reader
-        .operation(Op::Moderate(Task::InviteFriends(invite.clone())), |v| {
-            let ResultView::Moderated(Moderation::Friends(_, name, list)) = v else {
-                return false;
-            };
-            user.replace(Some(list[0].0.id.clone()));
-            name == "Crew" && !list[0].1 && list[0].0.username == "hostuser"
+        .operation(Op::Moderate(Task::SendInvite(invite, user.unwrap())), |v| {
+            matches!(v, ResultView::Moderated(Moderation::Done))
         })
-        .await;
-    reader
-        .operation(
-            Op::Moderate(Task::SendInvite(invite, user.take().unwrap())),
-            |v| matches!(v, ResultView::Moderated(Moderation::Done)),
-        )
         .await;
     let page: Value = host
         .get(format!("{origin}/api/notifications"))

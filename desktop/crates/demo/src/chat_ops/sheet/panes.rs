@@ -44,7 +44,6 @@ pub(super) enum Act {
     CreateInvite,
     Copy(String),
     Revoke(String),
-    Friends(String),
     Unban(String, String),
     UploadEmoji,
     DeleteEmoji(Emoji),
@@ -1034,11 +1033,6 @@ impl ChatScene {
                         Tone::Plain,
                     ),
                     button(
-                        web!("common.inviteFriends"),
-                        Act::Friends(invite.id.clone()),
-                        Tone::Plain,
-                    ),
-                    button(
                         web!("settings.revoke"),
                         Act::Revoke(invite.id.clone()),
                         Tone::Danger,
@@ -1189,9 +1183,6 @@ impl ChatScene {
                 self.sheet_send(Wait::Write, Op::Moderate(Task::CreateInvite))
             }
             Act::Copy(url) => self.action = Some(Action::Copy(url)),
-            Act::Friends(id) if !busy => {
-                self.sheet_send(Wait::Write, Op::Moderate(Task::InviteFriends(id)))
-            }
             Act::Older if !busy => {
                 let before = self
                     .sheet

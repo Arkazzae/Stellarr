@@ -579,30 +579,6 @@ fn invites_and_emoji_writes() {
 }
 
 #[test]
-fn list_dialog_over_the_sheet_returns_to_it() {
-    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Invites);
-    press(&mut s, |a| matches!(a, Act::Friends(_)));
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Moderate(Task::InviteFriends(id)))) if id == "i1"
-    ));
-    s.chat_result(
-        0,
-        ResultView::Moderated(Moderated::Friends("i1".into(), "Ognisko".into(), vec![])),
-    );
-    assert!(s.tools.is_open());
-    // Closing the list lands on the sheet again, read afresh.
-    s.event(Event::Key(Key::Escape), 0);
-    assert!(!s.tools.is_open());
-    assert!(s.sheet.open);
-    s.event(Event::Move(2, 2), 0);
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
-    ));
-}
-
-#[test]
 fn requests_wait_for_a_free_action_slot() {
     let mut s = opened(1280, 800, ADMIN, "me", Pane::Invites);
     s.sheet_act(Act::Copy("x".into()));
@@ -3151,4 +3127,13 @@ fn preview_create() {
             out.flush().unwrap()
         }
     }
+}
+
+#[test]
+fn invite_rows_copy_and_revoke_as_on_the_web() {
+    let s = opened(1280, 800, ADMIN, "owner", Pane::Invites);
+    let labels = button_labels(&s);
+    assert!(labels.contains(&web!("srv.invites.copy").to_owned()));
+    assert!(labels.contains(&web!("settings.revoke").to_owned()));
+    assert!(!labels.contains(&web!("common.inviteFriends").to_owned()));
 }

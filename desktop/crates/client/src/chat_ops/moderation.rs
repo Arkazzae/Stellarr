@@ -11,7 +11,6 @@ pub enum Task {
     Invites,
     Bans,
     CreateInvite,
-    InviteFriends(String),
     SendInvite(String, String),
     Revoke(String),
     Assign(String, String),
@@ -25,7 +24,6 @@ pub enum Task {
 pub enum View {
     Members(Vec<Member>, Vec<Role>, Vec<String>),
     Invites(Vec<Invite>),
-    Friends(String, String, Vec<(crate::social::User, bool)>),
     Created(Invite),
     Bans(Vec<Ban>),
     Done,
@@ -73,9 +71,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, task: Task) -> ResultWire<
     let allowed = match &task {
         Task::Members => can("moderateMembers") || can("manageBans") || can("manageMembers"),
         Task::CreateInvite => can("createInvite"),
-        Task::Invites | Task::Revoke(_) | Task::InviteFriends(_) | Task::SendInvite(..) => {
-            can("manageServer")
-        }
+        Task::Invites | Task::Revoke(_) | Task::SendInvite(..) => can("manageServer"),
         Task::Assign(..) => can("manageMembers"),
         Task::Kick(_) => can("moderateMembers"),
         Task::Ban(..) | Task::Unban(_) | Task::Bans => can("manageBans"),
@@ -115,36 +111,19 @@ pub(super) async fn execute(api: &Api, scope: &Scope, task: Task) -> ResultWire<
             }
             return Ok(View::Created(invite));
         }
-        Task::InviteFriends(ref invite) | Task::SendInvite(ref invite, _) => {
+        Task::SendInvite(ref invite, ref user) => {
             let invites: Vec<Invite> = read(get("invites")).await?;
             if !valid_id(invite) || !invites.iter().any(|i| i.id == *invite) {
                 return Err("Zaproszenie już nie jest dostępne.");
             }
             let state: crate::social::State =
                 read(api.session(api.client.get(format!("{}/api/social", api.origin)))).await?;
-            if let Task::SendInvite(_, ref user) = task {
-                target(user)?;
-                if menu.contains_member(user) || !state.friends.iter().any(|f| f.user.id == *user) {
-                    return Err("Odśwież listę znajomych.");
-                }
-                api.client
-                    .post(format!("{base}/invites/{invite}/members/{user}"))
-            } else {
-                let mut people: Vec<_> = state
-                    .friends
-                    .into_iter()
-                    .map(|f| {
-                        let joined = menu.contains_member(&f.user.id);
-                        (f.user, joined)
-                    })
-                    .collect();
-                people.sort_by(|(a, joined), (b, other)| {
-                    joined
-                        .cmp(other)
-                        .then_with(|| a.display_name.cmp(&b.display_name))
-                });
-                return Ok(View::Friends(invite.clone(), menu.server.name, people));
+            target(user)?;
+            if menu.contains_member(user) || !state.friends.iter().any(|f| f.user.id == *user) {
+                return Err("Odśwież listę znajomych.");
             }
+            api.client
+                .post(format!("{base}/invites/{invite}/members/{user}"))
         }
         Task::Revoke(id) => delete("invites", &id)?,
         Task::Assign(user, role) => {
