@@ -160,6 +160,7 @@ pub async fn run(
         }
         let voice_api = chat.api.clone();
         let call_keys = chat.vault.calls.subscribe();
+        let (key_requests, mut key_inbox) = mpsc::channel(1);
         let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
         let gif_api = (*chat.api).clone();
@@ -168,9 +169,9 @@ pub async fn run(
         let image_api = (*chat.api).clone();
         let result = tokio::select! {
             _=async {crate::gifs::serve(gif_api,out).await; std::future::pending::<()>().await}=>unreachable!(),
-            _=crate::voice::serve(voice_api,voice_rx,out,call_keys)=>unreachable!(),
+            _=crate::voice::serve(voice_api,voice_rx,out,call_keys,key_requests)=>unreachable!(),
             _=crate::images::emoji::serve(emoji_api,emoji_updates,out)=>return Err(NETWORK),
-            result=chat.listen(&mut rx,emoji)=>result,
+            result=chat.listen(&mut rx,emoji,&mut key_inbox)=>result,
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
@@ -637,7 +638,7 @@ impl Chat<'_> {
             "DirectEncryptionChanged"
             | "DirectEncryptionEpochCreated"
             | "DirectEncryptionKeysChanged" => {
-                if let Some(view) = self.vault.changed(name, &data) {
+                if let Some(view) = self.vault.changed(&self.api, name, &data).await {
                     self.out.emit(Event::Social(view)).await;
                 }
                 return Ok(());
@@ -810,6 +811,7 @@ impl Chat<'_> {
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
         emoji: tokio::sync::watch::Sender<()>,
+        call_keys: &mut mpsc::Receiver<crate::e2ee::CallKeys>,
     ) -> ResultWire<Option<crate::http::Bootstrap>> {
         use crate::chat_ops::{self, Finished, Op, ResultView};
         use crate::social::{self, View};
@@ -947,6 +949,21 @@ impl Chat<'_> {
                 }
                 Some(event) = activity_events.recv() => {
                     self.out.emit(event).await;
+                    continue;
+                }
+                Some((id, peer, reply)) = call_keys.recv() => {
+                    // As the web's sendingCallKeys (client.ts 798–806): an
+                    // encrypted call starts with the epoch the next message
+                    // would go out with.
+                    let state = self.vault.encryption(&id);
+                    let result = self.vault.sending(&self.api, &id, &peer).await;
+                    let _ = reply.send(result.clone());
+                    if matches!(result, Err(SESSION)) {
+                        return Err(SESSION);
+                    }
+                    if result.is_err() && state.is_some() && self.vault.revoked(&id) {
+                        self.out.emit(Event::Social(View::Changed(id, state))).await;
+                    }
                     continue;
                 }
                 command = commands.recv() => command,

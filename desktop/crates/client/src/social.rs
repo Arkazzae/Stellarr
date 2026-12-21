@@ -272,14 +272,15 @@ impl Op {
     }
 }
 
-// Retain the upload IDs and sealed envelope only while the result of a
-// final POST is unknown. A retry is always an explicit composer action.
-// The binding avoids retaining another copy of private text or file paths.
+// Retain the uploads, and for an encrypted message its files and the
+// payload last posted, only while the result of a final POST is unknown. A
+// retry is always an explicit composer action. The binding avoids retaining
+// another copy of private text or file paths.
 #[derive(Clone)]
 pub(crate) struct Retry {
     conversation: String,
     binding: ring::digest::Digest,
-    encrypted: Option<Value>,
+    encrypted: Option<crate::e2ee::Outgoing>,
     ids: Vec<String>,
 }
 impl Retry {
@@ -324,7 +325,7 @@ pub(crate) enum Submission {
         text: String,
         key: String,
         binding: Option<ring::digest::Digest>,
-        encrypted: Option<Value>,
+        encrypted: Option<crate::e2ee::Outgoing>,
         ids: Vec<String>,
     },
 }
@@ -335,7 +336,7 @@ impl Submission {
         vault: &mut crate::e2ee::Vault,
         me: &str,
     ) -> ResultWire<View> {
-        let (conversation, peer, text, key, binding, encrypted, ids) = match self {
+        let (conversation, peer, text, key, binding, mut encrypted, ids) = match self {
             Self::Preview(id, file, picture) => return Ok(View::Preview(id, file, picture)),
             Self::Planned {
                 conversation,
@@ -359,19 +360,28 @@ impl Submission {
             api.origin,
             identifier(&conversation)?
         ));
-        let request = if let Some(payload) = &encrypted {
-            if payload["epochId"] != vault.sender()?.id() {
-                return Err(INVALID);
+        let response: ResultWire<Message> = if let Some(outgoing) = encrypted.as_mut() {
+            // The epoch is decided now, with the keys read again.
+            let state = vault.encryption(&conversation);
+            match vault
+                .post(api, [&conversation, &peer, &text, &key], outgoing)
+                .await
+            {
+                // The keys no longer belong here: locked, as a key event does.
+                Err(_) if state.is_some() && vault.revoked(&conversation) => {
+                    return Ok(View::Changed(conversation, state));
+                }
+                other => other,
             }
-            request.json(&json!({"encrypted":payload,"clientMessageId":key,"attachmentIds":ids}))
         } else {
             if !vault.plain(&conversation) {
                 return Err(INVALID);
             }
             plain_call(api, &conversation, &peer).await?;
-            request.json(&json!({"content":text,"clientMessageId":key,"attachmentIds":ids}))
+            let request =
+                request.json(&json!({"content":text,"clientMessageId":key,"attachmentIds":ids}));
+            read(api.session(request)).await
         };
-        let response: ResultWire<Message> = read(api.session(request)).await;
         vault.retry = None;
         let mut message = match response {
             Err(crate::NETWORK) if binding.is_some() => {
@@ -493,34 +503,28 @@ pub(crate) fn transfer(
             key,
             paths,
         } => {
-            let sender = vault.sender()?;
+            vault.ready(&conversation, &peer)?;
             let binding = Retry::binding(&conversation, &peer, &text, &key, &paths);
             let retry = vault
                 .retry
                 .as_ref()
                 .filter(|r| r.binding.as_ref() == binding.as_ref())
-                .cloned();
+                .and_then(|r| r.encrypted.clone());
             Ok(Box::pin(vault.guarded(async move {
-                let (payload, ids) = if let Some(Retry {
-                    encrypted: Some(payload),
-                    ids,
-                    ..
-                }) = retry
-                {
-                    sender.validate(&api, &conversation, &peer).await?;
-                    (payload, ids)
-                } else {
-                    sender
-                        .seal(&api, &conversation, &peer, &text, paths)
-                        .await?
+                // Files go up under keys of their own. The epoch that
+                // carries those keys is decided when the message is posted.
+                let outgoing = match retry {
+                    Some(outgoing) => outgoing,
+                    None => crate::e2ee::Outgoing::upload(&api, paths).await?,
                 };
+                let ids = outgoing.ids();
                 Ok(Some(Submission::Message {
                     conversation,
                     peer,
                     text,
                     key,
                     binding: Some(binding),
-                    encrypted: Some(payload),
+                    encrypted: Some(outgoing),
                     ids,
                 }))
             })))

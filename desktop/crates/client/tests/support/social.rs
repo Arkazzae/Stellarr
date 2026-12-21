@@ -679,9 +679,9 @@ async fn exercise(encrypted: bool) {
             View::Unlocked(..)
         ));
         // The owner signs in on another device, so the current epoch no
-        // longer covers every key. Unlocking makes a new epoch for today's
-        // keys, as the web does before its next send, and messages go out
-        // under it.
+        // longer covers every key. Nothing locks: the guest's next message
+        // makes a new epoch for today's keys, as the web does, and the
+        // owner's open conversation reads it without a new unlock.
         let keys_url = format!("{origin}/api/social/conversations/{id}/encryption/keys");
         let epoch_now = || async {
             owner
@@ -696,7 +696,14 @@ async fn exercise(encrypted: bool) {
                 .unwrap()["encryption"]["currentEpochId"]
                 .clone()
         };
+        let guest_id = guest["id"].as_str().unwrap().to_string();
         let covered = epoch_now().await;
+        // Opening alone makes no epoch.
+        assert!(matches!(
+            owner_call(Op::Unlock(id.clone(), guest_id.clone(), owner_code.clone())).await,
+            View::Unlocked(..)
+        ));
+        assert_eq!(epoch_now().await, covered);
         owner
             .post(format!("{origin}/api/me/encryption/devices"))
             .json(&json!({"algorithm":"x25519","publicKey":data_encoding::BASE64.encode(&[9; 32]),"label":"Second browser"}))
@@ -705,56 +712,59 @@ async fn exercise(encrypted: bool) {
             .unwrap()
             .error_for_status()
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(8), async {
-            loop {
-                while let Some(event) = client.try_recv() {
-                    if matches!(event, Event::Social(View::Changed(ref conversation, _)) if conversation == &id) {
-                        return;
+        // Events until `found`, none of which may lock the conversation.
+        async fn heard(client: &Client, notify: &Notify, id: &str, found: impl Fn(&Event) -> bool) {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    while let Some(event) = client.try_recv() {
+                        if let Event::Social(View::Changed(conversation, _)) = &event {
+                            assert_ne!(conversation, id, "the conversation locked");
+                        }
+                        if found(&event) {
+                            return;
+                        }
                     }
+                    notify.notified().await;
                 }
-                wake.notified().await;
-            }
-        }).await.expect("guest missed the owner's new device");
-        let reopened = submit(Op::Unlock(
-            id.clone(),
-            request.user.id.clone(),
-            code.clone(),
-        ))
-        .await;
-        assert!(matches!(reopened, View::Unlocked(..)), "{reopened:?}");
-        assert_ne!(epoch_now().await, covered);
-        let sent = submit(Op::Sealed {
+            })
+            .await
+            .expect("the event did not come");
+        }
+        let line = |e: &Event| matches!(e, Event::Direct(m) if m.channel_id == id);
+        heard(&client, &wake, &id, line).await;
+        assert_eq!(epoch_now().await, covered);
+        assert!(client.command(Command::Social(Op::Sealed {
             conversation: id.clone(),
             peer: request.user.id.clone(),
             text: "after a new device".into(),
             key: new_message_id(),
             paths: vec![],
-        })
-        .await;
-        assert!(matches!(sent, View::Sent(_)), "{sent:?}");
+        })));
+        let sent = |e: &Event| matches!(e, Event::Social(View::Sent(_)));
+        heard(&client, &wake, &id, sent).await;
+        assert_ne!(epoch_now().await, covered);
+        let read = |text: &'static str| move |e: &Event| matches!(e, Event::Direct(m) if m.decrypted && m.content == text);
+        heard(&other, &signal, &id, read("after a new device")).await;
+        // The owner's own new epoch reads on the guest's side as well.
         assert!(matches!(
-            owner_call(Op::Rotate(
-                id.clone(),
-                guest["id"].as_str().unwrap().into(),
-                owner_code,
-            ))
-            .await,
+            owner_call(Op::Rotate(id.clone(), guest_id.clone(), owner_code)).await,
             View::Unlocked(..)
         ));
-        // Wait for socket invalidation without a refresh or directory read.
-        tokio::time::timeout(Duration::from_secs(10),async {
-            loop {
-                while let Some(event)=client.try_recv(){
-                    if matches!(event,Event::Social(View::Changed(ref conversation,Some(ref state))) if conversation==&id && state.current_epoch_id.is_some()) {
-                        return;
-                    }
-                }
-                wake.notified().await;
-            }
-        }).await.expect("guest did not receive epoch rotation");
+        assert!(matches!(
+            owner_call(Op::Sealed {
+                conversation: id.clone(),
+                peer: guest_id.clone(),
+                text: "from the owner".into(),
+                key: new_message_id(),
+                paths: vec![],
+            })
+            .await,
+            View::Sent(_)
+        ));
+        heard(&client, &wake, &id, read("from the owner")).await;
         assert!(matches!(
             submit(Op::Safety(id.clone())).await,
-            View::Error(_)
+            View::Safety(_)
         ));
         assert!(matches!(
             owner_call(Op::Safety(id.clone())).await,
@@ -783,7 +793,6 @@ async fn exercise(encrypted: bool) {
             View::Conversation(..)
         ));
         assert!(matches!(submit(send(peer.clone())).await, View::Sent(_)));
-        let guest_id = guest["id"].as_str().unwrap().to_string();
         assert!(matches!(
             owner_call(send(guest_id.clone())).await,
             View::Error(_)

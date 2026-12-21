@@ -173,8 +173,13 @@ pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
         .filter(|r| r["kind"] == "device")
         .map(|r| &r["keyId"])
         .collect();
-    let answer:Value=http::read(api.session(api.client.post(format!("{}/api/social/conversations/{id}/encryption/epochs",api.origin)))
-        .json(&json!({"version":2,"epochId":epoch,"previousEpochId":keys["encryption"]["currentEpochId"],"envelopes":envelopes,"deviceKeyIds":devices}))).await?;
+    let request = api.session(api.client.post(format!("{}/api/social/conversations/{id}/encryption/epochs",api.origin)))
+        .json(&json!({"version":2,"epochId":epoch,"previousEpochId":keys["encryption"]["currentEpochId"],"envelopes":envelopes,"deviceKeyIds":devices}));
+    // As the web's decideEpoch: someone else's epoch or key came first, so
+    // the keys are read again.
+    let Some(answer) = coded::<Value>(request, &ROTATE_CODES).await? else {
+        return Err(MOVED);
+    };
     if answer["id"] != epoch || answer["version"] != 2 {
         return Err(LOCKED);
     }
@@ -182,7 +187,7 @@ pub(super) async fn rotate(api: &Api, keys: &Value) -> ResultWire<Value> {
     updated["currentEpoch"] = answer;
     updated["encryption"]["currentEpochId"] = json!(epoch);
     if directory(api, id).await? != updated {
-        return Err(LOCKED);
+        return Err(MOVED);
     }
     Ok(updated)
 }
@@ -206,7 +211,7 @@ pub(super) async fn history(
         ))))
         .await?;
         if &page["currentEpochId"] != current {
-            return Err(LOCKED);
+            return Err(MOVED);
         }
         let previous = after;
         for item in page["epochs"].as_array().ok_or(INVALID)? {
@@ -238,7 +243,7 @@ pub(super) async fn history(
 }
 
 // A retired account identity is never eligible for a new message or call.
-fn historical(
+pub(super) fn historical(
     account: &Account,
     directory: &Value,
     item: &Value,

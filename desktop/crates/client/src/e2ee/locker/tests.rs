@@ -486,7 +486,7 @@ async fn an_empty_code_without_a_kept_key_says_so_and_spends_no_attempt() {
 }
 
 #[tokio::test]
-async fn an_epoch_made_for_other_keys_is_replaced_on_unlock_as_the_web_does_on_send() {
+async fn opening_makes_no_epoch_even_when_the_current_one_is_for_other_keys() {
     let f = fixture();
     let keys = f["keys"].clone();
     let (me, peer, id) = parties(&keys);
@@ -509,7 +509,7 @@ async fn an_epoch_made_for_other_keys_is_replaced_on_unlock_as_the_web_does_on_s
         .keep(own, &payload)
         .await;
 
-    // The current epoch covers today's keys: it is used as it is.
+    // The current epoch covers today's keys: it is the one to send with.
     let (api, seen) = serve(keys.clone(), account.clone());
     let mut vault = Vault::new(Locker::with(store.clone(), dir.path(), ORIGIN, &me).await);
     assert_eq!(
@@ -518,29 +518,34 @@ async fn an_epoch_made_for_other_keys_is_replaced_on_unlock_as_the_web_does_on_s
             .await,
         Ok(true)
     );
-    assert!(!made(&seen));
+    assert!(!made(&seen) && vault.active.is_some());
 
     // The person signed in on another device since: the epoch no longer
-    // covers every key, so unlocking makes a new one instead of refusing.
-    // The stand-in server does not take it, which ends the unlock here.
+    // covers every key. Opening still makes none, as on the web; what it
+    // carried still reads, and the next send or call makes a new one.
     let mut stale = keys.clone();
     stale["recipients"].as_array_mut().unwrap().push(
         json!({"kind":"device","userId":peer,"keyId":crate::new_message_id(),"algorithm":"x25519"}),
     );
     let (api, seen) = serve(stale, account);
     let mut vault = Vault::new(Locker::with(store, dir.path(), ORIGIN, &me).await);
-    assert!(
+    assert_eq!(
         vault
             .unlock(&api, &me, &id, &peer, "", Purpose::Active)
-            .await
-            .is_err()
+            .await,
+        Ok(true)
     );
-    assert!(made(&seen));
-    assert!(vault.active.is_none());
+    assert!(!made(&seen) && vault.active.is_none());
+    assert!(vault.ready(&id, &peer).is_ok() && vault.safety(&id).is_ok());
+    let epoch = vault.reader(&id, &f["message"]).unwrap();
+    assert_eq!(
+        epoch.decrypt(&peer, &f["message"]).unwrap().text,
+        "Zażółć 🌌"
+    );
 }
 
 #[tokio::test]
-async fn a_new_peer_key_confirmed_again_gets_a_new_epoch_on_unlock() {
+async fn a_new_peer_key_confirmed_again_opens_without_a_new_epoch() {
     let f = fixture();
     let mut keys = f["keys"].clone();
     let (me, peer, id) = parties(&keys);
@@ -577,27 +582,22 @@ async fn a_new_peer_key_confirmed_again_gets_a_new_epoch_on_unlock() {
         Err(CHANGED)
     );
     // Confirming the new code is taken as the web takes it, and the next
-    // unlock makes an epoch for the new key instead of refusing the old one.
-    // The stand-in server does not take it, which ends the unlock here.
+    // unlock opens for sending instead of refusing the old epoch. The epoch
+    // for the new key waits for the next send or call.
     assert_eq!(
         vault.review(&api, &me, &id, &peer, Some(&pin)).await,
         Ok(pin)
     );
+    assert_eq!(
+        vault
+            .unlock(&api, &me, &id, &peer, "", Purpose::Active)
+            .await,
+        Ok(true)
+    );
+    assert!(vault.active.is_none() && vault.ready(&id, &peer).is_ok());
     assert!(
         !seen
             .lock()
-            .unwrap()
-            .iter()
-            .any(|p| p.ends_with("/encryption/epochs"))
-    );
-    assert!(
-        vault
-            .unlock(&api, &me, &id, &peer, "", Purpose::Active)
-            .await
-            .is_err()
-    );
-    assert!(
-        seen.lock()
             .unwrap()
             .iter()
             .any(|p| p.ends_with("/encryption/epochs"))
@@ -681,21 +681,26 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
         .unlock(&api, &me, &id, &peer, "", Purpose::Active)
         .await
         .unwrap();
-    assert!(vault.sender().is_ok());
+    assert!(vault.ready(&id, &peer).is_ok());
+    assert!(vault.sending(&api, &id, &peer).await.is_ok());
     assert_eq!(vault.verification(&peer), Verification::Unverified);
     let calls = vault.calls.subscribe();
     let transfer = vault.guarded(async { Ok(()) });
 
     vault.differ(&peer);
     assert_eq!(vault.verification(&peer), Verification::Differs);
-    assert!(matches!(vault.sender(), Err(CHANGED)));
+    assert!(matches!(vault.ready(&id, &peer), Err(CHANGED)));
     // The transfer and a call under way are not stopped, but a new call
-    // finds no keys. With no code confirmed before, new messages no longer
+    // gets no keys. With no code confirmed before, new messages no longer
     // open, as on the web.
     assert!(vault.active.is_some());
     assert_eq!(transfer.await, Ok(()));
     assert!(!calls.has_changed().unwrap());
     assert!(calls.borrow().is_none());
+    assert!(matches!(
+        vault.sending(&api, &id, &peer).await,
+        Err(CHANGED)
+    ));
     assert!(vault.reader(&id, &f["message"]).is_err());
 
     // Comparing again and confirming the code lets sends and calls through.
@@ -704,16 +709,10 @@ async fn codes_said_to_differ_refuse_sends_and_new_calls_until_confirmed() {
         .review(&api, &me, &id, &peer, Some(&pin))
         .await
         .unwrap();
-    assert!(vault.sender().is_ok());
+    assert!(vault.ready(&id, &peer).is_ok());
     assert!(vault.reader(&id, &f["message"]).is_ok());
+    assert!(vault.sending(&api, &id, &peer).await.is_ok());
     assert!(!calls.has_changed().unwrap());
-    assert!(
-        calls
-            .borrow()
-            .as_ref()
-            .and_then(std::sync::Weak::upgrade)
-            .is_some()
-    );
     assert!(matches!(
         vault.verification(&peer),
         Verification::Confirmed { code, .. } if code == pin
@@ -767,7 +766,7 @@ async fn past_messages_stay_readable_after_the_codes_differ_and_a_restart() {
             epoch.decrypt(&peer, &f["message"]).unwrap().text,
             "Zażółć 🌌"
         );
-        assert!(vault.sender().is_err());
+        assert!(vault.ready(&id, &peer).is_err());
         assert!(vault.calls.borrow().is_none());
         assert!(!vault.plain(&id));
         // A new conversation key waits too.
@@ -788,7 +787,7 @@ async fn past_messages_stay_readable_after_the_codes_differ_and_a_restart() {
                 .await,
             Ok(true)
         );
-        assert!(vault.sender().is_ok());
+        assert!(vault.ready(&id, &peer).is_ok());
     }
 }
 

@@ -22,7 +22,7 @@ Up and Down move through the items and wrap, Home and End jump to either end, an
 
 Enter or the send arrow submits the trimmed text. Opening the conversation verifies the returned conversation ID against the peer. The card keeps a separate draft while opening and checks the ID and protection of an already known chat. A plain send rechecks the server's block list, peer and encryption state. A failed open discards the card draft. A failed send leaves the text in the DM composer so the sender can check the conversation and retry.
 
-An encrypted conversation asks for an unlock first. The card text stays separate from the recovery code. After a successful unlock, read the draft in the DM and send it explicitly. An unknown protection state, a downgrade from known protection or a mismatched peer prevents automatic delivery. Account security changes and connection loss clear the pending handoff. A manual retry after a lost acknowledgement reuses the message ID and, for encrypted text, the sealed envelope after key validation. See [DM security](direct-security.md).
+An encrypted conversation asks for an unlock first. The card text stays separate from the recovery code. After a successful unlock, read the draft in the DM and send it explicitly. An unknown protection state, a downgrade from known protection or a mismatched peer prevents automatic delivery. Account security changes and connection loss clear the pending handoff. A manual retry after a lost acknowledgement reuses the message ID and, for encrypted text, the sealed envelope while the conversation key is the same. See [DM security](direct-security.md).
 
 ## Checks on 20 December 2026
 

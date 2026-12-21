@@ -66,6 +66,11 @@ pub const BACKUP_DELETED: &str = "Po dziesięciu błędnych próbach kopia klucz
 /// or was said to differ. Compare the code and confirm it again first.
 pub const CODE_CHANGED: &str = "Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.";
 
+/// An unlock, send or encrypted call gave up after four rounds in which
+/// someone else's key or conversation key kept arriving first, as the web
+/// gives up. Nothing is wrong with the code; trying again usually works.
+pub const GAVE_UP: &str = "Klucze rozmowy wciąż się zmieniają. Spróbuj ponownie.";
+
 /// What this device keeps about a person's safety code, as the web keeps
 /// its verifications.
 #[derive(Debug, Clone, PartialEq, Eq)]

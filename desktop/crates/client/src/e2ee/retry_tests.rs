@@ -18,9 +18,7 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
         if encrypted {
             let (_, enc) = backup_keys(f["code"].as_str().unwrap(), &f["params"]).unwrap();
             let private = account_key(&enc, &f["answer"], &keys["self"]["accountKey"]).unwrap();
-            vault.active = Some(Arc::new(
-                Epoch::load(&private.active, keys.clone(), me, peer, id).unwrap(),
-            ));
+            vault.open_with(Epoch::load(&private.active, keys.clone(), me, peer, id).unwrap());
             vault.protect(id);
         }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -61,6 +59,7 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
             let peer = &wire_keys["peer"]["userId"];
             let me = &wire_keys["self"]["userId"];
             let mut first = None;
+            let mut lost = 0;
             let mut uploads = 0;
             let mut checks = 0;
             loop {
@@ -99,7 +98,13 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
                     p if p.ends_with("/messages")=>{
                         assert!(checks>0);
                         checks=0;
-                        if first.is_none(){first=Some(body); continue;}
+                        // An encrypted message is posted again twice on its
+                        // own, as on web, before the composer's retry.
+                        if lost < if encrypted {3} else {1} {
+                            lost += 1;
+                            assert_eq!(*first.get_or_insert_with(|| body.clone()), body);
+                            continue;
+                        }
                         let posted:Value=serde_json::from_slice(&body).unwrap();
                         let original=first.take().unwrap();
                         assert_eq!(uploads,usize::from(file));

@@ -1,5 +1,9 @@
 use super::*;
-use tokio::{net::TcpListener, sync::mpsc};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::mpsc,
+};
 use tokio_tungstenite::{
     accept_hdr_async,
     tungstenite::handshake::server::{Request, Response},
@@ -120,6 +124,7 @@ enum End {
     Leave,
     Switch,
     Locked,
+    Keyed,
     AccountChanged,
 }
 
@@ -138,12 +143,32 @@ async fn exercise(end: End) {
         events,
         wake: Box::new(|| {}),
     };
-    if matches!(end, End::Locked | End::AccountChanged) {
+    if matches!(end, End::Locked | End::Keyed | End::AccountChanged) {
         ui.call("dm", "Mira", "peer", true);
     } else {
         ui.select(Some(0));
     }
     let (_keep, keys) = watch::channel(None);
+    // The chat task answers for the conversation's keys: with the epoch the
+    // next message would go under, or a refusal, as for a safety code that
+    // changed.
+    let directory = json!({
+        "encryption": {"state": "on", "currentEpochId": "now"},
+        "currentEpoch": {"id": "now", "sequence": 3},
+    });
+    let (requests, mut asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
+    let answer = async {
+        while let Some((id, peer, reply)) = asked.recv().await {
+            assert_eq!((id.as_str(), peer.as_str()), ("dm", "peer"));
+            let _ = reply.send(if matches!(end, End::Keyed) {
+                let epoch = crate::e2ee::Epoch::sample("dm", "me", "peer", directory.clone());
+                Ok(Arc::new(epoch))
+            } else {
+                Err(crate::encryption::CODE_CHANGED)
+            });
+        }
+        std::future::pending::<()>().await
+    };
     let hub = async {
         let (tcp, _) = socket.accept().await.unwrap();
         let mut ws = accept_hdr_async(tcp, |req: &Request, mut resp: Response| {
@@ -168,12 +193,52 @@ async fn exercise(end: End) {
             return;
         }
         ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
+        if matches!(end, End::Keyed) {
+            // The keys are checked against the server's before the seat.
+            let (mut http, _) = socket.accept().await.unwrap();
+            let (mut request, mut chunk) = (Vec::new(), [0; 1024]);
+            while !request.ends_with(b"\r\n\r\n") {
+                let n = http.read(&mut chunk).await.unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&chunk[..n]);
+            }
+            let request = String::from_utf8(request).unwrap();
+            assert!(request.starts_with("GET /api/social/conversations/dm/encryption/keys "));
+            let body = directory.to_string();
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            http.write_all(reply.as_bytes()).await.unwrap();
+            // The seat is taken under that epoch: its own echo goes by, and
+            // any other epoch ends the call.
+            for (id, method, epoch) in [(1, "JoinVoice", "now"), (2, "OpenMediaSession", "later")] {
+                let message = ws.next().await.unwrap().unwrap();
+                let req: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+                assert_eq!((&req["id"], &req["method"]), (&json!(id), &json!(method)));
+                assert_eq!(req["args"], json!(["dm"]));
+                let event = json!({"type":"event","name":"DirectEncryptionEpochCreated","data":{"conversationId":"dm","epoch":{"id":epoch}}});
+                ws.send(Message::text(event.to_string())).await.unwrap();
+                if id == 1 {
+                    let result = json!({"type":"result","id":1,"value":null});
+                    ws.send(Message::text(result.to_string())).await.unwrap();
+                }
+            }
+            let Some(Event::Voice(Update::Failed(1, reason))) = updates.recv().await else {
+                panic!()
+            };
+            assert_eq!(reason, ENCRYPTION);
+            return;
+        }
         if matches!(end, End::Locked) {
-            // No current epoch. The worker must not attempt a plain seat or
-            // signal, even if an old UI requested an encrypted call.
+            // No keys to send with. The worker must not attempt a plain seat
+            // or signal, and says why the keys were refused.
             assert!(matches!(
                 updates.recv().await,
-                Some(Event::Voice(Update::Failed(1, CONNECT)))
+                Some(Event::Voice(Update::Failed(
+                    1,
+                    crate::encryption::CODE_CHANGED
+                )))
             ));
             assert!(!matches!(ws.next().await, Some(Ok(Message::Text(_)))));
             return;
@@ -304,7 +369,8 @@ async fn exercise(end: End) {
         assert!(ui.current.is_none() && ui.muted);
     };
     tokio::select! {
-        _=run_calls(Arc::new(api),rx,&output,keys)=>panic!(),
+        _=run_calls(Arc::new(api),rx,&output,keys,requests)=>panic!(),
+        _=answer=>panic!(),
         _=hub=>{},
         _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
     }
@@ -324,6 +390,7 @@ async fn hub_wire_and_cleanup() {
         End::Leave,
         End::Switch,
         End::Locked,
+        End::Keyed,
         End::AccountChanged,
     ] {
         exercise(mode).await

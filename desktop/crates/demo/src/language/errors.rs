@@ -74,6 +74,7 @@ messages! {
     ("Błędny kod odzyskiwania.", "Wrong recovery code.", "Falscher Wiederherstellungscode."),
     ("Po dziesięciu błędnych próbach kopia klucza została usunięta. Na odblokowanym urządzeniu możesz utworzyć nową kopię.", "The key backup was deleted after ten incorrect attempts. An unlocked device can create another backup.", "Die Schlüsselsicherung wurde nach zehn Fehlversuchen gelöscht. Ein entsperrtes Gerät kann eine neue Sicherung erstellen."),
     ("Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.", "Safety code changed. Verify the other person.", "Sicherheitscode geändert. Identität prüfen."),
+    ("Klucze rozmowy wciąż się zmieniają. Spróbuj ponownie.", "Chat keys keep changing. Try again.", "Chat-Schlüssel ändern sich laufend. Erneut versuchen."),
     ("Brak dostępnych kluczy historii.", "No history keys available.", "Keine Verlaufsschlüssel verfügbar."),
     ("Stan E2EE uległ zmianie. Odśwież rozmowę.", "E2EE changed. Refresh chat.", "E2EE geändert. Chat aktualisieren."),
     ("Zaproszenie już wysłano.", "Request already sent.", "Anfrage bereits gesendet."),

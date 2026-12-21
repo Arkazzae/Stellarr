@@ -1,6 +1,7 @@
-//! Native v2 account backups and conversation epochs. Private account keys
-//! are discarded after opening the conversation. The validated backup payload
-//! can stay sealed on this device between sign-ins (see `locker`).
+//! Native v2 account backups and conversation epochs. The private account
+//! key is not held between uses: the validated backup payload stays sealed
+//! on this device (see `locker`), and opening a conversation, a send that
+//! needs a new epoch and a new epoch from someone else open it briefly.
 mod files;
 mod locker;
 mod settings;
@@ -29,7 +30,20 @@ const BACKUP: &str = "Potrzebna kopia klucza E2EE w wersji 2.";
 const FAILED: &str = "Nie można otworzyć kopii. Sprawdź kod odzyskiwania.";
 const CHANGED: &str = crate::encryption::CODE_CHANGED;
 const CODE: &str = crate::encryption::NO_KEPT_KEY;
+const GAVE_UP: &str = crate::encryption::GAVE_UP;
 const NO_HISTORY: &str = "Brak dostępnych kluczy historii.";
+// Someone else's key or epoch arrived between two reads of the keys. The
+// next round reads them again; the rounds end in GAVE_UP, so it is never
+// shown.
+const MOVED: &str = "moved";
+// The web's rounds and refusal codes (client.ts 147–150): a new epoch
+// refused with ROTATE_CODES and a message refused with SEND_CODES start
+// another round with the keys read again. A message whose answer was lost is
+// posted again up to NETWORK_RETRIES times without counting a round.
+const MAX_ATTEMPTS: usize = 4;
+const NETWORK_RETRIES: usize = 2;
+const ROTATE_CODES: [&str; 3] = ["epoch-stale", "epoch-coverage", "epoch-exists"];
+const SEND_CODES: [&str; 2] = ["epoch-not-current", "epoch-outdated"];
 type Bytes = Zeroizing<Vec<u8>>;
 
 fn decode(s: &str) -> ResultWire<Bytes> {
@@ -361,6 +375,17 @@ impl Epoch {
             directory: keys,
         })
     }
+    // The same key for reading only, kept once a newer epoch sends.
+    fn reading(&self) -> Self {
+        Self {
+            conversation: self.conversation.clone(),
+            me: self.me.clone(),
+            peer: self.peer.clone(),
+            id: self.id.clone(),
+            key: self.key.clone(),
+            directory: Value::Null,
+        }
+    }
     fn decrypt(&self, author: &str, payload: &Value) -> ResultWire<Body> {
         if (author != self.peer && author != self.me) || payload["epochId"] != self.id {
             return Err(LOCKED);
@@ -405,6 +430,62 @@ async fn directory(api: &Api, id: &str) -> ResultWire<Value> {
     .await
 }
 
+// The answer, or None when the server refused with a 409 naming one of
+// `codes`. Any other refusal is worded as for every request.
+async fn coded<T: serde::de::DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+    codes: &[&str],
+) -> ResultWire<Option<T>> {
+    let response = request.send().await.map_err(|_| NETWORK)?;
+    let status = response.status().as_u16();
+    if status == 409 {
+        let refusal: Value = http::decode(response).await.unwrap_or(Value::Null);
+        if refusal["code"].as_str().is_some_and(|c| codes.contains(&c)) {
+            return Ok(None);
+        }
+        return http::status(status).map(|_| None);
+    }
+    http::status(status)?;
+    http::decode(response).await.map(Some)
+}
+
+/// What an encrypted message carries besides its text: the files, uploaded
+/// under keys of their own, and the payload last posted. The epoch that
+/// carries the file keys is decided when the message is posted. A retry
+/// after a lost answer posts the same payload while that epoch is still the
+/// one to send with, and encrypts again for a newer one, as the web does.
+#[derive(Clone, Default)]
+pub(crate) struct Outgoing {
+    files: std::sync::Arc<Vec<files::File>>,
+    sealed: Option<Value>,
+}
+impl Outgoing {
+    pub(crate) async fn upload(api: &Api, paths: Vec<std::path::PathBuf>) -> ResultWire<Self> {
+        if paths.len() > crate::social::MAX_ATTACHMENTS {
+            return Err(INVALID);
+        }
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            files.push(files::upload(api, path).await?);
+        }
+        Ok(Self {
+            files: std::sync::Arc::new(files),
+            sealed: None,
+        })
+    }
+    pub(crate) fn ids(&self) -> Vec<String> {
+        self.files.iter().map(|f| f.id().to_owned()).collect()
+    }
+    fn seal(&mut self, epoch: &Epoch, text: &str) -> ResultWire<Value> {
+        if let Some(sealed) = self.sealed.as_ref().filter(|s| s["epochId"] == epoch.id) {
+            return Ok(sealed.clone());
+        }
+        let sealed = epoch.encrypt(text, &self.files)?;
+        self.sealed = Some(sealed.clone());
+        Ok(sealed)
+    }
+}
+
 async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
     let (enc, answer) = unlock_backup(api, code, 2).await?;
     account_key(&enc, &answer, own)
@@ -445,6 +526,21 @@ pub(crate) enum Purpose {
     Active,
     Rotate,
 }
+/// A request for the epoch an encrypted call starts with: the conversation,
+/// the person and where the answer goes.
+pub(crate) type CallKeys = (
+    String,
+    String,
+    tokio::sync::oneshot::Sender<ResultWire<std::sync::Arc<Epoch>>>,
+);
+// The conversation open for sending, with the directory it was last
+// checked against: at the unlock, the last send or call, or a confirmed code.
+struct Unlocked {
+    conversation: String,
+    me: String,
+    peer: String,
+    directory: Value,
+}
 #[derive(Default)]
 pub(crate) struct Vault {
     pub(crate) retry: Option<crate::social::Retry>,
@@ -452,6 +548,10 @@ pub(crate) struct Vault {
     pub(crate) opened: Option<String>,
     replacement: Option<setup::Pending>,
     device: Option<PrivateKey>,
+    unlocked: Option<Unlocked>,
+    // The epoch the last send or call went out with, or the current one at
+    // the unlock when it was made for exactly today's keys. Only a guess:
+    // each send and call checks it against the keys read again.
     active: Option<std::sync::Arc<Epoch>>,
     // The voice task subscribes without prolonging a lock or putting the
     // account private key, epoch bytes or envelopes in UI state.
@@ -526,11 +626,13 @@ impl Vault {
 
     pub(crate) fn invalidate(&mut self) -> crate::social::View {
         use crate::social::View;
-        let active = self.active.as_ref().map(|epoch| {
-            let state = serde_json::from_value(epoch.directory["encryption"].clone()).ok();
-            (epoch.conversation.clone(), state)
+        let open = self.unlocked.as_ref().map(|open| {
+            (
+                open.conversation.clone(),
+                self.encryption(&open.conversation),
+            )
         });
-        let changed = active.or_else(|| self.reading.clone().map(|id| (id, None)));
+        let changed = open.or_else(|| self.reading.clone().map(|id| (id, None)));
         self.device = None;
         self.lock();
         // Keep pins and the plaintext interlock across outages. A new
@@ -546,12 +648,37 @@ impl Vault {
     pub fn lock(&mut self) {
         self.retry = None;
         self.calls.send_replace(None);
+        self.unlocked = None;
         self.active = None;
         self.older.clear();
         self.reading = None;
         self.replacement = None;
     }
-    pub fn changed(&mut self, name: &str, data: &Value) -> Option<crate::social::View> {
+    // Whether `id` is open for sending here.
+    fn open_for(&self, id: &str) -> Option<&Unlocked> {
+        self.unlocked.as_ref().filter(|o| o.conversation == id)
+    }
+    /// The encryption state of the conversation open for sending, as last read.
+    pub(crate) fn encryption(&self, id: &str) -> Option<crate::social::Encryption> {
+        serde_json::from_value(self.open_for(id)?.directory["encryption"].clone()).ok()
+    }
+    /// Whether `id` is no longer open for sending, after a send or call
+    /// found its keys gone and locked it.
+    pub(crate) fn revoked(&self, id: &str) -> bool {
+        self.open_for(id).is_none()
+    }
+    // Keys that no longer belong to this conversation lock it, as a key
+    // event would.
+    fn revoke(&mut self, id: &str) {
+        self.lock();
+        self.protect(id);
+    }
+    pub async fn changed(
+        &mut self,
+        api: &Api,
+        name: &str,
+        data: &Value,
+    ) -> Option<crate::social::View> {
         use crate::social::{Encryption, View};
         let id = data["conversationId"].as_str()?;
         if self.reading.as_deref() == Some(id) {
@@ -559,18 +686,25 @@ impl Vault {
             self.protect(id);
             return Some(View::Changed(id.to_owned(), None));
         }
-        let active = self.active.as_ref().filter(|e| e.conversation == id);
+        let open = self.open_for(id).is_some();
         let encryption = if name == "DirectEncryptionChanged" {
             data["encryption"].clone()
         } else {
             // Account key notifications can also arrive in plaintext chats.
-            // A completed local rotation is announced back to both parties.
-            let epoch = active?;
-            if echoes_epoch(name, data, epoch.id()) {
+            if !open {
                 return None;
             }
-            let mut state = epoch.directory["encryption"].clone();
-            state["currentEpochId"] = data["epoch"]["id"].clone();
+            // As the web (client.ts 1070–1088): a new epoch is kept for
+            // reading and changed keys wait for the next send or call,
+            // which reads them again. Neither locks the conversation, so
+            // opening it or another device elsewhere does not lock this one.
+            if self.follow(api, id, name, data).await {
+                return None;
+            }
+            let mut state = self.open_for(id)?.directory["encryption"].clone();
+            if name == "DirectEncryptionEpochCreated" {
+                state["currentEpochId"] = data["epoch"]["id"].clone();
+            }
             state
         };
         // An explicit switch to plaintext is echoed to the requesting
@@ -582,7 +716,7 @@ impl Vault {
         {
             return None;
         }
-        if active.is_some() {
+        if open {
             self.lock();
         }
         self.protect(id);
@@ -590,6 +724,49 @@ impl Vault {
             .ok()
             .filter(|e| e.state != "off");
         Some(View::Changed(id.to_owned(), state))
+    }
+    // Whether the conversation open for sending goes on after a key event:
+    // a new epoch, ours or one that opens here under a code that may be
+    // read, or changed keys under the safety code it was opened with.
+    // Anything else locks it, as every key event did before.
+    async fn follow(&mut self, api: &Api, id: &str, name: &str, data: &Value) -> bool {
+        let Some(open) = self.open_for(id) else {
+            return false;
+        };
+        let (me, peer, known) = (open.me.clone(), open.peer.clone(), open.directory.clone());
+        if name == "DirectEncryptionEpochCreated" {
+            let epoch = &data["epoch"];
+            let Some(epoch_id) = epoch["id"].as_str() else {
+                return false;
+            };
+            if self.active.as_ref().is_some_and(|e| e.id == epoch_id)
+                || self.older.contains_key(epoch_id)
+            {
+                return true;
+            }
+            let Ok(Some(account)) = self.locker.account(&known["self"]["accountKey"]).await else {
+                return false;
+            };
+            let previous = self.locker.trust.known(&peer).to_vec();
+            let codes = self.locker.trust.readable(&peer);
+            return match setup::historical(&account, &known, epoch, &previous, codes.as_deref()) {
+                Ok(epoch) => {
+                    self.older.insert(epoch.id.clone(), epoch);
+                    true
+                }
+                Err(_) => false,
+            };
+        }
+        // Bounded like the account check: the socket waits meanwhile.
+        let read = tokio::time::timeout(std::time::Duration::from_secs(3), directory(api, id));
+        let Ok(Ok(keys)) = read.await else {
+            return false;
+        };
+        keys["conversationId"] == id
+            && keys["self"]["userId"] == me.as_str()
+            && keys["peer"]["userId"] == peer.as_str()
+            && keys["self"]["accountKey"] == known["self"]["accountKey"]
+            && setup::safety(&keys).ok().as_ref() == self.pins.get(&peer)
     }
     pub fn plain(&self, id: &str) -> bool {
         self.reading.as_deref() != Some(id) && !self.protected.contains(id)
@@ -648,16 +825,22 @@ impl Vault {
         }
     }
     pub fn safety(&self, id: &str) -> ResultWire<String> {
-        let epoch = self
-            .active
-            .as_ref()
-            .filter(|e| e.conversation == id)
-            .ok_or(LOCKED)?;
-        setup::safety(&epoch.directory)
+        setup::safety(&self.open_for(id).ok_or(LOCKED)?.directory)
     }
     fn remember(&mut self, peer: &str, pin: String, keys: &Value) {
         self.pins.insert(peer.into(), pin);
         self.locker.trust.know(peer, &keys["peer"]["accountKey"]);
+    }
+    // The sending epoch goes to reading only, unannounced, so a call or
+    // transfer under way keeps its keys. The next send or call decides anew.
+    fn retire(&mut self) {
+        if let Some(old) = self.active.take() {
+            self.older.insert(old.id.clone(), old.reading());
+        }
+        self.calls.send_if_modified(|keys| {
+            *keys = None;
+            false
+        });
     }
     pub async fn review(
         &mut self,
@@ -678,27 +861,30 @@ impl Vault {
         }
         let pin = setup::safety(&keys)?;
         if let Some(expected) = confirmed {
-            // An open conversation may confirm only the code it was opened with.
-            if pin != expected
-                || self.active.as_ref().is_some_and(|e| {
-                    e.conversation != id || setup::safety(&e.directory).ok().as_ref() != Some(&pin)
-                })
-            {
+            if pin != expected {
                 return Err(LOCKED);
+            }
+            // As the web's setVerified, the code is kept whatever the open
+            // conversation was opened with. An epoch made under another
+            // code stops sending; the next send or call makes one for
+            // today's keys, and a call under way goes on.
+            if self.active.as_ref().is_some_and(|e| {
+                e.peer == peer && setup::safety(&e.directory).ok().as_ref() != Some(&pin)
+            }) {
+                self.retire();
+            }
+            if let Some(open) = self.unlocked.as_mut().filter(|o| o.conversation == id) {
+                open.directory = keys.clone();
             }
             self.remember(peer, pin.clone(), &keys);
             self.locker.trust.verify(peer, &pin);
-            // Calls with the open conversation may start again.
-            if let Some(active) = self.active.as_ref().filter(|e| e.peer == peer) {
-                let active = std::sync::Arc::downgrade(active);
-                self.calls.send_if_modified(|keys| {
-                    *keys = Some(active);
-                    false
-                });
-            }
         }
         Ok(pin)
     }
+    /// Opens a conversation: for reading, and for sending when its code is
+    /// confirmed. No epoch is made here unless `Purpose::Rotate` asks for
+    /// one: the next send or call decides, as on the web. Someone else's key
+    /// arriving meanwhile makes it read the keys again rather than refuse.
     pub async fn unlock(
         &mut self,
         api: &Api,
@@ -712,12 +898,33 @@ impl Vault {
         if purpose != Purpose::Read {
             self.protect(id);
         }
+        // The account key opens once, so a typed code is proved only once.
+        let mut opened = None;
+        for _ in 0..MAX_ATTEMPTS {
+            match self
+                .open(api, [me, id, peer], code, &purpose, &mut opened)
+                .await
+            {
+                Err(MOVED) => {}
+                result => return result,
+            }
+        }
+        Err(GAVE_UP)
+    }
+    async fn open(
+        &mut self,
+        api: &Api,
+        [me, id, peer]: [&str; 3],
+        code: &str,
+        purpose: &Purpose,
+        opened: &mut Option<(Value, Account)>,
+    ) -> ResultWire<bool> {
         let keys = directory(api, id).await?;
         if keys["conversationId"] != id
             || keys["self"]["userId"] != me
             || keys["peer"]["userId"] != peer
-            || (purpose != Purpose::Read && keys["encryption"]["state"] != "on")
-            || (purpose == Purpose::Read
+            || (*purpose != Purpose::Read && keys["encryption"]["state"] != "on")
+            || (*purpose == Purpose::Read
                 && !matches!(
                     keys["encryption"]["state"].as_str(),
                     Some("off" | "requested")
@@ -735,7 +942,7 @@ impl Vault {
         // As the web: sending, a new epoch and calls need the confirmed
         // code. Reading checks each epoch against the codes confirmed here.
         let confirmed = !self.locker.trust.changed(peer, &pin);
-        if purpose == Purpose::Rotate && !confirmed {
+        if *purpose == Purpose::Rotate && !confirmed {
             return Err(CHANGED);
         }
         let account = Self::account(api).await?;
@@ -745,15 +952,21 @@ impl Vault {
             return Err(LOCKED);
         }
         self.account = Some(account);
-        let private = self
-            .account_key(api, code, &keys["self"]["accountKey"])
-            .await?;
+        let own = &keys["self"]["accountKey"];
+        let private = match opened {
+            Some((key, private)) if key == own => &*private,
+            Some(_) => return Err(LOCKED),
+            None => {
+                let private = self.account_key(api, code, own).await?;
+                &opened.insert((own.clone(), private)).1
+            }
+        };
         let previous = self.locker.trust.known(peer).to_vec();
         let codes = self.locker.trust.readable(peer);
-        if purpose == Purpose::Read || !confirmed {
-            let reading = purpose == Purpose::Read;
+        if *purpose == Purpose::Read || !confirmed {
+            let reading = *purpose == Purpose::Read;
             let mut history =
-                setup::history(api, &private, &keys, &previous, codes.as_deref()).await?;
+                setup::history(api, private, &keys, &previous, codes.as_deref()).await?;
             // An encrypted conversation opens read only, with its current
             // epoch when that code may still be read.
             if !reading
@@ -767,46 +980,61 @@ impl Vault {
                 return Err(if reading { NO_HISTORY } else { CHANGED });
             }
             if directory(api, id).await? != keys {
-                return Err(if reading { NO_HISTORY } else { LOCKED });
+                return Err(MOVED);
             }
             self.older = history;
             self.reading = Some(id.into());
             self.remember(peer, pin, &keys);
             return Ok(false);
         }
-        // As the web's decideEpoch: the current epoch when it is the
-        // conversation's, made for exactly today's keys and opens here;
-        // otherwise a new one for them. The code was confirmed above.
-        let current = (purpose != Purpose::Rotate
-            && !keys["encryption"]["currentEpochId"].is_null())
-        .then(|| Epoch::load(&private.active, keys.clone(), me, peer, id).ok())
-        .flatten();
-        let active = match current {
-            Some(epoch) => epoch,
-            None => Epoch::load(
+        // The current epoch sends when it was made for exactly today's keys
+        // and opens here. The code was confirmed above.
+        let active = if *purpose == Purpose::Rotate {
+            Some(Epoch::load(
                 &private.active,
                 setup::rotate(api, &keys).await?,
                 me,
                 peer,
                 id,
-            )?,
+            )?)
+        } else if keys["encryption"]["currentEpochId"].is_null() {
+            None
+        } else {
+            Epoch::load(&private.active, keys.clone(), me, peer, id).ok()
         };
-        self.older = setup::history(
-            api,
-            &private,
-            &active.directory,
-            &previous,
-            codes.as_deref(),
-        )
-        .await?;
-        if directory(api, id).await? != active.directory {
-            return Err(LOCKED);
+        let known = active.as_ref().map_or(&keys, |a| &a.directory);
+        let mut older = setup::history(api, private, known, &previous, codes.as_deref()).await?;
+        // One made for other keys still reads; the next send replaces it.
+        if active.is_none()
+            && keys["currentEpoch"].is_object()
+            && let Ok(current) = setup::historical(
+                private,
+                &keys,
+                &keys["currentEpoch"],
+                &previous,
+                codes.as_deref(),
+            )
+        {
+            older.insert(current.id.clone(), current);
         }
-        self.remember(peer, pin, &active.directory);
-        let active = std::sync::Arc::new(active);
-        self.calls
-            .send_replace(Some(std::sync::Arc::downgrade(&active)));
-        self.active = Some(active);
+        if directory(api, id).await? != *known {
+            return Err(MOVED);
+        }
+        let known = known.clone();
+        self.older = older;
+        self.remember(peer, pin, &known);
+        self.unlocked = Some(Unlocked {
+            conversation: id.into(),
+            me: me.into(),
+            peer: peer.into(),
+            directory: known,
+        });
+        if let Some(active) = active {
+            let active = std::sync::Arc::new(active);
+            self.calls
+                .send_replace(Some(std::sync::Arc::downgrade(&active)));
+            self.active = Some(active);
+        }
         Ok(true)
     }
     // The open conversation reads while its code may still be read here,
@@ -835,18 +1063,133 @@ impl Vault {
             message.decrypted = true;
         }
     }
-    pub fn sender(&self) -> ResultWire<std::sync::Arc<Epoch>> {
-        let epoch = self.active.clone().ok_or(LOCKED)?;
-        // As the web's send path: a kept verification must still match the
-        // code the conversation was opened with. Codes said to differ never do.
-        let changed = match self.pins.get(&epoch.peer) {
-            Some(pin) => self.locker.trust.changed(&epoch.peer, pin),
-            None => self.locker.trust.verification(&epoch.peer).is_some(),
-        };
-        if changed {
+    // As the web's send path: a kept verification must still match `pin`.
+    // Codes said to differ never do.
+    fn code_changed(&self, peer: &str, pin: Option<&String>) -> bool {
+        match pin {
+            Some(pin) => self.locker.trust.changed(peer, pin),
+            None => self.locker.trust.verification(peer).is_some(),
+        }
+    }
+    /// Whether `id` is open for sending with `peer` under a code that still
+    /// holds, checked before any file goes up.
+    pub(crate) fn ready(&self, id: &str, peer: &str) -> ResultWire<()> {
+        self.open_for(id).filter(|o| o.peer == peer).ok_or(LOCKED)?;
+        if self.code_changed(peer, self.pins.get(peer)) {
             return Err(CHANGED);
         }
-        Ok(epoch)
+        Ok(())
+    }
+    /// The epoch the next message or call goes out with, decided as the
+    /// web's decideEpoch (client.ts 615–653): the keys are read again, the
+    /// current epoch sends when it was made for exactly today's keys and
+    /// opens with the account key kept here, and otherwise a new one is made
+    /// for them. A new epoch refused because someone else's key or epoch
+    /// came first starts another round, at most four, so theirs is picked
+    /// up. Keys that no longer belong to this conversation lock it.
+    pub(crate) async fn sending(
+        &mut self,
+        api: &Api,
+        id: &str,
+        peer: &str,
+    ) -> ResultWire<std::sync::Arc<Epoch>> {
+        self.ready(id, peer)?;
+        let Some(open) = self.open_for(id) else {
+            return Err(LOCKED);
+        };
+        let (me, own) = (
+            open.me.clone(),
+            open.directory["self"]["accountKey"].clone(),
+        );
+        for _ in 0..MAX_ATTEMPTS {
+            let keys = directory(api, id).await?;
+            if keys["conversationId"] != id
+                || keys["self"]["userId"] != me.as_str()
+                || keys["peer"]["userId"] != peer
+                || keys["self"]["accountKey"] != own
+                || keys["encryption"]["state"] != "on"
+                || !self.locker.trust.bind(id, peer)
+            {
+                self.revoke(id);
+                return Err(LOCKED);
+            }
+            let pin = setup::safety(&keys)?;
+            if self.pins.get(peer) != Some(&pin) || self.code_changed(peer, Some(&pin)) {
+                return Err(CHANGED);
+            }
+            if let Some(active) = self.active.as_ref().filter(|a| a.directory == keys) {
+                return Ok(active.clone());
+            }
+            let Some(private) = self.locker.account(&own).await? else {
+                self.revoke(id);
+                return Err(LOCKED);
+            };
+            let current = (!keys["encryption"]["currentEpochId"].is_null())
+                .then(|| Epoch::load(&private.active, keys.clone(), &me, peer, id).ok())
+                .flatten();
+            let epoch = match current {
+                Some(epoch) => epoch,
+                None => match setup::rotate(api, &keys).await {
+                    Ok(made) => Epoch::load(&private.active, made, &me, peer, id)?,
+                    Err(MOVED) => continue,
+                    Err(error) => return Err(error),
+                },
+            };
+            return Ok(self.adopt(epoch));
+        }
+        Err(GAVE_UP)
+    }
+    // The epoch sends from now on; the one before stays readable.
+    fn adopt(&mut self, epoch: Epoch) -> std::sync::Arc<Epoch> {
+        if let Some(old) = self.active.take()
+            && old.id != epoch.id
+        {
+            self.older.insert(old.id.clone(), old.reading());
+        }
+        if let Some(open) = self.unlocked.as_mut() {
+            open.directory = epoch.directory.clone();
+        }
+        let epoch = std::sync::Arc::new(epoch);
+        let weak = std::sync::Arc::downgrade(&epoch);
+        // Unannounced: a transfer or call under way keeps its own key.
+        self.calls.send_if_modified(|keys| {
+            *keys = Some(weak);
+            false
+        });
+        self.active = Some(epoch.clone());
+        epoch
+    }
+    /// Encrypts and posts one message as the web's send (client.ts
+    /// 1162–1212): each round decides the epoch and posts with the same
+    /// client message id; a refusal because the epoch is no longer current
+    /// or no longer covers every key, after a key event this device missed,
+    /// starts another round, at most four. A lost answer is posted again,
+    /// twice at most and without counting the round, so the server takes it
+    /// as the same message.
+    pub(crate) async fn post(
+        &mut self,
+        api: &Api,
+        [id, peer, text, key]: [&str; 4],
+        outgoing: &mut Outgoing,
+    ) -> ResultWire<Message> {
+        let url = format!("{}/api/social/conversations/{id}/messages", api.origin);
+        let (mut rounds, mut lost) = (0, 0);
+        while rounds < MAX_ATTEMPTS {
+            let epoch = self.sending(api, id, peer).await?;
+            let payload = outgoing.seal(&epoch, text)?;
+            let request = api.session(api.client.post(&url)).json(&json!({
+                "encrypted": payload,
+                "clientMessageId": key,
+                "attachmentIds": outgoing.ids(),
+            }));
+            match coded(request, &SEND_CODES).await {
+                Ok(Some(message)) => return Ok(message),
+                Ok(None) => rounds += 1,
+                Err(NETWORK) if lost < NETWORK_RETRIES => lost += 1,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(GAVE_UP)
     }
     // A transfer must not outlive a lock or use a replacement key, even
     // when the user unlocks the same conversation again.
@@ -864,42 +1207,6 @@ impl Vault {
         }
     }
 }
-impl Epoch {
-    pub(crate) async fn validate(&self, api: &Api, id: &str, peer: &str) -> ResultWire<()> {
-        if self.conversation != id
-            || self.peer != peer
-            || directory(api, id).await? != self.directory
-        {
-            return Err(LOCKED);
-        }
-        Ok(())
-    }
-    pub async fn seal(
-        &self,
-        api: &Api,
-        id: &str,
-        peer: &str,
-        text: &str,
-        paths: Vec<std::path::PathBuf>,
-    ) -> ResultWire<(Value, Vec<String>)> {
-        if paths.len() > crate::social::MAX_ATTACHMENTS {
-            return Err(INVALID);
-        }
-        self.validate(api, id, peer).await?;
-        let mut files = vec![];
-        for path in paths {
-            files.push(files::upload(api, path).await?);
-            if directory(api, id).await? != self.directory {
-                return Err(LOCKED);
-            }
-        }
-        Ok((
-            self.encrypt(text, &files)?,
-            files.iter().map(|f| f.id().to_owned()).collect(),
-        ))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -930,11 +1237,7 @@ mod tests {
             if history {
                 vault.reading = Some("dm".into());
             } else {
-                let current = std::sync::Arc::new(epoch());
-                vault
-                    .calls
-                    .send_replace(Some(std::sync::Arc::downgrade(&current)));
-                vault.active = Some(current);
+                vault.open_with(epoch());
             }
             vault.older.insert("previous".into(), epoch());
             let mut calls = vault.calls.subscribe();
@@ -949,12 +1252,28 @@ mod tests {
             assert_eq!(ready.await, Err(LOCKED));
             assert_eq!(running.await, Err(LOCKED));
             assert!(vault.reading.is_none() && vault.older.is_empty());
-            assert!(vault.sender().is_err() && !vault.plain("dm"));
+            assert!(vault.ready("dm", "peer").is_err() && !vault.plain("dm"));
         }
     }
 
-    #[test]
-    fn only_a_remote_key_change_locks_the_active_epoch() {
+    // A server that is not there: each read of the keys fails at once.
+    fn offline() -> Api {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        Api {
+            origin: format!("http://127.0.0.1:{port}"),
+            cookie: "mock=only".parse().unwrap(),
+            server: "srv".into(),
+            client: reqwest::Client::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn key_events_lock_only_what_cannot_be_followed() {
+        let api = offline();
         for name in [
             "DirectEncryptionEpochCreated",
             "DirectEncryptionKeysChanged",
@@ -969,44 +1288,41 @@ mod tests {
                 directory: json!({"encryption":{"state":"on","currentEpochId":"now"}}),
             };
             let mut vault = Vault::default();
-            let current = std::sync::Arc::new(epoch());
-            vault
-                .calls
-                .send_replace(Some(std::sync::Arc::downgrade(&current)));
-            vault.active = Some(current);
+            vault.open_with(epoch());
             vault.older.insert("previous".into(), epoch());
             vault.pins.insert("peer".into(), "pin".into());
             let calls = vault.calls.subscribe();
-            assert!(
-                vault
-                    .changed(
-                        "DirectEncryptionKeysChanged",
-                        &json!({"conversationId":"other"})
-                    )
-                    .is_none()
-            );
+            let other = json!({"conversationId":"other"});
+            let event = vault.changed(&api, "DirectEncryptionKeysChanged", &other);
+            assert!(event.await.is_none());
             assert!(vault.plain("other"));
-            assert!(
-                vault
-                    .changed(
-                        "DirectEncryptionEpochCreated",
-                        &json!({"conversationId":"dm","epoch":{"id":"now"}})
-                    )
-                    .is_none()
-            );
+            // The echo of an epoch this device made, or one it holds.
+            for known in ["now", "previous"] {
+                let echo = json!({"conversationId":"dm","epoch":{"id":known}});
+                let event = vault.changed(&api, "DirectEncryptionEpochCreated", &echo);
+                assert!(event.await.is_none());
+            }
             assert!(!calls.has_changed().unwrap());
+            // Here a new epoch does not open, the keys cannot be read again
+            // and the switch moved: each locks.
             let mut event = json!({"conversationId":"dm"});
             if name == "DirectEncryptionEpochCreated" {
                 event["epoch"] = json!({"id":"next"});
             }
-            let Some(crate::social::View::Changed(id, state)) = vault.changed(name, &event) else {
+            let Some(crate::social::View::Changed(id, state)) =
+                vault.changed(&api, name, &event).await
+            else {
                 panic!()
             };
             assert_eq!(id, "dm");
             if name != "DirectEncryptionChanged" {
                 assert_eq!(
                     state.unwrap().current_epoch_id.as_deref(),
-                    (name == "DirectEncryptionEpochCreated").then_some("next")
+                    Some(if name == "DirectEncryptionEpochCreated" {
+                        "next"
+                    } else {
+                        "now"
+                    })
                 );
             }
             assert!(calls.has_changed().unwrap() && calls.borrow().is_none());
@@ -1052,5 +1368,45 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+impl Vault {
+    /// Opens `epoch`'s conversation for sending, as an unlock does.
+    pub(crate) fn open_with(&mut self, epoch: Epoch) {
+        if let Ok(pin) = setup::safety(&epoch.directory) {
+            self.pins.insert(epoch.peer.clone(), pin);
+        }
+        self.unlocked = Some(Unlocked {
+            conversation: epoch.conversation.clone(),
+            me: epoch.me.clone(),
+            peer: epoch.peer.clone(),
+            directory: epoch.directory.clone(),
+        });
+        let epoch = std::sync::Arc::new(epoch);
+        self.calls
+            .send_replace(Some(std::sync::Arc::downgrade(&epoch)));
+        self.active = Some(epoch);
+    }
+}
+
+#[cfg(test)]
+impl Epoch {
+    /// An epoch with a fixed key, as if opened from `directory`'s current one.
+    pub(crate) fn sample(conversation: &str, me: &str, peer: &str, directory: Value) -> Self {
+        Self {
+            conversation: conversation.into(),
+            me: me.into(),
+            peer: peer.into(),
+            id: directory["currentEpoch"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
+            key: Zeroizing::new(vec![7; 32]),
+            directory,
+        }
+    }
+}
+
+#[cfg(test)]
+mod epoch_tests;
 #[cfg(test)]
 mod retry_tests;

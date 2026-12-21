@@ -733,15 +733,38 @@ impl Controller {
     }
 }
 type CallKeys = watch::Receiver<Option<std::sync::Weak<crate::e2ee::Epoch>>>;
-pub(super) async fn serve(api: Arc<Api>, rx: Receiver, out: &Output, keys: CallKeys) {
+type KeyRequests = tokio::sync::mpsc::Sender<crate::e2ee::CallKeys>;
+pub(super) async fn serve(
+    api: Arc<Api>,
+    rx: Receiver,
+    out: &Output,
+    keys: CallKeys,
+    requests: KeyRequests,
+) {
     let prefs = async {
         let account = board::Account::load(&api).await;
         out.emit(Event::Voice(Update::Account(Box::new(account))))
             .await;
     };
-    tokio::join!(prefs, run_calls(api.clone(), rx, out, keys));
+    tokio::join!(prefs, run_calls(api.clone(), rx, out, keys, requests));
 }
-async fn run_calls(api: Arc<Api>, mut rx: Receiver, out: &Output, mut keys: CallKeys) {
+// The epoch an encrypted direct call starts with, decided by the chat task
+// as for the next message.
+async fn call_keys(requests: &KeyRequests, target: &Target) -> ResultWire<Arc<crate::e2ee::Epoch>> {
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    requests
+        .send((target.id.clone(), target.peer_id.clone(), reply))
+        .await
+        .map_err(|_| LOST)?;
+    answer.await.map_err(|_| LOST)?
+}
+async fn run_calls(
+    api: Arc<Api>,
+    mut rx: Receiver,
+    out: &Output,
+    mut keys: CallKeys,
+    requests: KeyRequests,
+) {
     loop {
         let next = rx.borrow_and_update().clone();
         let Some(target) = next else {
@@ -751,13 +774,8 @@ async fn run_calls(api: Arc<Api>, mut rx: Receiver, out: &Output, mut keys: Call
             continue;
         };
         let generation = target.generation;
-        let epoch = if target.direct {
-            keys.borrow_and_update()
-                .as_ref()
-                .and_then(std::sync::Weak::upgrade)
-        } else {
-            None
-        };
+        // A lock from here on ends the call, even before its keys arrive.
+        keys.mark_unchanged();
         let mut settings = rx.clone();
         let cancel = async {
             while rx.changed().await.is_ok() {
@@ -777,7 +795,7 @@ async fn run_calls(api: Arc<Api>, mut rx: Receiver, out: &Output, mut keys: Call
                 tokio::select!{
                     biased;
                     _=keys.changed(), if target.encrypted=>Err(LOST),
-                    value=join(&api,&target,&mut settings,out,epoch)=>value,
+                    value=join(&api,&target,&mut settings,out,&requests)=>value,
                 }
             }=> {
                 out.emit(Event::Voice(Update::Failed(generation,result.err().unwrap_or(LOST)))).await;
@@ -967,14 +985,14 @@ async fn join(
     target: &Target,
     settings: &mut Receiver,
     out: &Output,
-    epoch: Option<Arc<crate::e2ee::Epoch>>,
+    requests: &KeyRequests,
 ) -> ResultWire<()> {
     let (mut link, crypto) = timeout(Duration::from_secs(20), async {
         let mut link = Link {
             api: api.clone(),
             board: Default::default(),
             deaf: target.deaf,
-            epoch_id: epoch.as_ref().map(|e| e.id().to_owned()),
+            epoch_id: None,
             ws: socket::open(api).await?,
             direct: target.direct,
             encrypted: target.encrypted,
@@ -988,13 +1006,17 @@ async fn join(
         if link.read().await?["type"] != "ready" {
             return Err(INVALID);
         }
-        let crypto = match (target.direct, target.encrypted, epoch) {
-            (true, true, Some(epoch)) => Some(epoch.call(api, &target.id, &target.peer_id).await?),
-            (true, false, None) => {
+        let crypto = match (target.direct, target.encrypted) {
+            (true, true) => {
+                let epoch = call_keys(requests, target).await?;
+                link.epoch_id = Some(epoch.id().to_owned());
+                Some(epoch.call(api, &target.id, &target.peer_id).await?)
+            }
+            (true, false) => {
                 crate::social::plain_call(api, &target.id, &target.peer_id).await?;
                 None
             }
-            (false, false, _) => None,
+            (false, false) => None,
             _ => return Err(CONNECT),
         };
         if let Some(session) = &crypto {

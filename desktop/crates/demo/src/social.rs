@@ -2099,6 +2099,10 @@ impl ChatScene {
             // The code is compared before any key opens it.
             p.changed = true;
             p.notice = language::worker_message(msg);
+        } else if msg == stellarr_client::encryption::GAVE_UP {
+            // Keys kept arriving from elsewhere: the kept key is fine and
+            // the next press tries again, so no card asks for the code.
+            p.notice = language::worker_message(msg);
         } else if why == Kept::Ask {
             // The card asks for the code, with any other refusal in it.
             p.keyless |= msg == NO_KEPT_KEY;

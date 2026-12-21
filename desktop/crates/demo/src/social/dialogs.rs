@@ -926,6 +926,18 @@ mod tests {
         scene.social_result(View::Error("x"));
         assert!(matches!(scene.social.security, Some(Security::Unlock)));
         assert_eq!(scene.social.notice, language::worker_message("x"));
+        // Keys that kept arriving from elsewhere are said, and no card asks
+        // for a code that would not help.
+        let gave_up = stellarr_client::encryption::GAVE_UP;
+        let mut scene = kept(960, 640);
+        assert!(tried(&mut scene));
+        scene.social_result(View::Error(gave_up));
+        scene.take_action();
+        press(&mut scene, Button::Unlock);
+        assert!(tried(&mut scene));
+        scene.social_result(View::Error(gave_up));
+        assert!(scene.social.security.is_none() && !scene.social.keyless);
+        assert_eq!(scene.social.notice, language::worker_message(gave_up));
         // A device without a kept key shows a code kept as differing at once.
         let mut scene = locked(960, 640);
         scene.social_result(View::Verification("maja".into(), Verification::Differs));
