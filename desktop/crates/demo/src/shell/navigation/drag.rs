@@ -419,7 +419,6 @@ impl ChatScene {
     }
 
     pub(crate) fn rail_drag(&mut self, e: &Event, now: u64) -> bool {
-        self.rail_note_input(e);
         if self.channel_menu_event(e) || self.launcher_event(e) {
             return true;
         }

@@ -1,0 +1,644 @@
+//! The web's shared controls, `@stellarr/ui` on this app's tokens, painted
+//! in one place: buttons, switches, checkboxes, joined pills, the box of a
+//! text field, the way out of a dialog and the ring keyboard focus draws.
+//!
+//! A scene asks for a [`Kit`] with [`ChatScene::kit`]: where the control
+//! stands, which sets the button's shape and type as the web's scopes do,
+//! and the flat colour under it, which what fades or washes is mixed with.
+//! It lays the control out with the sizes given here and paints it in the
+//! [`State`] its own input handling found.
+use super::*;
+use crate::appearance::{Tones, blend};
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{BASE, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
+use stellarr_ui::text::{Face, baseline, centred, centred_in};
+#[allow(dead_code, reason = "the panes with a list of choices take it next")]
+mod select;
+#[allow(dead_code, reason = "the voice and wallpaper panes take it next")]
+mod slider;
+#[cfg(test)]
+mod tests;
+#[allow(dead_code, reason = "the panes with a disabled control take it next")]
+mod tip;
+#[allow(unused_imports, reason = "as the modules above")]
+pub(crate) use {
+    select::{Choice, Pick, Select, Spot, select_height},
+    slider::Range,
+};
+
+/// Whose button tokens apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// The room, the rail and anything else without tokens of its own: a
+    /// full pill, 13/600, filled with the pressed surface.
+    Room,
+    /// `.sv`: a settings sheet, 13/550 on corners of 8 px.
+    Sheet,
+    /// The create-server steps: the sheet's, at 14 px.
+    Steps,
+    /// `ConfirmDialog` and `CreateDialog`: as the steps, and an answer that
+    /// cannot be given yet is neutral rather than a dimmed accent or red.
+    Dialog,
+    /// `AuthControls`: the account screens and the steps that confirm who
+    /// someone is, 44 px high at 15 px.
+    Auth,
+}
+
+/// The button's variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    Primary,
+    /// `secondary`: a filled neutral.
+    Plain,
+    /// `quiet`: bare until pointed at.
+    Quiet,
+    /// `danger`: outlined.
+    Danger,
+    /// `danger-solid`: the answer that destroys.
+    Destroy,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Button<'a> {
+    pub look: Look,
+    pub label: &'a str,
+    /// An icon before the label and its size, or alone without one.
+    pub icon: Option<(&'a str, u32)>,
+    /// `size="sm"`.
+    pub small: bool,
+    /// What it does is running: a spinner turns in the icon's place.
+    pub busy: bool,
+}
+impl<'a> Button<'a> {
+    pub fn new(look: Look, label: &'a str) -> Self {
+        Self {
+            look,
+            label,
+            icon: None,
+            small: false,
+            busy: false,
+        }
+    }
+    pub fn small(self) -> Self {
+        Self {
+            small: true,
+            ..self
+        }
+    }
+    #[allow(dead_code, reason = "the panes that wait for the server take it next")]
+    pub fn busy(self, busy: bool) -> Self {
+        Self { busy, ..self }
+    }
+    pub fn icon(self, name: &'a str, size: u32) -> Self {
+        Self {
+            icon: Some((name, size)),
+            ..self
+        }
+    }
+    /// The icon and its size; a spinner has no name.
+    fn lead(&self) -> Option<(Option<&'a str>, u32)> {
+        if self.busy {
+            return Some((None, self.icon.map_or(14, |(_, size)| size)));
+        }
+        self.icon.map(|(name, size)| (Some(name), size))
+    }
+    /// The solid edge it stands on. Tools and outlined buttons stay flat.
+    fn edge(&self) -> i32 {
+        match self.look {
+            Look::Quiet | Look::Danger => 0,
+            _ if self.label.is_empty() => 0,
+            _ if self.small => 2,
+            _ => 3,
+        }
+    }
+}
+
+/// What is happening to a control.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct State {
+    /// The pointer is on it.
+    pub hot: bool,
+    /// The press that began on it is still held.
+    pub down: bool,
+    /// It has the keyboard: see [`ChatScene::keyed`].
+    pub focus: bool,
+    /// It cannot be used.
+    pub off: bool,
+}
+
+impl Place {
+    fn face(self, look: Look) -> Face {
+        match (self, look) {
+            (Place::Room, _) => Face::new(13, 600),
+            (Place::Sheet, _) => Face::new(13, 550),
+            (Place::Steps | Place::Dialog, _) => Face::new(14, 550),
+            (Place::Auth, Look::Primary) => Face::new(15, 600),
+            (Place::Auth, _) => Face::new(15, 500),
+        }
+    }
+    fn radius(self, r: Rect) -> u32 {
+        match self {
+            Place::Room => r.height / 2,
+            Place::Auth => 10,
+            _ => 8,
+        }
+    }
+    fn gap(self) -> u32 {
+        if self == Place::Auth { 9 } else { 7 }
+    }
+    /// A button's height. The edge hangs below, outside it.
+    pub fn height(self, b: &Button) -> u32 {
+        match (self, b.small) {
+            (Place::Auth, _) => 44,
+            (_, true) => 32,
+            (_, false) => 36,
+        }
+    }
+    /// The width of a button as wide as its words.
+    pub fn width(self, b: &Button) -> u32 {
+        let pad = match (self, b.small) {
+            (Place::Room, false) => 18,
+            (Place::Sheet, true) => 12,
+            (_, true) => 14,
+            (_, false) => 16,
+        };
+        // Every variant but the main and the quiet one has a border, drawn
+        // or not, that takes up room.
+        let bare = self == Place::Auth || matches!(b.look, Look::Primary | Look::Quiet);
+        let line = 2 * u32::from(!bare);
+        self.content(b) + 2 * pad + line
+    }
+    fn content(self, b: &Button) -> u32 {
+        let words = if b.label.is_empty() {
+            0
+        } else {
+            self.face(b.look).width(b.label)
+        };
+        let icon = b.lead().map_or(0, |(_, size)| size);
+        icon + words + if icon > 0 && words > 0 { self.gap() } else { 0 }
+    }
+}
+
+/// The colours the controls of one place are painted with.
+pub(crate) struct Kit<'a> {
+    colors: &'a [Color; 16],
+    tones: &'a Tones,
+    /// `color-scheme`, which the browser's own controls follow.
+    light: bool,
+    place: Place,
+    ground: Color,
+}
+
+/// `top`, `share` out of 100 opaque, over `below`.
+fn wash(below: Color, top: Color, share: u32) -> Color {
+    let f = |a: u8, b: u8| ((u32::from(a) * (100 - share) + u32::from(b) * share + 50) / 100) as u8;
+    Color::rgb(f(below.r, top.r), f(below.g, top.g), f(below.b, top.b))
+}
+/// A see-through colour over an opaque one.
+fn over(below: Color, top: Color) -> Color {
+    let a = u32::from(top.a);
+    let f = |x: u8, y: u8| ((u32::from(x) * (255 - a) + u32::from(y) * a + 127) / 255) as u8;
+    Color::rgb(f(below.r, top.r), f(below.g, top.g), f(below.b, top.b))
+}
+/// `c` with an alpha of its own, where what is below shows through.
+fn glass(c: Color, a: u8) -> Color {
+    Color::rgba(c.r, c.g, c.b, a)
+}
+fn foot(r: Rect) -> i32 {
+    r.y + r.height as i32
+}
+fn grown(r: Rect, by: u32) -> Rect {
+    Rect::new(
+        r.x - by as i32,
+        r.y - by as i32,
+        r.width + 2 * by,
+        r.height + 2 * by,
+    )
+}
+
+/// How a button is painted, before it fades.
+struct Coat {
+    fill: Option<Color>,
+    line: Option<Color>,
+    ink: Color,
+    edge: Color,
+}
+
+impl<'a> Kit<'a> {
+    /// In the default theme's dark scheme, for a screen that is there before
+    /// anyone's own theme is.
+    #[allow(dead_code, reason = "the account screens take their controls next")]
+    pub fn fresh(place: Place, ground: Color) -> Kit<'static> {
+        let (colors, tones) = crate::appearance::first();
+        Kit::of(colors, tones, false, place, ground)
+    }
+    fn of(
+        colors: &'a [Color; 16],
+        tones: &'a Tones,
+        light: bool,
+        place: Place,
+        ground: Color,
+    ) -> Self {
+        let slot = ground.role_slot();
+        Self {
+            colors,
+            tones,
+            light,
+            place,
+            ground: slot.map_or(ground, |i| colors[usize::from(i)]),
+        }
+    }
+    pub fn place(&self) -> Place {
+        self.place
+    }
+    /// A palette role as this theme paints it.
+    fn real(&self, c: Color) -> Color {
+        c.role_slot().map_or(c, |i| self.colors[usize::from(i)])
+    }
+    fn coat(&self, b: &Button, hot: bool, off: bool) -> Coat {
+        let t = self.tones;
+        let (ink, auth) = (self.real(INK), self.place == Place::Auth);
+        let sheet = !auth && self.place != Place::Room;
+        // `.sv` washes with the text, the rest of the app with a surface.
+        let filled = |hot: bool| match (sheet, hot) {
+            (true, false) => wash(self.ground, ink, 8),
+            (true, true) => wash(self.ground, ink, 13),
+            (false, false) => t.surface_active,
+            (false, true) => blend(t.surface_active, 86, ink),
+        };
+        let bare = Coat {
+            fill: None,
+            line: None,
+            ink,
+            edge: t.neutral_edge,
+        };
+        if off && self.place == Place::Dialog && matches!(b.look, Look::Primary | Look::Destroy) {
+            return Coat {
+                fill: Some(filled(false)),
+                ink: self.real(DIM),
+                ..bare
+            };
+        }
+        match b.look {
+            Look::Primary => Coat {
+                fill: Some(if hot {
+                    t.accent_hover
+                } else {
+                    self.real(BRAND)
+                }),
+                ink: self.real(ON_BRAND),
+                edge: if off { t.neutral_edge } else { t.accent_edge },
+                ..bare
+            },
+            Look::Plain if auth => Coat {
+                fill: Some(self.real(if hot { OVER } else { PANEL })),
+                line: Some(self.real(LINE)),
+                ..bare
+            },
+            Look::Plain => Coat {
+                fill: Some(filled(hot)),
+                ..bare
+            },
+            Look::Quiet => Coat {
+                fill: hot.then(|| {
+                    if sheet {
+                        wash(self.ground, ink, 8)
+                    } else {
+                        self.real(OVER)
+                    }
+                }),
+                ink: match (hot, sheet) {
+                    (true, _) => ink,
+                    (false, true) => self.real(BODY),
+                    (false, false) => self.real(DIM),
+                },
+                ..bare
+            },
+            Look::Danger => Coat {
+                fill: hot.then(|| over(self.ground, t.danger_soft)),
+                line: Some(t.danger_line),
+                ink: self.real(RED),
+                ..bare
+            },
+            Look::Destroy => Coat {
+                fill: Some(if hot {
+                    blend(t.danger_line, 86, WHITE)
+                } else {
+                    t.danger_line
+                }),
+                ink: WHITE,
+                edge: if off { t.neutral_edge } else { t.danger_edge },
+                ..bare
+            },
+        }
+    }
+    /// How opaque a button that cannot be used is, out of 100.
+    fn faded(&self, look: Look) -> u32 {
+        match (self.place, look) {
+            (Place::Dialog, Look::Primary | Look::Destroy) => 100,
+            (Place::Room, Look::Plain) => 40,
+            (Place::Room, _) => 100,
+            (Place::Auth, _) => 65,
+            _ => 45,
+        }
+    }
+    /// A button filling `r`: its face on the solid edge, which hangs up to
+    /// 3 px below `r`, and sunk onto it while held down.
+    pub fn button(&self, s: &mut Surface, r: Rect, b: &Button, at: State) {
+        let hot = at.hot && !at.off;
+        let mut coat = self.coat(b, hot, at.off);
+        if at.off {
+            let keep = self.faded(b.look);
+            let fade = |c| wash(self.ground, c, keep);
+            coat = Coat {
+                fill: coat.fill.map(fade),
+                line: coat.line.map(fade),
+                ink: fade(coat.ink),
+                edge: fade(coat.edge),
+            };
+        }
+        let (edge, sunk) = (b.edge(), hot && at.down);
+        let radius = self.radius(r, b);
+        let id = (r.x, r.y, r.width, b.label);
+        let fast = if self.place == Place::Auth {
+            Timing::new(100, STANDARD)
+        } else {
+            FAST
+        };
+        let fill = s.ease("button fill", id, coat.fill.unwrap_or_default(), FAST);
+        let line = s.ease("button line", id, coat.line.unwrap_or_default(), FAST);
+        let ink = s.ease("button ink", id, coat.ink, FAST);
+        let sink = if sunk { edge as f32 } else { 0. };
+        let sink = s.ease("button sink", id, sink, fast).round() as i32;
+        let face = Rect::new(r.x, r.y + sink, r.width, r.height);
+        if sink < edge {
+            let under = Rect::new(r.x, r.y + edge, r.width, r.height);
+            s.rounded(under, radius, coat.edge);
+        }
+        s.rounded(face, radius, fill);
+        s.border(face, radius, 1, line);
+        self.words(s, face, b, ink);
+        if at.focus && !at.off {
+            let own = (self.place == Place::Auth).then_some(BRAND);
+            self.outline(s, face, radius, own.unwrap_or(self.tones.accent_quiet));
+        }
+    }
+    fn radius(&self, r: Rect, b: &Button) -> u32 {
+        // An icon alone is a tool, cornered whatever the place.
+        if b.label.is_empty() {
+            6
+        } else {
+            self.place.radius(r)
+        }
+    }
+    /// The icon and the label, centred together.
+    fn words(&self, s: &mut Surface, r: Rect, b: &Button, ink: Color) {
+        let face = self.place.face(b.look);
+        let wide = self.place.content(b) as i32;
+        // A label too long for its button ends 8 px inside it.
+        let least = if b.label.is_empty() { 0 } else { 16 };
+        let mut x = r.x + (r.width as i32 - wide).max(least) / 2;
+        s.with_clip(r, |s| {
+            if let Some((name, size)) = b.lead() {
+                let y = r.y + (r.height as i32 - size as i32) / 2;
+                match name {
+                    Some(name) => icon(s, name, x, y, size, ink),
+                    None => spinner(s, Rect::new(x, y, size, size), ink),
+                }
+                x += (size + self.place.gap()) as i32;
+            }
+            if !b.label.is_empty() {
+                let room = (r.x + r.width as i32 - 8 - x).max(0) as u32;
+                let y = r.y + centred(face.size(), r.height);
+                let label = crate::shell::ellipsize_face(b.label, face, room);
+                face.draw(s, x, y, &label, ink);
+            }
+        });
+    }
+    /// `:focus-visible`: 2 px of the quiet accent, 2 px off the control,
+    /// whose own corners are `radius`.
+    pub fn ring(&self, s: &mut Surface, r: Rect, radius: u32) {
+        self.outline(s, r, radius, self.tones.accent_quiet);
+    }
+    fn outline(&self, s: &mut Surface, r: Rect, radius: u32, color: Color) {
+        s.border(grown(r, 4), radius + 4, 2, color);
+    }
+    /// The way out of a dialog: a bare 20 px cross on a tile of 36 px, or
+    /// 44 on a phone, that shows only under the pointer.
+    pub fn cross(&self, s: &mut Surface, r: Rect, at: State) {
+        let hot = at.hot && !at.off;
+        let tile = if hot { OVER } else { Color::default() };
+        let tile = s.ease("cross tile", (r.x, r.y), tile, FAST);
+        s.rounded(r, 10, tile);
+        let ink = match (at.off, hot) {
+            (true, _) => wash(self.ground, self.real(DIM), 40),
+            (_, true) => INK,
+            _ => DIM,
+        };
+        let ink = s.ease("cross ink", (r.x, r.y), ink, FAST);
+        let (x, y) = (r.width as i32 - 20, r.height as i32 - 20);
+        icon(s, "x", r.x + x / 2, r.y + y / 2, 20, ink);
+        if at.focus {
+            self.ring(s, r, 10);
+        }
+    }
+    /// A 44 × 26 switch at `r`'s top left. One that cannot be changed looks
+    /// the same, and nothing about it moves under the pointer.
+    pub fn switch(&self, s: &mut Surface, r: Rect, on: bool, at: State) {
+        let r = Rect::new(r.x, r.y, SWITCH.0, SWITCH.1);
+        let (fill, line, knob, x) = if on {
+            (BRAND, BRAND, ON_BRAND, 21)
+        } else {
+            (OVER, LINE, DIM, 3)
+        };
+        let id = (r.x, r.y);
+        let fill = s.ease("switch fill", id, fill, FAST);
+        let line = s.ease("switch line", id, line, FAST);
+        let knob = s.ease("switch knob", id, knob, FAST);
+        let x = s.ease("switch knob x", id, x as f32, BASE).round() as i32;
+        s.rounded(r, SWITCH.1 / 2, fill);
+        s.border(r, SWITCH.1 / 2, 1, line);
+        s.rounded(Rect::new(r.x + x, r.y + 3, 20, 20), 10, knob);
+        if at.focus {
+            self.ring(s, r, SWITCH.1 / 2);
+        }
+    }
+    /// The browser's checkbox with the accent as its colour, filling `r`.
+    pub fn check(&self, s: &mut Surface, r: Rect, on: bool, at: State) {
+        let (fill, line) = match (self.light, at.hot) {
+            (true, false) => (WHITE, rgb(118, 118, 118)),
+            (true, true) => (WHITE, rgb(79, 79, 79)),
+            (false, false) => (rgb(59, 59, 59), rgb(133, 133, 133)),
+            (false, true) => (rgb(59, 59, 59), rgb(172, 172, 172)),
+        };
+        if on {
+            s.rounded(r, 3, BRAND);
+            let size = r.width.saturating_sub(4);
+            icon(s, "check", r.x + 2, r.y + 2, size, ON_BRAND);
+        } else {
+            s.rounded(r, 3, fill);
+            s.border(r, 3, 1, line);
+        }
+        if at.focus {
+            self.ring(s, r, 3);
+        }
+    }
+    /// The box of a text field, empty: the caller paints the text, 14 px in.
+    /// `at.focus` is that it has the caret, however it got it.
+    pub fn field(&self, s: &mut Surface, r: Rect, well: Well, at: State, refused: bool) {
+        s.rounded(r, 10, FIELD);
+        let glows = matches!(well, Well::Step | Well::Auth);
+        let line = match (refused, at.focus, well) {
+            (true, ..) => self.tones.danger_line,
+            (_, true, Well::Joined) => self.tones.accent_quiet,
+            (_, true, _) if glows => self.real(BRAND),
+            (_, _, Well::Auth) if at.hot => self.tones.line_strong,
+            _ if glows => self.real(LINE),
+            _ => self.tones.line_subtle,
+        };
+        let line = if well == Well::Auth {
+            s.ease("field line", (r.x, r.y), line, FAST)
+        } else {
+            line
+        };
+        s.border(r, 10, 1, line);
+        if well == Well::Auth && (at.focus || refused) {
+            // The line is 1.5 px there.
+            let inner = Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
+            s.border(inner, 9, 1, wash(self.real(FIELD), self.real(line), 50));
+        }
+        if glows && (at.focus || refused && well == Well::Step) {
+            let glow = match (refused, well) {
+                (true, Well::Step) => over(self.ground, self.tones.danger_soft),
+                (_, Well::Auth) => SOFT,
+                _ => wash(self.ground, self.real(BRAND), 14),
+            };
+            s.border(grown(r, 3), 13, 3, glow);
+        } else if at.focus && well == Well::Set {
+            self.ring(s, r, 10);
+        }
+    }
+    /// `.sv-save`: the bar that floats at a sheet's foot while something in
+    /// it is unsaved, its line red once it holds the sheet open.
+    pub fn bar(&self, s: &mut Surface, r: Rect, blocked: bool) {
+        s.shadow(r, 14, 4, 14, self.tones.elev_pop);
+        s.rounded(r, 14, self.tones.surface_pop);
+        s.border(r, 14, 1, if blocked { RED } else { LINE });
+    }
+    /// The track of a joined pill, `variant="pill"`; its cells come from
+    /// [`cells`].
+    pub fn track(&self, s: &mut Surface, r: Rect) {
+        s.rounded(r, r.height / 2, FIELD);
+        s.border(r, r.height / 2, 1, self.tones.line_subtle);
+    }
+    /// One choice of a joined pill. `own` replaces the chosen one's colours,
+    /// for a choice that means yes or no.
+    pub fn cell(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        label: &str,
+        on: bool,
+        own: Option<(Color, Color)>,
+        at: State,
+    ) {
+        let hot = at.hot && !at.off;
+        let (fill, ink) = match (on, hot, own) {
+            (true, _, Some((fill, ink))) => (Some(over(self.real(FIELD), fill)), ink),
+            (true, ..) | (_, true, _) => (Some(self.tones.surface_pop), INK),
+            _ => (None, DIM),
+        };
+        let id = (r.x, r.y, label);
+        let fill = s.ease("cell fill", id, fill.unwrap_or_default(), FAST);
+        s.rounded(r, r.height / 2, fill);
+        let face = Face::new(12, 600);
+        let x = r.x + (r.width as i32 - face.width(label) as i32).max(0) / 2;
+        let ink = if at.off {
+            wash(self.real(FIELD), self.real(ink), 50)
+        } else {
+            ink
+        };
+        let ink = s.ease("cell ink", id, ink, FAST);
+        let end = r.x + r.width as i32;
+        view::label_face(s, x, r.y + centred(12, r.height), end, label, face, ink);
+        if at.focus {
+            self.ring(s, r, r.height / 2);
+        }
+    }
+}
+
+/// The open ring that turns while something runs, filling `r`: 14 px in a
+/// button. Drawing it keeps the window drawing.
+pub(crate) fn spinner(s: &mut Surface, r: Rect, ink: Color) {
+    const TURN: Keyframes<f32> =
+        Keyframes::new(1000, Curve::Linear, 0., &[(0., 0.), (1., 360.)]).forever();
+    let turn = s.play("spinner", (r.x, r.y), &TURN);
+    s.group(Pose::REST.turned(turn), r, |s| {
+        // 19 of its 24 parts wide, open from one o'clock to three.
+        let inset = (r.width * 5 / 48) as i32;
+        let ring = Rect::new(
+            r.x + inset,
+            r.y + inset,
+            r.width - 2 * inset as u32,
+            r.height - 2 * inset as u32,
+        );
+        let thick = (r.width * 3 / 48).max(1);
+        let (gap, low) = (
+            r.x + r.width as i32 * 7 / 10,
+            r.y + r.height as i32 * 7 / 16,
+        );
+        let right = (r.x + r.width as i32 - gap) as u32;
+        let left = Rect::new(r.x, r.y, r.width - right, r.height);
+        let under = Rect::new(gap, low, right, (foot(r) - low) as u32);
+        for part in [left, under] {
+            s.with_clip(part, |s| s.border(ring, ring.width / 2, thick, ink));
+        }
+    });
+}
+
+/// `.ui-switch`.
+pub(crate) const SWITCH: (u32, u32) = (44, 26);
+
+/// Which of the web's text fields a box stands for: they differ in how they
+/// show the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Well {
+    /// `.set-input`: the ring around it.
+    Set,
+    /// `.dlg-field`, `.inv-field`: a box that holds a button beside the
+    /// text, whose line turns to the quiet accent.
+    Joined,
+    /// The create-server steps: the line in the accent and a soft glow.
+    Step,
+    /// The account screens': as the steps', and its line stands out under
+    /// the pointer.
+    Auth,
+}
+
+/// The equal cells of a joined pill with `count` choices: 2 px inside its
+/// 1 px line. A track is 32 px high, or 50 on a phone.
+pub(crate) fn cells(track: Rect, count: u32) -> impl Iterator<Item = Rect> {
+    let room = track.width.saturating_sub(6);
+    let at = move |i: u32| track.x + 3 + (room * i / count.max(1)) as i32;
+    (0..count).map(move |i| {
+        Rect::new(
+            at(i),
+            track.y + 3,
+            (at(i + 1) - at(i)) as u32,
+            track.height.saturating_sub(6),
+        )
+    })
+}
+
+impl ChatScene {
+    /// The controls of `place` on a flat `ground`.
+    pub(crate) fn kit(&self, place: Place, ground: Color) -> Kit<'_> {
+        let a = &self.appearance;
+        Kit::of(&a.colors, &a.tones, a.light(), place, ground)
+    }
+    /// `focused`, where the keyboard was used last: the web's
+    /// `:focus-visible`, which a press never lights.
+    pub(crate) fn keyed(&self, focused: bool) -> bool {
+        focused && self.keyboard_led()
+    }
+}

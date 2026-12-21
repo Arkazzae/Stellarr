@@ -213,6 +213,12 @@ fn palette(theme: Theme, light: bool) -> [Color; 16] {
         target,
     ]
 }
+/// The default theme in its dark scheme.
+pub(crate) fn first() -> &'static ([Color; 16], Tones) {
+    static FIRST: std::sync::OnceLock<([Color; 16], Tones)> = std::sync::OnceLock::new();
+    let theme = Theme::default;
+    FIRST.get_or_init(|| (palette(theme(), false), Tones::of(&theme(), false)))
+}
 #[derive(Default)]
 pub(super) struct Appearance {
     pub open: bool,
@@ -240,10 +246,7 @@ pub(super) struct Appearance {
 }
 impl Appearance {
     pub fn initial() -> Self {
-        static DEFAULT: std::sync::OnceLock<([Color; 16], Tones)> = std::sync::OnceLock::new();
-        let theme = Theme::default;
-        let (colors, tones) =
-            *DEFAULT.get_or_init(|| (palette(theme(), false), Tones::of(&theme(), false)));
+        let &(colors, tones) = first();
         Self {
             colors,
             tones,

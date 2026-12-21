@@ -105,12 +105,17 @@ impl ChatScene {
     }
     /// Keys show focus outlines and the pointer hides them, as the web's
     /// `:focus-visible` does.
-    pub(in crate::shell) fn rail_note_input(&mut self, e: &Event) {
+    pub(crate) fn note_input(&mut self, e: &Event) {
         match e {
             Event::Down | Event::Secondary => self.shell.motion.keyboard = false,
             Event::Tab { .. } | Event::Key(_) => self.shell.motion.keyboard = true,
             _ => {}
         }
+    }
+    /// Whether the keyboard was used last: `:focus-visible` for whatever
+    /// has the focus.
+    pub(crate) fn keyboard_led(&self) -> bool {
+        self.shell.motion.keyboard
     }
     /// The shell control under the pointer. The messages side keeps its
     /// own pointer and keyboard, and of the shell's controls has only its

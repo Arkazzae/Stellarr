@@ -41,6 +41,7 @@ mod channel_panel;
 mod chat_ops;
 mod code;
 mod composer;
+mod controls;
 mod dialog;
 pub mod drafts;
 mod editor;
@@ -464,6 +465,7 @@ impl ChatScene {
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
         // Files held over the window have landed, taken or not.
         let landed = matches!(event, Event::Drop(_)) && std::mem::take(&mut self.chips.hover);
+        self.note_input(&event);
         let redraw = self.handle_event(event, now_ms) || landed;
         self.place_activity();
         redraw
