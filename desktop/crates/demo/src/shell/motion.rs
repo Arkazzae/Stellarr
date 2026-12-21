@@ -214,12 +214,15 @@ impl ChatScene {
             if self.appearance.light() { 97 } else { 61 },
         )
     }
-    /// The web's `--elev-pop`, 0 4px 14px at 0.45 or 0.14 on light themes,
-    /// at `level` out of 255 while its card fades in.
+    /// The web's `--elev-pop` at `level` out of 255 while its card fades in.
     pub(crate) fn rail_pop_shadow(&self, s: &mut Surface, r: Rect, radius: u32, level: u8) {
-        let a: u32 = if self.appearance.light() { 36 } else { 115 };
-        let a = (a * u32::from(level) / 255) as u8;
-        s.shadow(r, radius, 4, 14, Color::rgba(0, 0, 0, a));
+        s.shadow(
+            r,
+            radius,
+            4,
+            14,
+            fade(self.appearance.tones.elev_pop, level),
+        );
     }
     /// A focus outline while focus is visible: two pixels `offset` outside
     /// the shape, inside it when negative, following its radius. `accent`

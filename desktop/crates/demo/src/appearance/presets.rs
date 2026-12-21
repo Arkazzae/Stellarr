@@ -8,6 +8,11 @@ pub(super) struct Preset {
     pub light: [u32; 9],
     pub success: u32,
     pub danger: u32,
+    /// The subtle and the strong line with their opacity in the lowest
+    /// byte, the faint swatch and the warning.
+    pub asides: [u32; 4],
+    /// `--h-neutral`, and `--c-neutral` in tenths.
+    pub hue: (u16, u16),
 }
 pub(super) const PRESETS: [Preset; 6] = [
     Preset {
@@ -23,6 +28,8 @@ pub(super) const PRESETS: [Preset; 6] = [
         ],
         success: 0x3dd68c,
         danger: 0xf2555a,
+        asides: [0xffffff0f, 0xffffff33, 0x747b89, 0xf0b232],
+        hue: (277, 10),
     },
     Preset {
         label: "Slate",
@@ -37,6 +44,8 @@ pub(super) const PRESETS: [Preset; 6] = [
         ],
         success: 0x23a559,
         danger: 0xf23f42,
+        asides: [0xffffff0f, 0xffffff33, 0x80848e, 0xf0b232],
+        hue: (270, 12),
     },
     Preset {
         label: "Evergreen",
@@ -51,6 +60,8 @@ pub(super) const PRESETS: [Preset; 6] = [
         ],
         success: 0x1db954,
         danger: 0xe91429,
+        asides: [0xffffff0f, 0xffffff2e, 0x6a6a6a, 0xf0b232],
+        hue: (0, 0),
     },
     Preset {
         label: "Harbor",
@@ -65,6 +76,8 @@ pub(super) const PRESETS: [Preset; 6] = [
         ],
         success: 0x75b022,
         danger: 0xd94126,
+        asides: [0xc7d5e014, 0x66c0f461, 0x7d8b96, 0xe5b13a],
+        hue: (254, 36),
     },
     Preset {
         label: "Amethyst",
@@ -79,6 +92,8 @@ pub(super) const PRESETS: [Preset; 6] = [
         ],
         success: 0x00f593,
         danger: 0xeb0400,
+        asides: [0xffffff0f, 0xffffff33, 0x7a7a85, 0xffb31a],
+        hue: (286, 7),
     },
     Preset {
         label: "Ink",
@@ -93,5 +108,7 @@ pub(super) const PRESETS: [Preset; 6] = [
         ],
         success: 0x3fb950,
         danger: 0xf85149,
+        asides: [0xf0f6fc14, 0x484f58ff, 0x7d8590, 0xd29922],
+        hue: (258, 20),
     },
 ];

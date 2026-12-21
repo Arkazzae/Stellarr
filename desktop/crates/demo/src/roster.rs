@@ -182,11 +182,12 @@ impl ChatScene {
             return;
         }
         let (x, y) = (x + size as i32 - 5, y + size as i32 - 5);
+        let tones = &self.appearance.tones;
         let color = match m.presence.as_str() {
-            "idle" => rgb(255, 186, 29),
-            "dnd" => rgb(250, 60, 67),
-            _ if online(m) => MINT,
-            _ => DIM,
+            "idle" => tones.presence_idle,
+            "dnd" => tones.presence_dnd,
+            _ if online(m) => tones.presence_online,
+            _ => tones.presence_offline,
         };
         let d = if size >= 64 { 10 } else { 6 };
         s.rounded(Rect::new(x - 2, y - 2, d + 4, d + 4), d / 2 + 2, PANEL);

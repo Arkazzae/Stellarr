@@ -92,6 +92,7 @@ pub(super) fn presence_dot(
     size: u32,
     presence: &str,
     line: Color,
+    tones: &appearance::Tones,
 ) {
     // `--av-dot` and `--av-dot-line` for the avatar scale's steps.
     let (dot, keyline) = match size {
@@ -111,10 +112,10 @@ pub(super) fn presence_dot(
     let part = |p: u32| (inner * p + 50) / 100;
     let away = matches!(presence, "offline" | "invisible" | "");
     let color = match presence {
-        "idle" => rgb(255, 186, 29),
-        "dnd" => rgb(250, 60, 67),
-        _ if away => DIM,
-        _ => MINT,
+        "idle" => tones.presence_idle,
+        "dnd" => tones.presence_dnd,
+        _ if away => tones.presence_offline,
+        _ => tones.presence_online,
     };
     s.rounded(Rect::new(ix, iy, inner, inner), inner / 2, color);
     match presence {
@@ -401,6 +402,10 @@ impl ChatScene {
             color,
         )
     }
+    /// `--elev-drawer` under a panel lying over the room.
+    pub(super) fn drawer_shadow(&self, s: &mut Surface, r: Rect) {
+        s.shadow(r, 0, 8, 24, self.appearance.tones.elev_drawer);
+    }
     fn paint_rail(&self, s: &mut Surface, list: &[(Control, Rect)]) {
         let g = &self.geometry;
         let rail = g.rail;
@@ -428,8 +433,9 @@ impl ChatScene {
             |l| (l.server.as_str(), l.me.as_str(), l.status.as_str()),
         );
         label(s, x + 10, 13, self.header_name_end(), server, 20, INK);
-        s.fill(Rect::new(x, 51, rail.width, 1), LINE);
-        s.fill(Rect::new(x, h - 78, rail.width, 1), LINE);
+        let rule = self.appearance.tones.line_subtle;
+        s.fill(Rect::new(x, 51, rail.width - 1, 1), rule);
+        s.fill(Rect::new(x, h - 78, rail.width - 1, 1), rule);
         let member = self.shell.members.iter().find(|m| m.id == self.shell.me_id);
         let status = if let Some(m) = member.filter(|_| status == "Połączono") {
             self.member_avatar(s, x + 12, h - 55, 32, m);
@@ -745,7 +751,7 @@ impl ChatScene {
             self.paint_rail(s, &list)
         }
         if self.overlay() || self.shell.drawer {
-            s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 130));
+            s.fill(Rect::new(0, 0, g.w, g.h), self.appearance.tones.scrim);
         }
         if self.shell.drawer {
             self.paint_rail(s, &list)

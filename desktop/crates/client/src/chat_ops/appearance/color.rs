@@ -20,13 +20,20 @@ fn blend(top: u32, bottom: Pixel) -> Pixel {
     let a = (top & 255) as f64 / 255.;
     std::array::from_fn(|i| ((top >> (24 - 8 * i)) & 255) as f64 / 255. * a + bottom[i] * (1. - a))
 }
-fn tint([r, g, b]: Pixel) -> (u16, u16) {
-    let [r, g, b] = [r, g, b].map(linear);
+/// sRGB to OKLab's lightness and two axes.
+fn lab(c: Pixel) -> Pixel {
+    let [r, g, b] = c.map(linear);
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
     let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-    let a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-    let b = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+    [
+        0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ]
+}
+fn tint(c: Pixel) -> (u16, u16) {
+    let [_, a, b] = lab(c);
     let c = a.hypot(b);
     if c < 0.002 {
         (0, 0)
@@ -39,26 +46,56 @@ fn tint([r, g, b]: Pixel) -> (u16, u16) {
 }
 fn light(h: f64, c: f64, l: f64) -> u32 {
     let (b, a) = h.to_radians().sin_cos();
-    let (a, b) = (a * c, b * c);
+    pack(from_lab([l, a * c, b * c]))
+}
+fn from_lab([l, a, b]: Pixel) -> Pixel {
     let s = (l - 0.0894841775 * a - 1.291485548 * b).powi(3);
     let m = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
     let l = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
-    pack(
-        [
-            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-            -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-        ]
-        .map(|x| {
-            if x <= 0.0031308 {
-                x * 12.92
-            } else {
-                1.055 * x.powf(1. / 2.4) - 0.055
-            }
-        }),
+    [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ]
+    .map(|x| {
+        if x <= 0.0031308 {
+            x * 12.92
+        } else {
+            1.055 * x.powf(1. / 2.4) - 0.055
+        }
+    })
+}
+/// The recipe's `oklch(l calc(ch * var(--c-neutral)) var(--h-neutral))`,
+/// `l` and `ch` in thousandths and `tint`, the `--c-neutral`, in tenths.
+pub fn neutral((hue, tint): (u16, u16), l: u16, ch: u16) -> u32 {
+    light(
+        f64::from(hue),
+        f64::from(tint) * f64::from(ch) / 10000.,
+        f64::from(l) / 1000.,
     )
 }
+/// `color-mix(in oklab, a share%, b)`.
+pub fn mixed(a: u32, share: u8, b: u32) -> u32 {
+    let of = |c: u32| lab(blend(c << 8 | 255, [0.; 3]));
+    let (a, b, k) = (of(a), of(b), f64::from(share) / 100.);
+    pack(from_lab(std::array::from_fn(|i| {
+        a[i] * k + b[i] * (1. - k)
+    })))
+}
 impl Custom {
+    /// What the ramp leaves out: the subtle and the strong line with their
+    /// opacity in the lowest byte, the faint swatch and the warning.
+    pub fn asides(&self) -> [u32; 4] {
+        let c = self.roles;
+        let room = blend(c[2], blend(c[0], [0.; 3]));
+        let solid = |i: usize| pack(blend(c[i], room));
+        [c[11], c[13], solid(10), solid(15)]
+    }
+    /// The hue and tint its light surfaces take, as [neutral] reads them.
+    pub fn hue(&self) -> (u16, u16) {
+        let (_, hue, tint) = self.derived();
+        (hue, tint)
+    }
     pub(super) fn derived(&self) -> (u32, u16, u16) {
         let c = self.roles;
         let canvas = blend(c[0], [0.; 3]);

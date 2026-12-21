@@ -795,7 +795,7 @@ impl ChatScene {
                 Some(Slot::Item(item)) => {
                     let danger = item.danger();
                     if on {
-                        let soft = Color::rgba(250, 60, 67, 36);
+                        let soft = self.appearance.tones.danger_soft;
                         s.rounded(*row, 6, if danger { soft } else { OVER });
                     }
                     let ink = if danger {

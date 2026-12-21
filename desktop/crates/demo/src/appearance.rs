@@ -7,6 +7,8 @@ use stellarr_client::chat_ops::appearance::Custom;
 use stellarr_client::chat_ops::appearance::{Change, Theme};
 mod presets;
 use presets::PRESETS;
+mod tones;
+pub(crate) use tones::Tones;
 mod encryption;
 mod notifications;
 pub use notifications::{PopupAsk, Popups};
@@ -158,6 +160,7 @@ fn palette(theme: Theme, light: bool) -> [Color; 16] {
 pub(super) struct Appearance {
     pub open: bool,
     pub colors: [Color; 16],
+    pub tones: Tones,
     pub style: Type,
     current: Theme,
     board: board::Board,
@@ -180,9 +183,13 @@ pub(super) struct Appearance {
 }
 impl Appearance {
     pub fn initial() -> Self {
-        static DEFAULT_PALETTE: std::sync::OnceLock<[Color; 16]> = std::sync::OnceLock::new();
+        static DEFAULT: std::sync::OnceLock<([Color; 16], Tones)> = std::sync::OnceLock::new();
+        let theme = Theme::default;
+        let (colors, tones) =
+            *DEFAULT.get_or_init(|| (palette(theme(), false), Tones::of(&theme(), false)));
         Self {
-            colors: *DEFAULT_PALETTE.get_or_init(|| palette(Theme::default(), false)),
+            colors,
+            tones,
             ..Self::default()
         }
     }
@@ -215,6 +222,7 @@ impl ChatScene {
         let a = &mut self.appearance;
         a.current = theme.clone();
         a.colors = palette(theme.clone(), a.light());
+        a.tones = Tones::of(&theme, a.light());
         let style = Type::from(theme);
         if style != a.style {
             a.style = style;

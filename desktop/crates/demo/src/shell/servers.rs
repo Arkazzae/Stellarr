@@ -287,7 +287,11 @@ impl ChatScene {
                     fade(self.rail_edge(), a),
                 );
                 s.rounded(t, 14, fade(self.rail_lit(PANEL, OVER, hover), a));
-                let line = mix(self.rail_tone(LINE), self.rail_line_strong(), hover);
+                let line = mix(
+                    self.rail_tone(LINE),
+                    self.appearance.tones.line_strong,
+                    hover,
+                );
                 s.border(t, 14, 1, fade(line, a));
                 let ink = fade(self.rail_lit(BODY, INK, hover), a);
                 icon(

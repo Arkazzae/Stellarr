@@ -358,7 +358,11 @@ impl ChatScene {
                 let label = web!("share.live").to_uppercase();
                 let w = heavy_width(&label, 11) + 10;
                 end -= w as i32;
-                s.rounded(Rect::new(end, y + 7, w, 16), 4, MINT);
+                s.rounded(
+                    Rect::new(end, y + 7, w, 16),
+                    4,
+                    self.appearance.tones.live_line,
+                );
                 draw_heavy(s, end + 5, y + 7, &label, 11, CANVAS);
                 end -= 6;
             }

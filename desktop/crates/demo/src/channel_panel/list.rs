@@ -1049,13 +1049,7 @@ impl ChatScene {
         }
         let docked = p.docked(self.geometry.w);
         if !docked {
-            // The web drawer's shadow, left of the panel only.
-            for k in 0..12 {
-                s.fill(
-                    Rect::new(r.x - 1 - k, r.y, 1, r.height),
-                    Color::rgba(0, 0, 0, (44 - 3 * k) as u8),
-                )
-            }
+            self.drawer_shadow(s, r);
         }
         let hover = p.pointer.and_then(|(x, y)| self.panel_target_at(x, y));
         let ring = |s: &mut Surface, t: Target, rect: Rect, radius: u32| {

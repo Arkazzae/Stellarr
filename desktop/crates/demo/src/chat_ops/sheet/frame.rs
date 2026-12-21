@@ -1923,7 +1923,8 @@ impl ChatScene {
                 } else {
                     crate::view::avatar(self, s, face.x, face.y, 32, id, None);
                 }
-                crate::view::presence_dot(s, face.x, face.y, 32, presence, PANEL);
+                let tones = &self.appearance.tones;
+                crate::view::presence_dot(s, face.x, face.y, 32, presence, PANEL, tones);
             }
             Mark::Color(color) => s.rounded(Rect::new(r.x + 8, r.y + 8, 20, 20), 10, *color),
             Mark::Icon(name) => {

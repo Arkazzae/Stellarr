@@ -1,7 +1,7 @@
 //! Shared with web's ThemePreference. Merge only changed keys onto a fresh
 //! read because the settings API replaces an entire section on PUT.
 use super::*;
-mod color;
+pub mod color;
 mod custom;
 mod file;
 pub use custom::{Custom, ROLES};

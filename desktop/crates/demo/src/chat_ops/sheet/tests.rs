@@ -1445,12 +1445,13 @@ fn invite_faces_carry_the_web_status_dot() {
     assert_eq!(presences, ["online", "idle", "dnd", "offline"]);
     let mut surface = Surface::new(1280, 800);
     s.draw(&mut surface);
-    let c = s.appearance.colors;
+    let (t, panel) = (s.appearance.tones, s.appearance.colors[1]);
     // The middle of each dot: a disc, a bitten disc, a disc under its bar
     // and the hollow of a ring.
-    for ((r, _), color) in faces
-        .iter()
-        .zip([c[9], rgb(255, 186, 29), rgb(250, 60, 67), c[1]])
+    for ((r, _), color) in
+        faces
+            .iter()
+            .zip([t.presence_online, t.presence_idle, t.presence_dnd, panel])
     {
         let (x, y) = (r.x + 2 + 30, r.y + 2 + 30);
         let at = (y as usize * 1280 + x as usize) * 4;
