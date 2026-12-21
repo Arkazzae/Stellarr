@@ -737,3 +737,23 @@ async fn a_conversation_bound_to_someone_else_refuses_without_locking() {
     assert!(chat.messages().is_empty() && chat.epochs().is_empty());
     assert!(!chat.vault.revoked(&chat.id) && chat.vault.safety(&chat.id).is_ok());
 }
+
+#[tokio::test]
+async fn a_new_epoch_never_lets_an_older_key_remove_the_kept_one() {
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    // This account has a new key, kept here, while the conversation is still
+    // open under the one before.
+    let (public, payload) = setup::fresh_identity(None).unwrap();
+    let renewed = json!({"keyId":crate::new_message_id(),"algorithm":"x25519","publicKey":public});
+    chat.vault.locker.keep(&renewed, payload.as_bytes()).await;
+    chat.vault.account.as_mut().unwrap()["accountKey"] = renewed.clone();
+    let epoch = chat.stand.lock().unwrap().theirs();
+    let event = json!({"conversationId":chat.id,"epoch":epoch});
+    let changed = chat
+        .vault
+        .changed(&chat.api, "DirectEncryptionEpochCreated", &event);
+    assert!(matches!(changed.await, Some(View::Changed(..))));
+    let kept = chat.vault.locker.account(&renewed).await;
+    assert!(matches!(kept, Ok(Some(_))));
+}

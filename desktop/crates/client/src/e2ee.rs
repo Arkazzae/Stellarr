@@ -751,7 +751,18 @@ impl Vault {
             {
                 return true;
             }
-            let Ok(Some(account)) = self.locker.account(&known["self"]["accountKey"]).await else {
+            // The locker deletes a kept key that is not the one asked for,
+            // so it is asked only for this account's key as last read: a
+            // conversation opened under an older one cannot follow.
+            let own = &known["self"]["accountKey"];
+            if self
+                .account
+                .as_ref()
+                .is_none_or(|a| &a["accountKey"] != own)
+            {
+                return false;
+            }
+            let Ok(Some(account)) = self.locker.account(own).await else {
                 return false;
             };
             let previous = self.locker.trust.known(&peer).to_vec();
