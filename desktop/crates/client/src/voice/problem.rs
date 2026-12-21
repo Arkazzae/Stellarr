@@ -2,6 +2,11 @@
 //! where it happened, so the notice can offer the way back into that room.
 use super::{CONNECT, DEVICE, ENCRYPTION, KICKED, LOST, MOVED, REPLACED, REVOKED, Source};
 
+/// The chosen microphone would not open or went away, and the call went
+/// on with the system's.
+pub(super) const SWITCHED: &str =
+    "Wybrany mikrofon jest niedostępny. Rozmowa korzysta z domyślnego mikrofonu systemu.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// The microphone or speaker could not be opened.
@@ -86,6 +91,14 @@ impl Problem {
             seat: None,
         }
     }
+    /// A microphone trouble the call goes on through.
+    pub(super) fn device(message: &'static str) -> Self {
+        Self {
+            kind: Kind::Mic,
+            message,
+            seat: None,
+        }
+    }
     /// The server ended this seat, rather than the link or this device: the
     /// web leaves the room then, with its leave sound.
     pub fn server_ended(&self) -> bool {
@@ -96,6 +109,7 @@ impl Problem {
     pub fn specific(&self) -> bool {
         matches!(self.kind, Kind::Camera | Kind::Screen | Kind::Encryption)
             || self.message == MOVED
+            || self.message == SWITCHED
             || self.kind == Kind::Signaling
                 && ![CONNECT, crate::NETWORK, crate::INVALID].contains(&self.message)
     }

@@ -125,6 +125,51 @@ fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
 }
 
 #[test]
+fn a_device_the_call_gave_up_is_forgotten_and_the_microphones_told() {
+    use problem::Kind;
+    let (mut ui, rx) = controls();
+    ui.routes.selected = [Some("Headset".into()), Some("Speakers".into()), None];
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    // The speaker gives way without a word, as on the web.
+    ui.update(Update::Device(1, DeviceKind::Speaker, Fallback::Switched));
+    assert_eq!(ui.routes.selected[1], None);
+    assert!(ui.problem.is_none());
+    // The microphone's switch is told, the call going on.
+    ui.update(Update::Device(
+        1,
+        DeviceKind::Microphone,
+        Fallback::Switched,
+    ));
+    let sent = rx.borrow().clone().unwrap();
+    assert_eq!(sent.routes.selected[..2], [None, None]);
+    let p = ui.problem.clone().unwrap();
+    assert_eq!(
+        (p.kind, p.message, &p.seat),
+        (Kind::Mic, problem::SWITCHED, &None)
+    );
+    assert!(p.specific() && ui.current.is_some());
+    // Nothing opening is told until a device opens again.
+    ui.update(Update::Device(
+        1,
+        DeviceKind::Microphone,
+        Fallback::Unavailable,
+    ));
+    assert_eq!(ui.problem.as_ref().map(|p| p.message), Some(DEVICE));
+    ui.update(Update::Device(1, DeviceKind::Speaker, Fallback::Back));
+    assert!(ui.problem.is_some());
+    ui.update(Update::Device(1, DeviceKind::Microphone, Fallback::Back));
+    assert!(ui.problem.is_none() && ui.current.is_some());
+    // An older seat's word changes nothing.
+    ui.update(Update::Device(
+        0,
+        DeviceKind::Microphone,
+        Fallback::Unavailable,
+    ));
+    assert!(ui.problem.is_none());
+}
+
+#[test]
 fn a_failed_seat_keeps_its_problem_until_tried_again() {
     use problem::{Kind, Seat};
     let (mut ui, rx) = controls();

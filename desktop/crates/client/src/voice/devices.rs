@@ -1,5 +1,6 @@
 //! Discovery runs only on request, off the real-time media loop. Device
-//! names are resolved again at open; never fall back to another microphone.
+//! names are resolved again at open. A device that is missing or lost gives
+//! way to the system's, as on the web, and the microphone's switch is told.
 use super::*;
 use cpal::traits::{DeviceTrait, HostTrait};
 
@@ -8,6 +9,17 @@ pub enum DeviceKind {
     Microphone,
     Speaker,
     Camera,
+}
+/// What a call did about a device the person did not change themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fallback {
+    /// The chosen device would not open or went away: the system's took its
+    /// place, and the choice is forgotten, as the web forgets it.
+    Switched,
+    /// Nothing opens; the call goes on without it and keeps trying.
+    Unavailable,
+    /// It works again.
+    Back,
 }
 #[derive(Debug, Default)]
 pub struct Choices([Vec<String>; 3]);
@@ -101,6 +113,34 @@ impl Controller {
             self.stop(Source::Camera);
         }
         self.send();
+    }
+    /// The call's own switch of a device. The microphone's is told on the
+    /// call's notice; the speaker's is only remembered, as on the web.
+    pub(super) fn fell_back(&mut self, kind: DeviceKind, change: Fallback) {
+        let mic = kind == DeviceKind::Microphone;
+        match change {
+            Fallback::Switched => {
+                self.routes.selected[kind as usize] = None;
+                self.save_choices();
+                if mic {
+                    self.problem = Some(problem::Problem::device(problem::SWITCHED));
+                }
+                self.send();
+            }
+            Fallback::Unavailable if mic => {
+                self.problem = Some(problem::Problem::device(DEVICE));
+            }
+            Fallback::Back
+                if mic
+                    && self
+                        .problem
+                        .as_ref()
+                        .is_some_and(|p| p.kind == problem::Kind::Mic && p.seat.is_none()) =>
+            {
+                self.problem = None;
+            }
+            _ => {}
+        }
     }
     pub fn quality(&self) -> &'static str {
         if self.routes.quality != self.routes.screen_quality || self.routes.quality >= 3 {

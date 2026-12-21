@@ -271,6 +271,13 @@ impl Remote {
     }
 }
 
+/// Tells the controller what the call did about its devices.
+async fn report(devices: &mut audio::Devices, out: &Output, generation: u64) {
+    for (kind, change) in devices.changes() {
+        out.emit(Event::Voice(Update::Device(generation, kind, change)))
+            .await;
+    }
+}
 pub(super) async fn run(
     link: &mut Link,
     target: &Target,
@@ -382,6 +389,7 @@ pub(super) async fn run(
                         sounds.play(sound)
                     }
                     devices.update(!talk::Talk::microphone(&current), deaf, sounds.active())?;
+                    report(&mut devices, out, target.generation).await;
                     active = true;
                     relay.connected();
                     out.emit(Event::Voice(Update::Connected(target.generation)))
@@ -537,7 +545,10 @@ pub(super) async fn run(
                 for (n,sound) in &current.fx{
                     if *n>sounds_seen{sounds_seen= *n;sounds.play(*sound);}
                 }
-                if active {devices.update(!talk::Talk::microphone(&current) || (target.direct && !link.directory.ready()),deaf,sounds.active())?;}
+                if active {
+                    devices.update(!talk::Talk::microphone(&current) || (target.direct && !link.directory.ready()),deaf,sounds.active())?;
+                    report(&mut devices,out,target.generation).await;
+                }
                 if deaf{peer.mixer.clear()}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
@@ -590,6 +601,7 @@ pub(super) async fn run(
                     // While it rings, your own sounds still play as you make them.
                     if active && sounds.active() {
                         devices.update(true,deaf,true)?;
+                        report(&mut devices,out,target.generation).await;
                         peer.mixer.room_audio(&devices.playback,&mut link.board,&mut sounds);
                     }
                     continue;
@@ -597,6 +609,7 @@ pub(super) async fn run(
                 if active{
                     if let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
                     devices.update(!talk::Talk::microphone(&current),deaf,sounds.active())?;
+                    report(&mut devices,out,target.generation).await;
                     if !deaf || sounds.active() {
                         peer.mixer.room_audio(&devices.playback,&mut link.board,&mut sounds);
                         for (id,start,len) in link.board.started.drain(..){

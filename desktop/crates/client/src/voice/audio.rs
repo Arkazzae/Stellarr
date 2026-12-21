@@ -5,8 +5,13 @@ pub mod player;
 pub(super) mod probe;
 mod processing;
 mod share;
+mod side;
 mod strip;
-use super::{DEVICE, ResultWire};
+use super::{
+    DEVICE, ResultWire,
+    devices::{DeviceKind, Fallback},
+    media::route::Route,
+};
 use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -30,75 +35,100 @@ fn queue() -> Samples {
 }
 pub(super) struct Devices {
     // Drop capture first on cancellation or loss of the voice seat.
-    routes: [Option<String>; 2],
+    microphone: side::Side<Stream>,
+    speaker: side::Side<Stream>,
+    /// The person's choices as last routed, to tell a new one from the
+    /// call's own switch, which the choices catch up with after.
+    chosen: [Option<String>; 2],
     input_epoch: u64,
-    microphone: Option<Stream>,
-    speaker: Option<Stream>,
-    failed: Flag,
+    /// Whether the call has asked for its devices yet: only the first
+    /// microphone it opens is the join's, which no microphone at all ends.
+    started: bool,
+    changes: Vec<(DeviceKind, Fallback)>,
     pub playback: Samples,
     pub capture: Samples,
 }
 impl Default for Devices {
     fn default() -> Self {
         Self {
-            speaker: None,
-            routes: Default::default(),
-            microphone: None,
+            speaker: side::Side::new(Route::speaker(None)),
+            microphone: side::Side::new(Route::microphone(None)),
+            chosen: Default::default(),
             input_epoch: 0,
-            failed: Flag::default(),
+            started: false,
+            changes: vec![],
             playback: queue(),
             capture: queue(),
         }
     }
 }
 impl Devices {
+    /// Follows the person's choices. A choice the call has already made
+    /// itself, by giving way to the system's device, opens nothing again.
     pub fn route(&mut self, routes: &super::devices::Routes) {
-        if self.routes[0] != routes.selected[0] || self.input_epoch != routes.input_epoch {
-            self.input_epoch = routes.input_epoch;
-            self.microphone = None;
-            self.capture.lock().unwrap().clear();
-            self.routes[0].clone_from(&routes.selected[0]);
-        }
-        if self.routes[1] != routes.selected[1] {
-            self.speaker = None;
-            self.playback.lock().unwrap().clear();
-            self.routes[1].clone_from(&routes.selected[1]);
+        let reopen =
+            std::mem::replace(&mut self.input_epoch, routes.input_epoch) != routes.input_epoch;
+        let sides = [
+            (&mut self.microphone, &self.capture, reopen),
+            (&mut self.speaker, &self.playback, false),
+        ];
+        for (i, (side, samples, reopen)) in sides.into_iter().enumerate() {
+            let selected = &routes.selected[i];
+            let chose = self.chosen[i] != *selected && selected.as_deref() != side.route.chosen();
+            self.chosen[i].clone_from(selected);
+            if chose {
+                side.choose(selected.clone());
+            } else if reopen {
+                side.close();
+            } else {
+                continue;
+            }
+            samples.lock().unwrap().clear();
         }
     }
     /// Opens and closes the devices for the seat's state: the microphone
     /// unless `closed` or deafened. A deafened seat keeps the speaker only
-    /// while a call sound plays, as the web's sounds ignore deafening.
+    /// while a call sound plays, as the web's sounds ignore deafening. A
+    /// device that fails gives way or is retried while the call goes on;
+    /// only a join with no microphone at all ends it, as on the web.
     pub fn update(&mut self, closed: bool, deaf: bool, sounding: bool) -> ResultWire<()> {
-        if self.failed.load(Ordering::Relaxed) {
-            return Err(DEVICE);
-        }
+        let now = Instant::now();
+        let joining = !std::mem::replace(&mut self.started, true);
+        let mut changes = vec![];
         if closed || deaf {
-            self.microphone = None;
+            self.microphone.close();
             self.capture.lock().unwrap().clear();
         }
         if deaf && !sounding {
             // The last sound plays out before the speaker closes.
-            if self.speaker.is_none() || self.playback.lock().unwrap().is_empty() {
-                self.speaker = None;
+            if self.speaker.stream.is_none() || self.playback.lock().unwrap().is_empty() {
+                self.speaker.close();
                 self.playback.lock().unwrap().clear();
             }
-        } else if self.speaker.is_none() {
-            self.speaker = Some(start(
-                self.routes[1].as_deref(),
-                false,
-                self.playback.clone(),
-                self.failed.clone(),
-            )?);
+        } else {
+            let samples = self.playback.clone();
+            let mut open =
+                |name: Option<&str>, failed: Flag| start(name, false, samples.clone(), failed).ok();
+            self.speaker.keep(false, now, &mut open, &mut changes);
+            self.changes
+                .extend(changes.drain(..).map(|c| (DeviceKind::Speaker, c)));
         }
-        if !deaf && !closed && self.microphone.is_none() {
-            self.microphone = Some(start(
-                self.routes[0].as_deref(),
-                true,
-                self.capture.clone(),
-                self.failed.clone(),
-            )?);
+        if !deaf && !closed {
+            let samples = self.capture.clone();
+            let mut open =
+                |name: Option<&str>, failed: Flag| start(name, true, samples.clone(), failed).ok();
+            let ended = self.microphone.keep(joining, now, &mut open, &mut changes);
+            self.changes
+                .extend(changes.drain(..).map(|c| (DeviceKind::Microphone, c)));
+            if ended.is_some() {
+                return Err(DEVICE);
+            }
         }
         Ok(())
+    }
+    /// What the call did about its devices since last asked.
+    pub fn changes(&mut self) -> std::vec::Drain<'_, (DeviceKind, Fallback)> {
+        self.changes.drain(..)
     }
 }
 fn start(name: Option<&str>, input: bool, samples: Samples, failed: Flag) -> ResultWire<Stream> {

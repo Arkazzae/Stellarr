@@ -10,7 +10,7 @@ pub mod problem;
 mod stage;
 mod talk;
 mod video;
-pub use devices::DeviceKind;
+pub use devices::{DeviceKind, Fallback};
 pub use fx::Fx;
 pub use stage::Tile;
 pub use video::Source;
@@ -103,6 +103,8 @@ pub enum Update {
     Link(u64, Option<u32>, f32),
     Roster(Roster),
     Connected(u64),
+    /// The call opened another device than the one chosen, or none.
+    Device(u64, DeviceKind, Fallback),
     Failed(u64, &'static str),
 }
 /// What the media server says about the pictures this side receives.
@@ -783,6 +785,7 @@ impl Controller {
                 }
             }
             Update::Connected(g) if g == self.generation => self.connected = true,
+            Update::Device(g, kind, change) if g == self.generation => self.fell_back(kind, change),
             Update::Failed(g, msg) if g == self.generation => {
                 let problem = problem::Problem::ended(msg, self.seat());
                 // The web leaves the room, with its sound, only when the
