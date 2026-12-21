@@ -58,14 +58,18 @@ fn bounds() -> Limits {
 }
 /// The decoded file and how a camera says it was held, still to be applied:
 /// a browser turns such pictures by itself.
-fn open(data: &[u8], format: ImageFormat) -> Option<(DynamicImage, Orientation)> {
+pub(super) fn open(
+    data: &[u8],
+    format: ImageFormat,
+    limits: Limits,
+) -> Option<(DynamicImage, Orientation)> {
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
-    reader.limits(bounds());
+    reader.limits(limits);
     let mut decoder = reader.into_decoder().ok()?;
     let held = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     Some((DynamicImage::from_decoder(decoder).ok()?, held))
 }
-fn on_its_side(held: Orientation) -> bool {
+pub(super) fn on_its_side(held: Orientation) -> bool {
     matches!(
         held,
         Orientation::Rotate90
@@ -75,7 +79,7 @@ fn on_its_side(held: Orientation) -> bool {
     )
 }
 fn still(data: &[u8], format: ImageFormat, side: u32) -> Option<Picture> {
-    let (mut image, held) = open(data, format)?;
+    let (mut image, held) = open(data, format, bounds())?;
     let (w, h) = match side {
         768 if on_its_side(held) => (1600, 1920),
         768 => (1920, 1600),
@@ -175,7 +179,7 @@ fn fitted(data: &[u8], format: ImageFormat) -> Option<Picture> {
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
         return None;
     }
-    let (mut image, held) = open(data, format)?;
+    let (mut image, held) = open(data, format, bounds())?;
     let (w, h) = (f64::from(image.width()), f64::from(image.height()));
     let (most_w, most_h) = if on_its_side(held) {
         (600., 800.)

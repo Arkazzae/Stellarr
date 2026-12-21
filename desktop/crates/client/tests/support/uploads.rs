@@ -6,6 +6,7 @@ use stellarr_client::{
         agenda::{Request, View, utc_after},
         uploads::{Source, png},
     },
+    voice::clip,
 };
 
 /// Waits for the chip's upload to end and gives the server's file, with
@@ -77,6 +78,11 @@ async fn composer_chips_upload_and_send() {
     let (disk, counted) = uploaded(&mut reader, 1).await;
     assert_eq!((disk.size, counted), (size, size));
     assert_eq!(disk.name, "chart.png");
+    assert_eq!((disk.width, disk.height), (Some(640), Some(480)));
+    assert!(
+        stellarr_client::images::placeholder::decode(disk.placeholder.as_deref().unwrap())
+            .is_some()
+    );
     // A picture from the clipboard has no file behind it.
     let pasted = png(2, 2, &[200; 16]).unwrap();
     let length = pasted.len() as u64;
@@ -212,6 +218,34 @@ async fn composer_chips_upload_and_send() {
             _ => false,
         })
         .await;
+    // A photo brings a smaller copy, and a video its length, size and first
+    // picture, all of which the server checks before it keeps the file.
+    let photo = server.dir.join("photo.jpg");
+    // Smooth, as photos are: a smaller copy of hard edges saves nothing.
+    image::RgbImage::from_fn(2400, 1600, |x, y| {
+        image::Rgb([(x / 10) as u8, (y / 7) as u8, ((x + y) / 16) as u8])
+    })
+    .save(&photo)
+    .unwrap();
+    assert!(reader.client.command(Command::Chat(
+        channel.clone(),
+        Op::Attach(9, Source::Path(photo))
+    )));
+    let (photo, _) = uploaded(&mut reader, 9).await;
+    assert_eq!((photo.width, photo.height), (Some(2400), Some(1600)));
+    assert!(photo.preview_url.is_some());
+    if clip::ffmpeg_available() {
+        let film = server.dir.join("film.webm");
+        fs::rename(clip::synthetic(&server.dir, 2).unwrap(), &film).unwrap();
+        assert!(reader.client.command(Command::Chat(
+            channel.clone(),
+            Op::Attach(10, Source::Path(film))
+        )));
+        let (film, _) = uploaded(&mut reader, 10).await;
+        assert_eq!((film.width, film.height), (Some(320), Some(180)));
+        assert!((film.duration().unwrap() - 2.).abs() < 0.2);
+        assert!(film.poster_url.is_some());
+    }
     // A file that is not there is refused here, before any request.
     let missing = server.dir.join("missing.png");
     assert!(reader.client.command(Command::Chat(

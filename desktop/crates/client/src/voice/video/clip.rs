@@ -376,6 +376,112 @@ impl Player {
     }
 }
 
+/// What FFmpeg says of a file about to be uploaded, and of a video its
+/// first picture, at most 960 by 540 px.
+#[derive(Default)]
+pub(crate) struct Description {
+    pub seconds: Option<f64>,
+    /// As it is meant to be seen, turned if the camera was.
+    pub size: Option<(u32, u32)>,
+    pub first: Option<(u32, u32, Vec<u8>)>,
+}
+
+/// Describes the sound or video at `path`, from the first FFmpeg that reads
+/// it. Waits `patience` for each at most.
+pub(crate) fn describe(path: &Path, video: bool, patience: Duration) -> Option<Description> {
+    programs()
+        .iter()
+        .find_map(|program| describe_with(program, path, video, patience))
+}
+fn describe_with(
+    program: &Path,
+    path: &Path,
+    video: bool,
+    patience: Duration,
+) -> Option<Description> {
+    let mut cmd = command_at(program);
+    cmd.stderr(Stdio::piped()).args([
+        "-loglevel",
+        "info",
+        "-nostats",
+        "-max_alloc",
+        "268435456",
+        "-threads",
+        "2",
+        // A playlist under a video's name opens nothing else.
+        "-protocol_whitelist",
+        "file,pipe",
+        "-i",
+    ]);
+    cmd.arg(path);
+    if video {
+        cmd.args([
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=w='min(960,iw)':h='min(540,ih)':force_original_aspect_ratio=decrease",
+            "-pix_fmt",
+            "rgba",
+            "-c:v",
+            "pam",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ]);
+    } else {
+        cmd.args(["-map", "0:a:0", "-t", "0", "-f", "null", "-"]);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = BufReader::new(child.stdout.take()?);
+    let stderr = BufReader::new(child.stderr.take()?);
+    let process = Process(Some(child));
+    let (tx, done) = mpsc::channel();
+    let log = thread::spawn(move || {
+        let (mut seconds, mut size) = (None, None);
+        for line in stderr.lines().map_while(Result::ok) {
+            seconds = seconds.or_else(|| length(&line));
+            size = size.or_else(|| picture_size(&line));
+        }
+        (seconds, size)
+    });
+    thread::spawn(move || {
+        let first = read_pam(&mut stdout).ok().flatten();
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+        let (seconds, size) = log.join().unwrap_or_default();
+        let _ = tx.send((seconds, size, first));
+    });
+    let answer = done.recv_timeout(patience);
+    // Ends one that took too long, and the threads reading it with it.
+    drop(process);
+    let (seconds, size, first) = answer.ok()?;
+    if video && first.is_none() || seconds.is_none() && first.is_none() {
+        return None;
+    }
+    // The picture comes out upright; the size in the description is the
+    // stored one, which lies on its side when the camera did.
+    let size = size.map(|(w, h)| match &first {
+        Some((fw, fh, _)) if (fw > fh) != (w > h) => (h, w),
+        _ => (w, h),
+    });
+    Some(Description {
+        seconds,
+        size,
+        first,
+    })
+}
+
+/// `1920x1080` in FFmpeg's description of a video stream.
+fn picture_size(line: &str) -> Option<(u32, u32)> {
+    let (_, video) = line.split_once(": Video: ")?;
+    video.split(", ").find_map(|part| {
+        let (w, h) = part.split(' ').next()?.split_once('x')?;
+        let side = |v: &str| v.parse().ok().filter(|v| *v > 0);
+        Some((side(w)?, side(h)?))
+    })
+}
+
 /// The sound of a file in memory, or an error when it holds none that an
 /// FFmpeg here decodes. It always starts at the beginning: some of what
 /// makes HE-AAC whole may come once, there, and FFmpeg misses it when it is
@@ -610,6 +716,39 @@ mod tests {
         );
         assert_eq!(length("  Duration: N/A, start: 0.000000"), None);
         assert_eq!(length("Stream #0:0: Video: h264"), None);
+    }
+
+    #[test]
+    fn the_size_comes_from_the_stream_description() {
+        assert_eq!(
+            picture_size(
+                "  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), \
+                 yuv420p(tv, bt709), 1920x1080 [SAR 1:1 DAR 16:9], 1205 kb/s, 30 fps"
+            ),
+            Some((1920, 1080))
+        );
+        let sound = "  Stream #0:1: Audio: pcm_s16le, 44100 Hz, mono, s16, 705 kb/s";
+        assert_eq!(picture_size(sound), None);
+    }
+
+    #[test]
+    fn a_video_about_to_be_sent_is_described_with_its_first_picture() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = std::env::temp_dir();
+        let file = Spool::adopt(synthetic(&dir, 2).unwrap());
+        let patience = Duration::from_secs(20);
+        let d = describe(file.path(), true, patience).unwrap();
+        assert_eq!(d.size, Some((320, 180)));
+        assert!((d.seconds.unwrap() - 2.).abs() < 0.2, "{:?}", d.seconds);
+        let (w, h, rgba) = d.first.unwrap();
+        assert_eq!((w, h, rgba.len()), (320, 180, 320 * 180 * 4));
+        let sound = describe(file.path(), false, patience).unwrap();
+        assert!(sound.seconds.is_some() && sound.first.is_none());
+        let words = Spool::create().unwrap().0;
+        std::fs::write(words.path(), "nothing to play").unwrap();
+        assert!(describe(words.path(), true, patience).is_none());
     }
 
     #[test]

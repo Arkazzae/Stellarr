@@ -23,6 +23,7 @@ use std::{
 };
 pub use stellarr_cache::{Answer, Attachment, Embed, Poll, Reaction, Seconds};
 use stellarr_cache::{Cache, Quote};
+use uploads::extras;
 
 /// Canonical destination for a user-confirmed external browser action.
 /// The authenticated client never issues requests to message URLs.
@@ -995,28 +996,35 @@ fn valid_batch_ids(ids: &[String]) -> bool {
 }
 const LIMIT: u64 = 64 * 1024 * 1024;
 const FILE_ERROR: &str = "Nie można otworzyć pliku. Limit wynosi 64 MiB.";
-fn upload_part(source: &uploads::Source) -> ResultWire<(Part, u64)> {
-    let mut bytes = source
+/// A file ready to be sent, its size and type, and itself to be measured.
+fn upload_part(source: &uploads::Source) -> ResultWire<(Part, u64, String, extras::Held)> {
+    let mut data = source
         .read(LIMIT)
         .filter(|bytes| !bytes.is_empty())
         .ok_or(FILE_ERROR)?;
-    let size = bytes.len() as u64;
+    let data = bytes::Bytes::from(std::mem::take(&mut *data));
     let name = source.name();
-    let kind = mime_guess::from_path(&name).first_or_octet_stream();
-    let part = Part::bytes(std::mem::take(&mut *bytes))
+    let mime = uploads::mime_of(Path::new(&name));
+    let size = data.len() as u64;
+    let held = match source {
+        uploads::Source::Path(path) => extras::Held::Disk(path.clone()),
+        _ => extras::Held::Memory(data.clone()),
+    };
+    let part = Part::stream_with_length(data, size)
         .file_name(name)
-        .mime_str(kind.essence_str())
+        .mime_str(&mime)
         .map_err(|_| FILE_ERROR)?;
-    Ok((part, size))
+    Ok((part, size, mime, held))
 }
 pub(crate) async fn upload(api: &Api, source: uploads::Source) -> ResultWire<Attachment> {
-    let (part, size) = tokio::task::spawn_blocking(move || upload_part(&source))
+    let (part, size, mime, held) = tokio::task::spawn_blocking(move || upload_part(&source))
         .await
         .map_err(|_| FILE_ERROR)??;
+    let extras = extras::of(&mime, held).await;
     let req = api
         .client
         .post(format!("{}/api/uploads/images", api.origin))
-        .multipart(Form::new().part("file", part))
+        .multipart(extras.beside(Form::new().part("file", part)))
         .timeout(TRANSFER_TIMEOUT);
     let file: Attachment = read(api.session(req)).await?;
     if !valid_id(&file.id) || file.size != size {

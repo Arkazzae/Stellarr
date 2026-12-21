@@ -3,6 +3,7 @@ mod banner;
 pub mod emoji;
 pub use banner::{Scene, default_banner, default_scene};
 pub(crate) mod gallery;
+pub(crate) mod measured;
 pub mod placeholder;
 pub(crate) mod stills;
 pub(crate) mod wallpaper;

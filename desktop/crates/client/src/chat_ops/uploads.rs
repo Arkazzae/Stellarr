@@ -4,6 +4,7 @@
 //! can show how far its file has gone. Dropping a job closes its request.
 use super::*;
 use bytes::Bytes;
+use extras::Held;
 use http_body::{Frame, SizeHint};
 use std::{
     collections::HashMap,
@@ -17,6 +18,8 @@ use std::{
 };
 use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use zeroize::Zeroizing;
+
+pub(super) mod extras;
 
 /// How much of a file one frame carries.
 const CHUNK: usize = 64 * 1024;
@@ -276,7 +279,7 @@ fn open(path: PathBuf) -> std::io::Result<(String, String, u64, std::fs::File)> 
     Ok((name, mime_of(&path), meta.len(), file))
 }
 
-fn mime_of(path: &Path) -> String {
+pub(super) fn mime_of(path: &Path) -> String {
     mime_guess::from_path(path)
         .first_or_octet_stream()
         .essence_str()
@@ -293,18 +296,20 @@ pub(crate) async fn send_file(
     sent: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
 ) -> Result<Attachment, Refusal> {
-    let (name, mime, size, from) = match source {
+    let (name, mime, size, from, held) = match source {
         Source::Path(path) => {
+            let held = Held::Disk(path.clone());
             let (name, mime, size, file) = tokio::task::spawn_blocking(move || open(path))
                 .await
                 .map_err(|_| Refusal::Unreadable)?
                 .map_err(|_| Refusal::Unreadable)?;
-            (name, mime, size, Reader::Idle(Some(file)))
+            (name, mime, size, Reader::Idle(Some(file)), held)
         }
         Source::Bytes { name, data } => {
             let mime = mime_of(Path::new(&name));
-            let size = data.len() as u64;
-            (name, mime, size, Reader::Memory(Bytes::from_owner(data)))
+            let data = Bytes::from_owner(data);
+            let held = Held::Memory(data.clone());
+            (name, mime, data.len() as u64, Reader::Memory(data), held)
         }
         Source::Picture {
             width,
@@ -316,13 +321,15 @@ pub(crate) async fn send_file(
                 .ok()
                 .flatten()
                 .ok_or(Refusal::Unreadable)?;
-            let size = data.len() as u64;
+            let data = Bytes::from(data);
             let mime = mime_of(Path::new(PICTURE));
+            let held = Held::Memory(data.clone());
             (
                 PICTURE.into(),
                 mime,
-                size,
-                Reader::Memory(Bytes::from(data)),
+                data.len() as u64,
+                Reader::Memory(data),
+                held,
             )
         }
         Source::Kept(file) => {
@@ -335,10 +342,12 @@ pub(crate) async fn send_file(
             let size = data.len() as u64;
             let mime = mime_of(Path::new(&name));
             let data = Bytes::from(std::mem::take(&mut *data));
-            (name, mime, size, Reader::Memory(data))
+            let held = Held::Memory(data.clone());
+            (name, mime, size, Reader::Memory(data), held)
         }
     };
     total.store(size, Ordering::Relaxed);
+    let extras = extras::of(&mime, held).await;
     let body = Counted {
         left: size,
         sent,
@@ -351,7 +360,7 @@ pub(crate) async fn send_file(
     let request = api
         .client
         .post(format!("{}/api/uploads/images", api.origin))
-        .multipart(Form::new().part("file", part))
+        .multipart(extras.beside(Form::new().part("file", part)))
         .timeout(TRANSFER_TIMEOUT);
     let response = api.session(request).send().await.map_err(|e| {
         if e.is_body() {

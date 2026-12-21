@@ -56,6 +56,28 @@ impl Bits<'_> {
     }
 }
 
+/// The bits of a stand-in as they are written.
+#[derive(Default)]
+struct Out(Vec<u8>, usize);
+impl Out {
+    fn write(&mut self, value: usize, n: usize) {
+        for bit in (0..n).rev() {
+            if self.1.is_multiple_of(8) {
+                self.0.push(0);
+            }
+            if value >> bit & 1 == 1 {
+                *self.0.last_mut().unwrap() |= 0x80 >> (self.1 % 8);
+            }
+            self.1 += 1;
+        }
+    }
+}
+
+/// `k` half-waves across `size` places, at the middle of place `n`.
+fn wave(k: usize, n: usize, size: usize) -> f64 {
+    (std::f64::consts::PI * k as f64 * (n as f64 + 0.5) / size as f64).cos()
+}
+
 impl Channel {
     fn sides(&self, landscape: bool) -> (usize, usize) {
         if landscape {
@@ -103,9 +125,6 @@ pub fn decode(text: &str) -> Option<Blur> {
     } else {
         (short, LONG)
     };
-    let wave = |k: usize, n: usize, size: usize| {
-        (std::f64::consts::PI * k as f64 * (n as f64 + 0.5) / size as f64).cos()
-    };
     let mut planes = [const { Vec::new() }; 4];
     planes[3] = vec![1.; w * h];
     for (channel, plane) in channels.iter().zip(&mut planes) {
@@ -148,6 +167,88 @@ pub fn decode(text: &str) -> Option<Blur> {
     })
 }
 
+/// The text that stands in for a picture of at most 64 by 64 px, `rgba` row
+/// after row with its colours not multiplied by the transparency.
+pub(crate) fn encode(w: u32, h: u32, rgba: &[u8]) -> Option<String> {
+    let (w, h) = (w as usize, h as usize);
+    if !(1..=64).contains(&w) || !(1..=64).contains(&h) || rgba.len() != 4 * w * h {
+        return None;
+    }
+    let pixels = rgba.as_chunks::<4>().0;
+    let transparent = pixels.iter().any(|p| p[3] < 255);
+    // Colours nobody sees would tint the rest: they take the average of
+    // what is seen.
+    let seen: f64 = pixels.iter().map(|p| f64::from(p[3])).sum();
+    let average = [0, 1, 2].map(|c| {
+        let sum: f64 = pixels
+            .iter()
+            .map(|p| f64::from(p[c]) * f64::from(p[3]))
+            .sum();
+        if seen > 0. { sum / seen } else { 0. }
+    });
+    let mut planes = [const { Vec::new() }; 4];
+    for p in pixels {
+        let [r, g, b] = if p[3] == 0 {
+            average
+        } else {
+            [p[0], p[1], p[2]].map(f64::from)
+        };
+        let y = (0.299 * r + 0.587 * g + 0.114 * b) / 255.;
+        planes[0].push(y);
+        planes[1].push((b / 255. - y) / 1.772);
+        planes[2].push((r / 255. - y) / 1.402);
+        planes[3].push(f64::from(p[3]) / 255.);
+    }
+    // The web's rounding: a half goes up.
+    let whole = |v: f64, low: f64, high: f64| (v + 0.5).floor().clamp(low, high);
+    let landscape = w >= h;
+    let ratio = (w.max(h) as f64 / w.min(h) as f64).log2() / 4.;
+    let mut out = Out::default();
+    out.write(1, 3);
+    out.write(transparent.into(), 1);
+    out.write(landscape.into(), 1);
+    out.write(whole(ratio * 127., 0., 127.) as usize, 7);
+    let channels = &[LUMA, CHROMA, CHROMA, ALPHA][..if transparent { 4 } else { 3 }];
+    for (channel, plane) in channels.iter().zip(&planes) {
+        let strength = |i: usize, j: usize| {
+            let sum: f64 = plane
+                .chunks(w)
+                .enumerate()
+                .map(|(y, row)| {
+                    let across: f64 = row.iter().enumerate().map(|(x, v)| v * wave(i, x, w)).sum();
+                    across * wave(j, y, h)
+                })
+                .sum();
+            let twice = |k: usize| if k == 0 { 1. } else { 2. };
+            sum * twice(i) * twice(j) / (w * h) as f64
+        };
+        let most = f64::from((1 << channel.average_bits) - 1);
+        let middle = strength(0, 0) + if channel.signed { 0.5 } else { 0. };
+        out.write(
+            whole(middle * most, 0., most) as usize,
+            channel.average_bits,
+        );
+        let values: Vec<f64> = channel
+            .waves(landscape)
+            .map(|(i, j)| strength(i, j))
+            .collect();
+        let largest = values.iter().fold(0f64, |a, v| a.max(v.abs()));
+        let scale = if largest > 0. {
+            (15. + 2. * largest.log2() - 1e-9).ceil().clamp(0., 15.)
+        } else {
+            0.
+        };
+        out.write(scale as usize, 4);
+        let half = f64::from((1 << (channel.bits - 1)) - 1);
+        let unit = 2f64.powf((scale - 15.) / 2.);
+        for v in values {
+            let q = whole(v / unit * half, -half, half) + half;
+            out.write(q as usize, channel.bits);
+        }
+    }
+    Some(data_encoding::BASE64.encode(&out.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,9 +281,9 @@ mod tests {
                 ],
             ),
         ];
-        for (text, (w, h), want) in cases {
+        for (text, (w, h), want) in &cases {
             let blur = decode(text).unwrap();
-            assert_eq!((blur.width, blur.height), (w, h));
+            assert_eq!((blur.width, blur.height), (*w, *h));
             let at = |x: u32, y: u32| {
                 let k = 4 * (y * w + x) as usize;
                 <[u8; 4]>::try_from(&blur.rgba[k..k + 4]).unwrap()
@@ -194,7 +295,32 @@ mod tests {
                 at(w - 1, h - 1),
                 at(w / 2, h / 2),
             ];
-            assert_eq!(got, want);
+            assert_eq!(got, *want);
+        }
+        // The same two pictures written here give the same text.
+        type Color = fn(f64, f64) -> [f64; 4];
+        let pictures: [(u32, u32, Color); 2] = [
+            (64, 36, |x, y| [255. * x, 120. * y, 200. - 150. * x, 255.]),
+            (24, 48, |x, y| {
+                [
+                    30.,
+                    200. * y,
+                    90. + 100. * x,
+                    if y < 0.5 { 255. } else { 80. },
+                ]
+            }),
+        ];
+        for ((w, h, color), (text, ..)) in pictures.into_iter().zip(cases) {
+            let rgba: Vec<u8> = (0..w * h)
+                .flat_map(|p| {
+                    color(
+                        f64::from(p % w) / f64::from(w),
+                        f64::from(p / w) / f64::from(h),
+                    )
+                })
+                .map(|v| v.round_ties_even() as u8)
+                .collect();
+            assert_eq!(encode(w, h, &rgba).as_deref(), Some(text));
         }
         // Another version, a length its header does not call for, and text
         // that is not base64 draw nothing.

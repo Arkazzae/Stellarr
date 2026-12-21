@@ -160,6 +160,78 @@ fn a_file_on_disk_goes_out_whole_and_counted() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// The form's parts by name, for the ones that are text or that count.
+fn parts(body: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let end = body.windows(2).position(|w| w == b"\r\n").unwrap();
+    let mark = [&b"\r\n"[..], &body[..end]].concat();
+    let mut found = vec![];
+    let mut rest = &body[end..];
+    while let Some(next) = rest.windows(mark.len()).position(|w| w == mark) {
+        let part = &rest[..next];
+        let head = part.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let text = String::from_utf8_lossy(&part[..head]).into_owned();
+        let name = text.split("name=\"").nth(1).unwrap();
+        found.push((
+            name.split('"').next().unwrap().to_owned(),
+            part[head + 4..].to_vec(),
+        ));
+        rest = &rest[next + mark.len()..];
+    }
+    found
+}
+
+#[test]
+fn a_photo_goes_out_with_its_size_stand_in_and_smaller_copy() {
+    let mut photo = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut photo, 95)
+        .encode_image(&image::RgbImage::from_fn(1800, 1200, |x, y| {
+            image::Rgb([(x / 8) as u8, (y / 5) as u8, (x ^ y) as u8])
+        }))
+        .unwrap();
+    let path = std::env::temp_dir().join(format!("stellarr-photo-{}.jpg", crate::new_message_id()));
+    std::fs::write(&path, &photo).unwrap();
+    let source = Source::Bytes {
+        name: "photo.jpg".into(),
+        data: photo.clone().into(),
+    };
+    // From the composer's queue, and the way private messages and messages
+    // for later send a file.
+    for queued in [true, false] {
+        let (socket, origin) = stand();
+        let size = photo.len();
+        let server = std::thread::spawn(move || {
+            let (mut reader, length) = head(socket.accept().unwrap().0);
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            answer(reader, "201 Created", &attachment(size));
+            parts(&body)
+        });
+        let api = api(origin);
+        runtime().block_on(async {
+            if queued {
+                send_file(&api, source.clone(), Arc::default(), Arc::default())
+                    .await
+                    .unwrap();
+            } else {
+                super::super::upload(&api, source.clone()).await.unwrap();
+            }
+        });
+        let parts = server.join().unwrap();
+        let part = |name: &str| &parts.iter().find(|(n, _)| n == name).unwrap().1;
+        assert_eq!(parts[0].0, "file");
+        assert!(part("file") == &photo);
+        assert_eq!(
+            (&part("width")[..], &part("height")[..]),
+            (&b"1800"[..], &b"1200"[..])
+        );
+        let text = std::str::from_utf8(part("placeholder")).unwrap();
+        assert!(crate::images::placeholder::decode(text).is_some());
+        let copy = image::load_from_memory(part("preview")).unwrap();
+        assert_eq!((copy.width(), copy.height()), (1280, 853));
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn removing_a_chip_closes_its_request_and_reports_nothing() {
     const SIZE: usize = 48 << 20;
