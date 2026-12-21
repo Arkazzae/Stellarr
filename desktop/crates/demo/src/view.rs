@@ -842,6 +842,9 @@ impl ChatScene {
         self.draw_gifs(s);
         self.paint_activity_overlay(s);
         self.draw_server_sheet(s);
+        if !self.shell.media_open {
+            self.paint_pop(s);
+        }
         if self.appearance.open {
             self.draw_appearance(s);
         }

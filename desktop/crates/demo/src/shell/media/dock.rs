@@ -1,6 +1,7 @@
 //! The call in progress above the account row, as on the web: who else is in
 //! it, where, how it goes, then the controls in the bar's two groups. While
 //! the rail is hidden a one-line strip keeps the status and the way out.
+use super::menus::Menu;
 use super::*;
 use stellarr_client::voice::{Controller, Quality};
 use stellarr_ui::icons::draw as icon;
@@ -18,6 +19,16 @@ pub(crate) enum Call {
     Status,
     /// Stops outbound video and shared system audio.
     Stop,
+    /// A caret or More: opens or closes that panel.
+    Menu(Menu),
+    /// A row of a quality panel; see `menus::pick`.
+    Pick(u8),
+    /// One of More's actions.
+    More(u8),
+    /// A panel's way out to the full settings.
+    Footer,
+    /// An open panel's background, which takes the click so nothing under it does.
+    Pop,
 }
 const HANG: Color = rgb(171, 48, 62);
 const WARN: Color = rgb(232, 179, 76);
@@ -54,6 +65,11 @@ impl Call {
             Call::Hang => web!("voiceBar.disconnect"),
             Call::Status => web!("shell.returnToChannel"),
             Call::Stop => tr!("Zatrzymaj nadawanie", "Stop sending", "Senden beenden"),
+            Call::Menu(m) => m.label(),
+            Call::Pick(id) => super::menus::pick_label(id),
+            Call::More(id) => super::menus::action_label(id),
+            Call::Footer => web!("voiceBar.moreSoundSettings"),
+            Call::Pop => "",
         }
     }
 }
@@ -98,7 +114,7 @@ pub(crate) fn clock(seconds: u64) -> String {
 }
 
 impl ChatScene {
-    fn in_call(&self) -> Option<&Controller> {
+    pub(super) fn in_call(&self) -> Option<&Controller> {
         self.voice.as_ref().filter(|v| v.current.is_some())
     }
     /// The dock's height at a window width, while the rail is on screen.
@@ -125,7 +141,7 @@ impl ChatScene {
     pub(crate) fn voice_strip(&self) -> u32 {
         self.voice_strip_at(self.geometry.w)
     }
-    fn dock_rect(&self) -> Rect {
+    pub(super) fn dock_rect(&self) -> Rect {
         let r = self.geometry.rail;
         Rect::new(r.x, r.y + r.height as i32, r.width, self.dock_height())
     }
@@ -135,12 +151,12 @@ impl ChatScene {
         if v.direct().is_none() && self.live.is_some() {
             show.push(Call::Board);
         }
-        [vec![Call::Mic, Call::Sound], show]
+        [vec![Call::Mic, Call::Menu(Menu::Mic), Call::Sound], show]
     }
     /// The dock's controls with the pill each group sits in. Hang up ends
     /// the status line; the groups share the line below, or with finger-sized
     /// targets take a line each.
-    fn dock_layout(&self) -> (Vec<(Call, Rect)>, Vec<Rect>) {
+    pub(super) fn dock_layout(&self) -> (Vec<(Call, Rect)>, Vec<Rect>) {
         let (mut list, mut pills) = (vec![], vec![]);
         let Some(v) = self.in_call() else {
             return (list, pills);
@@ -168,21 +184,28 @@ impl ChatScene {
         let y = d.y + 20 + side;
         for (row, group) in self.dock_groups(v).into_iter().enumerate() {
             let n = group.len() as i32;
-            let (w, h, left, top) = if coarse {
-                ((end - x - 4) / n, 44, x + 2, y + 2 + row as i32 * 54)
+            // The caret is narrow beside its button, as the web's `dock-caret`.
+            let wide = |c: &Call| if matches!(c, Call::Menu(_)) { 16 } else { 34 };
+            let total: i32 = group.iter().map(wide).sum();
+            let (h, left, top, unit) = if coarse {
+                (44, x + 2, y + 2 + row as i32 * 54, (end - x - 4) / n)
             } else if row == 0 {
-                (34, 30, x + 3, y + 2)
+                (30, x + 3, y + 2, 0)
             } else {
-                (34, 30, end - 3 - 34 * n, y + 2)
+                (30, end - 3 - total, y + 2, 0)
             };
+            let span = if coarse { unit * n } else { total };
             pills.push(Rect::new(
                 left - 3 + i32::from(coarse),
                 top - 2,
-                (w * n + 6 - 2 * i32::from(coarse)) as u32,
+                (span + 6 - 2 * i32::from(coarse)) as u32,
                 h + 4,
             ));
-            for (i, c) in group.into_iter().enumerate() {
-                list.push((c, Rect::new(left + w * i as i32, top, w as u32, h)));
+            let mut at = left;
+            for c in group {
+                let w = if coarse { unit } else { wide(&c) };
+                list.push((c, Rect::new(at, top, w as u32, h)));
+                at += w;
             }
         }
         (list, pills)
@@ -229,10 +252,24 @@ impl ChatScene {
     }
     /// Pressing a control of the dock, the strip or the bar.
     pub(crate) fn call_action(&mut self, c: Call) {
+        if !matches!(c, Call::Pick(_) | Call::Pop) {
+            let open = self.shell.pop.menu.take();
+            match c {
+                Call::Menu(m) if open != Some(m) => return self.shell.pop.open(m),
+                Call::Menu(_) => return,
+                Call::Footer | Call::More(_) => return self.menu_action(open, c),
+                _ => {}
+            }
+        }
         let Some(v) = self.voice.as_mut().filter(|v| v.current.is_some()) else {
             return;
         };
         match c {
+            Call::Pick(id) => {
+                let (index, value) = super::menus::pick(id);
+                v.choose(index, value)
+            }
+            Call::Menu(_) | Call::More(_) | Call::Footer | Call::Pop => {}
             Call::Hang => self.leave_voice(),
             Call::Status => {
                 if !self.shell.media_open {
@@ -290,10 +327,15 @@ impl ChatScene {
             ),
             Call::Camera => ("camera", v.camera(), false),
             Call::Screen => ("screencast", v.sharing(), false),
+            Call::Menu(m) if self.shell.pop.menu == Some(m) => ("caretUp", false, false),
+            Call::Menu(_) => ("caret", false, false),
             _ => ("board", false, false),
         };
+        let size = if matches!(c, Call::Menu(_)) { 12 } else { size };
         let hot = self.focus.hovered == Some(control);
-        let (bg, fg) = if muted {
+        let (bg, fg) = if matches!(c, Call::Menu(_)) {
+            (hot.then_some(OVER), if hot { INK } else { DIM })
+        } else if muted {
             (Some(DANGER_SOFT), RED)
         } else if pressed {
             (Some(BRAND), ON_BRAND)
@@ -484,7 +526,7 @@ impl ChatScene {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use stellarr_client::voice::{Update, fixture};
     fn call(w: u32, h: u32) -> ChatScene {

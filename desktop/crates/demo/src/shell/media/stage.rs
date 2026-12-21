@@ -78,75 +78,7 @@ impl ChatScene {
             return buttons;
         }
         let r = self.stage_rect();
-        let bottom = r.y + r.height as i32;
-        let mut bar = vec![];
-        if !v.push_to_talk() && !v.deaf {
-            bar.push((
-                MicToggle,
-                if v.muted {
-                    tr!("Włącz mikrofon", "Unmute mic", "Mikrofon an")
-                } else {
-                    tr!("Wycisz mikrofon", "Mute mic", "Mikrofon aus")
-                },
-            ));
-        }
-        bar.push((
-            SoundToggle,
-            if v.deaf {
-                web!("shell.unmuteSound")
-            } else {
-                tr!("Wyłącz dźwięk", "Deafen", "Ton aus")
-            },
-        ));
-        if v.camera() {
-            if v.preview_only() && v.preview.is_some() {
-                bar.push((
-                    PublishCamera,
-                    tr!("Nadaj obraz", "Start video", "Video starten"),
-                ))
-            }
-            bar.push((StopCamera, web!("voiceBar.cameraStop")));
-        } else {
-            bar.push((
-                Camera,
-                tr!("Podgląd kamery", "Camera preview", "Kameravorschau"),
-            ))
-        }
-        if v.sharing() {
-            bar.push((StopScreen, web!("voiceBar.stopSharing")))
-        } else if v.can_share_screen() && !self.social.private_fields() {
-            bar.push((
-                Share,
-                tr!("Pokaż ekran…", "Share screen…", "Bildschirm teilen…"),
-            ))
-        }
-        if v.direct().is_none() && self.live.is_some() && !self.social.open {
-            bar.push((Tune(24, true), web!("srv.sounds.title")));
-            bar.push((Tune(26, true), web!("activities.title")))
-        }
-        if v.source().is_none() {
-            bar.push((Devices, tr!("Urządzenia", "Devices", "Geräte")))
-        } else {
-            bar.push((AudioPage, tr!("Ustawienia", "Settings", "Einstellungen")))
-        }
-        bar.push((Hangup, tr!("Rozłącz", "Leave", "Auflegen")));
-        let size = if r.width > 540 { 44 } else { 32 };
-        let gap = if r.width > 540 { 8 } else { 3 };
-        let w = (r.width - 16 + gap) / bar.len() as u32 - gap;
-        let w = w.min(size);
-        let start = r.x + ((r.width + gap - (w + gap) * bar.len() as u32) / 2) as i32;
-        for (i, (c, title)) in bar.into_iter().enumerate() {
-            buttons.push((
-                c,
-                Rect::new(
-                    start + (i as u32 * (w + gap)) as i32,
-                    bottom - 10 - size as i32,
-                    w,
-                    size,
-                ),
-                title,
-            ))
-        }
+        buttons.extend(self.call_bar(v, r).0);
         let mut end = r.x + r.width as i32 - 8;
         let mut header = |c, title, w: u32| {
             end -= w as i32;
@@ -248,6 +180,9 @@ impl ChatScene {
             if hot {
                 hint = title.into()
             }
+            if bar::bar_control(c) {
+                continue;
+            }
             let glyph = match c {
                 Media => "x",
                 FullStage if self.shell.stage_full => "collapse",
@@ -313,6 +248,7 @@ impl ChatScene {
             12,
             BODY,
         );
+        self.paint_call_bar(s, v);
     }
 }
 

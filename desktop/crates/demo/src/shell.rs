@@ -134,6 +134,7 @@ pub(super) struct Shell {
     navigation: Option<navigation::Navigation>,
     pub media_open: bool,
     pub clock: media::Clock,
+    pub pop: media::Pop,
     pub stage_full: bool,
     pub sound_page: Option<u8>,
     pub devices_open: bool,
@@ -672,6 +673,14 @@ impl ChatScene {
                 list.push((Welcome(true), Rect::new(x + 126, y + 72, 118, 36)));
             }
         }
+        if !self.shell.media_open {
+            // The dock's panel lies over everything; its background goes first,
+            // as the last control pushed takes the pointer.
+            let mut pop = self.pop_buttons();
+            let n = pop.len().min(1);
+            pop.rotate_right(n);
+            list.extend(pop.into_iter().map(|(c, r, _)| (c, r)));
+        }
         list
     }
     pub(super) fn welcome_y(&self) -> i32 {
@@ -725,6 +734,7 @@ impl ChatScene {
     }
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
         let mut list = self.controls();
+        list.retain(|(c, _)| *c != Call(media::Call::Pop));
         if !self.overlay() && !self.shell.drawer {
             for i in self.room().timeline.visible() {
                 if let Some(r) = self.more_rect(i)
@@ -1206,6 +1216,7 @@ impl ChatScene {
         self.shell.share_warning = false;
         self.shell.devices_open = false;
         self.shell.media_focus = None;
+        self.shell.pop.menu = None;
         if let Some(v) = &mut self.voice {
             v.select(None);
         }
@@ -1303,6 +1314,19 @@ impl ChatScene {
             .map(|(c, _)| c)
     }
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
+        // An open panel closes on Escape and on a press elsewhere, which
+        // still goes on to whatever is under the pointer, as on the web.
+        if self.shell.pop.menu.is_some() {
+            match event {
+                Event::Key(Key::Escape) => {
+                    self.shell.pop.menu = None;
+                    return true;
+                }
+                Event::Down if !self.pop_holds_pointer() => self.shell.pop.menu = None,
+                Event::Scroll(delta) if self.pop_scroll(*delta) => return true,
+                _ => {}
+            }
+        }
         if let Some(v) = &mut self.voice {
             match event {
                 Event::Key(Key::VoiceCommand(n)) => {
@@ -1351,6 +1375,13 @@ impl ChatScene {
                 let mut buttons = self.media_buttons();
                 // Each pointer track has a pair of focusable step buttons.
                 buttons.retain(|(control, _, _)| !matches!(control, Tune(40..=55, _)));
+                // An open panel keeps the keyboard until it closes.
+                let pop = self.shell.pop.menu.is_some();
+                buttons.retain(|(c, _, _)| match c {
+                    Call(media::Call::Pop) => false,
+                    Call(media::Call::Pick(_) | media::Call::More(_) | media::Call::Footer) => true,
+                    _ => !pop,
+                });
                 if *reverse {
                     buttons.reverse();
                 }
@@ -1416,7 +1447,7 @@ impl ChatScene {
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
                 | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | Strip | Unwatch
-                | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle => {
+                | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle | Call(_) => {
                     self.media_action(action)
                 }
                 Mute if !v.muted => v.mute(),

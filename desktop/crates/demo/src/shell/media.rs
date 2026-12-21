@@ -2,12 +2,15 @@ use super::*;
 mod access;
 mod activity_slot;
 mod call;
+mod bar;
 mod dock;
+mod menus;
 mod settings;
 mod stage;
 mod tiles;
 use crate::view::label;
 pub(crate) use dock::{Call, Clock};
+pub(crate) use menus::{Menu, Pop};
 use stellarr_client::voice::{DeviceKind, Source};
 pub(crate) use tiles::{StageActivity, StageView};
 
@@ -48,6 +51,10 @@ fn params() -> [&'static str; 17] {
 }
 impl ChatScene {
     pub(crate) fn media_action(&mut self, c: Control) {
+        if let Control::Call(c) = c {
+            return self.call_action(c);
+        }
+        self.shell.pop.menu = None;
         if c == Tune(26, true) && self.stage_panel() {
             self.stage_activities();
             return;
