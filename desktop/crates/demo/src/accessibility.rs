@@ -527,6 +527,7 @@ impl ChatScene {
                 }
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
                 Confirm => web!("common.remove"),
+                ShowScheduled => web!("scheduled.bar.show"),
                 Call(call) => match &self.voice {
                     Some(v) => call.label(v),
                     None => continue,
@@ -569,6 +570,11 @@ impl ChatScene {
                 Launch(k) => {
                     if let Some(hint) = Self::launch_item(k).2 {
                         node.set_description(hint)
+                    }
+                }
+                ShowScheduled => {
+                    if let Some((count, rest)) = self.waiting_words() {
+                        node.set_description(format!("{count} {rest}"))
                     }
                 }
                 _ => {}

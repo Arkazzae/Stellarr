@@ -737,6 +737,9 @@ macro_rules! web {
     ("room.unpin") => { tr!("Odepnij", "Unpin", "Anheftung lösen") };
     ("roster.empty") => { tr!("Nikogo tu nie ma.", "Nobody is here.", "Niemand ist hier.") };
     ("roster.people") => { tr!("Osoby", "People", "Personen") };
+    ("scheduled.bar.place.channel") => { tr!("na tym kanale", "in this channel", "in diesem Kanal") };
+    ("scheduled.bar.place.thread") => { tr!("w tym wątku", "in this thread", "in diesem Thread") };
+    ("scheduled.bar.show") => { tr!("Pokaż", "Show", "Anzeigen") };
     ("scheduled.copied") => { tr!("Skopiowano", "Copied", "Kopiert") };
     ("scheduled.copy") => { tr!("Skopiuj treść", "Copy text", "Text kopieren") };
     ("scheduled.delete") => { tr!("Usuń", "Delete", "Löschen") };

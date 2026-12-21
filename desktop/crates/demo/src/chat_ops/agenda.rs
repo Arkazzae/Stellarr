@@ -5,6 +5,7 @@ mod inbox;
 pub(crate) mod picker;
 mod queue;
 mod sheet;
+mod waiting;
 use super::*;
 use picker::Picker;
 pub(super) use sheet::Sheet;
@@ -388,12 +389,12 @@ fn scheduled_editor_submits_and_refreshes() {
         scene.active,
         ResultView::Agenda(View::Changed("OK", Request::Schedule)),
     );
-    // The channel's list opens to show the new row.
-    assert!(scene.queue().is_some_and(|q| q.loading));
-    assert!(matches!(
-        scene.take_action(),
-        Some(Action::Chat(_, Op::Agenda(Request::Schedule)))
-    ));
+    // As on the web, the sheet goes and no list opens; the author's list is
+    // read again for the bar over the field.
+    assert!(!scene.tools.is_open());
+    assert!(scene.queue().is_none());
+    assert!(scene.take_action().is_none());
+    assert!(scene.pending_changes.account_queue);
 }
 
 #[test]

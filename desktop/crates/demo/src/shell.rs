@@ -89,6 +89,8 @@ pub(super) enum Control {
     Next,
     Cancel,
     Confirm,
+    /// **Pokaż** on the bar of scheduled messages over the field.
+    ShowScheduled,
     RowAt(usize),
     Preview(usize, usize),
     Reply(usize),
@@ -1104,6 +1106,7 @@ impl ChatScene {
                 self.ask_older(true);
             }
             Latest => self.catch_up(),
+            ShowScheduled => self.open_scheduled(),
             Cancel if !pending => {
                 room.cancel();
                 self.focus.focused = Some(Input)

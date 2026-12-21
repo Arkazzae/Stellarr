@@ -1121,6 +1121,8 @@ impl ChatScene {
                     }
                     self.focus.focused = Some(Control::Channel(index));
                     self.activate_live();
+                    // The bars over the field belong to the channel left.
+                    self.relayout();
                 }
                 return;
             }

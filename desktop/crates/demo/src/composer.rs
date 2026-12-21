@@ -377,11 +377,7 @@ impl ChatScene {
     /// small bar right-aligned over the composer.
     pub(super) fn format_rects(&self) -> Vec<(Control, Rect)> {
         let g = &self.geometry;
-        let top = if self.room().mode.is_some() {
-            g.field.y - 42
-        } else {
-            g.field.y
-        };
+        let top = self.over_field() - if self.room().mode.is_some() { 42 } else { 0 };
         format_bar(g.field, top, self.compact_composer(g))
     }
     /// The open formatting bar, padding included.
@@ -391,13 +387,14 @@ impl ChatScene {
         }
         Some(bar_area(&self.format_rects()))
     }
-    /// Cancel and, while deleting, confirm, inside the bar over the field.
+    /// Cancel and, while deleting, confirm, inside the bar over the field;
+    /// then the bar of scheduled messages under it.
     pub(super) fn bar_controls(&self, list: &mut Vec<(Control, Rect)>) {
         let g = &self.geometry;
         let Some(mode) = &self.room().mode else {
-            return;
+            return self.waiting_controls(list);
         };
-        let y = g.field.y - 42;
+        let y = self.over_field() - 42;
         let cx = g.field.x + g.field.width as i32 - 23;
         let size = if self.compact_composer(g) { 44 } else { 30 };
         let cancel = Rect::new(cx - size / 2, y + 18 - size / 2, size as u32, size as u32);
@@ -405,6 +402,7 @@ impl ChatScene {
         if matches!(mode, Mode::Delete(..)) {
             list.push((Control::Confirm, Rect::new(cancel.x - 70, y + 5, 64, 26)));
         }
+        self.waiting_controls(list)
     }
     /// A press beside the formatting bar closes it, as `useDismissible` does.
     pub(super) fn close_popovers_outside(&mut self) {
@@ -486,7 +484,7 @@ impl ChatScene {
         let g = &self.geometry;
         let control = |c: Control| list.iter().find(|p| p.0 == c).map(|p| p.1);
         if let Some(mode) = &self.room().mode {
-            let bar = Rect::new(g.field.x, g.field.y - 42, g.field.width, 36);
+            let bar = Rect::new(g.field.x, self.over_field() - 42, g.field.width, 36);
             let end = control(Confirm)
                 .or(control(Cancel))
                 .map_or(bar.x + bar.width as i32 - 12, |r| r.x - 8);
@@ -546,6 +544,7 @@ impl ChatScene {
                 )
             }
         }
+        self.paint_waiting(s, list);
         self.paint_box(s, g.field, self.composer_focused());
         self.paint_edit(s, Input, g.text, &self.room().draft, &self.composer_hint());
         let pending = self

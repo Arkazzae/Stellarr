@@ -259,6 +259,7 @@ impl ChatScene {
             self.grow_field(&mut next);
         }
         next.viewport.height = next.viewport.height.saturating_sub(self.typing.height());
+        next.viewport.height = next.viewport.height.saturating_sub(self.waiting_reserve());
         for room in &mut self.rooms {
             if next.column() != self.geometry.column() {
                 let heights: Vec<_> = room

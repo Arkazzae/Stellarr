@@ -1,0 +1,229 @@
+use super::*;
+use crate::accessibility::Snapshot;
+use crate::language::{Locale, sign_in};
+use stellarr_client::chat_ops::{ResultView, agenda::Destination};
+
+const NOW: &str = "2026-11-26T12:00:00Z";
+const TOMORROW: &str = "2026-11-27T08:00:00Z";
+const LATER: &str = "2026-11-28T08:00:00Z";
+
+fn at(s: &str) -> Timestamp {
+    s.parse().unwrap()
+}
+fn row(id: &str, send_at: &str, channel: Option<usize>) -> Scheduled {
+    Scheduled {
+        reply_to_message_id: None,
+        attachments: vec![],
+        failure: None,
+        id: id.into(),
+        content: Some(format!("Words {id}")),
+        send_at: send_at.into(),
+        state: "pending".into(),
+        target: Destination {
+            kind: "channel".into(),
+            channel_name: Some("general".into()),
+            server_name: Some("Gwiazdy".into()),
+            conversation_id: None,
+            channel_id: Some("c".into()),
+            server_id: Some("s1".into()),
+            elsewhere: false,
+            channel_index: channel,
+        },
+    }
+}
+fn scene() -> ChatScene {
+    ChatScene::connected(
+        1280,
+        800,
+        "S".into(),
+        "Me".into(),
+        vec!["general".into(), "random".into()],
+    )
+}
+fn show(c: &ChatScene) -> Option<Rect> {
+    c.controls()
+        .into_iter()
+        .find(|p| p.0 == Control::ShowScheduled)
+        .map(|p| p.1)
+}
+
+#[test]
+fn the_bar_counts_what_waits_for_this_channel() {
+    sign_in(Locale::Pl);
+    let mut c = scene();
+    // Read yet: no bar.
+    assert_eq!(c.waiting_here(), None);
+    let mut thread = row("t", TOMORROW, Some(0));
+    thread.reply_to_message_id = Some("root".into());
+    let mut failed = row("f", "2026-11-26T09:00:00Z", Some(0));
+    failed.state = "failed".into();
+    let mut direct = row("d", NOW, None);
+    direct.target.kind = "conversation".into();
+    direct.target.conversation_id = Some("dm".into());
+    let mut away = row("e", NOW, None);
+    away.target.elsewhere = true;
+    c.take_scheduled(vec![
+        row("a", LATER, Some(0)),
+        thread,
+        failed,
+        row("x", NOW, Some(1)),
+        direct,
+        away,
+    ]);
+    // Pending ones only, the thread's reply among them, as the web's
+    // channel place counts them.
+    let w = c.waiting_here().unwrap();
+    assert_eq!(
+        w,
+        Waiting {
+            count: 2,
+            next: Some(at(TOMORROW))
+        }
+    );
+    let zone = TimeZone::get("Europe/Warsaw").unwrap();
+    let place = web!("scheduled.bar.place.channel");
+    assert_eq!(
+        w.words(place, at(NOW), &zone),
+        ("2 zaplanowane".into(), "na tym kanale, jutro o 9:00".into())
+    );
+    let one = Waiting {
+        count: 1,
+        next: None,
+    };
+    assert_eq!(
+        one.words(web!("scheduled.bar.place.thread"), at(NOW), &zone),
+        ("1 zaplanowana".into(), "w tym wątku".into())
+    );
+    let many = Waiting { count: 5, ..one };
+    assert_eq!(many.words("", at(NOW), &zone).0, "5 zaplanowanych");
+    sign_in(Locale::De);
+    assert_eq!(one.words("", at(NOW), &zone).0, "1 geplante Nachricht");
+    assert_eq!(many.words("", at(NOW), &zone).0, "5 geplante Nachrichten");
+    sign_in(Locale::Pl);
+    // Another channel has its own.
+    c.active = 1;
+    assert_eq!(c.waiting_here().map(|w| w.count), Some(1));
+}
+
+#[test]
+fn the_bar_makes_room_over_the_field_and_goes_with_the_last() {
+    let mut c = scene();
+    let base = c.geometry.viewport.height;
+    assert!(show(&c).is_none());
+    c.take_scheduled(vec![row("a", TOMORROW, Some(0))]);
+    assert_eq!(c.geometry.viewport.height, base - 35);
+    let g = &c.geometry;
+    let bar = frame(g.field);
+    // On the box, inset as the web's margin, its last pixel over the border.
+    assert_eq!((bar.x, bar.width), (g.field.x + 14, g.field.width - 28));
+    assert_eq!(bar.y + bar.height as i32, g.field.y + 1);
+    assert!(bar.y >= g.viewport.y + g.viewport.height as i32);
+    let button = show(&c).unwrap();
+    assert_eq!(button.x + button.width as i32, bar.x + bar.width as i32 - 6);
+    assert_eq!(button.height, 30);
+    // A reply's bar stands over it, as the web stacks them.
+    c.rooms[0].mode = Some(Mode::Reply("1".into(), "Ala · hej".into()));
+    c.relayout();
+    assert_eq!(c.geometry.viewport.height, base - 35 - 42);
+    let cancel = c
+        .controls()
+        .into_iter()
+        .find(|p| p.0 == Control::Cancel)
+        .unwrap()
+        .1;
+    assert!(cancel.y + (cancel.height as i32) < frame(c.geometry.field).y);
+    assert!(c.format_rects().iter().all(|(_, r)| r.y + 32 < cancel.y));
+    // Tab reaches it after the reply's cancel, before the field's own.
+    assert_eq!(
+        c.next(Some(Control::Cancel), false),
+        Some(Control::ShowScheduled)
+    );
+    let list = c.controls();
+    let place = |k| list.iter().position(|p| p.0 == k).unwrap();
+    assert!(place(Control::ShowScheduled) < place(Control::Attach));
+    // Sent or deleted elsewhere: the bar goes and the room comes back.
+    c.take_scheduled(vec![]);
+    assert_eq!(c.geometry.viewport.height, base - 42);
+    assert!(show(&c).is_none());
+    c.rooms[0].cancel();
+    c.relayout();
+    // What waits on another channel leaves this one's field alone.
+    c.take_scheduled(vec![row("x", TOMORROW, Some(1))]);
+    assert_eq!(c.geometry.viewport.height, base);
+    assert!(show(&c).is_none());
+}
+
+#[test]
+fn show_opens_the_channels_list() {
+    sign_in(Locale::Pl);
+    let mut c = scene();
+    c.take_scheduled(vec![row("a", TOMORROW, Some(0))]);
+    let tree = Snapshot::new(1., None, Some(&c));
+    let item = tree
+        .items
+        .iter()
+        .find(|i| i.node.label() == Some("Pokaż"))
+        .expect("named for assistive technology");
+    assert!(
+        item.node
+            .description()
+            .is_some_and(|d| d.starts_with("1 zaplanowana na tym kanale, "))
+    );
+    let r = show(&c).unwrap();
+    for e in [Event::Move(r.x + 3, r.y + 3), Event::Down, Event::Up] {
+        c.event(e, 0);
+    }
+    assert!(c.tools.is_open());
+    assert!(c.queue().is_some_and(|q| q.loading));
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(_, Op::Agenda(Request::Schedule)))
+    ));
+    // The list is read and shown; the bar stays under it.
+    c.chat_result(
+        0,
+        ResultView::Agenda(View::Schedule(vec![row("a", TOMORROW, Some(0))])),
+    );
+    assert_eq!(c.queue().map(|q| q.rows.len()), Some(1));
+    assert!(c.waiting_here().is_some());
+}
+
+#[test]
+#[ignore = "writes preview images"]
+fn preview_waiting_bar() {
+    use std::io::Write;
+    let Some(dir) = std::env::var_os("STELLARR_PREVIEW_DIR") else {
+        return;
+    };
+    sign_in(Locale::Pl);
+    let dir = std::path::PathBuf::from(dir);
+    let save = |c: &ChatScene, name: &str| {
+        let g = &c.geometry;
+        let (w, h) = (g.w, g.h);
+        let mut surface = Surface::new(w, h);
+        c.draw(&mut surface);
+        let mut out = std::io::BufWriter::new(
+            std::fs::File::create(dir.join(format!("{name}-{w}.ppm"))).unwrap(),
+        );
+        write!(out, "P6\n{w} {h}\n255\n").unwrap();
+        for p in surface.pixels().as_chunks::<4>().0 {
+            out.write_all(&p[..3]).unwrap()
+        }
+    };
+    let ahead = |days: i64| {
+        let now = Timestamp::now().as_millisecond();
+        Timestamp::from_millisecond(now + days * 86_400_000)
+            .unwrap()
+            .to_string()
+    };
+    let (soon, later) = (ahead(1), ahead(3));
+    for (w, h) in [(1280, 800), (420, 760)] {
+        let mut c = ChatScene::connected(w, h, "S".into(), "Me".into(), vec!["general".into()]);
+        c.take_scheduled(vec![row("a", &soon, Some(0)), row("b", &later, Some(0))]);
+        save(&c, "waiting");
+        c.rooms[0].mode = Some(Mode::Reply("1".into(), "Ala · Kto bierze teleskop?".into()));
+        c.relayout();
+        c.focus.focused = Some(Control::ShowScheduled);
+        save(&c, "waiting-reply");
+    }
+}

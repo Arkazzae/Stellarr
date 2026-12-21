@@ -1418,36 +1418,32 @@ impl ChatScene {
     }
     /// A change went through: the list asks for itself again, so every row
     /// shows what the server holds. After scheduling from the sheet, the
-    /// channel's list opens to show the new row.
+    /// sheet closes and the bar over the field counts the new message.
     pub(in crate::chat_ops) fn queue_result(&mut self, view: View) -> Option<View> {
-        let req = match view {
-            View::Changed(_, req @ (Request::Schedule | Request::AccountQueue)) => req,
-            view => return Some(view),
-        };
-        let source = match self.queue_mut() {
-            Some(q) => {
-                if q.editing.is_some() && q.working == q.editing.as_ref().map(|e| e.0.clone()) {
-                    q.editing = None;
-                    q.focus = None;
-                }
-                if q.asking.is_some() {
-                    q.focus = q.asking_row().map(Spot::Delete);
-                    q.asking = None;
-                }
-                q.source
-            }
-            None => {
-                let source = if req == Request::AccountQueue {
-                    Source::Account
-                } else {
-                    Source::Channel
-                };
-                loading(&mut self.tools, source);
-                source
-            }
-        };
+        if !matches!(
+            view,
+            View::Changed(_, Request::Schedule | Request::AccountQueue)
+        ) {
+            return Some(view);
+        }
         // The author's list hears of it from the hub too; this is sooner.
         self.pending_changes.account_queue = true;
+        let Some(q) = self.queue_mut() else {
+            // A message saved from the sheet: as on the web, the sheet goes
+            // and the bar over the field shows what waits, with no list.
+            self.tools = Tools::default();
+            self.notice("");
+            return None;
+        };
+        if q.editing.is_some() && q.working == q.editing.as_ref().map(|e| e.0.clone()) {
+            q.editing = None;
+            q.focus = None;
+        }
+        if q.asking.is_some() {
+            q.focus = q.asking_row().map(Spot::Delete);
+            q.asking = None;
+        }
+        let source = q.source;
         self.queue_run(source.request(), None);
         None
     }
@@ -1487,7 +1483,9 @@ impl ChatScene {
                 .get_or_insert_with(|| Box::new(Queue::new(Source::Account, true)))
                 .take(rows.clone())
         }
+        let before = self.waiting_here();
         self.scheduled = Some(rows);
+        self.waiting_changed(before);
     }
     /// Opens the channel's scheduled messages, as the bar over the web's
     /// field does.
