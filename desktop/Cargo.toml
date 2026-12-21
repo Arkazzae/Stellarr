@@ -9,3 +9,9 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# An activity page's every frame goes through the engine's picture copy,
+# which unoptimised takes ten times as long and holds a debug build's page
+# below the screen's rate. Everything else keeps the debug profile.
+[profile.dev.package.stellarr-engine]
+opt-level = 3
