@@ -37,6 +37,23 @@ pub(in crate::chat_ops) fn phase(e: &Meeting, now: Timestamp) -> Phase {
     }
     Phase::Upcoming
 }
+/// What the rail's row says of the server's events: how many are coming,
+/// whether one runs, and when the clock changes either next.
+pub(crate) fn coming(events: &[Meeting], now: Timestamp) -> (usize, bool, Option<Timestamp>) {
+    let (mut upcoming, mut live) = (0, false);
+    let mut next: Option<Timestamp> = None;
+    for e in events {
+        match phase(e, now) {
+            Phase::Upcoming => upcoming += 1,
+            Phase::Live => live = true,
+            _ => continue,
+        }
+        let times = [Some(e.starts_at.as_str()), e.ends_at.as_deref()];
+        let ahead = times.into_iter().flatten().filter_map(clock::parse);
+        next = ahead.filter(|at| *at > now).chain(next).min();
+    }
+    (upcoming, live, next)
+}
 fn full(e: &Meeting) -> bool {
     e.seats.is_some_and(|seats| e.signed_up >= u64::from(seats))
 }
@@ -1548,11 +1565,11 @@ pub(super) fn show_list(t: &mut Tools, rows: Vec<Meeting>) {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::language::{Locale, sign_in};
     use stellarr_client::chat_ops::agenda::{Place, events::Person};
-    pub(in crate::chat_ops) fn meeting(id: &str, starts: &str, ends: Option<&str>) -> Meeting {
+    pub(crate) fn meeting(id: &str, starts: &str, ends: Option<&str>) -> Meeting {
         Meeting {
             revision: 1,
             time_zone: "Europe/Warsaw".into(),

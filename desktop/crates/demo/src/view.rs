@@ -517,6 +517,7 @@ impl ChatScene {
                     );
                 }),
                 Group(_) | VoiceGroup => s.with_clip(rail, |s| self.paint_caption(s, c, r)),
+                Events => s.with_clip(rail, |s| self.paint_events_row(s, r)),
                 ThreadList(i) => s.with_clip(rail, |s| self.paint_thread_toggle(s, c, r, i)),
                 ThreadRow(i, n) => s.with_clip(rail, |s| self.paint_thread_row(s, r, i, n)),
                 Channel(i) => s.with_clip(rail, |s| self.paint_channel(s, c, r, i)),

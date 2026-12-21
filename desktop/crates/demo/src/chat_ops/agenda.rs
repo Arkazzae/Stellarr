@@ -1,4 +1,7 @@
 mod event_card;
+pub(crate) use event_card::coming;
+#[cfg(test)]
+pub(crate) use event_card::tests::meeting;
 mod event_sheet;
 mod events;
 mod inbox;

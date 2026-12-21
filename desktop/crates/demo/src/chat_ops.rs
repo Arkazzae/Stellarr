@@ -719,6 +719,10 @@ impl ChatScene {
         );
         self.choose(0);
     }
+    /// The list of the server's events is open.
+    pub(crate) fn events_listed(&self) -> bool {
+        self.tools.watch == Some(stellarr_client::live::Target::Events)
+    }
     pub(super) fn submit_rail_move(&mut self, req: stellarr_client::chat_ops::admin::Request) {
         self.tools
             .show(tr!("Przenoszenie…", "Moving…", "Verschiebe…"), "", vec![]);
@@ -869,6 +873,9 @@ impl ChatScene {
                     return;
                 };
                 use stellarr_client::{chat_ops::agenda::View, live::Target};
+                if let View::Events(rows) = &view {
+                    self.rail_events(rows)
+                }
                 let watch = match &view {
                     View::Inbox(page) => {
                         self.inbox_unread = page.unread_count;

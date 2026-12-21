@@ -164,6 +164,7 @@ impl ChatScene {
             .chain(self.sound_deadline())
             .chain(self.memo_deadline())
             .chain(self.shell.probe_due)
+            .chain(self.shell.events.due())
             .min()
     }
     pub(crate) fn animate_gallery(&mut self, now: u64) {

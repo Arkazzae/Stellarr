@@ -546,8 +546,8 @@ impl ChatScene {
         let under = self.activity_room().filter(|_| !self.shell.drawer);
         for &(c, mut r) in list {
             let clip = match c {
-                Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_) | ThreadList(_)
-                | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) => g.rail,
+                Events | Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_)
+                | ThreadList(_) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) => g.rail,
                 Server(_) => self.server_clip(),
                 Person(_) | PersonMore(_) => Rect::new(
                     g.roster.x,
@@ -563,6 +563,10 @@ impl ChatScene {
             let bell;
             let item: String;
             let name = match c {
+                Events => {
+                    about = self.events_words();
+                    web!("event.rail")
+                }
                 Group(i) => self.group(i),
                 VoiceGroup => web!("shell.voiceChannels"),
                 Server(i) => &self.shell.servers[i],
@@ -754,6 +758,10 @@ impl ChatScene {
             match c {
                 Group(i) => node.set_expanded(!self.shell.collapsed.contains(&i)),
                 VoiceGroup => node.set_expanded(!self.shell.voice_folded),
+                Events => {
+                    node.set_has_popup(HasPopup::Dialog);
+                    node.set_expanded(self.events_listed());
+                }
                 Server(i) => node.set_selected(self.shell.server == i),
                 Channel(i) => node.set_selected(self.channel_shown(i)),
                 ThreadList(i) => node.set_expanded(self.listed_threads(i) > 0),

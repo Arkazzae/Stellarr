@@ -139,13 +139,16 @@ pub struct Read {
     pub target: Target,
 }
 impl Read {
-    /// The inbox and the author's scheduled messages belong to no channel,
-    /// so switching channels neither drops their reads nor their answers.
+    /// The inbox, the author's scheduled messages and the server's events
+    /// belong to no channel, so switching channels neither drops their reads
+    /// nor their answers.
     pub(crate) fn matches(&self, s: &Scope) -> bool {
         self.user == s.user_id
             && self.server == s.server_id
-            && (matches!(self.target, Target::Inbox(_) | Target::AccountQueue)
-                || self.channel == s.channel_id)
+            && (matches!(
+                self.target,
+                Target::Inbox(_) | Target::AccountQueue | Target::Events
+            ) || self.channel == s.channel_id)
     }
     pub(crate) async fn fetch(&self, api: &Api, scope: &Scope) -> ResultWire<Page> {
         use Target::*;

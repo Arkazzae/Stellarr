@@ -313,9 +313,12 @@ impl ChatScene {
             )
         };
         let mut y = 12;
+        let events = self.events_row(y, &mut visit);
+        y += events;
         for (i, g) in nav.groups.iter().enumerate() {
             if i > 0 || matches!(g.key, SectionKey::Section(_)) {
-                y += 16;
+                // The space under the events row runs into the caption's own.
+                y += if i == 0 && events > 0 { 12 } else { 16 };
             }
             let empty = self.empty_section(i);
             visit(Group(i), row(y, if empty { 55 } else { 26 }));

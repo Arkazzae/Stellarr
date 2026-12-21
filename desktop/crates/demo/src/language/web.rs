@@ -602,6 +602,8 @@ macro_rules! web {
     ("event.new") => { tr!("Nowe", "New", "Neu") };
     ("event.nobodyYet") => { tr!("Nikt się jeszcze nie zapisał", "Nobody has signed up yet", "Noch niemand hat sich angemeldet") };
     ("event.onWaitlist") => { tr!("Na liście", "On the waitlist", "Auf der Warteliste") };
+    ("event.rail") => { tr!("Wydarzenia", "Events", "Veranstaltungen") };
+    ("event.railLive") => { tr!("trwa", "live", "läuft") };
     ("event.reminder") => { tr!("przypomnienie 15 min przed", "reminder 15 min before", "Erinnerung 15 Min. vorher") };
     ("event.repeat.biweekly") => { tr!("co 2 tygodnie", "every 2 weeks", "alle 2 Wochen") };
     ("event.repeat.monthly") => { tr!("co miesiąc", "every month", "jeden Monat") };

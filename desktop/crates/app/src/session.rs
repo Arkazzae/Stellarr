@@ -1634,6 +1634,7 @@ impl Session {
                 chat.invalidate(stellarr_client::live::Changes {
                     inbox: true,
                     account_queue: true,
+                    events: true,
                     ..Default::default()
                 });
                 if let Some((_, event)) = self.open_after.take().filter(|(id, _)| *id == server.id)

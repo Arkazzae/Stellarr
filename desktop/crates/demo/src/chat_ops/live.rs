@@ -95,6 +95,10 @@ impl ChatScene {
             if self.emoji.is_open() {
                 add(Target::Emoji, "");
             }
+            // The rail counts them; an open list of them tells it as well.
+            if self.tools.watch != Some(Target::Events) {
+                add(Target::Events, "");
+            }
         }
         if let Some(target) = self.activity_watch() {
             add(target, activities::WATCH);
@@ -147,6 +151,9 @@ impl ChatScene {
                 Ok(_) => {}
             }
             return;
+        }
+        if let Ok(Page::Agenda(View::Events(rows))) = &result {
+            self.rail_events(rows)
         }
         if channels
             .get(self.active)

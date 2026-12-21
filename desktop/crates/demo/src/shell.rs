@@ -1,3 +1,4 @@
+mod events_row;
 mod motion;
 mod navigation;
 mod rows;
@@ -11,6 +12,8 @@ pub(super) enum Control {
     Channel(usize),
     ThreadList(usize),
     ThreadRow(usize, usize),
+    /// The row over the channels that opens the server's events.
+    Events,
     Group(usize),
     RailSettings(Option<usize>),
     VoiceGroup,
@@ -195,6 +198,7 @@ pub(super) struct Shell {
     /// When a running device test or device scan is next looked at, in
     /// scene time.
     pub probe_due: Option<u64>,
+    pub(crate) events: events_row::EventsRow,
     pub share_warning: bool,
     pub media_focus: Option<Control>,
     pub stage: media::StageView,
@@ -848,7 +852,8 @@ impl ChatScene {
         }
         self.controls().into_iter().rev().find_map(|(c, r)| {
             let ok = match c {
-                ThreadList(_)
+                Events
+                | ThreadList(_)
                 | ThreadRow(..)
                 | Channel(_)
                 | Group(_)
@@ -1204,6 +1209,7 @@ impl ChatScene {
                     self.shell.drawer = false;
                 }
             }
+            Events => self.press_events_row(),
             ThreadList(i) => self.toggle_threads(i),
             ThreadRow(i, n) => self.choose_thread(i, n),
             Channel(i) => {

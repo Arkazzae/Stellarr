@@ -244,7 +244,7 @@ impl ChatScene {
         }
         let rail = self.geometry.rail;
         match c {
-            Channel(_) | Voice(_) => {
+            Events | Channel(_) | Voice(_) => {
                 let main = self.row_main(c, r);
                 s.with_clip(rail, |s| self.rail_focus_ring(s, main, 6, -2, true));
             }
