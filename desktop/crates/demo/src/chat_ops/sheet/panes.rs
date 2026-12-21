@@ -133,6 +133,8 @@ pub(super) enum Block {
     Rail(bool, String),
     Fresh(bool),
     FreshCaption,
+    /// The channel or section where it lives, following the draft.
+    Preview(Box<super::preview::Preview>),
 }
 pub(super) const SWATCHES: [&str; 9] = [
     "#8b7cf6", "#9146ff", "#e93d82", "#e5484d", "#f76b15", "#1db954", "#12a594", "#1a9fff",

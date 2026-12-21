@@ -348,6 +348,9 @@ impl ChatScene {
                 let Some(r) = room(c, id) else { return };
                 let f = &s.form;
                 let number = |i: usize| f.numbers.get(i).copied().unwrap_or(0);
+                if let Some(p) = self.channel_preview(c, id) {
+                    b.push(Block::Preview(Box::new(p)));
+                }
                 b.push(Block::Section(web!("channel.channel").into()));
                 b.push(Block::Row(
                     web!("channel.name").into(),
@@ -379,31 +382,14 @@ impl ChatScene {
                 ));
             }
             (Scope::Section(id), Pane::Room) => {
-                let count = c
-                    .menu
-                    .channels
-                    .iter()
-                    .filter(|r| r.section_id.as_deref() == Some(id.as_str()))
-                    .count() as u32;
+                if let Some(p) = self.section_preview(c, id) {
+                    b.push(Block::Preview(Box::new(p)));
+                }
                 b.push(Block::Section(web!("section.title").into()));
                 b.push(Block::Row(
                     web!("section.name").into(),
                     web!("section.nameDetail").into(),
                     Control::Input(0, ""),
-                ));
-                b.push(Block::Row(
-                    tr!("Kanały", "Channels", "Kanäle").into(),
-                    web!("section.previewDetail").into(),
-                    Control::Value(if count == 0 {
-                        web!("section.empty").into()
-                    } else {
-                        language::counted(
-                            count,
-                            ["kanał", "kanały", "kanałów"],
-                            ["channel", "channels"],
-                            ["Kanal", "Kanäle"],
-                        )
-                    }),
                 ));
             }
             (_, Pane::Alerts) => {

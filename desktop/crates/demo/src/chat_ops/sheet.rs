@@ -7,6 +7,7 @@ use super::*;
 mod bot_pane;
 mod frame;
 mod panes;
+mod preview;
 mod scope;
 #[cfg(test)]
 mod tests;

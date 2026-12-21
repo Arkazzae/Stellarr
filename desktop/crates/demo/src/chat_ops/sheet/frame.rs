@@ -44,6 +44,7 @@ pub(super) enum Paint {
     Rail(Rect, bool, String),
     Glyph(Rect, bool),
     Fresh(Rect),
+    Preview(Rect, Box<preview::Preview>),
 }
 pub(super) struct Frame {
     pub dialog: Rect,
@@ -85,7 +86,7 @@ impl Frame {
             .map(|(r, _, s)| (*r, *s))
     }
 }
-fn mix(a: Color, b: Color, p: u32) -> Color {
+pub(super) fn mix(a: Color, b: Color, p: u32) -> Color {
     let f = |x: u8, y: u8| ((x as u32 * (100 - p) + y as u32 * p + 50) / 100) as u8;
     rgb(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
 }
@@ -381,6 +382,12 @@ impl ChatScene {
                         .push(Paint::Button(r, format!("←  {label}"), Tone::Plain));
                     f.targets.push((r, Hit::Back, true));
                     y += 46;
+                }
+                Block::Preview(p) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let h = preview::height(&p);
+                    f.paint.push(Paint::Preview(Rect::new(x0, y, w, h), p));
+                    y += h as i32 + 24;
                 }
                 Block::Server(name) => {
                     f.paint
@@ -985,6 +992,7 @@ impl ChatScene {
                     Paint::Fresh(r) => {
                         s.rounded(*r, 10, SOFT);
                     }
+                    Paint::Preview(r, p) => preview::draw_preview(s, *r, p, c),
                     Paint::Glyph(r, voice) => {
                         let hot = hover_at(*r) || focus == Some(&Hit::Act(Act::Kind));
                         s.rounded(*r, 8, if hot { OVER } else { FIELD });

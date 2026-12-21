@@ -1704,3 +1704,74 @@ fn bots_install_after_review_and_manage_what_waits() {
     s.event(Event::Key(Key::Escape), 0);
     assert!(s.sheet.open && s.sheet.bots.open.is_none());
 }
+
+fn preview_of(s: &ChatScene) -> preview::Preview {
+    s.blocks()
+        .into_iter()
+        .find_map(|b| match b {
+            Block::Preview(p) => Some(*p),
+            _ => None,
+        })
+        .expect("a preview")
+}
+
+#[test]
+fn overview_previews_the_draft_where_it_lives() {
+    use preview::{Line, Shade};
+    let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
+    assert_eq!(s.sheet.pane, Pane::Room);
+    let p = preview_of(&s);
+    assert_eq!(
+        p.room,
+        Some((false, "ogólny".to_owned(), "Rozmowy".to_owned()))
+    );
+    assert!(
+        p.rail
+            .contains(&Line::Row(false, "ogólny".into(), Shade::On))
+    );
+    // The next group with channels is drawn dimmed below.
+    assert!(
+        p.rail
+            .contains(&Line::Caption("Głosowe".into(), Shade::Dim))
+    );
+    typed(&mut s, Hit::Field(0), "plany");
+    typed(&mut s, Hit::Field(1), "Co dalej");
+    let p = preview_of(&s);
+    assert_eq!(
+        p.room,
+        Some((false, "plany".to_owned(), "Co dalej".to_owned()))
+    );
+    assert!(
+        p.rail
+            .contains(&Line::Row(false, "plany".into(), Shade::On))
+    );
+    // Cleared, the name falls back to the saved one.
+    click(&mut s, Hit::Field(0));
+    s.event(Event::Key(Key::SelectAll), 0);
+    s.event(Event::Key(Key::Backspace), 0);
+    assert_eq!(preview_of(&s).room.unwrap().1, "ogólny");
+
+    let mut s = scoped(ADMIN, |s| s.open_section_settings("g1"));
+    let p = preview_of(&s);
+    assert_eq!(
+        p.rail,
+        [
+            Line::Caption(web!("shell.textChannels").into(), Shade::Dim),
+            Line::Row(false, "ogólny".into(), Shade::Dim),
+            Line::Caption("Głosowe".into(), Shade::On),
+            Line::Row(true, "Przy ognisku".into(), Shade::Plain),
+        ]
+    );
+    assert!(p.side.unwrap().0.starts_with('1'));
+    typed(&mut s, Hit::Field(0), "Rozmowy");
+    assert!(
+        preview_of(&s)
+            .rail
+            .contains(&Line::Caption("Rozmowy".into(), Shade::On))
+    );
+    for w in [320, 680, 1280] {
+        s.resize(w, 800);
+        let mut surface = Surface::new(w, 800);
+        s.draw(&mut surface);
+    }
+}
