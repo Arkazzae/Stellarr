@@ -21,8 +21,7 @@ impl ChatScene {
             && (!self.tools.is_open() || self.tools.plus_menu())
     }
     /// A picture pasted into the channel's field joins its chips as
-    /// `image.png`, the name a browser gives a pasted picture. The app
-    /// cannot read pictures off the clipboard yet.
+    /// `image.png`, the name a browser gives a pasted picture.
     pub fn paste_picture(&mut self, png: Vec<u8>) -> bool {
         if self.social.open || self.panel.reading() || !self.pastes_files() {
             return false;

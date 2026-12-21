@@ -14,7 +14,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "way
 stellarr-demo = { path = "../demo" }
 stellarr-client = { path = "../client" }
 bytemuck = "1"
-arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
 open = "5"
 rfd = "0.15"
 

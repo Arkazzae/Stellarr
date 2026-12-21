@@ -16,6 +16,8 @@ pub struct Input {
     pad_touch: Option<u64>,
     /// Files the last paste brought, for the scene to take.
     pub pasted: Vec<std::path::PathBuf>,
+    /// A picture the last paste brought, as PNG, for the scene to take.
+    pub picture: Option<Vec<u8>>,
     drops: Drops,
 }
 
@@ -82,11 +84,37 @@ fn shortcut(keys: &Bindings, c: &Chord) -> Option<Key> {
     }
     None
 }
-/// The files on the clipboard: a file list on Windows, file URLs on macOS,
-/// `text/uri-list` on X11 and Wayland.
-fn clipboard_files() -> Option<Vec<std::path::PathBuf>> {
-    let files = arboard::Clipboard::new().ok()?.get().file_list().ok()?;
-    (!files.is_empty()).then_some(files)
+/// What a paste brings besides text.
+enum Clip {
+    /// Files copied in a file manager: a file list on Windows, file URLs on
+    /// macOS, `text/uri-list` on X11 and Wayland.
+    Files(Vec<std::path::PathBuf>),
+    /// A copied picture, as PNG.
+    Picture(Vec<u8>),
+}
+/// The files on the clipboard, or else a copied picture with no words
+/// beside it. Office copies cells and paragraphs with a picture of them,
+/// and those still paste as words.
+fn clipboard_clip() -> Option<Clip> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    if let Ok(files) = clipboard.get().file_list()
+        && !files.is_empty()
+    {
+        return Some(Clip::Files(files));
+    }
+    if clipboard
+        .get_text()
+        .is_ok_and(|text| !text.trim().is_empty())
+    {
+        return None;
+    }
+    let image = clipboard.get_image().ok()?;
+    let png = stellarr_client::chat_ops::uploads::png(
+        u32::try_from(image.width).ok()?,
+        u32::try_from(image.height).ok()?,
+        &image.bytes,
+    )?;
+    Some(Clip::Picture(png))
 }
 impl Input {
     /// Files are held over the window, or taken away: the next drop counts
@@ -227,9 +255,9 @@ impl Input {
                         return Some(Event::Key(action));
                     }
                 }
-                // Files copied in a file manager paste as files, as the
-                // web's field takes `clipboardData.files`; anything else
-                // pastes as text.
+                // Files copied in a file manager and copied pictures paste
+                // as files, as the web's field takes `clipboardData.files`;
+                // anything else pastes as text.
                 let command = if cfg!(target_os = "macos") {
                     m.super_key()
                 } else {
@@ -240,9 +268,12 @@ impl Input {
                     && !key.repeat
                     && matches!(&key.logical_key, WKey::Character(c) if c.eq_ignore_ascii_case("v"))
                     && chat.pastes_files()
-                    && let Some(paths) = clipboard_files()
+                    && let Some(clip) = clipboard_clip()
                 {
-                    self.pasted = paths;
+                    match clip {
+                        Clip::Files(paths) => self.pasted = paths,
+                        Clip::Picture(png) => self.picture = Some(png),
+                    }
                     return None;
                 }
             }

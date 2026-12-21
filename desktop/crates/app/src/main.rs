@@ -723,10 +723,16 @@ impl State {
                     main.window.scale_factor(),
                     self.scene.shortcut_scene(),
                 );
-                // Pasted files go in one by one, as dropped ones do.
+                // Pasted files go in one by one, as dropped ones do, and a
+                // pasted picture as one file.
                 let mut pasted = false;
                 for path in std::mem::take(&mut self.main.input.pasted) {
                     pasted |= self.scene.event(Event::Drop(path), now);
+                }
+                if let Some(png) = self.main.input.picture.take()
+                    && let Some(chat) = self.scene.shortcut_scene()
+                {
+                    pasted |= chat.paste_picture(png);
                 }
                 if pasted {
                     self.redraw(Cause::Input);
@@ -793,6 +799,7 @@ impl State {
                     .flatten();
                 // The stage's window has no field to take pasted files.
                 input.pasted.clear();
+                input.picture = None;
                 let Some(action) = action else {
                     return Ok(());
                 };
