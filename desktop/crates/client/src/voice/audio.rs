@@ -423,9 +423,21 @@ impl Mixer {
         self.encoder.encode_vec_float(&pcm, 1275).ok()
     }
 }
+#[cfg(test)]
+impl Mixer {
+    /// A capture with the gate off, for tests that send silence: the gate,
+    /// on by default as on the web, would rightly send nothing.
+    pub fn ungated() -> Self {
+        let mut mix = Self::new().unwrap();
+        let mut r = super::devices::Routes::default();
+        r.tuning.input_gate = false;
+        mix.configure(&r).unwrap();
+        mix
+    }
+}
 #[test]
 fn silent_opus_round_trip_without_hardware() {
-    let mut mix = Mixer::new().unwrap();
+    let mut mix = Mixer::ungated();
     let input = queue();
     input.lock().unwrap().resize(N, 0.);
     let packet = mix.encode(&input).unwrap();

@@ -720,6 +720,7 @@ mod tests {
                 .unwrap()
                 .session_id;
             let (mut peer, offer) = Peer::new(client, start).unwrap();
+            peer.mixer = audio::Mixer::ungated();
             let user = |n| format!("00000000-0000-4000-8000-{n:012x}");
             if encrypted {
                 peer.crypto = Some(sframe::fixture(&user(n), &user(5 - n)));

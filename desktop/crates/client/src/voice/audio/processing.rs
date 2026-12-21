@@ -64,15 +64,18 @@ pub(in crate::voice) struct Tuning {
     pub eq: [i8; 4],
     pub compression: u8,
 }
+/// The capture starts as the web's does (its DEFAULT_SETTINGS): the
+/// browser's suppressor, echo cancellation, automatic gain and the gate on,
+/// no input gain, the dial at 60 and voice activity rather than push to talk.
 impl Default for Tuning {
     fn default() -> Self {
         Self {
             output_volume: 100,
             input_gain_db: 0,
             vad_sensitivity: 60,
-            input_gate: false,
-            auto_gain_control: false,
-            echo_cancellation: false,
+            input_gate: true,
+            auto_gain_control: true,
+            echo_cancellation: true,
             noise: Noise::Browser,
             opus: 0,
             profile: 0,
@@ -412,12 +415,35 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// One suppressor mode and nothing else in the chain.
+    fn bare(noise: Noise) -> Tuning {
+        Tuning {
+            noise,
+            input_gate: false,
+            auto_gain_control: false,
+            echo_cancellation: false,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn the_capture_starts_with_the_webs_defaults() {
+        let t = Tuning::default();
+        assert_eq!(
+            (
+                t.noise,
+                t.echo_cancellation,
+                t.auto_gain_control,
+                t.input_gate
+            ),
+            (Noise::Browser, true, true, true)
+        );
+        assert_eq!((t.input_gain_db, t.vad_sensitivity, t.opus), (0, 60, 0));
+    }
     #[test]
     fn speech_gate_holds_then_closes_and_ptt_bypasses() {
         let t = Tuning {
             input_gate: true,
-            noise: Noise::Off,
-            ..Default::default()
+            ..bare(Noise::Off)
         };
         let mut p = Capture::new(t, false);
         assert!(!p.process(&mut [0.; N]));
@@ -432,8 +458,7 @@ mod tests {
         let mut t = Tuning {
             echo_cancellation: true,
             auto_gain_control: true,
-            noise: Noise::Browser,
-            ..Default::default()
+            ..bare(Noise::Browser)
         };
         t.preset(2);
         t
@@ -475,22 +500,10 @@ mod tests {
             }
         }
         assert!(Capture::new(Tuning::default(), false).front.is_some());
-        let off = Capture::new(
-            Tuning {
-                noise: Noise::Off,
-                ..Default::default()
-            },
-            false,
-        );
+        let off = Capture::new(bare(Noise::Off), false);
         assert!(off.front.is_none() && off.engine.is_none() && off.level.is_none());
         // GTCRN has no engine here: it runs the built-in suppressor.
-        let gtcrn = Capture::new(
-            Tuning {
-                noise: Noise::Gtcrn,
-                ..Default::default()
-            },
-            false,
-        );
+        let gtcrn = Capture::new(bare(Noise::Gtcrn), false);
         assert!(gtcrn.front.is_some() && gtcrn.engine.is_none());
     }
     #[test]
@@ -499,10 +512,7 @@ mod tests {
         // engine's own, sample for sample: Speex late by the framing, RNNoise
         // on time.
         let input = signal(12);
-        let only = |noise| Tuning {
-            noise,
-            ..Default::default()
-        };
+        let only = bare;
         let mut speex = Speex::new(48000);
         let mut expected = vec![0.; SPEEX_DELAY];
         for chunk in input.as_chunks::<{ Speex::FRAME }>().0 {
