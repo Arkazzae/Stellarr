@@ -1053,15 +1053,26 @@ impl ChatScene {
                 .find(|(t, _)| *t == Target::Grab)
                 .unwrap()
                 .1;
+            // GIPHY's mark, owed while GIPHY's pictures show, ends the title.
+            let giphy = session.body.giphy() && grab.width >= 40 + 60 + page::GIPHY.0 + 14;
+            let end = grab.x + grab.width as i32 - 6;
+            let end = if giphy {
+                end - page::GIPHY.0 as i32 - 8
+            } else {
+                end
+            };
             view::label(
                 s,
                 bar.x + 40,
                 bar.y + 11,
-                grab.x + grab.width as i32 - 6,
+                end,
                 &session.handle.title,
                 14,
                 INK,
             );
+            if giphy {
+                page::paint_giphy(s, end + 8, bar.y + 12);
+            }
             focus(
                 s,
                 Target::Grab,
@@ -1357,6 +1368,21 @@ impl ChatScene {
         } else {
             (foot.width >= 640, foot.width >= 640)
         };
+        // GIPHY's mark, owed while GIPHY's pictures show, after the tools
+        // when there is room for it.
+        let of = |ts: &[Target]| -> Vec<Rect> {
+            let rs = parts.targets.iter().filter(|(t, _)| ts.contains(t));
+            rs.map(|(_, r)| *r).collect()
+        };
+        let tools = of(&[Target::Sound, Target::Settings]);
+        let buttons = of(&[Target::Full, Target::Restore, Target::Hide]);
+        if session.body.giphy()
+            && let Some(from) = tools.iter().map(|r| r.x + r.width as i32).max()
+            && let Some(to) = buttons.iter().map(|r| r.x).min()
+            && to - from >= page::GIPHY.0 as i32 + 16
+        {
+            page::paint_giphy(s, from + 8, foot.y + 17 + (40 - page::GIPHY.1 as i32) / 2);
+        }
         if let Some(r) = parts.identity.filter(|r| r.width >= 50) {
             let line = Self::identity_line(session);
             s.rounded(r, 16, OVER);

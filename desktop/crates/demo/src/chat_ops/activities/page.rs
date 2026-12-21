@@ -598,3 +598,13 @@ fn paint_unavailable(s: &mut Surface, area: Rect) {
         y += 20;
     }
 }
+
+/// GIPHY's mark as the web's bar shows it, in logical pixels.
+pub(super) const GIPHY: (u32, u32) = (80, 17);
+
+/// GIPHY's mark at a point, as the web client's bar shows it while an
+/// activity shows GIPHY's pictures.
+pub(super) fn paint_giphy(s: &mut Surface, x: i32, y: i32) {
+    let r = Rect::new(x, y, GIPHY.0, GIPHY.1);
+    s.bitmap(r, 200, 42, stellarr_client::gifs::mark(), false);
+}
