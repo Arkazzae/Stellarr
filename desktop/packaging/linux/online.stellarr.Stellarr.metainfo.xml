@@ -12,9 +12,9 @@
     <name>Stellarr</name>
   </developer>
   <description>
-    <p>Stellarr Desktop is the native client for Stellarr, a chat platform you run on your own server. It draws its own window, without an embedded browser.</p>
-    <p xml:lang="pl">Stellarr Desktop to natywny klient Stellarr, platformy czatu działającej na Twoim własnym serwerze. Rysuje własne okno, bez wbudowanej przeglądarki.</p>
-    <p xml:lang="de">Stellarr Desktop ist der native Client für Stellarr, eine Chat-Plattform auf Ihrem eigenen Server. Er zeichnet sein eigenes Fenster, ohne eingebetteten Browser.</p>
+    <p>Stellarr Desktop is the native client for Stellarr, a chat platform you run on your own server. It draws its own window; only activities run in a browser engine, which it carries.</p>
+    <p xml:lang="pl">Stellarr Desktop to natywny klient Stellarr, platformy czatu działającej na Twoim własnym serwerze. Rysuje własne okno; tylko aktywności działają w silniku przeglądarki dołączonym do aplikacji.</p>
+    <p xml:lang="de">Stellarr Desktop ist der native Client für Stellarr, eine Chat-Plattform auf Ihrem eigenen Server. Er zeichnet sein eigenes Fenster; nur Aktivitäten laufen in einer Browser-Engine, die er mitbringt.</p>
     <ul>
       <li>Text channels, the inbox, schedules and events</li>
       <li xml:lang="pl">Kanały tekstowe, skrzynka, harmonogramy i wydarzenia</li>

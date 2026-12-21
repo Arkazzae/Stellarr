@@ -177,7 +177,7 @@ summary='Chat and calls on your Stellarr server'
 description='Stellarr Desktop is the native client for Stellarr, a chat platform you
 run on your own server: text channels, direct messages with end-to-end
 encryption, voice and video calls, and server settings. It draws its own
-window, without an embedded browser.'
+window; only activities run in a browser engine, which the package carries.'
 
 marker() {
     printf 'format=%s\nsandbox=required\n' "$1" > "$2/usr/lib/stellarr/packaged"
