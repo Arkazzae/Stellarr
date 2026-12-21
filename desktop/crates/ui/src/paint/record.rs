@@ -50,7 +50,7 @@ pub(crate) const PER_SOURCE: u32 = {
     };
     most.next_multiple_of(16) as u32
 };
-pub(crate) const ICON_SOURCE: u32 = crate::text::FONT_CUTS * crate::text::PHASES as u32;
+pub(crate) const ICON_SOURCE: u32 = crate::text::BAKED * crate::text::PHASES as u32;
 /// The next power of two that holds every source's slots.
 const HOT: usize = (((ICON_SOURCE + 8) * PER_SOURCE) as usize).next_power_of_two();
 const _: () = assert!(((ICON_SOURCE + 8) * PER_SOURCE) as usize <= HOT);

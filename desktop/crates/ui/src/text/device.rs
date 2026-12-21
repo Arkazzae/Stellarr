@@ -43,7 +43,7 @@ fn face(source: u32) -> (f32, f32, bool) {
     (
         f32::from(half) / 2.,
         f32::from(weight),
-        source == usize::from(super::TABULAR),
+        source >= usize::from(super::TABULAR),
     )
 }
 

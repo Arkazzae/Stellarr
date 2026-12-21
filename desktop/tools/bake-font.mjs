@@ -69,7 +69,7 @@ const COLUMNS = 26;
 // Glyphs whose page text ink the masks must match within 2%, in two colour pairs.
 const CHECKED = "0D21a";
 // Cuts the web draws with tabular figures, CSS font-variant-numeric: tabular-nums.
-const TABULAR = new Set(["12"]);
+const TABULAR = new Set(["11", "11-500", "11-semibold", "12"]);
 const DIGITS = "0123456789";
 const PAIRS = [["154,160,173", "34,35,39"], ["30,31,36", "250,250,252"]];
 

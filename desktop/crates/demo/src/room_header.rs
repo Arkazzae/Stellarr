@@ -4,7 +4,7 @@
 use super::*;
 use Control::*;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{centred_in, draw_weighted, weighted_width};
+use stellarr_ui::text::{Face, centred_in, draw_weighted, weighted_width};
 
 /// Draws one line, cut with an ellipsis where it would cross `end`.
 pub(super) fn elide(
@@ -16,22 +16,18 @@ pub(super) fn elide(
     size: u32,
     color: Color,
 ) {
-    elide_cut(s, (x, y, end), text, size, None, color)
+    elide_face(s, (x, y, end), text, Face::regular(size), color)
 }
-/// One line in one of the web's other weights, cut as `elide` cuts.
-pub(super) fn elide_cut(
+/// One line in any of the web's faces, cut as `elide` cuts.
+pub(super) fn elide_face(
     s: &mut Surface,
     (x, y, end): (i32, i32, i32),
     text: &str,
-    size: u32,
-    weight: Option<u16>,
+    face: Face,
     color: Color,
 ) {
-    let measure = |t: &str| weight.map_or_else(|| width(t, size), |w| weighted_width(t, size, w));
-    let put = |s: &mut Surface, x: i32, t: &str| match weight {
-        Some(w) => draw_weighted(s, x, y, t, size, w, color),
-        None => draw(s, x, y, t, size, color),
-    };
+    let measure = |t: &str| face.width(t);
+    let put = |s: &mut Surface, x: i32, t: &str| face.draw(s, x, y, t, color);
     let room = (end - x).max(0) as u32;
     let full = measure(text);
     if full <= room {
@@ -42,7 +38,7 @@ pub(super) fn elide_cut(
     if room < dots {
         return;
     }
-    let mut cut = caret_at(text, size, room - dots);
+    let mut cut = face.caret_at(text, room - dots);
     while cut > 0 && measure(&text[..cut]) > room - dots {
         cut = text[..cut].char_indices().next_back().map_or(0, |(i, _)| i);
     }
@@ -177,7 +173,7 @@ impl ChatScene {
         // `.room-header h2`: 16 px at 550.
         let title = left + 18 + gap;
         let limit = tools - gap;
-        elide_cut(s, (title, 15, limit), name, 16, Some(550), INK);
+        elide_face(s, (title, 15, limit), name, Face::new(16, 550), INK);
         let start = title + weighted_width(name, 16, 550) as i32 + 12;
         if !compact
             && limit - start > 36
@@ -361,13 +357,13 @@ mod tests {
         let mut whole = Surface::new(400, 30);
         let mut weighted = Surface::new(400, 30);
         let mut plain = Surface::new(400, 30);
-        elide_cut(&mut whole, (0, 0, 400), text, 16, Some(550), INK);
+        elide_face(&mut whole, (0, 0, 400), text, Face::new(16, 550), INK);
         draw_weighted(&mut weighted, 0, 0, text, 16, 550, INK);
         draw(&mut plain, 0, 0, text, 16, INK);
         assert_eq!(whole.pixels(), weighted.pixels());
         assert_ne!(whole.pixels(), plain.pixels());
         let mut narrow = Surface::new(400, 30);
-        elide_cut(&mut narrow, (0, 0, 120), text, 16, Some(550), INK);
+        elide_face(&mut narrow, (0, 0, 120), text, Face::new(16, 550), INK);
         let lit = |s: &Surface, from: usize| {
             s.pixels()
                 .as_chunks::<4>()

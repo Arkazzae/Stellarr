@@ -76,8 +76,8 @@ impl Face {
         } as usize;
         let weight = (self.weight as usize + 25) / 50;
         let mut source = PICK[half][if weight > 18 { 18 } else { weight }];
-        if self.tabular && source == 0 {
-            source = TABULAR;
+        if self.tabular {
+            source = figured(source);
         }
         Font {
             source: source.into(),
@@ -169,8 +169,7 @@ struct Font {
 /// Every baked cut in glyph cache source order, see paint::PER_SOURCE, by
 /// size in half pixels and weight. Plain sizes are 0 to 9, the heavier
 /// cuts 10 to 13 and the other weights the rail and header use 14 to 19.
-/// The last is the 12 px cut with tabular figures. Icons take the sources
-/// after these.
+/// The last four are the cuts of [FIGURED] with tabular figures.
 const FACES: [(u16, u16); FONT_CUTS as usize] = [
     (24, 400),
     (26, 400),
@@ -195,6 +194,9 @@ const FACES: [(u16, u16); FONT_CUTS as usize] = [
     (22, 400),
     (33, 400),
     (24, 400),
+    (22, 400),
+    (22, 500),
+    (22, 600),
 ];
 static CUTS: [Cut; FONT_CUTS as usize] = [
     cut(include_bytes!("text/12.bin")),
@@ -220,10 +222,28 @@ static CUTS: [Cut; FONT_CUTS as usize] = [
     cut(include_bytes!("text/11.bin")),
     cut(include_bytes!("text/16.5-400.bin")),
     tabular(cut(include_bytes!("text/12.bin"))),
+    tabular(cut(include_bytes!("text/11.bin"))),
+    tabular(cut(include_bytes!("text/11-500.bin"))),
+    tabular(cut(include_bytes!("text/11-semibold.bin"))),
 ];
-/// The 12 px cut's twin with tabular figures.
+/// The first cut with tabular figures; the ones before are the baked cuts.
 const TABULAR: u8 = 22;
-pub(crate) const FONT_CUTS: u32 = 23;
+pub(crate) const BAKED: u32 = TABULAR as u32;
+const FONT_CUTS: u32 = BAKED + FIGURED.len() as u32;
+/// The sources baked with tabular figures too, each the plain twin of the
+/// one as far after [TABULAR]: 12/400 and 11 px at 400, 500 and 600.
+const FIGURED: [u8; 4] = [0, 20, 15, 11];
+/// The twin of `source` with tabular figures, or itself without one.
+const fn figured(source: u8) -> u8 {
+    let mut i = 0;
+    while i < FIGURED.len() {
+        if FIGURED[i] == source {
+            return TABULAR + i as u8;
+        }
+        i += 1;
+    }
+    source
+}
 /// Larger sizes take the 28 px cut.
 const MAX_HALF: u16 = 64;
 /// The source for every size in half pixels up to [MAX_HALF] and every
@@ -896,7 +916,10 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
     let color = surface.resolve(color);
     let Font { cut, track, .. } = font;
     let mut pen = x;
-    let slots = font.source * PHASES as u32 * PER_SOURCE;
+    // A cut with tabular figures shares its twin's slots but for the figures.
+    let figures = font.source.checked_sub(BAKED);
+    let source = figures.map_or(font.source, |i| FIGURED[i as usize].into());
+    let slots = source * PHASES as u32 * PER_SOURCE;
     let track = track as i64;
     // The kerning row of the glyph before, see [Kerning].
     let mut row = 0;
@@ -929,7 +952,12 @@ fn draw_with(surface: &mut Surface, x: i64, y: i32, value: &str, font: Font, col
         if p.w > 0 && left >= i64::from(i32::MIN) {
             let top = y.saturating_add(p.top.into());
             let rect = Rect::new(left as i32, top, p.w.into(), p.h.into());
-            let id = slots + phase * PER_SOURCE + i as u32;
+            let place = if figures.is_some() && ch.is_ascii_digit() {
+                GLYPHS + i - index('0')
+            } else {
+                i
+            };
+            let id = slots + phase * PER_SOURCE + place as u32;
             surface.glyph(rect, id, p.mask(cut), color);
         }
         (pen + i64::from(glyph.advance) + track, glyph.row)
@@ -1015,7 +1043,7 @@ mod tests {
         FACES.iter().enumerate().map(|(i, &(half, weight))| Face {
             half,
             weight,
-            tabular: i == TABULAR as usize,
+            tabular: i >= TABULAR as usize,
             track: 0,
         })
     }
@@ -1058,22 +1086,28 @@ mod tests {
         assert_eq!(Face::new(16, 400).and_a_half().font().source, 21);
         assert_eq!(Face::regular(16), Face::new(16, 600));
         assert_eq!(Face::regular(15), Face::new(15, 400));
-        assert_eq!(Face::new(12, 400).tabular().font().source, TABULAR.into());
+        for (i, plain) in (BAKED..).zip(FIGURED) {
+            assert_eq!(FACES[i as usize], FACES[plain as usize]);
+        }
+        assert_eq!(Face::new(11, 550).tabular().font().source, 25);
         assert_eq!(Face::new(13, 400).tabular().font().source, 1);
     }
 
     #[test]
     fn tabular_figures_share_one_advance() {
-        let face = Face::new(12, 400).tabular();
-        let one = face.run_advance("0");
-        assert!(
-            "0123456789"
-                .chars()
-                .all(|d| face.run_advance(&d.to_string()) == one)
-        );
-        assert_ne!(Face::new(12, 400).run_advance("1"), one);
-        assert_eq!(face.width("21:07"), face.width("10:00"));
-        assert_eq!(face.run_advance("a:"), Face::new(12, 400).run_advance("a:"));
+        for (size, weight) in [(12, 400), (11, 400), (11, 500), (11, 600)] {
+            let plain = Face::new(size, weight);
+            let face = plain.tabular();
+            let one = face.run_advance("0");
+            assert!(
+                "0123456789"
+                    .chars()
+                    .all(|d| face.run_advance(&d.to_string()) == one)
+            );
+            assert_ne!(plain.run_advance("1"), one);
+            assert_eq!(face.width("21:07"), face.width("10:00"));
+            assert_eq!(face.run_advance("a:"), plain.run_advance("a:"));
+        }
     }
 
     #[test]
@@ -1311,23 +1345,23 @@ mod tests {
         );
     }
     #[rustfmt::skip]
-    const PINNED_WIDTHS: [[u32; 23]; 14] = [
-        [91, 99, 107, 114, 124, 139, 147, 155, 193, 217, 116, 85, 101, 110, 79, 84, 100, 107, 108, 123, 84, 126, 91],
-        [120, 129, 139, 149, 162, 182, 192, 202, 252, 283, 151, 111, 131, 143, 102, 110, 130, 140, 141, 161, 110, 164, 120],
-        [147, 159, 172, 184, 199, 224, 237, 249, 311, 349, 187, 137, 162, 177, 126, 135, 161, 172, 174, 198, 135, 202, 161],
-        [136, 147, 158, 170, 184, 207, 218, 230, 287, 322, 172, 126, 149, 163, 117, 125, 148, 159, 161, 183, 124, 187, 147],
-        [202, 219, 236, 253, 275, 309, 326, 343, 429, 481, 257, 189, 223, 244, 174, 186, 221, 237, 240, 273, 185, 278, 202],
-        [57, 62, 67, 72, 77, 87, 92, 96, 121, 135, 72, 53, 63, 68, 49, 53, 62, 67, 68, 77, 52, 79, 57],
-        [174, 188, 202, 217, 236, 265, 280, 295, 368, 412, 221, 162, 191, 209, 150, 160, 190, 203, 206, 234, 159, 239, 192],
-        [164, 178, 192, 205, 223, 251, 265, 279, 349, 391, 209, 154, 182, 198, 142, 151, 180, 193, 195, 222, 151, 226, 164],
-        [138, 150, 161, 173, 191, 214, 226, 238, 298, 333, 179, 131, 155, 170, 121, 129, 153, 164, 167, 189, 127, 190, 138],
-        [234, 253, 273, 292, 317, 357, 376, 396, 495, 554, 297, 218, 257, 282, 201, 214, 255, 273, 277, 314, 214, 321, 234],
-        [89, 97, 104, 111, 123, 139, 146, 154, 193, 216, 116, 85, 100, 110, 79, 83, 99, 105, 108, 122, 82, 123, 89],
-        [117, 127, 137, 147, 157, 177, 187, 197, 246, 275, 147, 108, 128, 139, 99, 107, 127, 136, 138, 156, 108, 161, 117],
-        [171, 185, 200, 214, 233, 262, 276, 291, 364, 407, 218, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 235, 172],
-        [1959, 2122, 2285, 2449, 2671, 3005, 3172, 3339, 4174, 4674, 2504, 1837, 2170, 2375, 1696, 1806, 2153, 2299, 2337, 2649, 1795, 2693, 1965],
+    const PINNED_WIDTHS: [[u32; 26]; 14] = [
+        [91, 99, 107, 114, 124, 139, 147, 155, 193, 217, 116, 85, 101, 110, 79, 84, 100, 107, 108, 123, 84, 126, 91, 84, 84, 85],
+        [120, 129, 139, 149, 162, 182, 192, 202, 252, 283, 151, 111, 131, 143, 102, 110, 130, 140, 141, 161, 110, 164, 120, 110, 110, 111],
+        [147, 159, 172, 184, 199, 224, 237, 249, 311, 349, 187, 137, 162, 177, 126, 135, 161, 172, 174, 198, 135, 202, 161, 147, 147, 148],
+        [136, 147, 158, 170, 184, 207, 218, 230, 287, 322, 172, 126, 149, 163, 117, 125, 148, 159, 161, 183, 124, 187, 147, 135, 135, 135],
+        [202, 219, 236, 253, 275, 309, 326, 343, 429, 481, 257, 189, 223, 244, 174, 186, 221, 237, 240, 273, 185, 278, 202, 185, 186, 189],
+        [57, 62, 67, 72, 77, 87, 92, 96, 121, 135, 72, 53, 63, 68, 49, 53, 62, 67, 68, 77, 52, 79, 57, 52, 53, 53],
+        [174, 188, 202, 217, 236, 265, 280, 295, 368, 412, 221, 162, 191, 209, 150, 160, 190, 203, 206, 234, 159, 239, 192, 176, 175, 176],
+        [164, 178, 192, 205, 223, 251, 265, 279, 349, 391, 209, 154, 182, 198, 142, 151, 180, 193, 195, 222, 151, 226, 164, 151, 151, 154],
+        [138, 150, 161, 173, 191, 214, 226, 238, 298, 333, 179, 131, 155, 170, 121, 129, 153, 164, 167, 189, 127, 190, 138, 127, 129, 131],
+        [234, 253, 273, 292, 317, 357, 376, 396, 495, 554, 297, 218, 257, 282, 201, 214, 255, 273, 277, 314, 214, 321, 234, 214, 214, 218],
+        [89, 97, 104, 111, 123, 139, 146, 154, 193, 216, 116, 85, 100, 110, 79, 83, 99, 105, 108, 122, 82, 123, 89, 82, 83, 85],
+        [117, 127, 137, 147, 157, 177, 187, 197, 246, 275, 147, 108, 128, 139, 99, 107, 127, 136, 138, 156, 108, 161, 117, 108, 107, 108],
+        [171, 185, 200, 214, 233, 262, 276, 291, 364, 407, 218, 160, 189, 207, 148, 158, 188, 201, 204, 231, 157, 235, 172, 158, 159, 161],
+        [1959, 2122, 2285, 2449, 2671, 3005, 3172, 3339, 4174, 4674, 2504, 1837, 2170, 2375, 1696, 1806, 2153, 2299, 2337, 2649, 1795, 2693, 1965, 1801, 1812, 1842],
     ];
-    const PINNED_BREAKS: u64 = 0x7f7f38a5478e917a;
+    const PINNED_BREAKS: u64 = 0xfee4befca9386364;
 
     #[test]
     fn every_glyph_keeps_its_cache_slot() {
@@ -1335,7 +1369,7 @@ mod tests {
         // hits follow from what is drawn rather than from where bytes live.
         let fonts: Vec<_> = faces().map(Face::font).collect();
         assert!(fonts.iter().map(|f| f.source).eq(0..FONT_CUTS));
-        assert!(FONT_CUTS * PHASES as u32 <= crate::paint::ICON_SOURCE);
+        assert!(BAKED * PHASES as u32 <= crate::paint::ICON_SOURCE);
         assert!((GLYPHS + FIGURES) as u32 <= PER_SOURCE);
         let white = Color::rgb(255, 255, 255);
         let mut s = Surface::recorder(64, 64);
@@ -1351,14 +1385,13 @@ mod tests {
             (s.glyph_lookups(), s.atlas_revision())
         };
         let first = pass();
-        // Every slot misses once; the tabular cut packs only its figures.
-        // A cut has every phase of the characters baked at four and phase
-        // 0 of the rest; the space and the no-break space have no mask.
-        let per_cut = (PHASES * (PHASED - 1) + GLYPHS - PHASED - 1) as u64;
-        let slots = u64::from(FONT_CUTS) * per_cut;
-        assert_eq!(first.0 as u64, slots);
-        let shared = per_cut - (PHASES * FIGURES) as u64;
-        assert_eq!(first.1, slots - shared);
+        // Every slot misses once and packs its mask; a cut with tabular
+        // figures adds only those to its twin's. A cut has every phase of
+        // the characters baked at four and phase 0 of the rest; the space
+        // and the no-break space have no mask.
+        let per_cut = PHASES * (PHASED - 1) + GLYPHS - PHASED - 1;
+        let slots = BAKED as usize * per_cut + FIGURED.len() * PHASES * FIGURES;
+        assert_eq!(first, (slots, slots as u64));
         assert_eq!(pass(), first);
     }
 
@@ -1446,7 +1479,7 @@ mod tests {
     fn all_masks_fit_their_lines() {
         assert!(CHARACTERS.bytes().take(95).eq(b' '..=b'~'));
         assert_eq!(CHARACTERS.chars().count(), GLYPHS);
-        // The tabular cut is the 12 px cut's bytes read again.
+        // The cuts with tabular figures are their twins' bytes read again.
         for (&(half, _), data) in FACES.iter().zip(&CUTS).take(TABULAR.into()) {
             let box_height = u32::from(half).div_ceil(2) + 4;
             let n = GLYPHS + data.figures.map_or(0, |f| f.len());

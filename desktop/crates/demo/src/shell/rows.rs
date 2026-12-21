@@ -4,7 +4,7 @@
 use super::*;
 use stellarr_client::voice::Source;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{centred, draw_heavy, draw_weighted, heavy_width, weighted_width};
+use stellarr_ui::text::{Face, centred, draw_heavy, heavy_width};
 
 /// The marks on a seat in the rail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -217,17 +217,12 @@ impl ChatScene {
             } else {
                 unread.to_string()
             };
-            let w = heavy_width(&n, 11).max(8) + 10;
+            let face = Face::new(11, 600).tabular();
+            let wide = face.width(&n);
+            let w = wide.max(8) + 10;
             end -= w as i32;
             s.rounded(Rect::new(end, r.y + 7, w, 18), 9, BRAND);
-            draw_heavy(
-                s,
-                end + (w - heavy_width(&n, 11)) as i32 / 2,
-                r.y + 8,
-                &n,
-                11,
-                ON_BRAND,
-            );
+            face.draw(s, end + (w - wide) as i32 / 2, r.y + 8, &n, ON_BRAND);
             end -= 8;
         }
         if muted {
@@ -315,18 +310,12 @@ impl ChatScene {
         } else if let Some(members) = members
             && !hot
         {
-            // `.channel .count`: 11 px at 500.
+            // `.channel .count`: 11 px at 500, tabular.
+            let face = Face::new(11, 500).tabular();
             let count = members.len().to_string();
-            end -= weighted_width(&count, 11, 500) as i32;
-            draw_weighted(
-                s,
-                end,
-                r.y + centred(11, head.height),
-                &count,
-                11,
-                500,
-                if here { INK } else { DIM },
-            );
+            end -= face.width(&count) as i32;
+            let ink = if here { INK } else { DIM };
+            face.draw(s, end, r.y + centred(11, head.height), &count, ink);
             end -= 8;
         }
         view::label(

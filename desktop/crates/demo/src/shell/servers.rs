@@ -5,7 +5,7 @@ use super::motion::{fade, mix};
 use super::*;
 use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{centred, draw_heavy, heavy_width};
+use stellarr_ui::text::{Face, centred, draw_heavy, heavy_width};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
 /// click pins it so that a second click closes it; the pointer leaving or
@@ -187,19 +187,15 @@ impl ChatScene {
     /// `.srv-badge`: a 20 px content box with 5 px padding and a 2 px canvas
     /// ring, two pixels past the tile's lower right corner.
     pub(crate) fn column_badge(s: &mut Surface, r: Rect, value: &str) {
-        let w = heavy_width(value, 11).max(20) + 10;
+        let face = Face::new(11, 600).tabular();
+        let wide = face.width(value);
+        let w = wide.max(20) + 10;
         let x = r.x + 46 - w as i32;
         let y = r.y + 26;
         s.rounded(Rect::new(x - 2, y - 2, w + 4, 24), 12, CANVAS);
         s.rounded(Rect::new(x, y, w, 20), 10, BRAND);
-        draw_heavy(
-            s,
-            x + (w - heavy_width(value, 11)) as i32 / 2,
-            y + centred(11, 20),
-            value,
-            11,
-            ON_BRAND,
-        );
+        let left = x + (w - wide) as i32 / 2;
+        face.draw(s, left, y + centred(11, 20), value, ON_BRAND);
     }
     pub(crate) fn paint_server(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         s.with_clip(self.server_clip(), |s| {

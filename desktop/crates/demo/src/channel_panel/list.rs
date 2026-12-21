@@ -1263,10 +1263,11 @@ impl ChatScene {
         let end = right(at) - pad - if unpin { 36 } else { 0 };
         let x = at.x + pad;
         // Both heads stand on the 13 px name's baseline, 11 px text 2 px lower.
-        let small = Face::new(11, 400);
+        let small = Face::new(11, 400).tabular();
+        let bold = Face::new(13, 600);
         let stamp = small.width(&card.stamp) as i32;
         let name = |s: &mut Surface, end: i32| {
-            room_header::elide_cut(s, (x, top + 2, end), &card.author, 13, Some(600), INK)
+            room_header::elide_face(s, (x, top + 2, end), &card.author, bold, INK)
         };
         if search {
             small.draw(s, end - stamp, top + 4, &card.stamp, DIM);
@@ -1275,7 +1276,7 @@ impl ChatScene {
             let face = Face::new(11, 600);
             let tag = card.tag.map(|t| (t, face.width(t) as i32 + 12));
             let room = end - x - stamp - 6 - tag.map_or(0, |(_, w)| w + 6);
-            let own = Face::new(13, 600).width(&card.author) as i32;
+            let own = bold.width(&card.author) as i32;
             name(s, x + room.max(0));
             let mut cursor = x + own.min(room.max(0)) + 6;
             if let Some((tag, w)) = tag {
@@ -1284,7 +1285,7 @@ impl ChatScene {
                 cursor += w + 6;
             }
             if !card.stamp.is_empty() {
-                room_header::elide(s, cursor, top + 4, end, &card.stamp, 11, DIM)
+                room_header::elide_face(s, (cursor, top + 4, end), &card.stamp, small, DIM)
             }
         }
         let text = top + 20 + if search { 3 } else { 2 };

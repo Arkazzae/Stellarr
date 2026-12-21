@@ -6,7 +6,7 @@
 //! `RailVoiceDock`: your own activity's row and the call's dock.
 use super::*;
 use crate::shell::SideKey;
-use stellarr_ui::text::{draw_heavy, draw_weighted, heavy_width};
+use stellarr_ui::text::draw_weighted;
 
 /// The rail's left edge and width, the same as the server side's.
 const X: i32 = 68;
@@ -22,17 +22,13 @@ pub(super) const ROW_STEP: i32 = 46;
 /// `line` is the line-height it inherits, in percent.
 fn pill(s: &mut Surface, end: i32, y: i32, n: u64, line: u32) -> i32 {
     let t = if n > 99 { "99+".into() } else { n.to_string() };
-    let w = heavy_width(&t, 11).max(8) + 10;
+    let face = Face::new(11, 600).tabular();
+    let wide = face.width(&t);
+    let w = wide.max(8) + 10;
     let x = end - w as i32;
     s.rounded(Rect::new(x, y, w, 18), 9, BRAND);
-    draw_heavy(
-        s,
-        x + (w - heavy_width(&t, 11)) as i32 / 2,
-        y + centred_in(11, 11 * line, 18),
-        &t,
-        11,
-        ON_BRAND,
-    );
+    let left = x + (w - wide) as i32 / 2;
+    face.draw(s, left, y + centred_in(11, 11 * line, 18), &t, ON_BRAND);
     x
 }
 
@@ -471,10 +467,11 @@ impl ChatScene {
             .unwrap_or_default();
         let mut name_end = right;
         if !time.is_empty() {
-            let w = width(&time, 12) as i32;
+            let face = Face::new(12, 400).tabular();
+            let w = face.width(&time) as i32;
             // `.dm-line` centres the time's line box on the name's, which
             // puts its baseline a pixel above the name's.
-            draw(s, right - w, top + 1, &time, 12, DIM);
+            face.draw(s, right - w, top + 1, &time, DIM);
             name_end = right - w - 8;
         }
         let mut name_x = x;
