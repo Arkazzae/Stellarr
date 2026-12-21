@@ -928,6 +928,9 @@ impl ChatScene {
             return None;
         }
         let (x, y) = self.pointer?;
+        if self.emoji_covers(x, y) {
+            return None;
+        }
         let g = &self.geometry;
         if self.latest_rect().is_some_and(|r| r.contains(x, y)) {
             return Some(Latest);
@@ -1235,13 +1238,7 @@ impl ChatScene {
                 }
             }
             Gif => self.open_gifs(),
-            Emoji => {
-                self.focus.focused = Some(Input);
-                self.emoji.open();
-                if self.live.is_some() {
-                    self.action = Some(Action::Social(stellarr_client::social::Op::Emoji));
-                }
-            }
+            Emoji => self.toggle_emoji(),
             Spoiler => {
                 self.shell.format = false;
                 self.insert_spoiler()

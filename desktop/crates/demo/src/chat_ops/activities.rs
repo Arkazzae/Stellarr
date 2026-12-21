@@ -885,7 +885,7 @@ impl ChatScene {
     /// room activity is painted over, so it covers neither.
     pub(crate) fn drawn_over(&self, room: Rect) -> bool {
         let over = |r: Rect| r.intersection(room).is_some();
-        (self.emoji.is_open() && over(self.picker_area()))
+        (self.emoji.field().is_some() && over(self.field_emoji_place().rect))
             || self.gif_panel().is_some_and(over)
             || (self.suggesting() && over(self.suggestion_rect()))
             || self.card_rect().is_some_and(over)

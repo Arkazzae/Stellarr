@@ -1,8 +1,12 @@
 mod grid;
 use super::emoji::EMOJI;
 use super::*;
-use grid::Grid;
+use crate::composer::chips;
+pub(crate) use grid::Place as EmojiPlace;
+use grid::{Grid, Ink};
 const GROUPS: [&str; 10] = ["🧩", "😀", "👋", "🐾", "🍔", "⚽", "✈️", "💡", "💠", "🏳️"];
+/// The one section of a search.
+const RESULTS: usize = 10;
 /// The section of what this device picked last, before the server's own.
 const RECENT: usize = 11;
 /// Its mark on the rail.
@@ -34,7 +38,20 @@ pub(super) struct Composer {
     /// What this device picked last, newest first (`readRecentEmoji`).
     recent: Vec<String>,
     scroll: usize,
+    /// The way the list glides to get there: a category's, none otherwise.
+    glide: i32,
+    /// How far the categories are scrolled.
+    rail: i32,
     text: Draft,
+    /// The marked tile, by its place in the list. It is where Tab and the
+    /// arrows go on from, and what the foot names.
+    cursor: usize,
+    /// The pointer, for what comes under it as the list scrolls.
+    at: Option<(i32, i32)>,
+    /// The keys moved the focus last, so its outline shows.
+    keys: bool,
+    /// The keys are in the field the grid stands over, not in the grid.
+    away: bool,
 }
 /// The emoji grid. A time for the draft is chosen in the popover over the
 /// field (`later`), and what waits is listed in the scheduled dialog the bar
@@ -54,6 +71,8 @@ impl Composer {
         self.nonce = stellarr_client::new_message_id();
         self.mode = Mode::Emoji;
         self.scroll = 0;
+        self.glide = 0;
+        self.cursor = 0;
     }
     /// The grid shows `list` as its recents from now on.
     pub(super) fn recent(&mut self, list: &[String]) {
@@ -80,11 +99,10 @@ impl Composer {
                     return vec![];
                 }
                 let mut hits = Vec::new();
-                let mut add = |i, value: &str, code: &str, terms: &str| {
-                    let name = fold(code);
-                    let all = format!("{name} {terms} {value}");
+                // The words of `terms` count before those of the name.
+                let mut add = |i, value: &str, code: &str, all: String| {
                     if let Some(at) = all.find(&q) {
-                        let rank = if name == q {
+                        let rank = if code == q {
                             0
                         } else if at == 0 {
                             1
@@ -97,10 +115,17 @@ impl Composer {
                     }
                 };
                 for (i, name) in self.emoji.iter().enumerate() {
-                    add(EMOJI.len() + i, name, name, "")
+                    let code = fold(name);
+                    let all = format!("{} serwer", code.replace('_', " "));
+                    add(EMOJI.len() + i, name, &code, all)
                 }
                 for (i, (value, code, terms, _)) in EMOJI.iter().enumerate() {
-                    add(i, value, code, terms)
+                    add(
+                        i,
+                        value,
+                        code,
+                        format!("{terms} {}", code.replace('_', " ")),
+                    )
                 }
                 hits.sort_by_key(|r| r.0);
                 hits.into_iter().take(120).map(|(_, i, v)| (i, v)).collect()
@@ -122,20 +147,71 @@ impl ChatScene {
             .collect();
         self.gallery(items, &source);
     }
+    /// The grid in `rect`. One that `floats` stands over a field or a
+    /// message rather than inside a dialog.
+    pub(crate) fn emoji_place(&self, rect: Rect, floats: bool) -> EmojiPlace {
+        EmojiPlace {
+            rect,
+            window: (self.geometry.w, self.geometry.h),
+            touch: self.shell.coarse,
+            floats,
+        }
+    }
+    /// `.emo-pop` over a field: from 768 px of window its corner stands at
+    /// `(right, bottom)`; under that it is a sheet in the middle, over the
+    /// field until the search takes the keys (`keys`).
+    pub(crate) fn emoji_over(&self, (right, bottom): (i32, i32), keys: bool) -> EmojiPlace {
+        let (w, h) = (self.geometry.w, self.geometry.h);
+        let rect = if w < 768 {
+            let under = if keys { 12 } else { 88 };
+            let room = w.saturating_sub(24);
+            let wide = room.min(if w < 560 { 392 } else { 472 });
+            let high = h.saturating_sub(60 + under).min(438);
+            Rect::new(
+                12 + (room - wide) as i32 / 2,
+                h as i32 - under as i32 - high as i32,
+                wide,
+                high,
+            )
+        } else {
+            let wide = if self.shell.coarse { 472 } else { 392 };
+            // A field grown tall, or the chips over it, never push the
+            // search out of the window.
+            let high = 438.min(h as i32 - 124).min(bottom - 8).max(0);
+            Rect::new(right - wide, bottom - high, wide as u32, high as u32)
+        };
+        self.emoji_place(rect, true)
+    }
+    pub(crate) fn emoji_ink(&self) -> Ink {
+        Ink {
+            tones: self.appearance.tones,
+            veil: self.role_tint(1, 255),
+        }
+    }
     fn dm_grid(&self) -> Grid {
         let a = self.social_area();
-        let pad = if self.chat_open() { 12 } else { 14 };
-        let width = a.width + 2 * pad;
-        // The space a grid leaves under itself in an area this wide.
-        let under = if width < 560 { 12 } else { 66 };
-        // It stands on the row, however tall the draft is; on a phone the
-        // sheet takes the row's place.
-        let foot = if self.phone() && under == 12 {
-            self.geometry.h
-        } else {
-            (self.dm_row(a.x, a.width).base().y + under).max(0) as u32
+        let p = &self.social;
+        let row = self.dm_row(a.x, a.width);
+        let foot = row.base().y - self.dm_waiting_reserve();
+        let keys = p.home.focus.is_none();
+        let Some(panel) = self.chat_rect() else {
+            let corner = (row.frame.x + row.frame.width as i32, foot);
+            return Grid::new(p, self.emoji_over(corner, keys));
         };
-        Grid::new(&self.social, Rect::new(a.x - pad as i32, 0, width, foot))
+        // The web's is wider than the panel beside a call and loses its left
+        // side there. This is a phone's of the panel's width.
+        let foot = match (self.geometry.w, keys) {
+            (768.., _) => foot,
+            (_, true) => panel.height as i32 - 12,
+            _ => panel.height as i32 - 88,
+        };
+        let high = (foot - 60).clamp(0, 438);
+        let rect = Rect::new(row.frame.x, foot - high, row.frame.width, high as u32);
+        let place = EmojiPlace {
+            window: (panel.width, self.geometry.h),
+            ..self.emoji_place(rect, true)
+        };
+        Grid::new(p, place)
     }
     pub(super) fn dm_grid_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
         self.dm_grid().buttons
@@ -143,13 +219,6 @@ impl ChatScene {
     pub(super) fn dm_picker_event(&mut self, e: &Event) {
         let grid = self.dm_grid();
         match grid.event(&mut self.social, e) {
-            Some(Button::Category(g)) => grid.category(&mut self.social, g),
-            Some(Button::Cancel) => {
-                self.social.extra.text = Draft::default();
-                self.social.extra.scroll = 0;
-                self.social.hover = None;
-                self.social.home.focus = None;
-            }
             Some(Button::Item(i)) => self.composer_action(Button::Item(grid.cell(i))),
             Some(b) => self.composer_action(b),
             _ => {}
@@ -186,7 +255,7 @@ impl ChatScene {
                 else {
                     return;
                 };
-                p.field.insert(&v);
+                p.field.insert_apart(&v);
                 p.retry = None;
                 p.extra = Composer::default();
                 self.give_field_keys(true);
@@ -201,7 +270,8 @@ impl ChatScene {
     }
     pub(super) fn draw_composer_tool(&self, s: &mut Surface) {
         if self.social.extra.picking() {
-            self.dm_grid().draw(s, &self.social, &self.images.emoji)
+            self.dm_grid()
+                .draw(s, &self.social, &self.emoji_ink(), &self.images.emoji)
         }
     }
 }
@@ -305,9 +375,9 @@ fn the_message_row_stays_under_the_emoji_grid() {
         assert!(row.height > 90, "{w}: {row:?}");
         dm_press(&mut scene, Button::Emoji);
         scene.social_result(View::Emoji(vec![]));
-        let grid = scene.dm_grid().rect;
+        let grid = scene.dm_grid().place.rect;
         let foot = grid.y + grid.height as i32;
-        if w == 360 {
+        if w < 768 {
             assert!(foot >= row.y + row.height as i32, "{w}");
         } else {
             assert_eq!(foot, row.y, "{w}");
@@ -403,29 +473,69 @@ fn preview_direct_message_bar() {
         crate::room_header::preview(&surface, &format!("dm-bar-list-{w}"));
     }
 }
-/// Channel popover. All rows and artwork come from the same model as DMs.
+/// Where a grid stands in a dialog too narrow to have it beside its button.
+pub(crate) fn foot_of(dialog: Rect) -> Rect {
+    let w = dialog.width.saturating_sub(24).min(392);
+    let h = dialog.height.saturating_sub(24).min(438);
+    let end = |at: i32, room: u32, size: u32| at + room as i32 - size as i32 - 12;
+    Rect::new(
+        end(dialog.x, dialog.width, w),
+        end(dialog.y, dialog.height, h),
+        w,
+        h,
+    )
+}
+/// The grid the private messages use, over any other field or button.
 #[derive(Default)]
 pub(crate) struct EmojiPicker {
     panel: Box<Panel>,
     server: Vec<String>,
-    /// The recents the next opening shows; an open grid keeps its own so
-    /// nothing moves under the pointer.
     recent: Vec<String>,
     preview: Option<String>,
+    /// The channel's or a thread's field it writes in. Such a grid stays
+    /// open after a pick, for several in a row; the others take one.
+    field: Option<chips::Place>,
+    /// Opened by a finger: picking does not call the keyboard up.
+    touch: bool,
 }
 impl EmojiPicker {
     pub fn take_preview(&mut self) -> Option<String> {
         self.preview.take()
     }
+    /// Opens for one pick, with the keys in its search.
     pub fn open(&mut self) {
-        self.preview = None;
+        self.close();
         *self.panel = Default::default();
         self.panel.extra.emoji(self.server.clone());
         self.panel.extra.recent(&self.recent);
     }
-    /// What this device picked last, for the next opening.
+    /// Opens over `field`, for as many picks as it is given.
+    pub(crate) fn open_over(&mut self, field: chips::Place, touch: bool) {
+        self.open();
+        self.field = Some(field);
+        self.touch = touch;
+        self.panel.extra.away = touch;
+    }
+    /// The field an open grid writes in.
+    pub(crate) fn field(&self) -> Option<&chips::Place> {
+        self.field.as_ref().filter(|_| self.is_open())
+    }
+    /// Whether the keys are in the field and not in the grid over it.
+    pub(crate) fn away(&self) -> bool {
+        self.panel.extra.away
+    }
+    /// Whether the search has the keys.
+    pub(crate) fn searching(&self) -> bool {
+        self.is_open() && !self.away() && self.panel.home.focus.is_none()
+    }
+    /// Whether a press on the grid is not over yet.
+    pub(crate) fn pressed(&self) -> bool {
+        self.panel.pressed.is_some()
+    }
+    /// What this device picked last. An open grid shows it at once.
     pub(crate) fn recent(&mut self, list: &[String]) {
         self.recent = list.to_vec();
+        self.panel.extra.recent(list);
     }
     pub fn is_open(&self) -> bool {
         self.panel.extra.open()
@@ -433,54 +543,80 @@ impl EmojiPicker {
     /// Closes the grid as its back button does.
     pub fn close(&mut self) {
         self.preview = None;
+        self.field = None;
         self.panel.extra = Composer::default();
     }
+    /// The server's emoji, read again. The same list leaves an open grid as
+    /// it is; another ends a press on it.
     pub fn server(&mut self, names: Vec<String>) {
+        if self.server == names {
+            return;
+        }
         self.server = names;
         if self.is_open() {
             self.panel.hover = None;
             self.panel.pressed = None;
             self.panel.home.focus = None;
-            self.panel.extra.emoji(self.server.clone())
+            self.panel.extra.emoji.clone_from(&self.server);
         }
     }
     pub fn draw(
         &self,
         s: &mut Surface,
-        area: Rect,
+        place: EmojiPlace,
+        ink: &Ink,
         icons: &stellarr_client::images::emoji::Catalog,
     ) {
         if self.is_open() {
-            s.with_clip(area, |s| {
-                Grid::new(&self.panel, area).draw(s, &self.panel, icons)
-            })
+            Grid::new(&self.panel, place).draw(s, &self.panel, ink, icons)
         }
     }
-    pub fn event(&mut self, e: &Event, area: Rect) -> Option<String> {
+    /// The tiles the grid in `place` shows, and how far it is scrolled.
+    #[cfg(test)]
+    pub(crate) fn tiles(&self, place: EmojiPlace) -> Vec<(&'static str, Rect)> {
+        let grid = Grid::new(&self.panel, place);
+        let of = |(b, r, _): &(Button, Rect, _)| match b {
+            Button::Item(i) => Some((EMOJI.get(grid.cell(*i))?.0, *r)),
+            _ => None,
+        };
+        grid.buttons.iter().filter_map(of).collect()
+    }
+    #[cfg(test)]
+    pub(crate) fn scrolled(&self) -> usize {
+        self.panel.extra.scroll
+    }
+    /// The caret in the search, for the input method's window.
+    pub(crate) fn caret(&self, place: EmojiPlace) -> (i32, i32) {
+        Grid::new(&self.panel, place).caret(&self.panel)
+    }
+    pub fn event(&mut self, e: &Event, place: EmojiPlace) -> Option<String> {
         if !self.is_open() {
             return None;
         }
         let p = &mut self.panel;
-        let grid = Grid::new(p, area);
-        let b = grid.event(p, e)?;
-        p.hover = None;
-        p.home.focus = None;
-        let tool = &mut p.extra;
-        match b {
+        let grid = Grid::new(p, place);
+        match grid.event(p, e)? {
             Button::Preview(code) => self.preview = Some(code),
-            Button::Back => *tool = Composer::default(),
-            Button::Cancel => {
-                tool.scroll = 0;
-                tool.text = Draft::default()
-            }
-            Button::Category(g) => grid.category(p, g),
+            Button::Back => self.close(),
             Button::Item(i) => {
                 let i = grid.cell(i);
                 let value = EMOJI
                     .get(i)
                     .map(|p| p.0.to_owned())
-                    .or_else(|| tool.emoji.get(i.saturating_sub(EMOJI.len())).cloned())?;
-                *tool = Composer::default();
+                    .or_else(|| p.extra.emoji.get(i.saturating_sub(EMOJI.len())).cloned())?;
+                if self.field.is_none() {
+                    self.close();
+                    return Some(value);
+                }
+                // It leads the recents at once, and what is in sight stays.
+                p.extra.recent.retain(|v| *v != value);
+                p.extra.recent.insert(0, value.clone());
+                grid.hold(p);
+                // The field has the keys again, for what is written next.
+                if !self.touch {
+                    p.extra.away = true;
+                    p.home.focus = None;
+                }
                 return Some(value);
             }
             _ => {}
@@ -488,25 +624,6 @@ impl EmojiPicker {
         None
     }
 }
-#[test]
-fn channel_picker_reuses_dm_search_terms_and_server_shortcodes() {
-    let mut picker = EmojiPicker::default();
-    let r = Rect::new(72, 52, 320, 300);
-    picker.server(vec![":wave:".into()]);
-    picker.open();
-    assert_eq!(
-        picker.event(&Event::Key(Key::Enter), r).as_deref(),
-        Some(":wave:")
-    );
-    assert!(!picker.is_open());
-    picker.open();
-    picker.event(&Event::Text("uśmiech".into()), r);
-    assert_eq!(
-        picker.event(&Event::Key(Key::Enter), r).as_deref(),
-        Some("😀")
-    );
-}
-
 use stellarr_client::live::Target;
 impl Panel {
     pub(crate) fn refresh_pending(&self) -> bool {
@@ -530,18 +647,7 @@ impl Panel {
             self.home.focus = None;
             self.extra.emoji = names;
             self.extra.scroll = 0;
-        }
-    }
-}
-impl EmojiPicker {
-    pub(crate) fn refresh(&mut self, names: Vec<String>) {
-        self.server = names;
-        if self.is_open() {
-            self.panel.pressed = None;
-            self.panel.hover = None;
-            self.panel.home.focus = None;
-            self.panel.extra.emoji.clone_from(&self.server);
-            self.panel.extra.scroll = 0;
+            self.extra.cursor = 0;
         }
     }
 }

@@ -439,17 +439,16 @@ impl ChatScene {
         }
     }
     /// Where the grid sits: under the toolbar, or above it when the sheet has
-    /// more room there. The area is the one the grid places itself in, with
-    /// its desktop margins (20 to the right, 66 below) around it.
+    /// more room there.
     fn bio_picker_area(&self) -> Option<Rect> {
         let l = self.settings_layout();
         let at = |k| l.items.iter().find(|i| i.target == Target::Format(k));
         let (first, tool) = (at(0)?.rect, at(3)?.rect);
         let d = l.dialog;
-        let (w, side) = (392, 12);
+        let (w, side) = (392u32, 12);
         if d.width < w + 2 * side {
             // A phone's grid fills the foot of the sheet.
-            return Some(d);
+            return Some(social::foot_of(d));
         }
         let x = first.x.min(d.x + d.width as i32 - w as i32 - side as i32);
         let below = d.y + d.height as i32 - side as i32 - (tool.y + tool.height as i32 + 6);
@@ -464,7 +463,7 @@ impl ChatScene {
         // A toolbar scrolled away still leaves the grid inside the sheet.
         let h = h.min(d.height as i32 - 2 * side as i32).max(0);
         let y = y.clamp(d.y + side as i32, d.y + d.height as i32 - side as i32 - h);
-        Some(Rect::new(x - 188, y - 14, 600, h as u32 + 80))
+        Some(Rect::new(x, y, w, h as u32))
     }
     /// While the bio's grid is open it takes every event: Escape or a press
     /// outside closes only the grid, and a pick goes into the bio.
@@ -476,7 +475,7 @@ impl ChatScene {
             self.close_bio_emoji();
             return false;
         };
-        if let Some(value) = self.emoji.event(e, area) {
+        if let Some(value) = self.emoji.event(e, self.emoji_place(area, false)) {
             self.remember_emoji(&value);
             self.insert_bio(&value)
         }
@@ -505,7 +504,9 @@ impl ChatScene {
         if self.appearance.profile.emoji
             && let Some(area) = self.bio_picker_area()
         {
-            self.emoji.draw(s, area, &self.images.emoji)
+            let place = self.emoji_place(area, false);
+            self.emoji
+                .draw(s, place, &self.emoji_ink(), &self.images.emoji)
         }
     }
     /// The bio being written, laid out as profile cards lay it out.
@@ -1310,8 +1311,8 @@ mod tests {
         assert!(c.emoji.is_open() && c.appearance.profile.emoji);
         // It opens next to the toolbar and inside the sheet.
         let l = c.settings_layout();
-        let area = c.bio_picker_area().unwrap();
-        let grid = Rect::new(area.x + 188, area.y + 14, 392, area.height - 80);
+        let grid = c.bio_picker_area().unwrap();
+        assert_eq!(grid.width, 392);
         assert_eq!(grid.intersection(l.dialog), Some(grid));
         let tool = rect(&c, Target::Format(0));
         assert!(grid.x == tool.x && (grid.y > tool.y || grid.y + 438 < tool.y));
@@ -1347,7 +1348,10 @@ mod tests {
         // A phone's grid fills the foot of the sheet.
         let mut c = sheet(320, 700);
         click(&mut c, Target::Format(3));
-        assert_eq!(c.bio_picker_area(), Some(c.settings_layout().dialog));
+        let d = c.settings_layout().dialog;
+        let grid = c.bio_picker_area().unwrap();
+        assert_eq!(grid.intersection(d), Some(grid));
+        assert_eq!(grid.y + grid.height as i32, d.y + d.height as i32 - 12);
     }
     #[test]
     fn the_bio_preview_shows_the_card_text_and_holds_the_editor() {

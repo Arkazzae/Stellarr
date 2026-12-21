@@ -59,6 +59,11 @@ pub(super) struct Reader {
     error: Option<String>,
 }
 
+impl Reader {
+    pub(super) fn unpoint(&mut self) {
+        self.hover = None;
+    }
+}
 impl ChannelPanel {
     /// The channel and the first message of the open thread: where its
     /// field sends, and what the bar over that field counts.

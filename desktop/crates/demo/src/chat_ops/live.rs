@@ -211,7 +211,7 @@ impl ChatScene {
             }
             (Target::Emoji, Ok(Page::Emoji(names))) => {
                 if read.nonce.is_empty() {
-                    self.emoji.refresh(names)
+                    self.emoji.server(names)
                 } else {
                     self.social.refresh_emoji(&read.nonce, names)
                 }

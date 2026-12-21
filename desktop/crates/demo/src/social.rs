@@ -7,7 +7,7 @@ pub(crate) use beside::Beside;
 #[cfg(test)]
 pub(crate) use beside::tests::call as in_call;
 mod composer;
-pub(crate) use composer::EmojiPicker;
+pub(crate) use composer::{EmojiPicker, EmojiPlace, foot_of};
 mod dialogs;
 mod drafts;
 mod emoji;
@@ -3097,7 +3097,7 @@ mod tests {
         scene.social_result(View::Emoji(vec![":wave:".into()]));
         scene.event(Event::Text("wave".into()), 0);
         press(&mut scene, Button::Item(emoji::EMOJI.len()));
-        assert_eq!(scene.social.field.body, ":wave:");
+        assert_eq!(scene.social.field.body, ":wave: ");
         let mut list = state();
         list.conversations[0].encryption = Some(Encryption {
             state: "off".into(),
@@ -3107,7 +3107,7 @@ mod tests {
         });
         scene.social_result(View::Conversation(list, "dm".into(), page(false)));
         // What was written before encryption went off is still there.
-        assert_eq!(scene.social.field.body, ":wave:");
+        assert_eq!(scene.social.field.body, ":wave: ");
         scene.event(Event::Text("test".into()), 0);
         scene.event(Event::Drop("file.png".into()), 0);
         // The time is chosen over the field; nothing is read.
@@ -3116,11 +3116,11 @@ mod tests {
         press(&mut scene, Button::When(later::Spot::Confirm));
         press(&mut scene, Button::Submit);
         assert!(
-            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan{content,files,..}))) if files.len()==1 && id=="dm"&&peer=="maja"&&content==":wave:test")
+            matches!(scene.take_action(),Some(Action::Social(Op::Plan(id,peer,Plan{content,files,..}))) if files.len()==1 && id=="dm"&&peer=="maja"&&content==":wave: test")
         );
         scene.social_result(View::Error("błąd"));
         assert!(!scene.social.files.is_empty());
-        assert_eq!(scene.social.field.body, ":wave:test");
+        assert_eq!(scene.social.field.body, ":wave: test");
         // A refusal keeps the time with the words, as on the web.
         assert!(scene.social.later.at.is_some());
     }

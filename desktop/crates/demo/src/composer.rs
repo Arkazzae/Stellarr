@@ -7,6 +7,7 @@ use super::*;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, centred};
 pub(crate) mod chips;
+mod emoji;
 mod intake;
 pub(crate) mod later;
 
@@ -187,13 +188,15 @@ impl ChatScene {
         s.rounded(r, 16, if focused { OVER } else { FIELD });
         s.border(r, 16, 1, if focused { LINE } else { self.role_tint(4, 15) });
     }
-    pub(crate) fn ring(s: &mut Surface, r: Rect) {
+    /// The page's `:focus-visible` round a disc: two pixels of the quiet
+    /// accent, two away.
+    pub(crate) fn ring(&self, s: &mut Surface, r: Rect) {
         let c = circle(r);
         s.border(
-            Rect::new(c.x - 2, c.y - 2, c.width + 4, c.height + 4),
-            c.width / 2 + 2,
+            Rect::new(c.x - 4, c.y - 4, c.width + 8, c.height + 8),
+            c.width / 2 + 4,
             2,
-            LILAC,
+            self.appearance.tones.accent_quiet,
         );
     }
     /// A round action: faint at rest, full ink with the hover surface when
@@ -206,7 +209,7 @@ impl ChatScene {
             s.rounded(c, c.width / 2, self.role_tint(10, self.hover_alpha()))
         }
         if look.focus {
-            Self::ring(s, r)
+            self.ring(s, r)
         }
         let color = if look.disabled {
             self.role_tint(6, 140)
@@ -237,11 +240,11 @@ impl ChatScene {
         }
     }
     /// The code button while the draft is code.
-    pub(crate) fn paint_code_on(s: &mut Surface, r: Rect, focus: bool) {
+    pub(crate) fn paint_code_on(&self, s: &mut Surface, r: Rect, focus: bool) {
         let c = circle(r);
         s.rounded(c, c.width / 2, SOFT);
         if focus {
-            Self::ring(s, r)
+            self.ring(s, r)
         }
         let (x, y) = (
             c.x + (c.width as i32 - 18) / 2,
@@ -276,7 +279,7 @@ impl ChatScene {
             s.rounded(c, d / 2, self.role_tint(2, 115))
         }
         if look.focus {
-            Self::ring(s, r)
+            self.ring(s, r)
         }
     }
     /// The bar over the field while replying, editing or deleting: web
@@ -308,7 +311,7 @@ impl ChatScene {
             s.rounded(c, c.width / 2, self.role_tint(10, self.hover_alpha()))
         }
         if look.focus {
-            Self::ring(s, r)
+            self.ring(s, r)
         }
         let rest = if within { BODY } else { DIM };
         icon(
@@ -331,7 +334,7 @@ impl ChatScene {
             s.rounded(c, 6, OVER)
         }
         if look.focus {
-            s.border(Rect::new(c.x - 2, c.y - 2, 28, 28), 8, 2, LILAC)
+            self.rail_ring(s, c, 6, 2, false)
         }
         icon(
             s,
@@ -642,7 +645,7 @@ impl ChatScene {
                     },
                 ),
                 CodeMode if self.room().language().is_some() => {
-                    Self::paint_code_on(s, r, look.focus)
+                    self.paint_code_on(s, r, look.focus)
                 }
                 CodeMode => self.paint_round(s, r, "code", look),
                 Gif => self.paint_round(

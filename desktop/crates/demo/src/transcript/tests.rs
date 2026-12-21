@@ -514,10 +514,12 @@ fn a_composer_pick_is_a_recent_the_reaction_picker_offers_first() {
     let mut c = scene(1280, 800);
     sync(&mut c, &[wire("a", "emil", "Hej")]);
     c.event(Event::Text("Hej ".into()), 0);
-    c.emoji.open();
+    c.activate(Control::Emoji);
     c.event(Event::Text("uśmiech".into()), 0);
     c.event(Event::Key(Key::Enter), 0);
-    assert!(c.room().draft.body.ends_with("😀"));
+    assert_eq!(c.room().draft.body, "Hej 😀 ");
+    c.activate(Control::Emoji);
+    assert!(!c.emoji.is_open());
     assert_eq!(c.entries.recent, ["😀"]);
     assert_eq!(c.quick_reactions()[0], "😀");
     // The reaction picker opens with it first: Enter reacts with it.

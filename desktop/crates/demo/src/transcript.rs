@@ -34,7 +34,7 @@ pub(crate) use jumbo::pictographic;
 pub(crate) use menu::Item as MenuEntry;
 pub(crate) use menu::{DmTarget, MessageMenu};
 pub(crate) use older::{OLDER_BAND, older_button, older_words};
-pub(crate) use toolbar::{Button, bar_layout, bar_level, picker_area_of};
+pub(crate) use toolbar::{Button, bar_layout, bar_level};
 
 /// Thumbs up, heart and tears of joy: what a toolbar offers before this
 /// device has reacted with anything (`DEFAULT_QUICK_REACTIONS`).
@@ -296,7 +296,9 @@ impl ChatScene {
     /// Whether the channel panel lies over the transcript at `(x, y)`, as a
     /// thread reader covering the channel does, or a list of the composer's.
     fn under_panel(&self, x: i32, y: i32) -> bool {
-        self.panel.open && self.panel_rect().contains(x, y) || self.under_list(x, y)
+        self.panel.open && self.panel_rect().contains(x, y)
+            || self.under_list(x, y)
+            || self.emoji_covers(x, y)
     }
     /// Whether the pointer at `(x, y)` is on the transcript, its scrollbar
     /// included, with nothing over it.

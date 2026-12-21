@@ -11,6 +11,7 @@
 use super::*;
 use std::cell::Cell;
 use stellarr_ui::animation::{FlingCurve, ScrollCurve, ScrollDuration};
+use stellarr_ui::motion::{self, Timing};
 
 thread_local! {
     /// Set by a host that draws frames while something moves; per thread,
@@ -52,6 +53,16 @@ impl Steps {
         self.0 = rest % row;
         (rest / row) as isize
     }
+}
+
+/// How Chrome scrolls a list `px` pixels for a script that asks for
+/// `behavior: "smooth"`, for [stellarr_ui::paint::Surface::ease] on its offset:
+/// `kDeltaBased` in cc/animation/scroll_offset_animation_curve.cc, with the
+/// curve and the longest time of `kProgrammaticScrollAnimationOverride`.
+pub(crate) fn scripted(px: i32) -> Timing {
+    let ms = f64::from(px.unsigned_abs()).sqrt() / 60.0 * 1000.0;
+    let curve = motion::Curve::Bezier([0.4, 0.0, 0.0, 1.0]);
+    Timing::new(ms.min(1500.0) as u32, curve)
 }
 
 #[derive(Default)]

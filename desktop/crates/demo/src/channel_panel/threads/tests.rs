@@ -408,14 +408,14 @@ fn picker_and_formatting_route_only_to_the_reader() {
         assert!(c.emoji.is_open());
         c.channel_emoji(&[":wave:".into()]);
         c.event(Event::Key(Key::Enter), 0);
-        assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**text**:wave:");
+        assert_eq!(c.threads.drafts[&(0, "0".into())].body, "**text** :wave: ");
         assert_eq!(c.room().draft.body, "channel");
         assert!(c.ime_position().is_some_and(|(x, y)| r.contains(x, y)));
         let send = c.thread_box(r).send.unwrap();
         tap(&mut c, send);
         assert_eq!(
             c.take_action(),
-            Some(Action::Reply(0, "0".into(), "**text**:wave:".into()))
+            Some(Action::Reply(0, "0".into(), "**text** :wave:".into()))
         );
         // Words typed while the reply waits outlive it, as on the web.
         c.event(Event::Text(" more".into()), 0);

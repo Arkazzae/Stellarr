@@ -286,7 +286,7 @@ fn emoji_capture() {
                 scene.shell.card = None;
             }
             if view == "picker" {
-                scene.emoji.open();
+                scene.activate(Control::Emoji);
                 scene.channel_emoji(&[":sun:".into()]);
             }
             let mut s = Surface::new(w, h);

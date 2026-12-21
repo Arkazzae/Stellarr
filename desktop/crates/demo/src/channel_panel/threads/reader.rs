@@ -215,17 +215,16 @@ impl ChatScene {
     pub(crate) fn thread_field_keys(&self) -> bool {
         self.panel.focused && self.panel.reader.as_ref().is_some_and(|t| !t.edit_keys)
     }
-    pub(crate) fn insert_thread_emoji(&mut self, text: &str) -> bool {
+    pub(crate) fn insert_thread_emoji(&mut self, text: &str) {
         let Some(t) = &self.panel.reader else {
-            return false;
+            return;
         };
         self.threads
             .drafts
             .entry(t.target.clone())
             .or_default()
-            .insert(text);
+            .insert_apart(text);
         self.fit_thread();
-        true
     }
     pub(in crate::channel_panel) fn thread_event(&mut self, e: &Event, r: Rect) -> bool {
         if self.thread_edit_event(e) {
@@ -380,8 +379,7 @@ impl ChatScene {
                         Some(Hit::Format) => current.format = !current.format,
                         Some(Hit::Emoji) => {
                             current.format = false;
-                            self.emoji.open();
-                            self.action = Some(Action::Social(stellarr_client::social::Op::Emoji))
+                            self.toggle_emoji()
                         }
                         Some(Hit::Style(k)) => {
                             current.format = false;

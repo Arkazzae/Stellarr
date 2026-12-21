@@ -608,6 +608,7 @@ impl ChatScene {
         self.follow_field();
         self.settle_side();
         self.follow_talk();
+        self.settle_emoji();
         self.settle_call_view();
         let redraw = redraw || spot != self.row_spot();
         self.place_activity();
@@ -711,19 +712,7 @@ impl ChatScene {
         if self.channel_timing_event(&event) {
             return true;
         }
-        if self.emoji.is_open() {
-            if let Some(value) = self.emoji.event(&event, self.picker_area()) {
-                self.remember_emoji(&value);
-                if self.insert_thread_emoji(&value) {
-                    return true;
-                }
-                self.focus.focused = Some(Input);
-                self.editor_mut().insert(&value);
-                self.relayout();
-            }
-            if let Some(source) = self.emoji.take_preview() {
-                self.emoji_gallery(source);
-            }
+        if self.field_emoji_event(&event) {
             return true;
         }
         if self.entry_layer_event(&event) {

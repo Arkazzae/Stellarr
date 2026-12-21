@@ -1,39 +1,136 @@
 use super::*;
+use crate::appearance::Tones;
 use stellarr_client::images::emoji::Catalog;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose};
+use stellarr_ui::text::{Face, centred_in, mono};
 type Control = (Button, Rect, &'static str);
 
-fn headings() -> [&'static str; 12] {
-    [
-        web!("emoji.server"),
-        tr!(
-            "Miny i emocje",
-            "Smileys & emotion",
-            "Smileys und Emotionen"
-        ),
-        tr!("Ludzie i ciało", "People & body", "Menschen und Körper"),
-        tr!("Zwierzęta i natura", "Animals & nature", "Tiere und Natur"),
-        tr!("Jedzenie i napoje", "Food & drink", "Essen und Trinken"),
-        tr!("Aktywność", "Activities", "Aktivitäten"),
-        tr!("Podróże i miejsca", "Travel & places", "Reisen und Orte"),
-        tr!("Przedmioty", "Objects", "Objekte"),
-        tr!("Symbole", "Symbols", "Symbole"),
-        tr!("Flagi", "Flags", "Flaggen"),
-        tr!("Wyniki", "Results", "Ergebnisse"),
-        web!("emoji.recent"),
-    ]
+/// Chrome lays a page out in 64ths of a pixel and rounds each edge when it
+/// paints. The tiles' width is rarely whole, so they are laid out the same.
+const PX: i32 = 64;
+const fn px(v: i32) -> i32 {
+    (v + PX / 2).div_euclid(PX)
+}
+/// A section's caption: 11 px at 1.6 between 8 px and 6.
+const HEAD: i32 = 14 * PX + 1126;
+/// The web's scrollbar takes this much of the room.
+const BAR: u32 = 8;
+/// `emoPopIn`, of a grid over a field or a message.
+const POP_IN: Keyframes<Pose> = Keyframes::new(
+    BASE.ms,
+    BASE.curve,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
+)
+.calm(Calm::None);
+/// How far a category stands back until the pointer is on it.
+const BACK: f32 = 0.62;
+
+fn heading(group: usize) -> &'static str {
+    match group {
+        0 => web!("emoji.server"),
+        1 => web!("emoji.smileys"),
+        2 => web!("emoji.people"),
+        3 => web!("emoji.nature"),
+        4 => web!("emoji.food"),
+        5 => web!("emoji.activity"),
+        6 => web!("emoji.travel"),
+        7 => web!("emoji.objects"),
+        8 => web!("emoji.symbols"),
+        9 => web!("emoji.flags"),
+        RECENT => web!("emoji.recent"),
+        _ => web!("emoji.results"),
+    }
+}
+
+/// Where a grid stands and what else the web's `.emo-pick` goes by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub rect: Rect,
+    /// The window's size: its media queries set the columns.
+    pub window: (u32, u32),
+    /// `pointer: coarse`: every target is 44 px.
+    pub touch: bool,
+    /// A field's or a message's grid leaves its foot out on a phone held
+    /// sideways, where it would take a fifth of the height.
+    pub floats: bool,
+}
+impl Place {
+    /// `useColumns`.
+    pub fn columns(&self) -> usize {
+        match self.window.0 {
+            0..=359 => 5,
+            360..=559 => 6,
+            _ => 9,
+        }
+    }
+    fn foot(&self) -> u32 {
+        match self {
+            Self {
+                window: (0..=767, 0..=520),
+                floats: true,
+                ..
+            } => 0,
+            Self { touch: true, .. } => 44,
+            _ => 42,
+        }
+    }
+    /// A category's button is this wide and high.
+    fn mark(&self) -> u32 {
+        if self.touch { 44 } else { 30 }
+    }
+    /// Under 768 px and on touch the search is written at 16 px.
+    fn field(&self) -> Face {
+        Face::new(
+            if self.touch || self.window.0 < 768 {
+                16
+            } else {
+                14
+            },
+            400,
+        )
+    }
+}
+
+/// What the grid is painted with beside the palette's roles.
+pub(crate) struct Ink {
+    pub tones: Tones,
+    /// The panel's own colour, over a mark that stands back.
+    pub veil: Color,
+}
+
+/// A section's caption and tiles, in 64ths from the top of the list.
+#[derive(Clone, Copy, Debug)]
+struct Section {
+    group: usize,
+    top: i32,
+    end: i32,
+}
+/// A tile: what it shows, its column, and its top in 64ths.
+#[derive(Clone, Copy, Debug)]
+struct Tile {
+    id: usize,
+    col: usize,
+    top: i32,
+    section: usize,
 }
 
 pub(super) struct Grid {
-    area: Rect,
-    pub(super) rect: Rect,
-    body: Rect,
+    pub(super) place: Place,
     search: Rect,
+    /// The categories; no wide while a search leaves nothing to go to.
+    rail: Rect,
+    /// The rail's sections and their marks.
+    marks: Vec<(usize, &'static str)>,
+    /// The list, its scrollbar's room included.
+    body: Rect,
     foot: Rect,
-    cols: usize,
-    step: i32,
-    cells: Vec<(usize, i32)>,
-    sections: Vec<(usize, i32)>,
+    /// The first column's left edge and a tile's size, in 64ths.
+    left: i32,
+    tile: (i32, i32),
+    cells: Vec<Tile>,
+    sections: Vec<Section>,
     /// The recents' cells stand after every other, each for the table's
     /// or the server's cell it repeats, so a cell is never in two places.
     first_recent: usize,
@@ -41,92 +138,98 @@ pub(super) struct Grid {
     pub(super) buttons: Vec<Control>,
     offset: i32,
     max: i32,
-    active: Option<usize>,
+    rail_offset: i32,
+    rail_max: i32,
 }
 impl Grid {
-    pub(super) fn new(p: &Panel, area: Rect) -> Self {
+    pub(super) fn new(p: &Panel, place: Place) -> Self {
         let t = &p.extra;
-        let phone = area.width < 560;
-        let w = area
-            .width
-            .saturating_sub(if phone { 24 } else { 40 })
-            .min(392);
-        let h = area
-            .height
-            .saturating_sub(if phone { 24 } else { 80 })
-            .min(438);
-        let x = area.x + (area.width - w) as i32 - if phone { 12 } else { 20 };
-        let y = area.y + (area.height - h) as i32 - if phone { 12 } else { 66 };
-        let rect = Rect::new(x, y, w, h);
-        let search = Rect::new(x + 10, y + 10, w.saturating_sub(20), 36);
-        let foot = Rect::new(x, y + h as i32 - 42, w, 42);
-        let body = Rect::new(x, y + 54, w, h.saturating_sub(96));
-        let cols = match w {
-            0..=335 => 5,
-            336..=375 => 6,
-            _ if phone => 6,
-            _ => 9,
+        let Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        } = place.rect;
+        let cols = place.columns();
+        let searching = !t.text.body.trim().is_empty();
+        let (bar, foot) = (if place.touch { 44 } else { 36 }, place.foot());
+        let search = Rect::new(x + 10, y + 10, w.saturating_sub(20), bar);
+        let body_h = h.saturating_sub(16 + bar + foot);
+        let foot = Rect::new(x, y + (h - foot.min(h)) as i32, w, foot);
+        let rail_w = match (searching, place.touch) {
+            (true, _) => 0,
+            (_, true) => 52,
+            _ => 40,
         };
-        let cell = w.saturating_sub(56) / cols as u32;
-        let step = cell.max(1) as i32;
-        let mut sections = Vec::new();
-        let mut cells = Vec::with_capacity(EMOJI.len() + t.emoji.len());
-        let mut pos = 0;
-        let mut section = |group: usize, items: &[usize]| {
-            if items.is_empty() {
-                return;
-            }
-            sections.push((group, pos));
-            pos += 28;
-            for (j, &i) in items.iter().enumerate() {
-                cells.push((i, pos + (j / cols) as i32 * step))
-            }
-            pos += items.len().div_ceil(cols) as i32 * step + 8;
-        };
+        let rail = Rect::new(x, search.y + bar as i32 + 6, rail_w, body_h);
+        let body = Rect::new(x + rail_w as i32, rail.y, w.saturating_sub(rail_w), body_h);
+
         let first_recent = EMOJI.len() + t.emoji.len();
         let mut recent = vec![];
-        if t.text.body.trim().is_empty() {
+        let mut lists: Vec<(usize, Vec<usize>)> = vec![];
+        if searching {
+            lists.push((RESULTS, t.items().into_iter().map(|(i, _)| i).collect()));
+        } else {
             // A recent the server since deleted drops out; two full rows at
             // most, never a ragged third.
             recent = t.recent.iter().filter_map(|v| t.cell_of(v)).collect();
             recent.truncate(cols * 2);
-            let ids: Vec<usize> = (first_recent..first_recent + recent.len()).collect();
-            section(RECENT, &ids);
-            let mut ids = Vec::with_capacity(t.emoji.len() + 100);
-            ids.extend(EMOJI.len()..EMOJI.len() + t.emoji.len());
-            section(0, &ids);
+            lists.push((
+                RECENT,
+                (first_recent..first_recent + recent.len()).collect(),
+            ));
+            lists.push((0, (EMOJI.len()..first_recent).collect()));
             for g in 1..GROUPS.len() {
-                ids.clear();
-                ids.extend(
-                    EMOJI
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, r)| r.3 == g)
-                        .map(|(i, _)| i),
-                );
-                section(g, &ids);
+                let of = |(i, row): (usize, &(_, _, _, usize))| (row.3 == g).then_some(i);
+                lists.push((g, EMOJI.iter().enumerate().filter_map(of).collect()));
             }
+        }
+        lists.retain(|(_, items)| !items.is_empty());
+
+        let (before, after) = if place.window.0 < 360 { (4, 4) } else { (8, 6) };
+        let fit = |bar: u32| {
+            let room = body.width.saturating_sub(before + after + bar) as i32 * PX;
+            let wide = ((room - (cols as i32 - 1) * PX) / cols as i32).max(PX);
+            let least = if place.touch { 44 * PX } else { 0 };
+            (wide, wide.max(least))
+        };
+        let rows = |n: usize| n.div_ceil(cols) as i32;
+        let tall = |tile: (i32, i32)| {
+            let list = |(_, items): &(_, Vec<_>)| HEAD + rows(items.len()) * (tile.1 + PX) - PX;
+            px(lists.iter().map(list).sum::<i32>() + 8 * PX) - body.height as i32
+        };
+        // The scrollbar takes its room only from a list that needs one.
+        let mut tile = fit(0);
+        if tall(tile) > 0 {
+            tile = fit(BAR);
+        }
+        let max = if lists.is_empty() {
+            0
         } else {
-            section(
-                10,
-                &t.items().into_iter().map(|(i, _)| i).collect::<Vec<_>>(),
-            )
+            tall(tile).max(0)
+        };
+        let mut sections = Vec::with_capacity(lists.len());
+        let mut cells = Vec::with_capacity(first_recent + recent.len());
+        let mut pos = 0;
+        for (k, (group, items)) in lists.iter().enumerate() {
+            let top = pos;
+            pos += HEAD;
+            cells.extend(items.iter().enumerate().map(|(j, &id)| Tile {
+                id,
+                col: j % cols,
+                top: pos + (j / cols) as i32 * (tile.1 + PX),
+                section: k,
+            }));
+            pos += rows(items.len()) * (tile.1 + PX) - PX;
+            sections.push(Section {
+                group: *group,
+                top,
+                end: pos,
+            });
         }
-        let max = (pos - body.height as i32).max(0);
-        let offset = (t.scroll as i32).clamp(0, max);
-        let mut buttons = vec![(Button::Input, search, "")];
-        if !t.text.body.is_empty() {
-            buttons.insert(
-                0,
-                (
-                    Button::Cancel,
-                    Rect::new(x + w as i32 - 44, y + 10, 34, 36),
-                    "x",
-                ),
-            );
-        }
+
         // The rail lists the sections there are, from the top.
-        let rail: Vec<(usize, &'static str)> = (!recent.is_empty())
+        let marks: Vec<(usize, &'static str)> = (!recent.is_empty())
             .then_some((RECENT, RECENT_MARK))
             .into_iter()
             .chain(
@@ -137,75 +240,78 @@ impl Grid {
                     .map(|(g, &glyph)| (g, glyph)),
             )
             .collect();
-        let rail_step = (body.height / rail.len() as u32).clamp(1, 32);
-        for (k, &(g, glyph)) in rail.iter().enumerate() {
-            buttons.push((
-                Button::Category(g),
-                Rect::new(x + 4, body.y + k as i32 * rail_step as i32, 32, rail_step),
-                glyph,
-            ));
-        }
-        let mut col = 0;
-        let mut last = None;
-        for &(i, top) in &cells {
-            if last != Some(top) {
-                col = 0;
-                last = Some(top)
-            }
-            let r = Rect::new(x + 48 + col * step, body.y + top - offset, cell, cell);
-            col += 1;
-            if let Some(clip) = r.intersection(body) {
-                buttons.push((Button::Item(i), clip, ""));
-            }
-        }
-        let active = p
-            .hover
-            .as_ref()
-            .or(p.home.focus.as_ref())
-            .and_then(|b| match b {
-                Button::Item(i) => Some(*i),
-                Button::Preview(code) => t
-                    .emoji
-                    .iter()
-                    .position(|v| v == code)
-                    .map(|i| i + EMOJI.len()),
-                _ => None,
-            })
-            .or_else(|| {
-                buttons.iter().find_map(|(b, _, _)| {
-                    if let Button::Item(i) = b {
-                        Some(*i)
-                    } else {
-                        None
-                    }
-                })
-            });
-        let shown = |i: usize| match i.checked_sub(first_recent) {
-            Some(k) => recent.get(k).copied().unwrap_or(i),
-            None => i,
+        let rail_max = if searching {
+            0
+        } else {
+            (marks.len() as i32 * (place.mark() as i32 + 2) + 6 - body_h as i32).max(0)
         };
-        if let Some(i) = active
-            && let Some(code) = t.emoji.get(shown(i).wrapping_sub(EMOJI.len()))
-        {
-            buttons.push((Button::Preview(code.clone()), foot, "image"));
-        }
-        Self {
-            area,
-            rect,
-            body,
+        let mut grid = Self {
+            place,
             search,
+            rail,
+            marks,
+            body,
             foot,
-            cols,
-            step,
+            left: (body.x + before as i32) * PX,
+            tile,
             cells,
             sections,
             first_recent,
             recent,
-            buttons,
-            offset,
+            buttons: vec![],
+            offset: (t.scroll as i32).clamp(0, max),
             max,
-            active,
+            rail_offset: t.rail.clamp(0, rail_max),
+            rail_max,
+        };
+        let mut buttons = vec![(Button::Input, search, "")];
+        if !t.text.body.is_empty() {
+            buttons.insert(0, (Button::Cancel, grid.clear(), "x"));
         }
+        if !searching {
+            for (k, &(g, glyph)) in grid.marks.iter().enumerate() {
+                if let Some(r) = grid.category(k).intersection(rail) {
+                    buttons.push((Button::Category(g), r, glyph));
+                }
+            }
+        }
+        for cell in grid.shown() {
+            // A tile under its section's caption is not there to press.
+            let head = grid.head(&grid.sections[cell.section]);
+            let open = Rect::new(
+                body.x,
+                head.y + head.height as i32,
+                body.width,
+                (body.y + body.height as i32 - head.y - head.height as i32).max(0) as u32,
+            );
+            if let Some(r) = grid.rect(cell).intersection(open) {
+                buttons.push((Button::Item(cell.id), r, ""));
+            }
+        }
+        if foot.height > 0
+            && let Some(i) = grid.named(p)
+            && let Some(code) = t.emoji.get(grid.cell(i).wrapping_sub(EMOJI.len()))
+        {
+            buttons.push((Button::Preview(code.clone()), foot, "image"));
+        }
+        grid.buttons = buttons;
+        grid
+    }
+    /// The rail's `k`th button.
+    fn category(&self, k: usize) -> Rect {
+        let d = self.place.mark();
+        Rect::new(
+            self.rail.x + (self.rail.width - d) as i32 / 2,
+            self.rail.y + 4 + k as i32 * (d as i32 + 2) - self.rail_offset,
+            d,
+            d,
+        )
+    }
+    /// The disc that empties the search.
+    fn clear(&self) -> Rect {
+        let (f, d) = (self.search, if self.place.touch { 44 } else { 20 });
+        let end = f.x + f.width as i32 - if self.place.touch { 1 } else { 11 };
+        Rect::new(end - d, f.y + (f.height as i32 - d) / 2, d as u32, d as u32)
     }
     /// The table's or the server's cell that cell `i` shows.
     pub(super) fn cell(&self, i: usize) -> usize {
@@ -214,406 +320,554 @@ impl Grid {
             None => i,
         }
     }
+    /// The one tile Tab stops at, `aria-selected`.
+    fn cursor(&self, p: &Panel) -> Option<usize> {
+        let last = self.cells.len().checked_sub(1)?;
+        Some(self.cells[p.extra.cursor.min(last)].id)
+    }
+    /// What the foot names: the tile under the pointer, or the marked one.
+    fn named(&self, p: &Panel) -> Option<usize> {
+        match p.hover {
+            Some(Button::Item(i)) if self.cells.iter().any(|c| c.id == i) => Some(i),
+            _ => self.cursor(p),
+        }
+    }
+    /// The tiles in sight.
+    fn shown(&self) -> &[Tile] {
+        let (top, bottom) = (
+            self.offset * PX,
+            (self.offset + self.body.height as i32) * PX,
+        );
+        let first = self
+            .cells
+            .partition_point(|c| c.top + self.tile.1 <= top - PX);
+        let end = self.cells.partition_point(|c| c.top < bottom + PX);
+        &self.cells[first..end.max(first)]
+    }
+    /// A tile on the window, its edges rounded one by one.
+    fn rect(&self, cell: &Tile) -> Rect {
+        let left = self.left + cell.col as i32 * (self.tile.0 + PX);
+        let (x, y) = (px(left), px(cell.top));
+        Rect::new(
+            x,
+            self.body.y + y - self.offset,
+            (px(left + self.tile.0) - x) as u32,
+            (px(cell.top + self.tile.1) - y) as u32,
+        )
+    }
+    /// A caption on the window: it stays at the top while its section's
+    /// tiles go by, and leaves with the last of them.
+    fn head(&self, section: &Section) -> Rect {
+        let top = px(section.top).max(self.offset.min(px(section.end - HEAD)));
+        let across = self.place.columns() as i32 * (self.tile.0 + PX) - PX;
+        Rect::new(
+            px(self.left),
+            self.body.y + top - self.offset,
+            px(across) as u32,
+            px(HEAD) as u32,
+        )
+    }
+    /// What the pointer rests on now.
+    fn point(&self, p: &mut Panel) {
+        let Some((x, y)) = p.extra.at else {
+            p.hover = None;
+            return;
+        };
+        p.hover = if self.place.rect.contains(x, y) {
+            self.buttons
+                .iter()
+                .find(|(_, r, _)| r.contains(x, y))
+                .map(|(b, _, _)| b.clone())
+        } else {
+            Some(Button::Back)
+        };
+    }
     fn scroll(&self, p: &mut Panel, pos: i32) {
         p.extra.scroll = pos.clamp(0, self.max) as usize;
-        p.hover = None;
-        p.pressed = None;
-        p.home.focus = None;
+        p.extra.glide = 0;
     }
-    fn arrow(&self, p: &mut Panel, key: Key) -> bool {
-        let selected = if let Some(Button::Item(i)) = p.home.focus {
-            self.cells.iter().position(|(id, _)| *id == i)
-        } else {
-            None
+    /// Marks the tile at `at` and brings it into sight, under its caption.
+    fn mark(&self, p: &mut Panel, at: usize) {
+        let Some(cell) = self.cells.get(at) else {
+            return;
         };
-        let target = match (key, selected) {
-            (Key::Down, None) => self.cells.partition_point(|(_, top)| *top < self.offset),
-            (Key::Left, Some(i)) => i.saturating_sub(1),
-            (Key::Right, Some(i)) => i + 1,
-            (Key::Down, Some(i)) => i + self.cols,
-            (Key::Up, Some(i)) if i < self.cols => {
-                p.home.focus = None;
-                return true;
-            }
-            (Key::Up, Some(i)) => i - self.cols,
-            (Key::Home, Some(_)) => 0,
-            (Key::End, Some(_)) => self.cells.len().saturating_sub(1),
+        p.extra.cursor = at;
+        p.home.focus = Some(Button::Item(cell.id));
+        let end = px(cell.top + self.tile.1) - self.body.height as i32;
+        self.scroll(p, self.offset.max(end).min(px(cell.top - HEAD)));
+    }
+    /// `onGridKeyDown`: the arrows go by a tile or a row across sections,
+    /// and Up from the first row leaves for the search.
+    fn arrow(&self, p: &mut Panel, key: Key) -> bool {
+        let Some(last) = self.cells.len().checked_sub(1) else {
+            return false;
+        };
+        let cols = self.place.columns();
+        let at = p.extra.cursor.min(last);
+        let to = match (key, &p.home.focus) {
+            (Key::Down, None) => 0,
+            (_, None) => return false,
+            (_, Some(Button::Item(_))) => match key {
+                Key::Left => at.saturating_sub(1),
+                Key::Right => at + 1,
+                Key::Down => at + cols,
+                Key::Up if at < cols => {
+                    p.home.focus = None;
+                    return true;
+                }
+                Key::Up => at - cols,
+                Key::Home => 0,
+                Key::End => last,
+                _ => return false,
+            },
             _ => return false,
         };
-        if let Some(&(i, top)) = self.cells.get(target) {
-            let offset = match key {
-                Key::Home => 0,
-                Key::End => self.max,
-                _ => self
-                    .offset
-                    .min(top)
-                    .max(top + self.step - self.body.height as i32),
-            };
-            self.scroll(p, offset);
-            p.home.focus = Some(Button::Item(i));
-        }
+        self.mark(p, to.min(last));
         true
+    }
+    /// Tab goes through the search, its ×, the categories and the one
+    /// marked tile, then the picture of a server's emoji in the foot.
+    fn tab(&self, p: &mut Panel, reverse: bool) {
+        let find = |want: fn(&Button) -> bool| {
+            let of = move |(b, ..): &&Control| want(b);
+            self.buttons
+                .iter()
+                .filter(of)
+                .map(|(b, ..)| Some(b.clone()))
+        };
+        let mut stops = vec![None];
+        stops.extend(find(|b| *b == Button::Cancel));
+        if self.rail.width > 0 {
+            stops.extend(self.marks.iter().map(|m| Some(Button::Category(m.0))));
+        }
+        stops.extend(self.cursor(p).map(|i| Some(Button::Item(i))));
+        stops.extend(find(|b| matches!(b, Button::Preview(_))));
+        let at = stops.iter().position(|b| *b == p.home.focus).unwrap_or(0);
+        let n = stops.len();
+        let next = stops.swap_remove((at + if reverse { n - 1 } else { 1 }) % n);
+        match next {
+            Some(Button::Item(_)) => self.mark(p, p.extra.cursor.min(self.cells.len() - 1)),
+            Some(Button::Category(g)) => {
+                // Brought into the rail's sight.
+                if let Some(k) = self.marks.iter().position(|m| m.0 == g) {
+                    let r = self.category(k);
+                    let below = r.y + r.height as i32 - self.rail.y - self.rail.height as i32;
+                    let by = below.max(0) - (self.rail.y - r.y).max(0);
+                    p.extra.rail = self.rail_offset + by;
+                }
+                p.home.focus = Some(Button::Category(g));
+            }
+            other => p.home.focus = other,
+        }
+    }
+    /// Carries out what the grid does itself; the rest is the host's.
+    fn press(&self, p: &mut Panel, b: Button) -> Option<Button> {
+        match b {
+            Button::Input => p.home.focus = None,
+            Button::Cancel => {
+                p.extra.text = Draft::default();
+                p.home.focus = None;
+                self.top(p);
+            }
+            Button::Category(g) => {
+                let to = self.sections.iter().find(|s| s.group == g);
+                self.scroll(p, to.map_or(0, |s| px(s.top)));
+                p.extra.glide = p.extra.scroll as i32 - self.offset;
+                p.home.focus = Some(Button::Category(g));
+            }
+            other => return Some(other),
+        }
+        None
+    }
+    /// The search changed: the first tile is marked, from the top.
+    fn top(&self, p: &mut Panel) {
+        p.extra.cursor = 0;
+        self.scroll(p, 0);
     }
     pub(super) fn event(&self, p: &mut Panel, e: &Event) -> Option<Button> {
         match e {
             Event::Move(x, y) => {
-                p.hover = self
-                    .buttons
-                    .iter()
-                    .find(|(_, r, _)| r.contains(*x, *y))
-                    .map(|(b, _, _)| b.clone());
-                if !self.rect.contains(*x, *y) {
-                    p.hover = Some(Button::Back)
+                p.extra.at = Some((*x, *y));
+                self.point(p);
+            }
+            Event::Down => {
+                p.extra.keys = false;
+                p.pressed = p.hover.clone();
+                match &p.hover {
+                    Some(Button::Input) => {
+                        let (x, _) = p.extra.at.unwrap_or_default();
+                        let (left, start) = self.words(p);
+                        p.extra.text.caret = self
+                            .place
+                            .field()
+                            .caret_at(&p.extra.text.body, (x - left + start).max(0) as u32);
+                        p.extra.text.anchor = None;
+                        p.home.focus = None;
+                        p.extra.away = false;
+                    }
+                    Some(Button::Item(i)) => {
+                        if let Some(at) = self.cells.iter().position(|c| c.id == *i) {
+                            p.extra.cursor = at
+                        }
+                    }
+                    Some(Button::Category(_) | Button::Cancel) => p.extra.away = false,
+                    _ => {}
                 }
-                p.home.focus = None;
             }
-            Event::Down => p.pressed = p.hover.clone(),
-            Event::Up => return p.pressed.take().filter(|b| p.hover.as_ref() == Some(b)),
-            Event::Key(Key::Escape) => return Some(Button::Back),
-            Event::Tab { reverse } => {
-                let at = self
-                    .buttons
-                    .iter()
-                    .position(|(b, ..)| Some(b) == p.home.focus.as_ref());
-                let n = self.buttons.len();
-                let i = if *reverse {
-                    (at.unwrap_or(0) + n - 1) % n
-                } else {
-                    at.map_or(0, |i| (i + 1) % n)
-                };
-                p.home.focus = Some(self.buttons[i].0.clone());
-                p.hover = None;
-            }
-            Event::Key(Key::Enter | Key::Submit) => {
-                return match &p.home.focus {
-                    Some(Button::Input) | None => self
-                        .buttons
-                        .iter()
-                        .find(|(b, ..)| matches!(b, Button::Item(_)))
-                        .map(|(b, ..)| b.clone()),
-                    b => b.clone(),
-                };
-            }
-            Event::Key(key) if self.arrow(p, *key) => {}
-            Event::Key(key) => {
-                p.extra.text.edit(*key);
-                self.scroll(p, 0)
-            }
-            Event::Text(text) => {
-                p.extra.text.insert(&text.replace(['\n', '\r'], " "));
-                self.scroll(p, 0)
+            Event::Up => {
+                let b = p.pressed.take().filter(|b| p.hover.as_ref() == Some(b))?;
+                return self.press(p, b);
             }
             Event::Scroll(delta) => {
-                let to = i64::from(self.offset).saturating_add(*delta);
-                self.scroll(p, to.clamp(0, self.max.into()) as i32)
+                // A list at its end keeps the wheel (`overscroll-behavior`).
+                let delta = (*delta).clamp(-1 << 20, 1 << 20) as i32;
+                let on_rail = |(x, y): (i32, i32)| self.rail.contains(x, y);
+                if p.extra.at.is_some_and(on_rail) {
+                    p.extra.rail = (self.rail_offset + delta).clamp(0, self.rail_max);
+                } else {
+                    self.scroll(p, self.offset + delta);
+                }
+                // Another tile came under a pointer that stayed.
+                Self::new(p, self.place).point(p);
             }
             Event::Blur | Event::Leave => {
                 p.pressed = None;
-                p.hover = None
+                p.hover = None;
+                p.extra.at = None;
+            }
+            Event::Key(Key::Escape) => return Some(Button::Back),
+            Event::Tab { reverse } => {
+                p.extra.keys = true;
+                self.tab(p, *reverse);
+            }
+            Event::Key(Key::Enter | Key::Submit) => {
+                return match p.home.focus.clone() {
+                    None => self.cells.first().map(|c| Button::Item(c.id)),
+                    Some(b) => self.press(p, b),
+                };
+            }
+            Event::Text(text) if text == " " && p.home.focus.is_some() => {
+                let b = p.home.focus.clone()?;
+                return self.press(p, b);
+            }
+            Event::Key(key) => {
+                p.extra.keys = true;
+                if !self.arrow(p, *key) && p.home.focus.is_none() {
+                    let before = p.extra.text.body.len();
+                    p.extra.text.edit(*key);
+                    if p.extra.text.body.len() != before {
+                        self.top(p);
+                    }
+                }
+            }
+            Event::Text(text) => {
+                p.home.focus = None;
+                p.extra.text.insert(&text.replace(['\n', '\r'], " "));
+                self.top(p);
             }
             _ => {}
         }
         None
     }
-    pub(super) fn category(&self, p: &mut Panel, g: usize) {
-        p.extra.text = Draft::default();
-        let sections =
-            if self.sections.first().is_some_and(|(i, _)| *i == 10) || self.sections.is_empty() {
-                // Rebuild after clearing a search to recover the category offsets.
-                Self::new(p, self.area).sections
-            } else {
-                self.sections.clone()
-            };
-        p.extra.scroll = sections
-            .iter()
-            .find(|(i, _)| *i == g)
-            .map_or(0, |(_, n)| *n as usize);
-        p.hover = None;
-        p.home.focus = None;
-    }
-    pub(super) fn draw(&self, s: &mut Surface, p: &Panel, icons: &Catalog) {
-        let t = &p.extra;
-        let r = self.rect;
-        let end = r.x + r.width as i32;
-        let hot = |b: &Button| p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b);
-        s.rounded(r, 15, PANEL);
-        s.border(r, 15, 1, LINE);
-        let f = self.search;
-        s.rounded(f, 8, FIELD);
-        s.border(f, 8, 1, if p.home.focus.is_none() { LILAC } else { LINE });
-        icon(s, "search", f.x + 9, f.y + 10, 16, BODY);
-        let x = f.x + 32;
-        let y = f.y + in_input(14, f.height);
-        let area = Rect::new(x, f.y, f.width.saturating_sub(66), f.height);
-        s.with_clip(area, |s| {
-            let caret = caret_x(&t.text.body, 14, t.text.caret);
-            let start = x - caret.saturating_sub(area.width.saturating_sub(2)) as i32;
-            if t.text.body.is_empty() {
-                draw(s, x, y, web!("emoji.search"), 14, DIM)
-            }
-            draw(s, start, y, &t.text.body, 14, INK);
-            if p.home.focus.is_none() || hot(&Button::Input) {
-                s.fill(Rect::new(start + caret as i32, y, 1, 18), INK)
-            }
-        });
-        if !t.text.body.is_empty() {
-            icon(s, "x", end - 35, f.y + 10, 16, BODY);
-        }
-        let body = self.body;
-        let glyph = |s: &mut Surface, i: usize, x: i32, y: i32| {
-            let i = self.cell(i);
-            if let Some(row) = EMOJI.get(i) {
-                draw(s, x - width(row.0, 20) as i32 / 2, y - 13, row.0, 20, INK);
-            } else if let Some(name) = t.emoji.get(i - EMOJI.len())
-                && !images::draw_emoji(s, icons, name, Rect::new(x - 12, y - 12, 24, 24))
-            {
-                label(s, x - 15, y - 8, x + 15, name, 12, BODY)
-            }
+    /// Keeps the tiles in sight where they are after `p` changed over them,
+    /// as Chrome anchors a list it has scrolled.
+    pub(super) fn hold(&self, p: &mut Panel) {
+        let Some(old) = self.shown().iter().find(|c| c.id < self.first_recent) else {
+            return;
         };
-        s.with_clip(body, |s| {
-            s.fill(Rect::new(r.x + 40, body.y, 1, body.height), LINE);
-            for (b, rect, text) in &self.buttons {
-                if let Button::Category(_) = b {
-                    if hot(b) {
-                        s.rounded(*rect, 7, LINE)
-                    }
-                    s.with_clip(*rect, |s| {
-                        draw(
-                            s,
-                            rect.x + 16 - width(text, 18) as i32 / 2,
-                            rect.y + rect.height as i32 / 2 - 12,
-                            text,
-                            18,
-                            INK,
-                        )
-                    });
-                }
+        let next = Self::new(p, self.place);
+        if self.offset > 0
+            && let Some(new) = next.cells.iter().find(|c| c.id == old.id)
+        {
+            next.scroll(p, self.offset + px(new.top) - px(old.top));
+        }
+    }
+    /// Where the search's words start, and how much of them is out of sight
+    /// to the left so that the caret shows.
+    fn words(&self, p: &Panel) -> (i32, i32) {
+        let t = &p.extra.text;
+        let caret = self.place.field().caret_x(&t.body, t.caret) as i32;
+        let room = self.field_end(p) - self.search.x - 34;
+        (self.search.x + 34, (caret + 1 - room).max(0))
+    }
+    fn field_end(&self, p: &Panel) -> i32 {
+        if p.extra.text.body.is_empty() {
+            self.search.x + self.search.width as i32 - 11
+        } else {
+            self.clear().x - 8
+        }
+    }
+    /// The caret in the search, for the input method's window.
+    pub(super) fn caret(&self, p: &Panel) -> (i32, i32) {
+        let t = &p.extra.text;
+        let (x, start) = self.words(p);
+        let caret = self.place.field().caret_x(&t.body, t.caret) as i32;
+        (x - start + caret, self.search.y + self.search.height as i32)
+    }
+    pub(super) fn draw(mut self, s: &mut Surface, p: &Panel, ink: &Ink, icons: &Catalog) {
+        let (r, tones, id) = (self.place.rect, &ink.tones, &p.extra.nonce);
+        let way = crate::smooth::scripted(p.extra.glide);
+        let offset = s.ease("emoji.scroll", id, self.offset as f32, way);
+        self.offset = offset.round() as i32;
+        let pose = if self.place.floats {
+            s.play("emoji.in", id, &POP_IN)
+        } else {
+            Pose::REST
+        };
+        s.group(pose, r, |s| {
+            s.shadow(r, 14, 4, 14, tones.elev_pop);
+            s.rounded(r, 14, PANEL);
+            self.draw_search(s, p, tones);
+            // A search has no rail.
+            if self.rail.width > 0 {
+                s.with_clip(self.rail, |s| self.draw_rail(s, p, ink));
             }
-            for &(g, top) in &self.sections {
-                let y = body.y + top - self.offset;
-                if y + 26 >= body.y && y < body.y + body.height as i32 {
-                    label(
-                        s,
-                        r.x + 49,
-                        y + 7,
-                        end - 8,
-                        &headings()[g].to_uppercase(),
-                        12,
-                        DIM,
-                    );
-                }
-            }
-            if self.cells.is_empty() {
-                label(
-                    s,
-                    r.x + 48,
-                    body.y + 25,
-                    end - 8,
-                    tr!("Brak wyników", "No results", "Keine Ergebnisse"),
-                    14,
-                    BODY,
-                )
-            }
-            if self.max > 0 {
-                let track = body.height as i32;
-                let thumb = (track * track / (self.max + track)).max(16).min(track);
-                let top = (i64::from(track - thumb) * i64::from(self.offset) / i64::from(self.max))
-                    as i32;
-                s.rounded(Rect::new(end - 5, body.y + top, 3, thumb as u32), 1, DIM);
-            }
-            let mut col = 0;
-            let mut last = None;
-            for &(i, top) in &self.cells {
-                if last != Some(top) {
-                    col = 0;
-                    last = Some(top)
-                }
-                let x = r.x + 48 + col * self.step;
-                col += 1;
-                let y = body.y + top - self.offset;
-                if y + self.step <= body.y || y >= body.y + body.height as i32 {
-                    continue;
-                }
-                if self.active == Some(i) {
-                    let tile = Rect::new(x, y, self.step as u32, self.step as u32);
-                    s.rounded(tile, 7, FIELD);
-                    s.border(tile, 7, 1, LILAC);
-                }
-                glyph(s, i, x + self.step / 2, y + self.step / 2);
+            s.with_clip(self.body, |s| self.draw_list(s, p, tones, icons));
+            if self.foot.height > 0 {
+                self.draw_foot(s, p, tones, icons);
             }
         });
-        let y = self.foot.y;
-        s.fill(Rect::new(r.x, y, r.width, 1), LINE);
-        if let Some(i) = self.active {
-            glyph(s, i, r.x + 24, y + 21);
-            let i = self.cell(i);
-            let code = EMOJI
-                .get(i)
-                .map(|row| format!(":{}:", row.1))
-                .or_else(|| t.emoji.get(i - EMOJI.len()).cloned())
-                .unwrap_or_default();
-            let line = y + 1 + centred(14, 41);
-            if i >= EMOJI.len() {
-                let tag = tr!("z serwera", "server", "Server");
-                let right = end - width(tag, 12) as i32 - 14;
-                label(s, right, y + 1 + centred(12, 41), end - 4, tag, 12, DIM);
-                label(s, r.x + 46, line, right - 4, &code, 14, INK)
-            } else {
-                label(s, r.x + 46, line, end - 12, &code, 14, INK)
-            }
-        }
     }
-}
-
-#[test]
-fn emoji_anchoring_search_scroll_and_keyboard() {
-    for (w, cols) in [(320, 5), (414, 6), (820, 9)] {
-        let r = Rect::new(66, 52, w, 648);
-        let mut picker = EmojiPicker::default();
-        picker.server(vec![":sun:".into(), ":leaf:".into()]);
-        picker.open();
-        let grid = Grid::new(&picker.panel, r);
-        assert_eq!(grid.cols, cols);
-        assert_eq!(r.intersection(grid.rect), Some(grid.rect));
-        assert!(grid.max > 0);
-        let target = grid
-            .buttons
-            .iter()
-            .find(|(b, ..)| *b == Button::Item(EMOJI.len() + 1))
-            .unwrap()
-            .1;
-        picker.event(&Event::Move(target.x + 4, target.y + 4), r);
-        assert_eq!(Grid::new(&picker.panel, r).active, Some(EMOJI.len() + 1));
-        picker.event(&Event::Down, r);
-        picker.refresh(vec![":cat:".into()]);
-        assert!(picker.event(&Event::Up, r).is_none());
-        picker.event(&Event::Scroll(52), r);
-        assert!(Grid::new(&picker.panel, r).offset > 0);
-        picker.event(&Event::Text("missing_name".into()), r);
-        assert!(Grid::new(&picker.panel, r).cells.is_empty());
-        let category = Grid::new(&picker.panel, r)
-            .buttons
-            .iter()
-            .find(|(b, ..)| *b == Button::Category(4))
-            .unwrap()
-            .1;
-        picker.event(&Event::Move(category.x + 2, category.y + 2), r);
-        picker.event(&Event::Down, r);
-        picker.event(&Event::Up, r);
-        let grid = Grid::new(&picker.panel, r);
-        assert_eq!(grid.offset, grid.sections[4].1);
-        picker.event(&Event::Key(Key::Down), r);
-        picker.event(&Event::Key(Key::End), r);
-        assert_eq!(Grid::new(&picker.panel, r).offset, grid.max);
-        assert_eq!(
-            picker.event(&Event::Key(Key::Enter), r).as_deref(),
-            Some(EMOJI.last().unwrap().0)
+    /// Whether `b` is under a pointer that can rest on things, and whether
+    /// it is held down.
+    fn touched(&self, p: &Panel, b: &Button) -> (bool, bool) {
+        let on = p.hover.as_ref() == Some(b);
+        (on && !self.place.touch, on && p.pressed.as_ref() == Some(b))
+    }
+    /// Keys show where they are; the pointer does not.
+    fn ringed(&self, p: &Panel, b: &Button) -> bool {
+        p.extra.keys && !p.extra.away && p.home.focus.as_ref() == Some(b)
+    }
+    fn draw_search(&self, s: &mut Surface, p: &Panel, tones: &Tones) {
+        let (f, t) = (self.search, &p.extra.text);
+        let keys = p.home.focus.is_none() && !p.extra.away;
+        let (back, edge) = if keys {
+            (OVER, tones.line_strong)
+        } else {
+            (FIELD, tones.line_subtle)
+        };
+        let back = s.ease("emoji.search.back", (), back, FAST);
+        s.rounded(f, 6, back);
+        let edge = s.ease("emoji.search.edge", (), edge, FAST);
+        s.border(f, 6, 1, edge);
+        icon(
+            s,
+            "search",
+            f.x + 11,
+            f.y + (f.height - 15).div_ceil(2) as i32,
+            15,
+            DIM,
         );
-        picker.open();
-        picker.event(&Event::Move(0, 0), r);
-        picker.event(&Event::Down, r);
-        picker.event(&Event::Up, r);
-        assert!(!picker.is_open());
+        let face = self.place.field();
+        let (x, start) = self.words(p);
+        let y = f.y + in_input(face.size(), f.height);
+        let room = (self.field_end(p) - x).max(0) as u32;
+        s.with_clip(Rect::new(x, f.y, room, f.height), |s| {
+            if t.body.is_empty() {
+                face.draw(s, x, y, web!("emoji.search"), DIM)
+            }
+            face.draw(s, x - start, y, &t.body, INK);
+            if keys {
+                let caret = face.caret_x(&t.body, t.caret) as i32;
+                s.fill(Rect::new(x - start + caret, y, 1, face.size() + 4), INK)
+            }
+        });
+        if !t.body.is_empty() {
+            let c = self.clear();
+            let (back, ink) = if p.hover == Some(Button::Cancel) {
+                (OVER, INK)
+            } else {
+                (Color::default(), DIM)
+            };
+            let back = s.ease("emoji.clear.back", (), back, FAST);
+            let ink = s.ease("emoji.clear.ink", (), ink, FAST);
+            s.rounded(c, c.width / 2, back);
+            if self.ringed(p, &Button::Cancel) {
+                ring(s, c, c.width / 2, tones);
+            }
+            icon(
+                s,
+                "x",
+                c.x + (c.width - 13).div_ceil(2) as i32,
+                c.y + (c.height - 13).div_ceil(2) as i32,
+                13,
+                ink,
+            );
+        }
     }
-}
-
-#[test]
-fn recents_come_first_in_two_rows_and_lead_to_their_own_emoji() {
-    let r = Rect::new(66, 52, 820, 648);
-    let mut picker = EmojiPicker::default();
-    picker.server(vec![":sun:".into()]);
-    // A server emoji since deleted drops out; a heart without the emoji
-    // presentation mark is still the table's heart.
-    let list: Vec<String> = [":sun:", "😀", ":gone:", "❤"].map(String::from).into();
-    picker.recent(&list);
-    picker.open();
-    let grid = Grid::new(&picker.panel, r);
-    assert_eq!(grid.sections[0], (RECENT, 0));
-    let heart = EMOJI.iter().position(|e| e.0 == "❤️").unwrap();
-    let shown: Vec<usize> = grid.cells[..3].iter().map(|&(i, _)| grid.cell(i)).collect();
-    assert_eq!(shown, [EMOJI.len(), 0, heart]);
-    // The section after it starts the server's own, so nothing repeats
-    // inside one section, and each cell is one place.
-    assert_eq!(grid.sections[1].0, 0);
-    let mut ids: Vec<usize> = grid.cells.iter().map(|c| c.0).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    assert_eq!(ids.len(), grid.cells.len());
-    // The rail leads with its mark.
-    let rail: Vec<_> = grid
-        .buttons
-        .iter()
-        .filter(|(b, ..)| matches!(b, Button::Category(_)))
-        .collect();
-    assert!(rail[0].0 == Button::Category(RECENT) && rail[0].2 == RECENT_MARK);
-    assert!(rail[1].0 == Button::Category(0));
-    // Enter takes the first recent, the server's sun.
-    assert_eq!(
-        picker.event(&Event::Key(Key::Enter), r).as_deref(),
-        Some(":sun:")
-    );
-    // Two full rows at most.
-    let many: Vec<String> = EMOJI.iter().take(40).map(|e| e.0.to_owned()).collect();
-    picker.recent(&many);
-    picker.open();
-    let grid = Grid::new(&picker.panel, r);
-    let first_server = grid
-        .cells
-        .iter()
-        .position(|&(i, _)| i == EMOJI.len())
-        .unwrap();
-    assert_eq!(first_server, grid.cols * 2);
-    // A search shows only its results, and no recents.
-    picker.event(&Event::Text("sun".into()), r);
-    let grid = Grid::new(&picker.panel, r);
-    assert!(grid.sections.iter().all(|(g, _)| *g != RECENT));
-    // None yet: no section and no mark.
-    let mut picker = EmojiPicker::default();
-    picker.open();
-    let grid = Grid::new(&picker.panel, r);
-    assert_ne!(grid.sections[0].0, RECENT);
-    assert!(
-        grid.buttons
-            .iter()
-            .all(|(b, ..)| *b != Button::Category(RECENT))
-    );
-}
-
-#[test]
-fn emoji_thread_picker_keeps_the_channel_draft() {
-    for w in [320, 1280] {
-        let mut c =
-            ChatScene::connected(w, 700, "Home".into(), "Me".into(), vec!["general".into()]);
-        c.event(Event::Text("channel".into()), 0);
-        c.open_read_thread(0, "root", false);
-        c.emoji.open();
-        c.channel_emoji(&[":sun:".into()]);
-        c.event(Event::Key(Key::Enter), 0);
-        assert_eq!(c.thread_editor().unwrap().1.unwrap().body, ":sun:");
-        assert_eq!(c.room().draft.body, "channel");
-    }
-}
-#[test]
-#[ignore = "picker layout and command timing"]
-fn emoji_grid_bench() {
-    let mut picker = EmojiPicker::default();
-    picker.server(vec![":sun:".into()]);
-    picker.open();
-    let icons = Catalog::new();
-    for w in [320, 820] {
-        let area = Rect::new(0, 0, w, 648);
-        let mut s = Surface::recorder(w, 648);
-        let mut samples = vec![];
-        for i in 0..110 {
-            s.reset();
-            let start = std::time::Instant::now();
-            picker.draw(&mut s, area, &icons);
-            std::hint::black_box(s.commands());
-            if i >= 10 {
-                samples.push(start.elapsed().as_micros())
+    fn draw_rail(&self, s: &mut Surface, p: &Panel, ink: &Ink) {
+        let line = self.rail.x + self.rail.width as i32 - 1;
+        for (k, &(g, glyph)) in self.marks.iter().enumerate() {
+            let (r, b) = (self.category(k), Button::Category(g));
+            let (hot, held) = self.touched(p, &b);
+            let (back, level) = if hot || held {
+                (OVER, 1.)
+            } else {
+                (Color::default(), BACK)
+            };
+            let back = s.ease("emoji.mark.back", g, back, FAST);
+            s.rounded(r, 6, back);
+            let (cx, cy) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+            draw(s, cx - width(glyph, 16) as i32 / 2, cy - 9, glyph, 16, INK);
+            // The panel is all there is under it, so its colour over the
+            // button is the button's own opacity.
+            let level = s.ease("emoji.mark.level", g, level, FAST);
+            let veil = ((1. - level) * 255.).round() as u8;
+            let Color {
+                r: red,
+                g: green,
+                b: blue,
+                ..
+            } = ink.veil;
+            s.fill(r, Color::rgba(red, green, blue, veil));
+            if self.ringed(p, &b) {
+                ring(s, r, 6, &ink.tones);
             }
         }
-        samples.sort_unstable();
-        println!("picker {w} p50={} p95={} us", samples[49], samples[94]);
+        s.fill(
+            Rect::new(line, self.rail.y, 1, self.rail.height),
+            ink.tones.line_subtle,
+        );
+    }
+    fn glyph(&self, s: &mut Surface, p: &Panel, i: usize, size: u32, r: Rect, icons: &Catalog) {
+        let i = self.cell(i);
+        let (cx, cy) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+        if let Some(row) = EMOJI.get(i) {
+            let x = cx - width(row.0, size) as i32 / 2;
+            draw(s, x, cy - (size as i32 + 2) / 2, row.0, size, INK);
+        } else if let Some(name) = p.extra.emoji.get(i - EMOJI.len())
+            && !images::draw_emoji(s, icons, name, Rect::new(cx - 12, cy - 12, 24, 24))
+        {
+            label(s, r.x, cy - 7, r.x + r.width as i32, name, 12, BODY)
+        }
+    }
+    fn draw_list(&self, s: &mut Surface, p: &Panel, tones: &Tones, icons: &Catalog) {
+        let (body, cursor) = (self.body, self.cursor(p));
+        if self.cells.is_empty() {
+            let face = Face::regular(13);
+            let room = body.width.saturating_sub(24 + 14);
+            let lines = face.wrap(web!("emoji.noResults"), room);
+            for (i, line) in lines.enumerate() {
+                // 13 px at 1.55.
+                let y = body.y + 24 + px(i as i32 * (2015 * PX / 100));
+                let x = px(self.left) + 12;
+                face.draw(s, x, y + centred_in(13, 2015, 20), line, DIM);
+            }
+            return;
+        }
+        let mut raised = vec![];
+        for cell in self.shown() {
+            let (r, b) = (self.rect(cell), Button::Item(cell.id));
+            let marked = cursor == Some(cell.id);
+            let (hot, held) = self.touched(p, &b);
+            let size = match (hot, held) {
+                (_, true) => 0.94,
+                (true, _) => 1.18,
+                _ => 1.,
+            };
+            let size = s.ease("emoji.tile.size", cell.id, size, FAST);
+            let on = marked || hot || held;
+            let back = if on { OVER } else { Color::default() };
+            let back = s.ease("emoji.tile.back", cell.id, back, FAST);
+            let tile = move |s: &mut Surface| {
+                s.rounded(r, 6, back);
+                if marked {
+                    s.border(r, 6, 1, tones.accent_quiet)
+                }
+                self.glyph(s, p, cell.id, 21, r, icons);
+                if self.ringed(p, &b) {
+                    ring(s, r, 6, tones)
+                }
+            };
+            if size == 1. {
+                tile(s)
+            } else {
+                raised.push((size, r, tile))
+            }
+        }
+        // One that grows lies over its neighbours.
+        for (size, r, tile) in raised {
+            s.group(Pose::REST.scaled(size), r, tile);
+        }
+        for section in &self.sections {
+            let r = self.head(section);
+            if r.intersection(body).is_some() {
+                s.fill(r, PANEL);
+                Face::new(11, 700).tracking(90).draw(
+                    s,
+                    r.x + 2,
+                    r.y + 8 + centred(11, 18),
+                    &heading(section.group).to_uppercase(),
+                    DIM,
+                );
+            }
+        }
+        if self.max > 0 {
+            // A short mark in the middle of the thumb.
+            let track = body.height as i32;
+            let thumb = (track * track / (self.max + track)).max(1);
+            let top = (track - thumb) * self.offset / self.max;
+            let long = thumb.min(48);
+            let x = body.x + body.width as i32 - BAR as i32 + 3;
+            let y = body.y + top + (thumb - long) / 2;
+            s.fill(Rect::new(x, y, 3, long as u32), LINE);
+        }
+    }
+    fn draw_foot(&self, s: &mut Surface, p: &Panel, tones: &Tones, icons: &Catalog) {
+        let (r, f) = (self.place.rect, self.foot);
+        let end = r.x + r.width as i32 - 12;
+        s.with_clip(f, |s| s.rounded(r, 14, ROOM));
+        s.fill(Rect::new(f.x, f.y, f.width, 1), tones.line_subtle);
+        // The words are centred in what the rule leaves, half a pixel down.
+        let (y, h) = (f.y + 1, f.height);
+        let Some(i) = self.named(p) else {
+            let text = web!("emoji.choose");
+            return label(s, r.x + 12, y + centred(13, h), end, text, 13, DIM);
+        };
+        let own = self.cell(i);
+        let (code, wide) = match EMOJI.get(own) {
+            Some(row) => (format!(":{}:", row.1), width(row.0, 22)),
+            None => (
+                p.extra
+                    .emoji
+                    .get(own - EMOJI.len())
+                    .cloned()
+                    .unwrap_or_default(),
+                24,
+            ),
+        };
+        self.glyph(s, p, i, 22, Rect::new(r.x + 12, y, wide, h), icons);
+        let mut limit = end;
+        if own >= EMOJI.len() {
+            let (tag, face) = (web!("emoji.fromServer"), Face::regular(11));
+            let pill = face.width(tag) + 14;
+            limit -= pill as i32 + 10;
+            let at = Rect::new(end - pill as i32, y + (h as i32 - 22) / 2, pill, 22);
+            s.rounded(at, 11, OVER);
+            face.draw(s, at.x + 7, at.y + centred(11, 22), tag, DIM);
+        }
+        let x = r.x + 22 + wide as i32;
+        elide_mono(s, x, y + centred(13, h), limit, &code);
     }
 }
+/// The page's outline of what the keys are on: two pixels, two away.
+fn ring(s: &mut Surface, r: Rect, radius: u32, tones: &Tones) {
+    let out = Rect::new(r.x - 4, r.y - 4, r.width + 8, r.height + 8);
+    s.border(out, radius + 4, 2, tones.accent_quiet);
+}
+/// A shortcode in the foot, cut with an ellipsis where it would cross `end`.
+fn elide_mono(s: &mut Surface, x: i32, y: i32, end: i32, code: &str) {
+    let room = (end - x).max(0) as u32;
+    if mono::width(code, 13) <= room {
+        return mono::draw(s, x, y, code, 13, INK);
+    }
+    let dots = mono::width("…", 13);
+    let mut cut = mono::caret_at(code, 13, room.saturating_sub(dots));
+    while cut > 0 && mono::width(&code[..cut], 13) + dots > room {
+        cut = code[..cut].char_indices().next_back().map_or(0, |(i, _)| i);
+    }
+    mono::draw(s, x, y, &format!("{}…", &code[..cut]), 13, INK);
+}
+
+#[cfg(test)]
+mod tests;

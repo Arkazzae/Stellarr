@@ -652,7 +652,6 @@ impl ChatScene {
             || self.appearance.open
             || self.gallery_open()
             || self.shell.card.is_some()
-            || self.emoji.is_open()
             || self.reaction_picker_open()
             || self.gifs.open()
             || self.banner().is_some()

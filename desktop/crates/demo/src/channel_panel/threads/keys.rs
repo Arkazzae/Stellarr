@@ -125,7 +125,7 @@ impl ChatScene {
             return;
         }
         if let Some(at) = self.thread_stop_rect(r, laid, self.panel.stop) {
-            ChatScene::ring(s, at)
+            self.ring(s, at)
         }
     }
     /// Tab from the page lands on the reader's first stop, Shift+Tab on

@@ -223,7 +223,7 @@ impl ChatScene {
                     self.paint_round(s, *r, "textFormat", Look { active, ..look(b) })
                 }
                 Some(b @ Button::Write(_)) if p.language().is_some() => {
-                    Self::paint_code_on(s, *r, look(b).focus)
+                    self.paint_code_on(s, *r, look(b).focus)
                 }
                 Some(b @ Button::Write(_)) => self.paint_round(s, *r, "code", look(b)),
                 Some(b @ Button::Browse) => {

@@ -54,14 +54,6 @@ impl Button {
     }
 }
 
-/// The area in which the shared emoji grid takes the place `r`.
-pub(crate) fn picker_area_of(r: Rect) -> Rect {
-    if r.width >= 392 {
-        Rect::new(r.x - 148, r.y - 14, 560, r.height + 80)
-    } else {
-        Rect::new(r.x - 12, r.y - 12, r.width + 24, r.height + 24)
-    }
-}
 /// The pill over `entry`'s top-right corner for these slots, and each
 /// button in it; `None` slots are the rule.
 pub(crate) fn bar_layout(entry: Rect, slots: &[Option<Button>]) -> (Rect, Vec<(Button, Rect)>) {
@@ -364,11 +356,6 @@ impl ChatScene {
         };
         Some(Rect::new(x, y, w as u32, h as u32))
     }
-    /// The area the shared emoji grid lays itself out in, chosen so the
-    /// grid lands on `reaction_picker_rect`.
-    fn reaction_picker_area(&self) -> Option<Rect> {
-        self.reaction_picker_rect().map(picker_area_of)
-    }
     pub(crate) fn open_reaction_picker(&mut self, i: usize, from: Option<Control>) {
         let Some(row) = self.room().messages.get(i) else {
             return;
@@ -435,8 +422,7 @@ impl ChatScene {
         if self.entries.picking.is_none() {
             return false;
         }
-        let (Some(rect), Some(area)) = (self.reaction_picker_rect(), self.reaction_picker_area())
-        else {
+        let Some(rect) = self.reaction_picker_rect() else {
             self.close_reaction_picker(false);
             return false;
         };
@@ -453,6 +439,7 @@ impl ChatScene {
             return false;
         }
         let i = row.unwrap();
+        let place = self.emoji_place(rect, true);
         let inside = |p: Option<(i32, i32)>| p.is_some_and(|(x, y)| rect.contains(x, y));
         match e {
             Event::Key(Key::Escape) => {
@@ -470,7 +457,7 @@ impl ChatScene {
                 self.panel.point(*x, *y);
                 if !rect.contains(*x, *y) {
                     // What lies beside the panel answers the pointer.
-                    self.entries.picker.event(e, area);
+                    self.entries.picker.event(e, place);
                     return false;
                 }
                 self.focus.hovered = None;
@@ -490,7 +477,7 @@ impl ChatScene {
             Event::Up if !inside(self.pointer) => return false,
             _ => {}
         }
-        if let Some(value) = self.entries.picker.event(e, area) {
+        if let Some(value) = self.entries.picker.event(e, place) {
             // One reaction is one emoji: the panel closes behind it.
             self.close_reaction_picker(false);
             match source {
@@ -507,8 +494,11 @@ impl ChatScene {
         true
     }
     pub(super) fn paint_reaction_picker(&self, s: &mut Surface) {
-        if let Some(area) = self.reaction_picker_area() {
-            self.entries.picker.draw(s, area, &self.images.emoji);
+        if let Some(rect) = self.reaction_picker_rect() {
+            let place = self.emoji_place(rect, true);
+            self.entries
+                .picker
+                .draw(s, place, &self.emoji_ink(), &self.images.emoji);
         }
     }
 }

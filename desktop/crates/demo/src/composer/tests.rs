@@ -4,7 +4,7 @@ use stellarr_client::{
     social::{Conversation, Encryption, Message as Private, Page, State, User, View},
 };
 
-fn channel(w: u32, h: u32) -> ChatScene {
+pub(super) fn channel(w: u32, h: u32) -> ChatScene {
     let mut c = ChatScene::connected(
         w,
         h,
@@ -61,7 +61,7 @@ fn thread_rows() -> Vec<stellarr_client::Message> {
         .collect()
 }
 
-fn thread(w: u32, h: u32) -> ChatScene {
+pub(super) fn thread(w: u32, h: u32) -> ChatScene {
     let mut c = channel(w, h);
     c.open_thread(0, "0".into(), w < 1280);
     let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = c.take_action() else {
@@ -231,7 +231,7 @@ fn composer_cost() {
     }
 }
 
-fn press(c: &mut ChatScene, r: Rect) {
+pub(super) fn press(c: &mut ChatScene, r: Rect) {
     c.event(
         Event::Move(r.x + r.width as i32 / 2, r.y + r.height as i32 / 2),
         0,
@@ -240,12 +240,12 @@ fn press(c: &mut ChatScene, r: Rect) {
     c.event(Event::Up, 0);
 }
 
-fn tap(c: &mut ChatScene, key: Control) {
+pub(super) fn tap(c: &mut ChatScene, key: Control) {
     let r = rect(c, key).unwrap_or_else(|| panic!("{key:?} is not shown"));
     press(c, r)
 }
 
-fn rect(c: &ChatScene, key: Control) -> Option<Rect> {
+pub(super) fn rect(c: &ChatScene, key: Control) -> Option<Rect> {
     c.controls().into_iter().find(|p| p.0 == key).map(|p| p.1)
 }
 

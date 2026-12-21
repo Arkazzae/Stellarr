@@ -140,6 +140,13 @@ pub(super) fn snippet(text: &str) -> String {
         .collect()
 }
 
+/// What of the thread reader has the keys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keys {
+    Field,
+    Smiley,
+    Elsewhere,
+}
 /// Targets of the thread reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
@@ -220,13 +227,21 @@ impl ChannelPanel {
     pub(crate) fn point(&mut self, x: i32, y: i32) {
         self.pointer = Some((x, y));
     }
-    /// The pointer left the window over such a layer.
-    pub(crate) fn unpoint(&mut self) {
-        self.pointer = None;
-    }
     /// Where the pointer last was over the panel.
     pub(crate) fn pointed(&self) -> Option<(i32, i32)> {
         self.pointer
+    }
+    /// The pointer left the window, or went onto something over the panel.
+    pub(crate) fn unpoint(&mut self) {
+        self.pointer = None;
+        if let Some(reader) = &mut self.reader {
+            reader.unpoint();
+        }
+    }
+    /// Moves the keys in the reader, or takes them from it.
+    pub(crate) fn keys(&mut self, to: Keys) {
+        self.focused = to != Keys::Elsewhere;
+        self.stop = (to == Keys::Smiley).then_some(Hit::Emoji);
     }
     fn dock_width(&self) -> u32 {
         if self.reading() {

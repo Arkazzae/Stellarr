@@ -20,6 +20,25 @@ impl Draft {
         self.body.replace_range(range, text);
         self.anchor = None;
     }
+    /// `insertEmojiAt`: puts an emoji at the start of the selection, spaced
+    /// from the words around it so that what is typed next starts a word.
+    pub(super) fn insert_apart(&mut self, emoji: &str) {
+        self.caret = self.selection().start;
+        self.anchor = None;
+        let (before, after) = self.body.split_at(self.caret);
+        let joined = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
+        let lead = if joined(before.chars().next_back()) {
+            " "
+        } else {
+            ""
+        };
+        let trail = if after.starts_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        self.insert(&format!("{lead}{emoji}{trail}"));
+    }
     pub(super) fn edit(&mut self, key: Key) {
         self.move_key(key, false);
     }
@@ -225,18 +244,6 @@ impl Lines {
 }
 
 impl ChatScene {
-    pub(super) fn picker_area(&self) -> Rect {
-        if self.panel.reading() {
-            return self.panel_rect();
-        }
-        let v = self.geometry.viewport;
-        Rect::new(
-            v.x,
-            v.y,
-            v.width,
-            self.geometry.h.saturating_sub(v.y as u32),
-        )
-    }
     pub fn channel_emoji(&mut self, values: &[String]) -> bool {
         if self.account_emoji(values) || self.reaction_picker_emoji(values) {
             return true;
@@ -270,6 +277,7 @@ impl ChatScene {
     /// with fields of its own is open over the chat.
     pub fn typing(&self) -> bool {
         self.ime_position().is_some()
+            || self.emoji.field().is_some() && !self.emoji.away()
             || self.tools.is_open()
             || self.social_typing()
             || self.appearance.open
@@ -283,6 +291,9 @@ impl ChatScene {
         }
         if self.gifs.open() {
             return Some(self.gif_ime());
+        }
+        if self.emoji.field().is_some() && self.emoji.searching() {
+            return Some(self.emoji.caret(self.field_emoji_place()));
         }
         if let Some(at) = self.command_ime() {
             return Some(at);
@@ -533,9 +544,10 @@ fn emoji_uses_caret_and_does_not_send_or_hide_the_input() {
         scene.channel_emoji(&[":wave:".into()]);
         scene.draw(&mut Surface::new(w, 620));
         scene.event(Event::Key(Key::Enter), 0);
-        assert_eq!(scene.room().draft.body, "A :wave:B");
+        // Parted from the words round it, and the grid stays for the next.
+        assert_eq!(scene.room().draft.body, "A :wave: B");
         assert_eq!(scene.take_action(), None);
-        assert!(!scene.emoji.is_open());
+        assert!(scene.emoji.is_open());
         for (c, b) in scene.controls() {
             if matches!(
                 c,

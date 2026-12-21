@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     face,
     social::EmojiPicker,
-    transcript::{picker_area_of, pictographic},
+    transcript::pictographic,
     view::{label_face, presence_mark},
 };
 use std::ops::Range;
@@ -969,6 +969,7 @@ impl ChatScene {
     /// counts where it landed; the button it hangs off closes it itself.
     fn account_grid_event(&mut self, e: Event, l: &Laid) -> Option<Event> {
         let grid = self.account_grid(l)?;
+        let place = self.emoji_place(grid, false);
         match &e {
             Event::Move(x, y) => self.shell.account.pointer = Some((*x, *y)),
             Event::Leave => self.shell.account.pointer = None,
@@ -996,7 +997,7 @@ impl ChatScene {
             Event::Up | Event::Secondary | Event::Scroll(_) if !inside => return None,
             _ => {}
         }
-        if let Some(value) = p.picker.event(&e, picker_area_of(grid)) {
+        if let Some(value) = p.picker.event(&e, place) {
             // Picked again, it comes off.
             let words = p.words.body.clone();
             let line = if p.emoji.as_ref() == Some(&value) {
@@ -1127,8 +1128,9 @@ impl ChatScene {
             });
         });
         if let Some(grid) = self.account_grid(&l) {
+            let place = self.emoji_place(grid, false);
             let picker = &self.shell.account.picker;
-            picker.draw(s, picker_area_of(grid), &self.images.emoji);
+            picker.draw(s, place, &self.emoji_ink(), &self.images.emoji);
         }
     }
     /// How far a control of the panel is lit, and its outline while the

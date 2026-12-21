@@ -1294,7 +1294,7 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
         assert_eq!(c.activity_mode(), Some(mode), "{over:?}");
         match over {
             Over::Format => c.shell.format = true,
-            Over::Emoji => c.emoji.open(),
+            Over::Emoji => c.activate(Control::Emoji),
             Over::Status => c.toggle_account(),
             Over::StatusEmoji => {
                 c.toggle_account();
@@ -1312,7 +1312,7 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
             Over::ReaderEmoji => {
                 c.open_read_thread(0, "0", false);
                 assert!(c.panel.docked(c.geometry.w));
-                c.emoji.open();
+                c.activate(Control::Emoji);
             }
             // Opened from beside the answer, so it lies over the activity.
             Over::Card => {

@@ -795,9 +795,11 @@ impl ChatScene {
         self.paint_suggestions(s);
         self.paint_save_note(s);
         self.paint_card(s);
-        // The settings draw the grid themselves when the bio opened it.
-        if !self.appearance.open {
-            self.emoji.draw(s, self.picker_area(), &self.images.emoji);
+        // The bio's and a sound's grid are drawn by their own dialogs.
+        if self.emoji.field().is_some() {
+            let place = self.field_emoji_place();
+            self.emoji
+                .draw(s, place, &self.emoji_ink(), &self.images.emoji);
         }
         self.paint_entry_layers(s);
         self.draw_gifs(s);

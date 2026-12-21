@@ -661,9 +661,9 @@ impl ChatScene {
     fn sound_picker_area(&self, f: &Frame) -> Option<Rect> {
         let (glyph, _) = f.rect(&Hit::Act(Act::SoundGlyph))?;
         let d = f.dialog;
-        let (w, side) = (392, 12);
+        let (w, side) = (392u32, 12);
         if d.width < w + 2 * side {
-            return Some(d);
+            return Some(social::foot_of(d));
         }
         let x = glyph.x.min(d.x + d.width as i32 - w as i32 - side as i32);
         let below = d.y + d.height as i32 - side as i32 - (glyph.y + glyph.height as i32 + 6);
@@ -676,7 +676,7 @@ impl ChatScene {
         };
         let h = h.min(d.height as i32 - 2 * side as i32).max(0);
         let y = y.clamp(d.y + side as i32, d.y + d.height as i32 - side as i32 - h);
-        Some(Rect::new(x - 188, y - 14, 600, h as u32 + 80))
+        Some(Rect::new(x, y, w, h as u32))
     }
     /// While the symbol's grid is open it takes every event: Escape or a
     /// press outside closes only the grid, and a pick becomes the symbol.
@@ -691,7 +691,7 @@ impl ChatScene {
             }
             return false;
         };
-        if let Some(value) = self.emoji.event(e, area)
+        if let Some(value) = self.emoji.event(e, self.emoji_place(area, false))
             && let Some(d) = &mut self.sheet.sound
         {
             // Server emoji are pictures; a sound's symbol is a character.
@@ -715,7 +715,9 @@ impl ChatScene {
         if self.sheet.sound.as_ref().is_some_and(|d| d.picking)
             && let Some(area) = self.sound_picker_area(f)
         {
-            self.emoji.draw(s, area, &self.images.emoji)
+            let place = self.emoji_place(area, false);
+            self.emoji
+                .draw(s, place, &self.emoji_ink(), &self.images.emoji)
         }
     }
 }
