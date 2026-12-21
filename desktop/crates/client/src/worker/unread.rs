@@ -125,6 +125,11 @@ fn unread_line_starts_after_the_mark_in_any_offset() {
     );
     assert_eq!(m.first_after("c", &rows), Some("b"));
     assert_eq!(m.first_after("c", &rows[..1]), None);
+    // The first unread message was deleted: the next one starts the line.
+    assert_eq!(
+        m.first_after("c", &[rows[0].clone(), rows[2].clone()]),
+        Some("c")
+    );
     m.read("c", "2026-03-01T10:15:00Z");
     assert_eq!(m.first_after("c", &rows), Some("c"));
     m.read("c", "2026-03-01T10:30:00Z");

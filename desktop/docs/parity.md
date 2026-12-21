@@ -44,6 +44,7 @@ The 1440 × 900 comparison uses the [web rail](../../web/src/stellarr/components
 
 ## Related updates
 
+- [Reading position](../crates/demo/src/reading.rs) follows the web transcript. A channel opens at its newest message, **Nowe wiadomości** marks the first block after the read mark and leaving the channel marks it read. Older pages load near the top without moving the view. Search results, pins and reply lines move to their message and highlight it. Thread roots and direct messages have no such jumps yet.
 - [Threads](threads.md) now support a 480 px side panel at widths of at least 1280 px and a full conversation-width reader. The rail lists threads for an inactive channel without switching until selection. Separate reply drafts, attachment sends, polls, schedules, GIFs and voice notes retain the root ID.
 - [Profiles](profiles.md) accept direct messages after peer and protection checks. A failed open discards the card draft. An encrypted conversation requires explicit submission in the DM composer after unlock.
 - [Bidirectional text](bidirectional-text.md) uses resolved glyph positions for mixed-script selections and links. Shaping boundaries at 1024 UTF-8 bytes and style changes can interrupt joining. See the [first append measurements](engine-performance.md#first-append-after-a-snapshot) for remaining snapshot costs.
