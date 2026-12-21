@@ -1,3 +1,4 @@
+use std::time::{Duration, Instant};
 use stellarr_client::voice::keys::{Bindings, Chord, TALK};
 use stellarr_demo::{ChatScene, Event, Key};
 use winit::{
@@ -15,6 +16,33 @@ pub struct Input {
     pad_touch: Option<u64>,
     /// Files the last paste brought, for the scene to take.
     pub pasted: Vec<std::path::PathBuf>,
+    drops: Drops,
+}
+
+/// Web `DropOverlay` `MAX_FILES`: a drop adds its first five files.
+const DROP_FILES: usize = 5;
+
+/// The files of one drop, counted so that only its first five go in. They
+/// come one by one in a burst; files held over the window again, or a file
+/// a while after the last one, start a new count.
+#[derive(Default)]
+struct Drops {
+    count: usize,
+    last: Option<Instant>,
+}
+impl Drops {
+    /// Whether a file dropped `at` is one of its drop's first five.
+    fn keep(&mut self, at: Instant) -> bool {
+        if self
+            .last
+            .is_none_or(|last| at.duration_since(last) > Duration::from_secs(1))
+        {
+            self.count = 0;
+        }
+        self.last = Some(at);
+        self.count += 1;
+        self.count <= DROP_FILES
+    }
 }
 
 /// The web's `KeyboardEvent.code` for a physical key; winit says Super for Meta.
@@ -61,6 +89,11 @@ fn clipboard_files() -> Option<Vec<std::path::PathBuf>> {
     (!files.is_empty()).then_some(files)
 }
 impl Input {
+    /// Files are held over the window, or taken away: the next drop counts
+    /// from its first file.
+    pub fn hold_files(&mut self) {
+        self.drops = Drops::default();
+    }
     pub fn route(
         &mut self,
         event: WindowEvent,
@@ -218,7 +251,8 @@ impl Input {
     }
     pub fn translate(&mut self, event: WindowEvent, scale: f64) -> Option<Event> {
         Some(match event {
-            WindowEvent::DroppedFile(path) => Event::Drop(path),
+            WindowEvent::DroppedFile(path) if self.drops.keep(Instant::now()) => Event::Drop(path),
+            WindowEvent::DroppedFile(_) => return None,
             WindowEvent::Focused(false) => {
                 *self = Self::default();
                 Event::Blur
@@ -413,6 +447,33 @@ mod tests {
             Some(Event::Secondary)
         ));
         assert!(input.translate(press(ElementState::Released), 1.).is_none());
+    }
+
+    #[test]
+    fn a_drop_takes_its_first_five_files() {
+        let mut input = Input::default();
+        let dropped = |n: usize| WindowEvent::DroppedFile(format!("{n}.png").into());
+        input.hold_files();
+        let kept: Vec<_> = (1..=7)
+            .filter_map(|n| match input.translate(dropped(n), 1.) {
+                Some(Event::Drop(path)) => Some(path),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kept.len(), DROP_FILES);
+        assert_eq!(kept[4], std::path::Path::new("5.png"));
+        // The next drag starts afresh.
+        input.hold_files();
+        assert!(matches!(
+            input.translate(dropped(8), 1.),
+            Some(Event::Drop(_))
+        ));
+        // A drop no hover announced counts afresh after a pause.
+        let mut drops = Drops::default();
+        let at = Instant::now();
+        assert!((0..DROP_FILES).all(|_| drops.keep(at)));
+        assert!(!drops.keep(at));
+        assert!(drops.keep(at + Duration::from_secs(2)));
     }
 
     #[test]

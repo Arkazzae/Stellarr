@@ -709,6 +709,7 @@ impl State {
             WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled
                 if mode == Mode::Interactive =>
             {
+                main.input.hold_files();
                 let over = matches!(event, WindowEvent::HoveredFile(_));
                 if let Some(chat) = self.scene.shortcut_scene()
                     && chat.drop_hover(over)
