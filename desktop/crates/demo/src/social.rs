@@ -4,6 +4,7 @@ mod emoji;
 mod friends;
 mod home;
 mod incoming;
+mod notices;
 mod panel;
 mod profile;
 mod room;
@@ -101,6 +102,8 @@ enum Button {
     /// A call pill of a locked conversation: pressing it says why.
     Refused(&'static str),
     CloseNotice,
+    /// "Not now" on the other person's request card, by its line id.
+    Later(String),
 }
 struct BoxArea {
     x: i32,
@@ -207,7 +210,15 @@ impl Panel {
     fn lines(&self, w: u32) -> Vec<(String, Color, Option<&str>)> {
         let mut rows = Vec::new();
         if let Some((_, page)) = &self.conversation {
-            for message in &page.messages {
+            // The intro opens a history read to its beginning.
+            if page.next_cursor.is_none() {
+                rows.extend(self.note_rows(page, None, w).unwrap_or_default());
+            }
+            for (i, message) in page.messages.iter().enumerate() {
+                if let Some(note) = self.note_rows(page, Some(i), w) {
+                    rows.extend(note);
+                    continue;
+                }
                 let time = stellarr_client::chat_ops::agenda::clock::stamp(&message.created_at);
                 rows.push((
                     format!("{}  ·  {}", message.author.display_name, time),
@@ -219,12 +230,6 @@ impl Panel {
                         "Wiadomość zaszyfrowana",
                         "Encrypted message",
                         "Verschlüsselte Nachricht"
-                    )
-                } else if message.system.is_some() {
-                    tr!(
-                        "Zmiana zabezpieczeń rozmowy",
-                        "Chat security changed",
-                        "Chat-Sicherheit geändert"
                     )
                 } else {
                     &message.content
@@ -986,6 +991,18 @@ impl ChatScene {
                         ))
                     }
                 }
+                let shown = Rect::new(x, room::TOP, width, (start - room::TOP).max(0) as u32);
+                for (i, (id, ..)) in lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, color, _))| *color == notices::NOTE)
+                {
+                    for (b, r, t) in self.note_controls(id, x, width, top + i as i32 * 22) {
+                        if r.intersection(shown) == Some(r) {
+                            controls.push((b, r, t));
+                        }
+                    }
+                }
                 for ((i, _), op) in lines
                     .iter()
                     .enumerate()
@@ -1321,6 +1338,11 @@ impl ChatScene {
             }
             Button::CloseNotice => {
                 p.friends.refused = None;
+                return;
+            }
+            Button::Later(id) => {
+                p.friends.dismissed.push(id);
+                p.hover = None;
                 return;
             }
             Button::Camera => {
@@ -1660,6 +1682,10 @@ impl ChatScene {
                 let top = room::TOP + visible - 22 * lines.len() as i32 + p.scroll;
                 for (i, (text, color, user)) in lines.iter().enumerate() {
                     let y = top + i as i32 * 22;
+                    if *color == notices::NOTE {
+                        self.draw_note(s, text, x, w, y);
+                        continue;
+                    }
                     if *color == SOFT {
                         if y + 108 > room::TOP && y < bottom - 22 {
                             let rect = Rect::new(x + 48, y + 2, 104, 104);

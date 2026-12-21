@@ -532,6 +532,7 @@ fn preview_friends() {
             "dm-profile",
             "dm-plain",
             "dm-asked",
+            "dm-lines",
             "dm-refused",
         ] {
             let fixture = || {
@@ -596,6 +597,38 @@ fn preview_friends() {
                         current_epoch_id: None,
                     });
                     scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+                }
+                "dm-lines" => {
+                    let mut list = fixture();
+                    list.conversations[0].encryption = Some(Encryption {
+                        state: "requested".into(),
+                        requested_by_id: Some("maja".into()),
+                        enabled_at: None,
+                        current_epoch_id: None,
+                    });
+                    let mut history = page(true);
+                    for m in &mut history.messages {
+                        m.encrypted = None;
+                        m.decrypted = false;
+                    }
+                    history.messages.truncate(3);
+                    for (id, kind, actor) in [
+                        ("on", "encryption_enabled", "maja"),
+                        ("off", "encryption_disabled", "leon"),
+                        ("keys", "keys_reset", "maja"),
+                        ("ask", "encryption_requested", "maja"),
+                    ] {
+                        let mut m = page(true).messages.remove(0);
+                        m.id = id.into();
+                        m.author = person(actor);
+                        m.content.clear();
+                        m.encrypted = None;
+                        m.decrypted = false;
+                        m.system = Some([("kind", kind), ("actorId", actor)].into_iter().collect());
+                        history.messages.push(m);
+                    }
+                    scene.voice = Some(stellarr_client::voice::fixture());
+                    scene.social_result(View::Conversation(list, "dm".into(), history));
                 }
                 "dm-refused" => {
                     scene.voice = Some(stellarr_client::voice::fixture());

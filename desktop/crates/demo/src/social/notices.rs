@@ -1,0 +1,692 @@
+//! What a conversation's history shows besides messages, as `DmNotice` and
+//! the intro of `DmChat` do on web: the beginning of the conversation, a line
+//! for each change of the encryption switch or of someone's keys, the other
+//! person's request as a card with its answers, and messages this device
+//! cannot read, counted in one block.
+//!
+//! The transcript lays out 22 px rows. A notice takes whole rows: the first
+//! carries the tag colour [`NOTE`] and the message id (empty for the intro),
+//! the rest are blank, and [`ChatScene::draw_note`] paints over them.
+use super::*;
+use stellarr_client::chat_ops::agenda::clock::profile_date;
+use stellarr_ui::icons::draw as icon;
+
+/// The tag of a notice's first transcript row. Never painted.
+pub(super) const NOTE: Color = Color::rgb(1, 2, 3);
+const ROW: i32 = 22;
+const WARN: Color = rgb(255, 195, 86);
+/// The widest a request card grows, as `.dm-req` on web.
+const CARD: i32 = 600;
+
+type Row<'a> = (String, Color, Option<&'a str>);
+
+/// One entry of the history that is not a message.
+enum Note {
+    Intro,
+    Line {
+        glyph: &'static str,
+        tone: Color,
+        text: String,
+        action: Option<(Button, &'static str)>,
+    },
+    Card {
+        title: String,
+    },
+    Sealed {
+        count: usize,
+        unlock: bool,
+    },
+}
+
+/// The kind of a system line, as the server names it.
+fn kind(message: &Message) -> Option<&str> {
+    message.system.as_ref()?.get("kind")?.as_str()
+}
+/// A message this device holds but cannot read.
+fn sealed(message: &Message) -> bool {
+    message.encrypted.is_some() && !message.decrypted
+}
+/// The count of a sealed block, as `e2ee.sealed.*`.
+fn sealed_heading(count: usize) -> String {
+    match form(count) {
+        0 => tr_fmt!(
+            "{count} zaszyfrowana wiadomość",
+            "{count} encrypted message",
+            "{count} verschlüsselte Nachricht"
+        ),
+        1 => tr_fmt!(
+            "{count} zaszyfrowane wiadomości",
+            "{count} encrypted messages",
+            "{count} verschlüsselte Nachrichten"
+        ),
+        _ => tr_fmt!(
+            "{count} zaszyfrowanych wiadomości",
+            "{count} encrypted messages",
+            "{count} verschlüsselte Nachrichten"
+        ),
+    }
+}
+/// Polish counts in three forms, English and German in two.
+fn form(count: usize) -> usize {
+    let polish = matches!(language::current(), language::Locale::Pl);
+    match count {
+        1 => 0,
+        n if polish && (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) => 1,
+        _ => 2,
+    }
+}
+
+impl Panel {
+    /// The request line still waiting for an answer and the switch-off
+    /// lines that answered a request, read in order as `encryptionLineFacts`
+    /// does on web.
+    fn request_facts(&self) -> (Option<&str>, Vec<&str>) {
+        let Some((_, page)) = &self.conversation else {
+            return (None, vec![]);
+        };
+        let mut declined = vec![];
+        let mut last: Option<&Message> = None;
+        let mut open = false;
+        for message in &page.messages {
+            match kind(message) {
+                Some("encryption_requested") => {
+                    last = Some(message);
+                    open = true;
+                }
+                Some("encryption_disabled") => {
+                    if open {
+                        declined.push(message.id.as_str());
+                    }
+                    open = false;
+                }
+                Some("encryption_enabled" | "encryption_request_cancelled") => open = false,
+                _ => {}
+            }
+        }
+        let live = self
+            .current()
+            .and_then(|c| c.encryption.as_ref())
+            .and_then(|e| {
+                let last = last.filter(|_| open && e.state == "requested")?;
+                (e.requested_by_id.as_deref() == Some(last.author.id.as_str()))
+                    .then_some(last.id.as_str())
+            });
+        (live, declined)
+    }
+    /// The notice for message `i`, `Some(None)` for a sealed message counted
+    /// by the one before it, `None` for an ordinary message.
+    fn note(&self, page: &Page, i: usize) -> Option<Option<Note>> {
+        let c = self.current()?;
+        let message = page.messages.get(i)?;
+        if sealed(message) {
+            if i > 0 && sealed(&page.messages[i - 1]) {
+                return Some(None);
+            }
+            let count = page.messages[i..].iter().take_while(|m| sealed(m)).count();
+            // Only a locked conversation has a key to ask for; history the
+            // unlocked key cannot open stays closed.
+            let unlock = self.code() && !self.history;
+            return Some(Some(Note::Sealed { count, unlock }));
+        }
+        let kind = kind(message)?;
+        let own = message.author.id != c.peer.id;
+        let actor = message.author.display_name.as_str();
+        let peer = c.peer.display_name.as_str();
+        let (live, declined) = self.request_facts();
+        let live = live == Some(message.id.as_str());
+        let on = c.encryption.as_ref().is_some_and(|e| e.state == "on");
+        if kind == "encryption_requested"
+            && live
+            && !own
+            && !self.friends.dismissed.contains(&message.id)
+        {
+            return Some(Some(Note::Card {
+                title: tr_fmt!(
+                    "{actor} chce szyfrować tę rozmowę end-to-end",
+                    "{actor} wants to encrypt this conversation end to end",
+                    "{actor} möchte dieses Gespräch Ende-zu-Ende verschlüsseln"
+                ),
+            }));
+        }
+        let (glyph, tone) = match kind {
+            "encryption_enabled" => ("lock", MINT),
+            "encryption_disabled" => ("unlock", DIM),
+            "device_added" => ("mobile", DIM),
+            "keys_reset" => ("key", WARN),
+            _ => ("lock", DIM),
+        };
+        let text = match (kind, own) {
+            ("encryption_requested", true) if live => tr_fmt!(
+                "Prośba o szyfrowanie wysłana. Zacznie działać, gdy {peer} ją potwierdzi.",
+                "Encryption request sent. It starts once {peer} confirms it.",
+                "Anfrage gesendet. Die Verschlüsselung beginnt, sobald {peer} zustimmt."
+            ),
+            ("encryption_requested", true) => web!("e2ee.line.requestedSelfPast").into(),
+            ("encryption_requested", false) if live => tr_fmt!(
+                "{actor} chce szyfrować tę rozmowę end-to-end.",
+                "{actor} wants to encrypt this conversation end to end.",
+                "{actor} möchte dieses Gespräch Ende-zu-Ende verschlüsseln."
+            ),
+            ("encryption_requested", false) => tr_fmt!(
+                "{actor}: prośba o szyfrowanie end-to-end",
+                "{actor}: request for end-to-end encryption",
+                "{actor}: Anfrage für Ende-zu-Ende-Verschlüsselung"
+            ),
+            ("encryption_request_cancelled", true) => web!("e2ee.line.cancelledSelf").into(),
+            ("encryption_request_cancelled", false) => tr_fmt!(
+                "{actor}: prośba o szyfrowanie wycofana",
+                "{actor}: encryption request withdrawn",
+                "{actor}: Verschlüsselungsanfrage zurückgezogen"
+            ),
+            ("encryption_enabled", _) => web!("e2ee.line.enabled").into(),
+            ("encryption_disabled", true) if declined.contains(&message.id.as_str()) => {
+                web!("e2ee.line.declinedSelf").into()
+            }
+            ("encryption_disabled", false) if declined.contains(&message.id.as_str()) => {
+                tr_fmt!(
+                    "{actor}: prośba o szyfrowanie odrzucona",
+                    "{actor}: encryption request declined",
+                    "{actor}: Verschlüsselungsanfrage abgelehnt"
+                )
+            }
+            ("encryption_disabled", true) => web!("e2ee.line.disabledSelf").into(),
+            ("encryption_disabled", false) => tr_fmt!(
+                "{actor}: szyfrowanie end-to-end wyłączone. Nowe wiadomości są zapisane na serwerze bez szyfrowania.",
+                "{actor}: end-to-end encryption off. New messages are stored on the server without encryption.",
+                "{actor}: Ende-zu-Ende-Verschlüsselung aus. Neue Nachrichten werden auf dem Server ohne Verschlüsselung gespeichert."
+            ),
+            ("device_added", true) => web!("e2ee.line.deviceSelf").into(),
+            ("device_added", false) => tr_fmt!(
+                "Rejestracja nowego urządzenia na koncie {actor}",
+                "{actor} registered a new device",
+                "{actor} hat ein neues Gerät registriert"
+            ),
+            ("keys_reset", true) => web!("e2ee.line.resetSelf").into(),
+            ("keys_reset", false) => tr_fmt!(
+                "Kod bezpieczeństwa się zmienił: {actor} ma nowe klucze.",
+                "The safety code changed: {actor} has new keys.",
+                "Der Sicherheitscode wurde geändert: {actor} hat neue Schlüssel."
+            ),
+            _ => tr!(
+                "Zmiana zabezpieczeń rozmowy",
+                "Chat security changed",
+                "Chat-Sicherheit geändert"
+            )
+            .into(),
+        };
+        let action = match kind {
+            // Withdrawing a request leaves the conversation without
+            // encryption, so it asks first, like the switch.
+            "encryption_requested" if live && own => {
+                Some((Button::Disable, web!("e2ee.line.cancelRequest")))
+            }
+            "encryption_requested" if live => {
+                Some((Button::Run(Op::Prepare), web!("e2ee.line.confirm")))
+            }
+            "keys_reset" if on => self
+                .compare_button(c)
+                .map(|b| (b, web!("e2ee.line.compare"))),
+            _ => None,
+        };
+        Some(Some(Note::Line {
+            glyph,
+            tone,
+            text,
+            action,
+        }))
+    }
+    /// The safety code's button: computed when the conversation is open on
+    /// this device, checked against the peer first while it is locked.
+    pub(super) fn compare_button(&self, c: &Conversation) -> Option<Button> {
+        if self.can_call(c) {
+            Some(Button::Run(Op::Safety(c.id.clone())))
+        } else if self.code() {
+            Some(Button::Run(Op::Review(
+                c.id.clone(),
+                c.peer.id.clone(),
+                None,
+            )))
+        } else {
+            None
+        }
+    }
+    /// The intro's sentence and its one action.
+    fn intro(&self) -> Option<(String, Option<(Button, &'static str)>)> {
+        let c = self.current()?;
+        let on = c.encryption.as_ref().filter(|e| e.state == "on");
+        let text = match on
+            .and_then(|e| e.enabled_at.as_deref())
+            .and_then(profile_date)
+        {
+            Some(date) => tr_fmt!(
+                "To początek Waszej rozmowy. Od {date} jest szyfrowana end-to-end; wcześniejsze wiadomości są zapisane na serwerze bez szyfrowania.",
+                "This is the beginning of your conversation. Since {date} it is end-to-end encrypted; earlier messages are stored on the server without encryption.",
+                "Hier beginnt Ihr Gespräch. Seit {date} ist es Ende-zu-Ende-verschlüsselt. Frühere Nachrichten liegen unverschlüsselt auf dem Server."
+            ),
+            None => web!("dm.intro").into(),
+        };
+        let action = (c.plain() && self.can_call(c))
+            .then_some((Button::Run(Op::Prepare), web!("e2ee.intro.enable")));
+        Some((text, action))
+    }
+    /// The transcript rows a notice takes, or `None` for a message.
+    pub(super) fn note_rows(&self, page: &Page, i: Option<usize>, w: u32) -> Option<Vec<Row<'_>>> {
+        let (id, note) = match i {
+            None => (String::new(), Note::Intro),
+            Some(i) => match self.note(page, i)? {
+                None => return Some(vec![]),
+                Some(note) => (page.messages[i].id.clone(), note),
+            },
+        };
+        let height = self.note_block(&note, 0, 0, w, None).0;
+        let n = ((height + ROW - 1) / ROW).max(1) as usize;
+        let mut rows = vec![(id, NOTE, None)];
+        rows.extend((1..n).map(|_| (String::new(), DIM, None)));
+        Some(rows)
+    }
+    fn note_at(&self, id: &str) -> Option<Note> {
+        let (_, page) = self.conversation.as_ref()?;
+        if id.is_empty() {
+            return Some(Note::Intro);
+        }
+        let i = page.messages.iter().position(|m| m.id == id)?;
+        self.note(page, i)?
+    }
+    /// Lays out one notice at `(x, y)` in `w` pixels: its height and its
+    /// buttons. With a surface it paints too, so the layout is written once.
+    fn note_block(
+        &self,
+        note: &Note,
+        x: i32,
+        y: i32,
+        w: u32,
+        mut paint: Option<(&ChatScene, &mut Surface)>,
+    ) -> (i32, Vec<(Button, Rect, &'static str)>) {
+        let mut buttons = vec![];
+        let hot =
+            |b: &Button| self.hover.as_ref() == Some(b) || self.home.focus.as_ref() == Some(b);
+        let w = w as i32;
+        match note {
+            Note::Intro => {
+                let Some(c) = self.current() else {
+                    return (0, buttons);
+                };
+                let Some((text, action)) = self.intro() else {
+                    return (0, buttons);
+                };
+                let lines: Vec<&str> = wrap(&text, 14, (w - 8).clamp(40, 560) as u32).collect();
+                let mut at = y + 24;
+                if let Some((scene, s)) = paint.as_mut() {
+                    view::avatar(scene, s, x, at, 72, &c.peer.id, None);
+                }
+                at += 84;
+                if let Some((_, s)) = paint.as_mut() {
+                    label(s, x, at, x + w, &c.peer.display_name, 24, INK);
+                    label(
+                        s,
+                        x,
+                        at + 30,
+                        x + w,
+                        &format!("@{}", c.peer.username),
+                        14,
+                        DIM,
+                    );
+                }
+                at += 58;
+                for line in &lines {
+                    if let Some((_, s)) = paint.as_mut() {
+                        draw(s, x, at, line, 14, BODY);
+                    }
+                    at += 21;
+                }
+                if let Some((b, t)) = action {
+                    at += 16;
+                    let r = Rect::new(x, at, (width(t, 13) as i32 + 52) as u32, 32);
+                    if let Some((_, s)) = paint.as_mut() {
+                        friends::button(s, r, "", OVER, hot(&b));
+                        icon(s, "lock", r.x + 14, r.y + 8, 15, INK);
+                        label(s, r.x + 36, r.y + 7, r.x + r.width as i32 - 8, t, 13, INK);
+                    }
+                    buttons.push((b, r, t));
+                    at += 32;
+                }
+                (at + 20 - y, buttons)
+            }
+            Note::Line {
+                glyph,
+                tone,
+                text,
+                action,
+            } => {
+                let lines: Vec<&str> = wrap(text, 14, (w - 48).max(40) as u32).collect();
+                let mut at = y + 8;
+                if let Some((_, s)) = paint.as_mut() {
+                    icon(s, glyph, x + 10, at + 2, 16, *tone);
+                    for (i, line) in lines.iter().enumerate() {
+                        draw(s, x + 48, at + 21 * i as i32, line, 14, BODY);
+                    }
+                }
+                at += 21 * lines.len() as i32;
+                if let Some((b, t)) = action {
+                    let r = Rect::new(x + 44, at, (width(t, 14) as i32 + 8) as u32, 22);
+                    if let Some((_, s)) = paint.as_mut() {
+                        if hot(b) {
+                            s.rounded(r, 6, OVER)
+                        }
+                        draw(s, r.x + 4, r.y + 1, t, 14, LILAC);
+                    }
+                    buttons.push((b.clone(), r, *t));
+                    at += 22;
+                }
+                (at + 8 - y, buttons)
+            }
+            Note::Card { title } => {
+                let card_w = (w - 8).min(CARD);
+                let inner = (card_w - 16 - 30 - 16).max(40) as u32;
+                let titles: Vec<&str> = wrap(title, 15, inner).collect();
+                let body: Vec<&str> = wrap(web!("e2ee.card.body"), 14, inner).collect();
+                let height =
+                    16 + 21 * titles.len() as i32 + 4 + 21 * body.len() as i32 + 12 + 32 + 16;
+                let card = Rect::new(x, y + 8, card_w as u32, height as u32);
+                let tx = x + 16 + 30;
+                let mut at = card.y + 16;
+                if let Some((_, s)) = paint.as_mut() {
+                    s.rounded(card, 14, OVER);
+                    s.border(card, 14, 1, LINE);
+                    icon(s, "lock", x + 16, at + 2, 18, BODY);
+                    for (i, line) in titles.iter().enumerate() {
+                        draw(s, tx, at + 21 * i as i32, line, 15, INK);
+                    }
+                }
+                at += 21 * titles.len() as i32 + 4;
+                if let Some((_, s)) = paint.as_mut() {
+                    for (i, line) in body.iter().enumerate() {
+                        draw(s, tx, at + 21 * i as i32, line, 14, BODY);
+                    }
+                }
+                at += 21 * body.len() as i32 + 12;
+                let confirm = web!("e2ee.card.confirm");
+                let later = web!("e2ee.card.later");
+                let yes = Rect::new(tx, at, (width(confirm, 13) as i32 + 28) as u32, 32);
+                let no = Rect::new(
+                    yes.x + yes.width as i32 + 8,
+                    at,
+                    (width(later, 13) as i32 + 28) as u32,
+                    32,
+                );
+                let id = self.live_request().unwrap_or_default();
+                let answers = [
+                    (Button::Run(Op::Prepare), yes, confirm, BRAND),
+                    (Button::Later(id), no, later, OVER),
+                ];
+                for (b, r, t, look) in answers {
+                    if let Some((_, s)) = paint.as_mut() {
+                        friends::button(s, r, t, look, hot(&b));
+                    }
+                    buttons.push((b, r, t));
+                }
+                (height + 16, buttons)
+            }
+            Note::Sealed { count, unlock } => {
+                let heading = sealed_heading(*count);
+                let detail = if *unlock {
+                    web!("e2ee.sealed.pin")
+                } else {
+                    web!("e2ee.sealed.lost")
+                };
+                let inner = (w - 8 - 16 - 30 - 16).max(40) as u32;
+                let lines: Vec<&str> = wrap(detail, 14, inner).collect();
+                let height = 12 + 21 + 20 * lines.len() as i32 + 12;
+                let block = Rect::new(x, y + 8, (w - 8).max(0) as u32, height as u32);
+                let tx = x + 16 + 30;
+                if let Some((_, s)) = paint.as_mut() {
+                    s.border(block, 10, 1, LINE);
+                    icon(s, "lock", x + 16, block.y + (height - 18) / 2, 18, DIM);
+                    draw(s, tx, block.y + 12, &heading, 14, INK);
+                    for (i, line) in lines.iter().enumerate() {
+                        draw(s, tx, block.y + 33 + 20 * i as i32, line, 14, BODY);
+                    }
+                }
+                (height + 16, buttons)
+            }
+        }
+    }
+    /// The live request's line id, for "not now".
+    fn live_request(&self) -> Option<String> {
+        self.request_facts().0.map(str::to_owned)
+    }
+}
+
+impl ChatScene {
+    /// Paints the notice whose first row is at `y`.
+    pub(super) fn draw_note(&self, s: &mut Surface, id: &str, x: i32, w: u32, y: i32) {
+        let p = &self.social;
+        if let Some(note) = p.note_at(id) {
+            p.note_block(&note, x, y, w, Some((self, s)));
+        }
+    }
+    /// The buttons of the notice whose first row is at `y`.
+    pub(super) fn note_controls(
+        &self,
+        id: &str,
+        x: i32,
+        w: u32,
+        y: i32,
+    ) -> Vec<(Button, Rect, &'static str)> {
+        let p = &self.social;
+        p.note_at(id)
+            .map(|note| p.note_block(&note, x, y, w, None).1)
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::social::tests::{chat, click, page, person};
+    use stellarr_client::social::{Encryption, State};
+
+    fn line(id: &str, kind: &str, actor: &str) -> Message {
+        Message {
+            id: id.into(),
+            channel_id: "dm".into(),
+            author: person(actor),
+            content: String::new(),
+            created_at: "2026-12-19T18:00:00Z".into(),
+            encrypted: None,
+            system: Some([("kind", kind), ("actorId", actor)].into_iter().collect()),
+            attachments: vec![],
+            decrypted: false,
+        }
+    }
+    fn text(id: &str, actor: &str) -> Message {
+        Message {
+            content: "Cześć".into(),
+            system: None,
+            ..line(id, "", actor)
+        }
+    }
+    fn room(state: &str, by: Option<&str>, messages: Vec<Message>, more: bool) -> ChatScene {
+        let mut list = State {
+            conversations: crate::social::tests::state().conversations,
+            ..Default::default()
+        };
+        list.conversations[0].encryption = Some(Encryption {
+            state: state.into(),
+            requested_by_id: by.map(Into::into),
+            enabled_at: (state == "on").then(|| "2026-12-01T10:00:00Z".into()),
+            current_epoch_id: (state == "on").then(|| "epoch".into()),
+        });
+        let mut scene = chat();
+        scene.resize(1280, 720);
+        scene.voice = Some(stellarr_client::voice::fixture());
+        scene.open_social();
+        scene.take_action();
+        let page = Page {
+            messages,
+            next_cursor: more.then(|| "older".into()),
+        };
+        scene.social_result(View::Conversation(list, "dm".into(), page));
+        scene
+    }
+    fn note(scene: &ChatScene, i: usize) -> Option<Note> {
+        let p = &scene.social;
+        p.note(&p.conversation.as_ref().unwrap().1, i)?
+    }
+    fn said(scene: &ChatScene, i: usize) -> (String, Option<Button>) {
+        match note(scene, i) {
+            Some(Note::Line { text, action, .. }) => (text, action.map(|a| a.0)),
+            _ => panic!("a line"),
+        }
+    }
+    fn press(scene: &mut ChatScene, b: Button) {
+        let r = scene
+            .social_buttons()
+            .into_iter()
+            .find(|(c, ..)| *c == b)
+            .expect("on screen")
+            .1;
+        click(scene, r);
+    }
+    fn paint(scene: &ChatScene) {
+        let mut s = Surface::new(scene.geometry.w, scene.geometry.h);
+        scene.draw(&mut s);
+    }
+
+    #[test]
+    fn the_other_persons_request_is_a_card_until_answered_or_put_off() {
+        let history = vec![text("1", "maja"), line("2", "encryption_requested", "maja")];
+        let mut scene = room("requested", Some("maja"), history, false);
+        assert!(
+            matches!(note(&scene, 1), Some(Note::Card { title }) if title.contains("Maja Nowak"))
+        );
+        paint(&scene);
+        press(&mut scene, Button::Run(Op::Prepare));
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::Prepare)));
+        scene.social_result(View::Error("x"));
+        press(&mut scene, Button::Later("2".into()));
+        assert!(scene.take_action().is_none());
+        let (words, action) = said(&scene, 1);
+        assert!(words.starts_with("Maja Nowak chce"));
+        assert!(action == Some(Button::Run(Op::Prepare)));
+        // Once the request is answered the line speaks of the past.
+        let history = vec![
+            line("2", "encryption_requested", "maja"),
+            line("3", "encryption_disabled", "leon"),
+        ];
+        let answered = room("off", None, history, false);
+        assert!(said(&answered, 0) == ("Maja Nowak: prośba o szyfrowanie end-to-end".into(), None));
+        assert_eq!(said(&answered, 1).0, web!("e2ee.line.declinedSelf"));
+    }
+
+    #[test]
+    fn an_own_request_can_be_withdrawn_only_through_the_confirmation() {
+        let history = vec![line("1", "encryption_requested", "leon")];
+        let mut scene = room("requested", Some("leon"), history, false);
+        let (words, action) = said(&scene, 0);
+        assert!(words.contains("gdy Maja Nowak ją potwierdzi"));
+        assert!(action == Some(Button::Disable));
+        press(&mut scene, Button::Disable);
+        assert!(scene.take_action().is_none());
+        assert!(matches!(scene.social.security, Some(Security::Disable(_))));
+    }
+
+    #[test]
+    fn new_keys_offer_the_code_while_encryption_is_on() {
+        let history = vec![
+            line("1", "encryption_enabled", "maja"),
+            line("2", "keys_reset", "maja"),
+            line("3", "device_added", "leon"),
+        ];
+        let mut scene = room("on", None, history, false);
+        assert_eq!(said(&scene, 0).0, web!("e2ee.line.enabled"));
+        let (words, action) = said(&scene, 1);
+        assert!(words.contains("Maja Nowak ma nowe klucze"));
+        assert!(action == Some(Button::Run(Op::Review("dm".into(), "maja".into(), None))));
+        assert!(said(&scene, 2) == (web!("e2ee.line.deviceSelf").into(), None));
+        scene.social_result(View::Unlocked("dm".into(), scene_page(&scene)));
+        assert!(said(&scene, 1).1 == Some(Button::Run(Op::Safety("dm".into()))));
+        paint(&scene);
+        press(&mut scene, Button::Run(Op::Safety("dm".into())));
+        assert_eq!(
+            scene.take_action(),
+            Some(Action::Social(Op::Safety("dm".into())))
+        );
+    }
+    fn scene_page(scene: &ChatScene) -> Page {
+        let page = &scene.social.conversation.as_ref().unwrap().1;
+        Page {
+            messages: page
+                .messages
+                .iter()
+                .map(|m| line(&m.id, kind(m).unwrap_or_default(), &m.author.id))
+                .collect(),
+            next_cursor: None,
+        }
+    }
+
+    #[test]
+    fn unreadable_messages_are_counted_in_one_block() {
+        let mut scene = room("on", None, page(false).messages, false);
+        assert!(matches!(
+            note(&scene, 0),
+            Some(Note::Sealed {
+                count: 6,
+                unlock: true
+            })
+        ));
+        for i in 1..6 {
+            assert!(note(&scene, i).is_none(), "counted by the first");
+        }
+        let p = &scene.social;
+        let rows = p.lines(1000);
+        assert_eq!(
+            rows.iter().filter(|r| r.1 == NOTE).count(),
+            2,
+            "intro and block"
+        );
+        assert!(!rows.iter().any(|r| r.2.is_some()), "no author rows");
+        paint(&scene);
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert!(note(&scene, 0).is_none());
+        for (n, words) in [
+            (1, "1 zaszyfrowana"),
+            (3, "3 zaszyfrowane"),
+            (5, "5 zaszyfrowanych"),
+            (22, "22 zaszyfrowane"),
+        ] {
+            let mut messages = page(false).messages;
+            messages.truncate(n.min(6));
+            while messages.len() < n {
+                let mut m = page(false).messages.remove(0);
+                m.id = format!("x{}", messages.len());
+                messages.push(m);
+            }
+            let scene = room("on", None, messages, false);
+            let rows = scene.social.lines(1000);
+            assert_eq!(rows.iter().filter(|r| r.1 == NOTE).count(), 2);
+            let Some(Note::Sealed { count, .. }) = note(&scene, 0) else {
+                panic!()
+            };
+            assert_eq!(count, n);
+            assert!(sealed_heading(count).starts_with(words));
+            paint(&scene);
+        }
+    }
+
+    #[test]
+    fn the_intro_opens_a_full_history_and_offers_encryption_in_a_plain_chat() {
+        let mut scene = room("off", None, vec![text("1", "maja")], false);
+        let rows = scene.social.lines(1000);
+        assert_eq!(rows[0].1, NOTE);
+        assert!(rows[0].0.is_empty(), "the intro's row");
+        paint(&scene);
+        press(&mut scene, Button::Run(Op::Prepare));
+        assert_eq!(scene.take_action(), Some(Action::Social(Op::Prepare)));
+        let older = room("off", None, vec![text("1", "maja")], true);
+        assert_ne!(older.social.lines(1000)[0].1, NOTE, "older pages first");
+        let on = room("on", None, vec![], false);
+        let (words, action) = on.social.intro().unwrap();
+        assert!(words.contains("jest szyfrowana end-to-end") && action.is_none());
+    }
+}

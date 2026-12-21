@@ -27,6 +27,8 @@ pub(super) struct Friends {
     /// The conversation whose call was started from the camera pill: the
     /// camera page opens once it connects.
     pub camera: Option<String>,
+    /// Request lines answered with "not now": their card becomes a line.
+    pub dismissed: Vec<String>,
 }
 pub(super) struct Head {
     pub height: i32,
