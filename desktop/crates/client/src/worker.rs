@@ -1142,6 +1142,14 @@ impl Chat<'_> {
                     view.queue_images(&self.images);
                     self.out.emit(Event::Social(view)).await;
                 }
+                Some(Command::Chat(id, Op::Encryption(task))) => {
+                    let view = match self.vault.settings(&self.api, task).await {
+                        Err(SESSION) => return Err(SESSION),
+                        Ok(report) => ResultView::Encryption(report),
+                        Err(error) => ResultView::Error(error),
+                    };
+                    self.out.emit(Event::Chat(id, view)).await;
+                }
                 Some(Command::Chat(id, Op::Security(task)))
                     if task.restarts_session() && self.authorized && id == self.channel() =>
                 {

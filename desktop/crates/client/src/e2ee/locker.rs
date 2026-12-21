@@ -289,6 +289,10 @@ impl Locker {
         locker
     }
 
+    pub(super) fn storage(&self) -> Storage {
+        self.storage
+    }
+
     fn file(&self) -> Option<PathBuf> {
         Some(self.dir.as_ref()?.join(format!("{}.keys", self.item)))
     }

@@ -77,6 +77,8 @@ pub enum Op {
     SuggestCommands(u64),
     Appearance(Option<appearance::Change>),
     Security(security::Op),
+    /// Handled by the worker, which holds this device's keys.
+    Encryption(crate::encryption::Task),
     Servers(servers::Request),
     Moderate(moderation::Task),
     Admin(admin::Request),
@@ -132,6 +134,7 @@ pub enum ResultView {
     Theme(Option<appearance::Theme>),
     Applied(appearance::Theme),
     Security(security::View),
+    Encryption(crate::encryption::Report),
     Servers(servers::View),
     Moderated(moderation::View),
     Admin(admin::Panel),
@@ -476,6 +479,7 @@ pub(crate) async fn run(
             | Op::Admin(_)
             | Op::Moderate(_)
             | Op::Security(_)
+            | Op::Encryption(_)
             | Op::Activity(_)
     );
     let scope = validate_scope(api, cache, server_only)?;
@@ -523,6 +527,7 @@ pub(crate) async fn run(
 
         Op::Servers(req) => return servers::execute(api, req).await.map(ResultView::Servers),
         Op::Security(task) => return security::execute(api, task).await.map(ResultView::Security),
+        Op::Encryption(_) => return Err(INVALID),
         Op::Moderate(task) => {
             return moderation::execute(api, &scope, task)
                 .await

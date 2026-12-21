@@ -3,6 +3,7 @@
 //! can stay sealed on this device between sign-ins (see `locker`).
 mod files;
 mod locker;
+mod settings;
 mod setup;
 use crate::{
     INVALID, NETWORK, ResultWire,

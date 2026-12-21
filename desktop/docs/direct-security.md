@@ -22,6 +22,8 @@ Signing out, or the server ending the session, deletes the wrapping key and the 
 
 Confirming a safety code with **Kody zgodne** in a locked conversation stores the 60 digits, up to 16 earlier confirmed codes and the time in a `.trust` file beside the keys. The file also records which contact each conversation belongs to and up to 16 public account keys per contact for history. It holds no secret and stays after sign-out, as on the web. When the contact's code differs from the confirmed one, unlocking stops with **Zmiana kodu bezpieczeństwa. Sprawdź tożsamość rozmówcy.** until you compare and confirm the new code. A conversation that reports another contact stays locked.
 
+The **Szyfrowanie end-to-end** settings page shows whether the account key is open on this device and where it is kept. A reset there (**Nie mam dostępu**) generates the new key and recovery code on this device, seals the backup locally and sends only the public key and the sealed backup with the account password. The server revokes every other encryption device. The new key is kept like any other.
+
 ## Attachments and retries
 
 Desktop sends up to ten files in a direct message. It rejects duplicate selections of the same path. A file with the same name in a different folder is a separate selection. Each encrypted upload uses a fresh random key and nonce. The client checks the key directory before the first upload and after each encrypted file. The recipient validates each selected image against its authenticated message and decrypts it in memory. Preview data skips the shared image cache. The gallery has no asset URL or Save action for these images. Only **Pobierz** writes to Downloads.

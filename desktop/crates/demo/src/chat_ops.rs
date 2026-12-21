@@ -7,6 +7,7 @@ mod agenda;
 mod attachments;
 mod board;
 pub(crate) mod cards;
+mod encryption;
 mod form;
 mod integration;
 mod live;
@@ -85,6 +86,7 @@ enum Pick {
     Memo(memo::Step),
     Board(Box<board::Step>),
     Credential(security::Step),
+    Encryption(Box<encryption::Step>),
     Ownership(Box<admin::ownership::Step>),
     Asset(Box<admin::assets::Step>),
     VoiceMember(Box<admin::voice_members::Step>),
@@ -790,6 +792,17 @@ impl ChatScene {
             }
             ResultView::Moderated(view) => self.tools.moderation(view, &self.shell.me_id),
             ResultView::Servers(view) => servers::show(&mut self.tools, view),
+            ResultView::Encryption(report) => {
+                let names = self
+                    .social
+                    .list
+                    .conversations
+                    .iter()
+                    .filter(|c| c.encryption.as_ref().is_some_and(|e| e.state == "on"))
+                    .map(|c| c.peer.display_name.clone())
+                    .collect();
+                encryption::show(&mut self.tools, report, self.geometry.w, names)
+            }
             ResultView::Security(view) => {
                 if self
                     .voice
@@ -1058,6 +1071,12 @@ impl ChatScene {
                     return;
                 };
                 op
+            }
+            Pick::Encryption(step) => {
+                let Some(task) = encryption::choose(&mut self.tools, *step, self.geometry.w) else {
+                    return;
+                };
+                Op::Encryption(task)
             }
             Pick::IntegrationLink(url) => {
                 self.confirm_link(url);
@@ -1688,6 +1707,15 @@ impl ChatScene {
                 let active = start + j == t.selected;
                 if let Pick::Field(index) = pick {
                     t.field(s, Rect::new(x, y, w, 36), *index, name, active);
+                    continue;
+                }
+                if let Pick::Encryption(step) = pick
+                    && let Some(code) = step.code()
+                {
+                    if active {
+                        s.rounded(Rect::new(x, y, w, 36), 8, BRAND)
+                    }
+                    draw(s, x + 10, y + 9, code, 15, if active { ON_BRAND } else { INK });
                     continue;
                 }
                 if active {

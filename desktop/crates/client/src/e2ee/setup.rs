@@ -324,6 +324,8 @@ pub(super) struct Pending {
     account_id: String,
     backup: Value,
     migration: Option<String>,
+    // A reset to new keys without the old private key, which is lost.
+    fresh: bool,
     // The backup payload, kept on this device once the server confirms.
     payload: Bytes,
     created: std::time::Instant,
@@ -379,10 +381,37 @@ impl Vault {
             account_id,
             backup,
             migration,
+            fresh: false,
             payload,
             created: std::time::Instant::now(),
         });
         Ok((code, ticket, legacy))
+    }
+    /// New account keys and a recovery code when the old keys are lost.
+    /// History encrypted with the old keys stays unreadable.
+    pub(crate) async fn prepare_reset(&mut self, api: &Api) -> ResultWire<(Secret, String)> {
+        self.lock();
+        self.replacement = None;
+        let account = Self::account(api).await?;
+        if !matches!(account["recoveryVersion"].as_u64(), Some(1 | 2)) {
+            return Err(BACKUP);
+        }
+        let account_id = field(&account["accountKey"], "keyId")?.to_owned();
+        let code = recovery_code()?;
+        let (public, payload) = fresh_identity(None)?;
+        let backup = seal_backup(code.reveal(), payload.as_bytes()).await?;
+        let ticket = crate::new_message_id();
+        self.account = Some(account);
+        self.replacement = Some(Pending {
+            ticket: ticket.clone(),
+            account_id,
+            backup,
+            migration: Some(public),
+            fresh: true,
+            payload: Zeroizing::new(payload.as_bytes().to_vec()),
+            created: std::time::Instant::now(),
+        });
+        Ok((code, ticket))
     }
     pub async fn replace_backup(
         &mut self,
@@ -409,7 +438,8 @@ impl Vault {
             struct Migrate<'a> {
                 current_password: &'a str,
                 expected_account_key_id: &'a str,
-                migrate_from_key_id: &'a str,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                migrate_from_key_id: Option<&'a str>,
                 algorithm: &'a str,
                 public_key: &'a str,
                 backup: &'a Value,
@@ -417,7 +447,7 @@ impl Vault {
             let request = Migrate {
                 current_password: password,
                 expected_account_key_id: &pending.account_id,
-                migrate_from_key_id: &pending.account_id,
+                migrate_from_key_id: (!pending.fresh).then_some(&pending.account_id),
                 algorithm: "x25519",
                 public_key: &public,
                 backup: &pending.backup,

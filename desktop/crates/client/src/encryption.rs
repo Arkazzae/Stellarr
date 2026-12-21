@@ -1,0 +1,77 @@
+//! The account's end-to-end encryption settings: the recovery code, the key
+//! kept on this device and every device holding keys, as the web settings
+//! pane shows them. Conversations unlock in the direct message view.
+use crate::social::Secret;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Task {
+    /// The account, this device and, with an account key, all devices.
+    Status,
+    /// Opens the backup and keeps the account key on this device.
+    Unlock(Secret),
+    /// A recovery code for an account without keys.
+    Prepare,
+    /// Creates the account key once the code from `Prepare` is saved.
+    Setup(Secret),
+    /// A replacement code. An empty current code uses the kept key.
+    Change(Secret),
+    /// Saves the replacement from `Change` after the account password.
+    Replace(String, Secret),
+    /// New account keys and a code when the old keys are lost.
+    PrepareReset,
+    /// Replaces the account keys after the account password.
+    Reset(String, Secret),
+    /// Removes another device's keys and signs it out.
+    RemoveDevice(String),
+}
+
+#[derive(Debug)]
+pub enum Report {
+    Status(Box<Status>),
+    /// A new recovery code to save. Without a ticket it sets up the account.
+    Code {
+        code: Secret,
+        ticket: Option<String>,
+        legacy: bool,
+        reset: bool,
+    },
+}
+
+/// Where this device keeps the account key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keeping {
+    /// Sealed under a key in the system keystore.
+    Device,
+    /// In memory until sign-out or exit: keys are not kept on this device.
+    Session,
+    /// The system has no keystore service.
+    Missing,
+    /// The keystore is locked.
+    Locked,
+    /// The keystore failed or did not answer.
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub label: String,
+    pub created_at: String,
+    pub last_seen_at: String,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub has_key: bool,
+    /// The account key is open on this device.
+    pub unlocked: bool,
+    pub backup: bool,
+    /// A legacy PIN backup that needs a recovery code.
+    pub migration: bool,
+    pub keeping: Keeping,
+    /// None when the list could not be loaded.
+    pub devices: Option<Vec<Device>>,
+    /// The outcome of the task, already worded.
+    pub notice: Option<&'static str>,
+}
