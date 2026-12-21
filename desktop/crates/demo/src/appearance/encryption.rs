@@ -19,7 +19,7 @@ use super::*;
 use std::borrow::Cow;
 use stellarr_client::encryption::{Device, Keeping, Report, Status, Task};
 use stellarr_client::social::{Op as Social, Secret};
-use stellarr_ui::text::{Face, mono};
+use stellarr_ui::text::{Face, centred, in_input, mono};
 
 const SET: u16 = 0;
 const CHANGE: u16 = 1;
@@ -314,7 +314,7 @@ fn caption(p: &mut Pane, text: &'static str) {
     let end = p.end() - 20;
     let face = Face::new(11, 700).tracking(90);
     p.decor
-        .push(Decor::Text(p.x + 20, p.y, end, text.into(), face, BODY));
+        .push(Decor::Text(p.x + 20, p.y + 1, end, text.into(), face, BODY));
     p.y += 22;
 }
 
@@ -400,7 +400,7 @@ impl ChatScene {
                 let end = p.end() - 20;
                 p.decor.push(Decor::Text(
                     p.x + 20,
-                    p.y + 16,
+                    p.y + 17,
                     end,
                     name.clone().into(),
                     Face::new(14, 600),
@@ -408,7 +408,7 @@ impl ChatScene {
                 ));
                 p.decor.push(Decor::Text(
                     p.x + 20,
-                    p.y + 38,
+                    p.y + 39,
                     end,
                     detail.clone().into(),
                     Face::regular(13),
@@ -545,7 +545,7 @@ impl ChatScene {
             let end = p.end() - 20;
             p.decor.push(Decor::Text(
                 p.x + 20,
-                p.y + 22,
+                p.y + centred(13, 60),
                 end,
                 text.into(),
                 Face::regular(13),
@@ -951,7 +951,7 @@ impl ChatScene {
             face.draw(
                 s,
                 r.x + (r.width.saturating_sub(w) / 2) as i32,
-                r.y + 8,
+                r.y + centred(face.size(), r.height),
                 item.label,
                 ink,
             )
@@ -974,7 +974,8 @@ impl ChatScene {
         } else {
             s.border(mark, 5, 2, if hot { INK } else { LINE });
         }
-        s.with_clip(r, |s| draw(s, r.x + 28, r.y + 3, item.label, 15, INK));
+        let y = r.y + centred(15, r.height);
+        s.with_clip(r, |s| draw(s, r.x + 28, y, item.label, 15, INK));
         if focus {
             s.border(mark, 5, 2, INK);
         }
@@ -989,7 +990,7 @@ impl ChatScene {
         let caret = caret_x(&dots, 14, at) as i32;
         let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
         let x = inner.x - (caret + 2 - inner.width as i32).max(0);
-        let y = r.y + (r.height as i32 - 18) / 2;
+        let y = r.y + in_input(14, r.height);
         s.with_clip(inner, |s| {
             draw(s, x, y, &dots, 14, INK);
             if focus {
@@ -1024,7 +1025,8 @@ impl ChatScene {
                     "Hidden while sharing your screen.",
                     "Während der Bildschirmfreigabe verborgen."
                 );
-                draw(s, r.x + 16, r.y + 12, hidden, 13, DIM);
+                let y = r.y + 10 + centred(13, LINE_HEIGHT);
+                draw(s, r.x + 16, y, hidden, 13, DIM);
                 return;
             };
             let per = per_line(r.width.saturating_sub(32));
@@ -1078,7 +1080,7 @@ fn device_row(p: &mut Pane, i: usize, d: &Device) {
     };
     p.decor.push(Decor::Text(
         p.x + 20,
-        p.y + 12,
+        p.y + 13,
         text,
         d.label.clone().into(),
         Face::new(14, 600),
@@ -1086,7 +1088,7 @@ fn device_row(p: &mut Pane, i: usize, d: &Device) {
     ));
     p.decor.push(Decor::Text(
         p.x + 20,
-        p.y + 32,
+        p.y + 33,
         text,
         device_detail(d).into(),
         Face::regular(13),

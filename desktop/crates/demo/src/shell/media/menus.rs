@@ -6,7 +6,7 @@ use super::*;
 use stellarr_client::voice::{Controller, Source, profile};
 use stellarr_ui::{
     icons::draw as icon,
-    text::{Face, line_count},
+    text::{Face, centred, centred_in, line_count},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -510,13 +510,15 @@ impl ChatScene {
                 let end = r.x + r.width as i32;
                 match row {
                     Row::Head(title, summary) => {
-                        crate::view::label_face(s, r.x + 8, r.y + 7, end - 8, title, head, INK);
+                        let (above, under) = if head.size() == 14 { (7, 26) } else { (8, 28) };
+                        let y = r.y + above;
+                        crate::view::label_face(s, r.x + 8, y, end - 8, title, head, INK);
                         let summary = super::dock::ellipsize(summary, 12, r.width - 16);
-                        label(s, r.x + 8, r.y + 25, end - 8, &summary, 12, DIM);
+                        label(s, r.x + 8, r.y + under, end - 8, &summary, 12, DIM);
                     }
                     Row::Caption(text) => {
                         let face = Face::new(11, 600);
-                        crate::view::label_face(s, r.x + 8, r.y + 8, end - 8, text, face, DIM)
+                        crate::view::label_face(s, r.x + 8, r.y + 9, end - 8, text, face, DIM)
                     }
                     Row::Hint(text) => {
                         for (i, line) in wrap(text, 12, r.width.saturating_sub(16)).enumerate() {
@@ -540,7 +542,7 @@ impl ChatScene {
                         crate::view::label_face(
                             s,
                             r.x + 8,
-                            mid(17),
+                            r.y + centred(13, r.height),
                             end - 34 - detail_w as i32,
                             text,
                             Face::new(13, if *on { 550 } else { 400 }),
@@ -549,7 +551,7 @@ impl ChatScene {
                         label(
                             s,
                             end - 30 - detail_w as i32,
-                            mid(15),
+                            r.y + centred(11, r.height),
                             end - 26,
                             detail,
                             11,
@@ -570,7 +572,7 @@ impl ChatScene {
                         label(
                             s,
                             r.x + 33,
-                            mid(17),
+                            r.y + centred(13, r.height),
                             end - 8,
                             text,
                             13,
@@ -586,7 +588,8 @@ impl ChatScene {
                         icon(s, glyph, r.x + 12, mid(18), 18, ink);
                         // `.vc-mobile-action` is 12 px.
                         let text = super::dock::ellipsize(text, 12, r.width.saturating_sub(48));
-                        label(s, r.x + 40, mid(16), end - 8, &text, 12, ink);
+                        let y = r.y + centred_in(12, 12 * 125, r.height);
+                        label(s, r.x + 40, y, end - 8, &text, 12, ink);
                         if focused(Call::More(*id)) {
                             s.border(r, 10, 1, LILAC);
                         }

@@ -2,7 +2,7 @@
 //! right, as the web client lays it out; on a phone-sized window the
 //! categories are a row over one card to a row.
 use super::*;
-use stellarr_ui::text::line_count;
+use stellarr_ui::text::{centred, in_input, line_count};
 
 mod access;
 
@@ -1081,7 +1081,7 @@ impl ChatScene {
             icon(s, "search", r.x + 10, r.y + 11, 14, DIM);
             let inner = Rect::new(r.x + 32, r.y, r.width.saturating_sub(40), r.height);
             s.with_clip(inner, |s| {
-                let y = r.y + 9;
+                let y = r.y + in_input(14, r.height);
                 if p.query.body.is_empty() && p.preedit.is_empty() {
                     draw(s, inner.x, y, web!("activities.search"), 14, DIM);
                 } else {
@@ -1091,7 +1091,7 @@ impl ChatScene {
                     let x = inner.x - (caret + 2).saturating_sub(inner.width) as i32;
                     draw(s, x, y, &format!("{before}{}{after}", p.preedit), 14, INK);
                     if p.focus == Some(Target::Search) {
-                        s.fill(Rect::new(x + caret as i32, y, 1, 17), INK)
+                        s.fill(Rect::new(x + caret as i32, y, 1, 18), INK)
                     }
                 }
             });
@@ -1112,9 +1112,9 @@ impl ChatScene {
         } else {
             group_name(tabs.get(p.group).copied().unwrap_or("all"))
         };
-        view::label(s, mx, head_y, l.close.x - 8, heading, 20, INK);
+        view::label(s, mx, head_y + 1, l.close.x - 8, heading, 20, INK);
         for (i, line) in l.hint.iter().enumerate() {
-            draw(s, mx, l.hint_y + i as i32 * 19, line, 13, BODY);
+            draw(s, mx, l.hint_y + 1 + i as i32 * 19, line, 13, BODY);
         }
         if lit(Target::Close) && self.pointer.is_none_or(|(x, y)| l.sheet.contains(x, y)) {
             s.rounded(l.close, 8, OVER)
@@ -1164,7 +1164,7 @@ impl ChatScene {
             view::label(
                 s,
                 r.x + 12,
-                r.y + (r.height as i32 - 18) / 2,
+                r.y + centred(14, r.height),
                 r.x + r.width as i32 - 20 - cw as i32,
                 group_name(key),
                 14,
@@ -1173,7 +1173,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + r.width as i32 - 12 - cw as i32,
-                r.y + (r.height as i32 - 16) / 2,
+                r.y + centred(12, r.height),
                 &count,
                 12,
                 DIM,
@@ -1198,7 +1198,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + 12,
-                r.y + 8,
+                r.y + centred(13, r.height),
                 label,
                 13,
                 if primary { ON_BRAND } else { INK },
@@ -1213,7 +1213,7 @@ impl ChatScene {
             view::label(
                 s,
                 r.x + 42,
-                r.y + 12,
+                r.y + 13,
                 end,
                 web!("activities.serverDown"),
                 13,
@@ -1236,7 +1236,7 @@ impl ChatScene {
                     language::worker_message(f.reason)
                 )
             };
-            view::label(s, r.x + 42, r.y + 31, end, &detail, 13, BODY);
+            view::label(s, r.x + 42, r.y + 32, end, &detail, 13, BODY);
             button(s, b, web!("activities.retryNow"), false, lit(Target::Retry));
             if p.focus == Some(Target::Retry) {
                 s.border(b, 8, 2, BRAND)
@@ -1245,7 +1245,7 @@ impl ChatScene {
         if let Some(t) = &l.top {
             let mut y = t.rect.y;
             if let Some(c) = t.caption {
-                draw(s, t.rect.x, y + 2, c, 12, DIM);
+                draw(s, t.rect.x, y + 3, c, 12, DIM);
                 y += 24;
             }
             let row = Rect::new(
@@ -1268,8 +1268,8 @@ impl ChatScene {
             } else {
                 end
             };
-            view::label(s, row.x + 59, row.y + 11, end, &t.name, 15, INK);
-            view::label(s, row.x + 59, row.y + 31, end, &t.detail, 13, BODY);
+            view::label(s, row.x + 59, row.y + 12, end, &t.name, 15, INK);
+            view::label(s, row.x + 59, row.y + 32, end, &t.detail, 13, BODY);
             for (target, r, label, primary) in &t.buttons {
                 button(s, *r, label, *primary, lit(*target));
                 if p.focus == Some(*target) {
@@ -1279,9 +1279,9 @@ impl ChatScene {
             if let Some(n) = &t.note {
                 let nw = width(n, 12);
                 let (nx, ny) = if t.buttons.is_empty() {
-                    (row.x + row.width as i32 - 12 - nw as i32, row.y + 21)
+                    (row.x + row.width as i32 - 12 - nw as i32, row.y + 22)
                 } else {
-                    (row.x + 59, row.y + row.height as i32 + 4)
+                    (row.x + 59, row.y + row.height as i32 + 5)
                 };
                 draw(
                     s,
@@ -1349,11 +1349,11 @@ impl ChatScene {
                 _ => web!("activities.emptyOther"),
             };
             for (i, line) in wrap(body, 13, r.width.min(480)).enumerate() {
-                center(s, r.y + 92 + i as i32 * 20, line, 13, BODY);
+                center(s, r.y + 93 + i as i32 * 20, line, 13, BODY);
             }
             if let Some(o) = &library.owner {
                 let text = format!("{}   ·   {}", web!("activities.owner"), o.name);
-                center(s, r.y + 160, &text, 12, DIM);
+                center(s, r.y + 161, &text, 12, DIM);
             }
         }
         if let Some((r, b)) = l.nomatch {
@@ -1375,7 +1375,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + (r.width.saturating_sub(width(&text, 15)) / 2) as i32,
-                r.y + 44,
+                r.y + 45,
                 &text,
                 15,
                 INK,
@@ -1393,7 +1393,7 @@ impl ChatScene {
         }
         if let Some((r, lines)) = &l.note {
             for (i, line) in lines.iter().enumerate() {
-                draw(s, r.x, r.y + i as i32 * 17, line, 12, DIM);
+                draw(s, r.x, r.y + 1 + i as i32 * 17, line, 12, DIM);
             }
         }
     }
@@ -1437,7 +1437,7 @@ impl ChatScene {
             draw(
                 s,
                 art.x + (art.width.saturating_sub(width(&initials, 25)) / 2) as i32,
-                art.y + (art.height as i32 - 29) / 2,
+                art.y + centred(25, art.height),
                 &initials,
                 25,
                 if off { BODY } else { LIGHT },
@@ -1452,13 +1452,13 @@ impl ChatScene {
                 view::label(s, r.x + 56, y, end, &e.name, 15, text);
                 view::label(s, r.x + 56, y + 20, end, &author.name, 12, DIM);
             }
-            None => view::label(s, r.x + 56, y + 9, end, &e.name, 15, text),
+            None => view::label(s, r.x + 56, y + 8, end, &e.name, 15, text),
         }
         for (i, line) in c.description.iter().enumerate() {
             draw(
                 s,
                 r.x + 14,
-                y + 44 + i as i32 * 18,
+                y + 45 + i as i32 * 18,
                 line,
                 13,
                 if off { DIM } else { BODY },
@@ -1478,13 +1478,13 @@ impl ChatScene {
                 icon(s, "users", x, rect.y + 6, 13, color);
                 x += 18;
             }
-            draw(s, x, rect.y + 5, label, 12, color);
+            draw(s, x, rect.y + centred(12, rect.height), label, 12, color);
             if *pill == Pill::Solo && p.focus == Some(Target::Solo(c.index)) {
                 s.border(*rect, 12, 2, BRAND)
             }
         }
         if let Some((x, y, word)) = c.category {
-            view::label(s, x + 2, y + 5, end, word, 12, DIM);
+            view::label(s, x + 2, y + centred(12, 24), end, word, 12, DIM);
         }
         if let Some((y, u)) = c.unsupported {
             view::label(s, r.x + 14, y, end, u, 12, BODY);

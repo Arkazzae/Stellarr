@@ -1,5 +1,6 @@
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::centred;
 
 fn tabs() -> [&'static str; 3] {
     [
@@ -198,7 +199,7 @@ impl Settings {
         draw(
             s,
             r.x + 22,
-            r.y + 24,
+            r.y + 25,
             tr!("Głos i obraz", "Voice and video", "Sprache und Video"),
             19,
             INK,
@@ -206,16 +207,16 @@ impl Settings {
         draw(
             s,
             r.x + 22,
-            r.y + 62,
+            r.y + 63,
             tr!("USTAWIENIA", "SETTINGS", "EINSTELLUNGEN"),
             12,
             DIM,
         );
         draw(s, x, r.y + 18, tabs()[self.tab], 23, INK);
-        label(s, x, r.y + 53, right - 40, help()[self.tab], 14, DIM);
+        label(s, x, r.y + 54, right - 40, help()[self.tab], 14, DIM);
         s.fill(Rect::new(x, r.y + 80, (right - x) as u32, 1), LINE);
         for (i, &id) in FIELDS[self.tab].iter().enumerate() {
-            let y = self.row(i) + 7;
+            let y = self.row(i) + centred(14, 34);
             if id >= 19 {
                 draw(s, x, y, web!("voice.device"), 14, BODY);
                 label(
@@ -269,7 +270,7 @@ impl Settings {
                 label(
                     s,
                     x + 179,
-                    self.row(8) + 8,
+                    self.row(8) + centred(13, 34),
                     right,
                     &v.probe_status(),
                     13,
@@ -279,7 +280,7 @@ impl Settings {
                 draw(
                     s,
                     x,
-                    self.row(8) + 8,
+                    self.row(8) + centred(13, 34),
                     tr!(
                         "Testy urządzeń są dostępne poza rozmową.",
                         "Leave the call to test devices.",
@@ -310,14 +311,14 @@ impl Settings {
             .iter()
             .enumerate()
             {
-                label(s, x, self.row(5) + i as i32 * 23, right, line, 14, DIM);
+                label(s, x, self.row(5) + 1 + i as i32 * 23, right, line, 14, DIM);
             }
         }
         let bottom = self.bottom();
         draw(
             s,
             r.x + 22,
-            bottom - 89,
+            bottom - 88,
             tr!("Ten komputer", "This computer", "Dieser Computer"),
             14,
             BODY,
@@ -325,7 +326,7 @@ impl Settings {
         draw(
             s,
             r.x + 22,
-            bottom - 65,
+            bottom - 64,
             tr!("Ustawienia i nazwy", "Settings and", "Einstellungen und"),
             13,
             DIM,
@@ -333,7 +334,7 @@ impl Settings {
         draw(
             s,
             r.x + 22,
-            bottom - 45,
+            bottom - 44,
             tr!("urządzeń", "device names", "Gerätenamen"),
             13,
             DIM,
@@ -342,7 +343,7 @@ impl Settings {
         label(
             s,
             x + 127,
-            bottom - 44,
+            bottom - 52 + centred(13, 36),
             right - 153,
             v.save_notice,
             13,
@@ -379,7 +380,7 @@ impl Settings {
                     18,
                     color,
                 );
-                draw(s, b.x + 39, b.y + 10, name, 15, color);
+                draw(s, b.x + 39, b.y + centred(15, b.height), name, 15, color);
                 continue;
             }
             let primary = matches!(c, Tune(17, _));
@@ -391,7 +392,7 @@ impl Settings {
             draw(
                 s,
                 b.x + offset as i32,
-                b.y + 8,
+                b.y + centred(14, b.height),
                 name,
                 14,
                 if primary { ON_BRAND } else { INK },

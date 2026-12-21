@@ -5,7 +5,7 @@ use super::*;
 use stellarr_client::chat_ops::admin::{Account, Panel, Request, assets::Picture};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 
 /// The API's limits in UTF-16 units, the unit the web's fields count in.
 const LIMITS: [usize; 3] = [64, 32, 2000];
@@ -498,7 +498,7 @@ impl ChatScene {
         let text = text_rect(Target::Field(2), area);
         let bio = self.appearance.profile.fields[2].body.trim();
         if bio.is_empty() {
-            draw(s, text.x, text.y, web!("account.emptyBio"), 14, DIM);
+            draw(s, text.x, text.y + 1, web!("account.emptyBio"), 14, DIM);
             return;
         }
         let lines = self.card_bio(text.width);
@@ -697,7 +697,7 @@ impl ChatScene {
             let end = p.end() - 20;
             p.decor.push(Decor::Text(
                 p.x + 20,
-                p.y + 22,
+                p.y + centred(14, 60),
                 end,
                 text.into(),
                 Face::regular(14),
@@ -747,7 +747,7 @@ impl ChatScene {
         let tx = x + 102;
         p.decor.push(Decor::Text(
             tx,
-            top + 124,
+            top + 125,
             end - 16,
             a.display_name.clone().into(),
             Face::new(18, 650),
@@ -761,7 +761,7 @@ impl ChatScene {
         };
         p.decor.push(Decor::Text(
             tx,
-            top + 150,
+            top + 151,
             end - 16,
             handle.into(),
             Face::regular(13),
@@ -833,13 +833,13 @@ impl ChatScene {
             let (ty, dy, control) = if two {
                 let cx = ix + lw as i32 + 28;
                 (
-                    row + 28,
-                    row + 52,
+                    row + 27,
+                    row + 51,
                     Rect::new(cx, row + 16, iw.saturating_sub(lw + 28), height),
                 )
             } else {
                 let cy = row + 52 + (19 * lines) as i32;
-                (row + 17, row + 40, Rect::new(ix, cy, iw, height))
+                (row + 18, row + 40, Rect::new(ix, cy, iw, height))
             };
             p.decor.push(Decor::Text(
                 ix,
@@ -926,7 +926,7 @@ impl ChatScene {
                 "",
             );
         }
-        let foot = r.y + (TOOLS + AREA) as i32 + 5;
+        let foot = r.y + (TOOLS + AREA) as i32 + centred(11, FOOT);
         // `.pf-bio-meta` is 11 px; its count is tabular.
         let count = format!("{}/{}", units(&pr.fields[2].body), LIMITS[2]);
         let digits = Face::regular(11).tabular();
@@ -950,7 +950,7 @@ impl ChatScene {
         if p.saved {
             icon(s, "tick", bar.x + 18, bar.y + 15, 16, MINT);
             let saved = web!("common.saved");
-            Face::new(14, 600).draw(s, bar.x + 41, bar.y + 14, saved, MINT);
+            Face::new(14, 600).draw(s, bar.x + 41, bar.y + 15, saved, MINT);
             return;
         }
         let end = l
@@ -973,13 +973,13 @@ impl ChatScene {
         view::label_face(
             s,
             bar.x + 18,
-            bar.y + 11,
+            bar.y + 12,
             end,
             title,
             Face::new(14, 600),
             if p.blocked { RED } else { INK },
         );
-        view::label(s, bar.x + 18, bar.y + 31, end, detail, 13, DIM);
+        view::label(s, bar.x + 18, bar.y + 32, end, detail, 13, DIM);
     }
     /// Paints the pane's own controls; false leaves the item to the shared look.
     pub(super) fn paint_profile_item(&self, s: &mut Surface, item: &Item, hot: bool) -> bool {
@@ -1058,7 +1058,7 @@ impl ChatScene {
                         let text_w = face.width(item.label) as i32;
                         let cx = r.x + (r.width as i32 - text_w - 26) / 2;
                         icon(s, "camera", cx, r.y + 51, 18, WHITE);
-                        face.draw(s, cx + 26, r.y + 52, item.label, WHITE);
+                        face.draw(s, cx + 26, r.y + centred(13, r.height), item.label, WHITE);
                     }
                     s.outside_top_corners(r, 12, PANEL);
                     s.with_clip(r, |s| {
@@ -1101,7 +1101,7 @@ impl ChatScene {
                 face.draw(
                     s,
                     r.x + (r.width.saturating_sub(w) / 2) as i32,
-                    r.y + 8,
+                    r.y + centred(13, r.height),
                     item.label,
                     INK,
                 );
@@ -1124,7 +1124,7 @@ impl ChatScene {
                 button_face().draw(
                     s,
                     r.x + (r.width.saturating_sub(w) / 2) as i32,
-                    r.y + (r.height as i32 - 17) / 2,
+                    r.y + centred(button_face().size(), r.height),
                     label,
                     if primary { ON_BRAND } else { INK },
                 );

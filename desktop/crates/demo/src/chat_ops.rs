@@ -28,6 +28,7 @@ use stellarr_client::{
     chat_ops::{Op, ResultView},
     new_message_id,
 };
+use stellarr_ui::text::centred;
 
 impl Row {
     pub(super) fn wire(&self) -> Option<&Arc<Wire>> {
@@ -1594,7 +1595,7 @@ impl ChatScene {
                 draw(
                     s,
                     x + 8,
-                    r.y + 17,
+                    r.y + 18,
                     tr!(
                         "Transfer pliku…",
                         "Transferring file…",
@@ -1607,7 +1608,7 @@ impl ChatScene {
                 draw(
                     s,
                     button.x + 10,
-                    button.y + 9,
+                    button.y + centred(15, button.height),
                     tr!(
                         "Anuluj transfer   ·   Esc",
                         "Cancel transfer   ·   Esc",
@@ -1618,7 +1619,7 @@ impl ChatScene {
                 );
                 return;
             }
-            draw(s, x + 8, r.y + 17, &t.title, 18, INK);
+            draw(s, x + 8, r.y + 18, &t.title, 18, INK);
             if !t.hint.is_empty() {
                 s.rounded(Rect::new(x, r.y + 54, w, 40), 8, ROOM);
                 if t.edit.body.is_empty() {
@@ -1627,7 +1628,7 @@ impl ChatScene {
                     let caret = caret_x(&t.edit.body, 15, t.edit.caret);
                     let left = x + 10 - caret.saturating_sub(w.saturating_sub(26)) as i32;
                     draw(s, left, r.y + 65, &t.edit.body, 15, INK);
-                    s.fill(Rect::new(left + caret as i32, r.y + 64, 1, 20), LILAC)
+                    s.fill(Rect::new(left + caret as i32, r.y + 65, 1, 19), LILAC)
                 }
             }
             let start = t
@@ -1659,7 +1660,7 @@ impl ChatScene {
                 draw(
                     s,
                     x + offset,
-                    y + 9,
+                    y + centred(15, 36),
                     name,
                     15,
                     if active { ON_BRAND } else { BODY },
@@ -1686,7 +1687,7 @@ impl ChatScene {
             draw(
                 s,
                 x + 8,
-                r.y + r.height as i32 - 32,
+                r.y + r.height as i32 - 31,
                 &hint,
                 13,
                 if t.error.is_empty() {
@@ -1719,7 +1720,7 @@ impl ChatScene {
                 draw(
                     s,
                     x,
-                    y,
+                    y + 1,
                     tr!(
                         "Przypięta wiadomość",
                         "Pinned message",

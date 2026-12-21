@@ -2,6 +2,7 @@
 use super::*;
 use crate::view::label;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::centred;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Hit {
@@ -414,7 +415,7 @@ impl ChatScene {
         label(
             s,
             x,
-            r.y + 13,
+            r.y + 6 + centred(17, 34),
             right - 96,
             tr!("Tablica dźwięków", "Soundboard", "Soundboard"),
             17,
@@ -425,7 +426,7 @@ impl ChatScene {
         draw(
             s,
             right - 44,
-            l.volume.y + 7,
+            l.volume.y + centred(14, l.volume.height),
             &format!("{level}%"),
             14,
             BODY,
@@ -449,7 +450,7 @@ impl ChatScene {
                     label(
                         s,
                         rect.x + 33,
-                        rect.y + 8,
+                        rect.y + centred(14, rect.height),
                         right - 10,
                         text,
                         14,
@@ -507,7 +508,12 @@ impl ChatScene {
                     label(
                         s,
                         left,
-                        rect.y + if small { 10 } else { rect.height as i32 - 30 },
+                        rect.y
+                            + if small {
+                                centred(14, rect.height)
+                            } else {
+                                rect.height as i32 - 30
+                            },
                         end,
                         &sound.name,
                         14,
@@ -534,7 +540,7 @@ impl ChatScene {
                     label(
                         s,
                         rect.x + 32,
-                        rect.y + 8,
+                        rect.y + centred(14, rect.height),
                         rect.x + rect.width as i32 - 8,
                         manage_label(b),
                         14,
@@ -554,7 +560,7 @@ impl ChatScene {
                     draw(
                         s,
                         mid - width(name, 14) as i32 / 2,
-                        rect.y + 8,
+                        rect.y + centred(14, rect.height),
                         name,
                         14,
                         if hit == Stop { LILAC } else { BODY },
@@ -567,7 +573,7 @@ impl ChatScene {
         }
         if let Some((r, lines)) = &l.note {
             for (i, line) in lines.iter().enumerate() {
-                let y = r.y + (i as u32 * NOTE_LEADING) as i32;
+                let y = r.y + 1 + (i as u32 * NOTE_LEADING) as i32;
                 label(s, r.x, y, r.x + r.width as i32, line, 13, BODY);
             }
         }
@@ -602,7 +608,7 @@ impl ChatScene {
         label(
             s,
             l.status.x,
-            l.status.y,
+            l.status.y + centred(13, l.status.height),
             l.status.x + l.status.width as i32,
             &status,
             13,

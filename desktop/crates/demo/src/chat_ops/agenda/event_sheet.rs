@@ -9,6 +9,7 @@ use stellarr_client::chat_ops::agenda::{
     clock::{self, Date, TimeZone, Timestamp},
     events::{Draft as Data, Editor, Version},
 };
+use stellarr_ui::text::{centred, in_input};
 
 pub(in crate::chat_ops) const REPEATS: [&str; 4] = ["none", "weekly", "biweekly", "monthly"];
 const MAX_NAME: usize = 100;
@@ -500,7 +501,7 @@ fn input_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool, placeholder: &s
     s.border(r, 10, 1, if focused { LILAC } else { LINE });
     let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
     s.with_clip(inner, |s| {
-        let y = r.y + (r.height as i32 - 18) / 2;
+        let y = r.y + in_input(14, r.height);
         let caret = caret_x(&d.body, 14, d.caret);
         let left = inner.x
             - if focused {
@@ -564,7 +565,7 @@ fn select_box(s: &mut Surface, r: Rect, text: &str, icon: &str, focused: bool) {
     s.border(r, 10, 1, if focused { LILAC } else { LINE });
     let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(44), r.height);
     s.with_clip(inner, |s| {
-        draw(s, inner.x, r.y + (r.height as i32 - 18) / 2, text, 14, INK)
+        draw(s, inner.x, r.y + centred(14, r.height), text, 14, INK)
     });
     stellarr_ui::icons::draw(
         s,
@@ -595,12 +596,14 @@ impl ChatScene {
             texts.push((x, y, s, size, c))
         };
         let lines = |texts: &mut Vec<_>, y: &mut i32, s: &str, size: u32, c: Color| {
+            // `.hint` is 12.5 px, whose baseline is a pixel under the one of 12.
+            let lead = if size == 12 { 2 } else { 1 };
             for line in wrap(s, size, inner.max(1)) {
-                texts.push((0, *y, line.to_owned(), size, c));
+                texts.push((0, *y + lead, line.to_owned(), size, c));
                 *y += LINE_H;
             }
         };
-        text(&mut texts, 0, y, t.title.clone(), 20, INK);
+        text(&mut texts, 0, y + 1, t.title.clone(), 20, INK);
         y += 30;
         let server = self
             .shell
@@ -685,7 +688,7 @@ impl ChatScene {
         text(
             &mut texts,
             times_x + field_w as i32 + 8,
-            times_y + 12,
+            times_y + centred(13, INPUT),
             web!("composer.event.until").into(),
             13,
             DIM,
@@ -901,8 +904,8 @@ impl ChatScene {
                         };
                         let text = Rect::new(r.x + 38, r.y, r.width.saturating_sub(46), r.height);
                         s.with_clip(text, |s| {
-                            draw(s, text.x, r.y + 10, title, 14, INK);
-                            draw(s, text.x, r.y + 30, detail, 12, DIM);
+                            draw(s, text.x, r.y + 8, title, 14, INK);
+                            draw(s, text.x, r.y + 33, detail, 12, DIM);
                         });
                     }
                     Field::Channel => select_box(s, *r, &sheet.channel_name(), "caret", focused),

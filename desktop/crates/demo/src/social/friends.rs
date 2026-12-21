@@ -111,7 +111,7 @@ pub(super) fn button_face(
     view::label_face(
         s,
         x.max(r.x + 6),
-        r.y + (r.height as i32 - 18) / 2,
+        r.y + centred(face.size(), r.height),
         r.x + r.width as i32 - 6,
         text,
         face,
@@ -141,7 +141,7 @@ pub(super) fn field(
         )
     }
     let x = r.x + if glyph { 32 } else { 12 };
-    let y = r.y + (r.height as i32 - 19) / 2;
+    let y = r.y + in_input(size, r.height);
     let right = r.x + r.width as i32 - 8;
     let at = caret_x(&d.body, size, d.caret) as i32;
     let start = x - (x + at + 4 - right).max(0);
@@ -154,7 +154,7 @@ pub(super) fn field(
                 draw(s, start, y, &d.body, size, INK)
             }
             if focused {
-                s.fill(Rect::new(start + at, y, 1, 19), LILAC)
+                s.fill(Rect::new(start + at, y, 1, size + 4), LILAC)
             }
         },
     );
@@ -479,7 +479,7 @@ impl ChatScene {
         view::label_face(
             s,
             left + 30,
-            y - 3,
+            y - 2,
             end - 64,
             web!("friends.title"),
             Face::new(16, 550),
@@ -488,7 +488,7 @@ impl ChatScene {
         let (ix, iend) = self.inner();
         let top = self.body_top();
         if p.home.tab == Tab::Add {
-            label(s, ix, top - 2, iend, web!("friends.addFriend"), 16, INK);
+            label(s, ix, top, iend, web!("friends.addFriend"), 16, INK);
             for (i, line) in wrap(
                 web!("friends.addHelp"),
                 14,
@@ -501,7 +501,7 @@ impl ChatScene {
             if let Some((answer, who)) = &p.friends.answer {
                 let text = invite_text(*answer, who);
                 let ok = *answer == Invite::Sent;
-                let mut y = self.add_form().2 + 12;
+                let mut y = self.add_form().2 + 13;
                 for line in wrap(&text, 14, (iend - ix).clamp(0, 620) as u32) {
                     draw(s, ix, y, line, 14, if ok { MINT } else { RED });
                     y += 21;
@@ -536,8 +536,8 @@ impl ChatScene {
                 color,
             )
         };
-        center(s, y, title, 16, BODY);
-        y += 28;
+        center(s, y + 2, title, 16, BODY);
+        y += 29;
         for line in lines {
             center(s, y, line, 14, DIM);
             y += 21;
@@ -604,7 +604,9 @@ impl ChatScene {
                     r.x
                 };
                 s.with_clip(r, |s| {
-                    let ty = r.y + (r.height as i32 - 18) / 2;
+                    // The header's line leaves it 51 px, which puts what it
+                    // centres half a pixel higher.
+                    let ty = r.y + centred(13, r.height - 1);
                     let face = tab_face(on);
                     face.draw(s, x + 12, ty, t, if on || hot { INK } else { BODY });
                     let n = p.badge() as u64;
@@ -660,7 +662,7 @@ impl ChatScene {
             Button::Invite => {
                 s.rounded(r, 8, if hot { LILAC } else { BRAND });
                 icon(s, "userAdd", r.x + 12, r.y + 8, 15, ON_BRAND);
-                Face::new(13, 600).draw(s, r.x + 35, r.y + 7, t, ON_BRAND);
+                Face::new(13, 600).draw(s, r.x + 35, r.y + centred(13, r.height), t, ON_BRAND);
             }
             Button::ClearSearch => button_face(s, r, t, OVER, hot, Face::new(13, 600)),
             Button::Profile(id) => {
@@ -761,11 +763,11 @@ impl ChatScene {
         let name = Face::new(14, 500);
         let name_w = (name.width(&u.display_name) as i32).min((right - x) * 3 / 5);
         let ink = if offline { BODY } else { INK };
-        view::label_face(s, x, r.y + 3, x + name_w, &u.display_name, name, ink);
+        view::label_face(s, x, r.y + 4, x + name_w, &u.display_name, name, ink);
         label(
             s,
             x + name_w + 8,
-            r.y + 4,
+            r.y + 5,
             right,
             &format!("@{}", u.username),
             13,
@@ -801,7 +803,7 @@ impl ChatScene {
             }
             Kind::Friend(_) => state.unwrap_or_else(|| custom(u).unwrap_or(presence(u)).to_owned()),
         };
-        label(s, x, r.y + 23, right, &state, 12, DIM);
+        label(s, x, r.y + 24, right, &state, 12, DIM);
     }
 }
 

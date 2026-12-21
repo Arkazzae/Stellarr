@@ -18,6 +18,7 @@ use stellarr_client::chat_ops::agenda::{
 };
 use stellarr_client::live::Queued;
 use stellarr_client::social::State;
+use stellarr_ui::text::centred;
 
 /// Which of the author's messages a list shows, as the web's dialog keeps
 /// to the place it opened from.
@@ -527,7 +528,7 @@ impl ChatScene {
                 head.push(Spot::Tab(i == 1));
             }
             let area = top + (inbox::HEAD + inbox::TABS) as i32;
-            summary = (x + 14, area + 10, q.summary());
+            summary = (x + 14, area + 11, q.summary());
             body_top = area + 32;
         } else {
             let narrow = g.w < 768;
@@ -543,8 +544,8 @@ impl ChatScene {
             };
             x = (g.w as i32 - w as i32) / 2;
             top = 0;
-            title = Some((x + 20, 20));
-            summary = (x + 20, 47, q.summary());
+            title = Some((x + 20, 21));
+            summary = (x + 20, 48, q.summary());
             let close = Rect::new(x + w as i32 - 52, 16, 32, 32);
             spots.push((Spot::Close, close));
             head.push(Spot::Close);
@@ -559,7 +560,7 @@ impl ChatScene {
             w.saturating_sub(40).max(1),
         ) {
             if !line.is_empty() {
-                error.push((y, line.to_owned()));
+                error.push((y + 1, line.to_owned()));
                 y += 18;
             }
         }
@@ -580,7 +581,7 @@ impl ChatScene {
         } else if q.rows.is_empty() {
             y += 8;
             for line in wrap(web!("scheduled.empty"), 13, w.saturating_sub(40).max(1)) {
-                empty.push((x + 20, y, line.to_owned()));
+                empty.push((x + 20, y + 1, line.to_owned()));
                 y += 18;
             }
             y += 24;
@@ -784,13 +785,13 @@ impl ChatScene {
         let mut y = 22;
         let mut title = vec![];
         for line in wrap(web!("scheduled.deleteTitle"), 16, inner) {
-            title.push((y, line.to_owned()));
+            title.push((y + 2, line.to_owned()));
             y += 24;
         }
         y += 4;
         let mut about = vec![];
         for line in wrap(web!("scheduled.deleteDescription"), 14, inner) {
-            about.push((y, line.to_owned()));
+            about.push((y + 1, line.to_owned()));
             y += 21;
         }
         y += 12;
@@ -808,14 +809,14 @@ impl ChatScene {
             } else {
                 (*line).to_owned()
             };
-            words.push((y + 40 + n as i32 * 19, line));
+            words.push((y + 41 + n as i32 * 19, line));
         }
         let subject = Rect::new(x + 24, y, inner, 40 + words.len() as u32 * 19 + 10);
         y += subject.height as i32 + 16;
         let mut error = vec![];
         if !busy {
             for line in wrap(&self.tools.error, 12, inner).filter(|l| !l.is_empty()) {
-                error.push((y, line.to_owned()));
+                error.push((y + 1, line.to_owned()));
                 y += 18;
             }
         }
@@ -917,7 +918,7 @@ impl ChatScene {
                 draw(
                     s,
                     f.x + 20,
-                    f.y + 11,
+                    f.y + 13,
                     &row.time,
                     13,
                     if row.failed { RED } else { INK },
@@ -967,7 +968,7 @@ impl ChatScene {
                             draw(
                                 s,
                                 r.x + 10,
-                                r.y + 6,
+                                r.y + centred(13, r.height),
                                 label,
                                 13,
                                 if over { INK } else { BODY },
@@ -1034,7 +1035,7 @@ impl ChatScene {
             s.border(r, 10, 1, LINE);
             crate::view::avatar(self, s, r.x + 12, r.y + 12, 20, &self.shell.me_id, None);
             let me = self.live.as_ref().map_or("", |l| l.me.as_str());
-            draw(s, r.x + 40, r.y + 13, me, 13, INK);
+            draw(s, r.x + 40, r.y + 12 + centred(13, 20), me, 13, INK);
             for (y, line) in &qn.words {
                 draw(s, r.x + 12, *y, line, 13, BODY);
             }

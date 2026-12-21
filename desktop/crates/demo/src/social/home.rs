@@ -153,7 +153,7 @@ fn badge(s: &mut Surface, right: i32, y: i32, n: u64) {
     let face = Face::new(11, 600).tabular();
     let w = face.width(&t).max(10) + 10;
     s.rounded(Rect::new(right - w as i32, y, w, 20), 10, BRAND);
-    face.draw(s, right - w as i32 + 5, y + 2, &t, ON_BRAND);
+    face.draw(s, right - w as i32 + 5, y + centred(11, 20), &t, ON_BRAND);
 }
 impl ChatScene {
     pub(super) fn side_width(&self) -> i32 {
@@ -195,8 +195,8 @@ impl ChatScene {
         self.social_avatar(s, r.x + 6, r.y + 6, 32, u);
         let right = r.x + r.width as i32 - 5;
         let name = Face::new(14, weight);
-        view::label_face(s, r.x + 49, r.y + 3, right, &u.display_name, name, INK);
-        label(s, r.x + 49, r.y + 23, right, detail, 12, DIM);
+        view::label_face(s, r.x + 49, r.y + 4, right, &u.display_name, name, INK);
+        label(s, r.x + 49, r.y + 24, right, detail, 12, DIM);
     }
     pub(super) fn home_controls(&self, out: &mut Controls) -> bool {
         let p = &self.social;
@@ -288,7 +288,7 @@ impl ChatScene {
                 draw(
                     s,
                     r.x + (46 - width(&initials, 16) as i32) / 2,
-                    r.y + 12,
+                    r.y + centred(16, r.height),
                     &initials,
                     16,
                     INK,
@@ -308,11 +308,11 @@ impl ChatScene {
                     icon(s, "search", r.x + 9, r.y + 8, 16, DIM)
                 }
                 let x = r.x + if search { 33 } else { 10 };
-                let y = r.y + if search { 6 } else { 10 };
                 let focused = p.home.find == (*b == Button::Find);
                 // `.dm-find input` and `.fr-find input` are 13 px, the add
                 // form's 14.
                 let size = if search { 13 } else { 14 };
+                let y = r.y + in_input(size, r.height);
                 let at = caret_x(&field.body, size, field.caret) as i32;
                 let start = x - (x + at + 12 - right).max(0);
                 s.with_clip(Rect::new(x, r.y, (right - x - 6) as u32, r.height), |s| {
@@ -335,7 +335,10 @@ impl ChatScene {
                         draw(s, start, y, &field.body, size, INK)
                     }
                     if focused {
-                        s.fill(Rect::new(start + at, y, 1, 19), LILAC)
+                        s.fill(
+                            Rect::new(start + at, y, 1, if search { 16 } else { 18 }),
+                            LILAC,
+                        )
                     }
                 });
                 if focused {
@@ -396,7 +399,8 @@ impl ChatScene {
             }
             _ if t == "users" => {
                 icon(s, "users", r.x + 10, r.y + 9, 20, color);
-                draw(s, r.x + 42, r.y + 9, web!("friends.title"), 13, INK);
+                let y = r.y + centred(13, r.height);
+                draw(s, r.x + 42, y, web!("friends.title"), 13, INK);
                 badge(s, right - 8, r.y + 9, p.badge() as u64);
             }
             _ if matches!(
@@ -437,7 +441,7 @@ impl ChatScene {
                 draw(
                     s,
                     r.x + (r.width as i32 - width(t, 13) as i32) / 2,
-                    r.y + (r.height as i32 - 18) / 2,
+                    r.y + centred(13, r.height),
                     t,
                     13,
                     color,
@@ -478,7 +482,7 @@ impl ChatScene {
             } else {
                 self.room_span().0 + 20
             };
-            label(s, x, h as i32 - 23, right - 10, msg, 13, LILAC)
+            label(s, x, h as i32 - 22, right - 10, msg, 13, LILAC)
         }
         self.draw_overlays(s);
         true

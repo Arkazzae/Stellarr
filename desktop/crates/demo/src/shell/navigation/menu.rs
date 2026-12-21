@@ -7,6 +7,7 @@ use stellarr_client::chat_ops::admin::{
     order::{Change, Target},
 };
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::centred;
 
 pub(in crate::shell) struct ChannelMenu {
     id: String,
@@ -500,7 +501,7 @@ impl ChatScene {
             view::label(
                 s,
                 row.x + 35,
-                mid - 9,
+                row.y + centred(14, row.height),
                 end,
                 &self.channel_item_label(item),
                 14,

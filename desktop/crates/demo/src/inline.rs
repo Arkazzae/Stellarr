@@ -465,6 +465,7 @@ impl Canvas<'_> {
     fn prose(&mut self, p: &Prose, revealed: &[bool]) {
         let Type { size, leading, .. } = self.style;
         let face = self.style.face();
+        let baseline = self.style.text() + stellarr_ui::text::baseline(size);
         for line in p.lines(face, self.column) {
             if self.visible() {
                 let offset = line.as_ptr() as usize - p.text.as_ptr() as usize;
@@ -478,7 +479,7 @@ impl Canvas<'_> {
                     let x = ((pen + 32) >> 6) as i32;
                     let w = (((pen + advance + 32) >> 6) as i32 - x) as u32;
                     let r = Rect::new(x, self.y, w, leading);
-                    let (start, y) = (pen, self.y);
+                    let (start, y) = (pen, self.y + self.style.text());
                     let draw = |s: &mut Surface, dx: i64, color| {
                         face.draw_run(s, start + 64 * dx, y, value, color)
                     };
@@ -503,8 +504,10 @@ impl Canvas<'_> {
                             if let Some(icon) = &run.icon {
                                 images::paint_icon(s, icon, r);
                             } else if st.italic {
+                                // Four bands of 6 px down to 8 under the baseline.
+                                let top = self.y + baseline - 16;
                                 for j in 0..4 {
-                                    s.with_clip(Rect::new(x - 2, self.y + j * 6, w + 6, 6), |s| {
+                                    s.with_clip(Rect::new(x - 2, top + j * 6, w + 6, 6), |s| {
                                         draw(s, 2 - i64::from(j), color)
                                     });
                                 }
@@ -515,10 +518,11 @@ impl Canvas<'_> {
                                 draw(s, 1, color)
                             }
                             if st.strike {
-                                s.fill(Rect::new(x, self.y + 10, w, 1), BODY)
+                                let up = 2 * size as i32 / 5;
+                                s.fill(Rect::new(x, self.y + baseline - up, w, 1), BODY)
                             }
                             if link {
-                                s.fill(Rect::new(x, self.y + size as i32 + 3, w, 1), color)
+                                s.fill(Rect::new(x, self.y + baseline + 1, w, 1), color)
                             }
                         }
                     }
@@ -560,11 +564,12 @@ impl Canvas<'_> {
             self.hit = Some(Hit::Copy(source.into()))
         }
         if let Some(s) = self.surface.as_deref_mut() {
+            let y = self.y + stellarr_ui::text::centred(14, header.height);
             s.fill(header, FIELD);
             view::label(
                 s,
                 self.x + 10,
-                self.y + 5,
+                y,
                 copy.x - 8,
                 if lang.is_empty() {
                     web!("composer.command.code.label")
@@ -574,7 +579,7 @@ impl Canvas<'_> {
                 14,
                 BODY,
             );
-            draw(s, copy.x + 5, self.y + 5, web!("common.copy"), 14, LILAC);
+            draw(s, copy.x + 5, y, web!("common.copy"), 14, LILAC);
         }
         self.y += 30;
         let max = self.column.saturating_sub(20);
@@ -607,7 +612,8 @@ impl Canvas<'_> {
                 if self.visible()
                     && let Some(s) = self.surface.as_deref_mut()
                 {
-                    self.style.face().draw(s, self.x, self.y, line, INK)
+                    let y = self.y + self.style.text();
+                    self.style.face().draw(s, self.x, y, line, INK)
                 }
                 self.y += self.style.leading as i32;
             }

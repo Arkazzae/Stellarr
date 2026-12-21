@@ -1,7 +1,7 @@
 use super::*;
 use stellarr_client::Member;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred_in};
 use view::{avatar, label, label_face};
 
 pub(super) fn demo_member(id: String, display_name: String, online: bool) -> Member {
@@ -236,14 +236,14 @@ impl ChatScene {
             Rect::new(r.x, top, r.width, g.h.saturating_sub(top as u32)),
             |s| {
                 if !mini && self.shell.members.is_empty() {
-                    draw(s, r.x + 20, top + 12, web!("roster.empty"), 13, DIM);
+                    draw(s, r.x + 20, top + 18, web!("roster.empty"), 13, DIM);
                 }
                 self.roster_layout(|i, row, title| {
                     let Some(i) = i else {
                         // `.group-caption`: 11 px at 600, 0.08 em apart.
                         Face::new(11, 600)
                             .tracking(80)
-                            .draw(s, row.x, row.y + 3, title, DIM);
+                            .draw(s, row.x, row.y + 1, title, DIM);
                         return;
                     };
                     let m = &self.shell.members[i];
@@ -266,7 +266,8 @@ impl ChatScene {
                     let right = more.map_or(g.w as i32 - 16, |b| b.x - 4);
                     let ink = if seated || online(m) { INK } else { DIM };
                     let name = Face::new(14, 500);
-                    label_face(s, row.x + 56, row.y + 12, right, &m.display_name, name, ink);
+                    let y = row.y + centred_in(14, 14 * 130, row.height);
+                    label_face(s, row.x + 56, y, right, &m.display_name, name, ink);
                     if let Some(b) = more {
                         let hot = self.focus.hovered == keys[1]
                             || self.focus.focused == keys[1]

@@ -21,6 +21,7 @@ use drafts::Parked;
 use home::{Home, Tab};
 use stellarr_client::encryption::{Backup, NO_KEPT_KEY, Verification};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
+use stellarr_ui::text::{centred, centred_in, in_input};
 use view::label;
 
 #[derive(Default)]
@@ -1897,22 +1898,16 @@ impl ChatScene {
                         if let Some(user) = user {
                             view::avatar(self, s, x, y + 2, 36, user, None)
                         }
-                        label(
-                            s,
-                            x + 48,
-                            y,
-                            end,
-                            text,
-                            if user.is_some() { 13 } else { 15 },
-                            *color,
-                        )
+                        let size = if user.is_some() { 13 } else { 15 };
+                        let line = y + centred_in(size, 2200, 22);
+                        label(s, x + 48, line, end, text, size, *color)
                     }
                 }
                 if lines.is_empty() {
                     draw(
                         s,
                         x,
-                        room::TOP + 10,
+                        room::TOP + 11,
                         tr!("Brak wiadomości", "No messages", "Keine Nachrichten"),
                         15,
                         DIM,
@@ -1943,7 +1938,7 @@ impl ChatScene {
         label(
             s,
             x,
-            bottom - 18,
+            bottom - 17,
             end,
             // An open card says its own errors.
             if p.security.is_some() {
@@ -2029,7 +2024,15 @@ impl ChatScene {
                 s.rounded(r, 6, if hovered { LINE } else { FIELD });
                 let file = p.files[i].file_name().unwrap_or_default().to_string_lossy();
                 let right = r.x + r.width as i32;
-                label(s, r.x + 6, r.y + 1, right - 21, &file, 12, INK);
+                label(
+                    s,
+                    r.x + 6,
+                    r.y + centred(12, r.height),
+                    right - 21,
+                    &file,
+                    12,
+                    INK,
+                );
                 stellarr_ui::icons::draw(s, "x", right - 18, r.y + 3, 14, LILAC);
                 continue;
             }
@@ -2081,12 +2084,13 @@ impl ChatScene {
                 };
                 let offset = caret_x(&value, 15, at) as i32;
                 let start = r.x + 9 - (offset + 22 - r.width as i32).max(0);
+                let y = r.y + in_input(15, r.height);
                 s.with_clip(r, |s| {
                     if field.body.is_empty() {
                         label(
                             s,
                             start,
-                            bottom + 25,
+                            y,
                             r.x + r.width as i32 - 5,
                             if p.conversation.is_some() {
                                 web!("composer.commands.group.message")
@@ -2097,14 +2101,14 @@ impl ChatScene {
                             DIM,
                         )
                     }
-                    draw(s, start, bottom + 25, &value, 15, INK);
-                    s.fill(Rect::new(start + offset, bottom + 25, 1, 21), INK)
+                    draw(s, start, y, &value, 15, INK);
+                    s.fill(Rect::new(start + offset, y, 1, 19), INK)
                 })
             } else {
                 draw(
                     s,
                     r.x + (r.width as i32 - width(text, 13) as i32) / 2,
-                    r.y + (r.height as i32 - 18) / 2,
+                    r.y + centred(13, r.height),
                     text,
                     13,
                     if p.pending { DIM } else { INK },

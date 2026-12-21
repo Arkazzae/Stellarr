@@ -2,7 +2,7 @@ use super::tiles::StageLayout;
 use super::*;
 use stellarr_client::voice::Controller;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred, centred_in};
 
 pub(super) type Button = (Control, Rect, &'static str);
 
@@ -179,7 +179,15 @@ impl ChatScene {
         // `.room-header h2`: 16 px at 550.
         let face = Face::new(16, 550);
         let title = fit_face(&title, face, (right - r.x - 44).max(0) as u32);
-        crate::view::label_face(s, r.x + 40, r.y + 11, right - 4, &title, face, INK);
+        crate::view::label_face(
+            s,
+            r.x + 40,
+            r.y + centred_in(16, 16 * 140, 44),
+            right - 4,
+            &title,
+            face,
+            INK,
+        );
         self.paint_tiles(s, v, &layout, &buttons);
         let mut hint = if v.preview_only() {
             tr!(
@@ -259,7 +267,7 @@ impl ChatScene {
                 label(
                     s,
                     b.x + 9,
-                    b.y + 6,
+                    b.y + centred(13, b.height),
                     b.x + 53,
                     &format!("{level}%"),
                     13,
@@ -289,7 +297,7 @@ impl ChatScene {
         label(
             s,
             r.x + (r.width.saturating_sub(width(&hint, 12)) / 2) as i32,
-            top,
+            top + 1,
             r.x + r.width as i32 - 5,
             &hint,
             12,

@@ -3,7 +3,7 @@
 //! A refusal keeps the editor open with the text intact, and the composer's
 //! own draft is never touched.
 use super::*;
-use stellarr_ui::text::{draw_weighted, weighted_width};
+use stellarr_ui::text::{centred, draw_weighted, weighted_width};
 
 /// The field's lines, as the composer's.
 const ROW: u32 = 22;
@@ -444,7 +444,7 @@ impl ChatScene {
             draw_weighted(
                 s,
                 r.x + (r.width as i32 - w) / 2,
-                r.y + 5,
+                r.y + centred(13, r.height),
                 label,
                 13,
                 600,
@@ -455,7 +455,7 @@ impl ChatScene {
             view::label(
                 s,
                 x,
-                frame.y + frame.height as i32 + 6,
+                frame.y + frame.height as i32 + 9,
                 x + column as i32,
                 error,
                 13,

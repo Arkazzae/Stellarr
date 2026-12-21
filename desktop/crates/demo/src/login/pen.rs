@@ -2,7 +2,7 @@
 //! AuthControls.module.css. A pass without a surface measures the page and
 //! collects hit rectangles in tab order; the same pass with one paints it.
 use super::*;
-use stellarr_ui::text::{author_width, draw_author};
+use stellarr_ui::text::{author_width, centred, centred_in, draw_author, in_input};
 
 pub(super) const LINK: Color = rgb(198, 194, 240);
 pub(super) const DANGER: Color = rgb(242, 85, 90);
@@ -35,9 +35,9 @@ pub(super) fn inner(r: Rect, lead: Option<&str>, toggle: Option<&str>) -> Rect {
     let right = toggle.map_or(14, |t| width(t, 13) as i32 + 28);
     Rect::new(
         r.x + left,
-        r.y + 12,
+        r.y + in_input(15, CONTROL),
         (r.width as i32 - left - right).max(1) as u32,
-        20,
+        19,
     )
 }
 
@@ -109,7 +109,7 @@ impl<'a> Pen<'a> {
         let (x, y) = (self.x, self.y);
         if let Some(s) = self.paint() {
             icons::draw(s, "brand", x, y, 32, INK);
-            draw(s, x + 39, y + 4, "Stellarr", 19, INK);
+            draw(s, x + 39, y + 5, "Stellarr", 19, INK);
         }
         self.y += 32;
     }
@@ -130,7 +130,7 @@ impl<'a> Pen<'a> {
     pub fn text(&mut self, value: &str, size: u32, color: Color, line: i32) {
         let lines: Vec<&str> = wrap(value, size, self.w).collect();
         let (x, y) = (self.x, self.y);
-        let lead = (line - size as i32 - 4) / 2;
+        let lead = centred_in(size, 100 * line as u32, line as u32);
         if let Some(s) = self.paint() {
             for (i, l) in lines.iter().enumerate() {
                 draw(s, x, y + lead + i as i32 * line, l, size, color);
@@ -198,7 +198,7 @@ impl<'a> Pen<'a> {
                 draw(s, text.x - offset, text.y, f.value, 15, INK);
                 if let Some(c) = f.caret {
                     let at = text.x - offset + caret_x(f.value, 15, c.min(f.value.len())) as i32;
-                    s.fill(Rect::new(at, text.y, 1, 20), INK);
+                    s.fill(Rect::new(at, text.y, 1, text.height), INK);
                 }
             });
         }
@@ -219,7 +219,7 @@ impl<'a> Pen<'a> {
                 draw(
                     s,
                     t.x + 10,
-                    t.y + 6,
+                    t.y + centred(13, t.height),
                     label,
                     13,
                     if hover { INK } else { BODY },
@@ -247,7 +247,7 @@ impl<'a> Pen<'a> {
             s.rounded(r, 10, DANGER_SOFT);
             icons::draw(s, "warning", r.x + 12, r.y + 11, 18, DANGER);
             for (i, l) in lines.iter().enumerate() {
-                draw(s, r.x + 40, r.y + 10 + 20 * i as i32, l, 14, INK);
+                draw(s, r.x + 40, r.y + 11 + 20 * i as i32, l, 14, INK);
             }
         }
         self.y += r.height as i32;
@@ -271,7 +271,8 @@ impl<'a> Pen<'a> {
             s.rounded(Rect { y: r.y + 3, ..r }, 10, NEUTRAL_EDGE);
             s.rounded(r, 10, EDGE);
             let tw = author_width(label) as i32;
-            draw_author(s, r.x + (r.width as i32 - tw) / 2, r.y + 12, label, BODY);
+            let y = r.y + centred(15, r.height);
+            draw_author(s, r.x + (r.width as i32 - tw) / 2, y, label, BODY);
         }
         self.y += CONTROL as i32 + 3;
     }
@@ -308,10 +309,11 @@ impl<'a> Pen<'a> {
                 icons::draw(s, icon, left, y + middle, 20, ink);
             }
             s.with_clip(b, |s| {
+                let y = y + centred(15, r.height);
                 if primary {
-                    draw_author(s, left + iw, y + middle, label, ON_BRAND)
+                    draw_author(s, left + iw, y, label, ON_BRAND)
                 } else {
-                    draw(s, left + iw, y + middle, label, 15, INK)
+                    draw(s, left + iw, y, label, 15, INK)
                 }
             });
         }
@@ -327,7 +329,7 @@ impl<'a> Pen<'a> {
             let side = ((w - tw) / 2 - 12).max(0) as u32;
             s.fill(Rect::new(x, y + 8, side, 1), LINE);
             s.fill(Rect::new(x + w - side as i32, y + 8, side, 1), LINE);
-            draw(s, x + (w - tw) / 2, y, label, 12, FAINT);
+            draw(s, x + (w - tw) / 2, y + 1, label, 12, FAINT);
         }
         self.y += 16;
     }
@@ -379,7 +381,7 @@ impl<'a> Pen<'a> {
     /// A paragraph followed by a link on its own line, as in the web foot.
     pub fn line_link(&mut self, id: Id, label: &str) {
         let (x, y) = (self.x, self.y);
-        self.link(id, x, y, label, false);
+        self.link(id, x, y + 1, label, false);
         self.y += 22;
     }
 
@@ -411,7 +413,14 @@ impl<'a> Pen<'a> {
             };
             s.rounded(face, radius, fill);
             let tw = width(letter, 16) as i32;
-            draw(s, face.x + (34 - tw) / 2, face.y + 7, letter, 16, ink);
+            draw(
+                s,
+                face.x + (34 - tw) / 2,
+                face.y + centred(16, 34),
+                letter,
+                16,
+                ink,
+            );
             let text = Rect::new(
                 r.x + 53,
                 r.y,
@@ -419,14 +428,15 @@ impl<'a> Pen<'a> {
                 52,
             );
             s.with_clip(text, |s| {
-                draw_author(s, text.x, r.y + 7, name, INK);
+                // On the baseline of the web's 14 px name.
+                draw_author(s, text.x, r.y + 6, name, INK);
                 let mut x = text.x;
                 for &(icon, run) in detail {
                     if !icon.is_empty() {
                         icons::draw(s, icon, x, r.y + 28, 14, FAINT);
                         x += 18;
                     }
-                    draw(s, x, r.y + 27, run, 13, FAINT);
+                    draw(s, x, r.y + 28, run, 13, FAINT);
                     x += width(run, 13) as i32 + 12;
                 }
             });
@@ -434,12 +444,13 @@ impl<'a> Pen<'a> {
                 let tw = width(tag, 12);
                 let t = Rect::new(r.x + r.width as i32 - tw as i32 - 30, r.y + 15, tw + 16, 22);
                 s.rounded(t, 11, OVER);
-                draw(s, t.x + 8, t.y + 3, tag, 12, BODY);
+                draw(s, t.x + 8, t.y + centred(12, 22), tag, 12, BODY);
             }
         }
         if let Some(End::Link(id, label)) = end {
             let tw = width(label, 13) as i32;
-            self.link(id, r.x + r.width as i32 - tw - 12, r.y + 17, label, true);
+            let y = r.y + centred(13, r.height);
+            self.link(id, r.x + r.width as i32 - tw - 12, y, label, true);
         }
         self.y += 52;
     }
@@ -473,13 +484,20 @@ impl<'a> Pen<'a> {
             let tile = Rect::new(x, y, 60, 60);
             s.rounded(tile, 19, SOFT);
             let tw = width(mark, 20) as i32;
-            draw(s, x + (60 - tw) / 2, y + 18, mark, 20, LILAC);
+            draw(s, x + (60 - tw) / 2, y + centred(20, 60), mark, 20, LILAC);
             let f = Rect::new(x, y + 72, 20, 20);
             s.rounded(f, 10, face.1);
             let fw = width(face.0, 12) as i32;
-            draw(s, f.x + (20 - fw) / 2, f.y + 2, face.0, 12, ON_BRAND);
+            draw(
+                s,
+                f.x + (20 - fw) / 2,
+                f.y + centred(12, 20),
+                face.0,
+                12,
+                ON_BRAND,
+            );
             for (i, l) in lines.iter().enumerate() {
-                draw(s, x + 28, y + 72 + 21 * i as i32, l, 14, BODY);
+                draw(s, x + 28, y + 73 + 21 * i as i32, l, 14, BODY);
             }
         }
         self.y += 72 + 21 * lines.len().max(1) as i32;
@@ -510,7 +528,7 @@ impl<'a> Pen<'a> {
         let (focus, hover, _) = self.state(id);
         let knob = Rect::new(r.x + r.width as i32 - 40, r.y + 2, 40, 22);
         if let Some(s) = self.paint() {
-            draw(s, r.x, r.y + 3, label, 14, BODY);
+            draw(s, r.x, r.y + centred(14, r.height), label, 14, BODY);
             s.rounded(
                 knob,
                 11,
@@ -544,7 +562,15 @@ impl<'a> Pen<'a> {
         if let Some(s) = self.paint() {
             s.rounded(r, 10, FIELD);
             s.border(r, 10, 1, LINE);
-            crate::room_header::elide(s, r.x + 14, r.y + 15, b.x - 8, value, 13, INK);
+            crate::room_header::elide(
+                s,
+                r.x + 14,
+                r.y + centred(13, r.height),
+                b.x - 8,
+                value,
+                13,
+                INK,
+            );
         }
         self.button_at(id, b, label, primary, Some(icon));
         self.y += 48;
@@ -565,9 +591,9 @@ impl<'a> Pen<'a> {
             s.rounded(r, 12, if hover { OVER } else { PANEL });
             s.border(r, 12, 1, if hover { STRONG } else { LINE });
             icons::draw(s, icon, r.x + 14, r.y + 15, 20, LILAC);
-            draw(s, r.x + 48, r.y + 13, name, 15, INK);
+            draw(s, r.x + 48, r.y + 14, name, 15, INK);
             for (i, l) in lines.iter().enumerate() {
-                draw(s, r.x + 48, r.y + 34 + 17 * i as i32, l, 13, FAINT);
+                draw(s, r.x + 48, r.y + 35 + 17 * i as i32, l, 13, FAINT);
             }
             icons::draw(
                 s,
@@ -717,14 +743,14 @@ impl<'a> Pen<'a> {
             s.rounded(r, 8, if hover { OVER } else { PANEL });
             s.border(r, 8, 1, if hover { STRONG } else { LINE });
             icons::draw(s, "language", r.x + 10, r.y + 8, 16, BODY);
-            draw(s, r.x + 34, r.y + 7, language, 13, INK);
+            draw(s, r.x + 34, r.y + centred(13, r.height), language, 13, INK);
         }
         if focus {
             self.ring(r, 8);
         }
         if let Some(demo) = demo {
             let tw = width(demo, 13) as i32;
-            let (x, y) = (self.x + self.w as i32 - tw, self.y + 7);
+            let (x, y) = (self.x + self.w as i32 - tw, self.y + centred(13, 32));
             self.link(Id::Demo, x, y, demo, true);
         }
         self.y += 32;

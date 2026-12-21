@@ -5,7 +5,7 @@
 //! rows or a third of the window, as `useAutosizedField` does.
 use super::*;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 pub(crate) mod chips;
 mod intake;
 pub(crate) mod later;
@@ -198,7 +198,7 @@ impl ChatScene {
             face.draw(
                 s,
                 c.x + (c.width as i32 - face.width(name) as i32) / 2,
-                c.y + (c.height as i32 - 14) / 2,
+                c.y + centred(10, c.height),
                 name,
                 color,
             )
@@ -259,7 +259,8 @@ impl ChatScene {
             if text.is_empty() || x >= end {
                 continue;
             }
-            view::label_face(s, x, r.y + 9, end, text, face, color);
+            let y = r.y + centred(face.size(), r.height);
+            view::label_face(s, x, y, end, text, face, color);
             x += face.width(text) as i32 + 5;
         }
     }

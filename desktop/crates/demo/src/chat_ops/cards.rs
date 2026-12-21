@@ -70,7 +70,7 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
     label_face(
         s,
         x + 36,
-        y + 13,
+        y + 14,
         end,
         if w < 270 && p.multiple {
             tr!("WIELE ODPOWIEDZI", "MULTIPLE CHOICE", "MEHRFACHAUSWAHL")
@@ -93,7 +93,7 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
         DIM,
     );
     s.with_clip(Rect::new(x + 14, y + 35, w.saturating_sub(28), 22), |s| {
-        stellarr_ui::text::draw_author(s, x + 14, y + 35, &p.question, INK)
+        stellarr_ui::text::draw_author(s, x + 14, y + 36, &p.question, INK)
     });
     let mut at = y + HEADER as i32;
     for a in &p.answers {
@@ -105,8 +105,8 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
         let percent = format!("{:.0}%", 100. * ratio);
         let share = Face::new(13, 600).tabular();
         let right = end - share.width(&percent) as i32;
-        label(s, x + 40, at + 2, right - 4, &a.text, 14, INK);
-        share.draw(s, right, at + 2, &percent, INK);
+        label(s, x + 40, at + 3, right - 4, &a.text, 14, INK);
+        share.draw(s, right, at + 4, &percent, INK);
         let bar = Rect::new(x + 40, at + 26, w.saturating_sub(54), 5);
         s.rounded(bar, 2, OVER);
         let width = (ratio * bar.width as f64).round() as u32;
@@ -126,7 +126,7 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
     label_face(
         s,
         x + 14,
-        at + 4,
+        at + 5,
         end,
         &format!("{count}   ·   {when}"),
         Face::new(12, 400).tabular(),
@@ -144,13 +144,13 @@ pub(super) fn poll(s: &mut Surface, p: &Poll, own: bool, x: i32, y: i32, w: u32)
     let mut right = end;
     if own && p.ended_at.is_none() {
         let text = tr!("Zakończ", "End poll", "Beenden");
-        action.draw(s, end - action.width(text) as i32, at + 36, text, BODY);
+        action.draw(s, end - action.width(text) as i32, at + 37, text, BODY);
         right -= 82;
     }
     action.draw(
         s,
         right - action.width(status) as i32,
-        at + 36,
+        at + 37,
         status,
         BODY,
     );
@@ -192,7 +192,7 @@ impl ChatScene {
         } else {
             (f.name.as_str(), Face::new(13, 550))
         };
-        label_face(s, left, y + 12, end - 42, name, face, INK);
+        label_face(s, left, y + 14, end - 42, name, face, INK);
         label_face(
             s,
             left,

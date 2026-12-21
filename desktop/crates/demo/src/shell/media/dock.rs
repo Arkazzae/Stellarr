@@ -8,7 +8,7 @@ use super::menus::Menu;
 use super::*;
 use stellarr_client::voice::{Controller, Quality};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, baseline, centred};
 
 /// One control of the dock or the call's bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -527,8 +527,11 @@ impl ChatScene {
         let tw = time.width(&words) as i32;
         let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
         let name = ellipsize_face(name, title, (end - tw - 8 - x).max(0) as u32);
-        crate::view::label_face(s, x, mid - 9, end - tw - 8, &name, title, INK);
-        crate::view::label_face(s, end - tw, mid - 8, end, &words, time, color);
+        // At 13.5 px flex sets the name on the same baseline as the time.
+        let y = r.y + centred(12, r.height);
+        let above = baseline(13) - baseline(12);
+        crate::view::label_face(s, x, y - above, end - tw - 8, &name, title, INK);
+        crate::view::label_face(s, end - tw, y, end, &words, time, color);
         if live {
             icon(s, "arrowRight", end + 6, mid - 7, 14, LILAC);
         }

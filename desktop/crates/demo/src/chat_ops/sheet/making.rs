@@ -9,7 +9,7 @@ use super::*;
 use crate::chat_ops::activities::initials;
 use stellarr_client::chat_ops::servers::{NewServer, Request as Servers, View as Directory};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 
 /// The form's fields, the pane's own drafts from `LOOSE` up.
 pub(super) const NAME: usize = LOOSE;
@@ -594,7 +594,7 @@ impl ChatScene {
                     s.with_clip(row, |s| draw(s, row.x + 32, row.y + 7, label, 14, BODY));
                     ry += 62;
                 }
-                y = card.y + card.height as i32 + 14;
+                y = card.y + card.height as i32 + 13;
                 hint = if m.step == 1 {
                     web!("shell.createServerPreviewTile")
                 } else {
@@ -628,15 +628,17 @@ impl ChatScene {
                     let mark = initials(&name);
                     let face = Face::new(16, 700).tracking(10);
                     let tw = face.width(&mark) as i32;
-                    face.draw(s, tile.x + (48 - tw) / 2, tile.y + 14, &mark, ON_BRAND);
+                    let y = tile.y + centred(16, tile.height);
+                    face.draw(s, tile.x + (48 - tw) / 2, y, &mark, ON_BRAND);
                 }
                 let nx = tile.x + 60;
                 let nw = (card.x + card.width as i32 - 18 - nx).max(0) as u32;
                 s.with_clip(Rect::new(nx, card.y, nw, card.height), |s| {
-                    // `.cardName b` is 17/650, a size not baked.
-                    Face::new(15, 650).draw(s, nx, tile.y + 4, &shown, INK);
+                    // `.cardName b` is 17/650, a size not baked; 15 px stands
+                    // on its baseline.
+                    Face::new(15, 650).draw(s, nx, tile.y + 3, &shown, INK);
                     let one = tr!("1 osoba", "1 person", "1 Person");
-                    draw(s, nx, tile.y + 26, one, 13, DIM);
+                    draw(s, nx, tile.y + 27, one, 13, DIM);
                 });
                 let text = if about.is_empty() {
                     web!("shell.publicServerNoDescription").to_owned()
@@ -658,7 +660,7 @@ impl ChatScene {
                 let jb = Rect::new(ix, card.y + 148, face.width(join) + 28, 32);
                 s.rounded(jb, 8, BRAND);
                 face.draw(s, jb.x + 14, jb.y + 7, join, ON_BRAND);
-                y = card.y + card.height as i32 + 14;
+                y = card.y + card.height as i32 + 13;
                 hint = if listed {
                     web!("shell.createServerPreviewDiscoverNote")
                 } else {

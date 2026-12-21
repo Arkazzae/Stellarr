@@ -93,6 +93,6 @@ impl ChatScene {
         let centred = |w: u32| (mid - w as i32 / 2).max(left);
         crate::room_header::elide(s, centred(width(&title, 16)), y, right, &title, 16, INK);
         y += 22;
-        crate::room_header::elide(s, centred(width(limits, 13)), y, right, limits, 13, DIM);
+        crate::room_header::elide(s, centred(width(limits, 13)), y + 1, right, limits, 13, DIM);
     }
 }

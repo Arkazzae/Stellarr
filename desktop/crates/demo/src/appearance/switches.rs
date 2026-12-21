@@ -9,7 +9,7 @@ use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::voice::DeviceKind;
 use stellarr_client::voice::board::{Request as Board, View as BoardView};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 
 /// Starting with the system is offered where the client can set it.
 const STARTUP: bool = cfg!(any(windows, target_os = "linux"));
@@ -302,7 +302,7 @@ impl ChatScene {
             let text = end - w as i32 - 12;
             p.decor.push(Decor::Text(
                 p.x + 64,
-                p.y + 12,
+                p.y + 13,
                 text,
                 name.clone().into(),
                 Face::new(14, 600),
@@ -310,7 +310,7 @@ impl ChatScene {
             ));
             p.decor.push(Decor::Text(
                 p.x + 64,
-                p.y + 32,
+                p.y + 33,
                 text,
                 format!("@{}", u.username).into(),
                 Face::regular(13),
@@ -525,7 +525,7 @@ impl ChatScene {
                 let w = width(keys, 12) + 20;
                 p.decor.push(Decor::Text(
                     p.x + 20,
-                    p.y + 17,
+                    p.y + centred(13, 54),
                     end - w as i32 - 12,
                     what.into(),
                     Face::regular(13),
@@ -533,7 +533,7 @@ impl ChatScene {
                 ));
                 p.decor.push(Decor::Text(
                     end - w as i32 + 10,
-                    p.y + 18,
+                    p.y + centred(12, 54),
                     end,
                     keys.into(),
                     Face::regular(12),
@@ -763,7 +763,7 @@ impl ChatScene {
                 face.draw(
                     s,
                     r.x + (r.width.saturating_sub(w) / 2) as i32,
-                    r.y + 8,
+                    r.y + centred(13, r.height),
                     item.label,
                     INK,
                 );
@@ -798,7 +798,7 @@ impl ChatScene {
                     face.draw(
                         s,
                         gap.x + (gap.width.saturating_sub(w) / 2) as i32,
-                        r.y + 7,
+                        r.y + centred(13, r.height),
                         &text,
                         INK,
                     );
@@ -819,7 +819,7 @@ impl ChatScene {
                 view::label(
                     s,
                     end - w as i32,
-                    r.y + (r.height as i32 - 17) / 2,
+                    r.y + centred(14, r.height),
                     end,
                     value,
                     14,
@@ -856,7 +856,7 @@ impl ChatScene {
                 };
                 s.rounded(chip, 6, FIELD);
                 s.border(chip, 6, 1, if focus { INK } else { LINE });
-                draw(s, chip.x + 10, chip.y + 6, &text, 12, INK);
+                draw(s, chip.x + 10, chip.y + centred(12, 28), &text, 12, INK);
             }
             _ => return false,
         }

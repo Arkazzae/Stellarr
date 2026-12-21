@@ -141,7 +141,7 @@ impl ChatScene {
                 draw(s, card.x + 44, y, line, 15, INK);
                 y += 20;
             } else if i > split {
-                draw(s, card.x + 44, y, line, 13, BODY);
+                draw(s, card.x + 44, y + 2, line, 13, BODY);
                 y += 20;
             } else {
                 y += 2;
@@ -224,7 +224,8 @@ impl ChatScene {
                     s.rounded(Rect::new(r.x + 22, r.y + 24, 6, 6), 3, dot);
                     let lock = encrypted(c);
                     let right = r.x + r.width as i32 - if lock { 24 } else { 4 };
-                    label(s, r.x + 36, r.y + 7, right, &u.display_name, 16, INK);
+                    let y = r.y + centred_in(16, 16 * 140, r.height);
+                    label(s, r.x + 36, y, right, &u.display_name, 16, INK);
                     if lock {
                         let w = width(&u.display_name, 16) as i32;
                         icon(s, "lock", (r.x + 42 + w).min(right + 6), r.y + 11, 14, DIM);
@@ -561,7 +562,8 @@ impl ChatScene {
         let lock = note.y + (note.height as i32 - 16) / 2;
         icon(s, "lock", note.x + 16, lock, 16, DIM);
         let right = button.map_or(note.x + note.width as i32 - 12, |b| b.x - 8);
-        label(s, note.x + 42, note.y + 11, right, &text, 14, BODY);
+        let y = note.y + centred_in(14, 14 * 145, note.height);
+        label(s, note.x + 42, y, right, &text, 14, BODY);
         if let (Some(r), Some((b, t))) = (button, action) {
             let p = &self.social;
             let hot = p.hover.as_ref() == Some(&b) || p.home.focus.as_ref() == Some(&b);
@@ -571,7 +573,7 @@ impl ChatScene {
                 let top = r.y + (r.height as i32 - NOTE_LINE * lines.len() as i32) / 2;
                 for (i, line) in lines.iter().enumerate() {
                     let x = r.x + (r.width as i32 - width_of(line)) / 2;
-                    let y = top + NOTE_LINE * i as i32;
+                    let y = top + 1 + NOTE_LINE * i as i32;
                     label(
                         s,
                         x.max(r.x + 12),

@@ -342,14 +342,14 @@ impl ChatScene {
                 self.social_avatar(s, r.x + 16, 64, 48, u);
                 label(s, r.x + 76, 66, right - 16, &u.display_name, 20, INK);
                 let handle = format!("@{}", u.username);
-                label(s, r.x + 76, 92, right - 16, &handle, 13, DIM);
-                132
+                label(s, r.x + 76, 93, right - 16, &handle, 13, DIM);
+                134
             } else {
                 self.social_avatar(s, r.x + 16, 72, 80, u);
                 label(s, r.x + 16, 164, right - 16, &u.display_name, 20, INK);
                 let handle = format!("@{}", u.username);
-                label(s, r.x + 16, 192, right - 16, &handle, 13, DIM);
-                220
+                label(s, r.x + 16, 193, right - 16, &handle, 13, DIM);
+                222
             };
             if let Some(status) = custom(u) {
                 for (i, line) in wrap(status, 13, r.width.saturating_sub(32)).enumerate() {
@@ -359,8 +359,8 @@ impl ChatScene {
             let (facts, rows) = self.person_layout(u);
             if let Some(date) = self.friends_since(u) {
                 s.fill(Rect::new(r.x + 16, facts + 4, r.width - 32, 1), LINE);
-                draw(s, r.x + 16, facts + 20, web!("dm.friendsSince"), 12, DIM);
-                label(s, r.x + 16, facts + 38, right - 16, &date, 13, INK);
+                draw(s, r.x + 16, facts + 21, web!("dm.friendsSince"), 12, DIM);
+                label(s, r.x + 16, facts + 39, right - 16, &date, 13, INK);
             }
             s.fill(Rect::new(r.x + 16, rows - 8, r.width - 32, 1), LINE);
         } else if self.activity().is_empty() {
@@ -371,7 +371,7 @@ impl ChatScene {
             )
             .enumerate()
             {
-                draw(s, r.x + 16, 68 + i as i32 * 20, line, 13, DIM);
+                draw(s, r.x + 16, 69 + i as i32 * 20, line, 13, DIM);
             }
         }
         for (b, cr, t) in controls {
@@ -415,7 +415,7 @@ impl ChatScene {
                 view::label_face(
                     s,
                     r.x + 52,
-                    r.y + 3,
+                    r.y + 4,
                     r.x + r.width as i32,
                     &u.display_name,
                     Face::new(14, 500),
@@ -424,7 +424,7 @@ impl ChatScene {
                 label(
                     s,
                     r.x + 52,
-                    r.y + 23,
+                    r.y + 24,
                     r.x + r.width as i32,
                     custom(u).unwrap_or(presence(u)),
                     12,
@@ -484,16 +484,16 @@ impl ChatScene {
                 let right = r.x + r.width as i32 - 8;
                 let Some(row) = row.filter(|row| !row.detail.is_empty()) else {
                     icon(s, glyph, r.x + 8, r.y + 8, 16, if hot { ink } else { DIM });
-                    label(s, r.x + 32, r.y + 7, right, t, 13, ink);
+                    label(s, r.x + 32, r.y + centred(13, r.height), right, t, 13, ink);
                     return;
                 };
                 icon(s, glyph, r.x + 8, r.y + 10, 16, if hot { ink } else { DIM });
                 let end = right - if row.switch.is_some() { 44 } else { 0 };
                 // `.pp-row.two .pp-row-label` is 500.
-                view::label_face(s, r.x + 32, r.y + 8, end, t, Face::new(13, 500), ink);
+                view::label_face(s, r.x + 32, r.y + 10, end, t, Face::new(13, 500), ink);
                 let w = (end - r.x - 32).max(40) as u32;
                 for (i, line) in wrap(&row.detail, 12, w).enumerate() {
-                    draw(s, r.x + 32, r.y + 28 + 17 * i as i32, line, 12, row.tone);
+                    draw(s, r.x + 32, r.y + 31 + 17 * i as i32, line, 12, row.tone);
                 }
                 if let Some(on) = row.switch {
                     // `Switch` from the primitives: a 36 by 20 track.
@@ -528,11 +528,11 @@ impl ChatScene {
             let mut y = card.y + 20;
             let head = ask_title();
             for line in head.wrap(title, (end - x) as u32) {
-                head.draw(s, x, y, line, INK);
+                head.draw(s, x, y + 1, line, INK);
                 y += 22;
             }
             for line in wrap(detail, 14, (end - x) as u32) {
-                draw(s, x, y, line, 14, BODY);
+                draw(s, x, y + 2, line, 14, BODY);
                 y += 22;
             }
             y += 12;
@@ -544,7 +544,7 @@ impl ChatScene {
             if let Some(u) = p.user(id) {
                 view::avatar(self, s, x + 12, y + 12, 32, &u.id, None);
                 let name = Face::new(14, 600);
-                view::label_face(s, x + 56, y + 9, end - 12, &u.display_name, name, INK);
+                view::label_face(s, x + 56, y + 8, end - 12, &u.display_name, name, INK);
                 label(
                     s,
                     x + 56,
@@ -596,7 +596,7 @@ impl ChatScene {
                     label(
                         s,
                         x,
-                        r.y + (r.height as i32 - 18) / 2,
+                        r.y + centred(13, r.height),
                         r.x + r.width as i32 - 8,
                         t,
                         13,

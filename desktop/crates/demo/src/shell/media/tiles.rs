@@ -11,7 +11,7 @@ use crate::view::label_face;
 use stellarr_client::voice::{Controller, Member, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::paint::Fit;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred, centred_in};
 
 /// The largest rectangle of a `w` × `h` picture's shape inside `r`,
 /// centred in it.
@@ -236,7 +236,7 @@ pub(super) fn show_preview_button(r: Rect, small: bool) -> Option<Rect> {
 /// Under a face, the note that its picture is held back, while it fits in
 /// the tile `r` at `y`.
 fn held_note(s: &mut Surface, r: Rect, y: i32) {
-    if y + 16 > r.y + r.height as i32 {
+    if y + 18 > r.y + r.height as i32 {
         return;
     }
     let text = fit(
@@ -245,7 +245,7 @@ fn held_note(s: &mut Surface, r: Rect, y: i32) {
         r.width.saturating_sub(24),
     );
     let x = r.x + (r.width as i32 - width(&text, 12) as i32) / 2;
-    label(s, x, y, r.x + r.width as i32, &text, 12, DIM);
+    label(s, x, y + 2, r.x + r.width as i32, &text, 12, DIM);
 }
 
 /// The controls the tiles draw over themselves, rather than the bar or
@@ -767,7 +767,7 @@ impl ChatScene {
             label_face(
                 s,
                 b.x + 32,
-                b.y + (b.height as i32 - 16) / 2,
+                b.y + centred(12, b.height),
                 end,
                 title,
                 chip_face(),
@@ -793,7 +793,7 @@ impl ChatScene {
     fn paint_show_preview(&self, s: &mut Surface, b: Rect, title: &str, hot: bool) {
         s.rounded(Rect::new(b.x, b.y + 2, b.width, b.height), 8, CANVAS);
         s.rounded(b, 8, if hot { LINE } else { OVER });
-        let ty = b.y + (b.height as i32 - 16) / 2;
+        let ty = b.y + centred_in(12, 12 * 140, b.height);
         let end = b.x + b.width as i32 - 12;
         label_face(s, b.x + 12, ty, end, title, action_face(), INK);
         if self.shell.media_focus == Some(SharePreview) {
@@ -825,7 +825,7 @@ impl ChatScene {
         label_face(
             s,
             end - face.width(&text) as i32,
-            b.y + 9,
+            b.y + centred(11, b.height),
             end,
             &text,
             face,
@@ -954,7 +954,7 @@ impl ChatScene {
         label_face(
             s,
             tx,
-            top + side + 6,
+            top + side + 7,
             r.x + r.width as i32,
             &text,
             face,
@@ -1021,7 +1021,7 @@ impl ChatScene {
                 let ly = top + side as i32 + gap;
                 let color = if muted { BODY } else { INK };
                 let mut mx = lx + face.width(&text) as i32;
-                label_face(s, lx, ly, mx, &text, face, color);
+                label_face(s, lx, ly + 1, mx, &text, face, color);
                 mx += 6;
                 if muted {
                     icon(s, "micSlash", mx, ly + 2, 14, RED);
@@ -1102,7 +1102,7 @@ impl ChatScene {
             label(
                 s,
                 x - width(&text, 12) as i32 / 2,
-                y + 4,
+                y + 7,
                 end,
                 &text,
                 12,
@@ -1144,7 +1144,7 @@ impl ChatScene {
                 label(
                     s,
                     x - width(&text, 12) as i32 / 2,
-                    y + 4,
+                    y + 9,
                     end,
                     &text,
                     12,
@@ -1168,7 +1168,7 @@ impl ChatScene {
                 s.rounded(pill, 10, BRAND);
                 let left = pill.x + pad as i32;
                 icon(s, "play", left, pill.y + (ph - 13) / 2, 13, ON_BRAND);
-                let ty = pill.y + (ph - size as i32 - 4) / 2;
+                let ty = pill.y + centred_in(size, 140 * size, ph as u32);
                 label_face(s, left + 21, ty, pill.x + pw as i32, text, face, ON_BRAND);
             } else {
                 icon(s, "play", x - 8, y - 8, 16, LILAC);
@@ -1198,7 +1198,7 @@ impl ChatScene {
                 label_face(
                     s,
                     bx + 5,
-                    by + 2,
+                    by + 3,
                     end,
                     web!("share.live"),
                     live_face(),
@@ -1219,7 +1219,7 @@ impl ChatScene {
             label_face(
                 s,
                 bx + 5,
-                c.y + 8,
+                c.y + 9,
                 end,
                 web!("share.live"),
                 live_face(),

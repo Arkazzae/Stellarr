@@ -294,7 +294,7 @@ impl ChatScene {
         icon(s, "apps", x - 16, y - 28, 32, LILAC);
         let text = super::stage::fit(name, 14, r.width.saturating_sub(32));
         let tx = x - width(&text, 14) as i32 / 2;
-        label(s, tx, y + 12, r.x + r.width as i32, &text, 14, INK);
+        label(s, tx, y + 13, r.x + r.width as i32, &text, 14, INK);
         if self.shell.media_focus == Some(Slot) {
             s.border(r, 14, 2, LILAC);
         }

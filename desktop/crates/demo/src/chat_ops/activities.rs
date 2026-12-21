@@ -288,8 +288,7 @@ pub(super) fn mark(s: &mut Surface, install: &str, name: &str, x: i32, y: i32, s
     draw(
         s,
         x + (size.saturating_sub(width(&text, f)) / 2) as i32,
-        // The line box is four pixels taller than the font.
-        y + (size as i32 - f as i32 - 4) / 2,
+        y + stellarr_ui::text::centred(f, size),
         &text,
         f,
         LIGHT,
@@ -992,7 +991,7 @@ impl ChatScene {
         view::label(
             s,
             r.x + 12,
-            r.y + 9,
+            r.y + stellarr_ui::text::centred(13, r.height),
             r.x + r.width as i32 - 12,
             text,
             13,

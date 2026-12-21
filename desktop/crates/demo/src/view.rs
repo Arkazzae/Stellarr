@@ -1,7 +1,7 @@
 use super::*;
 use Control::*;
 use stellarr_ui::icons::{self, draw as icon};
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 
 // identity.ts uses twelve hue stops from 277°, with OKLCH (0.58, 0.17)
 // for faces and (0.79, 0.14) for names. Store the converted sRGB pairs.
@@ -46,7 +46,7 @@ pub(super) fn day_divider(s: &mut Surface, msg: &Row, v: Rect, y: i32, pad: i32)
             Rect::new(x2 + 12, y + 19, (right - x2 - 12).max(0) as u32, 1),
             LINE,
         );
-        label(s, x1.max(left), y + 11, right, &day, 12, DIM);
+        label(s, x1.max(left), y + 12, right, &day, 12, DIM);
     }
 }
 pub(super) fn avatar(
@@ -260,15 +260,15 @@ impl ChatScene {
                 if msg.pinned() {
                     let top = y + msg.head(style) as i32 + 2;
                     stellarr_ui::icons::draw(s, "pin", x, top + 3, 12, LILAC);
-                    draw(s, x + 16, top, web!("message.pinned"), 11, LILAC);
+                    draw(s, x + 16, top + 1, web!("message.pinned"), 11, LILAC);
                 }
                 if msg.edit.is_some() {
                     self.paint_inline_edit(s, i);
                 } else {
                     let top = y + msg.body_top(style) as i32;
-                    let baseline = msg.paint_body(s, x, top, g.column(), msg.body_type(style));
+                    let end = msg.paint_body(s, x, top, g.column(), msg.body_type(style));
                     if msg.edited {
-                        draw(s, x, baseline, web!("message.edited"), 11, DIM)
+                        draw(s, x, end + 1, web!("message.edited"), 11, DIM)
                     }
                 }
                 self.draw_extra(
@@ -315,13 +315,13 @@ impl ChatScene {
                 let name = format!("@{}", q.author_name);
                 let face = Face::new(13, 550);
                 let span = face.width(&name).min(180) as i32;
-                label_face(s, x, top + 2, x + span, &name, face, BODY);
+                label_face(s, x, top + 3, x + span, &name, face, BODY);
                 start += span + 6;
             }
             label(
                 s,
                 start,
-                top + 2,
+                top + 3,
                 end,
                 &channel_panel::snippet(reply),
                 13,
@@ -348,7 +348,7 @@ impl ChatScene {
                 } else {
                     0
                 };
-            label(s, x, at + 1, end, &used, 13, DIM);
+            label(s, x, at + 2, end, &used, 13, DIM);
         }
         let top = y + msg.author_top(style) as i32;
         let stamp = msg.stamp();
@@ -369,7 +369,7 @@ impl ChatScene {
             identity(user_id).1
         };
         s.with_clip(Rect::new(x, top, span, 24), |s| {
-            name.draw(s, x, top, msg.name(), ink)
+            name.draw(s, x, top + 2, msg.name(), ink)
         });
         if let Some(tag) = tag {
             let r = Rect::new(after + 8, top + 3, badge, 18);
@@ -378,7 +378,7 @@ impl ChatScene {
             after = r.x + r.width as i32;
         }
         // `.msg-head` sets its items on one baseline: the time on the name's.
-        let line = top + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12);
+        let line = top + 2 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12);
         time_face().draw(s, after + 8, line, stamp, DIM);
     }
     pub(super) fn button(&self, s: &mut Surface, c: Control, r: Rect, name: &str) {
@@ -440,7 +440,7 @@ impl ChatScene {
             ),
             |l| (l.server.as_str(), l.me.as_str(), l.status.as_str()),
         );
-        label(s, x + 10, 13, self.header_name_end(), server, 20, INK);
+        label(s, x + 10, 14, self.header_name_end(), server, 20, INK);
         let inside = rail.width - u32::from(!drawer);
         let rule = self.appearance.tones.line_subtle;
         s.fill(Rect::new(x, 51, inside, 1), rule);
@@ -471,10 +471,10 @@ impl ChatScene {
         let limit = end - if self.live.is_some() { 50 } else { 12 };
         // `.account .who b`: 13 px at 550.
         s.with_clip(
-            Rect::new(x + 50, h - 56, (limit - x - 50).max(0) as u32, 21),
-            |s| stellarr_ui::text::draw_weighted(s, x + 50, h - 56, me, 13, 550, INK),
+            Rect::new(x + 50, h - 55, (limit - x - 50).max(0) as u32, 21),
+            |s| stellarr_ui::text::draw_weighted(s, x + 50, h - 55, me, 13, 550, INK),
         );
-        label(s, x + 50, h - 39, limit, status, 12, DIM);
+        label(s, x + 50, h - 38, limit, status, 12, DIM);
         let shifted = self.shifted_rail(list);
         let list = shifted
             .as_ref()
@@ -556,7 +556,8 @@ impl ChatScene {
                         12,
                         color,
                     );
-                    draw(s, r.x + 16, r.y + 2, &format!("{level}%"), 12, color)
+                    let y = r.y + centred(12, r.height);
+                    draw(s, r.x + 16, y, &format!("{level}%"), 12, color)
                 }),
                 Admin => {
                     let hover = self.rail_hover(c);
@@ -684,7 +685,7 @@ impl ChatScene {
             label(
                 s,
                 g.field.x + 10,
-                y + 4,
+                y + centred(12, 26),
                 end - 22,
                 text,
                 12,
@@ -696,7 +697,7 @@ impl ChatScene {
             let center = v.x + v.width as i32 / 2;
             for (dy, label, size, c) in [
                 (
-                    0,
+                    1,
                     tr!(
                         "Brak kanałów tekstowych",
                         "No text channels",
@@ -706,7 +707,7 @@ impl ChatScene {
                     INK,
                 ),
                 (
-                    31,
+                    32,
                     tr!(
                         "Nie masz tu dostępu do czatu.",
                         "You cannot chat here.",
@@ -743,7 +744,7 @@ impl ChatScene {
                     draw(
                         s,
                         r.x + (r.width as i32 - width(label, 15) as i32) / 2,
-                        r.y + 9,
+                        r.y + centred(15, r.height),
                         label,
                         15,
                         if settings { INK } else { ON_BRAND },
@@ -844,10 +845,10 @@ impl ChatScene {
         let space = (right - r.x - 36).max(0) as u32;
         let size = if width(name, 13) > space { 11 } else { 13 };
         if space >= width(status, 12) {
-            label(s, r.x + 36, r.y + 3, right, name, size, accent);
-            label(s, r.x + 36, r.y + 21, right, status, 12, color);
+            label(s, r.x + 36, r.y + 4, right, name, size, accent);
+            label(s, r.x + 36, r.y + 22, right, status, 12, color);
         } else if width(name, size) <= space {
-            label(s, r.x + 36, r.y + 12, right, name, size, accent);
+            label(s, r.x + 36, r.y + 13, right, name, size, accent);
         }
     }
     fn paint_voice_overlay(&self, s: &mut Surface) {
@@ -882,7 +883,7 @@ impl ChatScene {
             draw(
                 s,
                 b.x + (b.width as i32 - width(name, 14) as i32) / 2,
-                b.y + 8,
+                b.y + centred(14, b.height),
                 name,
                 14,
                 INK,

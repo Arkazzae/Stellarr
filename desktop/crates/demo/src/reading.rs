@@ -5,7 +5,7 @@
 use super::*;
 use stellarr_client::chat_ops::ResultView;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 
 /// Within this distance of the end the reader counts as reading the latest:
 /// new messages are followed and the way back down is not offered.
@@ -287,7 +287,7 @@ impl ChatScene {
             view::label_face(
                 s,
                 r.x + 14,
-                r.y + 6,
+                r.y + centred(13, r.height),
                 r.x + r.width as i32 - 28,
                 web!("message.unread"),
                 jump_face(),

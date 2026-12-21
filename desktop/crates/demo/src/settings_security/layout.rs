@@ -2,7 +2,7 @@
 //! pointer or keyboard is on, so the two can never disagree.
 use super::*;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred, in_input};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -82,7 +82,7 @@ impl Flow {
         let mut y = y;
         for row in face.wrap(text, w.max(40)) {
             self.list
-                .push(Piece::Text(x, y, row.to_owned(), face, color));
+                .push(Piece::Text(x, y + 1, row.to_owned(), face, color));
             y += line;
         }
         y
@@ -261,7 +261,7 @@ impl ChatScene {
                 draw(
                     s,
                     r.x + (r.width.saturating_sub(w) / 2) as i32,
-                    r.y + (r.height as i32 - 17) / 2,
+                    r.y + centred(14, r.height),
                     &label,
                     14,
                     fg,
@@ -276,7 +276,7 @@ impl ChatScene {
                 let inner = Rect::new(r.x + 10, r.y, r.width.saturating_sub(20), r.height);
                 s.with_clip(inner, |s| {
                     // The web's fields set 14/400.
-                    let ty = r.y + (r.height as i32 - 18) / 2;
+                    let ty = r.y + in_input(14, r.height);
                     if draft.body.is_empty() {
                         draw(s, inner.x, ty, hint, 14, DIM);
                     }
@@ -292,11 +292,11 @@ impl ChatScene {
                     let start =
                         inner.x - caret.saturating_sub(inner.width.saturating_sub(4)) as i32;
                     if focused && draft.anchor.is_some() {
-                        s.fill(Rect::new(inner.x, ty - 2, inner.width, 22), BRAND)
+                        s.fill(Rect::new(inner.x, ty, inner.width, 18), BRAND)
                     }
                     draw(s, start, ty, body, 14, INK);
                     if focused {
-                        s.fill(Rect::new(start + caret as i32, ty - 1, 1, 20), LILAC)
+                        s.fill(Rect::new(start + caret as i32, ty, 1, 18), LILAC)
                     }
                 });
             }
@@ -308,7 +308,8 @@ impl ChatScene {
                 if *count == 0 {
                     s.rounded(*r, 8, ROOM);
                     s.border(*r, 8, 1, if focused { LILAC } else { LINE });
-                    draw(s, r.x + 12, r.y + 12, &draft.body, 16, INK);
+                    let y = r.y + in_input(16, r.height);
+                    draw(s, r.x + 12, y, &draft.body, 16, INK);
                     return;
                 }
                 let gap = 8;
@@ -330,7 +331,7 @@ impl ChatScene {
                         draw(
                             s,
                             c.x + (cell.saturating_sub(w) / 2) as i32,
-                            c.y + (r.height as i32 - 24) / 2,
+                            c.y + centred(20, r.height),
                             text,
                             20,
                             INK,
@@ -357,7 +358,7 @@ impl ChatScene {
                 }
                 let text_w = r.width.saturating_sub(30);
                 for (i, line) in wrap(label, 14, text_w).enumerate() {
-                    draw(s, r.x + 30, r.y + 2 + 20 * i as i32, line, 14, BODY);
+                    draw(s, r.x + 30, r.y + 3 + 20 * i as i32, line, 14, BODY);
                 }
             }
             Piece::Qr(r) => {

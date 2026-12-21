@@ -4,6 +4,7 @@
 //! on it.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::{baseline, centred};
 
 const VEIL: Color = Color::rgba(9, 9, 11, 191);
 const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
@@ -406,7 +407,8 @@ impl ChatScene {
                     stage.height + 2,
                 ));
                 draw(s, link.x, link.y, web!("common.download"), 13, ON_VEIL);
-                s.fill(Rect::new(link.x, link.y + 17, link.width, 1), ON_VEIL);
+                let line = link.y + baseline(13) + 1;
+                s.fill(Rect::new(link.x, line, link.width, 1), ON_VEIL);
                 if self.clip_focused(key, Part::Download) {
                     ring(s, link, 3);
                 }
@@ -472,7 +474,14 @@ impl ChatScene {
                 18,
             );
             s.rounded(badge, 4, VEIL_HOT);
-            draw(s, badge.x + 6, badge.y + 2, words, 11, ON_VEIL);
+            draw(
+                s,
+                badge.x + 6,
+                badge.y + centred(11, badge.height),
+                words,
+                11,
+                ON_VEIL,
+            );
         }
         if !(pointed || reached || dragging) {
             return;
@@ -530,7 +539,7 @@ impl ChatScene {
             view::label(
                 s,
                 x,
-                rect(Part::Play).map_or(stage.y, |r| r.y + 7),
+                rect(Part::Play).map_or(stage.y, |r| r.y + centred(12, r.height)),
                 end,
                 &words,
                 12,

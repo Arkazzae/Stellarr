@@ -3,7 +3,7 @@
 use super::picker::Target;
 use super::window::{confirm_button, confirm_title};
 use super::*;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Choice {
@@ -211,12 +211,12 @@ impl ChatScene {
         s.border(r, 14, 1, LINE);
         let mut y = r.y + 20;
         for line in &card.title {
-            confirm_title().draw(s, r.x + 20, y, line, INK);
+            confirm_title().draw(s, r.x + 20, y + 1, line, INK);
             y += 22;
         }
         y += 8;
         for line in &card.detail {
-            draw(s, r.x + 20, y, line, 13, BODY);
+            draw(s, r.x + 20, y + 1, line, 13, BODY);
             y += 19;
         }
         let b = card.subject;
@@ -228,13 +228,13 @@ impl ChatScene {
         view::label_face(
             s,
             b.x + 56,
-            b.y + 10,
+            b.y + 8,
             end,
             &card.name,
             Face::new(14, 600),
             INK,
         );
-        view::label(s, b.x + 56, b.y + 30, end, &card.inside, 13, DIM);
+        view::label(s, b.x + 56, b.y + 29, end, &card.inside, 13, DIM);
         s.rounded(
             card.cancel,
             10,
@@ -242,7 +242,8 @@ impl ChatScene {
         );
         let button = confirm_button();
         let cancel = web!("common.cancel");
-        button.draw(s, card.cancel.x + 14, card.cancel.y + 9, cancel, INK);
+        let y = card.cancel.y + centred(button.size(), card.cancel.height);
+        button.draw(s, card.cancel.x + 14, y, cancel, INK);
         s.rounded(
             card.confirm,
             10,
@@ -253,7 +254,7 @@ impl ChatScene {
             },
         );
         let swap = web!("activities.swap");
-        button.draw(s, card.confirm.x + 14, card.confirm.y + 9, swap, ON_BRAND);
+        button.draw(s, card.confirm.x + 14, y, swap, ON_BRAND);
         for (c, b) in [
             (Choice::Cancel, card.cancel),
             (Choice::Confirm, card.confirm),

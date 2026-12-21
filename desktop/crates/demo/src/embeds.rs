@@ -6,7 +6,10 @@ use stellarr_client::{
     chat_ops::{Embed, preview_destination},
     images,
 };
-use stellarr_ui::{icons::draw as icon, text::Face};
+use stellarr_ui::{
+    icons::draw as icon,
+    text::{Face, centred, centred_in},
+};
 
 /// `.att`: no card is wider than 420 px.
 const MOST: u32 = 420;
@@ -226,23 +229,25 @@ impl Card {
         let mut y = top + PAD_Y as i32;
         let clip = Rect::new(x, y, max, l.text.saturating_sub(2 * PAD_Y));
         s.with_clip(clip, |s| {
-            domain(s, x, y + 3, &self.host, self.host_face(), max, DIM);
+            let host = y + centred(11, DOMAIN_LINE);
+            domain(s, x, host, &self.host, self.host_face(), max, DIM);
             y += (DOMAIN_LINE + SPACE) as i32;
             let title = self.title_face();
+            let over = centred_in(title.size(), 100 * TITLE_LINE, TITLE_LINE);
             for line in title.wrap(&self.title, max) {
                 let ink = if active { LILAC } else { INK };
-                title.draw(s, x, y + 2, line, ink);
+                title.draw(s, x, y + over, line, ink);
                 y += TITLE_LINE as i32;
             }
             if !self.description.is_empty() {
-                y += SPACE as i32;
+                y += SPACE as i32 + centred_in(12, 100 * SUMMARY_LINE, SUMMARY_LINE);
                 let mut lines = wrap(&self.description, 12, max);
                 if let Some(line) = lines.next() {
-                    draw(s, x, y + 3, line, 12, BODY)
+                    draw(s, x, y, line, 12, BODY)
                 }
                 if let Some(line) = lines.next() {
                     let more = lines.next().is_some();
-                    fit(s, x, y + 3 + SUMMARY_LINE as i32, line, max, BODY, more)
+                    fit(s, x, y + SUMMARY_LINE as i32, line, max, BODY, more)
                 }
             }
         });

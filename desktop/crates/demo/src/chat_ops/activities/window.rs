@@ -5,7 +5,7 @@
 use super::*;
 use stellarr_client::chat_ops::activities::dock;
 use stellarr_client::voice::Controller;
-use stellarr_ui::text::{Face, line_count};
+use stellarr_ui::text::{Face, centred, line_count};
 
 const MIN: (u32, u32) = (360, 260);
 const STEP: i32 = 24;
@@ -1081,11 +1081,11 @@ impl ChatScene {
             } else {
                 end
             };
-            // `.act-window-title`: 14 px at 600.
+            // `.act-window-title`: 14 px at 600, over the bar's rule.
             view::label_face(
                 s,
                 bar.x + 40,
-                bar.y + 11,
+                bar.y + centred(14, BAR - 1),
                 end,
                 &session.handle.title,
                 Face::new(14, 600),
@@ -1230,7 +1230,7 @@ impl ChatScene {
             if failed { RED } else { LILAC },
         );
         for (i, line) in lines.iter().enumerate() {
-            draw(s, r.x + 20, r.y + 56 + i as i32 * 20, line, 14, INK);
+            draw(s, r.x + 20, r.y + 57 + i as i32 * 20, line, 14, INK);
         }
         for (t, b) in &parts.targets {
             let (label, primary) = match t {
@@ -1246,7 +1246,7 @@ impl ChatScene {
             };
             s.rounded(*b, 10, bg);
             let ink = if primary { ON_BRAND } else { INK };
-            draw(s, b.x + 14, b.y + 10, label, 13, ink);
+            draw(s, b.x + 14, b.y + centred(13, b.height), label, 13, ink);
             focus(s, *t, *b, 10);
         }
     }
@@ -1418,9 +1418,9 @@ impl ChatScene {
             let title = &session.handle.title;
             if words && second {
                 view::label_face(s, r.x + 51, r.y + 8, end, title, id_face(), INK);
-                view::label(s, r.x + 51, r.y + 27, end, &line, 12, DIM);
+                view::label(s, r.x + 51, r.y + 26, end, &line, 12, DIM);
             } else if words {
-                view::label_face(s, r.x + 51, r.y + 16, end, title, id_face(), INK);
+                view::label_face(s, r.x + 51, r.y + 15, end, title, id_face(), INK);
             }
         }
         let leave = parts
@@ -1459,7 +1459,8 @@ impl ChatScene {
         }
         icon(s, "signout", leave.x + 14, leave.y + 14, 16, RED);
         if word {
-            leave_face().draw(s, leave.x + 37, leave.y + 13, leave_label(session), RED);
+            let y = leave.y + centred(13, leave.height);
+            leave_face().draw(s, leave.x + 37, y, leave_label(session), RED);
         }
         if session.focused && session.focus == Some(Target::Leave) {
             s.border(leave, 14, 2, LILAC)
@@ -1535,17 +1536,18 @@ impl ChatScene {
         s.border(r, 14, 1, LINE);
         let mut y = r.y + 20;
         for line in &title {
-            confirm_title().draw(s, r.x + 20, y, line, INK);
+            confirm_title().draw(s, r.x + 20, y + 1, line, INK);
             y += 22;
         }
         y += 8;
         for line in &detail {
-            draw(s, r.x + 20, y, line, 13, BODY);
+            draw(s, r.x + 20, y + 1, line, 13, BODY);
             y += 19;
         }
         s.rounded(cancel, 10, if hover(cancel) { SOFT } else { OVER });
         let button = confirm_button();
-        button.draw(s, cancel.x + 14, cancel.y + 9, web!("common.cancel"), INK);
+        let y = cancel.y + centred(button.size(), cancel.height);
+        button.draw(s, cancel.x + 14, y, web!("common.cancel"), INK);
         s.rounded(
             confirm,
             10,
@@ -1560,7 +1562,7 @@ impl ChatScene {
         } else {
             web!("activities.end")
         };
-        button.draw(s, confirm.x + 14, confirm.y + 9, end, WHITE);
+        button.draw(s, confirm.x + 14, y, end, WHITE);
         for (t, b) in [(Target::Cancel, cancel), (Target::Confirm, confirm)] {
             if session.focus == Some(t) {
                 s.border(b, 10, 2, LILAC)
@@ -1645,7 +1647,7 @@ fn paint_status(s: &mut Surface, content: Rect, name: &str, text: &str) {
     view::label(
         s,
         r.x + 42,
-        r.y + 9,
+        r.y + centred(13, r.height),
         r.x + r.width as i32 - 12,
         text,
         13,

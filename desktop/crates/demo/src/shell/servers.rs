@@ -5,7 +5,7 @@ use super::motion::{fade, mix};
 use super::*;
 use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{draw_heavy, heavy_width};
+use stellarr_ui::text::{centred, draw_heavy, heavy_width};
 
 /// The launcher opens while the pointer or focus is on its tile or items. A
 /// click pins it so that a second click closes it; the pointer leaving or
@@ -195,7 +195,7 @@ impl ChatScene {
         draw_heavy(
             s,
             x + (w - heavy_width(value, 11)) as i32 / 2,
-            y + 3,
+            y + centred(11, 20),
             value,
             11,
             ON_BRAND,
@@ -334,12 +334,12 @@ impl ChatScene {
         self.rail_pop_shadow(s, card, 8, 255);
         s.rounded(card, 8, CANVAS);
         s.border(card, 8, 1, LINE);
-        view::label(s, x + 10, top + 6, x + card.width as i32 - 8, name, 13, INK);
+        view::label(s, x + 10, top + 7, x + card.width as i32 - 8, name, 13, INK);
         if let Some(hint) = hint {
             view::label(
                 s,
                 x + 10,
-                top + 24,
+                top + 25,
                 x + card.width as i32 - 8,
                 hint,
                 12,

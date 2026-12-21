@@ -464,7 +464,7 @@ impl ChatScene {
                         draw(s, x, y + 1, text, 15, INK);
                         bidi::selection(text, 15, mark.clone(), |span| {
                             s.fill(
-                                Rect::new(x + span.start as i32, y + 20, span.end - span.start, 1),
+                                Rect::new(x + span.start as i32, y + 19, span.end - span.start, 1),
                                 LILAC,
                             )
                         });

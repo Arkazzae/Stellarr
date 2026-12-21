@@ -10,6 +10,7 @@ use stellarr_client::chat_ops::{
     MAX_ATTACHMENTS, Op, ResultView,
     uploads::{Refusal, Source},
 };
+use stellarr_ui::text::centred;
 
 /// Web `.chip .thumb`: the 36 px tile with the extension in it.
 const TILE: u32 = 36;
@@ -18,7 +19,7 @@ const COPY: u32 = 160;
 /// `.chips` gap, which is also the margin under the strip.
 const GAP: i32 = 8;
 /// The name at 12 px and the status at 11 px, at their line heights.
-const NAME: u32 = 16;
+const NAME: u32 = 19;
 const STATUS: u32 = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -792,7 +793,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + (r.width as i32 - width(&label, 12) as i32) / 2,
-                r.y + (r.height as i32 - 16) / 2,
+                r.y + centred(12, r.height),
                 &label,
                 12,
                 BODY,
@@ -865,7 +866,15 @@ impl ChatScene {
         let copy_end = (button - 8).min(copy_x + COPY as i32);
         let copy_height = NAME + STATUS * placed.status.len() as u32;
         let mut y = f.y + (f.height as i32 - copy_height as i32) / 2;
-        crate::room_header::elide(s, copy_x, y, copy_end, &chip.name, 12, INK);
+        crate::room_header::elide(
+            s,
+            copy_x,
+            y + centred(12, NAME),
+            copy_end,
+            &chip.name,
+            12,
+            INK,
+        );
         y += NAME as i32;
         let tone = if chip.failed() { RED } else { DIM };
         for line in &placed.status {
@@ -884,7 +893,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + (r.width as i32 - width(label, 11) as i32) / 2,
-                r.y + (r.height as i32 - 14) / 2,
+                r.y + centred(11, r.height),
                 label,
                 11,
                 LILAC,

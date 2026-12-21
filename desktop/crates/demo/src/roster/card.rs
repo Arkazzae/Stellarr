@@ -428,7 +428,7 @@ impl ChatScene {
                         handle.push_str("  ·  ");
                         handle.push_str(t);
                     }
-                    label(s, x, top + 158, end, &handle, 14, BODY);
+                    label(s, x, top + 156, end, &handle, 14, BODY);
                     l.lines.layout(x, top + 184, Some(s), None);
                     let mut y = top + 184 + l.lines.height() as i32;
                     if let Some(facts) = &c.facts {
@@ -445,7 +445,7 @@ impl ChatScene {
                         label_face(
                             s,
                             x + 12,
-                            y + 16,
+                            y + 18,
                             mid - 3,
                             tr!("ROLE", "ROLES", "ROLLEN"),
                             cap,
@@ -465,11 +465,11 @@ impl ChatScene {
                             .filter(|v| v.len() == 6)
                             .and_then(|v| u32::from_str_radix(v, 16).ok())
                             .map_or(LILAC, |v| rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
-                        label_face(s, x + 18, y + 37, mid - 8, &role, tag, ink);
+                        label_face(s, x + 18, y + 38, mid - 8, &role, tag, ink);
                         label_face(
                             s,
                             mid,
-                            y + 16,
+                            y + 18,
                             end - 5,
                             tr!("NA SERWERZE OD", "MEMBER SINCE", "MITGLIED SEIT"),
                             cap,
@@ -478,7 +478,7 @@ impl ChatScene {
                         label(
                             s,
                             mid,
-                            y + 36,
+                            y + 37,
                             end - 5,
                             &profile_date(date).unwrap_or_else(|| date.clone()),
                             13,
@@ -492,11 +492,11 @@ impl ChatScene {
                             "Friends since {since}",
                             "Befreundet seit {since}"
                         );
-                        label(s, x, y, end, &txt, 13, BODY);
+                        label(s, x, y + 1, end, &txt, 13, BODY);
                         y += 32;
                     }
                     for line in &l.note {
-                        label(s, x, y, end, line, 13, DIM);
+                        label(s, x, y + 1, end, line, 13, DIM);
                         y += 22;
                     }
                 },

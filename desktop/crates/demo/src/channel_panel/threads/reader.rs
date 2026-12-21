@@ -555,7 +555,13 @@ impl ChatScene {
                 s.fill(Rect::new(x, y, 1, r.height), LINE);
             }
             s.fill(Rect::new(x, y + 51, r.width, 1), LINE);
-            stellarr_ui::text::draw_author(s, x + 16, y + 15, web!("room.thread"), INK);
+            stellarr_ui::text::draw_author(
+                s,
+                x + 16,
+                y + centred(15, 51),
+                web!("room.thread"),
+                INK,
+            );
             icon(
                 s,
                 if t.expanded { "collapse" } else { "expand" },
@@ -580,7 +586,7 @@ impl ChatScene {
                 label(
                     s,
                     x + 26,
-                    y + 102,
+                    y + 92 + centred(14, 40),
                     end - 20,
                     if t.confirming {
                         tr!(
@@ -599,7 +605,7 @@ impl ChatScene {
                 label(
                     s,
                     x + 16,
-                    y + 64,
+                    y + 65,
                     end - 16,
                     self.panel.error.unwrap_or(web!("common.loading")),
                     14,
@@ -621,7 +627,7 @@ impl ChatScene {
                         stellarr_ui::text::draw_author(
                             s,
                             left,
-                            top,
+                            top + 2,
                             row.name(),
                             if self.appearance.light() {
                                 LILAC
@@ -633,7 +639,7 @@ impl ChatScene {
                     label(
                         s,
                         left + span as i32 + 8,
-                        top + 3,
+                        top + 5,
                         end - 44,
                         row.stamp(),
                         12,
@@ -650,9 +656,9 @@ impl ChatScene {
                         self.paint_thread_edit(s, b, t, n);
                     } else {
                         let style = self.appearance.style;
-                        let baseline = row.paint_body(s, left, top + 23, column(b), style);
+                        let end = row.paint_body(s, left, top + 23, column(b), style);
                         if row.edited {
-                            draw(s, left, baseline, web!("message.edited"), 12, DIM)
+                            draw(s, left, end + 1, web!("message.edited"), 12, DIM)
                         }
                     }
                     self.draw_row_extra(s, row, None, t.extra(b, n));
@@ -789,7 +795,7 @@ impl ChatScene {
             label(
                 s,
                 r.x + 32,
-                r.y + 12,
+                r.y + centred(13, r.height),
                 end,
                 if self.threads.busy {
                     web!("common.loading")
@@ -819,7 +825,7 @@ impl ChatScene {
             14,
             if active { LILAC } else { DIM },
         );
-        label(s, r.x + 44, r.y + 4, end, &card.preview, 13, INK);
-        label(s, r.x + 44, r.y + 23, end, &card.author, 12, DIM)
+        label(s, r.x + 44, r.y + 5, end, &card.preview, 13, INK);
+        label(s, r.x + 44, r.y + 24, end, &card.author, 12, DIM)
     }
 }

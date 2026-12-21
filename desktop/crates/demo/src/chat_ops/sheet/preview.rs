@@ -5,7 +5,7 @@
 use super::frame::mix;
 use super::*;
 use stellarr_client::chat_ops::admin::Room;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 
 /// How many of a group's channels the slice draws on each side of the one
 /// it shows.
@@ -190,7 +190,7 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
                         Face::new(11, 600).tracking(80).draw(
                             s,
                             x + 8,
-                            y + 8,
+                            y + centred(11, 26),
                             &text.to_uppercase(),
                             color,
                         )
@@ -241,17 +241,18 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
                 icon(s, "hash2", x, right.y + 17, 18, DIM);
             }
             x += 30;
+            // Centred over the rule, the last of the 52 px.
             let head = Face::new(16, 550);
             let nw = head.width(name).min(right.width.saturating_sub(60));
             s.with_clip(Rect::new(x, right.y, nw, 52), |s| {
-                head.draw(s, x, right.y + 16, name, INK)
+                head.draw(s, x, right.y + centred(16, 51), name, INK)
             });
             x += nw as i32 + 12;
             let end = right.x + right.width as i32 - 20;
             if !topic.is_empty() && x + 24 < end {
                 s.fill(Rect::new(x, right.y + 16, 1, 20), LINE);
                 s.with_clip(Rect::new(x + 12, right.y, (end - x - 12) as u32, 52), |s| {
-                    draw(s, x + 12, right.y + 18, topic, 13, DIM)
+                    draw(s, x + 12, right.y + centred(13, 51), topic, 13, DIM)
                 });
             }
             let lines = [62, 84, 48];
@@ -268,9 +269,10 @@ pub(super) fn draw_preview(s: &mut Surface, r: Rect, p: &Preview, c: &[Color; 16
             let x = right.x + 28;
             let w = right.width.saturating_sub(56);
             let lines = wrap(detail, 13, w.max(1)).count() as i32;
-            let mut y = right.y + (right.height as i32 - 24 - lines * 19) / 2;
-            Face::new(15, 600).draw(s, x, y, count, INK);
-            y += 24;
+            // `.pv-side`: 24 px, a gap of 6, then lines of 18.85.
+            let mut y = right.y + (right.height as i32 - 29 - lines * 19) / 2;
+            Face::new(15, 600).draw(s, x, y + 2, count, INK);
+            y += 31;
             for line in wrap(detail, 13, w.max(1)) {
                 draw(s, x, y, line, 13, DIM);
                 y += 19;

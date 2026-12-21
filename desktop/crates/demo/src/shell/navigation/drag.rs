@@ -4,6 +4,7 @@ use stellarr_client::chat_ops::admin::{
     order::{Change, Target},
     voice_members as people,
 };
+use stellarr_ui::text::centred;
 
 pub(crate) struct Preview {
     pub rows: Vec<(Control, Rect)>,
@@ -677,7 +678,7 @@ impl ChatScene {
                     view::label(
                         s,
                         r.x + 8,
-                        y + 6,
+                        y + centred(13, r.height),
                         r.x + r.width as i32 - 8,
                         &m.display_name,
                         13,
@@ -694,7 +695,7 @@ impl ChatScene {
             view::label(
                 s,
                 rail.x + 10,
-                y + 8,
+                y + 9,
                 rail.x + rail.width as i32 - 8,
                 &status,
                 12,
@@ -703,7 +704,7 @@ impl ChatScene {
             view::label(
                 s,
                 rail.x + 10,
-                y + 29,
+                y + 30,
                 rail.x + rail.width as i32 - 8,
                 tr!(
                     "↑↓ · Enter przenieś · Esc anuluj",

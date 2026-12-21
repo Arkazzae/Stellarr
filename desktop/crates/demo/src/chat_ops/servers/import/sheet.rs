@@ -5,7 +5,7 @@ use crate::{
     BODY, BRAND, Color, DIM, FIELD, INK, LILAC, LINE, ON_BRAND, PANEL, Rect, Surface, caret_x,
     draw, wrap,
 };
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred, in_input};
 
 enum Style {
     Value,
@@ -578,7 +578,7 @@ impl Item {
                 } else {
                     550
                 };
-                Face::new(14, weight).draw(s, x, r.y + 1, &self.text, INK);
+                Face::new(14, weight).draw(s, x, r.y + centred(14, r.height), &self.text, INK);
                 return;
             }
             Text => color = BODY,
@@ -611,6 +611,7 @@ impl Item {
                     } else {
                         0
                     };
+                let y = r.y + in_input(14, r.height);
                 s.with_clip(
                     Rect::new(r.x + 10, r.y, r.width.saturating_sub(20), r.height),
                     |s| {
@@ -620,13 +621,13 @@ impl Item {
                                 let a = caret_x(&field.body, 14, sel.start);
                                 let b = caret_x(&field.body, 14, sel.end);
                                 s.fill(
-                                    Rect::new(start + a as i32, r.y + 12, b.saturating_sub(a), 20),
+                                    Rect::new(start + a as i32, y - 1, b.saturating_sub(a), 20),
                                     BRAND,
                                 )
                             }
-                            s.fill(Rect::new(start + caret as i32, r.y + 12, 1, 20), LILAC)
+                            s.fill(Rect::new(start + caret as i32, y - 1, 1, 20), LILAC)
                         }
-                        draw(s, start, r.y + 12, value, 14, color)
+                        draw(s, start, y, value, 14, color)
                     },
                 );
                 return;
@@ -686,7 +687,7 @@ impl Item {
                 x += (r.width.saturating_sub(look.width(&self.text)) / 2) as i32;
             }
         }
-        let y = r.y + (r.height as i32 - size as i32 - 5) / 2;
+        let y = r.y + centred(size, r.height);
         let face = face.unwrap_or(Face::regular(size));
         s.with_clip(r, |s| face.draw(s, x, y, &self.text, color));
     }

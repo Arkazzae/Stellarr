@@ -8,6 +8,7 @@
 use super::window::Target;
 use super::*;
 use crate::shell::{ellipsize, fade};
+use stellarr_ui::text::centred;
 
 /// The row: its line, 8 px, the 30 px its button keeps, 8 px.
 const ROW: u32 = 47;
@@ -159,14 +160,16 @@ impl ChatScene {
         let end = main.x + main.width as i32 - 6;
         let (place, _) = self.rail_activity_place(session);
         let pw = width(place, 12) as i32;
-        view::label(s, end - pw, mid - 8, end, place, 12, DIM);
+        let y = main.y + centred(12, main.height);
+        view::label(s, end - pw, y, end, place, 12, DIM);
         let from = x + 22 + 8;
         let name = ellipsize(
             &session.handle.title,
             13,
             (end - pw - 8 - from).max(0) as u32,
         );
-        view::label(s, from, mid - 9, end - pw - 8, &name, 13, INK);
+        let y = main.y + centred(13, main.height);
+        view::label(s, from, y, end - pw - 8, &name, 13, INK);
         // The cross shows with the pointer on the row or the keyboard in
         // it, and always on a touch screen, as the web's.
         let cross = Control::RailActivityClose;

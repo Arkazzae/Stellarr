@@ -310,7 +310,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + 10,
-                r.y + 10,
+                r.y + 11,
                 if self.gifs.visible.contains_key(id) {
                     tr!("Otwórz link", "Open link", "Link öffnen")
                 } else {

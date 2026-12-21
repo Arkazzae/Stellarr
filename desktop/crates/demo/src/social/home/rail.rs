@@ -19,7 +19,8 @@ pub(super) const ROWS_Y: i32 = 176;
 pub(super) const ROW_STEP: i32 = 46;
 
 /// The web's unread pill: 18 px tall, 11 px heavy figures, 99+ at most.
-fn pill(s: &mut Surface, end: i32, y: i32, n: u64) -> i32 {
+/// `line` is the line-height it inherits, in percent.
+fn pill(s: &mut Surface, end: i32, y: i32, n: u64, line: u32) -> i32 {
     let t = if n > 99 { "99+".into() } else { n.to_string() };
     let w = heavy_width(&t, 11).max(8) + 10;
     let x = end - w as i32;
@@ -27,7 +28,7 @@ fn pill(s: &mut Surface, end: i32, y: i32, n: u64) -> i32 {
     draw_heavy(
         s,
         x + (w - heavy_width(&t, 11)) as i32 / 2,
-        y + 1,
+        y + centred_in(11, 11 * line, 18),
         &t,
         11,
         ON_BRAND,
@@ -231,7 +232,7 @@ impl ChatScene {
         s.fill(Rect::new(X - 1, 0, 1, h), LINE);
         s.fill(Rect::new(end - 1, 0, 1, h), LINE);
         s.fill(Rect::new((X - 28) / 2, 68, 28, 1), LINE);
-        label(s, X + 10, 13, end - 48, web!("dm.messages"), 20, INK);
+        label(s, X + 10, 14, end - 48, web!("dm.messages"), 20, INK);
         s.fill(Rect::new(X, 51, W as u32, 1), LINE);
         let top = -self.dm_rail_scroll();
         s.with_clip(self.rail_view(), |s| {
@@ -257,7 +258,7 @@ impl ChatScene {
                     typed
                 )
             };
-            let mut y = ROWS_Y + 4 + top;
+            let mut y = ROWS_Y + 5 + top;
             for part in wrap(&line, 14, W as u32 - 32) {
                 draw(s, X + 16, y, part, 14, DIM);
                 y += 21;
@@ -350,9 +351,10 @@ impl ChatScene {
                 let pending = p.badge() as u64;
                 let mut end = r.x + r.width as i32 - 8;
                 if pending > 0 {
-                    end = pill(s, end, r.y + 7, pending) - 8;
+                    end = pill(s, end, r.y + 7, pending, 160) - 8;
                 }
-                label(s, r.x + 32, r.y + 7, end, web!("friends.title"), 13, ink);
+                let y = r.y + centred(13, r.height);
+                label(s, r.x + 32, y, end, web!("friends.title"), 13, ink);
             }
             Button::Run(Op::Read(id, None)) => self.paint_conversation(s, r, id, hot),
             _ => return None,
@@ -381,16 +383,17 @@ impl ChatScene {
         let right = r.x + r.width as i32 - 8;
         let at = caret_x(&field.body, 14, field.caret) as i32;
         let start = x - (x + at + 4 - right).max(0);
+        let y = r.y + in_input(14, r.height);
         s.with_clip(
             Rect::new(x, r.y, (right - x).max(0) as u32, r.height),
             |s| {
                 if field.body.is_empty() {
-                    draw(s, x, r.y + 6, web!("shell.findConversation"), 14, DIM)
+                    draw(s, x, y, web!("shell.findConversation"), 14, DIM)
                 } else {
-                    draw(s, start, r.y + 6, &field.body, 14, INK)
+                    draw(s, start, y, &field.body, 14, INK)
                 }
                 if p.home.find {
-                    s.fill(Rect::new(start + at, r.y + 7, 1, 19), LILAC)
+                    s.fill(Rect::new(start + at, y, 1, 18), LILAC)
                 }
             },
         );
@@ -469,7 +472,9 @@ impl ChatScene {
         let call = self.dm_in_call(id);
         let x = r.x + 52;
         let right = r.x + r.width as i32 - 8;
-        // The name line: the lock, the name, the time at its end.
+        // The name line: the lock, the name, the time at its end. The unread
+        // pill makes the line under it taller and lifts it by a pixel.
+        let top = r.y + if unread { 3 } else { 4 };
         let time = c
             .last_message
             .as_ref()
@@ -480,7 +485,7 @@ impl ChatScene {
             let w = width(&time, 12) as i32;
             // `.dm-line` centres the time's line box on the name's, which
             // puts its baseline a pixel above the name's.
-            draw(s, right - w, r.y + 4, &time, 12, DIM);
+            draw(s, right - w, top + 1, &time, 12, DIM);
             name_end = right - w - 8;
         }
         let mut name_x = x;
@@ -493,12 +498,12 @@ impl ChatScene {
         let weight = if unread { 600 } else { 500 };
         s.with_clip(
             Rect::new(name_x, r.y, (name_end - name_x).max(0) as u32, 26),
-            |s| draw_weighted(s, name_x, r.y + 3, &user.display_name, 14, weight, ink),
+            |s| draw_weighted(s, name_x, top, &user.display_name, 14, weight, ink),
         );
         // The preview line ends in the count, or the call when all is read.
         let mut line_end = right;
         if unread {
-            line_end = pill(s, right, r.y + 23, c.unread) - 6;
+            line_end = pill(s, right, r.y + 23, c.unread, 130) - 6;
         } else if call {
             icon(s, "phone", right - 14, r.y + 25, 14, MINT);
             line_end = right - 20;

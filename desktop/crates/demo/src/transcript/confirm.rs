@@ -3,7 +3,7 @@
 //! first and focused, and Delete in the danger colour. The card stays while
 //! the server answers and says so when it refuses.
 use super::*;
-use stellarr_ui::text::wrap;
+use stellarr_ui::text::{centred, wrap};
 
 pub(crate) struct Deleting {
     id: String,
@@ -304,7 +304,7 @@ impl ChatScene {
             stellarr_ui::text::draw_weighted(s, x, *y, line, 16, 600, INK);
         }
         for (y, line) in &card.about {
-            draw(s, x, *y, line, 14, BODY);
+            draw(s, x, *y + 1, line, 14, BODY);
         }
         let r = card.subject;
         s.rounded(r, 10, FIELD);
@@ -313,20 +313,21 @@ impl ChatScene {
         view::label(
             s,
             r.x + 40,
-            r.y + 13,
+            r.y + 14,
             r.x + r.width as i32 - 12,
             &d.author,
             13,
             INK,
         );
         for (y, line) in &card.words {
-            view::label(s, r.x + 12, *y, r.x + r.width as i32 - 12, line, 13, BODY);
+            let end = r.x + r.width as i32 - 12;
+            view::label(s, r.x + 12, *y + 1, end, line, 13, BODY);
         }
         if let Some(y) = card.error {
             view::label(
                 s,
                 x,
-                y,
+                y + 1,
                 card.frame.x + card.frame.width as i32 - 24,
                 web!("confirm.messageDeleteFailed"),
                 12,
@@ -349,7 +350,7 @@ impl ChatScene {
             let label = labels[k];
             let ink = if d.busy { DIM } else { ink };
             let lx = r.x + (r.width.saturating_sub(width(label, 13)) / 2) as i32;
-            draw(s, lx, r.y + 8, label, 13, ink);
+            draw(s, lx, r.y + centred(13, r.height), label, 13, ink);
         }
     }
     /// Why the deletion did not happen, read as soon as it is known.

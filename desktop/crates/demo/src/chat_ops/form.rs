@@ -170,11 +170,11 @@ impl Tools {
                 x
             };
             if active && f.anchor.is_some() {
-                s.fill(Rect::new(x, r.y + 7, w, 22), BRAND)
+                s.fill(Rect::new(x, r.y + 9, w, 19), BRAND)
             }
             draw(s, start, r.y + 9, body, 15, INK);
             if active {
-                s.fill(Rect::new(start + caret as i32, r.y + 8, 1, 20), LILAC)
+                s.fill(Rect::new(start + caret as i32, r.y + 9, 1, 19), LILAC)
             }
         });
     }

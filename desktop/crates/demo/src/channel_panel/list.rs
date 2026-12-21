@@ -1079,7 +1079,9 @@ impl ChatScene {
                 };
                 icon(s, glyph, ix, t.y + (t.height as i32 - 14) / 2, 14, color);
                 if on && labelled {
-                    draw(s, ix + 18, t.y + (t.height as i32 - 18) / 2, name, 13, INK)
+                    // Centred in the head above its line, not in the tab.
+                    let y = r.y + centred(13, HEAD as u32 - 1);
+                    draw(s, ix + 18, y, name, 13, INK)
                 }
                 ring(s, Target::Tab(n), t, 6);
             }
@@ -1137,7 +1139,7 @@ impl ChatScene {
             (right(field) - 10 - left).max(0) as u32,
             field.height,
         );
-        let y = field.y + (field.height as i32 - 18) / 2;
+        let y = field.y + in_input(13, field.height);
         s.with_clip(text, |s| {
             if p.query.body.is_empty() {
                 draw(s, left, y, web!("room.searchPlaceholder"), 13, DIM)
@@ -1147,14 +1149,14 @@ impl ChatScene {
                 if !sel.is_empty() {
                     let a = caret_x(&p.query.body, 13, sel.start) as i32;
                     let b = caret_x(&p.query.body, 13, sel.end) as i32;
-                    s.fill(Rect::new(origin + a, y, (b - a) as u32, 18), SOFT)
+                    s.fill(Rect::new(origin + a, y, (b - a) as u32, 16), SOFT)
                 }
                 draw(s, origin, y, &p.query.body, 13, INK)
             }
             if active {
                 let x = left - query_shift(&p.query, field)
                     + caret_x(&p.query.body, 13, p.query.caret) as i32;
-                s.fill(Rect::new(x, y, 1, 18), LILAC)
+                s.fill(Rect::new(x, y, 1, 16), LILAC)
             }
         });
     }
@@ -1163,16 +1165,16 @@ impl ChatScene {
         let keyboard = p.keyboard && p.focused;
         let focused = |t: Target| keyboard && p.focus == Some(t);
         match slot.kind {
-            Kind::Notice(text, centred) => {
-                let (top, side) = if centred { (18, 12) } else { (4, 4) };
+            Kind::Notice(text, middle) => {
+                let (top, side) = if middle { (19, 12) } else { (6, 4) };
                 for (k, line) in slot.lines.iter().enumerate() {
                     let value = &text[line.clone()];
-                    let x = if centred {
+                    let x = if middle {
                         at.x + (at.width as i32 - width(value, 13) as i32) / 2
                     } else {
                         at.x + side
                     };
-                    draw(s, x, at.y + top + 20 * k as i32 + 1, value, 13, DIM)
+                    draw(s, x, at.y + top + 20 * k as i32, value, 13, DIM)
                 }
             }
             Kind::Error(text, retry) => {
@@ -1185,7 +1187,7 @@ impl ChatScene {
                     room_header::elide(
                         s,
                         at.x + 10,
-                        top + leading * k as i32,
+                        top + 1 + leading * k as i32,
                         end,
                         &text[line.clone()],
                         size,
@@ -1201,7 +1203,7 @@ impl ChatScene {
                     draw(
                         s,
                         b.x + (b.width as i32 - width(label, 12) as i32) / 2,
-                        b.y + (b.height as i32 - 16) / 2,
+                        b.y + centred_in(12, 12 * 145, b.height),
                         label,
                         12,
                         RED,
@@ -1213,7 +1215,7 @@ impl ChatScene {
             }
             Kind::Caption => {
                 let caption = web!("room.files").to_uppercase();
-                draw(s, at.x, at.y, &caption, 12, DIM)
+                draw(s, at.x, at.y + centred(12, at.height), &caption, 12, DIM)
             }
             Kind::More => {
                 let busy = p.busy && p.more;
@@ -1228,7 +1230,7 @@ impl ChatScene {
                 draw(
                     s,
                     at.x + (at.width as i32 - width(label, 13) as i32) / 2,
-                    at.y + (at.height as i32 - 18) / 2,
+                    at.y + centred(13, at.height),
                     label,
                     13,
                     if hover == Some(Target::More) {
@@ -1263,17 +1265,17 @@ impl ChatScene {
         if search {
             let stamp = width(&card.stamp, 12) as i32;
             draw(s, end - stamp, top + 3, &card.stamp, 12, DIM);
-            room_header::elide(s, x, top + 1, end - stamp - 10, &card.author, 13, INK);
+            room_header::elide(s, x, top + 2, end - stamp - 10, &card.author, 13, INK);
         } else {
             let mut cursor = x;
             let name = width(&card.author, 13) as i32;
             let room = end - x - 6 - width(&card.stamp, 12) as i32;
-            room_header::elide(s, x, top + 1, x + room.max(0), &card.author, 13, INK);
+            room_header::elide(s, x, top + 2, x + room.max(0), &card.author, 13, INK);
             cursor += name.min(room.max(0)) + 6;
             if let Some(tag) = card.tag {
                 let w = width(tag, 12) as i32 + 12;
                 s.rounded(Rect::new(cursor, top + 2, w as u32, 17), 5, SOFT);
-                draw(s, cursor + 6, top + 2, tag, 12, LILAC);
+                draw(s, cursor + 6, top + 3, tag, 12, LILAC);
                 cursor += w + 6;
             }
             if !card.stamp.is_empty() {
@@ -1290,7 +1292,7 @@ impl ChatScene {
             if a < b {
                 let dx = width(&card.preview[line.start..a], 13) as i32;
                 let w = width(&card.preview[a..b], 13);
-                let mark = Rect::new(x + dx, y - 1, w, 19);
+                let mark = Rect::new(x + dx, y, w, 16);
                 s.with_clip(mark, |s| {
                     s.fill(mark, BRAND);
                     draw(s, x, y, value, 13, ON_BRAND);
@@ -1378,7 +1380,7 @@ impl ChatScene {
                     draw(
                         s,
                         b.x + (38 - width(ext, 12) as i32) / 2,
-                        b.y + 10,
+                        b.y + centred(12, b.height),
                         ext,
                         12,
                         BODY,

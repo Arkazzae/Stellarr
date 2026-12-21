@@ -4,6 +4,7 @@
 //! item runs, so a member who left or a right that was withdrawn never acts.
 use super::*;
 use stellarr_client::social::Op as SocialOp;
+use stellarr_ui::text::centred;
 
 /// Where the menu was raised. It decides the groups on offer and where focus
 /// returns: the rail and the call stage carry no friendship items.
@@ -746,7 +747,7 @@ impl ChatScene {
                     label_face(
                         s,
                         row.x + 35,
-                        row.y + 8,
+                        row.y + 9,
                         end - 44,
                         web!("voice.volume"),
                         Face::new(13, 550),
@@ -757,7 +758,7 @@ impl ChatScene {
                     figures.draw(
                         s,
                         end - figures.width(&value) as i32,
-                        row.y + 9,
+                        row.y + 10,
                         &value,
                         BODY,
                     );
@@ -787,7 +788,7 @@ impl ChatScene {
                     icon(s, name, row.x + 9, top + (26 - size) / 2, size as u32, DIM);
                     let hit = menu_switch_hit(*row, self.shell.coarse);
                     let start = row.x + 9 + size + 10;
-                    label(s, start, top + 4, hit.x - 12, text, 13, INK);
+                    label(s, start, top + centred(13, 26), hit.x - 12, text, 13, INK);
                     let hot = self.pointer.is_some_and(|(x, y)| hit.contains(x, y));
                     let switch = self.menu_switch_on(&menu.id, *slot);
                     paint_menu_switch(s, Rect::new(hit.x, top, 44, 26), switch, on, hot);
@@ -815,7 +816,15 @@ impl ChatScene {
                     let mid = row.y + row.height as i32 / 2;
                     icon(s, item.icon(), row.x + 9, mid - 8, 16, mark);
                     let end = row.x + row.width as i32 - 9;
-                    label(s, row.x + 35, mid - 9, end, item.label(), 14, ink);
+                    label(
+                        s,
+                        row.x + 35,
+                        row.y + centred(14, row.height),
+                        end,
+                        item.label(),
+                        14,
+                        ink,
+                    );
                 }
             }
         }

@@ -1062,7 +1062,7 @@ impl ChatScene {
                     let cy = top + (i / 2) as i32 * 28;
                     f.list.push(Piece::Text(
                         cx,
-                        cy,
+                        cy + 1,
                         code.reveal().to_owned(),
                         Face::regular(15),
                         INK,

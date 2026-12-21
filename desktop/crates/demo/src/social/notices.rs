@@ -323,7 +323,7 @@ impl Panel {
                 }
                 at += 84;
                 if let Some((_, s)) = paint.as_mut() {
-                    label(s, x, at, x + w, &c.peer.display_name, 25, INK);
+                    label(s, x, at - 1, x + w, &c.peer.display_name, 25, INK);
                     label(
                         s,
                         x,
@@ -337,7 +337,7 @@ impl Panel {
                 at += 58;
                 for line in &lines {
                     if let Some((_, s)) = paint.as_mut() {
-                        draw(s, x, at, line, 14, BODY);
+                        draw(s, x, at + 1, line, 14, BODY);
                     }
                     at += 21;
                 }
@@ -347,7 +347,8 @@ impl Panel {
                     if let Some((_, s)) = paint.as_mut() {
                         friends::button(s, r, "", OVER, hot(&b));
                         icon(s, "lock", r.x + 14, r.y + 8, 15, INK);
-                        label(s, r.x + 36, r.y + 7, r.x + r.width as i32 - 8, t, 13, INK);
+                        let y = r.y + centred(13, r.height);
+                        label(s, r.x + 36, y, r.x + r.width as i32 - 8, t, 13, INK);
                     }
                     buttons.push((b, r, t));
                     at += 32;
@@ -365,7 +366,7 @@ impl Panel {
                 if let Some((_, s)) = paint.as_mut() {
                     icon(s, glyph, x + 10, at + 2, 16, *tone);
                     for (i, line) in lines.iter().enumerate() {
-                        draw(s, x + 48, at + 21 * i as i32, line, 14, BODY);
+                        draw(s, x + 48, at + 1 + 21 * i as i32, line, 14, BODY);
                     }
                 }
                 at += 21 * lines.len() as i32;
@@ -375,7 +376,7 @@ impl Panel {
                         if hot(b) {
                             s.rounded(r, 6, OVER)
                         }
-                        draw(s, r.x + 4, r.y + 1, t, 14, LILAC);
+                        draw(s, r.x + 4, r.y + centred(14, r.height), t, 14, LILAC);
                     }
                     buttons.push((b.clone(), r, *t));
                     at += 22;
@@ -397,13 +398,13 @@ impl Panel {
                     s.border(card, 14, 1, LINE);
                     icon(s, "lock", x + 16, at + 2, 18, BODY);
                     for (i, line) in titles.iter().enumerate() {
-                        draw(s, tx, at + 21 * i as i32, line, 15, INK);
+                        draw(s, tx, at + 1 + 21 * i as i32, line, 15, INK);
                     }
                 }
                 at += 21 * titles.len() as i32 + 4;
                 if let Some((_, s)) = paint.as_mut() {
                     for (i, line) in body.iter().enumerate() {
-                        draw(s, tx, at + 21 * i as i32, line, 14, BODY);
+                        draw(s, tx, at + 1 + 21 * i as i32, line, 14, BODY);
                     }
                 }
                 at += 21 * body.len() as i32 + 12;
@@ -450,9 +451,9 @@ impl Panel {
                 if let Some((_, s)) = paint.as_mut() {
                     s.border(block, 10, 1, LINE);
                     icon(s, "lock", x + 16, block.y + (height - 18) / 2, 18, DIM);
-                    draw(s, tx, block.y + 12, &heading, 14, INK);
+                    draw(s, tx, block.y + 13, &heading, 14, INK);
                     for (i, line) in lines.iter().enumerate() {
-                        draw(s, tx, block.y + 33 + 20 * i as i32, line, 14, BODY);
+                        draw(s, tx, block.y + 34 + 20 * i as i32, line, 14, BODY);
                     }
                 }
                 if *unlock {

@@ -8,6 +8,7 @@ use stellarr_client::chat_ops::agenda::{
     clock::{Date, TimeZone, Timestamp},
     events::{Page as Signups, Version},
 };
+use stellarr_ui::text::centred;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat_ops) enum Phase {
@@ -495,7 +496,7 @@ impl ChatScene {
         let mut y = 16;
         let mut last = 0;
         for line in wrap(&e.name, 16, text_w) {
-            inks.push(Ink::Text(tx, y + 2, line.into(), 16, INK));
+            inks.push(Ink::Text(tx, y + 1, line.into(), 16, INK));
             last = width(line, 16);
             y += 22;
         }
@@ -537,7 +538,7 @@ impl ChatScene {
             .then(|| place.as_ref().map(|p| p.2))
             .flatten();
         for line in wrap(&when(e, now, &zone, present), 13, text_w) {
-            inks.push(Ink::Text(tx, y, line.into(), 13, BODY));
+            inks.push(Ink::Text(tx, y + 1, line.into(), 13, BODY));
             y += 19;
         }
         y += 4;
@@ -556,7 +557,7 @@ impl ChatScene {
         for line in wrap(&name, 13, text_w.saturating_sub(20).max(1)) {
             widest = widest.max(width(line, 13));
             let color = if link.is_some() { LILAC } else { BODY };
-            inks.push(Ink::Text(tx + 20, y, line.into(), 13, color));
+            inks.push(Ink::Text(tx + 20, y + 1, line.into(), 13, color));
             y += 19;
         }
         if name.is_empty() {
@@ -579,7 +580,7 @@ impl ChatScene {
                 } else {
                     (*line).into()
                 };
-                inks.push(Ink::Text(x + 16, y, line, 13, BODY));
+                inks.push(Ink::Text(x + 16, y + 2, line, 13, BODY));
                 y += 20;
             }
             y += 8;
@@ -664,7 +665,7 @@ impl ChatScene {
         let mut said = false;
         for line in wrap(problem, 12, w - 32).filter(|l| !l.is_empty()) {
             said = true;
-            inks.push(Ink::Text(x + 16, y, line.into(), 12, RED));
+            inks.push(Ink::Text(x + 16, y + 2, line.into(), 12, RED));
             y += 18;
         }
         if said {
@@ -722,16 +723,22 @@ impl ChatScene {
         let mut spots = vec![];
         let mut y = 22;
         if loading {
-            inks.push(Ink::Text(x + 24, y, web!("common.loading").into(), 14, DIM));
+            inks.push(Ink::Text(
+                x + 24,
+                y + 1,
+                web!("common.loading").into(),
+                14,
+                DIM,
+            ));
             y += 20 + 22;
         } else {
             for line in wrap(web!("event.goneTitle"), 16, w - 48) {
-                inks.push(Ink::Text(x + 24, y, line.into(), 16, INK));
+                inks.push(Ink::Text(x + 24, y + 2, line.into(), 16, INK));
                 y += 24;
             }
             y += 6;
             for line in wrap(web!("event.goneBody"), 14, w - 48) {
-                inks.push(Ink::Text(x + 24, y, line.into(), 14, BODY));
+                inks.push(Ink::Text(x + 24, y + 1, line.into(), 14, BODY));
                 y += 21;
             }
             y += 12;
@@ -761,17 +768,17 @@ impl ChatScene {
         let mut spots = vec![];
         let mut y = 22;
         for line in wrap(web!("event.cancelTitle"), 16, w - 48) {
-            inks.push(Ink::Text(x + 24, y, line.into(), 16, INK));
+            inks.push(Ink::Text(x + 24, y + 2, line.into(), 16, INK));
             y += 24;
         }
         y += 4;
         for line in wrap(web!("event.cancelDescription"), 14, w - 48) {
-            inks.push(Ink::Text(x + 24, y, line.into(), 14, BODY));
+            inks.push(Ink::Text(x + 24, y + 1, line.into(), 14, BODY));
             y += 21;
         }
         if !busy {
             for line in wrap(&t.error, 12, w - 48).filter(|l| !l.is_empty()) {
-                inks.push(Ink::Text(x + 24, y + 4, line.into(), 12, RED));
+                inks.push(Ink::Text(x + 24, y + 5, line.into(), 12, RED));
                 y += 18;
             }
         }
@@ -847,14 +854,17 @@ impl ChatScene {
                     if focused {
                         s.border(*r, 8, 1, LILAC)
                     }
-                    let (lx, ty) = match style {
-                        Style::Item(_) => (r.x + 34, r.y + 9),
+                    let lx = match style {
+                        Style::Item(_) => r.x + 34,
                         Style::Signed => {
                             stellarr_ui::icons::draw(s, "check", r.x + 14, r.y + 9, 15, color);
-                            (r.x + 35, r.y + 9)
+                            r.x + 35
                         }
-                        _ => (r.x + 14, r.y + 9),
+                        _ => r.x + 14,
                     };
+                    // The card's own button is 13.5 px, whose baseline is a
+                    // pixel over the one of 13.
+                    let ty = r.y + centred(13, r.height) - i32::from(*spot == Spot::Act);
                     s.with_clip(*r, |s| draw(s, lx, ty, label, 13, color));
                 }
             }
@@ -1334,7 +1344,14 @@ impl ChatScene {
         let f = l.frame;
         s.rounded(f, 12, PANEL);
         s.border(f, 12, 1, LINE);
-        draw(s, f.x + 16, f.y + 6 + 14, web!("event.list"), 15, INK);
+        draw(
+            s,
+            f.x + 16,
+            f.y + 14 + centred(15, 30),
+            web!("event.list"),
+            15,
+            INK,
+        );
         if let Some(r) = l.new {
             let focused = list.focus == Some(Item::New);
             if focused {
@@ -1342,7 +1359,8 @@ impl ChatScene {
                 s.border(r, 7, 1, LILAC);
             }
             stellarr_ui::icons::draw(s, "plus", r.x + 10, r.y + 8, 14, DIM);
-            draw(s, r.x + 30, r.y + 8, web!("event.new"), 13, BODY);
+            let y = r.y + centred(13, r.height);
+            draw(s, r.x + 30, y, web!("event.new"), 13, BODY);
         }
         s.with_clip(l.body, |s| {
             if list.loading {
@@ -1393,9 +1411,9 @@ impl ChatScene {
                     draw(s, mx, r.y + 24, m, 12, MINT);
                 }
                 let tw = r.width.saturating_sub(64 + 10 + mark_w);
-                draw(s, r.x + 64, r.y + 13, &elide(&e.name, 14, tw), 14, INK);
+                draw(s, r.x + 64, r.y + 12, &elide(&e.name, 14, tw), 14, INK);
                 let line = list_line(e, &zone, &self.place_name(e));
-                draw(s, r.x + 64, r.y + 34, &elide(&line, 12, tw), 12, DIM);
+                draw(s, r.x + 64, r.y + 37, &elide(&line, 12, tw), 12, DIM);
             }
         });
         true

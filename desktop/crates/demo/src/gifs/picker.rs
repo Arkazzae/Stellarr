@@ -1,5 +1,6 @@
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::{centred, in_input};
 
 #[derive(Default, Copy, Clone, PartialEq, Eq)]
 enum Target {
@@ -381,7 +382,7 @@ impl ChatScene {
                 draw(
                     s,
                     r.x + (r.width.saturating_sub(width(label, size)) / 2) as i32,
-                    r.y + (r.height as i32 - size as i32) / 2,
+                    r.y + centred(size, r.height),
                     label,
                     size,
                     color,
@@ -420,7 +421,7 @@ impl ChatScene {
         center(s, g.close, "×", 18, BODY);
         let input = Rect::new(r.x + 33, r.y, r.width.saturating_sub(41), r.height);
         s.with_clip(input, |s| {
-            let y = input.y + input.height as i32 / 2 - 9;
+            let y = input.y + in_input(15, input.height);
             if p.query.body.is_empty() && p.preedit.is_empty() {
                 draw(
                     s,
@@ -443,11 +444,11 @@ impl ChatScene {
                     let sel = p.query.selection();
                     let a = caret_x(&p.query.body, 15, sel.start);
                     let b = caret_x(&p.query.body, 15, sel.end);
-                    s.fill(Rect::new(x + a as i32, y, b.saturating_sub(a), 18), BRAND)
+                    s.fill(Rect::new(x + a as i32, y, b.saturating_sub(a), 19), BRAND)
                 }
                 draw(s, x, y, &format!("{before}{}{after}", p.preedit), 15, INK);
                 if p.focus == Target::Search {
-                    s.fill(Rect::new(x + caret as i32, y, 1, 18), INK)
+                    s.fill(Rect::new(x + caret as i32, y, 1, 19), INK)
                 }
             }
         });
@@ -463,7 +464,7 @@ impl ChatScene {
         draw(
             s,
             r.x,
-            g.area.y - 25,
+            g.area.y - 24,
             title,
             12,
             if p.send_error { RED } else { BODY },
@@ -477,7 +478,7 @@ impl ChatScene {
             draw(
                 s,
                 g.area.x + g.area.width as i32 - width(hint, 12) as i32,
-                g.area.y - 25,
+                g.area.y - 24,
                 hint,
                 12,
                 DIM,
@@ -587,7 +588,7 @@ impl ChatScene {
             draw(
                 s,
                 x,
-                g.credit.y + g.credit.height as i32 / 2 - 7,
+                g.credit.y + centred(12, g.credit.height),
                 credit,
                 12,
                 if active(Target::Credit) { LILAC } else { DIM },

@@ -2,7 +2,7 @@ use super::*;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred, centred_in};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Rail,
@@ -256,7 +256,7 @@ fn center(s: &mut Surface, r: Rect, text: &str, size: u32, face: Face, c: Color)
     face.draw(
         s,
         r.x + r.width.saturating_sub(w) as i32 / 2,
-        r.y + (r.height.saturating_sub(size + 3) / 2) as i32,
+        r.y + centred(size, r.height),
         text,
         c,
     )
@@ -827,7 +827,7 @@ impl ChatScene {
                 view::label_face(
                     s,
                     r.x + 66,
-                    r.y + 22,
+                    r.y + 19,
                     r.x + l.rail as i32 - 12,
                     name,
                     Face::new(15, 600),
@@ -836,7 +836,7 @@ impl ChatScene {
                 draw(
                     s,
                     r.x + 66,
-                    r.y + 42,
+                    r.y + 40,
                     web!("settings.userSettings"),
                     12,
                     DIM,
@@ -860,7 +860,7 @@ impl ChatScene {
         view::label(
             s,
             l.title,
-            r.y + if narrow { 13 } else { 26 },
+            r.y + if narrow { 14 } else { 27 },
             end,
             title,
             if narrow { 18 } else { 20 },
@@ -869,7 +869,7 @@ impl ChatScene {
         view::label(
             s,
             l.title,
-            r.y + if narrow { 38 } else { 54 },
+            r.y + if narrow { 39 } else { 54 },
             end,
             detail,
             if narrow { 12 } else { 13 },
@@ -931,8 +931,9 @@ impl ChatScene {
                     view::label_face(s, *x, y - dy, *end, text, *face, *color)
                 }
                 Decor::Wrap(r, text, face, line, color) => {
+                    let top = r.y - dy + centred_in(face.size(), 100 * line, *line);
                     for (i, row) in face.wrap(text, r.width).enumerate() {
-                        face.draw(s, r.x, r.y - dy + (*line * i as u32) as i32, row, *color);
+                        face.draw(s, r.x, top + (*line * i as u32) as i32, row, *color);
                     }
                 }
                 Decor::Input(r) => s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 8, FIELD),
@@ -974,18 +975,18 @@ impl ChatScene {
         let x = b.x + 56;
         stellarr_ui::icons::avatar(s, 3, b.x + 10, y + 12, 36);
         // `.msg-head`: the name, then the time on its baseline 8 px after it.
-        stellarr_ui::text::draw_author(s, x, y + 10, "Alicja", LILAC);
+        stellarr_ui::text::draw_author(s, x, y + 11, "Alicja", LILAC);
         Face::new(12, 400).tabular().draw(
             s,
             x + stellarr_ui::text::author_width("Alicja") as i32 + 8,
-            y + 10 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12),
+            y + 11 + stellarr_ui::text::baseline(15) - stellarr_ui::text::baseline(12),
             "18:45",
             DIM,
         );
         draw(
             s,
             x,
-            y + 32,
+            y + 33,
             tr!("Cześć! Co słychać?", "Hi! How are you?", "Hi! Wie geht’s?"),
             a.style.size,
             INK,
@@ -993,7 +994,7 @@ impl ChatScene {
         draw(
             s,
             x,
-            y + 32 + a.style.leading as i32,
+            y + 33 + a.style.leading as i32,
             tr!("Widzimy się jutro?", "See you tomorrow?", "Bis morgen?"),
             a.style.size,
             INK,
@@ -1119,7 +1120,7 @@ impl ChatScene {
                     view::label_face(
                         s,
                         x + 39,
-                        iy,
+                        y + centred(face.size(), rect.height),
                         x + rect.width as i32 - 4,
                         item.label,
                         face,
@@ -1143,7 +1144,7 @@ impl ChatScene {
                 }
                 // The same column `launch_height` measured, so nothing is cut.
                 let w = launch_text(rect.width);
-                let mut top = y + 13;
+                let mut top = y + 14;
                 for row in wrap(item.label, 14, w) {
                     draw(s, x + 20, top, row, 14, INK);
                     top += 20;
@@ -1174,10 +1175,11 @@ impl ChatScene {
                 let other = native_name(i);
                 let name = Face::new(14, 600);
                 if other.to_lowercase() == item.label.to_lowercase() {
-                    view::label_face(s, x + 20, y + 18, end, item.label, name, INK);
+                    let ny = y + centred(14, rect.height);
+                    view::label_face(s, x + 20, ny, end, item.label, name, INK);
                 } else {
-                    view::label_face(s, x + 20, y + 9, end, item.label, name, INK);
-                    view::label(s, x + 20, y + 30, end, other, 13, DIM);
+                    view::label_face(s, x + 20, y + 10, end, item.label, name, INK);
+                    view::label(s, x + 20, y + 31, end, other, 13, DIM);
                 }
                 let mark = Rect::new(x + rect.width as i32 - 42, y + 17, 22, 22);
                 if active {
@@ -1202,7 +1204,7 @@ impl ChatScene {
                     2,
                     color(ramp[6]),
                 );
-                Face::new(13, 550).draw(s, x + 10, y + 34, item.label, color(ramp[4]));
+                Face::new(13, 550).draw(s, x + 10, y + 35, item.label, color(ramp[4]));
                 if active {
                     icon(
                         s,
@@ -1246,9 +1248,9 @@ impl ChatScene {
                         color(u32::from_str_radix(&value[..6], 16).unwrap()),
                     );
                     s.border(chip, 6, 1, LINE);
-                    draw(s, x + 42, y + 5, role_label(i), 12, BODY);
+                    draw(s, x + 42, y + 6, role_label(i), 12, BODY);
                     let code = Face::new(11, 400).tabular();
-                    code.draw(s, x + 42, y + 24, &format!("#{shown}"), INK);
+                    code.draw(s, x + 42, y + 25, &format!("#{shown}"), INK);
                 }
             }
             Own => {
@@ -1259,7 +1261,7 @@ impl ChatScene {
                         Face::new(13, 550).draw(
                             s,
                             x + 39,
-                            y + 8,
+                            y + centred(13, rect.height),
                             if c.name.is_empty() {
                                 tr!("Własna", "Custom", "Eigene")
                             } else {
@@ -1276,7 +1278,8 @@ impl ChatScene {
             Hex => {
                 s.rounded(rect, 8, FIELD);
                 s.rounded(Rect::new(x + 9, y + 8, 20, 20), 6, a.colors[7]);
-                draw(s, x + 37, y + 9, &format!("#{}", a.hex), 14, INK);
+                let ty = y + centred(14, rect.height);
+                draw(s, x + 37, ty, &format!("#{}", a.hex), 14, INK);
             }
             _ => {
                 let save = item.target == Save;

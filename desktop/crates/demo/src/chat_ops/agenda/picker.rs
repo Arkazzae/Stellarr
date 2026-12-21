@@ -4,6 +4,7 @@
 //! chosen, and the note says when a message goes out or why it cannot.
 use super::*;
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Timestamp};
+use stellarr_ui::text::centred;
 
 /// How far ahead a day may be picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +129,7 @@ pub(crate) fn button(s: &mut Surface, r: Rect, label: &str, style: u8, focused: 
     let x = r.x + (r.width.saturating_sub(width(label, 13)) / 2) as i32;
     let ink = if dim { DIM } else { ink };
     s.with_clip(r, |s| {
-        draw(s, x, r.y + (r.height as i32 - 18) / 2, label, 13, ink)
+        draw(s, x, r.y + centred(13, r.height), label, 13, ink)
     });
 }
 /// "Dziś, 18:00", "Jutro, 9:00", "Poniedziałek, 9:00", "12 gru, 9:00": the
@@ -401,7 +402,7 @@ impl Picker {
             .map(|(day, _)| Hit::Day(day))
     }
     pub(crate) fn draw(&self, s: &mut Surface, r: Rect, focus: Option<Part>) {
-        draw(s, r.x, r.y + 6, &self.month(), 15, INK);
+        draw(s, r.x, r.y + centred(15, HEAD), &self.month(), 15, INK);
         for (part, rect, icon, on) in [
             (Part::Prev, Self::prev_rect(r), "caretL", self.can_back()),
             (Part::Next, Self::next_rect(r), "caretR", self.can_on()),
@@ -426,7 +427,7 @@ impl Picker {
             let x = r.x
                 + i as i32 * (col + 2) as i32
                 + (col.saturating_sub(width(name, 11)) / 2) as i32;
-            draw(s, x, labels + 4, name, 11, DIM);
+            draw(s, x, labels + 5, name, 11, DIM);
         }
         let today = self.today();
         for (day, cell) in self.cells(r) {
@@ -472,7 +473,7 @@ impl Picker {
         draw(
             s,
             r.x + r.width as i32 - width(&zone, 12) as i32,
-            field.y + 12,
+            field.y + centred(12, TIME),
             &zone,
             12,
             DIM,
@@ -480,7 +481,7 @@ impl Picker {
         let (note, problem) = self.note();
         let mut y = field.y + (TIME + GAP) as i32;
         for line in wrap(&note, 13, r.width.max(1)) {
-            draw(s, r.x, y, line, 13, if problem { RED } else { DIM });
+            draw(s, r.x, y + 1, line, 13, if problem { RED } else { DIM });
             y += LINE_H as i32;
         }
     }

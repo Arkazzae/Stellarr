@@ -11,6 +11,7 @@
 use super::picker::{self, short_date};
 use super::*;
 use stellarr_client::chat_ops::agenda::clock::{self, Date, TimeZone, Timestamp};
+use stellarr_ui::text::centred;
 
 /// The web's `schedulePresets`: today at 18:00 while the hour is before 17,
 /// tomorrow at 9:00, and Monday at 9:00 unless today is Sunday.
@@ -258,14 +259,15 @@ impl ChatScene {
             let mut right = end;
             if let Some(detail) = &row.detail {
                 right = end - width(detail, 12) as i32;
-                draw(s, right, mid - 8, detail, 12, DIM);
+                draw(s, right, r.y + centred(12, r.height), detail, 12, DIM);
                 right -= 12;
             } else if row.item == Item::Pick {
                 right = end - 15;
                 stellarr_ui::icons::draw(s, "calendar", right, mid - 7, 15, DIM);
                 right -= 12;
             }
-            view::label(s, r.x + 9, mid - 10, right, &row.label, 14, ink);
+            let y = r.y + centred(14, r.height);
+            view::label(s, r.x + 9, y, right, &row.label, 14, ink);
         }
     }
 }

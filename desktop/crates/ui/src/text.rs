@@ -127,9 +127,33 @@ pub const fn baseline(size: u32) -> i32 {
     // An ascent of 1 em and a descent of 0.26 em, each on whole pixels,
     // where 6.5 px at 25 px rounds down as Chrome measures it, and the
     // leading left over split with the upper half rounded down.
-    let size = size as i32;
-    let descent = (26 * size + 49) / 100;
-    size + (4 - descent).div_euclid(2)
+    size as i32 + (4 - descent(size)).div_euclid(2)
+}
+const fn descent(size: u32) -> i32 {
+    (26 * size as i32 + 49) / 100
+}
+
+/// How far below the top of a box `height` px tall to draw text of `size`
+/// px so that it stands where the web's does when flex centres it: on its
+/// line box at the body's line-height of 1.6, not on the box [draw] takes,
+/// which comes out a pixel off at some heights.
+pub const fn centred(size: u32, height: u32) -> i32 {
+    centred_in(size, 160 * size, height)
+}
+/// [centred] for text with a line-height of its own, in hundredths of a
+/// pixel: `13 * 145` is 1.45 at 13 px, `2000` is 20 px.
+pub const fn centred_in(size: u32, line: u32, height: u32) -> i32 {
+    let (line, height) = (line as i32, height as i32);
+    // Chrome rounds the top of the line box to a whole pixel, and the
+    // leading over the text on its own, down.
+    let top = (100 * height - line + 100).div_euclid(200);
+    let over = (line - 100 * (size as i32 + descent(size))).div_euclid(200);
+    top + over - (4 - descent(size)).div_euclid(2)
+}
+/// [centred] in an input, which centres text by the height of its font
+/// whatever its line-height is.
+pub const fn in_input(size: u32, height: u32) -> i32 {
+    centred_in(size, 100 * (size + descent(size) as u32), height)
 }
 
 /// A resolved face: the cut, its glyph cache source and the size the
@@ -1121,6 +1145,32 @@ mod tests {
             let bottom = i32::from(p.top) + i32::from(p.h);
             assert_eq!(bottom, baseline(u32::from(half) / 2), "{half}");
         }
+    }
+
+    #[test]
+    fn centred_text_stands_where_flex_puts_it() {
+        // The baseline Chrome draws at in boxes of 28 and 29 px, per size
+        // at line-heights of 1.6, 1.5, 1.45 and 1.4.
+        for (size, rows) in [
+            (10, [(17, 18), (18, 18), (17, 17), (17, 18)]),
+            (11, [(17, 18), (18, 18), (17, 18), (17, 18)]),
+            (12, [(18, 19), (18, 19), (18, 19), (18, 18)]),
+            (13, [(19, 19), (18, 19), (19, 19), (19, 19)]),
+            (14, [(19, 19), (19, 19), (19, 19), (18, 19)]),
+            (15, [(19, 20), (19, 19), (19, 20), (20, 20)]),
+            (16, [(19, 20), (20, 21), (19, 20), (20, 20)]),
+        ] {
+            for (line, (even, odd)) in [160, 150, 145, 140].into_iter().zip(rows) {
+                // Two pixels of box move the text by one.
+                for more in 0..10 {
+                    let at = |height| baseline(size) + centred_in(size, line * size, height);
+                    assert_eq!(at(28 + 2 * more), even + more as i32, "{size}/{line}");
+                    assert_eq!(at(29 + 2 * more), odd + more as i32, "{size}/{line}");
+                }
+            }
+        }
+        assert_eq!(centred(13, 32), 8);
+        assert_eq!(centred(11, 18), 1);
     }
 
     #[test]

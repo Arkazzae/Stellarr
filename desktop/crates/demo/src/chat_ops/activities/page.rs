@@ -814,7 +814,7 @@ fn paint_unavailable(s: &mut Surface, area: Rect) {
     let mut y = area.y + (area.height as i32 - lines.len() as i32 * 20) / 2;
     for line in lines {
         let x = area.x + (area.width as i32 - width(line, 14) as i32) / 2;
-        draw(s, x, y, line, 14, DIM);
+        draw(s, x, y + 1, line, 14, DIM);
         y += 20;
     }
 }

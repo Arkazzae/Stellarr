@@ -428,14 +428,14 @@ impl ChatScene {
         let title_w = if centred { inner } else { inner - 36 };
         for t in title.wrap(&card.title, title_w.max(40) as u32) {
             if let Some(s) = paint.as_mut() {
-                line(s, y, t, title, INK);
+                line(s, y + 1, t, title, INK);
             }
             y += 24;
         }
         y += 4;
         for t in lead.wrap(&card.detail, inner as u32) {
             if let Some(s) = paint.as_mut() {
-                line(s, y, t, lead, BODY);
+                line(s, y + 1, t, lead, BODY);
             }
             y += 20;
         }
@@ -444,7 +444,7 @@ impl ChatScene {
             Body::Field { label: name, pin } => {
                 if !*pin {
                     if let Some(s) = paint.as_mut() {
-                        field_label().draw(s, x, y, name, DIM);
+                        field_label().draw(s, x, y + 1, name, DIM);
                     }
                     y += 20;
                 }
@@ -483,9 +483,10 @@ impl ChatScene {
                         let offset = caret_x(&dots, 14, caret) as i32;
                         let start = r.x + 12 - (offset + 24 - r.width as i32).max(0);
                         // `.set-input`, 14/400.
+                        let y = r.y + in_input(14, r.height);
                         s.with_clip(r, |s| {
-                            draw(s, start, r.y + 11, &dots, 14, INK);
-                            s.fill(Rect::new(start + offset, r.y + 10, 1, 21), INK);
+                            draw(s, start, y, &dots, 14, INK);
+                            s.fill(Rect::new(start + offset, y, 1, 18), INK);
                         });
                     }
                     r
@@ -501,7 +502,14 @@ impl ChatScene {
                     let left = x + (inner - row) / 2;
                     if let Some(s) = paint.as_mut() {
                         view::avatar(self, s, left, y, 20, me, None);
-                        draw(s, left + 28, y + 1, text, 13, BODY);
+                        draw(
+                            s,
+                            left + 28,
+                            y + stellarr_ui::text::centred(13, 20),
+                            text,
+                            13,
+                            BODY,
+                        );
                         view::avatar(self, s, left + 28 + tw + 8, y, 20, peer, None);
                     }
                     y += 32;
@@ -519,7 +527,7 @@ impl ChatScene {
                         let cx = x + (i % columns) as i32 * cell;
                         let cy = y + 16 + (i / columns) as i32 * 32;
                         let gw = face.width(g) as i32;
-                        face.draw(s, cx + (cell - gw) / 2, cy + 1, g, INK);
+                        face.draw(s, cx + (cell - gw) / 2, cy + 2, g, INK);
                     }
                 }
                 y += block.height as i32;
@@ -527,7 +535,7 @@ impl ChatScene {
                     y += 12;
                     for t in wrap(web!("e2ee.safety.mismatch"), 13, inner as u32) {
                         if let Some(s) = paint.as_mut() {
-                            line(s, y, t, note, RED);
+                            line(s, y + 1, t, note, RED);
                         }
                         y += 20;
                     }
@@ -535,7 +543,7 @@ impl ChatScene {
             }
             Body::Recovery(code) => {
                 if let Some(s) = paint.as_mut() {
-                    field_label().draw(s, x, y, web!("e2ee.recovery.label"), DIM);
+                    field_label().draw(s, x, y + 1, web!("e2ee.recovery.label"), DIM);
                 }
                 y += 20;
                 let groups: Vec<&str> = code.split('-').collect();
@@ -550,7 +558,7 @@ impl ChatScene {
                         draw(
                             s,
                             x + 12,
-                            y + 13 + 24 * i as i32,
+                            y + 14 + 24 * i as i32,
                             &chunk.join("-"),
                             14,
                             MINT,
@@ -569,7 +577,7 @@ impl ChatScene {
                         icon(s, "check", b.x + 2, b.y + 2, 14, ON_BRAND);
                     }
                     for (i, t) in lines.iter().enumerate() {
-                        draw(s, x + 30, y + 20 * i as i32, t, 13, INK);
+                        draw(s, x + 30, y + 2 + 20 * i as i32, t, 13, INK);
                     }
                 }
                 out.push((Button::Saved, tick, text));
@@ -578,7 +586,7 @@ impl ChatScene {
             Body::Note(text) => {
                 for t in wrap(text, 13, inner as u32) {
                     if let Some(s) = paint.as_mut() {
-                        line(s, y, t, note, DIM);
+                        line(s, y + 1, t, note, DIM);
                     }
                     y += 20;
                 }
@@ -589,7 +597,7 @@ impl ChatScene {
             y += 12;
             for t in wrap(&refusal, 13, inner as u32) {
                 if let Some(s) = paint.as_mut() {
-                    line(s, y, t, note, RED);
+                    line(s, y + 1, t, note, RED);
                 }
                 y += 20;
             }
@@ -618,7 +626,8 @@ impl ChatScene {
                 } else {
                     s.rounded(r, 8, OVER);
                     let tw = foot_face().width(t) as i32;
-                    foot_face().draw(s, r.x + (r.width as i32 - tw) / 2, r.y + 9, t, DIM);
+                    let y = r.y + stellarr_ui::text::centred(foot_face().size(), r.height);
+                    foot_face().draw(s, r.x + (r.width as i32 - tw) / 2, y, t, DIM);
                 }
             }
             if *ready {

@@ -5,6 +5,7 @@
 //! it runs.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::centred;
 
 pub(crate) struct MessageMenu {
     pub(crate) id: String,
@@ -553,7 +554,7 @@ impl ChatScene {
             view::label(
                 s,
                 row.x + 35,
-                mid - 9,
+                row.y + centred(14, row.height),
                 row.x + row.width as i32 - 9,
                 item.label(),
                 14,

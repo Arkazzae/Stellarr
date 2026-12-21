@@ -67,7 +67,7 @@ impl ChatScene {
         // `.dm-call-copy b`: a bare `<b>` at the body's 15 px, so 700.
         let face = Face::new(15, 700);
         let name = crate::shell::ellipsize_face(&c.peer.display_name, face, room);
-        view::label_face(s, left, r.y + 15, end, &name, face, INK);
+        view::label_face(s, left, r.y + 16, end, &name, face, INK);
         let line = if c.plain() {
             web!("dm.callingYou").to_owned()
         } else {

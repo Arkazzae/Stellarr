@@ -4,7 +4,7 @@
 use super::*;
 use stellarr_client::voice::Source;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{draw_heavy, draw_weighted, heavy_width, weighted_width};
+use stellarr_ui::text::{centred, draw_heavy, draw_weighted, heavy_width, weighted_width};
 
 /// The marks on a seat in the rail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,7 +112,7 @@ impl ChatScene {
             view::label(
                 s,
                 r.x + 8,
-                r.y + 30,
+                r.y + 32,
                 end - 8,
                 web!("section.empty"),
                 12,
@@ -135,7 +135,14 @@ impl ChatScene {
         } else {
             22
         };
-        Self::spaced(s, r.x + 8, r.y + 4, end - room, &title.to_uppercase(), ink);
+        Self::spaced(
+            s,
+            r.x + 8,
+            r.y + centred(11, 22),
+            end - room,
+            &title.to_uppercase(),
+            ink,
+        );
     }
     pub(crate) fn paint_thread_toggle(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         let open = self.threads.count(i) > 0;
@@ -189,7 +196,7 @@ impl ChatScene {
         draw(
             s,
             r.x + 8 + (16 - width("#", 13) as i32) / 2,
-            r.y + 7,
+            r.y + centred(13, r.height),
             "#",
             13,
             glyph,
@@ -232,10 +239,10 @@ impl ChatScene {
         if unread > 0 {
             s.with_clip(
                 Rect::new(r.x + 32, r.y, (end - r.x - 32).max(0) as u32, 32),
-                |s| draw_heavy(s, r.x + 32, r.y + 7, name, 13, ink),
+                |s| draw_heavy(s, r.x + 32, r.y + centred(13, r.height), name, 13, ink),
             );
         } else {
-            view::label(s, r.x + 32, r.y + 7, end, name, 13, ink);
+            view::label(s, r.x + 32, r.y + centred(13, r.height), end, name, 13, ink);
         }
     }
     /// What a seat's row marks, as the web's `VoiceOccupantRow`: someone in
@@ -314,7 +321,7 @@ impl ChatScene {
             draw_weighted(
                 s,
                 end,
-                r.y + 9,
+                r.y + centred(11, head.height),
                 &count,
                 11,
                 500,
@@ -322,7 +329,15 @@ impl ChatScene {
             );
             end -= 8;
         }
-        view::label(s, r.x + 32, r.y + 7, end, &room.name, 13, ink);
+        view::label(
+            s,
+            r.x + 32,
+            r.y + centred(13, head.height),
+            end,
+            &room.name,
+            13,
+            ink,
+        );
         let Some(members) = members else { return };
         let row_end = r.x + r.width as i32;
         for (n, m) in members.iter().enumerate() {
@@ -376,7 +391,15 @@ impl ChatScene {
             } else {
                 self.rail_lit(BODY, INK, if me { 255 } else { lit })
             };
-            view::label(s, r.x + 64, y + 6, end, &m.display_name, 13, ink);
+            view::label(
+                s,
+                r.x + 64,
+                y + centred(13, 30),
+                end,
+                &m.display_name,
+                13,
+                ink,
+            );
         }
     }
 }

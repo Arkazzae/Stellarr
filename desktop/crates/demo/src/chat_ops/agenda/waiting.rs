@@ -8,7 +8,7 @@ use stellarr_client::chat_ops::agenda::{
     Scheduled,
     clock::{TimeZone, Timestamp},
 };
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, centred};
 
 /// Web `.bar`: 36 px tall, its last pixel over the box's border.
 const HEIGHT: i32 = 36;
@@ -92,15 +92,16 @@ pub(crate) fn paint(
     let end = show.x - 8;
     let room = (end - x).max(0) as u32;
     let lead = format!("{count} ");
+    let y = bar.y + centred(13, bar.height);
     if strong().width(&lead) >= room {
         // `elide` measures the regular cut; the clip holds the heavier one.
         let cut = elide(count, 13, room);
-        crate::view::label_face(s, x, bar.y + 9, end, &cut, strong(), INK);
+        crate::view::label_face(s, x, y, end, &cut, strong(), INK);
     } else {
-        strong().draw(s, x, bar.y + 9, count, INK);
+        strong().draw(s, x, y, count, INK);
         let at = x + strong().width(&lead) as i32;
         let rest = elide(rest, 13, (end - at).max(0) as u32);
-        draw(s, at, bar.y + 9, &rest, 13, BODY);
+        draw(s, at, y, &rest, 13, BODY);
     }
     if hover {
         s.rounded(show, 6, OVER)
@@ -110,7 +111,8 @@ pub(crate) fn paint(
     }
     let label = web!("scheduled.bar.show");
     let color = if hover { INK } else { BODY };
-    strong().draw(s, show.x + 10, show.y + 7, label, color);
+    let y = show.y + centred(13, show.height);
+    strong().draw(s, show.x + 10, y, label, color);
 }
 
 impl ChatScene {

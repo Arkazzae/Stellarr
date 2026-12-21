@@ -7,7 +7,7 @@ use super::*;
 use stellarr_client::chat_ops::Op;
 use stellarr_client::chat_ops::admin::Request;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::Face as Font;
+use stellarr_ui::text::{Face as Font, centred};
 
 /// The pane's `Button`s, 13 px at the settings' 550.
 fn button_face() -> Font {
@@ -255,7 +255,7 @@ impl ChatScene {
                 p.decor.push(Decor::Icon(at, top + 15, 15, glyph, DIM));
                 p.decor.push(Decor::Text(
                     at + 21,
-                    top + 15,
+                    top + 16,
                     left + col as i32,
                     name.into(),
                     column_face,
@@ -272,7 +272,7 @@ impl ChatScene {
                 let w = column_face.width(name).min(col - 4);
                 p.decor.push(Decor::Text(
                     left + (col as i32 - w as i32) / 2,
-                    top + 31,
+                    top + 32,
                     left + col as i32 - 2,
                     name.into(),
                     column_face,
@@ -438,7 +438,7 @@ impl ChatScene {
                 p.decor.push(Decor::Icon(cx, cy + 8, 15, "lock", RED));
                 p.decor.push(Decor::Text(
                     cx + 21,
-                    cy + 8,
+                    cy + centred(state_face.size(), 32),
                     cx + control as i32 + 2,
                     blocked.into(),
                     state_face,
@@ -563,7 +563,7 @@ impl ChatScene {
                 button_face().draw(
                     s,
                     r.x + 33,
-                    r.y + 8,
+                    r.y + centred(13, r.height),
                     item.label,
                     if hot { INK } else { BODY },
                 );
@@ -578,7 +578,7 @@ impl ChatScene {
                 button_face().draw(
                     s,
                     r.x + (r.width as i32 - w as i32) / 2,
-                    r.y + 8,
+                    r.y + centred(13, r.height),
                     item.label,
                     INK,
                 );
@@ -598,7 +598,7 @@ impl ChatScene {
         s.rounded(card, 8, PANEL);
         s.border(card, 8, 1, LINE);
         for (i, row) in lines.iter().enumerate() {
-            draw(s, x + 10, y + 7 + 17 * i as i32, row, 12, BODY);
+            draw(s, x + 10, y + 8 + 17 * i as i32, row, 12, BODY);
         }
     }
 }

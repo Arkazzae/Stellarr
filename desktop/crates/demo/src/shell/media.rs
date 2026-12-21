@@ -19,6 +19,7 @@ pub(crate) use popout::{PipView, Popout};
 use stellarr_client::voice::Picture;
 use stellarr_client::voice::{DeviceKind, Source};
 use stellarr_ui::paint::{Fit, Yuv};
+use stellarr_ui::text::centred;
 pub(crate) use tiles::{StageActivity, StageView};
 
 /// Draws a call's picture at its own size, straight from the decoder's
@@ -466,15 +467,17 @@ impl ChatScene {
             v.share_warning()
         };
         if self.shell.sound_page == Some(5) && v.current.is_none() {
-            label(s, x, r.y + 13, end - 46, &v.probe_status(), 13, MINT);
+            label(s, x, r.y + 14, end - 46, &v.probe_status(), 13, MINT);
         } else {
-            label(s, x, r.y + 12, end, title, 18, INK);
+            label(s, x, r.y + 13, end, title, 18, INK);
         }
+        // The lines beside the buttons stand on the words in them.
+        let beside = centred(13, 34);
         if let Some(page) = self.shell.sound_page.map(|p| p % 6) {
             label(
                 s,
                 end - 43,
-                r.y + 15,
+                r.y + 16,
                 end,
                 &format!("{} / 6", page + 1),
                 13,
@@ -492,7 +495,7 @@ impl ChatScene {
                     label(
                         s,
                         r.x + r.width as i32 / 2 + 4,
-                        bottom - 198 + i as i32 * 40,
+                        bottom - 206 + beside + i as i32 * 40,
                         end,
                         v.device(kind),
                         13,
@@ -503,7 +506,7 @@ impl ChatScene {
                     label(
                         s,
                         x,
-                        bottom - 78,
+                        bottom - 86 + beside,
                         end,
                         tr!(
                             "Testy dostępne poza rozmową.",
@@ -524,7 +527,7 @@ impl ChatScene {
                 } else {
                     v.save_notice
                 };
-                label(s, x, bottom - 158, end, message, 13, MINT);
+                label(s, x, bottom - 166 + beside, end, message, 13, MINT);
             }
             for row in 0..match page {
                 4 => 1,
@@ -532,7 +535,7 @@ impl ChatScene {
                 _ => 4,
             } {
                 let id = page * 4 + row;
-                let top = bottom - 198 + row as i32 * 40;
+                let top = bottom - 206 + beside + row as i32 * 40;
                 let value = if id == 4 {
                     menus::noise_label(v.choice(4)).into()
                 } else {
@@ -555,7 +558,7 @@ impl ChatScene {
                 label(
                     s,
                     mid + 4,
-                    bottom - 158 + 40 * i as i32,
+                    bottom - 166 + beside + 40 * i as i32,
                     end,
                     v.device(kind),
                     13,
@@ -563,7 +566,7 @@ impl ChatScene {
                 );
             }
         } else if self.shell.share_warning {
-            label(s, x, r.y + 43, end, &v.share_label(), 14, LILAC);
+            label(s, x, r.y + 44, end, &v.share_label(), 14, LILAC);
             let warning = if v.sharing_audio() {
                 [
                     tr!(
@@ -598,7 +601,7 @@ impl ChatScene {
                 ]
             };
             for (i, line) in warning.iter().enumerate() {
-                label(s, x, r.y + 67 + i as i32 * 21, end, line, 13, BODY);
+                label(s, x, r.y + 68 + i as i32 * 21, end, line, 13, BODY);
             }
         }
         for (c, b, name) in self.media_buttons() {
@@ -615,7 +618,7 @@ impl ChatScene {
             label(
                 s,
                 b.x + offset as i32,
-                b.y + 8,
+                b.y + centred(13, b.height),
                 b.x + b.width as i32,
                 name,
                 13,

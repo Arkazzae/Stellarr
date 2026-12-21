@@ -340,16 +340,17 @@ impl Grid {
         s.border(f, 8, 1, if p.home.focus.is_none() { LILAC } else { LINE });
         icon(s, "search", f.x + 9, f.y + 10, 16, BODY);
         let x = f.x + 32;
+        let y = f.y + in_input(14, f.height);
         let area = Rect::new(x, f.y, f.width.saturating_sub(66), f.height);
         s.with_clip(area, |s| {
             let caret = caret_x(&t.text.body, 14, t.text.caret);
             let start = x - caret.saturating_sub(area.width.saturating_sub(2)) as i32;
             if t.text.body.is_empty() {
-                draw(s, x, f.y + 8, web!("emoji.search"), 14, DIM)
+                draw(s, x, y, web!("emoji.search"), 14, DIM)
             }
-            draw(s, start, f.y + 8, &t.text.body, 14, INK);
+            draw(s, start, y, &t.text.body, 14, INK);
             if p.home.focus.is_none() || hot(&Button::Input) {
-                s.fill(Rect::new(start + caret as i32, f.y + 8, 1, 20), INK)
+                s.fill(Rect::new(start + caret as i32, y, 1, 18), INK)
             }
         });
         if !t.text.body.is_empty() {
@@ -363,7 +364,7 @@ impl Grid {
             } else if let Some(name) = t.emoji.get(i - EMOJI.len())
                 && !images::draw_emoji(s, icons, name, Rect::new(x - 12, y - 12, 24, 24))
             {
-                label(s, x - 15, y - 9, x + 15, name, 12, BODY)
+                label(s, x - 15, y - 8, x + 15, name, 12, BODY)
             }
         };
         s.with_clip(body, |s| {
@@ -391,7 +392,7 @@ impl Grid {
                     label(
                         s,
                         r.x + 49,
-                        y + 6,
+                        y + 7,
                         end - 8,
                         &headings()[g].to_uppercase(),
                         12,
@@ -403,7 +404,7 @@ impl Grid {
                 label(
                     s,
                     r.x + 48,
-                    body.y + 24,
+                    body.y + 25,
                     end - 8,
                     tr!("Brak wyników", "No results", "Keine Ergebnisse"),
                     14,
@@ -448,13 +449,14 @@ impl Grid {
                 .map(|row| format!(":{}:", row.1))
                 .or_else(|| t.emoji.get(i - EMOJI.len()).cloned())
                 .unwrap_or_default();
+            let line = y + 1 + centred(14, 41);
             if i >= EMOJI.len() {
                 let tag = tr!("z serwera", "server", "Server");
                 let right = end - width(tag, 12) as i32 - 14;
-                label(s, right, y + 12, end - 4, tag, 12, DIM);
-                label(s, r.x + 46, y + 11, right - 4, &code, 14, INK)
+                label(s, right, y + 1 + centred(12, 41), end - 4, tag, 12, DIM);
+                label(s, r.x + 46, line, right - 4, &code, 14, INK)
             } else {
-                label(s, r.x + 46, y + 11, end - 12, &code, 14, INK)
+                label(s, r.x + 46, line, end - 12, &code, 14, INK)
             }
         }
     }

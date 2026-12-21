@@ -7,6 +7,7 @@
 use super::*;
 use queue::{Queue, Source};
 use stellarr_client::chat_ops::agenda::{Inbox as Page, Notification, clock::Timestamp};
+use stellarr_ui::text::centred;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat_ops) enum Spot {
@@ -480,10 +481,10 @@ impl ChatScene {
         s.rounded(f, 12, PANEL);
         s.border(f, 12, 1, LINE);
         let title = web!("notifications.title");
-        draw(s, f.x + 15, f.y + 15, title, 15, INK);
+        draw(s, f.x + 15, f.y + 14, title, 15, INK);
         let after = f.x + 15 + width(title, 15) as i32 + 8;
         if inbox.unread == 0 {
-            draw(s, after, f.y + 18, web!("notifications.allRead"), 12, DIM);
+            draw(s, after, f.y + 16, web!("notifications.allRead"), 12, DIM);
         } else {
             let count = badge(inbox.unread);
             let badge = Rect::new(after, f.y + 15, (width(&count, 12) + 10).max(18), 18);
@@ -538,18 +539,12 @@ impl ChatScene {
                     if focused {
                         s.border(*r, 8, 1, LILAC);
                     }
-                    draw(
-                        s,
-                        r.x + 10,
-                        r.y + 6,
-                        label,
-                        13,
-                        if selected { INK } else { BODY },
-                    );
+                    let y = r.y + centred(13, r.height);
+                    draw(s, r.x + 10, y, label, 13, if selected { INK } else { BODY });
                     let count = inbox.queue.as_ref().map_or(0, |q| q.rows.len());
                     if *on && count > 0 {
                         let lx = r.x + 10 + width(label, 13) as i32 + 6;
-                        draw(s, lx, r.y + 6, &count.to_string(), 13, DIM);
+                        draw(s, lx, y, &count.to_string(), 13, DIM);
                     }
                 }
                 _ => {}
@@ -567,7 +562,7 @@ impl ChatScene {
         }
         s.with_clip(l.list, |s| {
             for (y, line) in &l.error {
-                draw(s, f.x + 15, *y, line, 12, RED);
+                draw(s, f.x + 15, *y + 1, line, 12, RED);
             }
             for row in &l.rows {
                 let n = &inbox.items[row.index];
@@ -611,7 +606,7 @@ impl ChatScene {
                         draw(
                             s,
                             c.x + 8,
-                            c.y + 5,
+                            c.y + centred(12, c.height),
                             label,
                             12,
                             if *primary { ON_BRAND } else { INK },
@@ -663,12 +658,12 @@ impl ChatScene {
                 draw(
                     s,
                     r.x + (r.width.saturating_sub(width(title, 13)) / 2) as i32,
-                    ring.y + 54,
+                    ring.y + 55,
                     title,
                     13,
                     INK,
                 );
-                let mut y = ring.y + 76;
+                let mut y = ring.y + 77;
                 for line in wrap(web!("notifications.emptyBody"), 12, r.width.min(270)) {
                     let lx = r.x + (r.width.saturating_sub(width(line, 12)) / 2) as i32;
                     draw(s, lx, y, line, 12, DIM);

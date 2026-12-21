@@ -4,7 +4,7 @@
 use super::*;
 use Control::*;
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{draw_weighted, weighted_width};
+use stellarr_ui::text::{centred_in, draw_weighted, weighted_width};
 
 /// Draws one line, cut with an ellipsis where it would cross `end`.
 pub(super) fn elide(
@@ -153,7 +153,8 @@ impl ChatScene {
                         s.rounded(Rect::new(x - 2, r.y - 2, w + 4, 20), 10, ROOM);
                         s.rounded(Rect::new(x, r.y, w, 16), 8, BRAND);
                         let at = x + (w - wide) as i32 / 2;
-                        draw_weighted(s, at, r.y, text, 10, 700, ON_BRAND);
+                        let y = r.y + centred_in(10, 1000, 16);
+                        draw_weighted(s, at, y, text, 10, 700, ON_BRAND);
                     }
                 }
                 _ => continue,

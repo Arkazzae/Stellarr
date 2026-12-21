@@ -11,6 +11,7 @@ use super::picker::{self, Hit, Part, Picker};
 use super::*;
 use crate::composer::Look;
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
+use stellarr_ui::text::centred;
 
 /// The popover's controls, in the web's Tab order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,7 +324,8 @@ impl ChatScene {
         s.rounded(chip, 6, bg);
         stellarr_ui::icons::draw(s, "clock", chip.x + 10, chip.y + 7, 14, ink);
         let words = picker::when_label(at, now, &clock::zone());
-        draw(s, chip.x + 30, chip.y + 5, &words, 13, ink);
+        let y = chip.y + centred(13, chip.height);
+        draw(s, chip.x + 30, y, &words, 13, ink);
         if look.hover || look.focus {
             s.rounded(remove, 6, Color::rgba(ink.r, ink.g, ink.b, 36));
         }
@@ -352,7 +354,7 @@ impl ChatScene {
         draw(
             s,
             r.x + 33,
-            r.y + (r.height as i32 - 18) / 2,
+            r.y + centred(13, r.height),
             words,
             13,
             ON_BRAND,

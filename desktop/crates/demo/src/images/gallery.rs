@@ -1,5 +1,6 @@
 use super::*;
 use stellarr_client::images::{Frame, Photo, PhotoResult, Picture};
+use stellarr_ui::text::centred;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
@@ -493,7 +494,7 @@ impl ChatScene {
         let a = self.gallery_area();
         s.clear(CANVAS);
         s.fill(Rect::new(0, 0, a.width, a.y as u32), PANEL);
-        let y = a.y - 34;
+        let y = a.y - 33;
         let count = format!("{} / {}", g.index + 1, g.items.len());
         draw(s, 14, y, &count, 14, LILAC);
         let x = 26 + width(&count, 14) as i32;
@@ -534,7 +535,7 @@ impl ChatScene {
             draw(
                 s,
                 r.x + (r.width.saturating_sub(width(&label, size)) / 2) as i32,
-                r.y + (30 - size) as i32 / 2,
+                r.y + centred(size, r.height),
                 &label,
                 size,
                 if selected { ON_BRAND } else { INK },

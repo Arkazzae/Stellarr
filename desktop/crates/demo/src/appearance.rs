@@ -61,6 +61,16 @@ impl Type {
             face
         }
     }
+    /// How far below the top of its line a message's text is drawn, as
+    /// Chrome sets it in the line. 16.5 px measures a pixel taller there
+    /// than the 16 px [Self::size] stands for.
+    pub fn text(self) -> i32 {
+        if self.size == 16 {
+            (self.leading as i32 - 21) / 2 + 1
+        } else {
+            stellarr_ui::text::centred_in(self.size, 100 * self.leading, self.leading)
+        }
+    }
 }
 fn color(n: u32) -> Color {
     rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
