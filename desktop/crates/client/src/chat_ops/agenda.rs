@@ -58,9 +58,23 @@ pub struct Notification {
     pub title: String,
     pub body: String,
     pub read_at: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub source: Option<Source>,
     pub target: Option<Box<Target>>,
     #[serde(skip)]
     pub channel_index: Option<usize>,
+}
+/// Who sent a notice: a package and one of its modules, such as the
+/// mention package with the author's name as the module.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Source {
+    pub package_id: String,
+    pub package_name: String,
+    pub module_id: String,
+    pub module_name: String,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +85,10 @@ pub struct Target {
     pub event_id: Option<String>,
     pub server_name: Option<String>,
     pub invite_code: Option<String>,
+    #[serde(default)]
+    pub invited_by_name: Option<String>,
+    #[serde(default)]
+    pub server_id: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

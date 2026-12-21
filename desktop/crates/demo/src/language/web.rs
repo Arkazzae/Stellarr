@@ -141,6 +141,16 @@ macro_rules! web {
     ("message.action.pin") => { tr!("Przypnij", "Pin", "Anheften") };
     ("message.action.thread") => { tr!("Otwórz wątek", "Open thread", "Thread öffnen") };
     ("message.edited") => { tr!("(edytowano)", "(edited)", "(bearbeitet)") };
+    ("notifications.allRead") => { tr!("Wszystko przeczytane", "All read", "Alle gelesen") };
+    ("notifications.emptyBody") => { tr!("Tutaj znajdziesz trwałą historię zaproszeń i zdarzeń przekazanych przez rozszerzenia.", "Invitations and durable extension events will remain available here.", "Einladungen und dauerhafte Erweiterungsveranstaltungen bleiben hier verfügbar.") };
+    ("notifications.emptyTitle") => { tr!("Nie masz powiadomień", "You have no notifications", "Sie haben keine Benachrichtigungen") };
+    ("notifications.event.cancelledBody") => { tr!("Wydarzenie zostało odwołane.", "The event was cancelled.", "Die Veranstaltung wurde abgesagt.") };
+    ("notifications.event.changedBody") => { tr!("Zmienił się czas albo miejsce wydarzenia.", "The event's time or place changed.", "Zeit oder Ort der Veranstaltung haben sich geändert.") };
+    ("notifications.event.reminderBody") => { tr!("Wydarzenie, na które się zapisałeś, zaraz się zaczyna.", "An event you signed up for is about to start.", "Eine Veranstaltung, für die du angemeldet bist, beginnt gleich.") };
+    ("notifications.event.seatBody") => { tr!("Ktoś się wypisał i miejsce z listy rezerwowej jest teraz Twoje.", "Someone signed out, and the seat from the waitlist is now yours.", "Jemand hat sich abgemeldet, und der Platz von der Warteliste gehört jetzt dir.") };
+    ("notifications.loadOlder") => { tr!("Pokaż starsze", "Show older", "Ältere anzeigen") };
+    ("notifications.markAllRead") => { tr!("Przeczytaj wszystkie", "Mark all as read", "Alle als gelesen markieren") };
+    ("notifications.title") => { tr!("Powiadomienia", "Notifications", "Benachrichtigungen") };
     ("presence.offline") => { tr!("Poza siecią", "Offline", "Offline") };
     ("presence.online") => { tr!("W sieci", "Online", "Online") };
     ("profile.acceptTitle") => { tr!("Przyjmij zaproszenie", "Accept invite", "Einladung annehmen") };

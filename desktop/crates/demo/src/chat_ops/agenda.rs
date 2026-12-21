@@ -63,6 +63,83 @@ pub(super) fn voters(items: &mut Vec<Choice>, message: &Wire) {
         }
     }
 }
+/// Invitations, mentions and event notices are worded here, so they follow
+/// the reader's language; every other notice arrives already written.
+pub(super) fn worded(n: &stellarr_client::chat_ops::agenda::Notification) -> (String, String) {
+    let source = n.source.as_ref();
+    let module = source.map_or("", |s| s.module_name.as_str());
+    if let Some(t) = n.target.as_deref().filter(|t| t.kind == "server-invite") {
+        let server = t.server_name.as_deref().unwrap_or_default();
+        let inviter = t.invited_by_name.as_deref().unwrap_or_default();
+        return (
+            tr_fmt!(
+                "Zaproszenie na serwer {server}",
+                "Invitation to {server}",
+                "Einladung auf den Server {server}"
+            ),
+            tr_fmt!(
+                "{inviter} zaprasza Cię na serwer {server}.",
+                "{inviter} invited you to join {server}.",
+                "{inviter} hat Sie auf den Server {server} eingeladen."
+            ),
+        );
+    }
+    match source.map(|s| (s.package_id.as_str(), s.module_id.as_str())) {
+        Some(("stellarr.mention", _)) => (
+            tr_fmt!(
+                "{module} oznacza Cię w wiadomości",
+                "{module} mentioned you in a message",
+                "{module} hat Sie in einer Nachricht erwähnt"
+            ),
+            n.body.clone(),
+        ),
+        Some(("stellarr.events", "reminder")) => (
+            tr_fmt!(
+                "Za 15 minut: {module}",
+                "In 15 minutes: {module}",
+                "In 15 Minuten: {module}"
+            ),
+            web!("notifications.event.reminderBody").into(),
+        ),
+        Some(("stellarr.events", "seat")) => (
+            tr_fmt!(
+                "Masz miejsce: {module}",
+                "You have a seat: {module}",
+                "Du hast einen Platz: {module}"
+            ),
+            web!("notifications.event.seatBody").into(),
+        ),
+        Some(("stellarr.events", "cancelled")) => (
+            tr_fmt!(
+                "Odwołane: {module}",
+                "Cancelled: {module}",
+                "Abgesagt: {module}"
+            ),
+            web!("notifications.event.cancelledBody").into(),
+        ),
+        Some(("stellarr.events", "changed")) => (
+            tr_fmt!(
+                "Zmiana: {module}",
+                "Changed: {module}",
+                "Geändert: {module}"
+            ),
+            web!("notifications.event.changedBody").into(),
+        ),
+        _ => (n.title.clone(), n.body.clone()),
+    }
+}
+/// The inbox's count as the web caps it: "Nieprzeczytane: 99+".
+pub(super) fn unread_label(count: u64) -> String {
+    if count == 0 {
+        return web!("notifications.allRead").into();
+    }
+    let n = if count > 99 {
+        "99+".into()
+    } else {
+        count.to_string()
+    };
+    tr_fmt!("Nieprzeczytane: {n}", "Unread: {n}", "Ungelesen: {n}")
+}
 fn copy(text: &str, width: u32) -> Vec<Choice> {
     wrap(text, 15, width.saturating_sub(80).clamp(100, 480))
         .filter(|line| !line.is_empty())
@@ -118,32 +195,22 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
     let title = match view {
         View::Inbox(page) => {
             if page.unread_count > 0 {
-                items.push(request(
-                    tr!(
-                        "Oznacz wszystkie jako przeczytane",
-                        "Mark all as read",
-                        "Alle als gelesen markieren"
-                    ),
-                    Request::ReadAll,
-                ));
+                items.push(request(web!("notifications.markAllRead"), Request::ReadAll));
+            }
+            if page.items.is_empty() {
+                items.push((web!("notifications.emptyTitle").into(), Pick::Info));
+                items.extend(copy(web!("notifications.emptyBody"), width));
             }
             for n in page.items {
+                let title = worded(&n).0;
                 items.push(request(
-                    format!(
-                        "{}{}",
-                        if n.read_at.is_none() { "●  " } else { "" },
-                        n.title
-                    ),
+                    format!("{}{title}", if n.read_at.is_none() { "●  " } else { "" }),
                     Request::Read(n.id),
                 ));
             }
             if let Some(next) = page.next_before_sequence {
                 items.push(request(
-                    tr!(
-                        "Starsze powiadomienia",
-                        "Older notifications",
-                        "Ältere Mitteilungen"
-                    ),
+                    web!("notifications.loadOlder"),
                     Request::Inbox(Some(next)),
                 ))
             }
@@ -159,15 +226,15 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                 ),
                 Request::AccountQueue,
             ));
-            tr_fmt!(
-                "Powiadomienia · nowe: {}",
-                "Notifications · unread: {}",
-                "Mitteilungen · ungelesen: {}",
-                page.unread_count
+            format!(
+                "{} · {}",
+                web!("notifications.title"),
+                unread_label(page.unread_count)
             )
         }
         View::Notification(n) => {
-            items.extend(copy(&n.body, width));
+            let (title, body) = worded(&n);
+            items.extend(copy(&body, width));
             if let Some(target) = n.target {
                 match target.kind.as_str() {
                     "event" => {
@@ -206,7 +273,7 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
                 ),
                 Step::Delete(n.id),
             ));
-            n.title
+            title
         }
         View::Voters(id, answer, page) => {
             for user in page.voters {
@@ -715,4 +782,63 @@ fn scheduled_files_keep_caption_and_channel() {
     );
     assert!(scene.tools.transferring);
     scene.draw(&mut Surface::new(320, 580));
+}
+
+#[test]
+fn notices_are_worded_in_the_reader_language_and_capped() {
+    use crate::language::{Locale, sign_in};
+    use stellarr_client::chat_ops::agenda::{Notification, Source, Target};
+    let source = |package: &str, module: &str, name: &str| Source {
+        package_id: package.into(),
+        package_name: String::new(),
+        module_id: module.into(),
+        module_name: name.into(),
+    };
+    let target = |kind: &str| Target {
+        kind: kind.into(),
+        channel_id: None,
+        event_id: None,
+        server_name: Some("Gwiazdy".into()),
+        invite_code: Some("abc".into()),
+        invited_by_name: Some("Ola".into()),
+        server_id: None,
+    };
+    let notice =
+        |title: &str, body: &str, source: Option<Source>, target: Option<Target>| Notification {
+            id: "n".into(),
+            title: title.into(),
+            body: body.into(),
+            read_at: None,
+            created_at: None,
+            source,
+            target: target.map(Box::new),
+            channel_index: None,
+        };
+    let mention = notice(
+        "Ola mentioned you",
+        "Hi @me",
+        Some(source("stellarr.mention", "message", "Ola")),
+        Some(target("channel")),
+    );
+    let seat = notice(
+        "Seat",
+        "",
+        Some(source("stellarr.events", "seat", "Raid")),
+        None,
+    );
+    let invite = notice("Invite", "", None, Some(target("server-invite")));
+    let plain = notice("Build done", "Green", None, None);
+    sign_in(Locale::En);
+    assert_eq!(
+        worded(&mention),
+        ("Ola mentioned you in a message".into(), "Hi @me".into())
+    );
+    assert_eq!(worded(&seat).0, "You have a seat: Raid");
+    assert_eq!(worded(&invite).1, "Ola invited you to join Gwiazdy.");
+    assert_eq!(unread_label(120), "Unread: 99+");
+    sign_in(Locale::Pl);
+    assert_eq!(worded(&seat).1, web!("notifications.event.seatBody"));
+    assert_eq!(worded(&plain), ("Build done".into(), "Green".into()));
+    assert_eq!(unread_label(0), "Wszystko przeczytane");
+    assert_eq!(unread_label(7), "Nieprzeczytane: 7");
 }
