@@ -616,7 +616,8 @@ impl ChatScene {
                     Some(&kind) => v.cycle_device(kind),
                     None => v.cycle_quality(),
                 }
-                v.save_voice_settings()
+                // Only the device and preset keep at once; other unsaved tuning waits.
+                v.save_choices()
             }
             Target::Shortcut(_) => self.open_link(Link::Keys),
             _ => {}
