@@ -640,3 +640,18 @@ fn direct_row_moves_the_caret_by_line() {
     c.event(Event::Text("!".into()), 0);
     assert_eq!(c.dm_probe().3, ">Hej\ndruga!");
 }
+
+#[test]
+fn line_memo_follows_text_and_width() {
+    let memo = super::LineMemo::default();
+    let mut d = Draft::default();
+    let wide = Rect::new(0, 0, 400, 22);
+    let narrow = Rect::new(0, 0, 60, 22);
+    assert_eq!(memo.count(&d, wide), 1);
+    d.insert("jeden dwa trzy cztery");
+    assert_eq!(memo.count(&d, wide), d.lines(wide, false).len());
+    assert_eq!(memo.count(&d, narrow), d.lines(narrow, false).len());
+    assert!(memo.count(&d, narrow) > 1);
+    d.insert("\npięć");
+    assert_eq!(memo.count(&d, narrow), d.lines(narrow, false).len());
+}

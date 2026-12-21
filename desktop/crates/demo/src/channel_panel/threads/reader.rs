@@ -53,7 +53,7 @@ impl ChatScene {
             slots.len(),
             payload,
         );
-        let count = draft.map_or(1, |d| d.lines(probe.text, false).len() as u32);
+        let count = draft.map_or(1, |d| self.shell.wrapped.count(d, probe.text) as u32);
         let room = r.height.saturating_sub(52 + 24 + 88);
         let rows = count
             .min(composer::max_rows(self.geometry.h))

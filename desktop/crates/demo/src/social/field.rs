@@ -55,7 +55,7 @@ impl ChatScene {
         let count = if p.field.body.is_empty() && width > 0 && width < 220 {
             wrap(&self.dm_hint(), 15, width).take(2).count().max(1)
         } else {
-            p.field.lines(probe.text, false).len()
+            self.shell.wrapped.count(&p.field, probe.text)
         };
         let rows = (count as u32)
             .min(composer::max_rows(self.geometry.h))

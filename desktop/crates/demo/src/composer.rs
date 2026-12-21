@@ -20,6 +20,26 @@ pub(crate) fn box_height(rows: u32, touch: bool) -> u32 {
     (if touch { 62 } else { 54 }) + ROW * rows.saturating_sub(1)
 }
 
+/// The wrapped line count of the last draft laid out. Thread and message
+/// rows are laid out several times per event and wrapping is the costly
+/// part, so the count is kept for one text and width.
+#[derive(Default)]
+pub(crate) struct LineMemo(std::cell::RefCell<Option<(String, u32, usize)>>);
+
+impl LineMemo {
+    pub(crate) fn count(&self, draft: &Draft, text: Rect) -> usize {
+        let mut memo = self.0.borrow_mut();
+        match &*memo {
+            Some((body, width, count)) if *width == text.width && *body == draft.body => *count,
+            _ => {
+                let count = draft.lines(text, false).len();
+                *memo = Some((draft.body.clone(), text.width, count));
+                count
+            }
+        }
+    }
+}
+
 pub(crate) struct Strip {
     pub lead: Rect,
     pub text: Rect,

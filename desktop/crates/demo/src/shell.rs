@@ -140,6 +140,7 @@ pub(super) struct Shell {
     pub stage: media::StageView,
     pub drawer: bool,
     pub format: bool,
+    pub wrapped: crate::composer::LineMemo,
     pub roster: Option<bool>,
     pub search: bool,
     pub query: Draft,
