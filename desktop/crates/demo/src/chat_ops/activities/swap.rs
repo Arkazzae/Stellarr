@@ -217,7 +217,7 @@ impl ChatScene {
         let b = card.subject;
         s.rounded(b, 10, FIELD);
         s.border(b, 10, 1, LINE);
-        mark(s, &card.install, &card.name, b.x + 12, b.y + 12, 32);
+        self.activity_mark(s, &card.install, &card.name, b.x + 12, b.y + 12, 32);
         let end = b.x + b.width as i32 - 12;
         view::label(s, b.x + 56, b.y + 10, end, &card.name, 14, INK);
         view::label(s, b.x + 56, b.y + 30, end, &card.inside, 12, DIM);

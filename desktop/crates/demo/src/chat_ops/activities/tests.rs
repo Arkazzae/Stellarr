@@ -27,6 +27,7 @@ fn entry(install: &str, name: &str, description: &str, categories: &[&str], solo
         }),
         permissions: vec![],
         solo,
+        artwork: Default::default(),
     }
 }
 fn library(live: Option<Live>) -> Library {
@@ -71,6 +72,7 @@ fn live(install: &str, participants: &[&str], host: &str) -> Live {
         host: host.into(),
         name: "Orbita".into(),
         seats: Some(3),
+        icon: None,
     }
 }
 fn board() -> Board {
@@ -548,6 +550,60 @@ fn the_quiz_restarts_and_answers_from_the_keyboard() {
     c.event(Event::Tab { reverse: false }, 0);
     c.event(Event::Key(Key::Enter), 0);
     assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Restart(9)))));
+}
+
+#[test]
+fn covers_and_icons_come_with_the_list() {
+    let mut c = scene(1280);
+    c.open_activities(PERSONAL.into(), String::new());
+    c.take_action();
+    let art = |install: &str, kind: &str| {
+        format!(
+            "/api/activities/personal/art/{install}/{}/{kind}",
+            "c".repeat(64)
+        )
+    };
+    let mut lib = library(None);
+    lib.activities[0].artwork.cover = Some(art(QUIZ, "cover"));
+    lib.activities[0].artwork.icon = Some(art(QUIZ, "icon"));
+    // Only an icon: the card crops it to its picture.
+    lib.activities[1].artwork.icon = Some(art(BOARD, "icon"));
+    deliver(&mut c, View::Catalogue(PERSONAL.into(), lib));
+    let pixel = |c: &ChatScene, (x, y): (i32, i32)| {
+        let mut s = Surface::new(c.geometry.w, c.geometry.h);
+        c.draw(&mut s);
+        let i = ((y as u32 * c.geometry.w + x as u32) * 4) as usize;
+        [s.pixels()[i], s.pixels()[i + 1], s.pixels()[i + 2]]
+    };
+    let solid = |w: u32, h: u32, [r, g, b]: [u8; 3]| -> Vec<u8> {
+        (0..w * h).flat_map(|_| [r, g, b, 255]).collect()
+    };
+    let (red, green, blue) = ([200, 30, 40], [30, 200, 40], [40, 40, 220]);
+    let card = |i| picker_target(&c, picker::Target::Card(i)).unwrap();
+    let (quiz, board) = (card(0), card(1));
+    let picture = |r: Rect| {
+        (
+            r.x + r.width as i32 / 2,
+            r.y + (r.width * 9 / 16) as i32 / 2,
+        )
+    };
+    let mark = |r: Rect| (r.x + 30, r.y + (r.width * 9 / 16) as i32 + 30);
+    // The initials on the tone until the pictures arrive.
+    assert_ne!(pixel(&c, picture(quiz)), red);
+    c.image(art(QUIZ, "cover"), 384, 216, solid(384, 216, red));
+    c.image(art(QUIZ, "icon"), 192, 192, solid(192, 192, green));
+    c.image(art(BOARD, "icon"), 192, 192, solid(192, 192, blue));
+    assert_eq!(pixel(&c, picture(quiz)), red);
+    assert_eq!(pixel(&c, mark(quiz)), green);
+    assert_eq!(pixel(&c, picture(board)), blue);
+    // The card's corners stay round over its picture.
+    assert_ne!(pixel(&c, (quiz.x, quiz.y)), red);
+    shot(&c, "art-1280");
+    // The window's mark is the same icon.
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    let frame = c.session_parts().unwrap().frame;
+    assert_eq!(pixel(&c, (frame.x + 21, frame.y + 20)), green);
 }
 
 #[test]

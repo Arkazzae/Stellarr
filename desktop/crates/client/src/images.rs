@@ -33,6 +33,44 @@ pub fn valid(path: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
+        || activity_art(path).is_some()
+}
+/// Which picture of an activity package a path asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Art {
+    Icon,
+    Cover,
+}
+/// An activity's icon or cover, exactly as the activity list names it:
+/// `/api/activities/{personal or channel}/art/{install}/{SHA-256}/{kind}`.
+pub fn activity_art(path: &str) -> Option<Art> {
+    let id = |s: &str| {
+        s.len() == 36
+            && s.bytes().enumerate().all(|(i, b)| {
+                if matches!(i, 8 | 13 | 18 | 23) {
+                    b == b'-'
+                } else {
+                    b.is_ascii_hexdigit()
+                }
+            })
+    };
+    let mut parts = path.strip_prefix("/api/activities/")?.split('/');
+    let [place, art, install, digest, kind] = std::array::from_fn(|_| parts.next());
+    let (place, install, digest) = (place?, install?, digest?);
+    if parts.next().is_some()
+        || art != Some("art")
+        || !(place == "personal" || id(place))
+        || !id(install)
+        || digest.len() != 64
+        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    match kind? {
+        "icon" => Some(Art::Icon),
+        "cover" => Some(Art::Cover),
+        _ => None,
+    }
 }
 pub(super) fn queue(tx: &Sender, url: &str, avatar: bool) {
     send(tx, url, if avatar { Fit::Avatar } else { Fit::Preview })
@@ -89,6 +127,10 @@ fn decode(url: String, data: Vec<u8>, fit: Fit) -> Option<Event> {
     let image = reader.decode().ok()?;
     let bitmap = match fit {
         Fit::Avatar => image.resize_to_fill(64, 64, image::imageops::FilterType::Triangle),
+        // Square, as the marks and the cards crop it.
+        Fit::Preview if activity_art(&url) == Some(Art::Icon) => {
+            image.resize_to_fill(192, 192, image::imageops::FilterType::Triangle)
+        }
         Fit::Preview => image.thumbnail(384, 256),
         // The widest card column is under 1024 px, so a wide banner is
         // only ever cropped and scaled down to fill it, never stretched.
@@ -144,6 +186,60 @@ mod tests {
         ] {
             assert!(!valid(path))
         }
+    }
+    #[test]
+    fn only_activity_art_as_listed() {
+        let install = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
+        let digest = "c".repeat(64);
+        let art = |place: &str, kind: &str| {
+            activity_art(&format!(
+                "/api/activities/{place}/art/{install}/{digest}/{kind}"
+            ))
+        };
+        assert_eq!(art("personal", "icon"), Some(Art::Icon));
+        assert_eq!(art(install, "cover"), Some(Art::Cover));
+        assert!(valid(&format!(
+            "/api/activities/personal/art/{install}/{digest}/icon"
+        )));
+        for path in [
+            format!("/api/activities/personal/art/{install}/{digest}/manifest"),
+            format!("/api/activities/personal/files/{install}/{digest}/icon"),
+            format!("/api/activities/other/art/{install}/{digest}/icon"),
+            format!(
+                "/api/activities/personal/art/{install}/{}/icon",
+                "c".repeat(63)
+            ),
+            format!("/api/activities/personal/art/{install}/{digest}/icon/x"),
+            format!("/api/activities/personal/art/../{digest}/icon"),
+            format!("/api/activities/personal/art/{install}/{digest}/icon?x"),
+            format!("https://other.invalid/api/activities/personal/art/{install}/{digest}/icon"),
+        ] {
+            assert!(!valid(&path), "{path}");
+        }
+    }
+    #[test]
+    fn activity_icons_are_square() {
+        let mut data = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(400, 100)
+            .write_to(&mut data, image::ImageFormat::Png)
+            .unwrap();
+        let path = format!(
+            "/api/activities/personal/art/{}/{}/icon",
+            "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f",
+            "c".repeat(64)
+        );
+        assert!(matches!(
+            decode(
+                path.replace("/icon", "/cover"),
+                data.get_ref().clone(),
+                Fit::Preview
+            ),
+            Some(Event::Image(_, 384, 96, _))
+        ));
+        assert!(matches!(
+            decode(path, data.into_inner(), Fit::Preview),
+            Some(Event::Image(_, 192, 192, _))
+        ));
     }
     #[test]
     fn avatar_pixels() {

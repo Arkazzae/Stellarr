@@ -261,6 +261,13 @@ impl Chat<'_> {
         }
     }
 
+    /// Activity covers and icons, from this server like any asset.
+    fn queue_art(&self, library: &chat_ops::activities::Library) {
+        for path in library.art() {
+            crate::images::queue(&self.images, path, false);
+        }
+    }
+
     async fn publish(&self) {
         if !self.authorized {
             return;
@@ -939,6 +946,9 @@ impl Chat<'_> {
                     reading=None;
                     if matches!(result,Err(SESSION)){return Err(SESSION)}
                     if read.matches(self.cache.scope()) && !reads.contains(&read) {
+                        if let Ok(crate::live::Page::Activities(library)) = &result {
+                            self.queue_art(library);
+                        }
                         self.out.emit(Event::Refreshed(Box::new((read,result)))).await;
                     }
                     continue;
@@ -1306,6 +1316,11 @@ impl Chat<'_> {
                         && !self.servers.contains(&server.id)
                     {
                         self.servers.push(server.id.clone());
+                    }
+                    if let ResultView::Activity(activity) = &view
+                        && let chat_ops::activities::View::Catalogue(_, library) = activity.as_ref()
+                    {
+                        self.queue_art(library);
                     }
                     if layout_change && !matches!(view, ResultView::Error(_)) {
                         let mut api = (*self.api).clone();

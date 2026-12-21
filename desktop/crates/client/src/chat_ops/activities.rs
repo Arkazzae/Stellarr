@@ -54,6 +54,17 @@ pub struct Entry {
     pub author: Option<Author>,
     pub permissions: Vec<String>,
     pub solo: bool,
+    /// The package's own pictures, served by this server.
+    #[serde(default)]
+    pub artwork: Artwork,
+}
+/// Paths of an activity's icon and cover, when its manifest declares them.
+#[derive(Debug, Deserialize, Clone, Default, PartialEq, Eq)]
+pub struct Artwork {
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub cover: Option<String>,
 }
 /// Why a package can or cannot run here, decided before any launch request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +139,7 @@ impl Entry {
         Self {
             running: other.running,
             solo: other.solo,
+            artwork: other.artwork.clone(),
             ..self.clone()
         } == *other
     }
@@ -151,6 +163,8 @@ pub struct Live {
     pub name: String,
     #[serde(default)]
     pub seats: Option<usize>,
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 impl Live {
     /// No seat left for `me`; somebody already inside keeps theirs.
@@ -168,6 +182,16 @@ pub struct Library {
     pub owner: Option<Owner>,
     #[serde(default)]
     pub viewer_is_owner: bool,
+}
+impl Library {
+    /// The covers and icons the picker and the bar draw.
+    pub fn art(&self) -> impl Iterator<Item = &str> {
+        self.activities
+            .iter()
+            .flat_map(|e| [e.artwork.cover.as_deref(), e.artwork.icon.as_deref()])
+            .chain(self.live.iter().map(|l| l.icon.as_deref()))
+            .flatten()
+    }
 }
 /// Who is inside and who hosts, the same for every kind of activity.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

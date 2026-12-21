@@ -1251,7 +1251,7 @@ impl ChatScene {
             );
             s.rounded(row, 10, FIELD);
             s.border(row, 10, 1, LINE);
-            mark(s, &t.install, &t.name, row.x + 12, row.y + 11, 36);
+            self.activity_mark(s, &t.install, &t.name, row.x + 12, row.y + 11, 36);
             let end = t
                 .buttons
                 .first()
@@ -1411,26 +1411,47 @@ impl ChatScene {
             );
         }
         s.rounded(r, 12, PANEL);
-        let hue = tone(&e.install);
         let art = c.art;
-        s.with_clip(art, |s| {
-            s.rounded(
-                Rect::new(art.x, art.y, art.width, art.height + 12),
-                12,
-                oklch(if off { 0.32 } else { 0.42 }, 0.07, hue),
-            )
-        });
-        let initials = initials(&e.name);
-        draw(
-            s,
-            art.x + (art.width.saturating_sub(width(&initials, 25)) / 2) as i32,
-            art.y + (art.height as i32 - 29) / 2,
-            &initials,
-            25,
-            if off { BODY } else { LIGHT },
-        );
+        // The cover, or the icon, cropped to the card as on the web; the
+        // initials on the activity's tone until one arrives.
+        let picture = e.artwork.cover.as_deref().or(e.artwork.icon.as_deref());
+        if picture.is_some_and(|url| self.paint_cover(s, url, art)) {
+            if off {
+                s.fill(art, Color::rgba(0, 0, 0, 120));
+            }
+            let side = 12.min(art.height);
+            for right in [false, true] {
+                let x = if right {
+                    art.x + art.width as i32 - side as i32
+                } else {
+                    art.x
+                };
+                s.mask(
+                    Rect::new(x, art.y, side, side),
+                    &outside_corner(side, right),
+                    ROOM,
+                );
+            }
+        } else {
+            s.with_clip(art, |s| {
+                s.rounded(
+                    Rect::new(art.x, art.y, art.width, art.height + 12),
+                    12,
+                    oklch(if off { 0.32 } else { 0.42 }, 0.07, tone(&e.install)),
+                )
+            });
+            let initials = initials(&e.name);
+            draw(
+                s,
+                art.x + (art.width.saturating_sub(width(&initials, 25)) / 2) as i32,
+                art.y + (art.height as i32 - 29) / 2,
+                &initials,
+                25,
+                if off { BODY } else { LIGHT },
+            );
+        }
         let y = art.y + art.height as i32 + 12;
-        mark(s, &e.install, &e.name, r.x + 14, y + 2, 32);
+        self.activity_mark(s, &e.install, &e.name, r.x + 14, y + 2, 32);
         let end = r.x + r.width as i32 - 14;
         let text = if off { DIM } else { INK };
         match &e.author {

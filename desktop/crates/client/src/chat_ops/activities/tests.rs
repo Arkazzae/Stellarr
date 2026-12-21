@@ -138,7 +138,10 @@ fn install_quiz(db: &Path, activity: &str) -> String {
     let manifest = manifest.replace("\"orbita\"", &format!("\"{activity}\""));
     sql(db, format!("INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled) VALUES('{id}','https://github.com/test/{activity}','{activity}','{digest}',1);
  INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES('{id}','{digest}','commit','release','{manifest}',200);
- INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{id}','{digest}','quiz.json',readfile('{}'));",package.join("quiz.json").display()));
+ INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{id}','{digest}','quiz.json',readfile('{}'));
+ INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{id}','{digest}','orbita.png',readfile('{}'));",
+        package.join("quiz.json").display(),
+        package.join("orbita.png").display()));
     id
 }
 #[tokio::test]
@@ -156,6 +159,22 @@ async fn real_activity() {
         panic!()
     };
     let entry = library.activities.remove(0);
+    // The list names the package's icon on this server, where it downloads.
+    let icon = entry
+        .artwork
+        .icon
+        .clone()
+        .expect("the manifest declares an icon");
+    assert_eq!(
+        crate::images::activity_art(&icon),
+        Some(crate::images::Art::Icon)
+    );
+    let response = api
+        .session(api.client.get(format!("{}{icon}", api.origin)))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
     let launch = || run(Request::Launch("personal".into(), Box::new(entry.clone())));
     let View::Playing(_, handle, state) = launch().await.unwrap() else {
         panic!()
@@ -584,8 +603,36 @@ fn declarations_and_seats() {
         host: "a".into(),
         name: "Orbita".into(),
         seats: Some(2),
+        icon: None,
     };
     assert!(!live.full("me") && live.full("you"));
+    // The list nests an entry's pictures under "artwork"; the running one
+    // has its icon on top.
+    let art = |kind: &str| {
+        format!(
+            "/api/activities/personal/art/{}/{}/{kind}",
+            scripted::INSTALL,
+            "c".repeat(64)
+        )
+    };
+    let mut listed = scripted::entry(scripted::QUIZ);
+    listed["artwork"] = json!({"icon":art("icon"),"cover":null});
+    let library: Library = serde_json::from_value(json!({
+        "activities":[listed, scripted::entry(scripted::QUIZ)],
+        "live":{"install":scripted::INSTALL,"participants":[],"host":"a","icon":art("icon")},
+        "voiceOnly":[],"owner":null
+    }))
+    .unwrap();
+    let e = &library.activities[0];
+    assert_eq!(e.artwork.icon.as_deref(), Some(art("icon").as_str()));
+    assert!(e.artwork.cover.is_none());
+    assert_eq!(library.activities[1].artwork, Artwork::default());
+    assert_eq!(
+        library.art().collect::<Vec<_>>(),
+        [art("icon"), art("icon")]
+    );
+    // A new picture alone is still the same entry to launch.
+    assert!(library.activities[1].same(e));
 }
 
 #[tokio::test]

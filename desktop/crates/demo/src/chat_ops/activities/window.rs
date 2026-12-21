@@ -948,7 +948,7 @@ impl ChatScene {
                 )
             });
             s.fill(Rect::new(bar.x, bar.y + BAR as i32 - 1, bar.width, 1), LINE);
-            mark(
+            self.activity_mark(
                 s,
                 &session.handle.install,
                 &session.handle.title,
@@ -1192,7 +1192,7 @@ impl ChatScene {
             let line = Self::identity_line(session);
             s.rounded(r, 16, OVER);
             s.border(r, 16, 1, LINE);
-            mark(
+            self.activity_mark(
                 s,
                 &session.handle.install,
                 &session.handle.title,
@@ -1323,7 +1323,7 @@ impl ChatScene {
         );
         s.rounded(r, 12, if lit { SOFT } else { OVER });
         s.border(r, 12, 1, LINE);
-        mark(
+        self.activity_mark(
             s,
             &session.handle.install,
             &session.handle.title,

@@ -41,6 +41,8 @@ pub(crate) struct Activities {
     leaving: Vec<String>,
     /// The room a swap ends; it goes without a word.
     replacing: Option<String>,
+    /// Icons the lists named, by install, for marks outside the picker.
+    icons: std::collections::HashMap<String, String>,
     notice: Option<Notice>,
     /// Where the personal window stood last.
     frame: Option<Rect>,
@@ -54,6 +56,25 @@ struct Notice {
     until: Option<u64>,
 }
 impl Activities {
+    fn remember_icons(&mut self, library: &Library) {
+        let named = library
+            .activities
+            .iter()
+            .map(|e| (&e.install, &e.artwork.icon))
+            .chain(library.live.iter().map(|l| (&l.install, &l.icon)));
+        for (install, icon) in named {
+            let key = install.to_ascii_lowercase();
+            match icon {
+                Some(url) if self.icons.len() < 256 || self.icons.contains_key(&key) => {
+                    self.icons.insert(key, url.clone());
+                }
+                Some(_) => {}
+                None => {
+                    self.icons.remove(&key);
+                }
+            }
+        }
+    }
     fn say(&mut self, text: &str) {
         self.notice = Some(Notice {
             text: text.into(),
@@ -243,6 +264,100 @@ pub(super) fn mark(s: &mut Surface, install: &str, name: &str, x: i32, y: i32, s
         LIGHT,
     );
 }
+impl ChatScene {
+    /// An activity's mark: its icon once it arrived, its initials on its
+    /// tone until then, as the web client draws `ActivityIcon`.
+    pub(super) fn activity_mark(
+        &self,
+        s: &mut Surface,
+        install: &str,
+        name: &str,
+        x: i32,
+        y: i32,
+        size: u32,
+    ) {
+        let picture = self
+            .activity
+            .icons
+            .get(&install.to_ascii_lowercase())
+            .and_then(|url| self.cached_picture(url));
+        if let Some((w, h, data)) = picture
+            && s.bitmap(
+                Rect::new(x, y, size, size),
+                w,
+                h,
+                &round_corners(w, h, data, 28),
+                false,
+            )
+        {
+            return;
+        }
+        mark(s, install, name, x, y, size)
+    }
+    /// A picture cropped to cover `r`, as the web's `object-fit: cover`.
+    /// False when it has not arrived or did not fit this frame.
+    pub(super) fn paint_cover(&self, s: &mut Surface, url: &str, r: Rect) -> bool {
+        let Some((w, h, data)) = self.cached_picture(url) else {
+            return false;
+        };
+        let scale = (r.width as f32 / w as f32).max(r.height as f32 / h as f32);
+        let (dw, dh) = (
+            (w as f32 * scale).round().max(1.0) as u32,
+            (h as f32 * scale).round().max(1.0) as u32,
+        );
+        let dest = Rect::new(
+            r.x + (r.width as i32 - dw as i32) / 2,
+            r.y + (r.height as i32 - dh as i32) / 2,
+            dw,
+            dh,
+        );
+        s.with_clip(r, |s| s.bitmap(dest, w, h, data, false))
+    }
+}
+/// A copy of a picture with its corners cut round, the radius a share of
+/// its shorter side, so it holds at any size it is drawn at.
+pub(super) fn round_corners(w: u32, h: u32, data: &[u8], percent: u32) -> Vec<u8> {
+    let mut out = data.to_vec();
+    let r = (w.min(h) * percent / 100) as f32;
+    let (fw, fh) = (w as f32, h as f32);
+    for y in 0..h {
+        for x in 0..w {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let cx = if px < r {
+                r
+            } else if px > fw - r {
+                fw - r
+            } else {
+                continue;
+            };
+            let cy = if py < r {
+                r
+            } else if py > fh - r {
+                fh - r
+            } else {
+                continue;
+            };
+            let cover = (r - ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() + 0.5).clamp(0.0, 1.0);
+            let a = &mut out[((y * w + x) * 4 + 3) as usize];
+            *a = (f32::from(*a) * cover) as u8;
+        }
+    }
+    out
+}
+/// What lies outside a quarter circle in a square corner of `side` pixels,
+/// as coverage: the top-left corner, or mirrored the top-right one.
+pub(super) fn outside_corner(side: u32, right: bool) -> Vec<u8> {
+    let r = side as f32;
+    let mut out = Vec::with_capacity((side * side) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let x = if right { side - 1 - x } else { x };
+            let d = ((x as f32 + 0.5 - r).powi(2) + (y as f32 + 0.5 - r).powi(2)).sqrt();
+            out.push(((d - r + 0.5).clamp(0.0, 1.0) * 255.0) as u8);
+        }
+    }
+    out
+}
 /// Text cut to a width, with an ellipsis.
 pub(super) fn fit(text: &str, size: u32, space: u32) -> String {
     if width(text, size) <= space {
@@ -339,6 +454,7 @@ impl ChatScene {
     pub(super) fn activity_result(&mut self, view: View) {
         match view {
             View::Catalogue(place, library) => {
+                self.activity.remember_icons(&library);
                 if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
                     p.listed(library)
                 }
@@ -470,6 +586,9 @@ impl ChatScene {
         (p.place != PERSONAL && p.library.is_some()).then(|| Target::Activities(p.place.clone()))
     }
     pub(super) fn activity_listed(&mut self, place: &str, result: Result<Library, &'static str>) {
+        if let Ok(library) = &result {
+            self.activity.remember_icons(library);
+        }
         if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
             match result {
                 Ok(library) => p.listed(library),

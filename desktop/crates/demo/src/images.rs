@@ -65,6 +65,11 @@ impl ChatScene {
             .get(id)
             .is_some_and(|url| self.draw_image(s, url, r, true))
     }
+    /// A cached picture's size and pixels.
+    pub(super) fn cached_picture(&self, url: &str) -> Option<(u32, u32, &[u8])> {
+        let (_, w, h, data) = self.images.entries.iter().rev().find(|e| e.0 == url)?;
+        Some((*w, *h, data))
+    }
     pub(super) fn draw_image(&self, s: &mut Surface, url: &str, r: Rect, round: bool) -> bool {
         let Some((_, w, h, data)) = self.images.entries.iter().rev().find(|e| e.0 == url) else {
             return false;
