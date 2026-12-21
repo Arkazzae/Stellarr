@@ -632,12 +632,17 @@ impl Planes {
 mod tests {
     use super::*;
     use std::time::Instant;
-    use stellarr_ui::paint::{Color, Fit, Rect};
+    use stellarr_ui::paint::{Color, Fit, Picture, Rect};
 
     const W: u32 = 1600;
     const H: u32 = 1200;
     /// The planes of one 1920 by 1080 picture and one 1280 by 720.
     const PLANES: u64 = 1920 * 1080 * 3 / 2 + 1280 * 720 * 3 / 2;
+    /// The kept pictures' canvas.
+    const KEPT_W: u32 = 640;
+    const KEPT_H: u32 = 480;
+    /// Bytes of one row of the sprite texture.
+    const ROW: u64 = SPRITE_SIDE as u64 * 4;
 
     /// A device with no window, and the adapter's name.
     fn headless() -> (w::Device, w::Queue, String) {
@@ -799,6 +804,11 @@ mod tests {
     /// The largest channel difference, how many pixels differ at all, and
     /// where the largest is.
     fn compare(gpu: &[u8], cpu: &Surface) -> (u8, usize, String) {
+        assert_eq!(
+            gpu.len(),
+            cpu.pixels().len(),
+            "the canvas and the CPU differ in size"
+        );
         let mut worst = (0, 0, String::new());
         let width = cpu.device_width() as usize;
         let pixels = gpu.as_chunks::<4>().0.iter();
@@ -835,6 +845,66 @@ mod tests {
             "at 150 %: max channel delta {delta}, {differ} of 2400 x 1800 pixels differ; worst at {at}"
         );
         assert!(delta <= 2, "GPU differs from the CPU by {delta} at {at}");
+    }
+
+    /// Opaque pixels no two neighbours share, so a picture read one texel
+    /// off shows.
+    fn photo(width: u32, height: u32, seed: u32) -> Vec<u8> {
+        (0..height)
+            .flat_map(|y| {
+                (0..width).flat_map(move |x| {
+                    [
+                        (x * 7 + y * 3 + seed) as u8,
+                        ((x ^ y) * 5 + seed) as u8,
+                        (y * 11 + x / 3 + seed) as u8,
+                        255,
+                    ]
+                })
+            })
+            .collect()
+    }
+
+    struct Shown {
+        large: Vec<u8>,
+        version: u64,
+        avatar: Vec<u8>,
+        banner: Vec<u8>,
+        /// A picture of a million pixels, once the kept space must grow.
+        huge: Option<Vec<u8>>,
+    }
+
+    fn kept_scene(s: &mut Surface, shown: &Shown) {
+        let picture = |id, version, width, height, rgba| Picture {
+            id,
+            version,
+            width,
+            height,
+            rgba,
+        };
+        let large = picture(1, shown.version, 300, 200, &shown.large);
+        let avatar = picture(2, 1, 64, 64, &shown.avatar);
+        let banner = picture(3, 1, 400, 100, &shown.banner);
+        s.clear(Color::rgb(24, 26, 33));
+        // At its own size and at half.
+        assert!(s.kept_bitmap(Rect::new(10, 10, 300, 200), large, false));
+        assert!(s.kept_bitmap(Rect::new(320, 10, 150, 100), large, false));
+        // One avatar three times, round, at three sizes.
+        for (i, side) in [32, 40, 64].into_iter().enumerate() {
+            let at = Rect::new(320 + 80 * i as i32, 130, side, side);
+            assert!(s.kept_bitmap(at, avatar, true));
+        }
+        // Covers with rounded corners, one cut by a clip.
+        assert!(s.kept_cover(Rect::new(10, 230, 200, 200), banner, 16));
+        s.with_clip(Rect::new(230, 230, 150, 120), |s| {
+            assert!(s.kept_cover(Rect::new(230, 230, 300, 200), banner, 0));
+        });
+        // A frame's own picture between kept ones, and a veil over them.
+        assert!(s.bitmap(Rect::new(400, 230, 64, 64), 64, 64, &shown.avatar, true));
+        s.fill(Rect::new(300, 180, 200, 40), Color::rgba(200, 40, 40, 160));
+        if let Some(huge) = &shown.huge {
+            let huge = picture(4, 1, 1024, 1024, huge);
+            assert!(s.kept_bitmap(Rect::new(480, 320, 150, 140), huge, false));
+        }
     }
 
     #[test]
@@ -908,5 +978,92 @@ mod tests {
                  (upload + draw + wait; software raster on {name})"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn kept_pictures_draw_as_the_cpu_does_and_upload_once() {
+        kept_pictures_at(1.);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn kept_pictures_draw_as_the_cpu_does_at_150_percent() {
+        kept_pictures_at(1.5);
+    }
+
+    /// Kept pictures drawn at `scale`, frame after frame, against the CPU,
+    /// with the bytes each frame uploads.
+    fn kept_pictures_at(scale: f32) {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}, scale {scale}");
+        let largest = device.limits().max_texture_dimension_2d;
+        let mut list = Surface::scaled_recorder(KEPT_W, KEPT_H, scale, largest);
+        let target = canvas(&device, list.device_width(), list.device_height());
+        // Draws a frame, checks it against the CPU, and gives the bytes
+        // uploaded besides the frame's instances and its own pictures.
+        let frame = |quads: &mut Quads, list: &mut Surface, shown: &Shown, label: &str| {
+            list.reset();
+            kept_scene(list, shown);
+            render((&device, &queue), quads, &target, list);
+            let mut cpu = Surface::scaled(KEPT_W, KEPT_H, scale);
+            kept_scene(&mut cpu, shown);
+            let (delta, differ, at) = compare(&read(&device, &queue, &target), &cpu);
+            println!(
+                "{label}: max channel delta {delta}, {differ} of {} pixels differ; worst at {at}",
+                cpu.device_width() * cpu.device_height()
+            );
+            assert!(
+                delta <= 2,
+                "{label}: GPU differs from the CPU by {delta} at {at}"
+            );
+            let own = quads.instances.len() * size_of::<Instance>() + list.sprites().len();
+            quads.uploaded() - own as u64
+        };
+        // A new texture takes the artwork, the whole glyph atlas and every
+        // kept row that holds a picture.
+        let whole = |list: &Surface| {
+            let (_, width, height) = list.atlas();
+            let used = u64::from(list.kept().2);
+            ART.len() as u64 + u64::from(width * height) + used * ROW
+        };
+        let mut quads = Quads::new(&device);
+        let mut shown = Shown {
+            large: photo(300, 200, 0),
+            version: 1,
+            avatar: photo(64, 64, 40),
+            banner: photo(400, 100, 90),
+            huge: None,
+        };
+        assert_eq!(frame(&mut quads, &mut list, &shown, "first"), whole(&list));
+        assert_eq!(list.sprites().len(), 64 * 64 * 4);
+        // The same pictures again: nothing of theirs is uploaded.
+        assert_eq!(frame(&mut quads, &mut list, &shown, "again"), 0);
+        // A new version: only the rows its copy took.
+        shown.large = photo(300, 200, 120);
+        shown.version = 2;
+        let kept = frame(&mut quads, &mut list, &shown, "new version");
+        let rows = list.kept_rows().1;
+        assert!(!rows.is_empty() && rows.len() <= (300 * 200usize).div_ceil(2048) + 1);
+        assert_eq!(kept, rows.len() as u64 * ROW);
+        // A device lost and made again starts from nothing.
+        let mut fresh = Quads::new(&device);
+        assert_eq!(
+            frame(&mut fresh, &mut list, &shown, "new device"),
+            whole(&list)
+        );
+        assert_eq!(frame(&mut fresh, &mut list, &shown, "new device again"), 0);
+        // A picture the space has no room for grows it: the texture is made
+        // again, larger, and takes it all.
+        let (rows, held) = (list.kept().1, fresh.bytes());
+        shown.huge = Some(photo(1024, 1024, 200));
+        assert_eq!(frame(&mut fresh, &mut list, &shown, "grown"), whole(&list));
+        assert!(list.kept().1 > rows);
+        assert_eq!(
+            fresh.bytes() - held,
+            u64::from(list.kept().1 - rows) * ROW,
+            "the sprite texture grows by the kept rows added"
+        );
+        assert_eq!(frame(&mut fresh, &mut list, &shown, "grown again"), 0);
     }
 }
