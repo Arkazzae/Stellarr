@@ -10,6 +10,9 @@
 #                                            own OS: licence, parts, round trips
 #   packaging/ffmpeg.sh line linux|windows   the configure line, one argument a line
 #   packaging/ffmpeg.sh fetch                downloads the sources and stops
+#   packaging/ffmpeg.sh sources FILE.tar     packs the downloaded sources with
+#                                            this script and FFMPEG.txt, as a
+#                                            release carries them
 #
 # OUT defaults to target/ffmpeg/<os>, relative to desktop/. Sources download
 # to $FFMPEG_WORK/downloads (default target/ffmpeg-work) and must match the
@@ -202,6 +205,27 @@ fetch_all() {
         list="$pin[@]"
         fetch "${!list}"
     done
+}
+# Packs the downloaded tarballs, this script and FFMPEG.txt under one folder
+# named like the archive. It downloads nothing, so the archive holds what the
+# build here used. NASM ships nothing and goes in all the same: with it the
+# unpacked folder, given as FFMPEG_WORK, builds without the network.
+sources() {
+    local out=$1 top=${1##*/} pin list files=()
+    top=${top%.tar}
+    for pin in "${PINS[@]}"; do
+        list="$pin[@]"
+        set -- "${!list}"
+        [[ -f $work/downloads/$1 ]] || die "$work/downloads has no $1; build or fetch first"
+        [[ $(sha256 "$work/downloads/$1") == "$2" ]] || die "$work/downloads/$1 does not match its pin"
+        files+=("downloads/$1")
+    done
+    # The same sources give the same archive, dated from the commit.
+    local epoch=${SOURCE_DATE_EPOCH:-$(git -C "$here" log -1 --format=%ct 2>/dev/null || true)}
+    [[ -n $epoch ]] || die 'set SOURCE_DATE_EPOCH outside a git checkout'
+    tar --format=ustar --owner=0 --group=0 --numeric-owner --mode=go=u,go-w --mtime="@$epoch" \
+        --transform="s,^,$top/," -cf "$out" -C "$here" ffmpeg.sh FFMPEG.txt -C "$work" "${files[@]}"
+    tar -tvf "$out"
 }
 unpack() {
     local name=$1 dir=$2
@@ -435,5 +459,11 @@ fetch)
     enter_work
     fetch_all
     ;;
-*) die 'usage: ffmpeg.sh build linux|windows [OUT] | check FILE | line linux|windows | fetch' ;;
+sources)
+    [[ ${2:-} == *.tar ]] || die 'usage: ffmpeg.sh sources FILE.tar'
+    enter_work
+    mkdir -p "$(dirname "$2")"
+    sources "$2"
+    ;;
+*) die 'usage: ffmpeg.sh build linux|windows [OUT] | check FILE | line linux|windows | fetch | sources FILE.tar' ;;
 esac

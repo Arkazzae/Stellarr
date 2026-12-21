@@ -5,7 +5,10 @@ name: Desktop FFmpeg
 # and FFmpeg-Windows-x64 artifacts for the jobs after it in the same run:
 # desktop-packages.yml puts it into the packages and ci.yml runs the video
 # tests on it. A build is cached under the script's hash, which pins every
-# source and option; a release builds it afresh.
+# source and option; a release builds it afresh. A run that builds it also
+# uploads FFmpeg-Sources, the sources it used in one archive, which
+# desktop-release.yml puts in the release; a run that takes the cache has
+# downloaded none and uploads none.
 on:
   workflow_call:
     inputs:
@@ -63,6 +66,12 @@ jobs:
           started=$SECONDS
           bash packaging/ffmpeg.sh build ${{ matrix.target }}
           echo "Built in $((SECONDS - started)) s" >> "$GITHUB_STEP_SUMMARY"
+      # Both legs download the same pinned sources, so one packs them.
+      - name: Pack the sources
+        if: matrix.target == 'linux' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/app/Cargo.toml | head -n 1)
+          bash packaging/ffmpeg.sh sources "target/ffmpeg-sources/stellarr-desktop-$version-ffmpeg-sources.tar"
       # The Windows build is checked where it runs, on the Windows legs.
       - name: Check the Linux build and the glibc it needs
         if: matrix.target == 'linux'
@@ -77,4 +86,10 @@ jobs:
         with:
           name: FFmpeg-${{ matrix.os }}-x64
           path: desktop/target/ffmpeg/${{ matrix.target }}/${{ matrix.file }}
+          if-no-files-found: error
+      - if: matrix.target == 'linux' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FFmpeg-Sources
+          path: desktop/target/ffmpeg-sources/
           if-no-files-found: error
