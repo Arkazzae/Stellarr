@@ -569,6 +569,66 @@ mod tests {
         }
     }
 
+    /// Layout is `media_buttons`, paint is `paint_media` into a recorder.
+    /// Every camera and the screen receive a synthetic frame first.
+    #[test]
+    #[ignore = "records stage layout and paint costs"]
+    fn voice_stage_bench() {
+        use std::time::Instant;
+        let mut frame = Surface::new(960, 540);
+        frame.clear(rgb(22, 31, 53));
+        frame.rounded(Rect::new(120, 90, 720, 360), 24, LILAC);
+        let frame = frame.pixels().to_vec();
+        let p = |v: &[u128], q: usize| v[q * v.len() / 100];
+        for (w, h) in [(320, 600), (680, 680), (1280, 800), (1920, 1080)] {
+            for people in [1, 2, 4, 7, 12, 16] {
+                for focus in [false, true] {
+                    let mut scene = ChatScene::new(w, h, 12);
+                    scene.voice = Some(fixture());
+                    scene.activate(Voice(0));
+                    scene.voice_update(Update::Connected(1));
+                    scene
+                        .voice
+                        .as_mut()
+                        .unwrap()
+                        .fixture_crowd(people, people.min(8));
+                    scene.media_action(Media);
+                    if focus {
+                        scene.media_action(Tile(0));
+                    }
+                    for track in scene.voice.as_ref().unwrap().sources.clone() {
+                        scene.voice_update(Update::Picture(1, track, frame.clone()));
+                    }
+                    let (mut layout, mut paint) = (vec![], vec![]);
+                    let mut rec = Surface::recorder(w, h);
+                    for n in 0..110 {
+                        let t = Instant::now();
+                        std::hint::black_box(scene.media_buttons());
+                        let laid = t.elapsed().as_nanos();
+                        rec.reset();
+                        let t = Instant::now();
+                        scene.paint_media(&mut rec);
+                        let painted = t.elapsed().as_nanos();
+                        if n >= 10 {
+                            layout.push(laid);
+                            paint.push(painted);
+                        }
+                    }
+                    layout.sort();
+                    paint.sort();
+                    println!(
+                        "stage w={w} people={people} focus={focus} commands={} layout_ns p50={} p95={} paint_ns p50={} p95={}",
+                        rec.commands().len(),
+                        p(&layout, 50),
+                        p(&layout, 95),
+                        p(&paint, 50),
+                        p(&paint, 95)
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     #[ignore = "writes synthetic stage snapshots and records CPU command costs"]
     fn voice_stage_preview() {

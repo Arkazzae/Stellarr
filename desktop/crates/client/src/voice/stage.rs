@@ -252,4 +252,37 @@ impl Controller {
             .collect();
         self.update(Update::Sources(self.generation, tracks));
     }
+    /// Seat `people` synthetic members in the joined room. The first
+    /// `cameras` publish a camera and the first person also shares a screen.
+    pub fn fixture_crowd(&mut self, people: usize, cameras: usize) {
+        let Some(i) = self.current else { return };
+        let members: Vec<_> = (0..people)
+            .map(|n| Member {
+                user_id: format!("Osoba {n}"),
+                display_name: format!("Osoba {}", n + 1),
+                muted: n % 3 == 2,
+            })
+            .collect();
+        let mut tracks: Vec<_> = members
+            .iter()
+            .take(cameras)
+            .enumerate()
+            .map(|(n, m)| Track {
+                user: m.user_id.clone(),
+                stream: "camera".into(),
+                mid: format!("c{n}"),
+                source: Source::Camera,
+            })
+            .collect();
+        if let Some(m) = members.first() {
+            tracks.push(Track {
+                user: m.user_id.clone(),
+                stream: "screen".into(),
+                mid: "s".into(),
+                source: Source::Screen,
+            })
+        }
+        self.members.insert(self.rooms[i].id.clone(), members);
+        self.update(Update::Sources(self.generation, tracks));
+    }
 }
