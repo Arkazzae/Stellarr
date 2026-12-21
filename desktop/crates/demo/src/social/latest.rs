@@ -16,12 +16,16 @@ impl ChatScene {
                 .is_some_and(|m| p.left_at.as_deref() != Some(m.id.as_str()))
     }
     /// The way down, 10 px over the transcript's bottom and in its middle,
-    /// while the end is off screen.
+    /// while the end is off screen. A picker, the send menu or the time
+    /// popover over the field takes every press, so it waits under them.
     pub(super) fn dm_latest_rect(&self) -> Option<Rect> {
         let p = &self.social;
         if p.scroll <= 0
             || p.conversation.is_none()
             || p.security.is_some()
+            || p.extra.open()
+            || p.later.when.is_some()
+            || p.later.menu.is_some()
             || self.rail_only()
             || self.overlay_open()
         {
@@ -137,6 +141,25 @@ mod tests {
         // Scrolling back to the end puts it away too.
         wheel(&mut scene, 2000);
         assert_eq!(scene.dm_latest_rect(), None);
+    }
+
+    #[test]
+    fn the_way_down_waits_under_a_popover_that_takes_the_presses() {
+        let mut scene = open();
+        wheel(&mut scene, -200);
+        assert!(scene.dm_latest_rect().is_some());
+        scene.composer_action(Button::Queue);
+        assert!(scene.social.later.when.is_some(), "the time popover");
+        assert_eq!(scene.dm_latest_rect(), None);
+        assert!(
+            scene
+                .social_buttons()
+                .iter()
+                .all(|(b, ..)| *b != Button::Latest)
+        );
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.social.later.when.is_none());
+        assert!(scene.dm_latest_rect().is_some());
     }
 
     #[test]

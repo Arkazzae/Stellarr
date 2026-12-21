@@ -1285,6 +1285,10 @@ impl ChatScene {
         if self.social.later.when.is_some() && self.dm_when_event(&event) {
             return;
         }
+        // An open message menu takes every input, the send button's too.
+        if self.dm_menu_open() && self.dm_message_menu_event(&event) {
+            return;
+        }
         if self.social.later.menu.is_some() && self.dm_send_menu_event(&event) {
             return;
         }

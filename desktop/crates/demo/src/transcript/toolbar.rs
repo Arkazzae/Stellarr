@@ -221,12 +221,11 @@ impl ChatScene {
     /// the pointer left goes out under the one it came to.
     pub(super) fn paint_toolbar(&self, s: &mut Surface) {
         let shown = self.toolbar_row();
-        let leaving = self
-            .entries
-            .bar
+        let bar = &self.entries.bar;
+        let leaving = bar
             .left
             .as_ref()
-            .filter(|(channel, _)| *channel == self.active)
+            .filter(|key| key.0 == self.active && bar.fade.level(key) > 0.0)
             .and_then(|(_, id)| self.row_of(id))
             .filter(|&j| Some(j) != shown);
         for (i, live) in [(leaving, false), (shown, true)] {

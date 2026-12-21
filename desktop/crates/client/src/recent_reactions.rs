@@ -23,9 +23,11 @@ pub fn location() -> Option<PathBuf> {
 /// that are not reactions are left out.
 pub fn read(path: &Path) -> Vec<String> {
     let small = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= BYTES);
+    if !small {
+        return vec![];
+    }
     let Some(list) = std::fs::read(path)
         .ok()
-        .filter(|_| small)
         .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
     else {
         return vec![];
