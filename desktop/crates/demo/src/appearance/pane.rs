@@ -916,6 +916,7 @@ impl ChatScene {
             center(s, err, error, 13, Face::regular(13), RED)
         }
         self.draw_bio_emoji(s);
+        self.paint_palette_question(s);
     }
     fn paint_decor(&self, s: &mut Surface, l: &Layout) {
         let dy = l.offset;

@@ -1343,6 +1343,11 @@ macro_rules! web {
     ("stage.grid") => { tr!("Siatka", "Grid", "Raster") };
     ("stage.hidePeople") => { tr!("Schowaj osoby", "Hide people", "Personen ausblenden") };
     ("stage.showPeople") => { tr!("Pokaż osoby", "Show people", "Personen anzeigen") };
+    ("theme.custom.replaceConfirm") => { tr!("Zastąp", "Replace", "Ersetzen") };
+    ("theme.custom.replaceDetail") => { tr!("Zmiana koloru w gotowym motywie robi z niego nowy własny motyw. Masz już jeden i ten nowy zajmie jego miejsce.", "Changing a color of a preset makes it a new theme of your own. You already have one, and the new one takes its place.", "Wenn Sie die Farbe einer Vorlage ändern, entsteht ein eigenes Design. Es ersetzt Ihr bisheriges eigenes Design.") };
+    ("theme.custom.replaceTitle") => { tr!("Zastąpić własny motyw?", "Replace your theme?", "Eigenes Design ersetzen?") };
+    ("theme.custom.untitled") => { tr!("Własny motyw", "Your theme", "Ihr Design") };
+    ("theme.file.replaceDetail") => { tr!("Motyw z pliku zajmie miejsce Twojego własnego.", "The theme from the file takes the place of your own.", "Das Thema aus der Datei tritt an die Stelle Ihrer eigenen.") };
     ("theme.wallpaper.change") => { tr!("Zmień obraz", "Change picture", "Bild ändern") };
     ("theme.wallpaper.choose") => { tr!("Wybierz obraz", "Choose a picture", "Bild auswählen") };
     ("theme.wallpaper.remove") => { tr!("Usuń", "Remove", "Entfernen") };

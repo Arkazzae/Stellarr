@@ -15,6 +15,7 @@ pub use notifications::{PopupAsk, Popups};
 mod pages;
 mod pane;
 mod profile;
+mod question;
 mod security;
 mod switches;
 use pages::{Link, Page};
@@ -410,12 +411,12 @@ impl ChatScene {
                 t.accent = None;
                 a.board.sync(&t);
             }
+            // A ready palette is changed as a copy, which becomes one's own.
+            Edit if !t.own => {
+                self.ask_to_replace(question::Replacement::Copy(t.preset));
+                return;
+            }
             Edit => {
-                if !t.own {
-                    t.custom = Some(Custom::fork(t.preset).into());
-                    t.own = true;
-                    t.preset = 0;
-                }
                 a.board.open = !a.board.open;
                 a.board.sync(&t);
                 self.apply_theme(t);
@@ -554,6 +555,9 @@ impl ChatScene {
         self.sync_hex();
     }
     pub(super) fn appearance_event(&mut self, e: Event) {
+        if self.question_event(&e) {
+            return;
+        }
         if self.appearance.board.loading()
             && !matches!(
                 e,
@@ -795,7 +799,7 @@ mod tests {
             c.chat_result(c.active, ResultView::Admin(Panel::Account(me)));
         }
     }
-    fn scene(w: u32, h: u32) -> ChatScene {
+    pub(super) fn scene(w: u32, h: u32) -> ChatScene {
         let mut chat = ChatScene::connected(
             w,
             h,

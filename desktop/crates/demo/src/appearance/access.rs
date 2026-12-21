@@ -9,8 +9,9 @@ use accesskit::{Live, Role, Toggled};
 
 impl ChatScene {
     pub(crate) fn accessible_settings(&self, tree: &mut Snapshot) {
-        // A step of a security change holds the sheet; only the step is read.
-        if self.accessible_security_step(tree) {
+        // A question or a step of a security change holds the sheet; only
+        // that is read.
+        if self.accessible_question(tree) || self.accessible_security_step(tree) {
             return;
         }
         let a = &self.appearance;
@@ -199,6 +200,9 @@ impl ChatScene {
     pub(crate) fn settings_focus(&mut self, k: usize) -> bool {
         if !self.appearance.open {
             return false;
+        }
+        if let Some(moved) = self.question_focus(k) {
+            return moved;
         }
         let l = self.settings_layout();
         let Some(item) = l.items.get(k) else {

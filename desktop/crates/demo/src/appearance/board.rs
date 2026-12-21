@@ -13,6 +13,7 @@ pub(super) struct Board {
     pub local: Option<(Arc<Custom>, Wallpaper)>,
     pub preview: Option<Wallpaper>,
     pub awaiting: Option<(Arc<Custom>, Wallpaper)>,
+    pub question: Option<question::Question>,
 }
 impl Board {
     pub fn invalid(&self) -> bool {
@@ -39,6 +40,7 @@ impl Board {
         self.file.is_some()
     }
     pub fn cancel(&mut self) {
+        self.question = None;
         self.preview = None;
         self.file = None;
         self.open = false;
@@ -83,23 +85,8 @@ impl ChatScene {
         a.board.file = None;
         match result {
             Ok(Ok(Some(import))) => {
-                let mut t = a.current.clone();
-                a.board.preview = import.wallpaper.map(|(wall, settings)| {
-                    t.wallpaper = settings;
-                    wall
-                });
-                t.custom = Some(import.custom.into());
-                t.own = true;
-                t.preset = 0;
-                t.light = false;
-                t.system = false;
-                t.accent = None;
-                a.board.open = true;
                 a.error = None;
-                a.board.sync(&t);
-                self.apply_theme(t);
-                self.sync_hex();
-                self.scroll_to_board();
+                self.ask_to_replace(question::Replacement::File(Box::new(import)));
             }
             Ok(Ok(None)) => {
                 a.error = Some(tr!(
@@ -117,6 +104,39 @@ impl ChatScene {
             }
         }
         true
+    }
+    /// A copy of a ready palette becomes the person's own, to be edited.
+    pub(super) fn copy_palette(&mut self, preset: usize) {
+        let a = &mut self.appearance;
+        let mut t = a.current.clone();
+        t.custom = Some(Custom::fork(preset).into());
+        t.own = true;
+        t.preset = 0;
+        self.edit_palette(t);
+    }
+    /// A file's theme becomes the person's own palette, on the dark scheme.
+    pub(super) fn take_theme(&mut self, import: Imported) {
+        let a = &mut self.appearance;
+        let mut t = a.current.clone();
+        a.board.preview = import.wallpaper.map(|(wall, settings)| {
+            t.wallpaper = settings;
+            wall
+        });
+        t.custom = Some(import.custom.into());
+        t.own = true;
+        t.preset = 0;
+        t.light = false;
+        t.system = false;
+        t.accent = None;
+        self.edit_palette(t);
+    }
+    fn edit_palette(&mut self, t: Theme) {
+        let a = &mut self.appearance;
+        a.board.open = true;
+        a.board.sync(&t);
+        self.apply_theme(t);
+        self.sync_hex();
+        self.scroll_to_board();
     }
     pub(super) fn scroll_to_board(&mut self) {
         let l = self.settings_layout();
