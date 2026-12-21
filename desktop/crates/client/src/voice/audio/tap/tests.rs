@@ -171,6 +171,78 @@ fn the_call_plays_taps_after_its_output_level_and_while_deafened() {
 }
 
 #[test]
+fn a_decoded_clip_keeps_its_sides_in_a_call_and_its_level_on_a_mono_speaker() {
+    use crate::voice::audio::{sink, sound};
+    let mut clip = Vec::new();
+    sound::read(
+        include_bytes!("../sound/stereo-alac.m4a"),
+        0.,
+        |pairs: &[Pair]| {
+            clip.extend_from_slice(pairs);
+            Ok(())
+        },
+    )
+    .unwrap();
+    let taps = Taps::testing();
+    let tap = taps.open(Kind::Media);
+    tap.queue().lock().unwrap().extend(&clip);
+    let mut sounds = fx::Player::on(taps);
+    sounds.take_taps();
+    let mut mixer = crate::voice::audio::Mixer::new().unwrap();
+    let now = Instant::now();
+    let mut heard = Vec::new();
+    while sounds.active() {
+        let sounds = Some(&mut sounds);
+        heard.extend(mixer.frame(&mut Default::default(), sounds, now, now, &mut |_| {}));
+    }
+    assert_eq!(
+        heard[..clip.len()],
+        clip,
+        "the call adds nothing of its own"
+    );
+    let near = sound::tests::near;
+    let tone = sound::tests::tone;
+    near("left", tone(&heard, 0, 440.), 0.5);
+    near("left", tone(&heard, 0, 1000.), 0.);
+    near("right", tone(&heard, 1, 1000.), 0.25);
+    near("right", tone(&heard, 1, 440.), 0.);
+    // A mono speaker plays the mean, as every speaker did.
+    let mono: Vec<Pair> = heard
+        .as_chunks::<N>()
+        .0
+        .iter()
+        .flat_map(|frame| sink::plays(1, frame))
+        .collect();
+    near("mono", tone(&mono, 0, 440.), 0.25);
+    near("mono", tone(&mono, 1, 1000.), 0.125);
+}
+
+#[test]
+fn another_speaker_in_the_middle_of_a_clip_plays_on_from_there() {
+    let taps = Taps::testing();
+    let tap = taps.open(Kind::Media);
+    let clip: Vec<Pair> = (1..=N as u32 * 12)
+        .map(|i| [sample(i), -sample(i)])
+        .collect();
+    tap.queue().lock().unwrap().extend(&clip);
+    let mut speaker = taps.speaker();
+    let played = speaker.playback();
+    let mut heard = Vec::new();
+    for look in 0..40 {
+        match look {
+            5 => taps.choose(Some("USB")),
+            10 => taps.choose(Some("gone")),
+            _ => {}
+        }
+        speaker.step(Instant::now());
+        let mut q = played.lock().unwrap();
+        let n = q.len().min(480);
+        heard.extend(q.drain(..n));
+    }
+    assert_eq!(heard[..clip.len()], clip);
+}
+
+#[test]
 fn a_game_short_of_starting_keeps_no_speaker() {
     let taps = Taps::testing();
     let tap = taps.open(Kind::Game);

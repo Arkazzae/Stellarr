@@ -322,6 +322,31 @@ mod tests {
     }
 
     #[test]
+    fn a_new_level_and_a_mute_reach_both_sides_and_keep_the_place() {
+        let queue = queue();
+        let feed = Feed::start(Route::Held(queue.clone()), 0., 1., |feed| {
+            feed(&[[0.8, -0.4]; N * 100])
+        })
+        .unwrap();
+        let mut taken = 0;
+        for (level, expected) in [(1., [0.8, -0.4]), (0.5, [0.4, -0.2]), (0., [0., -0.])] {
+            feed.level(level);
+            // What was queued before it plays at the old level.
+            for look in 0..8 {
+                let started = Instant::now();
+                while queue.lock().unwrap().len() < N * 4 {
+                    assert!(started.elapsed() < Duration::from_secs(5), "no sound");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let frame: Vec<Pair> = queue.lock().unwrap().drain(..N).collect();
+                taken += N;
+                assert!(look < 7 || frame.iter().all(|pair| *pair == expected));
+            }
+            assert!((feed.position() - taken as f64 / HZ).abs() < 1e-9);
+        }
+    }
+
+    #[test]
     fn decoding_from_a_point_skips_what_came_before() {
         let mut wave = b"RIFF\x24\x7d\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\0\x7d\0\0".to_vec();
         wave.resize(44 + 32000, 0);

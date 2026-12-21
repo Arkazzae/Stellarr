@@ -104,6 +104,30 @@ fn nothing_is_fetched_until_play_and_the_file_then_plays_to_its_end() {
 }
 
 #[test]
+fn a_vorbis_webm_plays_left_and_right_and_shows_its_length() {
+    let (queue, route) = held();
+    let mut clip = Clip::new(Kind::Sound, None);
+    clip.toggle(route.clone());
+    let file = &include_bytes!("../voice/audio/sound/stereo-vorbis.webm")[..];
+    clip.arrived(Ok(Source::Sound(file.into())), route.clone());
+    let started = Instant::now();
+    let mut heard = Vec::new();
+    while clip.state.playing || clip.peaks.is_none() {
+        assert!(started.elapsed() < Duration::from_secs(10), "timed out");
+        heard.extend(queue.lock().unwrap().drain(..));
+        clip.tick(route.clone());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!clip.state.failed);
+    assert!((clip.state.duration - 0.4).abs() < 0.01);
+    assert!((heard.len() as f64 / 48_000. - 0.4).abs() < 0.01);
+    // 440 Hz at 0.5 on the left, 1000 Hz at 0.25 on the right.
+    let peak = |side: usize| heard.iter().fold(0f32, |m, pair| m.max(pair[side].abs()));
+    assert!((peak(0) - 0.5).abs() < 0.05, "left {}", peak(0));
+    assert!((peak(1) - 0.25).abs() < 0.05, "right {}", peak(1));
+}
+
+#[test]
 fn two_clips_play_at_once_as_on_the_web() {
     let (first_queue, first_route) = held();
     let (second_queue, second_route) = held();

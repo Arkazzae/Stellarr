@@ -160,7 +160,7 @@ impl Sink {
     }
 }
 
-fn plays(channels: usize, frame: &[Pair; N]) -> [Pair; N] {
+pub(super) fn plays(channels: usize, frame: &[Pair; N]) -> [Pair; N] {
     if channels == 1 {
         frame.map(|[l, r]| [(l + r) * 0.5; 2])
     } else {
