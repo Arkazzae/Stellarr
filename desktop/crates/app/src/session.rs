@@ -25,25 +25,30 @@ pub fn choose_locale() {
     stellarr_demo::language::sign_in(locale);
 }
 
-/// Leaving a channel marks it read, as the web does. Arriving does not: that
-/// would erase the unread line before the reader saw it.
+/// Leaving a channel marks it read, as the web does, whether or not its
+/// messages have come yet. Arriving does not: that would erase the unread
+/// line before the reader saw it. The count goes with the channel, so the
+/// rail never shows what was just read.
 fn leave(
     client: &Client,
     ids: &[String],
     latest: &[Option<String>],
     read: &mut [Option<String>],
+    unread: &mut [u32],
     i: usize,
 ) {
-    if latest.get(i).is_some_and(Option::is_some)
-        && latest[i] != read[i]
-        && client.command(Command::Read(ids[i].clone()))
-    {
+    let Some(id) = ids.get(i) else {
+        return;
+    };
+    if latest[i].is_some() && latest[i] == read[i] {
+        return;
+    }
+    if client.command(Command::Read(id.clone())) {
         read[i].clone_from(&latest[i]);
+        unread[i] = 0;
     }
 }
 
-/// Counts for the rail. The channel on screen shows none, as on the web: it
-/// is marked read when it is left.
 /// The windows an update can change before it is taken in. The stage's
 /// own window paints the call: its people with their names and avatars,
 /// its bar and the palette, so an update reaching any of those, or one
@@ -108,6 +113,8 @@ fn reach(update: &Update) -> Option<Cause> {
     })
 }
 
+/// Counts for the rail. The channel on screen shows none, as on the web: it
+/// is marked read when it is left.
 fn shown(unread: &[u32], open: usize) -> Vec<u32> {
     let mut counts = unread.to_vec();
     if let Some(n) = counts.get_mut(open) {
@@ -1015,7 +1022,14 @@ impl Session {
                         "Vor Serverwechsel Entwürfe senden oder verwerfen."
                     ));
                 } else {
-                    leave(client, &self.ids, &self.latest, &mut self.read, self.open);
+                    leave(
+                        client,
+                        &self.ids,
+                        &self.latest,
+                        &mut self.read,
+                        &mut self.unread,
+                        self.open,
+                    );
                     if client.command(Command::Server(self.servers[i].clone())) {
                         chat.leave_voice();
                         self.switching = true;
@@ -1061,7 +1075,16 @@ impl Session {
             }
             Action::Select(i) => {
                 self.live = false;
-                leave(client, &self.ids, &self.latest, &mut self.read, self.open);
+                if i != self.open {
+                    leave(
+                        client,
+                        &self.ids,
+                        &self.latest,
+                        &mut self.read,
+                        &mut self.unread,
+                        self.open,
+                    );
+                }
                 self.open = i;
                 chat.unread(shown(&self.unread, i));
                 if !client.command(Command::Select(self.ids[i].clone())) {
@@ -1172,7 +1195,16 @@ impl Session {
         match chat.follow_alert(index) {
             Some(Action::Select(i)) => {
                 self.live = false;
-                leave(client, &self.ids, &self.latest, &mut self.read, self.open);
+                if i != self.open {
+                    leave(
+                        client,
+                        &self.ids,
+                        &self.latest,
+                        &mut self.read,
+                        &mut self.unread,
+                        self.open,
+                    );
+                }
                 self.open = i;
                 chat.unread(shown(&self.unread, i));
                 if !client.command(Command::Select(self.ids[i].clone())) {

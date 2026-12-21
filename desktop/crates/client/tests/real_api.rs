@@ -1445,3 +1445,6 @@ mod administrator;
 
 #[path = "support/uploads.rs"]
 mod uploads;
+
+#[path = "support/unread.rs"]
+mod unread;

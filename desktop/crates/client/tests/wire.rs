@@ -28,8 +28,9 @@ impl Server {
         self.accept_foreground("")
     }
     fn accept_foreground(&self, expected: &str) -> TcpStream {
-        // Account preferences and social badges race channel sync. Match
-        // complete request lines so unrelated requests still fail the script.
+        // Account preferences, social badges and what is counted of channels
+        // nobody opened race channel sync. Match complete request lines so
+        // unrelated requests still fail the script.
         const BACKGROUND: [&str; 5] = [
             "GET /api/emoji",
             "GET /api/config/gifs",
@@ -41,18 +42,19 @@ impl Server {
             let socket = self.socket.accept().unwrap().0;
             socket.set_read_timeout(Some(LIMIT)).unwrap();
             let deadline = Instant::now() + LIMIT;
-            let mut first = [0; 64];
+            let mut first = [0; 128];
             let path = loop {
                 let n = socket.peek(&mut first).unwrap();
                 assert!(n > 0 && Instant::now() < deadline);
                 if let Some(end) = first[..n].iter().position(|&b| b == b'\n') {
-                    let Some(path) = BACKGROUND
-                        .into_iter()
-                        .find(|path| first[..=end] == *format!("{path} HTTP/1.1\r\n").as_bytes())
-                    else {
+                    let line = std::str::from_utf8(&first[..end]).unwrap();
+                    let path = line.trim_end().trim_end_matches(" HTTP/1.1");
+                    let unopened = path.starts_with("GET /api/channels/")
+                        && (path.contains("/messages?limit=") || path.ends_with("/threads"));
+                    if !unopened && !BACKGROUND.contains(&path) {
                         return socket;
-                    };
-                    break path;
+                    }
+                    break path.to_owned();
                 }
                 if n == first.len() {
                     return socket;
@@ -62,15 +64,19 @@ impl Server {
             if path == expected {
                 return socket;
             }
-            let data = match path {
+            let data = match path.as_str() {
                 "GET /api/emoji" => json!([]),
+                path if path.ends_with("/threads") => json!([]),
+                path if path.contains("/messages?limit=") => {
+                    json!({"messages":[],"syncCursor":"0","nextCursor":null})
+                }
                 "GET /api/social" => {
                     json!({"friends":[],"requests":[],"blocked":[],"conversations":[]})
                 }
                 "GET /api/me" => json!({"id":"user","preferences":{"joinLeaveSound":true}}),
                 _ => json!({"voice":{"soundboardVolume":72}}),
             };
-            self.reply(socket, path, data);
+            self.reply(socket, &path, data);
         }
     }
     fn reply(&self, stream: TcpStream, path: &str, data: Value) -> Value {

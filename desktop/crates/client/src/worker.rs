@@ -1,3 +1,4 @@
+mod catchup;
 mod navigation;
 mod presence;
 mod previews;
@@ -152,7 +153,7 @@ pub async fn run(
         }
         let mut marks = unread::Marks::new(&scope.user_id, data.channel_reads);
         let mut initial = std::collections::HashMap::new();
-        for m in &data.messages {
+        for m in data.messages.iter().rev().take(catchup::PAGE) {
             if ids.contains(&m.channel_id)
                 && let Some(n) = marks.loaded(m)
             {
@@ -172,6 +173,7 @@ pub async fn run(
             photos,
             wallpaper,
             marks,
+            catchup: catchup::Catchup::default(),
             vault: crate::e2ee::Vault::new(locker),
             images,
             api: Arc::new(api),
@@ -256,6 +258,7 @@ fn load(dir: Option<&Path>, scope: Scope) -> Cache {
 struct Chat<'a> {
     layout: Arc<crate::chat_ops::admin::order::Layout>,
     marks: unread::Marks,
+    catchup: catchup::Catchup,
     vault: crate::e2ee::Vault,
     wallpaper: tokio::sync::watch::Sender<crate::images::wallpaper::Refresh>,
     photos: mpsc::Sender<crate::images::Photo>,
@@ -809,6 +812,17 @@ impl Chat<'_> {
                     {
                         self.out.emit(Event::Post(post)).await;
                     }
+                    match name {
+                        "MessageCreated" => {
+                            self.catchup
+                                .created(data["id"].as_str().unwrap_or_default());
+                        }
+                        "MessageDeleted" => {
+                            self.catchup
+                                .deleted(data["messageId"].as_str().unwrap_or_default());
+                        }
+                        _ => {}
+                    }
                     let count = match name {
                         "ChannelReadChanged" => data["lastReadAt"]
                             .as_str()
@@ -958,6 +972,8 @@ impl Chat<'_> {
         let mut rehydrate = !self.cache.is_empty();
         let mut disconnected = false;
         let mut joined = false;
+        // The channels that are not open are counted once a connection.
+        let mut counted = false;
         let period = Duration::from_secs(30);
         let mut repair = interval_at(Instant::now() + period, period);
         repair.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -995,6 +1011,7 @@ impl Chat<'_> {
                 let api = self.api.clone();
                 status = Some(Box::pin(async move { api.save_status(&text).await }));
             }
+            self.catchup.send(&self.api, &self.marks);
             let save_at = self.save_at;
             let command = tokio::select! {
                 // Honor queued revocations and cancellation before promoting a
@@ -1002,6 +1019,7 @@ impl Chat<'_> {
                 biased;
                 _ = repair.tick(), if transfer.is_none() && direct.is_none() => {
                     self.reconcile(joined).await?;
+                    if joined { self.catchup.retry(); }
                     continue;
                 }
                 _ = sleep_until(save_at.unwrap_or_else(Instant::now)), if save_at.is_some() => {
@@ -1031,12 +1049,20 @@ impl Chat<'_> {
                                     continue;
                                 }
                             }
+                            if !counted {
+                                counted = true;
+                                for id in self.ids.iter().filter(|id| **id != channel) {
+                                    self.catchup.add(id);
+                                }
+                            }
                             joined = true;
                             social_dirty=true;
                             if rehydrate && !channel.is_empty() { self.rehydrate().await?; }
                             self.reconcile(true).await?;
                         }
                         Update::Retrying => {
+                            self.catchup.stop();
+                            counted = false;
                             reads.clear();
                             reading = None;
                             notify_at = None;
@@ -1119,6 +1145,12 @@ impl Chat<'_> {
                     continue;
                 }
                 command = commands.recv() => command,
+                Some(answer) = self.catchup.answer() => {
+                    if let Some(event) = self.catchup.take(&mut self.marks, answer)? {
+                        self.out.emit(event).await;
+                    }
+                    continue;
+                }
                 (read,result)=async {reading.as_mut().unwrap().await}, if reading.is_some()=>{
                     reading=None;
                     if matches!(result,Err(SESSION)){return Err(SESSION)}
@@ -1659,25 +1691,23 @@ impl Chat<'_> {
                 }
                 Some(Command::Presence(value)) => own.choose(&value),
                 Some(Command::CustomStatus(text)) => next_status = Some(text),
-                Some(Command::Read(id))
-                    if self.authorized && !id.is_empty() && id == self.channel() =>
-                {
+                Some(Command::Read(id)) if !id.is_empty() && id == self.channel() => {
                     // The reader is leaving. Mark through the newest loaded
                     // message at once, as the web marks optimistically, and
                     // send the receipt without delaying the next channel.
-                    if let Some(n) = self
-                        .cache
-                        .snapshot()
-                        .last()
-                        .and_then(|m| self.marks.read(&id, &m.created_at))
-                    {
+                    let rows = self.cache.snapshot();
+                    let newest = rows.last().map(|m| m.created_at.as_str());
+                    if let Some(n) = self.marks.clear(&id, newest) {
                         self.out.emit(Event::Unread(id.clone(), n)).await;
                     }
                     receipts.push_back(id);
                 }
                 // The rail's mark read for a listed text channel that is not
-                // open: the same receipt, without a loaded history to mark.
-                Some(Command::MarkRead(id)) if self.authorized && self.ids.contains(&id) => {
+                // open: the same mark and receipt, with nothing loaded to see.
+                Some(Command::MarkRead(id)) if self.ids.contains(&id) => {
+                    if let Some(n) = self.marks.clear(&id, None) {
+                        self.out.emit(Event::Unread(id.clone(), n)).await;
+                    }
                     receipts.push_back(id);
                 }
                 Some(Command::Delete(channel, id)) if self.own(&channel, &id) => {
@@ -1707,6 +1737,7 @@ impl Chat<'_> {
                         .await?
                 }
                 Some(Command::Logout) => {
+                    self.catchup.stop();
                     drop(transfer);
                     drop(direct);
                     // This device's encryption keys, kept session and drafts
@@ -1754,6 +1785,14 @@ impl Chat<'_> {
                         let left = std::mem::replace(&mut self.cache, next);
                         // A room left for being lost keeps nothing to return to.
                         if !left.scope().channel_id.is_empty() {
+                            // Counted from here on. What it holds is complete
+                            // to its own place in the journal, if it loaded.
+                            let id = &left.scope().channel_id;
+                            match left.sync_cursor() {
+                                Some(cursor) => self.marks.seek(id, cursor),
+                                None if counted => self.catchup.add(id),
+                                None => {}
+                            }
                             self.recent.push_front(left);
                             self.recent.truncate(3);
                         }

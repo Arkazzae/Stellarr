@@ -161,6 +161,10 @@ impl Chat<'_> {
             // is left by `leave_lost_room`.
             retain(self.dir.as_deref(), self.cache.scope(), &ids).map_err(|_| DISK_ERROR)?;
             self.recent.retain(|c| ids.contains(&c.scope().channel_id));
+            self.marks.retain(&ids);
+        }
+        for id in ids.iter().filter(|id| !self.ids.contains(id)) {
+            self.catchup.add(id);
         }
         self.ids = ids;
         self.layout = order::navigation(data);
@@ -176,6 +180,17 @@ impl Chat<'_> {
                 context: Some(Box::new(context)),
             })
             .await;
+        // What another session read meanwhile, and where a channel that came
+        // back was left.
+        for (id, at) in std::mem::take(&mut data.channel_reads) {
+            if let Some(n) = self.marks.read(&id, &at) {
+                let open = id == self.channel();
+                self.out.emit(Event::Unread(id, n)).await;
+                if open {
+                    self.publish().await;
+                }
+            }
+        }
         Ok(false)
     }
 }
