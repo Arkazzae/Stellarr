@@ -302,6 +302,10 @@ impl ChatScene {
         if self.sheet.scope == Scope::Invite {
             return (self.invite_title(), self.invite_detail());
         }
+        if self.sheet.scope == Scope::NewServer {
+            let (_, label, name) = self.making_steps();
+            return (format!("{label} · {name}"), "");
+        }
         let (title, detail) = self.bar_words();
         (title.into(), detail)
     }

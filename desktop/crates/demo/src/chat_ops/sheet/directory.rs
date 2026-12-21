@@ -159,7 +159,13 @@ impl ChatScene {
     }
     /// Where the server list puts a server just joined, as the app tells it.
     pub(crate) fn directory_destination(&mut self, index: Option<usize>) {
-        if self.sheet.open && self.sheet.scope == Scope::Discover && self.joining() {
+        let s = &self.sheet;
+        let waits = match s.scope {
+            Scope::Discover => self.joining(),
+            Scope::NewServer => self.creating(),
+            _ => false,
+        };
+        if s.open && waits {
             self.sheet.joined_at = index;
         }
     }

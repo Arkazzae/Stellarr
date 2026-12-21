@@ -22,6 +22,10 @@ pub(super) fn menu() -> Choice {
         Step::Menu,
     )
 }
+/// The Discord import's first row, for the create dialog's button.
+pub(super) fn import_entry() -> Choice {
+    import::menu()
+}
 pub(super) fn show(t: &mut Tools, view: View) {
     match view {
         View::Import(reply) => import::receive(t, *reply),

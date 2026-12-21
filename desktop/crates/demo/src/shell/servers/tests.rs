@@ -130,7 +130,10 @@ fn launcher_items_open_create_discover_and_activities() {
     ));
     s.tools = Default::default();
     s.activate(Launch(0));
-    assert!(s.tools.is_open());
+    assert_eq!(
+        s.sheet_target().map(|t| t.0),
+        Some(crate::chat_ops::sheet::Scope::NewServer)
+    );
     assert!(s.take_action().is_none(), "create asks for a name first");
 }
 

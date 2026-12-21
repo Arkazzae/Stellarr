@@ -143,6 +143,9 @@ pub struct Session {
     servers: Vec<String>,
     /// An event to open once the switch to its server lands: server id, event id.
     open_after: Option<(String, String)>,
+    /// A server the create dialog just made: its ID, name and description.
+    /// The dialog comes back on it with its invite screen once it opens.
+    created_after: Option<(String, String, String)>,
     unread: Vec<u32>,
     // Last rendered message id vs last submitted receipt, per channel.
     latest: Vec<Option<String>>,
@@ -202,6 +205,7 @@ impl Session {
             members: vec![],
             servers: vec![],
             open_after: None,
+            created_after: None,
             unread: vec![],
             latest: vec![],
             read: vec![],
@@ -714,6 +718,10 @@ impl Session {
             }
             Action::Server(i) => {
                 // An event waits for its server's room; a refused switch drops it.
+                let created = chat
+                    .take_created_after_switch()
+                    .filter(|(server, ..)| *server == i)
+                    .and_then(|(_, name, about)| Some((self.servers.get(i)?.clone(), name, about)));
                 self.open_after = chat
                     .take_event_after_switch()
                     .filter(|(server, _)| *server == i)
@@ -734,6 +742,7 @@ impl Session {
                     leave(client, &self.ids, &self.latest, &mut self.read, self.open);
                     if client.command(Command::Server(self.servers[i].clone())) {
                         chat.leave_voice();
+                        self.created_after = created;
                         self.switching = true;
                         chat.status("Łączenie…");
                         return true;
@@ -1099,6 +1108,13 @@ impl Session {
                 {
                     chat.open_event(event);
                 }
+                if let Some((_, name, about)) = self
+                    .created_after
+                    .take()
+                    .filter(|(id, ..)| *id == server.id)
+                {
+                    chat.open_created_server(name, about);
+                }
                 self.chat = Some(chat);
                 self.roster(true);
             }
@@ -1284,6 +1300,7 @@ impl Session {
             }
             Update::SwitchFailed => {
                 self.switching = false;
+                self.created_after = None;
                 if let Some(chat) = &mut self.chat {
                     chat.status("Połączono");
                     chat.notice(tr!(

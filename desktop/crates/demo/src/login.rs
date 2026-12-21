@@ -12,6 +12,7 @@ use stellarr_ui::icons;
 mod cells;
 mod check;
 pub(crate) use check::local_invite;
+pub(crate) use pen::art as sticker;
 mod pages;
 mod pen;
 #[cfg(test)]

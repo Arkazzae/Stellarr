@@ -64,6 +64,15 @@ pub(super) enum Act {
     JoinInvite,
     /// Sends the server's link to a friend.
     SendInvite(String),
+    /// The create dialog's Discord import.
+    ImportDiscord,
+    /// Whether the new server gets a voice channel.
+    StarterVoice,
+    /// Whether the new server is listed publicly.
+    Access(bool),
+    /// The new server's default: mentions only, or every message.
+    Mentions(bool),
+    JoinSound,
     RetryDirectory,
     CloseDialog,
     DeleteServer,
@@ -124,6 +133,8 @@ pub(super) enum Control {
     Choice(usize, String),
     /// Inherit, allow or deny for one permission.
     Tri(&'static str, u8),
+    /// One choice of a group: picked or not, and what picks it.
+    Radio(bool, Act),
 }
 pub(super) enum Block {
     /// A heading over a lifted group; the rows after it sit in the group.
@@ -173,6 +184,8 @@ pub(super) enum Block {
     },
     /// Labelled values in a line, with a button at its end.
     Times([(&'static str, String); 3], Button),
+    /// One of the web's stickers, over a page's title.
+    Sticker(&'static str),
 }
 pub(super) const SWATCHES: [&str; 9] = [
     "#8b7cf6", "#9146ff", "#e93d82", "#e5484d", "#f76b15", "#1db954", "#12a594", "#1a9fff",
@@ -314,6 +327,9 @@ impl ChatScene {
         }
         if s.scope == Scope::Invite {
             return self.invite_blocks();
+        }
+        if s.scope == Scope::NewServer {
+            return self.making_blocks();
         }
         let Some(c) = &s.context else {
             return vec![loading()];
@@ -1036,6 +1052,9 @@ impl ChatScene {
     pub(super) fn sheet_act(&mut self, act: Act) {
         if self.sheet.scope == Scope::Invite {
             return self.invite_acts(act);
+        }
+        if self.sheet.scope == Scope::NewServer {
+            return self.making_acts(act);
         }
         let busy = self.sheet.busy();
         match act {

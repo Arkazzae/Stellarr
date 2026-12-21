@@ -26,6 +26,8 @@ pub(super) enum Hit {
     Grip(Sort),
     /// A part of a sound's waveform: an end of the kept stretch, or all of it.
     Trim(sounds::Edge),
+    /// The create dialog's "create now".
+    Now,
 }
 pub(super) enum Paint {
     Card(Rect),
@@ -61,6 +63,8 @@ pub(super) enum Paint {
     Wave(Rect, Rect, Vec<f32>, f32, f32),
     /// A sound's symbol as the button that changes it.
     Symbol(Rect, String),
+    Radio(Rect, bool),
+    Sticker(Rect, &'static str),
 }
 pub(super) struct Frame {
     pub dialog: Rect,
@@ -82,6 +86,8 @@ pub(super) struct Frame {
     pub sorts: Vec<(Rect, Sort)>,
     /// The plot of the sound page's waveform.
     pub wave: Option<Rect>,
+    /// The create dialog's preview column.
+    pub aside: Option<Rect>,
 }
 impl Frame {
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
@@ -145,9 +151,15 @@ impl ChatScene {
         let inset = self.voice_inset();
         let (w, h) = (g.w, g.h.saturating_sub(inset));
         let create = self.sheet.scope.dialog();
-        let full = w < if create { 560 } else { 768 };
+        // The server's create dialog is wider, with its preview beside it.
+        let making = self.sheet.scope == Scope::NewServer;
+        let full = w < if create && !making { 560 } else { 768 };
         let (dialog, side, pad) = if create && !full {
-            let (dw, dh) = (520.min(w - 32), h.saturating_sub(48).min(680));
+            let (dw, dh) = if making {
+                (900.min(w - 48), h.saturating_sub(48).min(620))
+            } else {
+                (520.min(w - 32), h.saturating_sub(48).min(680))
+            };
             (
                 Rect::new(
                     ((w - dw) / 2) as i32,
@@ -200,6 +212,18 @@ impl ChatScene {
             let top = bar.y + 90;
             Rect::new(bar.x, top, bar.width, (bottom - top).max(0) as u32)
         };
+        let (mut bar, mut main) = (bar, main);
+        let aside = (making && !full).then(|| {
+            let r = Rect::new(
+                dialog.x + dialog.width as i32 - 380,
+                dialog.y,
+                380,
+                dialog.height,
+            );
+            bar.width = bar.width.saturating_sub(380);
+            main.width = main.width.saturating_sub(380);
+            r
+        });
         let body = main;
         let mut f = Frame {
             dialog,
@@ -218,6 +242,7 @@ impl ChatScene {
             max: 0,
             sorts: vec![],
             wave: None,
+            aside,
         };
         let close = if full {
             Rect::new(bar.x + bar.width as i32 - 52, bar.y + 12, 44, 44)
@@ -229,7 +254,9 @@ impl ChatScene {
             self.place_nav(&mut f);
         }
         let s = &self.sheet;
-        if s.form.dirty() || s.saved || s.scope.creates() {
+        if making {
+            self.place_making_footer(&mut f);
+        } else if s.form.dirty() || s.saved || s.scope.creates() {
             f.save = Some(if full {
                 Rect::new(
                     main.x + 12,
@@ -249,6 +276,7 @@ impl ChatScene {
         self.place_body(&mut f);
         if let Some(r) = f.save
             && !s.saved
+            && !making
         {
             let (reset, save) = self.bar_labels();
             if full {
@@ -278,6 +306,54 @@ impl ChatScene {
         }
         self.place_card(&mut f);
         f
+    }
+    /// The create dialog's footer: back on the left, the ways forward on the
+    /// right, stacked full width on a narrow window as the web's are.
+    fn place_making_footer(&self, f: &mut Frame) {
+        let foot = self.making_footer();
+        let main = f.main;
+        let bottom = f.dialog.y + f.dialog.height as i32;
+        let mut buttons = vec![];
+        if let Some(back) = &foot.back {
+            buttons.push((Hit::Reset, button_width(back)));
+        }
+        if let Some(now) = foot.now {
+            buttons.push((Hit::Now, button_width(now)));
+        }
+        buttons.push((Hit::Save, button_width(foot.next)));
+        if f.full {
+            let h = buttons.len() as i32 * 52 + 16;
+            let r = Rect::new(main.x, bottom - h, main.width, h as u32);
+            f.save = Some(r);
+            // The harmless one nearest the thumb.
+            for (n, (hit, _)) in buttons.into_iter().rev().enumerate() {
+                let b = Rect::new(
+                    r.x + 16,
+                    r.y + 8 + n as i32 * 52,
+                    r.width.saturating_sub(32),
+                    44,
+                );
+                f.targets.push((b, hit, false));
+            }
+            return;
+        }
+        let r = Rect::new(main.x, bottom - 76, main.width, 76);
+        f.save = Some(r);
+        let mut right = r.x + r.width as i32 - f.pad;
+        let mut placed = vec![];
+        for (hit, w) in buttons.into_iter().rev() {
+            let x = if hit == Hit::Reset {
+                r.x + f.pad
+            } else {
+                right -= w as i32;
+                let x = right;
+                right -= 10;
+                x
+            };
+            placed.push((Rect::new(x, r.y + 20, w, 38), hit, false));
+        }
+        placed.reverse();
+        f.targets.extend(placed);
     }
     /// The save bar's two buttons; a create dialog cancels and creates.
     fn bar_labels(&self) -> (&'static str, &'static str) {
@@ -397,10 +473,23 @@ impl ChatScene {
                 Block::Break => close(&mut f.paint, &mut card, &mut y),
                 Block::Title(text) => {
                     close(&mut f.paint, &mut card, &mut y);
-                    let h = text_height(&text, 16, w, 22);
+                    // A dialog's own page carries the web's larger title,
+                    // with its sentence right under it.
+                    let (size, gap) = if s.scope == Scope::NewServer {
+                        (20, 8)
+                    } else {
+                        (16, 20)
+                    };
+                    let h = text_height(&text, size, w, size + 6);
                     f.paint
-                        .push(Paint::Text(Rect::new(x0, y, w, h), text, 16, INK));
-                    y += h as i32 + 20;
+                        .push(Paint::Text(Rect::new(x0, y, w, h), text, size, INK));
+                    y += h as i32 + gap;
+                }
+                Block::Sticker(name) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    let r = Rect::new(x0 + (w as i32 - 104) / 2, y, 104, 104);
+                    f.paint.push(Paint::Sticker(r, name));
+                    y += 112;
                 }
                 Block::Foot(note, buttons) => {
                     if card.is_none() {
@@ -627,7 +716,7 @@ impl ChatScene {
                         rows_in_card = 0;
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
-                    let switch = matches!(control, Control::Switch(..));
+                    let switch = matches!(control, Control::Switch(..) | Control::Radio(..));
                     let wide = iw >= 400;
                     let lw = if switch {
                         iw.saturating_sub(64)
@@ -702,6 +791,18 @@ impl ChatScene {
                             f.paint.push(Paint::Choice(r, label.clone()));
                             f.targets.push((r, Hit::Act(Act::Pick(*slot)), true));
                             42
+                        }
+                        Control::Radio(on, act) => {
+                            let lh = label_h.max(22);
+                            let r = Rect::new(
+                                ix + iw as i32 - 33,
+                                y + 16 + (lh as i32 - 22) / 2,
+                                22,
+                                22,
+                            );
+                            f.paint.push(Paint::Radio(r, *on));
+                            f.targets.push((r, Hit::Act(act.clone()), true));
+                            lh
                         }
                         Control::Tri(key, grant) => {
                             let labels = [
@@ -1002,6 +1103,18 @@ impl ChatScene {
                 b.height,
             ),
             |s| {
+                if sheet.scope == Scope::NewServer {
+                    // The step line: the mark's bars, the step and its name.
+                    let (lit, label, name) = self.making_steps();
+                    for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
+                        let bar = Rect::new(tx + 8 * i as i32, ty + 18 - height as i32, 5, height);
+                        s.rounded(bar, 2, if i < lit { BRAND } else { LINE });
+                    }
+                    draw(s, tx + 31, ty + 2, &label, 13, BODY);
+                    let after = tx + 31 + width(&label, 13) as i32;
+                    draw(s, after, ty + 2, &format!(" · {name}"), 13, DIM);
+                    return;
+                }
                 let (title, detail) = self.bar_text();
                 draw(s, tx, ty, &title, title_size, INK);
                 draw(s, tx, ty + title_size as i32 + 6, detail, detail_size, DIM);
@@ -1220,6 +1333,21 @@ impl ChatScene {
                             draw(s, r.x + (r.width as i32 - gw) / 2, r.y + 8, glyph, 20, INK)
                         });
                     }
+                    Paint::Radio(r, on) => {
+                        let ring = if *on {
+                            BRAND
+                        } else if hover_at(*r) {
+                            DIM
+                        } else {
+                            LINE
+                        };
+                        s.rounded(*r, 11, FIELD);
+                        s.border(*r, 11, 2, ring);
+                        if *on {
+                            s.rounded(Rect::new(r.x + 6, r.y + 6, 10, 10), 5, BRAND);
+                        }
+                    }
+                    Paint::Sticker(r, name) => crate::login::sticker(s, name, *r),
                     Paint::Glyph(r, voice) => {
                         let hot = hover_at(*r) || focus == Some(&Hit::Act(Act::Kind));
                         s.rounded(*r, 8, if hot { OVER } else { FIELD });
@@ -1232,8 +1360,43 @@ impl ChatScene {
                 }
             }
         });
+        if let Some(r) = f.aside {
+            self.draw_making_preview(s, r);
+        }
+        if sheet.scope == Scope::NewServer {
+            let foot = self.making_footer();
+            for (hit, label) in [
+                (Hit::Reset, foot.back.clone().unwrap_or_default()),
+                (Hit::Now, foot.now.unwrap_or_default().to_owned()),
+                (Hit::Save, foot.next.to_owned()),
+            ] {
+                let Some(b) = target(&hit) else { continue };
+                let on = hit == Hit::Reset || foot.ready;
+                let hot = on && hover_at(b);
+                let (bg, fg) = match hit {
+                    Hit::Save if on => (if hot { tint(c[7], 10) } else { BRAND }, ON_BRAND),
+                    Hit::Save => (mix(BRAND, ROOM, 55), mix(ON_BRAND, ROOM, 45)),
+                    Hit::Now if on => (tint(c[1], if hot { 13 } else { 8 }), INK),
+                    Hit::Now => (tint(c[1], 5), DIM),
+                    _ if hot => (tint(c[1], 8), INK),
+                    _ => (ROOM, BODY),
+                };
+                s.rounded(b, 8, bg);
+                let tw = width(&label, 14) as i32;
+                draw(
+                    s,
+                    b.x + (b.width as i32 - tw) / 2,
+                    b.y + (b.height as i32 - 18) / 2,
+                    &label,
+                    14,
+                    fg,
+                );
+            }
+        }
         // The save bar holds the dialog while a typed draft is unsaved.
-        if let Some(r) = f.save {
+        if let Some(r) = f.save
+            && sheet.scope != Scope::NewServer
+        {
             s.rounded(r, 12, OVER);
             s.border(r, 12, 1, if sheet.blocked { RED } else { LINE });
             let hint = sheet.scope.creates().then(|| self.create_footer().0);
@@ -1616,6 +1779,7 @@ impl ChatScene {
                 Some(Hit::Field(LOOSE)) if self.sheet.scope == Scope::Discover => {
                     self.sheet_act(Act::JoinInvite)
                 }
+                Some(Hit::Field(_)) if self.sheet.scope == Scope::NewServer => self.making_submit(),
                 Some(Hit::Field(LOOSE)) if self.sheet.pane == Pane::Webhooks => {
                     self.sheet_act(Act::CreateHook)
                 }
@@ -1655,6 +1819,9 @@ impl ChatScene {
         }
     }
     fn sheet_area(&self, i: usize) -> bool {
+        if self.sheet.scope == Scope::NewServer {
+            return i == making::ABOUT;
+        }
         self.sheet.pane == Pane::Overview && i == 1
     }
     fn sheet_draft(&mut self) -> Option<&mut Draft> {
@@ -1672,8 +1839,14 @@ impl ChatScene {
         }
     }
     fn sheet_text(&mut self, text: &str) {
+        if self.sheet.scope == Scope::NewServer && self.creating() {
+            return;
+        }
         let limit: usize = match (self.sheet.focus.clone(), self.sheet.pane) {
             (Some(Hit::Field(_)), _) if self.sheet.scope == Scope::Discover => 512,
+            (Some(Hit::Field(making::NAME)), _) if self.sheet.scope == Scope::NewServer => 80,
+            (Some(Hit::Field(making::ABOUT)), _) if self.sheet.scope == Scope::NewServer => 280,
+            (Some(Hit::Field(_)), _) if self.sheet.scope == Scope::NewServer => 60,
             (Some(Hit::Field(0)), Pane::Overview) => 80,
             (Some(Hit::Field(_)), Pane::Overview) => 280,
             (Some(Hit::Field(_)), Pane::Emoji) => 34,
@@ -1726,6 +1899,9 @@ impl ChatScene {
                 self.select_pane(p)
             }
             Hit::Close => self.sheet_close_requested(),
+            Hit::Save if self.sheet.scope == Scope::NewServer => self.making_submit(),
+            Hit::Reset if self.sheet.scope == Scope::NewServer => self.making_back(),
+            Hit::Now => self.create_server(making::By::Now),
             Hit::Save => self.save_sheet(),
             Hit::Reset if self.sheet.scope.creates() => self.close_server_settings(),
             Hit::Reset => {

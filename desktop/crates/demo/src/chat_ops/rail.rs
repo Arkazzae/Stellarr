@@ -6,7 +6,7 @@ use stellarr_client::chat_ops::activities::Request as Activities;
 impl ChatScene {
     /// Launcher: create a server.
     pub(crate) fn open_server_create(&mut self) {
-        servers::choose(&mut self.tools, servers::Step::Create)
+        self.open_new_server()
     }
     /// Launcher: browse public servers.
     pub(crate) fn open_server_discovery(&mut self) {

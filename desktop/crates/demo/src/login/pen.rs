@@ -742,7 +742,7 @@ pub(super) enum Tile<'a> {
 /// Pictures of the account screens: the sign-in scene and welcome sticker come
 /// from the static atlas so the first frame decodes nothing; the rest decode
 /// from the embedded web files on first use.
-pub(super) fn art(s: &mut Surface, name: &str, r: Rect) {
+pub(crate) fn art(s: &mut Surface, name: &str, r: Rect) {
     match name {
         "69-late-night-chat" => icons::login_scene(s, r),
         "01-welcome" => icons::welcome(s, r),

@@ -2910,3 +2910,229 @@ fn preview_invite() {
         }
     }
 }
+
+use stellarr_client::chat_ops::servers::NewServer;
+fn creating(w: u32, h: u32) -> ChatScene {
+    let mut s = scene(w, h, MEMBER, "me");
+    s.open_server_create();
+    assert_eq!(
+        s.sheet_target().map(|t| (t.0, t.1)),
+        Some((Scope::NewServer, Pane::Room))
+    );
+    assert!(s.take_action().is_none());
+    s
+}
+fn created(s: &mut ChatScene) -> Option<NewServer> {
+    match s.take_action() {
+        Some(Action::Chat(0, Op::Servers(Directory::Create(new)))) => Some(*new),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_server_is_named_given_channels_and_access_then_made() {
+    let mut s = creating(1280, 800);
+    assert_eq!(s.making_steps().1, "Krok 1 z 3");
+    // Nothing goes forward without a name.
+    assert!(!s.making_footer().ready);
+    click(&mut s, Hit::Save);
+    assert_eq!(s.sheet.making.step, 1);
+    typed(&mut s, Hit::Field(making::NAME), "Klub");
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(s.sheet.making.step, 2);
+    // The channels start from the web's suggestions; the two may not
+    // share a name.
+    typed(&mut s, Hit::Field(making::VOICE), "Ogólny");
+    assert!(shown(&s).contains(web!("shell.starterChannelsClash")));
+    assert!(!s.making_footer().ready);
+    click(&mut s, Hit::Save);
+    assert_eq!(s.sheet.making.step, 2);
+    typed(&mut s, Hit::Field(making::VOICE), "Pokój gier");
+    assert!(shown(&s).contains("Powstanie pokój-gier") && shown(&s).contains("Powstanie #ogólny"));
+    click(&mut s, Hit::Save);
+    assert_eq!(s.making_steps().2, web!("shell.createServerStepAccess"));
+    press(&mut s, |a| *a == Act::Access(true));
+    press(&mut s, |a| *a == Act::Mentions(false));
+    press(&mut s, |a| *a == Act::JoinSound);
+    assert_eq!(s.making_footer().next, web!("shell.createServer"));
+    click(&mut s, Hit::Save);
+    assert_eq!(
+        created(&mut s),
+        Some(NewServer {
+            name: "Klub".into(),
+            description: String::new(),
+            is_public: true,
+            text_channel_name: Some("ogólny".into()),
+            voice_channel_name: Some("pokój-gier".into()),
+            mentions_only: false,
+            voice_join_sound: false,
+        })
+    );
+    // While it is made the dialog stays and takes nothing more.
+    assert_eq!(s.making_footer().next, web!("shell.creatingServer"));
+    s.event(Event::Key(Key::Escape), 0);
+    click(&mut s, Hit::Reset);
+    assert!(s.sheet.open && s.sheet.making.step == 3);
+    s.import_destination(Some(1));
+    s.chat_result(
+        0,
+        ResultView::Servers(Found::Joined(stellarr_client::Channel {
+            id: "n1".into(),
+            name: "Klub".into(),
+        })),
+    );
+    // The app switches to it and brings the dialog back there.
+    assert!(!s.sheet.open);
+    assert_eq!(s.take_action(), Some(Action::Server(1)));
+    assert_eq!(
+        s.take_created_after_switch(),
+        Some((1, "Klub".into(), String::new()))
+    );
+}
+
+#[test]
+fn create_now_checks_the_channels_and_a_refusal_returns_to_the_name() {
+    let mut s = creating(1280, 800);
+    typed(&mut s, Hit::Field(making::NAME), "Klub");
+    typed(&mut s, Hit::Field(making::ABOUT), "Gramy w czwartki");
+    click(&mut s, Hit::Save);
+    typed(&mut s, Hit::Field(making::TEXT), "rozmowa");
+    click(&mut s, Hit::Reset);
+    assert_eq!(s.sheet.making.step, 1);
+    // From the first step "create now" stops at the clash instead of a
+    // refusal from the server.
+    click(&mut s, Hit::Now);
+    assert_eq!(s.sheet.making.step, 2);
+    assert!(created(&mut s).is_none());
+    press(&mut s, |a| *a == Act::StarterVoice);
+    assert!(!shown(&s).contains(web!("shell.createServerVoiceChannelName")));
+    click(&mut s, Hit::Now);
+    let new = created(&mut s).expect("made at once");
+    assert_eq!(new.description, "Gramy w czwartki");
+    assert_eq!(new.voice_channel_name.as_deref(), Some(""));
+    assert!(!new.is_public && new.mentions_only && new.voice_join_sound);
+    assert_eq!(s.making_footer().now, Some(web!("shell.creatingServer")));
+    s.chat_result(0, ResultView::Error("Serwer odrzucił żądanie."));
+    assert_eq!(s.sheet.making.step, 1);
+    assert!(shown(&s).contains(web!("shell.serverCreateFailed")));
+    assert!(s.making_footer().ready);
+}
+
+#[test]
+fn the_server_made_offers_its_link() {
+    let mut s = scene(1280, 800, ADMIN, "me");
+    s.open_created_server("Klub".into(), "Gramy".into());
+    assert_eq!(s.making_steps().0, 3);
+    assert_eq!(next(&mut s), Some(Op::Moderate(Task::CreateInvite)));
+    assert!(shown(&s).contains(web!("auth.setup.inviteMaking")));
+    assert!(shown(&s).contains("Serwer Klub jest gotowy."));
+    s.sheet_act(Act::Copy(web!("auth.setup.inviteMaking").into()));
+    assert!(s.take_action().is_none(), "nothing to copy yet");
+    s.chat_result(
+        0,
+        ResultView::Moderated(Moderated::Created(from_json(
+            r#"{"id":"i9","url":"https://stellarr.test/invite/klub","uses":0,"createdByName":"Ja","expiresAt":null}"#,
+        ))),
+    );
+    assert!(shown(&s).contains(web!("auth.setup.inviteHint")));
+    press(&mut s, |a| matches!(a, Act::Copy(_)));
+    assert_eq!(
+        s.take_action(),
+        Some(Action::Copy("https://stellarr.test/invite/klub".into()))
+    );
+    assert!(button_labels(&s).contains(&web!("auth.setup.copied").to_owned()));
+    click(&mut s, Hit::Save);
+    assert!(!s.sheet.open);
+    // A link that could not be made says so.
+    s.open_created_server("Klub".into(), String::new());
+    assert!(next(&mut s).is_some());
+    s.chat_result(0, ResultView::Error("Brak uprawnień."));
+    assert!(shown(&s).contains(web!("auth.setup.inviteFailed")));
+}
+
+#[test]
+fn the_new_servers_link_waits_past_the_switchs_own_answers() {
+    let mut s = scene(1280, 800, ADMIN, "me");
+    s.open_created_server("Klub".into(), String::new());
+    assert_eq!(next(&mut s), Some(Op::Moderate(Task::CreateInvite)));
+    // The app asks for the new server's theme as it switches; that answer
+    // is not the link's.
+    s.chat_result(0, ResultView::Theme(None));
+    assert!(matches!(s.sheet.making.link, making::Link::Making));
+    assert!(shown(&s).contains(web!("auth.setup.inviteMaking")));
+    s.chat_result(
+        0,
+        ResultView::Moderated(Moderated::Created(from_json(
+            r#"{"id":"i9","url":"https://stellarr.test/invite/klub","uses":0,"createdByName":"Ja","expiresAt":null}"#,
+        ))),
+    );
+    assert!(matches!(
+        &s.sheet.making.link,
+        making::Link::Ready(url) if url == "https://stellarr.test/invite/klub"
+    ));
+}
+
+#[test]
+fn the_discord_import_starts_from_the_first_step() {
+    let mut s = creating(1280, 800);
+    press(&mut s, |a| *a == Act::ImportDiscord);
+    assert!(!s.sheet.open);
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Servers(Directory::Import(_))))
+    ));
+}
+
+#[test]
+#[ignore = "writes create dialog previews to STELLARR_PREVIEW_DIR"]
+fn preview_create() {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    for (w, h) in [(320, 680), (680, 760), (1280, 800)] {
+        for name in ["name", "channels", "access", "done"] {
+            let mut s = if name == "done" {
+                let mut s = scene(w, h, ADMIN, "me");
+                s.open_created_server("Klub Planszówek".into(), String::new());
+                assert!(next(&mut s).is_some());
+                s.chat_result(
+                    0,
+                    ResultView::Moderated(Moderated::Created(from_json(
+                        r#"{"id":"i9","url":"https://stellarr.test/invite/klub","uses":0,"createdByName":"Ja","expiresAt":null}"#,
+                    ))),
+                );
+                s
+            } else {
+                creating(w, h)
+            };
+            if name != "done" {
+                s.sheet.loose[0] = Draft {
+                    body: "Klub Planszówek".into(),
+                    caret: 0,
+                    anchor: None,
+                };
+            }
+            if name == "channels" {
+                s.making_submit();
+                s.sheet.loose[3] = Draft {
+                    body: "ogólny".into(),
+                    caret: 0,
+                    anchor: None,
+                };
+            }
+            if name == "access" {
+                s.making_submit();
+                s.making_submit();
+                s.sheet_act(Act::Access(true));
+            }
+            let mut surface = Surface::new(w, h);
+            s.draw(&mut surface);
+            let path = dir.join(format!("create-{w}-{name}.ppm"));
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(out, "P6\n{w} {h}\n255\n").unwrap();
+            for p in surface.pixels().as_chunks::<4>().0 {
+                out.write_all(&p[..3]).unwrap()
+            }
+            out.flush().unwrap()
+        }
+    }
+}

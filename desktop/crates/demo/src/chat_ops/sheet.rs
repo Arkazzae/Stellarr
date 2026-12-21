@@ -8,6 +8,7 @@ mod bot_pane;
 mod directory;
 mod frame;
 mod invite;
+mod making;
 mod panes;
 mod preview;
 mod scope;
@@ -63,11 +64,13 @@ pub(crate) enum Scope {
     Discover,
     /// Inviting friends to the server, and its link.
     Invite,
+    /// Creating a server, then the invite screen on it.
+    NewServer,
 }
 impl Scope {
     /// The short centred dialogs, without navigation.
     fn dialog(&self) -> bool {
-        self.creates() || matches!(self, Self::Discover | Self::Invite)
+        self.creates() || matches!(self, Self::Discover | Self::Invite | Self::NewServer)
     }
     /// The create dialogs, which have one form and no navigation.
     fn creates(&self) -> bool {
@@ -215,6 +218,8 @@ enum Wait {
     Send,
     /// A new invite link.
     Mint,
+    /// A new server.
+    Create,
 }
 
 /// A typed form: the drafts, what is saved, and the role editor's extras.
@@ -382,6 +387,11 @@ pub(crate) struct Sheet {
     joined_at: Option<usize>,
     /// The invite dialog's progress.
     inviting: invite::Inviting,
+    /// The create dialog's steps and choices.
+    making: making::Making,
+    /// The server the create dialog made, its place and what it was given,
+    /// until the app takes it to reopen the dialog there.
+    created: Option<(usize, String, String)>,
 }
 impl Sheet {
     /// The draft behind an input: the pane's own fields from `LOOSE` up,
@@ -461,6 +471,7 @@ impl ChatScene {
             Scope::Discover => vec![Pane::Room],
             Scope::Invite if self.can("manageServer") => vec![Pane::Room],
             Scope::Invite => vec![],
+            Scope::NewServer => vec![Pane::Room],
             _ if !self.can("manageChannels") => vec![],
             Scope::Section(_) => vec![Pane::Room, Pane::Access],
             Scope::NewChannel | Scope::NewSection => vec![Pane::Room],
@@ -811,6 +822,8 @@ impl ChatScene {
         }
         let s = &mut self.sheet;
         match (wait, result) {
+            (Wait::Create, result) => self.making_read(result),
+            (Wait::Mint, result) if s.scope == Scope::NewServer => self.made_link(result),
             (Wait::Send | Wait::Mint, result) => self.invite_read(wait, result),
             (Wait::List(Pane::Invites), ResultView::Error(_)) if s.scope == Scope::Invite => {
                 // Without its links the dialog offers to make one.
@@ -1058,6 +1071,13 @@ impl ChatScene {
         }
         if self.sheet.scope.creates() {
             return self.close_server_settings();
+        }
+        if self.sheet.scope == Scope::NewServer {
+            // A server being made keeps the dialog, as on the web.
+            if !self.creating() {
+                self.close_server_settings();
+            }
+            return;
         }
         if self.sheet.scope == Scope::Discover {
             // A join under way keeps the dialog, as on the web.
