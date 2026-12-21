@@ -1541,6 +1541,36 @@ mod tests {
         assert!(login.fields[1].body.is_empty());
     }
     #[test]
+    #[ignore = "measures the first sign-in frame; run with --nocapture"]
+    fn first_frame_cost() {
+        use std::time::{Duration, Instant};
+        let mut samples: Vec<[Duration; 3]> = Vec::new();
+        for _ in 0..111 {
+            let start = Instant::now();
+            let login = Login::new(1280, 800, String::new());
+            let built = start.elapsed();
+            let mut list = Surface::recorder(1280, 800);
+            login.draw(&mut list);
+            let recorded = start.elapsed();
+            let mut cpu = Surface::new(1280, 800);
+            login.draw(&mut cpu);
+            samples.push([built, recorded - built, start.elapsed() - recorded]);
+        }
+        let cold = samples.remove(0);
+        samples.drain(..10);
+        for (i, name) in ["construct", "record", "cpu draw"].iter().enumerate() {
+            let mut column: Vec<_> = samples.iter().map(|s| s[i].as_micros()).collect();
+            column.sort_unstable();
+            println!(
+                "first frame {name}: cold={} p50={} p95={} max={} us",
+                cold[i].as_micros(),
+                column[49],
+                column[94],
+                column[99]
+            );
+        }
+    }
+    #[test]
     #[ignore = "write synthetic native previews to STELLARR_PREVIEW_DIR"]
     fn preview_account() {
         use std::io::Write;
