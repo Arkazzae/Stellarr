@@ -1408,7 +1408,7 @@
     "voice.eq.airHint": "8 kHz · Leichtigkeit und Detail",
     "voice.eq.compression": "Kompression",
     "voice.eq.compressionHint": "Gleicht Levels mit automatischem Lautheits-Make-up aus",
-    "voice.participantVolume": "Band: {name}",
+    "voice.participantVolume": "Lautstärke: {name}",
     "voice.stopSound": "Ton stoppen",
     "voice.playSound": "Ton abspielen",
     "voice.playingOnDevice": "Schleifen der Aufnahme mit dem aktuellen EQ.",
