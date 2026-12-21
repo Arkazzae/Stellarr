@@ -611,11 +611,11 @@ macro_rules! web {
     ("invite.expiresNever") => { tr!("Link nie wygasa.", "The link never expires.", "Der Link läuft nie ab.") };
     ("invite.linkField") => { tr!("Link zaproszenia", "Invite link", "Einladungslink") };
     ("invite.linkLabel") => { tr!("Albo wyślij komuś link zaproszenia", "Or send someone the invite link", "Oder schicken Sie jemandem den Einladungslink") };
-    ("invite.linkNote") => { tr!("Każdy, kto go ma, dołączy do serwera.", "Anyone holding it joins the server.", "Jeder, der es hält, tritt dem Server bei.") };
-    ("invite.noLink") => { tr!("Ten serwer nie ma jeszcze aktywnego linku.", "This server has no active link yet.", "Dieser Server hat noch keine aktive Verbindung.") };
+    ("invite.linkNote") => { tr!("Każdy, kto go ma, dołączy do serwera.", "Anyone holding it joins the server.", "Wer ihn hat, tritt dem Server bei.") };
+    ("invite.noLink") => { tr!("Ten serwer nie ma jeszcze aktywnego linku.", "This server has no active link yet.", "Dieser Server hat noch keinen aktiven Link.") };
     ("invite.noMatches") => { tr!("Brak wyników", "Nothing matches", "Nichts passt dazu") };
     ("invite.noMatchesDetail") => { tr!("Żadne imię nie pasuje do wpisanej frazy.", "No name matches what you typed.", "Kein Name passt zu Ihrer Eingabe.") };
-    ("invite.searchPlaceholder") => { tr!("Szukaj znajomego…", "Search for a friend…", "Suche nach einem Freund...") };
+    ("invite.searchPlaceholder") => { tr!("Szukaj znajomego…", "Search for a friend…", "Suche nach einem Freund…") };
     ("invite.sendFailed") => { tr!("Nie udało się wysłać zaproszenia. Spróbuj ponownie.", "The invitation could not be sent. Try again.", "Die Einladung konnte nicht verschickt werden. Versuchen Sie es noch einmal.") };
     ("invite.sending") => { tr!("Wysyłanie…", "Sending…", "Wird gesendet…") };
     ("invite.sent") => { tr!("Wysłano", "Sent", "Gesendet") };
@@ -1245,7 +1245,7 @@ macro_rules! web {
     ("srv.sounds.playback") => { tr!("Odtwarzanie", "Playback", "Wiedergabe") };
     ("srv.sounds.rateLimit") => { tr!("Jeden dźwięk na 5 sekund", "One sound every 5 seconds", "Alle 5 Sekunden ein Ton") };
     ("srv.sounds.rateLimitDetail") => { tr!("Żeby rozmowa nie zamieniła się w ścianę klipów.", "Keeps a call from turning into a wall of clips.", "Hält einen Anruf davon ab, sich in eine Wand aus Clips zu verwandeln.") };
-    ("srv.sounds.title") => { tr!("Dźwięki", "Sounds", "Töne") };
+    ("srv.sounds.title") => { tr!("Dźwięki", "Sounds", "Sounds") };
     ("srv.transfer.button") => { tr!("Przekaż serwer", "Transfer ownership", "Inhaberschaft übertragen") };
     ("srv.transfer.confirm") => { tr!("Przekaż", "Transfer", "Übertragen") };
     ("srv.transfer.detail") => { tr!("Nowy właściciel może usunąć serwer albo przekazać go dalej. Ty dostajesz rolę domyślną.", "The new owner can delete the server or hand it on. You get the default role.", "Der neue Besitzer kann den Server löschen oder einhändigen. Sie erhalten die Standardrolle.") };
