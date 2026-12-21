@@ -32,11 +32,7 @@ struct Shaped {
 impl Shaped {
     fn new(system: &mut FontSystem, text: &str, mono: bool, metrics: Metrics) -> Self {
         let mut buffer = Buffer::new(system, metrics);
-        let attrs = if mono {
-            Attrs::new().family(Family::Monospace)
-        } else {
-            Attrs::new()
-        };
+        let attrs = attrs(system, text, mono);
         buffer.set_text(system, text, &attrs, Shaping::Advanced);
         let (advance, row) = buffer.layout_runs().next().map_or((0, 0), |r| {
             ((r.line_w * 64.).round() as u64, r.line_y as i32)
@@ -226,6 +222,29 @@ impl Fonts {
             count: 0,
             fixed: None,
         }
+    }
+}
+
+/// The families `text` is looked for in first. A character that asks to be
+/// an emoji (U+FE0F, as in ❤️) comes from the colour font where the system
+/// has one, as a browser takes it, and not from the first text font that
+/// has an outline of it. Prose keeps its own font, which has its digits.
+fn attrs(system: &FontSystem, text: &str, mono: bool) -> Attrs<'static> {
+    const COLOUR: [&str; 3] = ["Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji"];
+    let has = |name: &&str| {
+        let mut faces = system.db().faces();
+        faces.any(|f| f.families.iter().any(|(family, _)| family == name))
+    };
+    if text.contains('\u{fe0f}')
+        && !text.starts_with(LTR)
+        && let Some(name) = COLOUR.into_iter().find(has)
+    {
+        return Attrs::new().family(Family::Name(name));
+    }
+    if mono {
+        Attrs::new().family(Family::Monospace)
+    } else {
+        Attrs::new()
     }
 }
 
@@ -470,9 +489,32 @@ mod tests {
             let width = buffer.layout_runs().next().map_or(0., |r| r.line_w);
             assert!(width > 0., "{text:?} took no room");
         }
-        let mono = Attrs::new().family(cosmic_text::Family::Monospace);
+        let mono = Attrs::new().family(Family::Monospace);
         buffer.set_text(&mut fonts.system, "x", &mono, Shaping::Advanced);
         assert!(buffer.layout_runs().next().is_some_and(|r| r.line_w > 0.));
+    }
+
+    /// ❤️ is a red heart where the system has colour emoji, though a text
+    /// font has an outline of it; ❤ alone and prose keep the text font.
+    #[test]
+    fn a_character_that_asks_to_be_an_emoji_gets_the_colour_font() {
+        let mut db = cosmic_text::fontdb::Database::new();
+        db.load_font_data(OUTFIT[0].to_vec());
+        fn family(db: &cosmic_text::fontdb::Database, text: &str, mono: bool) -> Family<'static> {
+            let system = FontSystem::new_with_locale_and_db("en".into(), db.clone());
+            attrs(&system, text, mono).family
+        }
+        assert_eq!(family(&db, "❤\u{fe0f}", false), Family::SansSerif);
+        let mut face = db.faces().next().unwrap().clone();
+        face.families[0].0 = "Noto Color Emoji".into();
+        db.push_face_info(face);
+        for mono in [false, true] {
+            let colour = Family::Name("Noto Color Emoji");
+            assert_eq!(family(&db, "❤\u{fe0f}", mono), colour);
+        }
+        assert_eq!(family(&db, "❤", false), Family::SansSerif);
+        let prose = format!("{LTR}שלום 5 ❤\u{fe0f}");
+        assert_eq!(family(&db, &prose, false), Family::SansSerif);
     }
 
     #[test]
