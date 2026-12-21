@@ -169,6 +169,37 @@ pub(super) fn silent_chip(r: Rect) -> (Rect, bool) {
     )
 }
 
+/// Where your own share's note sits while its preview is hidden: above the
+/// picture's row of chips while it has the stage.
+pub(super) fn note_area(r: Rect, focus: bool) -> Rect {
+    if focus {
+        Rect::new(r.x, r.y, r.width, r.height.saturating_sub(44))
+    } else {
+        r
+    }
+}
+
+/// "Pokaż podgląd" at the foot of that note, the icon, the words and the
+/// button centred together in `r` as the web's column; under the icon
+/// alone when small. None when it does not fit.
+pub(super) fn show_preview_button(r: Rect, small: bool) -> Option<Rect> {
+    let w = width(web!("share.showPreview"), 12) + 24;
+    let column: i32 = if small {
+        16 + 10 + 30
+    } else {
+        20 + 10 + 16 + 10 + 30
+    };
+    let top = r.y + (r.height as i32 - column) / 2;
+    let b = Rect::new(
+        r.x + (r.width as i32 - w as i32) / 2,
+        top + column - 30,
+        w,
+        30,
+    );
+    let fits = w + 16 <= r.width && top >= r.y + 6 && b.y + 36 <= r.y + r.height as i32;
+    fits.then_some(b)
+}
+
 /// Under a face, the note that its picture is held back, while it fits in
 /// the tile `r` at `y`.
 fn held_note(s: &mut Surface, r: Rect, y: i32) {
@@ -189,7 +220,15 @@ fn held_note(s: &mut Surface, r: Rect, y: i32) {
 pub(super) fn on_tiles(c: Control) -> bool {
     matches!(
         c,
-        Tile(_) | Slot | Grid | Unwatch | ShareVolume | ScreenFull | Strip
+        Tile(_)
+            | Slot
+            | Grid
+            | Unwatch
+            | ShareVolume
+            | SharePreview
+            | ShareStop
+            | ScreenFull
+            | Strip
     )
 }
 
@@ -370,6 +409,14 @@ impl ChatScene {
             if !ended && &t.user != me && watched(t) {
                 row.push((Unwatch, web!("share.stopWatching")));
             }
+            // Your own share: its preview and the way to stop it.
+            let own = !ended && t.screen && &t.user == me;
+            if own && !v.share_preview_hidden() {
+                row.push((SharePreview, web!("share.hidePreview")));
+            }
+            if own {
+                row.push((ShareStop, web!("voiceBar.stopSharing")));
+            }
             let strip = tiles.len() - 1 + usize::from(act.is_some());
             let cinema = act.is_some_and(|a| a.cinema);
             let room = !full && !cinema && !layout.direct && area.width >= NARROW;
@@ -446,6 +493,12 @@ impl ChatScene {
                 };
                 out.push((ScreenFull, b, title));
             }
+            if own
+                && v.share_preview_hidden()
+                && let Some(b) = show_preview_button(note_area(f, true), false)
+            {
+                out.push((SharePreview, b, web!("share.showPreview")));
+            }
             out.retain(|(_, b, _)| b.intersection(area) == Some(*b));
             if full {
                 return out;
@@ -464,6 +517,43 @@ impl ChatScene {
                 let b = Rect::new(r.x + r.width as i32 - 8 - w as i32, r.y + 8, w, 32);
                 if w + 16 <= r.width && r.height >= 48 && b.intersection(area) == Some(b) {
                     out.push((Unwatch, b, title));
+                }
+            }
+            // Your own share as a tile: its actions along the top, and the
+            // way to show its preview again under the note.
+            if let Some(t) = tiles.get(i)
+                && t.screen
+                && &t.user == me
+                && !v.ended(t)
+                && Some(i) != layout.focused
+            {
+                let hidden = v.share_preview_hidden();
+                if layout.focus.is_none() && r.height >= 48 {
+                    let mut row = vec![];
+                    if !hidden {
+                        row.push((SharePreview, web!("share.hidePreview")));
+                    }
+                    row.push((ShareStop, web!("voiceBar.stopSharing")));
+                    let words = r.width > WORDS;
+                    let mut right = r.x + r.width as i32 - 8;
+                    let mut placed = vec![];
+                    for (c, title) in row.into_iter().rev() {
+                        let w = if words { chip(title) } else { 32 };
+                        right -= w as i32;
+                        let b = Rect::new(right, r.y + 8, w, 32);
+                        right -= 6;
+                        if b.x >= r.x + 8 && b.intersection(area) == Some(b) {
+                            placed.push((c, b, title));
+                        }
+                    }
+                    out.extend(placed.into_iter().rev());
+                }
+                let small = layout.focused.is_some() || layout.activity.is_some() || layout.direct;
+                if hidden
+                    && let Some(b) = show_preview_button(r, small)
+                    && b.intersection(area) == Some(b)
+                {
+                    out.push((SharePreview, b, web!("share.showPreview")));
                 }
             }
             if self.takes_click(v, layout, tiles, i)
@@ -544,7 +634,14 @@ impl ChatScene {
         // focused picture's, while it moves over the picture.
         let stage_awake = (inside(layout.area) && !st.idle) || keyboard(&[Grid, Strip]);
         let screen_awake = layout.focus.is_some_and(|f| inside(f) && !st.idle)
-            || keyboard(&[Grid, Unwatch, ShareVolume, ScreenFull]);
+            || keyboard(&[
+                Grid,
+                Unwatch,
+                ShareVolume,
+                SharePreview,
+                ShareStop,
+                ScreenFull,
+            ]);
         let strip = layout.focused.is_some() || layout.activity.is_some();
         let full = self.screen_full();
         s.with_clip(layout.area, |s| {
@@ -583,6 +680,11 @@ impl ChatScene {
             if matches!(c, Tile(_) | Slot) {
                 continue;
             }
+            // The note's own button shows with the note, chrome or not.
+            if c == SharePreview && v.share_preview_hidden() {
+                self.paint_show_preview(s, b, title, inside(b));
+                continue;
+            }
             let on_focus = layout.focus.is_some_and(|f| f.contains(b.x, b.y));
             let shown = self.shell.media_focus == Some(c)
                 || match c {
@@ -609,6 +711,8 @@ impl ChatScene {
             let glyph = match c {
                 Grid => "apps",
                 Unwatch => "x",
+                SharePreview => "monitor",
+                ShareStop => "stop",
                 ScreenFull if full => "collapse",
                 ScreenFull => "expand",
                 Strip if v.strip_hidden() => "caretUp",
@@ -643,6 +747,17 @@ impl ChatScene {
                     x += 14;
                 }
             }
+        }
+    }
+
+    /// "Pokaż podgląd": the web's quiet button on its own edge.
+    fn paint_show_preview(&self, s: &mut Surface, b: Rect, title: &str, hot: bool) {
+        s.rounded(Rect::new(b.x, b.y + 2, b.width, b.height), 8, CANVAS);
+        s.rounded(b, 8, if hot { LINE } else { OVER });
+        let ty = b.y + (b.height as i32 - 16) / 2;
+        label(s, b.x + 12, ty, b.x + b.width as i32 - 12, title, 12, INK);
+        if self.shell.media_focus == Some(SharePreview) {
+            s.border(b, 8, 2, LILAC);
         }
     }
 
@@ -952,11 +1067,22 @@ impl ChatScene {
             s.cover(at, 960, 540, pixels, if meets { radius } else { 0 });
         } else if ended {
             note(s, "screencast", web!("share.ended"))
-        } else if me {
-            note(s, "monitor", web!("share.previewHidden"))
+        } else if me && v.share_preview_hidden() {
+            // Above the button that shows it again, when the button fits.
+            match show_preview_button(note_area(r, focus), small) {
+                Some(b) if small => icon(s, "monitor", x - 8, b.y - 26, 16, DIM),
+                Some(b) => {
+                    icon(s, "monitor", x - 10, b.y - 56, 20, DIM);
+                    let text = fit(web!("share.previewHidden"), 12, r.width.saturating_sub(40));
+                    let tx = x - width(&text, 12) as i32 / 2;
+                    label(s, tx, b.y - 26, end, &text, 12, DIM);
+                }
+                None => note(s, "monitor", web!("share.previewHidden")),
+            }
         } else if self.held_back(v, t) {
             note(s, "screencast", web!("voice.pictureHeldBack"))
-        } else if watched {
+        } else if watched || me {
+            // Your own picture waits for its first key frame, in silence.
             // The spinner's ring, held still: it repaints only with a picture.
             let ring = if small { 16 } else { 24 };
             let ry = if small { y - 8 } else { y - 26 };
@@ -965,7 +1091,7 @@ impl ChatScene {
             s.with_clip(Rect::new(at.x, at.y, ring, ring / 3), |s| {
                 s.border(at, ring / 2, 3, LILAC)
             });
-            if !small {
+            if !small && !me {
                 let text = fit(web!("share.connecting"), 12, r.width.saturating_sub(40));
                 label(
                     s,
@@ -1555,6 +1681,91 @@ mod tests {
         scene.media_action(Unwatch);
         scene.tick(13_000);
         assert!(scene.shell.stage.watched.is_none());
+    }
+
+    /// Your own share shows itself as the others see it, with the web's
+    /// chips to hide the preview and to stop. Hidden, a note says the others
+    /// still see it, with a button that shows it again; in full screen,
+    /// Escape still leaves.
+    #[test]
+    fn voice_own_share_previews_hides_and_stops_like_web() {
+        for (w, h) in [(1280, 800), (320, 600)] {
+            let mut scene = crowd(w, h, 2, 0);
+            let me = scene.shell.me_id.clone();
+            scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+            let mine = index(&scene, &me, true);
+            let title = |scene: &ChatScene, c: Control| {
+                let b = scene.media_buttons().into_iter().find(|b| b.0 == c);
+                b.map(|b| b.2)
+            };
+            let frame = |scene: &ChatScene| {
+                let v = scene.voice.as_ref().unwrap();
+                v.frame(&v.tiles()[mine]).is_some()
+            };
+            let mut s = Surface::new(w, h);
+            assert!(has(&scene, ShareStop) && !frame(&scene));
+            assert_eq!(title(&scene, SharePreview), Some(web!("share.hidePreview")));
+            scene
+                .voice
+                .as_mut()
+                .unwrap()
+                .fixture_share_preview(picture(1));
+            assert!(frame(&scene));
+            scene.draw(&mut s);
+            scene.media_action(SharePreview);
+            assert!(!frame(&scene) && has(&scene, ShareStop), "{w}");
+            assert_eq!(title(&scene, SharePreview), Some(web!("share.showPreview")));
+            scene.draw(&mut s);
+            scene.media_action(SharePreview);
+            scene
+                .voice
+                .as_mut()
+                .unwrap()
+                .fixture_share_preview(picture(2));
+            scene.media_action(Tile(mine));
+            for c in [Grid, SharePreview, ShareStop, ScreenFull] {
+                assert!(has(&scene, c), "{w} {c:?}");
+            }
+            scene.media_action(ScreenFull);
+            scene.media_action(SharePreview);
+            assert!(scene.screen_full() && !has(&scene, ScreenFull));
+            assert_eq!(title(&scene, SharePreview), Some(web!("share.showPreview")));
+            scene.draw(&mut s);
+            scene.event(Event::Key(Key::Escape), 0);
+            assert!(!scene.screen_full());
+            scene.media_action(ShareStop);
+            assert!(!scene.voice.as_ref().unwrap().sharing());
+            assert!(!has(&scene, ShareStop) && !has(&scene, SharePreview));
+            scene.draw(&mut s);
+        }
+    }
+
+    /// The worst case for one frame's picture budget: the six remote
+    /// pictures the stage receives, your camera and your own share, in a
+    /// wide window with the others' faces, are all recorded.
+    #[test]
+    fn voice_every_picture_fits_one_frame() {
+        let mut scene = crowd(1920, 1080, 10, 10);
+        let me = scene.shell.me_id.clone();
+        let v = scene.voice.as_mut().unwrap();
+        v.capture(Some(Source::Screen));
+        v.preview_camera();
+        v.fixture_camera_preview(picture(3));
+        v.fixture_share_preview(picture(2));
+        let mine = index(&scene, &me, true);
+        scene.media_action(Tile(mine));
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        let framed = v.tiles().iter().filter(|t| v.frame(t).is_some()).count();
+        assert_eq!(framed, 8);
+        let mut rec = Surface::recorder(1920, 1080);
+        scene.draw(&mut rec);
+        let pictures = rec
+            .commands()
+            .iter()
+            .filter(|c| c.picture.is_some_and(|p| p.width >= 400))
+            .count();
+        assert_eq!(pictures, 8);
     }
 
     /// A picture that stalls, or whose decoder restarts with an empty

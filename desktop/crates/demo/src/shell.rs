@@ -53,6 +53,11 @@ pub(super) enum Control {
     StopCamera,
     StopScreen,
     ShareVolume,
+    /// Your own share's preview: hides it from its chip, shows it again
+    /// from the note that replaces it.
+    SharePreview,
+    /// Stops your share from its own tile.
+    ShareStop,
     MicToggle,
     SoundToggle,
     Call(Call),
@@ -925,9 +930,8 @@ impl ChatScene {
             Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
             | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
             | ShareAudio | ConfirmShare | Tile(_) | Slot | Grid | FullStage | Strip | Unwatch
-            | ScreenFull | StopCamera | StopScreen | ShareVolume | MicToggle | SoundToggle => {
-                self.media_action(c)
-            }
+            | ScreenFull | StopCamera | StopScreen | ShareVolume | SharePreview | ShareStop
+            | MicToggle | SoundToggle => self.media_action(c),
             Call(c) => self.call_action(c),
             Social => {
                 if let Some(voice) = &mut self.voice {
@@ -1261,6 +1265,7 @@ impl ChatScene {
             update,
             stellarr_client::voice::Update::Picture(..)
                 | stellarr_client::voice::Update::Preview(..)
+                | stellarr_client::voice::Update::SharePreview(..)
                 | stellarr_client::voice::Update::Speakers(..)
                 | stellarr_client::voice::Update::Link(..)
         );
@@ -1484,8 +1489,8 @@ impl ChatScene {
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
                 | ShareAudio | ConfirmShare | Tile(_) | Slot | Grid | FullStage | Strip
-                | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume | MicToggle
-                | SoundToggle | Call(_) => self.media_action(action),
+                | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume | SharePreview
+                | ShareStop | MicToggle | SoundToggle | Call(_) => self.media_action(action),
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}

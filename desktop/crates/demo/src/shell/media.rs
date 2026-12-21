@@ -199,7 +199,8 @@ impl ChatScene {
             Tile(i) if i == v.tiles().len() => v.show_grid(),
             Tile(i) => v.focus_tile(i),
             StopCamera => v.stop(Source::Camera),
-            StopScreen => v.stop(Source::Screen),
+            StopScreen | ShareStop => v.stop(Source::Screen),
+            SharePreview => v.hide_share_preview(!v.share_preview_hidden()),
             MicToggle => v.mute(),
             SoundToggle => v.deafen(),
             _ => {}

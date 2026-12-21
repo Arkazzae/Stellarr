@@ -149,23 +149,31 @@ impl ChatScene {
             return;
         };
         let next = match pressed {
-            Strip | ScreenFull | ShareVolume => self
+            Strip | ScreenFull | ShareVolume | SharePreview => self
                 .media_buttons()
                 .iter()
                 .any(|b| b.0 == pressed)
                 .then_some(pressed),
             Tile(_) if v.focused().is_some() && v.focused() != had.as_ref() => {
                 let present = self.media_buttons();
-                [Grid, Unwatch, ShareVolume, ScreenFull, Strip]
-                    .into_iter()
-                    .find(|c| present.iter().any(|b| b.0 == *c))
+                [
+                    Grid,
+                    Unwatch,
+                    ShareVolume,
+                    SharePreview,
+                    ShareStop,
+                    ScreenFull,
+                    Strip,
+                ]
+                .into_iter()
+                .find(|c| present.iter().any(|b| b.0 == *c))
             }
             Tile(i) => {
                 let layout = self.stage_layout(v, self.stage_area(v));
                 self.takes_click(v, &layout, &v.tiles(), i)
                     .then_some(pressed)
             }
-            Grid | Unwatch => had
+            Grid | Unwatch | ShareStop => had
                 .and_then(|t| v.tiles().iter().position(|s| *s == t))
                 .map(Tile),
             _ => return,
@@ -250,9 +258,15 @@ impl ChatScene {
                 hidden.to_owned()
             }
         };
+        // Why a tile shows no picture, where the web's note says so.
         let held = |t: &Seat| {
-            self.held_back(v, t)
-                .then(|| web!("voice.pictureHeldBack").to_owned())
+            let hidden = t.screen && &t.user == me && v.sharing() && v.share_preview_hidden();
+            let note = if hidden {
+                Some(web!("share.previewHidden"))
+            } else {
+                self.held_back(v, t).then(|| web!("voice.pictureHeldBack"))
+            };
+            note.map(str::to_owned)
         };
         let mut out = vec![];
         if let Some(rect) = layout.who {

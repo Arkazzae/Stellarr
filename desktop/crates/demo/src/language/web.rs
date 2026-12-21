@@ -920,9 +920,11 @@ macro_rules! web {
     ("settings.voice.title") => { tr!("Głos i wideo", "Voice and video", "Sprache und Video") };
     ("share.connecting") => { tr!("Łączę z ekranem", "Connecting to the screen", "Verbinden mit dem Bildschirm") };
     ("share.ended") => { tr!("Udostępnianie zakończone", "Screen share ended", "Bildschirmfreigabe beendet") };
+    ("share.hidePreview") => { tr!("Ukryj podgląd", "Hide preview", "Vorschau ausblenden") };
     ("share.live") => { tr!("Na żywo", "Live", "Live") };
     ("share.noAudio") => { tr!("Bez dźwięku", "No sound", "Kein Sound") };
     ("share.previewHidden") => { tr!("Podgląd ukryty. Inni nadal widzą Twój ekran.", "Preview hidden. Others still see your screen.", "Vorschau ausgeblendet. Die anderen sehen Ihren Bildschirm weiterhin.") };
+    ("share.showPreview") => { tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen") };
     ("share.stopWatching") => { tr!("Przestań oglądać", "Stop watching", "Wiedergabe beenden") };
     ("share.watch") => { tr!("Oglądaj", "Watch", "Ansehen") };
     ("share.yourScreen") => { tr!("Twój ekran", "Your screen", "Ihr Bildschirm") };
@@ -1224,6 +1226,7 @@ macro_rules! web {
     ("voiceBar.screenProfile") => { tr!("Profil wysyłania", "Sending profile", "Sendeprofil") };
     ("voiceBar.screenQuality") => { tr!("Jakość udostępniania ekranu", "Screen sharing quality", "Bildschirmfreigabequalität") };
     ("voiceBar.shareScreen") => { tr!("Udostępnij ekran", "Share screen", "Bildschirm teilen") };
+    ("voiceBar.stopSharing") => { tr!("Zatrzymaj ekran", "Stop sharing", "Freigabe beenden") };
     ("voiceBar.unmute") => { tr!("Wyłącz wyciszenie", "Unmute", "Stummschaltung aufheben") };
     ("voiceError.camera") => { tr!("Nie udało się włączyć kamery.", "Could not turn on the camera.", "Ich konnte die Kamera nicht einschalten.") };
     ("voiceError.channelAccessRevoked") => { tr!("Nie masz już dostępu do tego kanału głosowego.", "You no longer have access to this voice channel.", "Sie haben keinen Zugriff mehr auf diesen Sprachkanal.") };
