@@ -682,7 +682,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
             let matches = |c: &&Conversation| c.id == id && c.peer.id == peer;
             let before = state(api).await?;
             let current = before.conversations.iter().find(matches).ok_or(INVALID)?;
-            // As the web's switchConversation (client.ts 1059–1062): the
+            // As the web's switchConversation (client.ts): the
             // consent is kept only for a switch-off.
             let mut kept = true;
             if let Some(expected) = expected {

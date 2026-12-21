@@ -287,10 +287,10 @@ pub(super) fn historical(
     } else {
         return Err(LOCKED);
     };
-    // The person's key of its time: one seen here before, or, as the web
-    // (client.ts 497–538), the one its envelope carries. Either way the code
-    // computed with it below is checked, and the envelope must authenticate
-    // that exact key.
+    // The person's key of its time: one seen here before, or, as the web's
+    // openAccountEpoch (client.ts), the one its envelope carries. Either way
+    // the code computed with it below is checked, and the envelope must
+    // authenticate that exact key.
     let mut keys = directory.clone();
     let other = recipients
         .iter()

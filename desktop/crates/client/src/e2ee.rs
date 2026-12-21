@@ -41,7 +41,7 @@ const MOVED: &str = "moved";
 // A new epoch refused because encryption is off. A message shows
 // SEND_FAILED for it and a call LOCKED, so it is never shown either.
 const OFF: &str = "off";
-// The web's rounds and refusal codes (client.ts 147–150): a new epoch
+// The web's rounds and refusal codes (client.ts MAX_ATTEMPTS): a new epoch
 // refused with ROTATE_CODES and a message refused with SEND_CODES start
 // another round with the keys read again. A message whose answer was lost is
 // posted again up to NETWORK_RETRIES times without counting a round.
@@ -248,7 +248,7 @@ fn account_payload(payload: Bytes, own: &Value) -> ResultWire<Account> {
 struct Body {
     v: u8,
     text: String,
-    // None listed is none sent, as the web reads it (message.ts 133).
+    // None listed is none sent, as the web reads it (message.ts parsePayload).
     #[serde(default)]
     attachments: Vec<files::File>,
 }
@@ -479,7 +479,7 @@ enum Answer<T> {
     Taken(T),
     // A 409 naming one of the codes asked about.
     Refused,
-    // A 409 saying encryption is off (client.ts 648, 1204–1207).
+    // A 409 saying encryption is off (client.ts decideEpoch and send).
     Off,
     // The request itself failed, the only failure the web's transport calls
     // a network error (transport.ts 92–107): nothing came back at all.
@@ -556,7 +556,7 @@ async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
 async fn unlock_backup(api: &Api, code: &str, version: u8) -> ResultWire<(Bytes, Value)> {
     let base = format!("{}/api/me/encryption", api.origin);
     let params: Value = http::read(api.session(api.client.get(format!("{base}/backup")))).await?;
-    // As the web's unlock (client.ts 895–925), the last attempt left goes
+    // As the web's unlock (client.ts), the last attempt left goes
     // to the server too; the card says how many remain after a wrong code.
     if params["version"] != version {
         return Err(BACKUP);
@@ -592,8 +592,8 @@ pub(crate) const PLAIN_REFUSED: &str = "Połączenie wymaga rozmowy bez E2EE.";
 /// What a direct call asks the chat task, with the conversation, the person
 /// and where the answer goes: the epoch an encrypted call starts or goes on
 /// with, or whether a plain one may start, as the web's callKeys decides
-/// (client.ts 787–795); the epoch a plain call follows into encryption
-/// with; or the epoch a frame names by its 16 bits (see `calls`).
+/// (client.ts); the epoch a plain call follows into encryption with; or
+/// the epoch a frame names by its 16 bits (see `calls`).
 pub(crate) enum CallKeys {
     Epoch(String, String, CallEpoch),
     Plain(String, String, tokio::sync::oneshot::Sender<ResultWire<()>>),
@@ -710,7 +710,7 @@ impl Vault {
         Ok(!same)
     }
 
-    // As the web's ensureDevice (client.ts 344–383): an account with keys
+    // As the web's ensureDevice (client.ts): an account with keys
     // has this session as one of its devices, under the key kept here or a
     // new one. The same key again only refreshes its label and last-seen
     // time, once a session. A full device list or an account without keys
@@ -783,7 +783,7 @@ impl Vault {
     /// conversation open for sending stays open, so a transfer or a call in
     /// it can still take new keys. Nothing is signalled: leaving stops no
     /// transfer and no call, as the web keeps every conversation's keys
-    /// (client.ts 787–795).
+    /// (client.ts callKeys).
     pub(crate) fn leave(&mut self) {
         if self.reading.is_some() {
             self.clear();
@@ -829,7 +829,7 @@ impl Vault {
             .then(|| crate::social::View::Changed(locked, state))
     }
     /// The epoch an encrypted call starts with, as the web's
-    /// sendingCallKeys (client.ts 798–806): the one the next message would
+    /// sendingCallKeys (client.ts): the one the next message would
     /// go out with. When deciding it locked the conversation, the view that
     /// says so comes with it.
     pub(crate) async fn call_keys(
@@ -873,10 +873,11 @@ impl Vault {
             if !open {
                 return None;
             }
-            // As the web (client.ts 1070–1088): a new epoch is kept for
-            // reading and changed keys wait for the next send or call,
-            // which reads them again. Neither locks the conversation, so
-            // opening it or another device elsewhere does not lock this one.
+            // As the web's epochCreated and keysChanged (client.ts): a new
+            // epoch is kept for reading and changed keys wait for the next
+            // send or call, which reads them again. Neither locks the
+            // conversation, so opening it or another device elsewhere does
+            // not lock this one.
             if self.follow(api, id, name, data).await {
                 return None;
             }
@@ -964,7 +965,7 @@ impl Vault {
     // The keys read again after a key event, while they still belong to the
     // conversation open under `known`: the same people and own key, and the
     // person's safety code unchanged, or followed when it was never compared
-    // here, as on the web (client.ts 483–485).
+    // here, as on the web (client.ts checkVerification).
     async fn reread(
         &mut self,
         api: &Api,
@@ -1009,13 +1010,13 @@ impl Vault {
     /// Whether plaintext may go to `peer` in `id`: allowed in this session,
     /// and, with someone whose code was compared here, by the consent this
     /// device keeps, as the web asks before a plain send, upload or call
-    /// (adapters/friends.ts 452–454, 480–482; client.ts 787–792).
+    /// (adapters/friends.ts sendDm and uploadAttachment; client.ts callKeys).
     pub(crate) fn plain_for(&self, id: &str, peer: &str) -> bool {
         self.plain(id) && self.locker.trust.plain_allowed(id, peer)
     }
     /// This device switched `id` off with `peer`, or accepted the switch:
     /// plaintext is allowed here, and kept as the web's switchConversation
-    /// keeps it (client.ts 1059–1062), only for a confirmed switch-off.
+    /// keeps it (client.ts), only for a confirmed switch-off.
     pub(crate) fn allow_plain(&mut self, id: &str, peer: &str, kept: bool) -> ResultWire<()> {
         if !self.locker.trust.bind(id, peer)? {
             return Err(INVALID);
@@ -1035,7 +1036,7 @@ impl Vault {
             None => Ok(()),
         }
     }
-    // As the web's keysOf (client.ts 410–412): keys read with encryption on
+    // As the web's keysOf (client.ts): keys read with encryption on
     // take back this device's consent to plaintext with the person.
     fn keys_read(&mut self, peer: &str, keys: &Value) -> ResultWire<()> {
         if keys["encryption"]["state"] == "on" {
@@ -1314,8 +1315,8 @@ impl Vault {
     }
     // An epoch kept for reading opens while a code it was made under may
     // still be read here, as after a reopen (`setup::historical`) and on the
-    // web (client.ts 483–496), so a code confirmed or said to differ since
-    // seals what never was.
+    // web (client.ts checkVerification), so a code confirmed or said to
+    // differ since seals what never was.
     fn retired_readable(&self, epoch: &Epoch) -> bool {
         (epoch.codes.iter()).any(|code| self.locker.trust.may_read(&epoch.peer, code))
     }
@@ -1328,8 +1329,8 @@ impl Vault {
             .filter(|e| e.conversation == conversation && e.id == id)
             .ok_or(LOCKED)
     }
-    /// Decrypts `message` under the id it carries. As the web (client.ts
-    /// 1116–1119), one whose plaintext names a file the message does not
+    /// Decrypts `message` under the id it carries. As the web's decode
+    /// (client.ts), one whose plaintext names a file the message does not
     /// list stays sealed. Another copy under an id already read here, at
     /// another time, from another author or with other bytes, is that
     /// message delivered again and stays unread, as one that does not open.
@@ -1385,7 +1386,7 @@ impl Vault {
         Ok(())
     }
     /// The epoch the next message or call goes out with, decided as the
-    /// web's decideEpoch (client.ts 615–653): the keys are read again, the
+    /// web's decideEpoch (client.ts): the keys are read again, the
     /// current epoch sends when it was made for exactly today's keys and
     /// opens with the account key kept here, and otherwise a new one is made
     /// for them. A new epoch refused because someone else's key or epoch
@@ -1398,7 +1399,7 @@ impl Vault {
         peer: &str,
     ) -> ResultWire<std::sync::Arc<Epoch>> {
         self.ready(id, peer)?;
-        // As the web's send (client.ts 1176): a conversation this device
+        // As the web's send (client.ts): a conversation this device
         // bound to someone else refuses as a changed code and locks nothing.
         if !self.locker.trust.bind(id, peer)? {
             return Err(CHANGED);
@@ -1424,8 +1425,8 @@ impl Vault {
             self.keys_read(peer, &keys)?;
             let pin = setup::safety(&keys)?;
             if !self.verified(peer) {
-                // As the web (client.ts 483–485): with no code compared
-                // here, the person's new key is sent to as it is.
+                // As the web's checkVerification (client.ts): with no code
+                // compared here, the person's new key is sent to as it is.
                 if self.pins.get(peer) != Some(&pin) {
                     self.remember(peer, pin, &keys);
                 }
@@ -1468,14 +1469,14 @@ impl Vault {
         self.active = Some(epoch.clone());
         epoch
     }
-    /// Encrypts and posts one message as the web's send (client.ts
-    /// 1162–1212): each round decides the epoch and posts with the same
-    /// client message id; a refusal because the epoch is no longer current
-    /// or no longer covers every key, after a key event this device missed,
-    /// starts another round, at most four. A request that did not go out
-    /// is posted again, twice at most and without counting the round, so
-    /// the server takes it as the same message (client.ts 1199–1203). A
-    /// server error or an answer cut short is not posted again.
+    /// Encrypts and posts one message as the web's send (client.ts): each
+    /// round decides the epoch and posts with the same client message id;
+    /// a refusal because the epoch is no longer current or no longer
+    /// covers every key, after a key event this device missed, starts
+    /// another round, at most four. A request that did not go out is
+    /// posted again, twice at most and without counting the round, so the
+    /// server takes it as the same message. A server error or an answer
+    /// cut short is not posted again.
     pub(crate) async fn post(
         &mut self,
         api: &Api,
@@ -1500,7 +1501,7 @@ impl Vault {
                 Answer::Refused => rounds += 1,
                 Answer::Unsent if lost < NETWORK_RETRIES => lost += 1,
                 Answer::Unsent => return Err(NETWORK),
-                // As the web's send (client.ts 1204–1207); the next send
+                // As the web's send (client.ts); the next send
                 // reads the keys again and finds encryption off.
                 Answer::Off => return Err(SEND_FAILED),
             }
@@ -1642,9 +1643,9 @@ mod tests {
     }
     #[test]
     fn a_file_the_message_does_not_list_leaves_it_sealed() {
-        // As the web (client.ts 1116–1119): every file the plaintext names,
+        // As the web's decode (client.ts): every file the plaintext names,
         // with a poster, must be one the message lists. Names are read as
-        // the web reads them (message.ts 115–116).
+        // the web's parseAttachment reads them (message.ts).
         let directory = json!({"encryption":{"state":"on","currentEpochId":"now"},"currentEpoch":{"id":"now","sequence":1}});
         let epoch = Epoch::sample("dm", "me", "peer", directory);
         let files = [

@@ -1,8 +1,8 @@
 //! Keys a direct call asks for beyond the epoch it starts with, as the web's
 //! call key source gives them (adapters/encryption.ts 24–37): the epoch a
 //! plain call follows its conversation into encryption with (client.ts
-//! 1225–1248), and the epoch a frame names that the call was not given
-//! (client.ts 1250–1275).
+//! followCall), and the epoch a frame names that the call was not given
+//! (client.ts callEpoch).
 use super::*;
 use std::sync::Arc;
 
@@ -57,7 +57,7 @@ async fn listed(api: &Api, id: &str) -> ResultWire<Vec<Value>> {
 impl Vault {
     // The keys of `id` as read now, and the account key kept here, when a
     // call may take an epoch of the conversation, as the web's accountPair
-    // and checkVerification decide (client.ts 1239–1240, 1269–1271): it is
+    // and checkVerification decide (client.ts followCall and callEpoch): it is
     // bound to `peer`, this account's key is the one read, and a code
     // compared here still holds.
     async fn for_call(&mut self, api: &Api, id: &str, peer: &str) -> ResultWire<(Value, Account)> {
@@ -101,7 +101,7 @@ impl Vault {
     }
 
     /// The epoch a plain call follows its conversation into encryption
-    /// with, as the web's followCall (client.ts 1225–1248): while it is
+    /// with, as the web's followCall (client.ts): while it is
     /// encrypted and open here for sending, the one the next message would
     /// go out with, and otherwise the newest this device can open. When
     /// deciding it locked the conversation, the view that says so comes
@@ -135,7 +135,7 @@ impl Vault {
     }
 
     /// The epoch a frame of the call in `id` names by the low 16 bits of its
-    /// sequence, as the web's callEpoch (client.ts 1250–1275): while the
+    /// sequence, as the web's callEpoch (client.ts): while the
     /// person and a code compared here still hold, one kept here for
     /// reading, or else the newest the server lists under them, opened only
     /// when it was made under a code that may be read here.

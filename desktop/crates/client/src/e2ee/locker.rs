@@ -544,8 +544,8 @@ impl Trust {
     }
     // The consents to plaintext a damaged file still says, read only to hold
     // plaintext back: someone it lists without one has none, as on the web
-    // (client.ts 776–785). Read only when the file is JSON within the size
-    // it is read at; nothing in it counts for codes.
+    // (client.ts plaintextAllowed). Read only when the file is JSON within
+    // the size it is read at; nothing in it counts for codes.
     fn salvage(path: &Path) -> BTreeMap<String, bool> {
         let file = read_limited(path, TRUST_LIMIT)
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
@@ -718,7 +718,7 @@ impl Trust {
         self.known.get(peer).map_or(&[], Vec::as_slice)
     }
 
-    /// As the web's plaintextAllowed (client.ts 776–785): plaintext with
+    /// As the web's plaintextAllowed (client.ts): plaintext with
     /// someone whose code was compared here needs this device's consent,
     /// which outlives a restart. A conversation bound to someone else never
     /// has it. While the file is damaged, a consent it still says, or one

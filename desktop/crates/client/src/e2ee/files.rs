@@ -37,8 +37,9 @@ impl Drop for File {
 }
 
 impl File {
-    /// As the web reads a name (message.ts 115–116): it is shown and offered
-    /// as a file name, so nothing in it may be a path, and it is cut at 255.
+    /// As the web's parseAttachment reads a name (message.ts): it is shown
+    /// and offered as a file name, so nothing in it may be a path, and it
+    /// is cut at 255.
     pub(super) fn named(mut self) -> Self {
         self.name = (self.name.chars())
             .map(|c| if matches!(c, '/' | '\\') { '_' } else { c })

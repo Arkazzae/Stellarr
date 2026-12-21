@@ -382,7 +382,7 @@ async fn a_damaged_trust_file_is_kept_and_counts_everyone_as_differing() {
 
 #[tokio::test]
 async fn consents_a_damaged_file_still_says_hold_plaintext_back() {
-    // As the web reads plaintextAllowed (client.ts 776–785), from what of
+    // As the web reads plaintextAllowed (client.ts), from what of
     // the file still reads; nothing of it is written or counts for codes.
     let dir = Dir::new();
     let store = Arc::new(Memory::default());
@@ -434,7 +434,7 @@ async fn a_confirmation_that_cannot_be_kept_changes_nothing() {
 #[tokio::test]
 async fn consent_to_plaintext_with_a_compared_person_survives_a_restart() {
     // As the web keeps plaintextAllowed on the verification record
-    // (client.ts 776–785, 410–412, 1059–1062).
+    // (client.ts plaintextAllowed, keysOf and switchConversation).
     let dir = Dir::new();
     let store = Arc::new(Memory::default());
     let (id, peer) = ("conversation-1", "peer-1");
@@ -687,8 +687,8 @@ async fn a_new_peer_key_confirmed_again_opens_without_a_new_epoch() {
     assert_ne!(pin, earlier_pin);
     let (api, seen) = serve(keys, account);
     let mut vault = Vault::new(Locker::with(store, dir.path(), ORIGIN, &me).await);
-    // It opens read only, as on the web (client.ts 497–538): the epoch's
-    // envelope carries the key it was made for, whose code was confirmed.
+    // It opens read only, as on the web (client.ts openAccountEpoch): the
+    // epoch's envelope carries the key it was made for, whose code was confirmed.
     assert_eq!(
         vault
             .unlock(&api, &me, &id, &peer, "", Purpose::Active)

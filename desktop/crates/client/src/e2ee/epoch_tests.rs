@@ -687,7 +687,7 @@ async fn four_rounds_and_no_more() {
 #[tokio::test]
 async fn encryption_switched_off_meanwhile_is_said_as_on_the_web() {
     // The message is refused: the web's words for a failed send, and the
-    // conversation stays as it was (client.ts 1204–1207).
+    // conversation stays as it was (client.ts send).
     let mut chat = Chat::new(false).await;
     assert_eq!(chat.unlock("").await, Ok(true));
     chat.before_messages(&[Before::Off]);
@@ -761,7 +761,8 @@ async fn a_new_account_key_confirmed_again_sends_under_a_new_epoch() {
 
 #[tokio::test]
 async fn a_new_account_key_of_someone_never_compared_is_followed() {
-    // As the web (client.ts 483–485): no lock, no reopen, no review.
+    // As the web (client.ts checkVerification): no lock, no reopen, no
+    // review.
     let mut chat = Chat::new(false).await;
     let before = chat.current();
     assert_eq!(chat.unlock("").await, Ok(true));
@@ -1060,7 +1061,7 @@ async fn a_call_takes_the_epoch_for_new_keys_and_goes_on() {
 #[tokio::test]
 async fn navigation_stops_neither_a_call_nor_a_transfer() {
     // As the web, which keeps every conversation's keys (client.ts
-    // 787–795): the list and the conversation shown again leave it open,
+    // callKeys): the list and the conversation shown again leave it open,
     // and another one opened in its place leaves a call on the epoch it has
     // and a transfer running.
     let mut chat = Chat::new(false).await;
@@ -1095,7 +1096,7 @@ async fn navigation_stops_neither_a_call_nor_a_transfer() {
 
 #[tokio::test]
 async fn the_last_attempt_left_goes_to_the_server_as_on_the_web() {
-    // The web's unlock (client.ts 895–925) has no guard for it.
+    // The web's unlock (client.ts) has no guard for it.
     let mut chat = Chat::new(false).await;
     chat.stand.lock().unwrap().params["remainingAttempts"] = json!(1);
     let code = fixture()["code"].as_str().unwrap().to_owned();
@@ -1105,9 +1106,10 @@ async fn the_last_attempt_left_goes_to_the_server_as_on_the_web() {
 
 #[tokio::test]
 async fn an_epoch_for_a_key_never_seen_here_opens_under_a_code_that_may_be_read() {
-    // As the web (client.ts 497–538): the envelope carries the person's key
-    // of its time, and the code computed with it is checked as any other.
-    // Here they renewed their key before this device saw the old one.
+    // As the web's openAccountEpoch (client.ts): the envelope carries the
+    // person's key of its time, and the code computed with it is checked as
+    // any other. Here they renewed their key before this device saw the old
+    // one.
     let old = fixture()["message"].clone();
     let mut chat = Chat::new(false).await;
     chat.renew_peer();
@@ -1131,7 +1133,7 @@ async fn an_epoch_for_a_key_never_seen_here_opens_under_a_code_that_may_be_read(
 
 #[tokio::test]
 async fn this_session_is_registered_as_a_device_as_on_the_web() {
-    // As the web's ensureDevice (client.ts 344–383): a new key when none is
+    // As the web's ensureDevice (client.ts): a new key when none is
     // registered, and the key kept here refreshed once a session.
     let mut chat = Chat::new(false).await;
     chat.stand.lock().unwrap().devices = true;
@@ -1196,7 +1198,7 @@ async fn opening_a_conversation_gives_up_on_a_server_that_does_not_answer() {
 #[tokio::test]
 async fn a_frame_under_an_epoch_the_call_was_not_given_has_it_looked_up() {
     // As the web's CallCrypto.lookUp and callEpoch (callCrypto.ts 253–265,
-    // client.ts 1250–1275): the epoch a frame names by its 16 bits is read
+    // client.ts): the epoch a frame names by its 16 bits is read
     // from the server, opened under a code that may be read, and given to
     // the call, whose frames under it then open.
     use str0m::format::Codec;
@@ -1248,7 +1250,7 @@ async fn a_frame_under_an_epoch_the_call_was_not_given_has_it_looked_up() {
 
 #[tokio::test]
 async fn a_plain_call_follows_with_the_epoch_the_web_would_take() {
-    // As the web's followCall (client.ts 1225–1248). Not open here: the
+    // As the web's followCall (client.ts). Not open here: the
     // newest epoch this device opens, whatever the switch says.
     let mut chat = Chat::new(false).await;
     let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
