@@ -642,7 +642,7 @@ impl Tools {
             }
             Edit::Profile(_) => Request::Profile {
                 display_name: next()?,
-                status: next()?,
+                status: Some(next()?),
                 bio: next()?,
                 pronouns: next()?,
             },

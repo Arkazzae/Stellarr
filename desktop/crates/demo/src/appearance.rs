@@ -8,6 +8,7 @@ mod presets;
 use presets::PRESETS;
 mod pages;
 mod pane;
+mod profile;
 use pages::{Link, Page};
 use pane::Target;
 
@@ -146,6 +147,7 @@ pub(super) struct Appearance {
     hex: String,
     reset: bool,
     error: Option<&'static str>,
+    profile: profile::Profile,
 }
 impl Appearance {
     pub fn initial() -> Self {
@@ -165,7 +167,7 @@ impl Appearance {
     pub fn cursor(&self) -> Cursor {
         if matches!(
             self.focus,
-            Some(Target::Hex | Target::Role(_) | Target::Css | Target::Name)
+            Some(Target::Hex | Target::Role(_) | Target::Css | Target::Name | Target::Field(_))
         ) {
             Cursor::Text
         } else {
@@ -243,15 +245,22 @@ impl ChatScene {
                 .unwrap_or_else(|| t.selected().map_or(PRESETS[t.preset].accent, |c| c.accent))
         );
     }
-    /// The gear beside the account opens the pane the web opens.
+    /// The gear beside the account opens the pane the web opens: the
+    /// profile, or the appearance where there is no account.
     pub(super) fn open_user_settings(&mut self) {
         self.open_settings(None)
     }
     fn open_settings(&mut self, page: Option<Page>) {
+        let live = self.live.is_some();
         let a = &mut self.appearance;
         a.board.cancel();
         a.open = true;
-        a.page = page.unwrap_or(Page::Appearance);
+        a.page = page.unwrap_or(if live {
+            Page::Account
+        } else {
+            Page::Appearance
+        });
+        a.profile.open(&self.shell.me_id);
         a.nav_scroll = 0;
         a.scroll = 0;
         a.focus = None;
@@ -259,6 +268,7 @@ impl ChatScene {
         a.reset = false;
         a.error = None;
         self.sync_hex();
+        self.load_profile();
         // A narrow strip starts scrolled to the selected tab.
         let l = self.settings_layout();
         if let Some(tab) = l
@@ -272,6 +282,7 @@ impl ChatScene {
     /// Closing cancels an unsaved appearance preview, as Escape always has.
     pub(super) fn close_settings(&mut self) {
         self.appearance.board.cancel();
+        self.appearance.profile.close();
         self.appearance.open = false;
         self.revert_preview();
     }
@@ -295,7 +306,20 @@ impl ChatScene {
             ));
             return;
         }
+        // Typed profile changes hold the sheet, as the web's save bar does,
+        // until they are saved or put back.
+        if (matches!(target, Close | Logout | Launch(_)) || matches!(target, Nav(p) if p != a.page))
+            && a.profile.dirty()
+        {
+            a.profile.blocked = true;
+            return;
+        }
         match target {
+            Field(_) => return,
+            Format(_) | Target::Picture(_) | Unpicture(_) | Revert | Commit | Reload => {
+                self.profile_action(target);
+                return;
+            }
             Import => {
                 self.action = Some(Action::ImportTheme);
                 return;
@@ -475,7 +499,7 @@ impl ChatScene {
             ));
             return;
         }
-        if self.board_key(&e) {
+        if self.board_key(&e) || self.profile_key(&e) {
             return;
         }
         let layout = self.settings_layout();
@@ -509,6 +533,12 @@ impl ChatScene {
                         &mut a.board.css
                     };
                     draft.point_draft(item.input(), x, y);
+                }
+                if let Some(Target::Field(_)) = a.focus
+                    && let Some(item) = items.iter().find(|it| Some(it.target) == a.focus)
+                    && let Some((x, y)) = self.pointer
+                {
+                    self.point_field(item, x, y);
                 }
             }
             Event::Up => activate = a.pressed.take().filter(|v| Some(*v) == hit(self.pointer)),
@@ -659,7 +689,19 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_client::chat_ops::Op;
+    use stellarr_client::chat_ops::{
+        Op, ResultView,
+        admin::{Account, Panel, Request},
+    };
+    /// Opens a pane and answers the account request the sheet sends.
+    pub(super) fn open(c: &mut ChatScene, page: Option<Page>) {
+        c.open_settings(page);
+        if c.action == Some(Action::Chat(c.active, Op::Admin(Request::Account))) {
+            c.take_action();
+            let me = Account::fixture("me", "Piotr", "piotr", "", "");
+            c.chat_result(c.active, ResultView::Admin(Panel::Account(me)));
+        }
+    }
     fn scene(w: u32, h: u32) -> ChatScene {
         let mut chat = ChatScene::connected(
             w,
@@ -669,7 +711,14 @@ mod tests {
             vec!["ogólny".into()],
         );
         chat.activate(Control::Admin);
-        chat.open_settings(Some(Page::Appearance));
+        assert_eq!(chat.appearance.page, Page::Account);
+        chat.close_settings();
+        // The answer to the first request arrives after closing and is kept.
+        assert!(chat.take_action().is_some());
+        let me = Account::fixture("me", "Piotr", "piotr", "", "");
+        chat.chat_result(0, ResultView::Admin(Panel::Account(me)));
+        assert!(chat.appearance.profile.account.is_some());
+        open(&mut chat, Some(Page::Appearance));
         chat
     }
     #[test]
@@ -720,7 +769,7 @@ mod tests {
         c.event(Event::Key(Key::Escape), 0);
         assert_eq!(c.appearance.current, Theme::default());
         assert!(c.take_action().is_none());
-        c.open_settings(Some(Page::Appearance));
+        open(&mut c, Some(Page::Appearance));
         c.activate_setting(Target::Preset(4));
         c.activate_setting(Target::Size(1));
         c.activate_setting(Target::Density(true));
@@ -764,7 +813,7 @@ mod tests {
             rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
             if cancel {
                 c.activate_setting(Target::Close);
-                c.open_settings(Some(Page::Appearance));
+                open(&mut c, Some(Page::Appearance));
                 assert!(!c.receive_theme_file());
                 assert_eq!(c.appearance.current, Theme::default());
             } else {
@@ -930,7 +979,7 @@ mod tests {
                 c.draw(&mut s);
             }
             c.activate_setting(Target::Close);
-            c.open_settings(Some(Page::Shortcuts));
+            open(&mut c, Some(Page::Shortcuts));
             let l = c.settings_layout();
             let tab = l
                 .items
@@ -963,7 +1012,7 @@ mod tests {
         c.event(Event::Key(Key::Escape), 0);
         assert!(!c.appearance.open);
         assert_eq!(c.appearance.current, Theme::default());
-        c.open_settings(Some(Page::Appearance));
+        open(&mut c, Some(Page::Appearance));
         c.activate_setting(Target::Nav(Page::Language));
         assert_eq!(c.appearance.page, Page::Language);
         c.activate_setting(Target::Logout);
@@ -1032,16 +1081,40 @@ mod tests {
                     vec!["ogólny".into()],
                 );
                 c.open_settings(Some(page));
-                let mut s = Surface::new(w, h);
-                c.draw(&mut s);
-                let path = dir.join(format!("settings-{page:?}-{w}.ppm").to_lowercase());
-                let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
-                write!(out, "P6\n{w} {h}\n255\n").unwrap();
-                for p in s.pixels().as_chunks::<4>().0 {
-                    out.write_all(&p[..3]).unwrap()
+                c.take_action();
+                let ada = Account::fixture(
+                    "me",
+                    "Ada Nowak",
+                    "ada",
+                    "on/jego",
+                    "Lubię fotografię i nocne spacery.",
+                );
+                c.chat_result(0, ResultView::Admin(Panel::Account(ada)));
+                let mut shots = vec![(format!("{page:?}"), c.picture(w, h))];
+                if page == Page::Account {
+                    c.appearance.focus = Some(Target::Field(2));
+                    c.event(Event::Text(" Też góry.".into()), 0);
+                    shots.push(("account-edit".into(), c.picture(w, h)));
+                    c.event(Event::Key(Key::Escape), 0);
+                    shots.push(("account-blocked".into(), c.picture(w, h)));
                 }
-                out.flush().unwrap()
+                for (name, s) in shots {
+                    let path = dir.join(format!("settings-{name}-{w}.ppm").to_lowercase());
+                    let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+                    write!(out, "P6\n{w} {h}\n255\n").unwrap();
+                    for p in s.pixels().as_chunks::<4>().0 {
+                        out.write_all(&p[..3]).unwrap()
+                    }
+                    out.flush().unwrap()
+                }
             }
+        }
+    }
+    impl ChatScene {
+        fn picture(&self, w: u32, h: u32) -> Surface {
+            let mut s = Surface::new(w, h);
+            self.draw(&mut s);
+            s
         }
     }
     #[test]

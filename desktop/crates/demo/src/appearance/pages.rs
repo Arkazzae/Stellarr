@@ -235,7 +235,7 @@ impl ChatScene {
     pub(super) fn page_links(&self) -> Vec<Link> {
         use Page::*;
         match self.appearance.page {
-            Account | Privacy => vec![Link::Account],
+            Privacy => vec![Link::Account],
             Security => vec![Link::Security],
             Sessions => vec![Link::Security, Link::Activity],
             Encryption => vec![Link::Direct],
@@ -244,7 +244,7 @@ impl ChatScene {
             Voice => vec![Link::Media],
             Shortcuts => vec![Link::Keys],
             Advanced => vec![Link::Account, Link::Server],
-            Appearance | Language => vec![],
+            Account | Appearance | Language => vec![],
         }
     }
     /// Opens a dialog above the sheet. Conversations replace the scene, so

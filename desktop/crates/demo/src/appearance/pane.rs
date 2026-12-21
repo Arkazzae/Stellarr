@@ -1,5 +1,6 @@
 use super::*;
 use std::borrow::Cow;
+use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
@@ -28,6 +29,15 @@ pub(super) enum Target {
     Density(bool),
     Reset,
     Save,
+    /// Display name, pronouns or bio on the profile pane.
+    Field(u8),
+    /// Bold, italic or link in the bio toolbar.
+    Format(u8),
+    Picture(Picture),
+    Unpicture(Picture),
+    Revert,
+    Commit,
+    Reload,
 }
 pub(super) struct Item {
     pub rect: Rect,
@@ -54,8 +64,10 @@ pub(super) enum Decor {
     Rule(Rect),
     /// One line clipped at `end`: x, y, end, text, size, colour.
     Text(i32, i32, i32, Cow<'static, str>, u32, Color),
-    /// A paragraph wrapped to the rectangle's width.
-    Wrap(Rect, Cow<'static, str>, u32, Color),
+    /// A paragraph wrapped to the rectangle's width: size, line height.
+    Wrap(Rect, Cow<'static, str>, u32, u32, Color),
+    /// A text box drawn behind the controls inside it.
+    Input(Rect),
 }
 /// Stacks a pane's sections down the scrolling column, the way the web
 /// stacks `.sc` sections: a heading on the sheet, then a box of rows.
@@ -135,7 +147,7 @@ impl Pane {
         let width = self.width.saturating_sub(8);
         let lines = wrap(&text, 13, width).count().max(1) as u32;
         let r = Rect::new(self.x + 4, self.y, width, lines * 19);
-        self.decor.push(Decor::Wrap(r, text, 13, DIM));
+        self.decor.push(Decor::Wrap(r, text, 13, 19, DIM));
         self.y += r.height as i32;
     }
 }
@@ -151,6 +163,8 @@ pub(super) struct Layout {
     pub decor: Vec<Decor>,
     pub max: i32,
     pub offset: i32,
+    /// The profile's save bar under the pane column.
+    pub bar: Option<Rect>,
     sample: i32,
     titles: Vec<(&'static str, i32)>,
     captions: Vec<(&'static str, i32)>,
@@ -361,7 +375,12 @@ impl ChatScene {
             r.x + rail as i32 + 40
         };
         let top = if narrow { 126 } else { 90 };
-        let foot = if a.page == Page::Appearance { 64 } else { 0 };
+        let bar = self.save_bar(r, x, content, narrow);
+        let foot = match bar {
+            _ if a.page == Page::Appearance => 64,
+            Some(b) => (r.y + h as i32 - b.y) as u32 + 8,
+            None => 0,
+        };
         let body = Rect::new(x, r.y + top as i32, content, h.saturating_sub(top + foot));
         let lead = if narrow {
             18
@@ -389,6 +408,7 @@ impl ChatScene {
             nav_max,
             max: 0,
             offset: 0,
+            bar,
             sample: 0,
             titles: vec![],
             captions,
@@ -399,6 +419,7 @@ impl ChatScene {
         }
         let mut pane = Pane::new(x, body.y + lead, content);
         match a.page {
+            Page::Account => self.profile_pane(&mut pane, narrow),
             Page::Language => self.language_pane(&mut pane),
             _ => self.link_pane(&mut pane),
         }
@@ -409,6 +430,9 @@ impl ChatScene {
         }
         layout.items.append(&mut pane.items);
         layout.decor = pane.decor;
+        if let Some(bar) = bar {
+            layout.items.extend(self.bar_items(bar, narrow));
+        }
         layout
     }
     fn language_pane(&self, p: &mut Pane) {
@@ -623,6 +647,39 @@ impl ChatScene {
             36,
             |i| Density(i == 1),
         );
+        // The account's wallpaper picture sits with its shade, as on the web.
+        if let Some(account) = a.profile.account.as_ref().filter(|_| self.live.is_some()) {
+            let pick = |i: usize| {
+                if i == 0 {
+                    Target::Picture(stellarr_client::chat_ops::admin::assets::Picture::Wallpaper)
+                } else {
+                    Target::Unpicture(stellarr_client::chat_ops::admin::assets::Picture::Wallpaper)
+                }
+            };
+            if stellarr_client::chat_ops::admin::assets::Picture::Wallpaper
+                .url(account)
+                .is_some()
+            {
+                group(
+                    web!("theme.wallpaper.title"),
+                    &[
+                        web!("theme.wallpaper.change"),
+                        web!("theme.wallpaper.remove"),
+                    ],
+                    2,
+                    36,
+                    pick,
+                );
+            } else {
+                group(
+                    web!("theme.wallpaper.title"),
+                    &[web!("theme.wallpaper.choose")],
+                    1,
+                    36,
+                    pick,
+                );
+            }
+        }
         if self.images.wallpaper.is_some() || a.board.preview.is_some() || a.board.local.is_some() {
             group(
                 if a.board.preview.is_some() || a.board.local.is_some() {
@@ -750,6 +807,7 @@ impl ChatScene {
                 self.paint_sample(s, &l);
             }
         });
+        self.paint_save_bar(s, &l);
         for item in &l.items {
             s.with_clip(l.clip(item), |s| self.paint_item(s, &l, item));
         }
@@ -790,11 +848,19 @@ impl ChatScene {
                 Decor::Text(x, y, end, text, size, color) => {
                     view::label(s, *x, y - dy, *end, text, *size, *color)
                 }
-                Decor::Wrap(r, text, size, color) => {
-                    for (i, line) in wrap(text, *size, r.width).enumerate() {
-                        draw(s, r.x, r.y - dy + 19 * i as i32, line, *size, *color);
+                Decor::Wrap(r, text, size, line, color) => {
+                    for (i, row) in wrap(text, *size, r.width).enumerate() {
+                        draw(
+                            s,
+                            r.x,
+                            r.y - dy + (*line * i as u32) as i32,
+                            row,
+                            *size,
+                            *color,
+                        );
                     }
                 }
+                Decor::Input(r) => s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 8, FIELD),
             }
         }
     }
@@ -882,6 +948,9 @@ impl ChatScene {
         } else {
             FIELD
         };
+        if self.paint_profile_item(s, item, hot) {
+            return;
+        }
         match item.target {
             Rail | Nav(_) | Logout | Close => {
                 if active {
@@ -1134,6 +1203,22 @@ fn actions_fit_the_panel_and_keyboard_navigation_scrolls() {
             layers: Vec::new(),
         }));
         scene.open_settings(Some(Page::Appearance));
+        scene.take_action();
+        let me = stellarr_client::chat_ops::admin::Account::fixture("me", "Me", "me", "", "")
+            .with_picture(Picture::Wallpaper, Some("/assets/wall"));
+        scene.chat_result(
+            0,
+            stellarr_client::chat_ops::ResultView::Admin(
+                stellarr_client::chat_ops::admin::Panel::Account(me),
+            ),
+        );
+        assert!(
+            scene
+                .settings_layout()
+                .items
+                .iter()
+                .any(|i| i.target == Target::Unpicture(Picture::Wallpaper))
+        );
         for _ in 0..2 {
             let l = scene.settings_layout();
             for i in &l.items {

@@ -1312,6 +1312,15 @@ impl Chat<'_> {
                         }
                         _ => None,
                     };
+                    // The settings card shows the account's own banner.
+                    if let ResultView::Admin(
+                        chat_ops::admin::Panel::Account(a)
+                        | chat_ops::admin::Panel::UpdatedProfile(a),
+                    ) = &view
+                        && let Some(path) = chat_ops::admin::assets::Picture::Banner.url(a)
+                    {
+                        crate::images::queue(&self.images, path, false);
+                    }
                     self.out.emit(Event::Chat(id, view)).await;
                     if let Some(update) = update {
                         self.wallpaper.send_replace(update);

@@ -31,9 +31,10 @@ pub enum Request {
     Account,
     Roles,
     Commands,
+    /// `status: None` leaves the custom status as it is on the server.
     Profile {
         display_name: String,
-        status: String,
+        status: Option<String>,
         bio: String,
         pronouns: String,
     },
@@ -122,6 +123,8 @@ pub struct Account {
     pub pictures: Box<assets::Pictures>,
     pub id: String,
     pub display_name: String,
+    #[serde(default)]
+    pub username: String,
     pub custom_status: String,
     pub bio: String,
     pub pronouns: String,
@@ -341,6 +344,32 @@ fn interaction(value: Value, channel: &str, requested: Option<&str>) -> ResultWi
     }
     Ok(Panel::Interaction(interaction.into(), state.into()))
 }
+/// An omitted field keeps its saved value, so a profile save that does not
+/// show the status cannot overwrite one set elsewhere in the meantime.
+fn keep_status(mut body: Value) -> Value {
+    if let Some(fields) = body.as_object_mut()
+        && fields.get("customStatus").is_some_and(Value::is_null)
+    {
+        fields.remove("customStatus");
+    }
+    body
+}
+#[cfg(feature = "fixtures")]
+impl Account {
+    pub fn fixture(
+        id: &str,
+        display_name: &str,
+        username: &str,
+        pronouns: &str,
+        bio: &str,
+    ) -> Self {
+        serde_json::from_value(json!({
+            "id": id, "displayName": display_name, "username": username,
+            "customStatus": "", "bio": bio, "pronouns": pronouns, "preferences": {}
+        }))
+        .unwrap()
+    }
+}
 pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> ResultWire<Panel> {
     use Request::*;
     let url = |suffix: &str| format!("{}/api/{suffix}", api.origin);
@@ -365,7 +394,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         }
         Picture(kind,expected,path)=>Panel::Account(assets::picture(api,scope,kind,expected,path).await?),
         Account=>Panel::Account(read(get("me")).await?),
-        Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns}))).await?),
+        Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",keep_status(json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns})))).await?),
         Preference(key,enabled)=>{
             if !preference_labels().iter().any(|p|p.0==key){return Err(INVALID)}
             let data:Value=read(patch("me/preferences",json!({(key):enabled}))).await?;
@@ -435,5 +464,16 @@ mod tests {
         let answer = json!({"channelId":"ch","outcome":"answered","interactionId":"a"});
         assert!(interaction(answer.clone(), "ch", Some("a")).is_ok());
         assert!(interaction(answer, "other", Some("a")).is_err());
+    }
+    #[test]
+    fn profile_saves_leave_an_unshown_status_alone() {
+        let body = |status: Option<&str>| {
+            keep_status(json!({"displayName":"Ada","customStatus":status,"bio":"","pronouns":""}))
+        };
+        assert_eq!(
+            body(None),
+            json!({"displayName":"Ada","bio":"","pronouns":""})
+        );
+        assert_eq!(body(Some("Away"))["customStatus"], "Away");
     }
 }

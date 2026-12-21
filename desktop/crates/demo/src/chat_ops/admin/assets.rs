@@ -192,7 +192,43 @@ impl ChatScene {
             }
         }
     }
+    /// Opens the confirmation for a picture chosen or removed in the settings sheet.
+    pub(crate) fn confirm_picture(
+        &mut self,
+        kind: Picture,
+        expected: Option<String>,
+        path: Option<PathBuf>,
+    ) {
+        self.choose_asset(Step::Picture(kind, expected, path))
+    }
+    /// A picture confirmation is waiting for the server.
+    pub(crate) fn picture_dialog(&self) -> bool {
+        self.tools.busy
+            && self
+                .tools
+                .choices
+                .iter()
+                .any(|c| matches!(c.1, Pick::Run(Op::Admin(Request::Picture(..)))))
+    }
+    pub(crate) fn close_tools(&mut self) {
+        self.tools = Tools::default()
+    }
+    #[cfg(test)]
+    pub(crate) fn tool_labels(&self) -> (Vec<String>, bool) {
+        (
+            self.tools.choices.iter().map(|c| c.0.clone()).collect(),
+            self.tools.busy,
+        )
+    }
+    #[cfg(test)]
+    pub(crate) fn choose_tool(&mut self, i: usize) {
+        self.choose(i)
+    }
     pub fn image_selected(&mut self, path: PathBuf) {
+        if let Some((kind, expected)) = self.settings_picture() {
+            self.confirm_picture(kind, expected, Some(path));
+            return;
+        }
         let t = &self.tools;
         let Some((_, Pick::Asset(step))) = t.choices.get(t.selected) else {
             return;

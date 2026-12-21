@@ -185,6 +185,18 @@ impl Picture {
         if self == Self::Avatar { 4 } else { 8 }
     }
 }
+#[cfg(feature = "fixtures")]
+impl Account {
+    pub fn with_picture(mut self, kind: Picture, url: Option<&str>) -> Self {
+        let p = &mut self.pictures;
+        *match kind {
+            Picture::Avatar => &mut p.avatar_url,
+            Picture::Banner => &mut p.banner_url,
+            Picture::Wallpaper => &mut p.wallpaper_url,
+        } = url.map(str::to_owned);
+        self
+    }
+}
 pub(super) async fn picture(
     api: &Api,
     scope: &Scope,

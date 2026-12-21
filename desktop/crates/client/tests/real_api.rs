@@ -1099,7 +1099,7 @@ async fn native_settings() {
         .operation(
             Op::Admin(Request::Profile {
                 display_name: "Owner".into(),
-                status: "Available".into(),
+                status: Some("Available".into()),
                 bio: "Testing".into(),
                 pronouns: String::new(),
             }),

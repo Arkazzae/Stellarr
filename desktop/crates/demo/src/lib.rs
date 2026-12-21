@@ -561,7 +561,11 @@ impl ChatScene {
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
-        self.rail_tick(now_ms) | self.board_tick(now_ms) | self.memo_tick() | self.fade.tick(now_ms)
+        self.rail_tick(now_ms)
+            | self.board_tick(now_ms)
+            | self.memo_tick()
+            | self.fade.tick(now_ms)
+            | self.settings_tick(now_ms)
             || busy
     }
 }

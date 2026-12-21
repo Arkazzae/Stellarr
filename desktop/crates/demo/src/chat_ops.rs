@@ -656,6 +656,9 @@ impl ChatScene {
             }
             return;
         }
+        let Some(result) = self.settings_result(i, result) else {
+            return;
+        };
         if !self.matches_import(&result) || self.active != i || !self.tools.busy {
             return;
         }
