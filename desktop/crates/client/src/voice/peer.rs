@@ -1436,6 +1436,291 @@ mod tests {
         // Every 20 ms from a second after the stall to the end.
         assert_eq!(checked, 80, "{name}");
     }
+
+    /// A call with layers measures no uplink, so str0m sends no padding: a
+    /// voice that went quiet costs as little as in a call without them.
+    #[test]
+    fn layers_send_no_padding() {
+        let server = "192.0.2.1:49000".parse().unwrap();
+        let mut core = Core::new(
+            CoreConfig {
+                candidates: vec![server],
+                receive_label: None,
+            },
+            "test".into(),
+        );
+        let start = Instant::now();
+        let user = |n: u64| format!("00000000-0000-4000-8000-{n:012x}");
+        let room = "00000000-0000-4000-8000-000000000001";
+        let mut peers = Vec::new();
+        for n in 2..4 {
+            let client: SocketAddr = format!("192.0.2.{n}:45000").parse().unwrap();
+            let id = core
+                .create_session(start, room, &user(n))
+                .unwrap()
+                .session_id;
+            let (mut peer, offer) = Peer::new(client, start, true).unwrap();
+            peer.mixer = audio::Mixer::ungated();
+            core.offer(start, &id, offer["sdp"].as_str().unwrap())
+                .unwrap();
+            peers.push((client, id, peer));
+        }
+        let directory = Directory::default();
+        let mut seq = 0;
+        let mut quiet = 0;
+        for ms in 0..15_000u64 {
+            let now = start + Duration::from_millis(ms);
+            for e in core.events(Some("test"), seq).events {
+                seq = e.seq;
+                let v = serde_json::to_value(&*e).unwrap();
+                let (_, id, peer) = peers.iter_mut().find(|p| p.1 == v["sessionId"]).unwrap();
+                let kind = v["kind"].as_str().unwrap();
+                for (kind, data) in peer.signal(&directory, kind, v["payload"].clone()).unwrap() {
+                    if kind == "answer" {
+                        let sdp = data["sdp"].as_str().unwrap();
+                        let negotiation = data["negotiationId"].as_u64().unwrap();
+                        core.answer(now, id, sdp, negotiation).unwrap()
+                    }
+                }
+            }
+            if core.poll_timeout().is_some_and(|t| t <= now) {
+                core.handle_timeout(now);
+            }
+            for (n, (addr, _, peer)) in peers.iter_mut().enumerate() {
+                // The first speaks for five seconds, then goes quiet.
+                if n == 0 && ms % 20 == 0 && ms < 5_000 && peer.rtc.is_connected() {
+                    let packet = peer
+                        .mixer
+                        .encode_frame(&mut [0.; audio::N], None, now)
+                        .unwrap();
+                    peer.send(ms, now, packet, false).unwrap();
+                }
+                let mut due = 0;
+                loop {
+                    match peer.rtc.poll_output().unwrap() {
+                        RtcOutput::Timeout(t) if t <= now && due < 8 => {
+                            due += 1;
+                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
+                        }
+                        RtcOutput::Timeout(_) => break,
+                        RtcOutput::Transmit(t) => {
+                            if n == 0 && ms >= 10_000 {
+                                quiet += t.contents.len();
+                            }
+                            core.handle_datagram(now, *addr, &t.contents)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for t in core.take_outgoing() {
+                let (addr, _, peer) = peers.iter_mut().find(|p| p.0 == t.destination).unwrap();
+                let r = Receive::new(Protocol::Udp, server, *addr, &t.contents).unwrap();
+                peer.rtc.handle_input(Input::Receive(now, r)).unwrap();
+            }
+        }
+        // Reports and keep-alives only, about 2 kbit/s, where an estimate
+        // pads to over a hundred.
+        let kbps = quiet * 8 / 5 / 1000;
+        assert!(kbps < 10, "{kbps} kbit/s sent while quiet");
+    }
+
+    /// One sender in two layers and two receivers through the media
+    /// server's core: one with the camera on a large tile, one on a small
+    /// one. Each gets its layer, and while the sender's uplink estimate
+    /// keeps main paused the large one falls back to the thumb, and returns
+    /// to main once it comes back. The estimate is given here as str0m
+    /// gives it once `UPLINK_ESTIMATE` is on.
+    #[test]
+    fn layers_over_sfu() {
+        use video::{Layer, Plan, profile::thumb};
+        let server = "192.0.2.1:49000".parse().unwrap();
+        let mut core = Core::new(
+            CoreConfig {
+                candidates: vec![server],
+                receive_label: None,
+            },
+            "test".into(),
+        );
+        let start = Instant::now();
+        let user = |n: u64| format!("00000000-0000-4000-8000-{n:012x}");
+        let room = "00000000-0000-4000-8000-000000000001";
+        // 2 sends; 3 has its camera large, 4 small.
+        let mut peers = Vec::new();
+        for n in 2..5 {
+            let client: SocketAddr = format!("192.0.2.{n}:45000").parse().unwrap();
+            let id = core
+                .create_session(start, room, &user(n))
+                .unwrap()
+                .session_id;
+            let (mut peer, offer) = Peer::new(client, start, true).unwrap();
+            peer.mixer = audio::Mixer::ungated();
+            peer.large = n == 3;
+            core.offer(start, &id, offer["sdp"].as_str().unwrap())
+                .unwrap();
+            peers.push((client, id, peer));
+        }
+        let mut directory = Directory::default();
+        directory.receive(&json!({"name":"VoiceParticipantChanged","data":{"channelId":"room","sequence":1,"participants":(2..5).map(|n|json!({"userId":user(n),"displayName":"Test","muted":false})).collect::<Vec<_>>()}})).unwrap();
+        directory.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":user(2),"kind":"state","protocolVersion":1,"payload":json!({"cameraStreamId":"camera"}).to_string()}})).unwrap();
+        let plan = Plan {
+            main: video::profile::preset(Source::Camera, 0),
+            thumb: Some(thumb(Source::Camera)),
+            codec: Codec::Vp8,
+        };
+        // A VP8 key frame's header, then the layer's mark to its length.
+        let frame = |layer: Layer| {
+            let (len, mark) = match layer {
+                Layer::Main => (1_100, 0x22),
+                Layer::Thumb => (300, 0x11),
+            };
+            let mut frame = vec![0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x01, 0xb4, 0x00];
+            frame.resize(len, mark);
+            frame
+        };
+        let mut seq = 0;
+        let mut main_on = true;
+        let mut paused = Vec::new();
+        // Which layer each receiver got, when.
+        let mut got: Vec<(u64, usize, Layer)> = Vec::new();
+        for ms in 0..17_000u64 {
+            let now = start + Duration::from_millis(ms);
+            for e in core.events(Some("test"), seq).events {
+                seq = e.seq;
+                let v = serde_json::to_value(&*e).unwrap();
+                let (_, id, peer) = peers.iter_mut().find(|p| p.1 == v["sessionId"]).unwrap();
+                let kind = v["kind"].as_str().unwrap();
+                for (kind, mut data) in peer.signal(&directory, kind, v["payload"].clone()).unwrap()
+                {
+                    match kind {
+                        "subscriptions" => {
+                            peer.wanted = peer
+                                .sources
+                                .iter()
+                                .filter(|t| t.source == Source::Camera)
+                                .cloned()
+                                .collect();
+                            data = peer.subscriptions();
+                            let list = |key: &str| {
+                                serde_json::from_value::<Vec<String>>(data[key].clone())
+                                    .unwrap_or_default()
+                            };
+                            core.set_camera_subscriptions(
+                                now,
+                                id,
+                                &list("mids"),
+                                &list("thumbnailMids"),
+                            )
+                            .unwrap()
+                        }
+                        "answer" => core
+                            .answer(
+                                now,
+                                id,
+                                data["sdp"].as_str().unwrap(),
+                                data["negotiationId"].as_u64().unwrap(),
+                            )
+                            .unwrap(),
+                        _ => panic!(),
+                    }
+                }
+            }
+            if core.poll_timeout().is_some_and(|t| t <= now) {
+                core.handle_timeout(now);
+            }
+            // The sender's uplink: wide, 400 kbps from 4 s, wide from 9 s.
+            let sender = &mut peers[0].2;
+            let estimate = if (4_000..9_000).contains(&ms) {
+                400_000
+            } else {
+                5_000_000
+            };
+            sender.uplink.estimate(now, estimate, true);
+            let sending = [Some(video::allocator::Sending { id: 1, plan: &plan }), None];
+            for (_, layer, limit) in sender.uplink.update(now, sending) {
+                if layer == Layer::Main && limit.paused != !main_on {
+                    main_on = !limit.paused;
+                    paused.push((ms, limit.paused));
+                }
+            }
+            if ms % 50 == 0 && sender.rtc.is_connected() {
+                for layer in [Layer::Thumb, Layer::Main] {
+                    if layer == Layer::Main && !main_on {
+                        continue;
+                    }
+                    let picture = video::Encoded {
+                        layer,
+                        codec: Codec::Vp8,
+                        data: frame(layer),
+                        keyframe: true,
+                        at_us: ms * 1_000,
+                        simulcast: true,
+                    };
+                    sender.video(Source::Camera, picture, now).unwrap();
+                }
+            }
+            for (n, (addr, _, peer)) in peers.iter_mut().enumerate() {
+                // With no delay between the peers, the estimator's next
+                // look is always the moment it is handled; the next
+                // millisecond takes it up.
+                let mut due = 0;
+                loop {
+                    match peer.rtc.poll_output().unwrap() {
+                        RtcOutput::Timeout(t) if t <= now && due < 8 => {
+                            due += 1;
+                            peer.rtc.handle_input(Input::Timeout(now)).unwrap()
+                        }
+                        RtcOutput::Timeout(_) => break,
+                        RtcOutput::Transmit(t) => core.handle_datagram(now, *addr, &t.contents),
+                        RtcOutput::Event(RtcEvent::MediaData(data))
+                            if data.params.spec().codec == Codec::Vp8 =>
+                        {
+                            assert!(n > 0, "the sender is sent nothing");
+                            let layer = match data.data.last() {
+                                Some(0x22) => Layer::Main,
+                                Some(0x11) => Layer::Thumb,
+                                other => panic!("{other:?}"),
+                            };
+                            got.push((ms, n, layer));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for t in core.take_outgoing() {
+                let (addr, _, peer) = peers.iter_mut().find(|p| p.0 == t.destination).unwrap();
+                let r = Receive::new(Protocol::Udp, server, *addr, &t.contents).unwrap();
+                peer.rtc.handle_input(Input::Receive(now, r)).unwrap();
+            }
+        }
+        let layers = |n: usize, from: u64, to: u64| {
+            let mut layers: Vec<Layer> = got
+                .iter()
+                .filter(|(ms, m, _)| *m == n && (from..to).contains(ms))
+                .map(|(.., layer)| *layer)
+                .collect();
+            layers.dedup();
+            layers
+        };
+        // Main went within 300 ms of the narrow uplink and came back four
+        // seconds into the wide one.
+        assert_eq!(paused.len(), 2, "{paused:?}");
+        assert!(
+            (4_000..4_500).contains(&paused[0].0) && paused[0].1,
+            "{paused:?}"
+        );
+        assert!(
+            (13_000..13_500).contains(&paused[1].0) && !paused[1].1,
+            "{paused:?}"
+        );
+        // Both layers reach the media server, and each receiver gets its own.
+        assert_eq!(layers(1, 1_000, 4_000), [Layer::Main]);
+        assert_eq!(layers(2, 1_000, 17_000), [Layer::Thumb]);
+        // With main paused, the large tile gets the thumb...
+        assert_eq!(layers(1, 7_500, 13_000), [Layer::Thumb]);
+        // ...and main again once it is back.
+        assert_eq!(layers(1, 15_000, 17_000), [Layer::Main]);
+    }
 }
 
 #[cfg(test)]
