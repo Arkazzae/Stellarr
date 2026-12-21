@@ -2862,7 +2862,12 @@ fn a_clip_heard_in_a_call_stops_from_its_row_and_ends_on_time() {
         })
     };
     assert!(stop(&s));
-    assert!(s.sound_tick());
+    // The window sleeps until the clip's second is over.
+    assert_eq!(s.sound_deadline(), Some(0));
+    s.sound_tick(5_000);
+    let due = s.sound_deadline().unwrap();
+    assert!((5_900..=6_001).contains(&due), "{due}");
+    assert!(s.next_frame().is_some_and(|t| t <= due));
     click(&mut s, Hit::Act(Act::PlaySound("b1".into())));
     assert_eq!(row(&s), None);
     assert!(
@@ -2872,8 +2877,9 @@ fn a_clip_heard_in_a_call_stops_from_its_row_and_ends_on_time() {
     // Heard again, it ends by itself once its second is over.
     hear(&mut s);
     s.sheet.playing.as_mut().unwrap().ends = std::time::Instant::now();
-    assert!(!s.sound_tick());
+    s.sound_tick(9_000);
     assert_eq!(row(&s), None);
+    assert_eq!(s.sound_deadline(), None);
 }
 
 #[test]

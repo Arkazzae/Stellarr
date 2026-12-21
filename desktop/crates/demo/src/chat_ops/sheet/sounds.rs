@@ -52,6 +52,9 @@ pub(super) struct Playing {
     handle: Option<Playback>,
     /// When the clip ends in the call's output.
     pub(super) ends: std::time::Instant,
+    /// When the scene next looks at the clip, in scene time: zero until
+    /// the scene next moves on, see [ChatScene::sound_deadline].
+    next: u64,
 }
 
 fn units(text: &str) -> usize {
@@ -485,7 +488,14 @@ impl ChatScene {
         let ends = std::time::Instant::now() + std::time::Duration::from_secs_f64(pcm.seconds());
         // In a call the clip plays through the call's own output.
         match voice.board_preview(pcm) {
-            Ok(handle) => self.sheet.playing = Some(Playing { id, handle, ends }),
+            Ok(handle) => {
+                self.sheet.playing = Some(Playing {
+                    id,
+                    handle,
+                    ends,
+                    next: 0,
+                })
+            }
             Err(e) => self.sheet.error = language::worker_message(e).into(),
         }
     }
@@ -541,25 +551,40 @@ impl ChatScene {
             }
         }
     }
-    /// Ends a clip that finished on its own. True while one plays.
-    pub(crate) fn sound_tick(&mut self) -> bool {
+    /// Ends a clip that finished on its own, and says when to look again.
+    pub(crate) fn sound_tick(&mut self, now: u64) {
         let Some(p) = &mut self.sheet.playing else {
-            return false;
+            return;
         };
+        let left = p.ends.saturating_duration_since(std::time::Instant::now());
         let done = match &mut p.handle {
             Some(handle) => handle.poll(),
-            None => (std::time::Instant::now() >= p.ends).then_some(Ok(())),
+            None => left.is_zero().then_some(Ok(())),
         };
-        match done {
-            None => true,
-            Some(done) => {
-                self.sheet.playing = None;
-                if let Err(e) = done {
-                    self.sheet.error = language::worker_message(e).into();
-                }
-                false
-            }
+        let Some(done) = done else {
+            let left = (left.as_micros() as u64).div_ceil(1000);
+            p.next = now
+                + match p.handle {
+                    // The call's output ends the clip on time.
+                    None => left.max(1),
+                    // A local clip's player can stop early on a device's
+                    // error, and its last samples can outlast the clip by
+                    // a little: a look each second, then closely once its
+                    // time is up.
+                    Some(_) if left > 0 => left.min(1000),
+                    Some(_) => 20,
+                };
+            return;
+        };
+        self.sheet.playing = None;
+        if let Err(e) = done {
+            self.sheet.error = language::worker_message(e).into();
         }
+    }
+    /// When the clip the pane plays is next looked at, so an idle window
+    /// wakes for its end alone.
+    pub(crate) fn sound_deadline(&self) -> Option<u64> {
+        self.sheet.playing.as_ref().map(|p| p.next)
     }
 
     /// Takes the pointer while it holds a part of the waveform, and the
