@@ -91,6 +91,11 @@ impl Custom {
         let solid = |i: usize| pack(blend(c[i], room));
         [c[11], c[13], solid(10), solid(15)]
     }
+    /// The floating and the pressed surface.
+    pub fn raised(&self) -> [u32; 2] {
+        let canvas = blend(self.roles[0], [0.; 3]);
+        [7, 6].map(|i| pack(blend(self.roles[i], canvas)))
+    }
     /// The hue and tint its light surfaces take, as [neutral] reads them.
     pub fn hue(&self) -> (u16, u16) {
         let (_, hue, tint) = self.derived();

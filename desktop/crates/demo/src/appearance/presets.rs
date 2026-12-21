@@ -11,6 +11,8 @@ pub(super) struct Preset {
     /// The subtle and the strong line with their opacity in the lowest
     /// byte, the faint swatch and the warning.
     pub asides: [u32; 4],
+    /// The dark palette's floating and pressed surfaces.
+    pub raised: [u32; 2],
     /// `--h-neutral`, and `--c-neutral` in tenths.
     pub hue: (u16, u16),
 }
@@ -29,6 +31,7 @@ pub(super) const PRESETS: [Preset; 6] = [
         success: 0x3dd68c,
         danger: 0xf2555a,
         asides: [0xffffff0f, 0xffffff33, 0x747b89, 0xf0b232],
+        raised: [0x101113, 0x33343a],
         hue: (277, 10),
     },
     Preset {
@@ -45,6 +48,7 @@ pub(super) const PRESETS: [Preset; 6] = [
         success: 0x23a559,
         danger: 0xf23f42,
         asides: [0xffffff0f, 0xffffff33, 0x80848e, 0xf0b232],
+        raised: [0x111214, 0x3f4147],
         hue: (270, 12),
     },
     Preset {
@@ -61,6 +65,7 @@ pub(super) const PRESETS: [Preset; 6] = [
         success: 0x1db954,
         danger: 0xe91429,
         asides: [0xffffff0f, 0xffffff2e, 0x6a6a6a, 0xf0b232],
+        raised: [0x0e0e0e, 0x333333],
         hue: (0, 0),
     },
     Preset {
@@ -77,6 +82,7 @@ pub(super) const PRESETS: [Preset; 6] = [
         success: 0x75b022,
         danger: 0xd94126,
         asides: [0xc7d5e014, 0x66c0f461, 0x7d8b96, 0xe5b13a],
+        raised: [0x111419, 0x335573],
         hue: (254, 36),
     },
     Preset {
@@ -93,6 +99,7 @@ pub(super) const PRESETS: [Preset; 6] = [
         success: 0x00f593,
         danger: 0xeb0400,
         asides: [0xffffff0f, 0xffffff33, 0x7a7a85, 0xffb31a],
+        raised: [0x0c0c0e, 0x323239],
         hue: (286, 7),
     },
     Preset {
@@ -109,6 +116,7 @@ pub(super) const PRESETS: [Preset; 6] = [
         success: 0x3fb950,
         danger: 0xf85149,
         asides: [0xf0f6fc14, 0x484f58ff, 0x7d8590, 0xd29922],
+        raised: [0x090c10, 0x272e38],
         hue: (258, 20),
     },
 ];
