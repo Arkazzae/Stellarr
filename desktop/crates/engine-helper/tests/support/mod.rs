@@ -15,6 +15,14 @@ use std::time::{Duration, Instant};
 use stellarr_engine::wire::{Button, Pointer};
 use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Sandbox, ToHelper};
 
+/// The sandbox the app asks for where no package says otherwise: always on
+/// Windows, where CEF's bootstrap brings it, and none elsewhere.
+pub const APP_SANDBOX: Sandbox = if cfg!(windows) {
+    Sandbox::On
+} else {
+    Sandbox::Off
+};
+
 pub fn engine_dir() -> PathBuf {
     std::env::var_os("STELLARR_ENGINE_DIR")
         .expect("set STELLARR_ENGINE_DIR to the unpacked engine pack")

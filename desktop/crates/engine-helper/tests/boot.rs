@@ -4,16 +4,17 @@
 mod support;
 
 use std::time::{Duration, Instant};
-use stellarr_engine::{FromHelper, Sandbox, ToHelper};
-use support::{Run, open, shots};
+use stellarr_engine::{FromHelper, ToHelper};
+use support::{APP_SANDBOX, Run, open, shots};
 
 #[test]
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR"]
 fn the_engine_starts_and_paints_the_host_page() {
     let started = Instant::now();
+    // As the app starts it: in the engine's sandbox on Windows.
     let mut run = Run::start(
         "boot",
-        Sandbox::Off,
+        APP_SANDBOX,
         &["host-resolver-rules=MAP * ~NOTFOUND".into()],
     )
     .unwrap();
@@ -41,8 +42,12 @@ fn the_engine_starts_and_paints_the_host_page() {
         );
     }
     run.idle(Duration::from_secs(2));
+    let sandboxed = run
+        .said
+        .iter()
+        .any(|e| matches!(e, FromHelper::Hello { sandbox: true, .. }));
     eprintln!(
-        "cold start: hello after {hello:?}, first picture after {painted:?}, {}x{}",
+        "cold start: hello after {hello:?}, first picture after {painted:?}, {}x{}, sandbox {sandboxed}",
         run.picture.width, run.picture.height
     );
     if let Some(dir) = shots() {
@@ -86,11 +91,12 @@ fn the_engine_starts_and_paints_the_host_page() {
 /// machine gives: the CI runner allows the namespaces, Ubuntu 24.04 refuses
 /// them to a program without an AppArmor profile. `required` asks for the
 /// sandbox as the deb and rpm do, for the installed helper under its
-/// profile.
+/// profile. Windows has its own test of the sandbox, in `sandbox.rs`.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs the engine pack in STELLARR_ENGINE_DIR"]
 fn a_tried_sandbox_runs_where_the_system_allows_it() {
+    use stellarr_engine::Sandbox;
     let expected = std::env::var("STELLARR_ENGINE_SANDBOX_EXPECTED").unwrap_or_default();
     let mut run = Run::start(
         "sandbox",

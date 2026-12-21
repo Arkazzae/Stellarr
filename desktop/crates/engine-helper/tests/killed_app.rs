@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use stellarr_engine::{FromHelper, Sandbox, ToHelper};
-use support::{Run, open};
+use stellarr_engine::{FromHelper, ToHelper};
+use support::{APP_SANDBOX, Run, open};
 
 /// Set in the test's own second process, which stands in for the app.
 const APP: &str = "STELLARR_ENGINE_TEST_APP";
@@ -82,9 +82,11 @@ fn a_killed_app_leaves_no_engine_process() {
 /// The app's part: a helper with a painted page, its process id on standard
 /// output, then nothing until the test kills this process.
 fn stand_in_app() -> ! {
+    // As the app starts it: in the engine's sandbox on Windows, whose own
+    // jobs sit inside the app's.
     let mut run = Run::start(
         "killed-app",
-        Sandbox::Off,
+        APP_SANDBOX,
         &["host-resolver-rules=MAP * ~NOTFOUND".into()],
     )
     .unwrap();
@@ -104,6 +106,11 @@ fn stand_in_app() -> ! {
     assert!(painted.is_some(), "no picture:\n{}", run.helper_log());
     // Long enough for the page's renderer to start beside the GPU process.
     run.idle(Duration::from_secs(1));
+    let sandboxed = run
+        .said
+        .iter()
+        .any(|e| matches!(e, FromHelper::Hello { sandbox: true, .. }));
+    eprintln!("the stand-in app's engine runs with its sandbox {sandboxed}");
     let mut out = std::io::stdout();
     writeln!(out, "{HELPER}{}", run.engine.pid().unwrap()).unwrap();
     out.flush().unwrap();

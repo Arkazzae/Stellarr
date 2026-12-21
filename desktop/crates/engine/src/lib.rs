@@ -249,6 +249,11 @@ fn launch(command: Command) -> io::Result<Child> {
     }
 }
 
+/// The processes in the job every helper of this app runs in; for tests.
+#[cfg(windows)]
+#[doc(hidden)]
+pub use job::members as job_members;
+
 /// The job every helper of this app runs in. Only the app holds its handle,
 /// open until the app ends, and Windows then stops every process in the job:
 /// the helpers and the processes the engine started under them.
@@ -261,7 +266,8 @@ mod job {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
         SetInformationJobObject,
     };
 
@@ -290,6 +296,36 @@ mod job {
             }
             job as usize
         }
+    }
+
+    /// Every process in the job now: the helpers and the processes the
+    /// engine started under them, those in the engine's own sandbox jobs
+    /// inside this one included.
+    pub fn members() -> io::Result<Vec<u32>> {
+        let job = JOB.get().copied().unwrap_or(0);
+        if job == 0 {
+            return Ok(Vec::new());
+        }
+        // The list's two counts share the first word; the ids follow.
+        let mut list = vec![0usize; 1 + 4096];
+        // SAFETY: the job stays open for the app's life, and the buffer is
+        // ours, aligned for the list and as long as we say.
+        let asked = unsafe {
+            QueryInformationJobObject(
+                job as _,
+                JobObjectBasicProcessIdList,
+                list.as_mut_ptr().cast(),
+                size_of_val(list.as_slice()) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if asked == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: Windows filled the list's header and this many ids.
+        let header = unsafe { &*list.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+        let count = header.NumberOfProcessIdsInList as usize;
+        Ok(list[1..1 + count].iter().map(|&id| id as u32).collect())
     }
 
     pub(super) fn join(child: &Child) -> io::Result<()> {
