@@ -855,3 +855,19 @@ fn presence_reads_in_the_webs_words_for_others_and_for_yourself() {
     assert_eq!(state(&here), web!("presence.online"));
     assert_eq!(own_state(&here), web!("account.presence.onlineLabel"));
 }
+
+#[test]
+fn only_people_who_are_away_are_drawn_at_sixty_percent() {
+    let s = people(1440, 900);
+    let mut list = Surface::recorder(1440, 900);
+    s.draw(&mut list);
+    let faded: Vec<_> = list.layers().iter().filter(|l| l.opacity < 1.).collect();
+    let [layer] = faded[..] else {
+        panic!("one group for all of them: {faded:?}")
+    };
+    assert_eq!(layer.opacity, 0.6);
+    // Stefan is offline, yet sits in a call: only Zofia is away.
+    let (seated, away) = (rect(&s, Control::Person(4)), rect(&s, Control::Person(5)));
+    assert!(layer.area.intersection(away).is_some());
+    assert!(layer.area.intersection(seated).is_none());
+}

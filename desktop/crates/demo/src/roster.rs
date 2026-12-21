@@ -1,6 +1,7 @@
 use super::*;
 use stellarr_client::Member;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{Face, centred_in};
 use view::{label, label_face};
 
@@ -196,6 +197,7 @@ impl ChatScene {
                 if !mini && self.shell.members.is_empty() {
                     draw(s, r.x + 20, top + 18, web!("roster.empty"), 13, DIM);
                 }
+                let mut away = vec![];
                 self.roster_layout(|i, row, title| {
                     let Some(i) = i else {
                         // `.group-caption`: 11 px at 600, 0.08 em apart.
@@ -204,47 +206,64 @@ impl ChatScene {
                             .draw(s, row.x, row.y + 1, title, DIM);
                         return;
                     };
-                    let m = &self.shell.members[i];
-                    let seated = self.call_name(&m.id).is_some();
-                    let keys = [Some(Control::Person(i)), Some(Control::PersonMore(i))];
-                    let lit = keys.contains(&self.focus.hovered)
-                        || keys.contains(&self.focus.focused)
-                        || self.menu_for(&m.id);
-                    if lit {
-                        s.rounded(row, 8, OVER);
-                    }
-                    let x = row.x + if mini { 6 } else { 12 };
-                    let at = Rect::new(x, row.y + 6, 32, 32);
-                    // In a call the ring speaks in place of the dot.
-                    let speaking = seated && self.speaking(&m.id);
-                    self.speaking_ring(s, "people", at, &m.id, speaking);
-                    let presence = (!seated).then_some(m.presence.as_str());
-                    self.person_face(s, at, &m.id, presence, PANEL);
-                    if mini {
-                        return;
-                    }
-                    let more = self
-                        .person_more(row)
-                        .filter(|_| lit || self.coarse_roster());
-                    let right = more.map_or(g.w as i32 - 16, |b| b.x - 4);
-                    let ink = if seated || online(m) { INK } else { DIM };
-                    let name = Face::new(14, 500);
-                    let y = row.y + centred_in(14, 14 * 130, row.height);
-                    label_face(s, row.x + 56, y, right, &m.display_name, name, ink);
-                    if let Some(b) = more {
-                        let hot = self.focus.hovered == keys[1]
-                            || self.focus.focused == keys[1]
-                            || self.menu_for(&m.id);
-                        if !self.coarse_roster() {
-                            s.rounded(b, 6, if hot { FIELD } else { PANEL });
-                        }
-                        let ink = if hot { INK } else { DIM };
-                        let c = (b.x + b.width as i32 / 2 - 8, b.y + b.height as i32 / 2 - 8);
-                        icon(s, "dots", c.0, c.1, 16, ink);
+                    if self.reachable(&self.shell.members[i]) {
+                        self.paint_member(s, i, row);
+                    } else {
+                        away.push((i, row));
                     }
                 });
+                // `.person.offline` and `.av.dim`: the whole row at 60%. No
+                // two rows overlap, so one group stands for them all.
+                if !away.is_empty() {
+                    s.group(Pose::faded(0.6), r, |s| {
+                        for (i, row) in away {
+                            self.paint_member(s, i, row);
+                        }
+                    });
+                }
             },
         );
+    }
+    fn paint_member(&self, s: &mut Surface, i: usize, row: Rect) {
+        let g = &self.geometry;
+        let mini = g.roster.width == 60;
+        let m = &self.shell.members[i];
+        let seated = self.call_name(&m.id).is_some();
+        let keys = [Some(Control::Person(i)), Some(Control::PersonMore(i))];
+        let lit = keys.contains(&self.focus.hovered)
+            || keys.contains(&self.focus.focused)
+            || self.menu_for(&m.id);
+        if lit {
+            s.rounded(row, 8, OVER);
+        }
+        let x = row.x + if mini { 6 } else { 12 };
+        let at = Rect::new(x, row.y + 6, 32, 32);
+        // In a call the ring speaks in place of the dot.
+        let speaking = seated && self.speaking(&m.id);
+        self.speaking_ring(s, "people", at, &m.id, speaking);
+        let presence = (!seated).then_some(m.presence.as_str());
+        self.person_face(s, at, &m.id, presence, PANEL);
+        if mini {
+            return;
+        }
+        let more = self
+            .person_more(row)
+            .filter(|_| lit || self.coarse_roster());
+        let right = more.map_or(g.w as i32 - 16, |b| b.x - 4);
+        let name = Face::new(14, 500);
+        let y = row.y + centred_in(14, 14 * 130, row.height);
+        label_face(s, row.x + 56, y, right, &m.display_name, name, INK);
+        if let Some(b) = more {
+            let hot = self.focus.hovered == keys[1]
+                || self.focus.focused == keys[1]
+                || self.menu_for(&m.id);
+            if !self.coarse_roster() {
+                s.rounded(b, 6, if hot { FIELD } else { PANEL });
+            }
+            let ink = if hot { INK } else { DIM };
+            let c = (b.x + b.width as i32 / 2 - 8, b.y + b.height as i32 / 2 - 8);
+            icon(s, "dots", c.0, c.1, 16, ink);
+        }
     }
     fn speaking(&self, id: &str) -> bool {
         self.voice.as_ref().is_some_and(|v| {
