@@ -28,7 +28,7 @@ const LOCKED: &str = "Zmiana kluczy. Sprawdź zabezpieczenia rozmowy.";
 const BACKUP: &str = "Potrzebna kopia klucza E2EE w wersji 2.";
 const FAILED: &str = "Nie można otworzyć kopii. Sprawdź kod odzyskiwania.";
 const CHANGED: &str = crate::encryption::CODE_CHANGED;
-const CODE: &str = "Wpisz kod odzyskiwania.";
+const CODE: &str = crate::encryption::NO_KEPT_KEY;
 const NO_HISTORY: &str = "Brak dostępnych kluczy historii.";
 type Bytes = Zeroizing<Vec<u8>>;
 
@@ -774,12 +774,23 @@ impl Vault {
             self.remember(peer, pin, &keys);
             return Ok(false);
         }
-        let keys = if purpose == Purpose::Rotate || keys["encryption"]["currentEpochId"].is_null() {
-            setup::rotate(api, &keys).await?
-        } else {
-            keys
+        // As the web's decideEpoch: the current epoch when it is the
+        // conversation's, made for exactly today's keys and opens here;
+        // otherwise a new one for them. The code was confirmed above.
+        let current = (purpose != Purpose::Rotate
+            && !keys["encryption"]["currentEpochId"].is_null())
+        .then(|| Epoch::load(&private.active, keys.clone(), me, peer, id).ok())
+        .flatten();
+        let active = match current {
+            Some(epoch) => epoch,
+            None => Epoch::load(
+                &private.active,
+                setup::rotate(api, &keys).await?,
+                me,
+                peer,
+                id,
+            )?,
         };
-        let active = Epoch::load(&private.active, keys, me, peer, id)?;
         self.older = setup::history(
             api,
             &private,

@@ -678,6 +678,60 @@ async fn exercise(encrypted: bool) {
             .await,
             View::Unlocked(..)
         ));
+        // The owner signs in on another device, so the current epoch no
+        // longer covers every key. Unlocking makes a new epoch for today's
+        // keys, as the web does before its next send, and messages go out
+        // under it.
+        let keys_url = format!("{origin}/api/social/conversations/{id}/encryption/keys");
+        let epoch_now = || async {
+            owner
+                .get(&keys_url)
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()["encryption"]["currentEpochId"]
+                .clone()
+        };
+        let covered = epoch_now().await;
+        owner
+            .post(format!("{origin}/api/me/encryption/devices"))
+            .json(&json!({"algorithm":"x25519","publicKey":data_encoding::BASE64.encode(&[9; 32]),"label":"Second browser"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                while let Some(event) = client.try_recv() {
+                    if matches!(event, Event::Social(View::Changed(ref conversation, _)) if conversation == &id) {
+                        return;
+                    }
+                }
+                wake.notified().await;
+            }
+        }).await.expect("guest missed the owner's new device");
+        let reopened = submit(Op::Unlock(
+            id.clone(),
+            request.user.id.clone(),
+            code.clone(),
+        ))
+        .await;
+        assert!(matches!(reopened, View::Unlocked(..)), "{reopened:?}");
+        assert_ne!(epoch_now().await, covered);
+        let sent = submit(Op::Sealed {
+            conversation: id.clone(),
+            peer: request.user.id.clone(),
+            text: "after a new device".into(),
+            key: new_message_id(),
+            paths: vec![],
+        })
+        .await;
+        assert!(matches!(sent, View::Sent(_)), "{sent:?}");
         assert!(matches!(
             owner_call(Op::Rotate(
                 id.clone(),

@@ -457,7 +457,7 @@ impl ChatScene {
                     Button::Ask(Op::Remove(_)) => "userMinus",
                     Button::FullProfile => "user",
                     Button::Run(Op::Open(_)) => "thread",
-                    Button::Run(Op::Safety(_) | Op::Review(..)) | Button::Rotate => "key",
+                    Button::Run(Op::Safety(_) | Op::Review(..)) => "key",
                     Button::History => "history",
                     Button::Run(Op::Prepare) => "lock",
                     Button::Disable if row.as_ref().is_some_and(|r| r.switch.is_some()) => "lock",

@@ -422,7 +422,6 @@ fn dm_header_carries_face_call_and_profile_and_the_profile_carries_encryption() 
     assert!(scene.profile_width() > 0);
     for b in [
         Button::Disable,
-        Button::Rotate,
         Button::Run(Op::Review("dm".into(), "maja".into(), None)),
     ] {
         assert!(has(&scene, |c| *c == b));
@@ -431,8 +430,6 @@ fn dm_header_carries_face_call_and_profile_and_the_profile_carries_encryption() 
     scene.social_result(View::Unlocked("dm".into(), page(true)));
     assert!(has(&scene, |b| *b == Button::Call));
     assert!(has(&scene, |b| *b == Button::Run(Op::Safety("dm".into()))));
-    // Unlocked, the chat gets its new key at once.
-    assert!(has(&scene, |b| *b == Button::Rotate));
     // A plain chat: the switch asks for encryption, history stays reachable.
     let mut plain = dm(1440, 900, with("off", None, None));
     assert!(plain.profile_width() > 0);

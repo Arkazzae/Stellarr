@@ -55,6 +55,10 @@ pub struct Backup {
 /// An unlock refused because the code or PIN was wrong. The attempts left
 /// come with `Op::BackupState` afterwards.
 pub const WRONG_CODE: &str = "Błędny kod odzyskiwania.";
+/// An empty code asked for the account key kept on this device, and this
+/// device keeps none. Nothing was tried against the backup, so no attempt
+/// was spent; the recovery code is needed.
+pub const NO_KEPT_KEY: &str = "Wpisz kod odzyskiwania.";
 /// The last wrong attempt deleted the backup; only new keys help.
 pub const BACKUP_DELETED: &str = "Po dziesięciu błędnych próbach kopia klucza została usunięta. Na odblokowanym urządzeniu możesz utworzyć nową kopię.";
 

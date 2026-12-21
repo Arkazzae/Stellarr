@@ -430,44 +430,6 @@ impl ChatScene {
                     };
                     row(button, web!("e2ee.code.title"), detail, tone, None);
                 }
-                // A read-only conversation compares the code before any key;
-                // an unlocked one gets its new key at once.
-                if p.unlocked && !p.differs_from(c) {
-                    row(
-                        Button::Rotate,
-                        tr!("Nowy klucz rozmowy", "New chat key", "Neuer Chat-Schlüssel"),
-                        tr!(
-                            "Rozmowa dostanie nowy klucz od razu.",
-                            "The chat gets a new key at once.",
-                            "Der Chat erhält sofort einen neuen Schlüssel."
-                        )
-                        .into(),
-                        DIM,
-                        None,
-                    );
-                }
-                if p.code() && !p.history && !p.differs_from(c) {
-                    row(
-                        Button::Rotate,
-                        if p.rotate {
-                            tr!(
-                                "Zostaw obecny klucz",
-                                "Keep the current key",
-                                "Aktuellen Schlüssel behalten"
-                            )
-                        } else {
-                            tr!("Nowy klucz rozmowy", "New chat key", "Neuer Chat-Schlüssel")
-                        },
-                        tr!(
-                            "Kod odzyskiwania odblokuje rozmowę nowym kluczem.",
-                            "The recovery code unlocks the chat with a new key.",
-                            "Der Wiederherstellungscode entsperrt den Chat mit neuem Schlüssel."
-                        )
-                        .into(),
-                        DIM,
-                        None,
-                    );
-                }
             }
             _ => row(
                 Button::Disable,
@@ -547,19 +509,40 @@ impl ChatScene {
             ),
         })
     }
+    /// The lines of a note that is only a button, `width` wide: its label
+    /// wraps when the window is narrow, as the web's button does, instead of
+    /// losing its last words.
+    pub(super) fn composer_off_lines(&self, width: u32) -> Vec<&'static str> {
+        match self.composer_off() {
+            Some((text, Some((_, t)))) if text.is_empty() => {
+                let room = width.saturating_sub(42 + 24);
+                if width_of(t) as u32 <= room {
+                    vec![t]
+                } else {
+                    wrap(t, 13, room).collect()
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+    /// How much a wrapped note lifts the transcript above it.
+    pub(super) fn composer_off_lift(&self, width: u32) -> i32 {
+        self.composer_off_lines(width).len().saturating_sub(1) as i32 * NOTE_LINE
+    }
     /// The note in place of the composer and its button's rectangle.
     pub(super) fn composer_off_layout(&self) -> Option<(Rect, Option<Rect>)> {
         let (text, action) = self.composer_off()?;
         let BoxArea {
             x, width, bottom, ..
         } = self.social_area();
-        let note = Rect::new(x, bottom + 15, width, 42);
+        let lift = self.composer_off_lift(width);
+        let note = Rect::new(x, bottom + 15, width, 42 + lift as u32);
         let button = action.map(|(_, t)| {
             let w = width_of(t) + 24;
             if text.is_empty() {
                 // A note that is only a button puts it beside the lock.
                 let w = (w as u32).min(width.saturating_sub(42));
-                Rect::new(x + 36, bottom + 20, w, 32)
+                Rect::new(x + 36, bottom + 20, w, 32 + lift as u32)
             } else {
                 Rect::new(x + width as i32 - w - 6, bottom + 20, w as u32, 32)
             }
@@ -574,16 +557,39 @@ impl ChatScene {
             return;
         };
         s.rounded(note, 12, FIELD);
-        icon(s, "lock", note.x + 16, note.y + 13, 16, DIM);
+        // Centred beside a wrapped button, as the web's note centres it.
+        let lock = note.y + (note.height as i32 - 16) / 2;
+        icon(s, "lock", note.x + 16, lock, 16, DIM);
         let right = button.map_or(note.x + note.width as i32 - 12, |b| b.x - 8);
         label(s, note.x + 42, note.y + 11, right, &text, 14, BODY);
         if let (Some(r), Some((b, t))) = (button, action) {
             let p = &self.social;
             let hot = p.hover.as_ref() == Some(&b) || p.home.focus.as_ref() == Some(&b);
-            friends::button(s, r, t, OVER, hot);
+            let lines = self.composer_off_lines(note.width);
+            if lines.len() > 1 {
+                friends::button(s, r, "", OVER, hot);
+                let top = r.y + (r.height as i32 - NOTE_LINE * lines.len() as i32) / 2;
+                for (i, line) in lines.iter().enumerate() {
+                    let x = r.x + (r.width as i32 - width_of(line)) / 2;
+                    let y = top + NOTE_LINE * i as i32;
+                    label(
+                        s,
+                        x.max(r.x + 12),
+                        y,
+                        r.x + r.width as i32 - 12,
+                        line,
+                        13,
+                        INK,
+                    );
+                }
+            } else {
+                friends::button(s, r, t, OVER, hot);
+            }
         }
     }
 }
+/// The height of a line in a wrapped button label.
+const NOTE_LINE: i32 = 18;
 fn width_of(t: &str) -> i32 {
     width(t, 13) as i32
 }

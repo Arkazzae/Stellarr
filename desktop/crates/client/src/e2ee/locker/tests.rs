@@ -432,7 +432,7 @@ async fn a_restarted_vault_unlocks_with_the_kept_key_and_no_code() {
     let result = vault
         .unlock(&api, &me, &id, &peer, "", Purpose::Active)
         .await;
-    assert_eq!(result, Err(CODE));
+    assert_eq!(result, Err(crate::encryption::NO_KEPT_KEY));
     assert!(vault.active.is_none());
 
     Locker::with(store.clone(), dir.path(), ORIGIN, &me)
@@ -454,7 +454,154 @@ async fn a_restarted_vault_unlocks_with_the_kept_key_and_no_code() {
     let result = vault
         .unlock(&api, &me, &id, &peer, "", Purpose::Active)
         .await;
-    assert_eq!(result, Err(CODE));
+    assert_eq!(result, Err(crate::encryption::NO_KEPT_KEY));
+}
+
+#[tokio::test]
+async fn an_empty_code_without_a_kept_key_says_so_and_spends_no_attempt() {
+    use crate::social::{Op, Secret, run};
+    let f = fixture();
+    let keys = f["keys"].clone();
+    let (me, peer, id) = parties(&keys);
+    let own = &keys["self"]["accountKey"];
+    let account =
+        json!({"accountKey":own,"device":null,"recoveryVersion":2,"backup":{"version":2}});
+    let (api, seen) = serve(keys.clone(), account);
+    let dir = Dir::new();
+    let store = Arc::new(Memory::default());
+    let mut vault = Vault::new(Locker::with(store, dir.path(), ORIGIN, &me).await);
+    let empty = || Secret::new(String::new());
+    for op in [
+        Op::Unlock(id.clone(), peer.clone(), empty()),
+        Op::Rotate(id.clone(), peer.clone(), empty()),
+    ] {
+        let answer = run(&api, op, &mut vault, &me).await;
+        assert!(
+            matches!(answer, Err(crate::encryption::NO_KEPT_KEY)),
+            "{answer:?}"
+        );
+        assert!(vault.active.is_none());
+    }
+    assert!(!seen.lock().unwrap().iter().any(|p| p.contains("/backup")));
+}
+
+#[tokio::test]
+async fn an_epoch_made_for_other_keys_is_replaced_on_unlock_as_the_web_does_on_send() {
+    let f = fixture();
+    let keys = f["keys"].clone();
+    let (me, peer, id) = parties(&keys);
+    let own = &keys["self"]["accountKey"];
+    let (_, enc) = backup_keys(f["code"].as_str().unwrap(), &f["params"]).unwrap();
+    let payload = account_key(&enc, &f["answer"], own).unwrap().payload;
+    let account =
+        json!({"accountKey":own,"device":null,"recoveryVersion":2,"backup":{"version":2}});
+    // A new epoch goes to the server as a POST without a page query.
+    let made = |seen: &Arc<Mutex<Vec<String>>>| {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.ends_with("/encryption/epochs"))
+    };
+    let dir = Dir::new();
+    let store = Arc::new(Memory::default());
+    Locker::with(store.clone(), dir.path(), ORIGIN, &me)
+        .await
+        .keep(own, &payload)
+        .await;
+
+    // The current epoch covers today's keys: it is used as it is.
+    let (api, seen) = serve(keys.clone(), account.clone());
+    let mut vault = Vault::new(Locker::with(store.clone(), dir.path(), ORIGIN, &me).await);
+    assert_eq!(
+        vault
+            .unlock(&api, &me, &id, &peer, "", Purpose::Active)
+            .await,
+        Ok(true)
+    );
+    assert!(!made(&seen));
+
+    // The person signed in on another device since: the epoch no longer
+    // covers every key, so unlocking makes a new one instead of refusing.
+    // The stand-in server does not take it, which ends the unlock here.
+    let mut stale = keys.clone();
+    stale["recipients"].as_array_mut().unwrap().push(
+        json!({"kind":"device","userId":peer,"keyId":crate::new_message_id(),"algorithm":"x25519"}),
+    );
+    let (api, seen) = serve(stale, account);
+    let mut vault = Vault::new(Locker::with(store, dir.path(), ORIGIN, &me).await);
+    assert!(
+        vault
+            .unlock(&api, &me, &id, &peer, "", Purpose::Active)
+            .await
+            .is_err()
+    );
+    assert!(made(&seen));
+    assert!(vault.active.is_none());
+}
+
+#[tokio::test]
+async fn a_new_peer_key_confirmed_again_gets_a_new_epoch_on_unlock() {
+    let f = fixture();
+    let mut keys = f["keys"].clone();
+    let (me, peer, id) = parties(&keys);
+    let own = keys["self"]["accountKey"].clone();
+    let (_, enc) = backup_keys(f["code"].as_str().unwrap(), &f["params"]).unwrap();
+    let payload = account_key(&enc, &f["answer"], &own).unwrap().payload;
+    let account =
+        json!({"accountKey":own,"device":null,"recoveryVersion":2,"backup":{"version":2}});
+    let dir = Dir::new();
+    let store = Arc::new(Memory::default());
+    let earlier_pin = setup::safety(&keys).unwrap();
+    {
+        let mut earlier = Locker::with(store.clone(), dir.path(), ORIGIN, &me).await;
+        earlier.keep(&own, &payload).await;
+        earlier.trust.verify(&peer, &earlier_pin);
+    }
+    // The person made new account keys: the directory names the new key,
+    // while the current epoch was made for the one confirmed before.
+    let (renewed, _) = identity();
+    keys["peer"]["accountKey"] = renewed.clone();
+    for r in keys["recipients"].as_array_mut().unwrap() {
+        if r["kind"] == "account" && r["userId"] == peer.as_str() {
+            r["keyId"] = renewed["keyId"].clone();
+        }
+    }
+    let pin = setup::safety(&keys).unwrap();
+    assert_ne!(pin, earlier_pin);
+    let (api, seen) = serve(keys, account);
+    let mut vault = Vault::new(Locker::with(store, dir.path(), ORIGIN, &me).await);
+    assert_eq!(
+        vault
+            .unlock(&api, &me, &id, &peer, "", Purpose::Active)
+            .await,
+        Err(CHANGED)
+    );
+    // Confirming the new code is taken as the web takes it, and the next
+    // unlock makes an epoch for the new key instead of refusing the old one.
+    // The stand-in server does not take it, which ends the unlock here.
+    assert_eq!(
+        vault.review(&api, &me, &id, &peer, Some(&pin)).await,
+        Ok(pin)
+    );
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.ends_with("/encryption/epochs"))
+    );
+    assert!(
+        vault
+            .unlock(&api, &me, &id, &peer, "", Purpose::Active)
+            .await
+            .is_err()
+    );
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.ends_with("/encryption/epochs"))
+    );
 }
 
 #[tokio::test]

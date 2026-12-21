@@ -8,6 +8,8 @@ A lost hub connection clears current and historical message keys, interrupts dir
 
 On reconnect, desktop reads the account again if it was in use and refreshes the open conversation's protection state. The hub does not replay missed epochs. Unlock again with the current recovery code. A conversation that was protected before disconnect stays blocked for plaintext sending until explicit confirmation.
 
+A device signed in or removed on either side, or a new account key, leaves the conversation key short of the keys the server now lists. Unlocking then makes a new conversation key for exactly those keys, as web does before its next message, unless the safety code changed or was reported as different. A key made elsewhere in the meantime makes that unlock fail; unlock again to open the newer key. Messages sent before stay readable under the earlier keys.
+
 ## Keys kept on this device
 
 After the recovery code opens the account backup, or after setup or a backup change, desktop keeps the validated backup payload on this device. An encryption device key registered by a backup change is kept the same way. Entering the recovery code again always opens the server backup and replaces the kept copy.

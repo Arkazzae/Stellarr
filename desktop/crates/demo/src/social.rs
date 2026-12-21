@@ -13,13 +13,9 @@ mod profile;
 mod room;
 use super::*;
 use home::{Home, Tab};
-use stellarr_client::encryption::{Backup, Verification};
+use stellarr_client::encryption::{Backup, NO_KEPT_KEY, Verification};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
 use view::label;
-
-/// The core's refusal of an unlock without a code when this device keeps no
-/// account key.
-const NO_KEPT_KEY: &str = "Wpisz kod odzyskiwania.";
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -35,7 +31,6 @@ pub(super) struct Panel {
     field: Draft,
     unlocked: bool,
     history: bool,
-    rotate: bool,
     files: Vec<std::path::PathBuf>,
     security: Option<Security>,
     /// What this device keeps about each person's safety code, as the core
@@ -122,7 +117,6 @@ enum Button {
     Cancel,
     Time,
     Item(usize),
-    Rotate,
     Confirm,
     Refresh,
     Submit,
@@ -700,7 +694,6 @@ impl ChatScene {
                 p.files.clear();
                 p.unlocked = false;
                 p.history = false;
-                p.rotate = false;
                 p.kept = None;
                 p.changed = false;
                 p.extra = Default::default();
@@ -902,7 +895,6 @@ impl ChatScene {
                     p.history = false;
                     p.changed = false;
                     p.security = None;
-                    p.rotate = false;
                     p.scroll = 0;
                     let mark = page
                         .messages
@@ -932,7 +924,6 @@ impl ChatScene {
                 p.unlocked = false;
                 p.history = false;
                 p.security = None;
-                p.rotate = false;
                 p.kept = None;
                 p.changed = false;
                 p.list = list;
@@ -954,7 +945,6 @@ impl ChatScene {
                 p.unlocked = false;
                 p.history = false;
                 p.security = None;
-                p.rotate = false;
                 p.kept = None;
                 p.changed = false;
                 p.field = Draft::default();
@@ -1020,7 +1010,8 @@ impl ChatScene {
         let lift = if self.dm_composing() {
             self.dm_row(x, w).frame.height as i32 - 42 + self.dm_waiting_reserve()
         } else {
-            0
+            // A note whose button label wraps.
+            self.composer_off_lift(w)
         };
         BoxArea {
             x,
@@ -1572,36 +1563,6 @@ impl ChatScene {
                 self.camera_pill();
                 return;
             }
-            // An unlocked conversation gets its new key at once, with the
-            // key kept here or the recovery code.
-            Button::Rotate if p.unlocked => {
-                if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
-                    p.notice = tr!(
-                        "Zakończ połączenie przed zmianą.",
-                        "End the call before switching.",
-                        "Vor dem Wechsel auflegen."
-                    );
-                    return;
-                }
-                if !p.field.body.is_empty() || !p.files.is_empty() {
-                    p.notice = tr!(
-                        "Najpierw wyczyść szkic.",
-                        "Clear the draft first.",
-                        "Erst den Entwurf löschen."
-                    );
-                    return;
-                }
-                // The core locks the keys first: what they opened goes.
-                p.rotate = true;
-                p.unlocked = false;
-                p.seal_page();
-                self.unlock_kept(Kept::Ask);
-                return;
-            }
-            Button::Rotate => {
-                p.rotate = !p.rotate;
-                return;
-            }
 
             Button::Back if p.confirm.is_some() => {
                 p.confirm = None;
@@ -1676,11 +1637,7 @@ impl ChatScene {
                     }
                     Some(Security::Unlock) if !value.reveal().is_empty() => {
                         let Some(c) = p.current() else { return };
-                        (if p.rotate { Op::Rotate } else { Op::Unlock })(
-                            c.id.clone(),
-                            c.peer.id.clone(),
-                            value,
-                        )
+                        Op::Unlock(c.id.clone(), c.peer.id.clone(), value)
                     }
                     Some(Security::Renew) if !value.reveal().is_empty() => Op::RenewBackup(value),
                     Some(Security::Password(ticket)) => Op::ReplaceBackup(ticket.clone(), value),
@@ -1871,12 +1828,6 @@ impl ChatScene {
                 && let Some(file) = &filename
             {
                 file
-            } else if p.rotate && p.notice.is_empty() {
-                tr!(
-                    "Nowy klucz rozmowy · wpisz kod odzyskiwania",
-                    "New chat key · enter recovery code",
-                    "Neuer Schlüssel · Wiederherstellungscode eingeben"
-                )
             } else if p.security.is_none()
                 && p.notice.is_empty()
                 && !p.history
@@ -2118,11 +2069,7 @@ impl ChatScene {
             return;
         };
         // An empty code is the core's way of saying "the kept key".
-        let op = (if p.rotate { Op::Rotate } else { Op::Unlock })(
-            c.id.clone(),
-            c.peer.id.clone(),
-            Secret::new(String::new()),
-        );
+        let op = Op::Unlock(c.id.clone(), c.peer.id.clone(), Secret::new(String::new()));
         if !p.keyless && self.quietly(op) {
             self.social.kept = Some(why);
         } else if why == Kept::Ask {
@@ -2156,7 +2103,6 @@ impl ChatScene {
         if msg == stellarr_client::encryption::CODE_CHANGED {
             // The code is compared before any key opens it.
             p.changed = true;
-            p.rotate = false;
             p.notice = language::worker_message(msg);
         } else if why == Kept::Ask {
             // The card asks for the code, with any other refusal in it.

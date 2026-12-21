@@ -85,12 +85,6 @@ impl Panel {
                 card.title = web!("e2ee.unlock.title").into();
                 card.detail = if pin {
                     web!("e2ee.migrate.unlock")
-                } else if self.rotate {
-                    tr!(
-                        "Kod odzyskiwania odblokuje rozmowę nowym kluczem.",
-                        "The recovery code unlocks the chat with a new key.",
-                        "Der Wiederherstellungscode entsperrt den Chat mit neuem Schlüssel."
-                    )
                 } else {
                     web!("e2ee.unlock.detail")
                 }
@@ -709,20 +703,12 @@ mod tests {
             Some(Action::Social(Op::Verification("maja".into()))),
             "unlocking only looks up the safety code"
         );
-        // Escape drops what was typed; a new key goes through the same card.
-        let mut rotate = locked(960, 640);
-        rotate.social.rotate = true;
-        press(&mut rotate, Button::Unlock);
-        rotate.event(Event::Text("typed".into()), 0);
-        rotate.event(Event::Key(Key::Escape), 0);
-        assert!(rotate.social.security.is_none() && rotate.social.field.body.is_empty());
-        press(&mut rotate, Button::Unlock);
-        rotate.event(Event::Text("code".into()), 0);
-        press(&mut rotate, Button::Submit);
-        assert!(matches!(
-            rotate.take_action(),
-            Some(Action::Social(Op::Rotate(..)))
-        ));
+        // Escape drops what was typed.
+        let mut again = locked(960, 640);
+        press(&mut again, Button::Unlock);
+        again.event(Event::Text("typed".into()), 0);
+        again.event(Event::Key(Key::Escape), 0);
+        assert!(again.social.security.is_none() && again.social.field.body.is_empty());
     }
 
     #[test]
@@ -951,44 +937,24 @@ mod tests {
     }
 
     #[test]
-    fn an_unlocked_chat_gets_a_new_key_with_the_kept_one() {
-        let mut scene = kept(1440, 900);
-        assert!(tried(&mut scene));
-        scene.social_result(View::Unlocked("dm".into(), page(true)));
-        scene.take_action();
-        assert!(
+    fn no_conversation_key_is_made_by_hand_as_on_web() {
+        // The core makes a new key when the current one no longer covers
+        // today's keys, as the web does before it sends; the profile only
+        // switches encryption and compares the code, locked or not.
+        let only = |scene: &ChatScene| {
+            let compare = scene.social.compare_button(scene.social.current().unwrap());
             scene
                 .encryption_rows()
                 .iter()
-                .any(|r| r.button == Button::Rotate)
-        );
-        press(&mut scene, Button::Rotate);
-        assert!(matches!(
-            scene.take_action(),
-            Some(Action::Social(Op::Rotate(_, _, code))) if code.reveal().is_empty()
-        ));
-        // The keys are locked while it runs; what they opened is gone.
-        let (_, sealed) = scene.social.conversation.as_ref().unwrap();
-        assert!(sealed.messages.iter().all(|m| !m.decrypted));
-        assert_eq!(scene.composer_off().unwrap().0, web!("e2ee.unlock.working"));
-        scene.social_result(View::Unlocked("dm".into(), page(true)));
-        assert!(scene.social.editable() && !scene.social.rotate);
-        // Without a kept key the card asks for the code for the new key.
+                .all(|r| r.button == Button::Disable || Some(&r.button) == compare.as_ref())
+        };
         let mut scene = kept(1440, 900);
         assert!(tried(&mut scene));
+        assert!(only(&scene));
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         scene.take_action();
-        press(&mut scene, Button::Rotate);
-        scene.take_action();
-        scene.social_result(View::Error(NO_KEPT_KEY));
-        assert!(matches!(scene.social.security, Some(Security::Unlock)));
-        scene.take_action();
-        scene.event(Event::Text("CODE".into()), 0);
-        scene.event(Event::Key(Key::Enter), 0);
-        assert!(matches!(
-            scene.take_action(),
-            Some(Action::Social(Op::Rotate(_, _, code))) if code.reveal() == "CODE"
-        ));
+        assert!(scene.social.editable() && only(&scene));
+        assert!(only(&locked(1440, 900)));
     }
 
     #[test]
@@ -1003,6 +969,36 @@ mod tests {
         scene.social_result(View::Unlocked("dm".into(), page(true)));
         let voice = scene.voice.as_ref().unwrap();
         assert!(voice.direct() == Some("dm") && voice.encrypted());
+    }
+
+    #[test]
+    fn the_changed_code_button_wraps_in_a_narrow_window_as_on_web() {
+        use crate::language::{Locale, sign_in};
+        for locale in [Locale::Pl, Locale::En, Locale::De] {
+            sign_in(locale);
+            let mut scene = kept(320, 640);
+            assert!(tried(&mut scene));
+            scene.social_result(View::History("dm".into(), page(true)));
+            let (text, action) = scene.composer_off().unwrap();
+            let (_, label) = action.unwrap();
+            assert!(text.is_empty());
+            let (note, button) = scene.composer_off_layout().unwrap();
+            let r = button.unwrap();
+            let lines = scene.composer_off_lines(note.width);
+            // No word is lost and every line fits inside the button.
+            assert_eq!(lines.join(" "), label, "{locale:?}");
+            assert!(
+                lines.iter().all(|l| width(l, 13) + 24 <= r.width),
+                "{locale:?} {lines:?}"
+            );
+            assert!(locale != Locale::Pl || lines.len() > 1, "{lines:?}");
+            // The taller note keeps its button and stays in the window.
+            let (end, bottom) = (r.y + r.height as i32, note.y + note.height as i32);
+            assert!(r.y > note.y && end < bottom && bottom <= 640);
+            assert!(scene.social_area().bottom < note.y);
+            paint(&scene);
+        }
+        sign_in(Locale::Pl);
     }
 
     #[test]
@@ -1023,7 +1019,7 @@ mod tests {
             Some(Action::Social(Op::Verification("maja".into())))
         );
         // The note is one button that compares; the rows say the code
-        // changed and offer no new key; a call only says why it waits.
+        // changed; a call only says why it waits.
         let review = Button::Run(Op::Review("dm".into(), "maja".into(), None));
         let (text, action) = scene.composer_off().unwrap();
         assert!(text.is_empty());
@@ -1033,7 +1029,6 @@ mod tests {
             rows.iter()
                 .any(|r| r.button == review && r.tone == notices::WARN)
         );
-        assert!(!rows.iter().any(|r| r.button == Button::Rotate));
         assert!(scene.call_locked());
         paint(&scene);
         press(&mut scene, review.clone());
