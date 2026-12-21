@@ -743,6 +743,28 @@ impl ChatScene {
     }
     /// The options of a picked value, on a card over the sheet.
     pub(super) fn pick(&mut self, slot: usize) {
+        if slot == panes::HOOK_ROOM {
+            let Some(h) = &self.sheet.hooks else { return };
+            let current = self.sheet.hook_room;
+            self.sheet.choices = h
+                .rooms
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let mark = if i == current { "✓  " } else { "" };
+                    (format!("{mark}#{}", r.name), i.to_string())
+                })
+                .collect();
+            self.sheet.confirm = Some(Confirm {
+                title: web!("srv.webhooks.channel").into(),
+                detail: String::new(),
+                button: String::new(),
+                act: Act::Number(slot),
+                typed: None,
+                field: Draft::default(),
+            });
+            return;
+        }
         let (title, options): (&str, Vec<(String, u32)>) = match slot {
             0 => (
                 web!("channel.slowMode"),
@@ -776,6 +798,12 @@ impl ChatScene {
     }
     /// Sets a picked value from its card.
     pub(super) fn picked(&mut self, slot: usize, value: &str) {
+        if slot == panes::HOOK_ROOM {
+            if let Ok(i) = value.parse() {
+                self.sheet.hook_room = i;
+            }
+            return;
+        }
         if let (Some(n), Some(at)) = (value.parse().ok(), self.sheet.form.numbers.get_mut(slot)) {
             *at = n;
             self.sheet.saved = false;

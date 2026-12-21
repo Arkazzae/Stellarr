@@ -11,6 +11,6 @@ Na kanale tekstowym otwórz **Ustawienia → Polecenia botów**. Wybierz polecen
 
 ## Webhooki przychodzące
 
-W **Ustawienia → Właściciel · boty i webhooki → Webhooki przychodzące** wybierz kanał tekstowy i nazwę. Po utworzeniu lub wymianie adresu możesz skopiować go tylko raz. Zamknięcie okna kończy dostęp. Każdy posiadacz adresu może publikować na tym kanale. Przekaż go wyłącznie zaufanej usłudze i wyczyść historię schowka. Podczas udostępniania ekranu w aplikacji kopiowanie jest zablokowane.
+W **Ustawienia serwera → Integracje → Webhooki**, w części **Nowy webhook**, wpisz nazwę, wybierz kanał tekstowy i wybierz **Utwórz webhook**. Po utworzeniu lub wymianie adresu karta pokazuje go z ukrytą końcówką. Tylko wtedy możesz go skopiować. Zamknięcie karty lub przejście do innego panelu kończy dostęp. Każdy posiadacz adresu może publikować na tym kanale. Przekaż go wyłącznie zaufanej usłudze i wyczyść historię schowka. Podczas udostępniania ekranu w aplikacji kopiowanie jest zablokowane.
 
-Jeśli adres zaginął lub wyciekł, wybierz **Wymień adres…** i zaktualizuj integrację. Potwierdzenie wymiany lub usunięcia unieważnia stary adres.
+Jeśli adres zaginął lub wyciekł, wybierz **Wymień adres** i zaktualizuj integrację. Potwierdzenie wymiany lub usunięcia unieważnia stary adres.

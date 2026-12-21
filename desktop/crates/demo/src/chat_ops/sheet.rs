@@ -17,8 +17,10 @@ use stellarr_client::chat_ops::admin::{
     assets::{self, Action as Assets, Emoji, Image},
     notices::{Edit as Notice, Source},
     ownership::{self, Change as Handover, ServerKey},
+    webhooks::{self, Hook},
 };
 use stellarr_client::chat_ops::moderation::{Ban, Invite, View as Moderated};
+use stellarr_client::social::Secret;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Pane {
@@ -152,6 +154,27 @@ impl Pane {
             Self::Access => "shield",
         }
     }
+}
+
+/// Inputs at and above this index are a pane's own fields, such as a new
+/// webhook's name. They are not a draft: leaving the pane drops them and
+/// they never hold the save bar.
+pub(super) const LOOSE: usize = 100;
+
+/// The owner's webhooks, their limit and the text channels they post to.
+pub(super) struct HookList {
+    list: Vec<Hook>,
+    enabled: bool,
+    limit: usize,
+    rooms: Vec<stellarr_client::chat_ops::admin::Room>,
+}
+/// An address the server said once. It lives here until the card closes or
+/// the pane changes.
+pub(super) struct Issued {
+    hook: Hook,
+    secret: Secret,
+    rotated: bool,
+    copied: bool,
 }
 
 /// What a request in flight was for. The worker answers chat operations in
@@ -306,8 +329,25 @@ pub(crate) struct Sheet {
     /// The people the server can be handed to, read when the transfer card
     /// opens.
     heirs: Option<(ServerKey, Vec<ownership::Member>)>,
+    /// The pane's own fields, from `LOOSE` up.
+    loose: Vec<Draft>,
+    hooks: Option<HookList>,
+    issued: Option<Issued>,
+    /// The webhook renamed in its row.
+    renaming: Option<String>,
+    /// The text channel a new webhook posts to, as an index into the rooms.
+    hook_room: usize,
 }
 impl Sheet {
+    /// The draft behind an input: the pane's own fields from `LOOSE` up,
+    /// the form below.
+    fn field(&self, i: usize) -> Option<&Draft> {
+        if i >= LOOSE {
+            self.loose.get(i - LOOSE)
+        } else {
+            self.form.fields.get(i)
+        }
+    }
     fn waits(&self) -> impl Iterator<Item = Wait> + '_ {
         self.queue
             .iter()
@@ -499,6 +539,10 @@ impl ChatScene {
             return;
         }
         let (wait, op) = match s.pane {
+            Pane::Webhooks if s.hooks.is_none() => (
+                Wait::List(Pane::Webhooks),
+                Op::Admin(Request::Webhooks(webhooks::Action::List)),
+            ),
             Invites if s.invites.is_none() => (Wait::List(Invites), Op::Moderate(Task::Invites)),
             Bans if s.bans.is_none() => (Wait::List(Bans), Op::Moderate(Task::Bans)),
             Audit if s.audit.is_none() => (
@@ -583,6 +627,10 @@ impl ChatScene {
             c.sheet.saved = false;
             c.sheet.confirm = None;
             c.sheet.picking = None;
+            // A pane's own fields and a shown address go with it.
+            c.sheet.loose.clear();
+            c.sheet.issued = None;
+            c.sheet.renaming = None;
             c.enter_pane();
         })
     }
@@ -622,12 +670,7 @@ impl ChatScene {
             self.notice(message);
             return;
         };
-        let s = &mut self.sheet;
-        s.pane = *first;
-        s.role = None;
-        s.confirm = None;
-        s.scroll = 0;
-        s.error = if s.form.dirty() {
+        let error = if self.sheet.form.dirty() {
             tr!(
                 "Twoje uprawnienia się zmieniły. Niezapisane zmiany odrzucono.",
                 "Your permissions changed. Unsaved changes were discarded.",
@@ -639,10 +682,69 @@ impl ChatScene {
                 "Your permissions changed.",
                 "Deine Rechte haben sich geändert."
             )
+        };
+        // The draft goes first, so the move is not held for it; the rest of
+        // the pane goes as when it is left by hand, a shown address with it.
+        self.sheet.form = Form::default();
+        self.select_pane(*first);
+        self.sheet.error = error.into();
+    }
+    /// Reads the webhooks again, keeping the list on screen meanwhile.
+    fn refresh_hooks(&mut self) {
+        let wait = Wait::List(Pane::Webhooks);
+        if !self.sheet.waiting(wait) {
+            self.sheet_send(wait, Op::Admin(Request::Webhooks(webhooks::Action::List)));
         }
-        .into();
-        s.form = Form::default();
-        self.enter_pane();
+    }
+    fn hooks_read(&mut self, view: webhooks::View) {
+        let s = &mut self.sheet;
+        match view {
+            webhooks::View::List(listing, rooms) => {
+                if let Some(id) = &s.renaming
+                    && !listing.webhooks.iter().any(|h| &h.id == id)
+                {
+                    s.renaming = None;
+                }
+                if s.issued
+                    .as_ref()
+                    .is_some_and(|i| !listing.webhooks.iter().any(|h| h.id == i.hook.id))
+                {
+                    s.issued = None;
+                }
+                s.hook_room = s.hook_room.min(rooms.len().saturating_sub(1));
+                s.hooks = Some(HookList {
+                    list: listing.webhooks,
+                    enabled: listing.enabled,
+                    limit: listing.limit,
+                    rooms,
+                });
+            }
+            webhooks::View::Issued(hook, secret) => {
+                let mut rotated = false;
+                if let Some(h) = &mut s.hooks {
+                    match h.list.iter_mut().find(|x| x.id == hook.id) {
+                        Some(x) => {
+                            *x = hook.clone();
+                            rotated = true;
+                        }
+                        None => h.list.push(hook.clone()),
+                    }
+                }
+                if !rotated && let Some(d) = s.loose.get_mut(0) {
+                    *d = Draft::default();
+                }
+                s.issued = Some(Issued {
+                    hook,
+                    secret,
+                    rotated,
+                    copied: false,
+                });
+            }
+            webhooks::View::Saved => {
+                s.renaming = None;
+                self.refresh_hooks();
+            }
+        }
     }
     /// Reads everything again. Lists stay on screen until the answer.
     fn reload_sheet(&mut self) {
@@ -670,8 +772,12 @@ impl ChatScene {
                     // Undo what was shown early. A role deleted elsewhere
                     // also answers with an error; the reload closes its editor.
                     self.reload_sheet();
+                    if self.sheet.pane == Pane::Webhooks {
+                        self.refresh_hooks();
+                    }
                 }
             }
+            (_, ResultView::Admin(Panel::Webhooks(view))) => self.hooks_read(view),
             (_, ResultView::Admin(Panel::Sheet(mut context))) => {
                 let editing = s.role.clone();
                 s.invites = context.invites.take();

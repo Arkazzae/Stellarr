@@ -1,5 +1,5 @@
 use super::*;
-use panes::Block;
+use panes::{Block, Control};
 use stellarr_client::chat_ops::admin::Server;
 use stellarr_client::from_json;
 
@@ -80,8 +80,71 @@ fn opened(w: u32, h: u32, perms: &[&str], me: &str, pane: Pane) -> ChatScene {
         Some(Action::Chat(0, Op::Admin(Request::Sheet)))
     ));
     s.chat_result(0, ResultView::Admin(Panel::Sheet(full(perms))));
+    // The owner's panes read their own list next.
+    if s.sheet.pane == Pane::Webhooks {
+        assert!(matches!(
+            s.take_action(),
+            Some(Action::Chat(
+                0,
+                Op::Admin(Request::Webhooks(webhooks::Action::List))
+            ))
+        ));
+        s.chat_result(0, hooks_listed(1));
+    }
     assert!(s.take_action().is_none());
     s
+}
+const HOOK_URL: &str = "https://stellarr.test/api/webhooks/h2/sekretny-token";
+fn hook(id: &str, name: &str) -> Hook {
+    from_json(&format!(
+        r#"{{"id":"{id}","name":"{name}","channelId":"c1","createdAt":"2026-12-01T10:00:00Z","rotatedAt":null}}"#
+    ))
+}
+fn hooks_listed(n: usize) -> ResultView {
+    let hooks: Vec<_> = [("h1", "Testy"), ("h2", "Deploy")][..n]
+        .iter()
+        .map(|(id, name)| {
+            format!(
+                r#"{{"id":"{id}","name":"{name}","channelId":"c1","createdAt":"2026-12-01T10:00:00Z","rotatedAt":null}}"#
+            )
+        })
+        .collect();
+    ResultView::Admin(Panel::Webhooks(webhooks::View::List(
+        from_json(&format!(
+            r#"{{"webhooks":[{}],"enabled":true,"limit":2}}"#,
+            hooks.join(",")
+        )),
+        vec![full(ADMIN).menu.channels[0].clone()],
+    )))
+}
+/// Everything the pane says, to check what is and is not on screen.
+fn shown(s: &ChatScene) -> String {
+    let mut out = String::new();
+    for b in s.blocks() {
+        match b {
+            Block::Section(t) | Block::Note(t) | Block::Alert(t) => out += &t,
+            Block::Row(t, d, c) => {
+                out += &t;
+                out += &d;
+                if let Control::Value(v) | Control::Choice(_, v) = c {
+                    out += &v
+                }
+            }
+            Block::Item { title, detail, .. } => {
+                out += &title;
+                out += &detail
+            }
+            _ => {}
+        }
+        out.push('\n');
+    }
+    out
+}
+fn hook_sent(s: &mut ChatScene) -> Option<webhooks::Action> {
+    match s.take_action() {
+        Some(Action::Chat(0, Op::Admin(Request::Webhooks(a)))) => Some(a),
+        _ => None,
+    }
 }
 /// Scrolls a target into view the way a person would, then clicks it.
 fn click(s: &mut ChatScene, hit: Hit) {
@@ -465,16 +528,19 @@ fn invites_and_emoji_writes() {
 
 #[test]
 fn list_dialog_over_the_sheet_returns_to_it() {
-    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Webhooks);
-    press(&mut s, |a| matches!(a, Act::Webhooks));
-    assert!(s.tools.is_open() && s.tools.busy);
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Invites);
+    press(&mut s, |a| matches!(a, Act::Friends(_)));
     assert!(matches!(
         s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Webhooks(_))))
+        Some(Action::Chat(0, Op::Moderate(Task::InviteFriends(id)))) if id == "i1"
     ));
-    // "Back to settings" in the list dialog lands on the sheet again.
-    let menu = full(ADMIN).menu;
-    s.chat_result(0, ResultView::Admin(Panel::Menu(menu)));
+    s.chat_result(
+        0,
+        ResultView::Moderated(Moderated::Friends("i1".into(), "Ognisko".into(), vec![])),
+    );
+    assert!(s.tools.is_open());
+    // Closing the list lands on the sheet again, read afresh.
+    s.event(Event::Key(Key::Escape), 0);
     assert!(!s.tools.is_open());
     assert!(s.sheet.open);
     s.event(Event::Move(2, 2), 0);
@@ -1282,4 +1348,190 @@ fn transfer_picks_someone_who_is_still_there() {
         ResultView::Admin(Panel::Ownership(ownership::View::Review(empty))),
     );
     assert!(s.sheet.confirm.is_none() && !s.sheet.error.is_empty());
+}
+
+#[test]
+fn webhooks_issue_an_address_once_and_edit_in_place() {
+    // Integrations are the owner's.
+    let s = opened(1280, 800, ADMIN, "me", Pane::Overview);
+    assert!(!s.pane_offered(Pane::Webhooks));
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    click(&mut s, Hit::Nav(Pane::Webhooks));
+    assert!(shown(&s).contains(web!("srv.webhooks.loading")));
+    assert_eq!(hook_sent(&mut s), Some(webhooks::Action::List));
+    s.chat_result(0, hooks_listed(1));
+    assert!(shown(&s).contains("Testy") && shown(&s).contains("#ogólny"));
+
+    // A new webhook: its name is checked here first.
+    typed(&mut s, Hit::Field(LOOSE), &"x".repeat(65));
+    assert_eq!(s.sheet.field(LOOSE).unwrap().body.len(), 64);
+    typed(&mut s, Hit::Field(LOOSE), "  ");
+    press(&mut s, |a| *a == Act::CreateHook);
+    assert!(!s.sheet.error.is_empty());
+    assert!(s.take_action().is_none());
+    typed(&mut s, Hit::Field(LOOSE), "Deploy");
+    assert!(!s.sheet.dirty(), "no save bar for a pane's own fields");
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        hook_sent(&mut s),
+        Some(webhooks::Action::Create("c1".into(), "Deploy".into()))
+    );
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Webhooks(webhooks::View::Issued(
+            hook("h2", "Deploy"),
+            Secret::new(HOOK_URL.into()),
+        ))),
+    );
+    let text = shown(&s);
+    assert!(text.contains("Deploy") && text.contains("api/webhooks/h2/"));
+    assert!(!text.contains("sekretny"), "the secret is never drawn");
+    assert!(s.sheet.field(LOOSE).unwrap().body.is_empty());
+    // At the limit the form gives way to a note.
+    assert!(
+        !s.blocks()
+            .iter()
+            .any(|b| matches!(b, Block::Row(_, _, Control::Input(i, _)) if *i == LOOSE))
+    );
+    press(&mut s, |a| *a == Act::CopyHook);
+    assert_eq!(s.take_action(), Some(Action::Copy(HOOK_URL.into())));
+    assert!(shown(&s).contains(web!("invite.copied")) || s.blocks().iter().any(|b| matches!(b, Block::Head(v) if v.iter().any(|x| x.label == web!("invite.copied")))));
+    press(&mut s, |a| *a == Act::CloseIssued);
+    assert!(s.sheet.issued.is_none());
+
+    // Renamed in its row.
+    press(&mut s, |a| *a == Act::RenameHook("h1".into()));
+    assert_eq!(s.sheet.focus, Some(Hit::Field(LOOSE + 1)));
+    s.event(Event::Key(Key::SelectAll), 0);
+    s.event(Event::Text("CI".into()), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        hook_sent(&mut s),
+        Some(webhooks::Action::Rename(h, name)) if h.id == "h1" && name == "CI"
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Webhooks(webhooks::View::Saved)));
+    assert!(s.sheet.renaming.is_none());
+    assert_eq!(hook_sent(&mut s), Some(webhooks::Action::List));
+    s.chat_result(0, hooks_listed(2));
+
+    // Rotating asks first and shows the new address the same way.
+    press(&mut s, |a| *a == Act::RotateHook("h1".into()));
+    assert!(s.take_action().is_none());
+    click(&mut s, Hit::Yes);
+    assert!(matches!(hook_sent(&mut s), Some(webhooks::Action::Rotate(h)) if h.id == "h1"));
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Webhooks(webhooks::View::Issued(
+            hook("h1", "Testy"),
+            Secret::new(HOOK_URL.replace("h2", "h1")),
+        ))),
+    );
+    assert!(s.sheet.issued.as_ref().unwrap().rotated);
+    // Deleting it drops its address from the screen at once.
+    press(&mut s, |a| *a == Act::DeleteHook("h1".into()));
+    click(&mut s, Hit::Yes);
+    assert!(s.sheet.issued.is_none());
+    assert!(!shown(&s).contains("Testy"));
+    assert!(matches!(hook_sent(&mut s), Some(webhooks::Action::Delete(h)) if h.id == "h1"));
+
+    // A webhook deleted elsewhere: the API refuses, the sheet says so and
+    // reads the list again.
+    s.chat_result(0, ResultView::Error("Webhook zmienił się. Odśwież listę."));
+    assert!(!s.sheet.error.is_empty());
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    assert_eq!(hook_sent(&mut s), Some(webhooks::Action::List));
+    s.chat_result(0, hooks_listed(1));
+    assert!(shown(&s).contains("Testy"));
+
+    // Leaving the pane drops what was typed and any address shown.
+    typed(&mut s, Hit::Field(LOOSE), "Nowy");
+    click(&mut s, Hit::Nav(Pane::Overview));
+    assert!(s.sheet.loose.is_empty() && s.sheet.issued.is_none());
+}
+
+/// The sheet as read after Ola handed the server to Kuba elsewhere.
+fn handed_to_kuba() -> Box<Context> {
+    let mut c = full(ADMIN);
+    for m in &mut c.members {
+        let role = match m.user.id.as_str() {
+            "owner" => "r-member",
+            "kuba" => "r-owner",
+            _ => continue,
+        };
+        m.role_id = role.into();
+        m.role_ids = vec![role.into()];
+    }
+    c
+}
+
+#[test]
+fn ownership_moved_elsewhere_drops_a_shown_address() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Webhooks);
+    typed(&mut s, Hit::Field(LOOSE), "Deploy");
+    press(&mut s, |a| *a == Act::CreateHook);
+    assert!(hook_sent(&mut s).is_some());
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Webhooks(webhooks::View::Issued(
+            hook("h2", "Deploy"),
+            Secret::new(HOOK_URL.into()),
+        ))),
+    );
+    assert!(s.sheet.issued.is_some());
+    // The next read of the sheet names Kuba as the owner.
+    s.reload_sheet();
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(handed_to_kuba())));
+    assert!(!s.pane_offered(Pane::Webhooks));
+    assert_eq!(s.sheet.pane, Pane::Overview);
+    assert!(s.sheet.issued.is_none() && !s.sheet.error.is_empty());
+    assert!(!shown(&s).contains("api/webhooks/h2/"));
+}
+
+#[test]
+fn webhooks_channel_is_picked_from_text_channels() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Webhooks);
+    let two = ResultView::Admin(Panel::Webhooks(webhooks::View::List(
+        from_json(r#"{"webhooks":[],"enabled":true,"limit":5}"#),
+        from_json(
+            r#"[{"id":"c1","name":"ogólny","topic":"","kind":"text"},
+                {"id":"c3","name":"ogłoszenia","topic":"","kind":"text"}]"#,
+        ),
+    )));
+    s.sheet_act(Act::Webhooks);
+    s.take_action();
+    s.chat_result(0, two);
+    click(&mut s, Hit::Act(Act::Pick(panes::HOOK_ROOM)));
+    assert_eq!(s.card_choices().len(), 2);
+    click(&mut s, Hit::Choice(1));
+    assert!(shown(&s).contains("#ogłoszenia"));
+    typed(&mut s, Hit::Field(LOOSE), "Ogłoszenia");
+    press(&mut s, |a| *a == Act::CreateHook);
+    assert_eq!(
+        hook_sent(&mut s),
+        Some(webhooks::Action::Create("c3".into(), "Ogłoszenia".into()))
+    );
+    // Off on the instance: a note, no form.
+    let off = ResultView::Admin(Panel::Webhooks(webhooks::View::List(
+        from_json(r#"{"webhooks":[],"enabled":false,"limit":5}"#),
+        vec![],
+    )));
+    s.chat_result(0, ResultView::Error("x"));
+    s.take_action();
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
+    s.take_action();
+    s.chat_result(0, off);
+    assert!(shown(&s).contains(web!("srv.webhooks.off")));
+    assert!(
+        !s.blocks()
+            .iter()
+            .any(|b| matches!(b, Block::Row(_, _, Control::Input(..))))
+    );
 }

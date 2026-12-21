@@ -863,8 +863,9 @@ impl ChatScene {
                     }
                     Paint::Field(r, i, area, hint) => {
                         let on = focus == Some(&Hit::Field(*i));
-                        let body = sheet.form.fields.get(*i).map_or("", |d| d.body.as_str());
-                        let caret = sheet.form.fields.get(*i).map_or(0, |d| d.caret);
+                        let draft = sheet.field(*i);
+                        let body = draft.map_or("", |d| d.body.as_str());
+                        let caret = draft.map_or(0, |d| d.caret);
                         field(s, *r, body, caret, on, *area, hint);
                     }
                     Paint::Search(r) => {
@@ -1165,6 +1166,8 @@ impl ChatScene {
                                 | Act::DeleteChannel(_)
                                 | Act::DeleteSection(_)
                                 | Act::DeleteServer
+                                | Act::RotateHook(_)
+                                | Act::DeleteHook(_)
                         );
                     let bg = if yes {
                         if danger { c[12] } else { c[7] }
@@ -1352,6 +1355,13 @@ impl ChatScene {
             Event::Key(Key::Escape) => self.sheet_close_requested(),
             Event::Key(Key::Enter | Key::Submit) => match self.sheet.focus.clone() {
                 Some(Hit::Field(i)) if self.sheet_area(i) => self.sheet_text("\n"),
+                Some(Hit::Field(LOOSE)) if self.sheet.pane == Pane::Webhooks => {
+                    self.sheet_act(Act::CreateHook)
+                }
+                Some(Hit::Field(i)) if i == LOOSE + 1 && self.sheet.pane == Pane::Webhooks => {
+                    self.sheet_act(Act::SaveRename)
+                }
+                Some(Hit::Field(i)) if i >= LOOSE => {}
                 Some(Hit::Field(_)) => self.save_sheet(),
                 Some(Hit::Typed) => self.confirmed(),
                 Some(Hit::Query) | None => {}
@@ -1389,6 +1399,11 @@ impl ChatScene {
     fn sheet_draft(&mut self) -> Option<&mut Draft> {
         let s = &mut self.sheet;
         match s.focus {
+            Some(Hit::Field(i)) if i >= LOOSE => {
+                s.loose
+                    .resize_with(s.loose.len().max(i - LOOSE + 1), Draft::default);
+                s.loose.get_mut(i - LOOSE)
+            }
             Some(Hit::Field(i)) => s.form.fields.get_mut(i),
             Some(Hit::Query) => Some(&mut s.query),
             Some(Hit::Typed) => s.confirm.as_mut().map(|q| &mut q.field),
@@ -1400,6 +1415,7 @@ impl ChatScene {
             (Some(Hit::Field(0)), Pane::Overview) => 80,
             (Some(Hit::Field(_)), Pane::Overview) => 280,
             (Some(Hit::Field(_)), Pane::Emoji) => 34,
+            (Some(Hit::Field(_)), Pane::Webhooks) => 64,
             (Some(Hit::Field(1)), Pane::Room) => 1024,
             (Some(Hit::Field(_)), Pane::Room) => 60,
             (Some(Hit::Typed), _) => 200,
