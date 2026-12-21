@@ -643,15 +643,6 @@ impl ChatScene {
         if !self.matches_import(&result) || self.active != i || !self.tools.busy {
             return;
         }
-        // A delayed appearance acknowledgement must not dismiss a different dialog.
-        if matches!(result, ResultView::Applied(_))
-            && !matches!(
-                self.tools.choices.first(),
-                Some((_, Pick::Run(Op::Appearance(Some(_)))))
-            )
-        {
-            return;
-        }
         self.tools.transferring = false;
         if matches!(result, ResultView::Posting) {
             self.tools.title = tr!(
@@ -693,15 +684,6 @@ impl ChatScene {
                 unreachable!()
             }
             ResultView::Integration(card) => self.integration_answer(*card),
-            ResultView::Applied(theme) => {
-                self.tools = Tools::default();
-                self.receive_theme(Some(theme));
-                self.notice(tr!(
-                    "Zapisano wygląd.",
-                    "Appearance saved.",
-                    "Darstellung gespeichert."
-                ));
-            }
             ResultView::Cancelled => {
                 self.tools = Tools::default();
                 self.notice(tr!(

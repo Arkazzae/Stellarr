@@ -1,3 +1,4 @@
+use super::wallpaper::WALLPAPER;
 use super::*;
 use crate::controls::{Button, Look, Place, State};
 use crate::dialog::VIEW_IN;
@@ -30,8 +31,9 @@ pub(super) enum Target {
     Blur(i8),
     Size(i8),
     Density(bool),
+    /// Brings back the account's picture where the theme hides it.
+    ShowWallpaper,
     Reset,
-    Save,
     /// Display name, pronouns or bio on the profile pane.
     Field(u8),
     /// Bold, italic or link in the bio toolbar.
@@ -436,7 +438,6 @@ impl ChatScene {
         let top = if narrow { 126 } else { 90 };
         let bar = self.save_bar(r, x, content, narrow);
         let foot = match bar {
-            _ if a.page == Page::Appearance => 64,
             Some(b) => (r.y + h as i32 - b.y) as u32 + 8,
             None => 0,
         };
@@ -527,30 +528,8 @@ impl ChatScene {
     fn appearance_pane(&self, l: &mut Layout) {
         use Target::*;
         let a = &self.appearance;
-        let r = l.dialog;
         let (x, content, body) = (l.body.x, l.body.width, l.body);
         let items = &mut l.items;
-        let y = r.y + r.height as i32 - 51;
-        for (rect, target, label) in [
-            (
-                Rect::new(x, y, 108, 36),
-                Reset,
-                tr!("Domyślne", "Defaults", "Standard"),
-            ),
-            (
-                Rect::new(x + content as i32 - 116, y, 116, 36),
-                Save,
-                tr!("Zapisz", "Save", "Speichern"),
-            ),
-        ] {
-            items.push(Item {
-                rect,
-                target,
-                label,
-                icon: "",
-                scrolling: false,
-            })
-        }
         let mut titles = vec![];
         let mut y = body.y + 10;
         let mut group =
@@ -719,50 +698,34 @@ impl ChatScene {
             |i| Density(i == 1),
         );
         // The account's wallpaper picture sits with its shade, as on the web.
-        if let Some(account) = a.profile.account.as_ref().filter(|_| self.live.is_some()) {
+        if a.profile.account.is_some() && self.live.is_some() {
             let pick = |i: usize| {
-                if i == 0 {
-                    Target::Picture(stellarr_client::chat_ops::admin::assets::Picture::Wallpaper)
-                } else {
-                    Target::Unpicture(stellarr_client::chat_ops::admin::assets::Picture::Wallpaper)
-                }
+                [
+                    Target::Picture(WALLPAPER),
+                    Target::Unpicture(WALLPAPER),
+                    Target::ShowWallpaper,
+                ][i]
             };
-            if stellarr_client::chat_ops::admin::assets::Picture::Wallpaper
-                .url(account)
-                .is_some()
-            {
-                group(
-                    web!("theme.wallpaper.title"),
-                    &[
-                        web!("theme.wallpaper.change"),
-                        web!("theme.wallpaper.remove"),
-                    ],
-                    2,
-                    36,
-                    pick,
-                );
+            let labels = [
+                web!("theme.wallpaper.change"),
+                web!("theme.wallpaper.remove"),
+                web!("theme.wallpaper.show"),
+            ];
+            let title = web!("theme.wallpaper.title");
+            if !self.has_wallpaper() {
+                group(title, &[web!("theme.wallpaper.choose")], 1, 36, pick);
+            } else if a.current.wallpaper.is_none() {
+                group(title, &labels, 1, 36, pick);
             } else {
+                group(title, &labels[..2], 2, 36, pick);
                 group(
-                    web!("theme.wallpaper.title"),
-                    &[web!("theme.wallpaper.choose")],
-                    1,
+                    tr!("Tapeta konta", "Account wallpaper", "Kontohintergrund"),
+                    &["−", "+", "−", "+"],
+                    if content < 500 { 2 } else { 4 },
                     36,
-                    pick,
+                    |i| [Shade(-5), Shade(5), Blur(-4), Blur(4)][i],
                 );
             }
-        }
-        if self.images.wallpaper.is_some() || a.board.preview.is_some() || a.board.local.is_some() {
-            group(
-                if a.board.preview.is_some() || a.board.local.is_some() {
-                    tr!("Tapeta sesji", "Session wallpaper", "Sitzungshintergrund")
-                } else {
-                    tr!("Tapeta konta", "Account wallpaper", "Kontohintergrund")
-                },
-                &["−", "+", "−", "+"],
-                if content < 500 { 2 } else { 4 },
-                36,
-                |i| [Shade(-5), Shade(5), Blur(-4), Blur(4)][i],
-            );
         }
         // The account's reduced motion closes the web's readability section.
         if self.live.is_some() && a.profile.account.is_some() {
@@ -790,6 +753,13 @@ impl ChatScene {
             l.decor.append(&mut p.decor);
             y = p.y - 20;
         }
+        let mut p = Pane::new(x, y + 20, content);
+        p.note(web!("theme.appearanceNote"));
+        let reset = Rect::new(x, p.y - 8, 190.min(content), 36);
+        p.item(reset, Reset, web!("common.resetDefaults"));
+        items.append(&mut p.items);
+        l.decor.append(&mut p.decor);
+        y = reset.y + 56;
         let max = (y + 102 - body.y - body.height as i32).max(0);
         let offset = a.scroll.clamp(0, max);
         for i in items.iter_mut() {
@@ -928,6 +898,8 @@ impl ChatScene {
         }
         if let Some(error) = if a.board.loading() {
             Some(tr!("Plik…", "File…", "Datei…"))
+        } else if self.wallpaper_busy() {
+            Some(web!("theme.wallpaper.uploading"))
         } else {
             a.error
         } {
@@ -937,7 +909,7 @@ impl ChatScene {
         }
         self.draw_bio_emoji(s);
         self.draw_voice_layers(s, &l);
-        self.paint_palette_question(s);
+        self.paint_theme_question(s);
     }
     fn paint_decor(&self, s: &mut Surface, l: &Layout) {
         for (i, d) in l.decor.iter().enumerate() {
@@ -992,7 +964,7 @@ impl ChatScene {
     fn paint_sample(&self, s: &mut Surface, l: &Layout) {
         use Target::*;
         let a = &self.appearance;
-        let t = &a.current;
+        let shown = a.current.wallpaper.clone().unwrap_or_default();
         let b = l.body;
         let y = l.sample - l.offset;
         s.rounded(Rect::new(b.x, y, b.width, 88), 12, PANEL);
@@ -1026,16 +998,12 @@ impl ChatScene {
         );
         for pair in l.items.windows(2) {
             let text = match (pair[0].target, pair[1].target) {
-                (Shade(_), Shade(_)) => format!(
-                    "{} {}%",
-                    tr!("Cień", "Shade", "Schatten"),
-                    t.wallpaper.shade
-                ),
-                (Blur(_), Blur(_)) => format!(
-                    "{} {}",
-                    tr!("Rozmycie", "Blur", "Unschärfe"),
-                    t.wallpaper.blur
-                ),
+                (Shade(_), Shade(_)) => {
+                    format!("{} {}%", tr!("Cień", "Shade", "Schatten"), shown.shade)
+                }
+                (Blur(_), Blur(_)) => {
+                    format!("{} {}", tr!("Rozmycie", "Blur", "Unschärfe"), shown.blur)
+                }
                 _ => continue,
             };
             let left = pair[0].rect;
@@ -1072,8 +1040,11 @@ impl ChatScene {
             Slot(Page::Encryption, id) => return self.encryption_button(id, item.label),
             Slot(Page::Notifications, _) => button(Look::Plain),
             TestPopup => return Some((self.popup_button(item.label), false)),
-            Save | Apply => button(Look::Primary),
-            Reset => button(Look::Quiet),
+            Apply => button(Look::Primary),
+            Reset => {
+                let reset = button(Look::Quiet).small();
+                return Some((reset, self.appearance_is_default()));
+            }
             Sound => button(Look::Quiet).icon("play", 15),
             Unpicture(kind) if kind != Kind::Wallpaper => button(Look::Plain),
             Reload | Unblock(_) | Import | Export | Edit | Undo => button(Look::Plain),
@@ -1331,7 +1302,14 @@ impl ChatScene {
                 // The sizes show themselves and contrast is a switch row on
                 // the web; the mode and spacing are its 12/600 pill items.
                 let (size, face) = match item.target {
-                    Size(i) => ((15 + i) as u32, Face::regular((15 + i) as u32)),
+                    Size(size) => {
+                        let theme = Theme {
+                            size,
+                            ..Default::default()
+                        };
+                        let face = Type::from(theme).face();
+                        (face.size(), face)
+                    }
                     Contrast => (14, Face::regular(14)),
                     Scheme(_) | Density(_) => (12, Face::new(12, 600)),
                     _ => (13, Face::new(13, 550)),

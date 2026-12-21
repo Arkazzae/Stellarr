@@ -1,0 +1,169 @@
+//! The picture behind the whole app. It is the account's, like the avatar,
+//! but nobody else sees it. Every way it arrives goes through `prepare`, as
+//! the web's `prepareWallpaper.ts` has it: a file picked from disk and one
+//! embedded in a theme file. Encoding it again leaves behind all the file
+//! carried besides its pixels, a phone photo's location included.
+use super::*;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, metadata::Orientation};
+use std::{io::Cursor, sync::Arc};
+
+/// Sharp on a 1440p screen.
+const EDGE: u32 = 2560;
+const QUALITY: u8 = 86;
+/// What is read at all; a larger file is refused before it is decoded.
+const BYTES: u64 = 25 * 1024 * 1024;
+
+const TOO_LARGE: &str = "Ten plik jest za duży, by go wczytać. Najwięcej 25 MB.";
+const VECTOR: &str = "Obraz SVG nie może być tapetą. Wybierz zdjęcie albo plik PNG, JPEG lub WebP.";
+const UNDECODABLE: &str = "Tego pliku nie da się odczytać jako obrazu.";
+const FAILED: &str = "Nie udało się zapisać tapety.";
+const REMOVE_FAILED: &str = "Nie udało się usunąć tapety.";
+
+/// Where a new wallpaper comes from.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Source {
+    File(PathBuf),
+    Bytes(Arc<[u8]>),
+}
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::File(_) => "File",
+            Self::Bytes(_) => "Bytes",
+        })
+    }
+}
+impl Source {
+    fn read(self) -> ResultWire<Arc<[u8]>> {
+        let path = match self {
+            Self::Bytes(data) => return Ok(data),
+            Self::File(path) => path,
+        };
+        // Asked by name first: opening a pipe would wait for its writer.
+        if !path.metadata().is_ok_and(|m| m.is_file()) {
+            return Err(UNDECODABLE);
+        }
+        let file = std::fs::File::open(path).map_err(|_| UNDECODABLE)?;
+        let mut data = Vec::new();
+        file.take(BYTES + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| UNDECODABLE)?;
+        Ok(data.into())
+    }
+}
+/// A vector picture is a document that can name other files, not a photo.
+fn vector(data: &[u8]) -> bool {
+    let head = String::from_utf8_lossy(&data[..data.len().min(512)]).to_lowercase();
+    let head = head.trim_start_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
+    head.starts_with("<svg") || head.starts_with("<?xml") && head.contains("<svg")
+}
+fn animated(data: &[u8], format: ImageFormat) -> bool {
+    use image::{AnimationDecoder, codecs};
+    let data = Cursor::new(data);
+    match format {
+        ImageFormat::Gif => codecs::gif::GifDecoder::new(data)
+            .is_ok_and(|d| d.into_frames().take(2).filter(Result::is_ok).count() == 2),
+        ImageFormat::Png => {
+            codecs::png::PngDecoder::new(data).is_ok_and(|d| d.is_apng().unwrap_or_default())
+        }
+        ImageFormat::WebP => codecs::webp::WebPDecoder::new(data).is_ok_and(|d| d.has_animation()),
+        _ => false,
+    }
+}
+/// The picture upright, inside the longest edge and as a JPEG; true when it
+/// was an animation and only its first frame is left.
+fn prepare(source: Source) -> ResultWire<(Vec<u8>, bool)> {
+    let data = source.read()?;
+    if data.len() as u64 > BYTES {
+        return Err(TOO_LARGE);
+    }
+    if vector(&data) {
+        return Err(VECTOR);
+    }
+    let reader = ImageReader::new(Cursor::new(&data[..]))
+        .with_guessed_format()
+        .map_err(|_| UNDECODABLE)?;
+    let format = reader.format().ok_or(UNDECODABLE)?;
+    let mut decoder = reader.into_decoder().map_err(|_| UNDECODABLE)?;
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| UNDECODABLE)?;
+    picture.apply_orientation(turn);
+    if picture.width().max(picture.height()) > EDGE {
+        picture = picture.thumbnail(EDGE, EDGE);
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, QUALITY)
+        .encode_image(&picture.to_rgb8())
+        .map_err(|_| UNDECODABLE)?;
+    Ok((out, animated(&data, format)))
+}
+/// Puts the picture on the account, or takes it away without one.
+pub(super) async fn change(api: &Api, source: Option<Source>) -> ResultWire<(Account, bool)> {
+    let url = format!("{}/api/me/images/wallpaper", api.origin);
+    let upload = source.is_some();
+    let failed = if upload { FAILED } else { REMOVE_FAILED };
+    let (request, first_frame) = match source {
+        None => (api.client.delete(url), false),
+        Some(source) => {
+            let (data, first_frame) = tokio::task::spawn_blocking(move || prepare(source))
+                .await
+                .map_err(|_| failed)??;
+            let part = Part::bytes(data)
+                .file_name("wallpaper.jpg")
+                .mime_str("image/jpeg")
+                .map_err(|_| failed)?;
+            let form = Form::new().part("file", part);
+            (api.client.post(url).multipart(form), first_frame)
+        }
+    };
+    let account: Account = read(api.session(request)).await.map_err(|error| {
+        if error == crate::SESSION {
+            error
+        } else {
+            failed
+        }
+    })?;
+    if assets::Picture::Wallpaper.url(&account).is_some() != upload {
+        return Err(failed);
+    }
+    Ok((account, first_frame))
+}
+
+#[test]
+fn a_wallpaper_is_fitted_and_encoded_again_and_others_are_told_apart() {
+    let encoded = |w, h, format| {
+        let mut out = Cursor::new(Vec::new());
+        image::RgbImage::new(w, h)
+            .write_to(&mut out, format)
+            .unwrap();
+        out.into_inner()
+    };
+    let bytes = |data: Vec<u8>| prepare(Source::Bytes(data.into()));
+    let (data, first) = bytes(encoded(3000, 30, ImageFormat::Png)).unwrap();
+    assert_eq!(image::guess_format(&data).unwrap(), ImageFormat::Jpeg);
+    let fitted = image::load_from_memory(&data).unwrap();
+    assert_eq!((fitted.width(), first), (EDGE, false));
+
+    // A phone's photo lies on its side with the turn beside it.
+    let mut photo = encoded(4, 2, ImageFormat::Jpeg);
+    let exif =
+        b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    photo.splice(2..2, exif.iter().copied());
+    let (data, _) = bytes(photo).unwrap();
+    let upright = image::load_from_memory(&data).unwrap();
+    assert_eq!((upright.width(), upright.height()), (2, 4));
+
+    let mut film = Vec::new();
+    let mut encoder = image::codecs::gif::GifEncoder::new(&mut film);
+    for _ in 0..2 {
+        let frame = image::Frame::new(image::RgbaImage::new(2, 2));
+        encoder.encode_frame(frame).unwrap();
+    }
+    drop(encoder);
+    assert!(bytes(film).unwrap().1);
+
+    let drawing = "\u{feff} <?xml version=\"1.0\"?><SVG/>".as_bytes().to_vec();
+    assert_eq!(bytes(drawing), Err(VECTOR));
+    assert_eq!(bytes(b"words".to_vec()), Err(UNDECODABLE));
+    assert_eq!(bytes(vec![0; BYTES as usize + 1]), Err(TOO_LARGE));
+}

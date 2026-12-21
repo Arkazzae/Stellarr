@@ -4,8 +4,9 @@ use super::*;
 pub mod color;
 mod custom;
 mod file;
+pub mod kept;
 pub use custom::{Custom, ROLES};
-pub use file::Imported;
+pub use file::{Imported, Refusal};
 use std::sync::Arc;
 pub const PRESETS: [&str; 6] = [
     "midnight",
@@ -15,21 +16,52 @@ pub const PRESETS: [&str; 6] = [
     "amethyst",
     "ink",
 ];
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How the account's wallpaper is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Backdrop {
     pub shade: u8,
     pub blur: u8,
+    /// The web's stand-in while its picture loads. It belongs to one
+    /// picture, so it goes when another takes its place.
+    pub placeholder: Option<Arc<str>>,
 }
 impl Default for Backdrop {
     fn default() -> Self {
-        Self { shade: 80, blur: 0 }
+        Self {
+            shade: 80,
+            blur: 0,
+            placeholder: None,
+        }
+    }
+}
+impl Backdrop {
+    fn read(v: &Value) -> Option<Self> {
+        let part = |key: &str, most: u64, usual: u8| {
+            v[key]
+                .as_u64()
+                .filter(|n| *n <= most)
+                .map_or(usual, |n| n as u8)
+        };
+        v.is_object().then(|| Self {
+            shade: part("shade", 100, 80),
+            blur: part("blur", 24, 0),
+            placeholder: v["placeholder"].as_str().map(Into::into),
+        })
+    }
+    fn write(&self) -> Value {
+        let mut v = json!({"shade": self.shade, "blur": self.blur});
+        if let Some(text) = &self.placeholder {
+            v["placeholder"] = json!(**text);
+        }
+        v
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Theme {
     pub custom: Option<Arc<Custom>>,
     pub own: bool,
-    pub wallpaper: Backdrop,
+    /// None keeps the account's picture and shows none.
+    pub wallpaper: Option<Backdrop>,
     pub preset: usize,
     pub accent: Option<u32>,
     pub system: bool,
@@ -60,16 +92,7 @@ impl Theme {
         Self {
             own: id == "custom" && custom.is_some(),
             custom,
-            wallpaper: Backdrop {
-                shade: v["wallpaper"]["shade"]
-                    .as_u64()
-                    .filter(|n| *n <= 100)
-                    .unwrap_or(80) as u8,
-                blur: v["wallpaper"]["blur"]
-                    .as_u64()
-                    .filter(|n| *n <= 24)
-                    .unwrap_or(0) as u8,
-            },
+            wallpaper: Backdrop::read(&v["wallpaper"]),
             preset,
             accent,
             system: v["scheme"] == "system",
@@ -83,8 +106,25 @@ impl Theme {
             },
         }
     }
+    /// The whole theme as the account keeps it.
+    fn wire(&self) -> Value {
+        let mut v = Value::Null;
+        // Only a colour or a palette that cannot be is refused.
+        _ = Change {
+            before: Self::default(),
+            after: self.clone(),
+            reset: true,
+        }
+        .merge(&mut v);
+        v
+    }
 }
 impl Change {
+    /// `base` with what this change set, and the rest as it was.
+    pub fn over(&self, base: &Theme) -> Theme {
+        self.merge(&mut base.wire())
+            .unwrap_or_else(|_| self.after.clone())
+    }
     fn merge(&self, v: &mut Value) -> ResultWire<Theme> {
         let (a, b) = (&self.before, &self.after);
         if v.is_null() {
@@ -93,13 +133,12 @@ impl Change {
         if !v.is_object() {
             return Err(INVALID);
         }
-        if a.custom != b.custom {
-            if Theme::parse(v).custom != a.custom {
-                return Err(INVALID);
-            }
+        let switched = self.reset || a.preset != b.preset || a.own != b.own;
+        // The last palette saved is the one that stays, as on the web. One
+        // chosen here and gone from the account goes back with the choice.
+        if a.custom != b.custom || switched && b.own && Custom::read(&v["custom"]).is_none() {
             v["custom"] = b.custom.as_ref().map_or(Value::Null, |c| c.write());
         }
-        let switched = self.reset || a.preset != b.preset || a.own != b.own;
         if switched {
             v["palette"] = if b.own && b.custom.is_some() {
                 json!("custom")
@@ -140,41 +179,33 @@ impl Change {
             v["contrast"] = json!(if b.high { "high" } else { "normal" })
         }
         if self.reset || a.wallpaper != b.wallpaper {
-            if v["wallpaper"].is_null() {
-                v["wallpaper"] = json!({})
-            }
-            if !v["wallpaper"].is_object() || b.wallpaper.shade > 100 || b.wallpaper.blur > 24 {
-                return Err(INVALID);
-            }
-            if self.reset || a.wallpaper.shade != b.wallpaper.shade {
-                v["wallpaper"]["shade"] = json!(b.wallpaper.shade)
-            }
-            if self.reset || a.wallpaper.blur != b.wallpaper.blur {
-                v["wallpaper"]["blur"] = json!(b.wallpaper.blur)
-            }
+            v["wallpaper"] = b.wallpaper.as_ref().map_or(Value::Null, Backdrop::write);
         }
         Ok(Theme::parse(v))
     }
 }
-pub(super) async fn execute(
-    api: &Api,
-    change: Option<Change>,
-    out: &crate::Output,
-) -> ResultWire<Theme> {
+async fn section(api: &Api, data: &mut Value) -> ResultWire<String> {
     let url = format!("{}/api/me/settings", api.origin);
-    let mut data: Value = read(api.session(api.client.get(&url))).await?;
-    if change.is_none() {
-        // The account snapshot already includes language. Avoid a second GET.
-        let locale = crate::language::section(&mut data, None);
-        out.emit(crate::Event::Language(None, locale)).await;
-    }
-    let section = data.get_mut("appearance").ok_or(INVALID)?;
-    let Some(change) = change else {
-        return Ok(Theme::parse(section));
-    };
-    let applied = change.merge(section)?;
-    checked(api.session(api.client.put(format!("{url}/appearance")).json(section))).await?;
-    Ok(applied)
+    *data = read(api.session(api.client.get(&url))).await?;
+    Ok(url)
+}
+/// The account's theme. Its answer already holds the language, so that is
+/// told too.
+pub(super) async fn load(api: &Api, out: &crate::Output) -> ResultWire<Theme> {
+    let mut data = Value::Null;
+    section(api, &mut data).await?;
+    let locale = crate::language::section(&mut data, None);
+    out.emit(crate::Event::Language(None, locale)).await;
+    Ok(Theme::parse(data.get("appearance").ok_or(INVALID)?))
+}
+/// Puts one change on the account, over what other devices set since.
+pub(crate) async fn save(api: &Api, change: &Change) -> ResultWire<()> {
+    let mut data = Value::Null;
+    let url = section(api, &mut data).await?;
+    let theme = data.get_mut("appearance").ok_or(INVALID)?;
+    change.merge(theme)?;
+    checked(api.session(api.client.put(format!("{url}/appearance")).json(theme))).await?;
+    Ok(())
 }
 #[test]
 fn edit_density_preserves_custom_palette_wallpaper_and_newer_device_changes() {
@@ -196,7 +227,7 @@ fn edit_density_preserves_custom_palette_wallpaper_and_newer_device_changes() {
 }
 
 #[test]
-fn web_fork_derivations_and_account_conflicts() {
+fn web_fork_derivations_and_the_last_palette_saved() {
     // design/colour.ts deriveFaint and deriveNeutral on the six web presets.
     for (i, expected) in [
         (0x979ca7, 275, 10),
@@ -223,9 +254,8 @@ fn web_fork_derivations_and_account_conflicts() {
         after: edited.clone(),
         reset: false,
     };
+    // Another device's palette gives way to the one saved last.
     let mut section = json!({"custom":Custom::fork(4).write(),"future":true});
-    assert!(change.merge(&mut section).is_err());
-    section["custom"] = Value::Null;
     assert_eq!(change.merge(&mut section).unwrap(), edited);
     let reset = Change {
         before: edited.clone(),
@@ -237,4 +267,58 @@ fn web_fork_derivations_and_account_conflicts() {
     };
     assert_eq!(reset.merge(&mut section).unwrap(), reset.after);
     assert_eq!(section["future"], true);
+}
+
+#[test]
+fn a_change_goes_over_a_newer_theme_and_leaves_the_rest() {
+    let mine = Theme {
+        custom: Some(Custom::fork(3).into()),
+        own: true,
+        wallpaper: Some(Backdrop {
+            shade: 35,
+            blur: 4,
+            placeholder: Some("dot".into()),
+        }),
+        high: true,
+        ..Default::default()
+    };
+    // Every setting survives the way to the account and back.
+    assert_eq!(Theme::parse(&mine.wire()), mine);
+    let newer = Theme {
+        compact: true,
+        light: true,
+        ..mine.clone()
+    };
+    let hidden = Change {
+        before: mine.clone(),
+        after: Theme {
+            wallpaper: None,
+            high: false,
+            ..mine.clone()
+        },
+        reset: false,
+    };
+    assert_eq!(
+        hidden.over(&newer),
+        Theme {
+            wallpaper: None,
+            high: false,
+            ..newer.clone()
+        }
+    );
+    // A palette dropped elsewhere comes back with the choice of it here.
+    let chosen = Change {
+        before: Theme {
+            own: false,
+            ..mine.clone()
+        },
+        after: mine.clone(),
+        reset: false,
+    };
+    let dropped = Theme {
+        custom: None,
+        own: false,
+        ..newer.clone()
+    };
+    assert_eq!(chosen.over(&dropped), newer);
 }

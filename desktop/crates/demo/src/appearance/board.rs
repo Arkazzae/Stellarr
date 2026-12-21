@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use stellarr_client::{chat_ops::appearance::Imported, images::Wallpaper};
+use stellarr_client::chat_ops::appearance::Imported;
 
 #[derive(Default)]
 pub(super) struct Board {
@@ -9,20 +9,10 @@ pub(super) struct Board {
     pub css: Draft,
     pub pending: bool,
     pub role: Option<(usize, String)>,
-    file: Option<Receiver<Result<Option<Imported>, ()>>>,
-    pub local: Option<(Arc<Custom>, Wallpaper)>,
-    pub preview: Option<Wallpaper>,
-    pub awaiting: Option<(Arc<Custom>, Wallpaper)>,
+    file: Option<Receiver<Result<Option<Imported>, &'static str>>>,
     pub question: Option<question::Question>,
 }
 impl Board {
-    pub fn invalid(&self) -> bool {
-        self.pending
-            || self
-                .role
-                .as_ref()
-                .is_some_and(|(_, s)| !matches!(s.len(), 6 | 8))
-    }
     pub fn sync(&mut self, t: &Theme) {
         self.pending = false;
         self.role = None;
@@ -41,11 +31,19 @@ impl Board {
     }
     pub fn cancel(&mut self) {
         self.question = None;
-        self.preview = None;
         self.file = None;
         self.open = false;
         self.pending = false;
         self.role = None;
+    }
+}
+/// Why a file is not taken, in the web's words.
+fn refused(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::NotOurs => web!("theme.file.notOurs"),
+        Refusal::Colours => web!("theme.file.colours"),
+        Refusal::TooLarge => web!("theme.file.tooLarge"),
+        Refusal::Unreadable => web!("theme.file.unreadable"),
     }
 }
 impl ChatScene {
@@ -64,9 +62,15 @@ impl ChatScene {
         a.board.file = Some(rx);
         std::thread::spawn(move || {
             let result = if export {
-                t.export(&path).map(|_| None).map_err(|_| ())
+                t.export(&path).map(|_| None).map_err(|_| {
+                    tr!(
+                        "Nie zapisano pliku. Ta nazwa może być zajęta.",
+                        "The file was not saved. The name may be taken.",
+                        "Datei nicht gespeichert. Der Name ist vielleicht vergeben."
+                    )
+                })
             } else {
-                Imported::load(&path).map(Some).ok_or(())
+                Imported::load(&path).map(Some).map_err(refused)
             };
             if tx.send(result).is_ok() {
                 wake()
@@ -86,7 +90,7 @@ impl ChatScene {
         match result {
             Ok(Ok(Some(import))) => {
                 a.error = None;
-                self.ask_to_replace(question::Replacement::File(Box::new(import)));
+                self.ask_to_replace_theme(question::Asked::File(Box::new(import)));
             }
             Ok(Ok(None)) => {
                 a.error = Some(tr!(
@@ -95,13 +99,9 @@ impl ChatScene {
                     "Palette exportiert"
                 ))
             }
-            _ => {
-                a.error = Some(tr!(
-                    "Błąd pliku lub nazwa zajęta",
-                    "Invalid file or name in use",
-                    "Dateifehler oder Name belegt"
-                ))
-            }
+            Ok(Err(error)) => a.error = Some(error),
+            // The thread is gone without an answer.
+            Err(_) => a.error = Some(web!("theme.file.unreadable")),
         }
         true
     }
@@ -109,7 +109,9 @@ impl ChatScene {
     pub(super) fn copy_palette(&mut self, preset: usize) {
         let a = &mut self.appearance;
         let mut t = a.current.clone();
-        t.custom = Some(Custom::fork(preset).into());
+        let mut mine = Custom::fork(preset);
+        mine.rename(&tr_fmt!("Mój {}", "My {}", "Mein {}", mine.name));
+        t.custom = Some(mine.into());
         t.own = true;
         t.preset = 0;
         self.edit_palette(t);
@@ -118,23 +120,24 @@ impl ChatScene {
     pub(super) fn take_theme(&mut self, import: Imported) {
         let a = &mut self.appearance;
         let mut t = a.current.clone();
-        a.board.preview = import.wallpaper.map(|(wall, settings)| {
-            t.wallpaper = settings;
-            wall
-        });
         t.custom = Some(import.custom.into());
         t.own = true;
         t.preset = 0;
         t.light = false;
         t.system = false;
         t.accent = None;
+        // A picture goes onto the account, so it is a question of its own.
+        let account = a.profile.account.is_some();
         self.edit_palette(t);
+        if let Some((data, shown)) = import.wallpaper.filter(|_| account) {
+            self.ask_theme_question(question::Asked::FileWallpaper(data, shown), None)
+        }
     }
     fn edit_palette(&mut self, t: Theme) {
         let a = &mut self.appearance;
         a.board.open = true;
         a.board.sync(&t);
-        self.apply_theme(t);
+        self.choose_theme(t);
         self.sync_hex();
         self.scroll_to_board();
     }
@@ -199,7 +202,7 @@ impl ChatScene {
                     .css
                     .insert(&t.selected().unwrap().declarations(t.accent));
                 a.board.css.caret = 0;
-                self.apply_theme(t);
+                self.choose_theme(t);
             }
             return true;
         }
@@ -249,8 +252,12 @@ impl ChatScene {
         if prev != d.body {
             if focus == Css {
                 a.board.pending = true;
-            } else if let Some(c) = &mut a.current.custom {
-                Arc::make_mut(c).rename(&d.body);
+            } else {
+                let mut t = a.current.clone();
+                if let Some(c) = &mut t.custom {
+                    Arc::make_mut(c).rename(&a.board.name.body);
+                }
+                self.choose_theme(t);
             }
         }
         true

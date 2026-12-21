@@ -110,9 +110,7 @@ async fn voice_only_login_switch_and_access() {
         )
         .await;
     reader
-        .operation(Op::Appearance(None), |v| {
-            matches!(v, ResultView::Theme(Some(_)))
-        })
+        .operation(Op::Appearance, |v| matches!(v, ResultView::Theme(Some(_))))
         .await;
     assert!(
         reader

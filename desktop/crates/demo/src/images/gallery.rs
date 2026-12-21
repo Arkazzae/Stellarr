@@ -602,6 +602,7 @@ mod tests {
         scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(vec![frame(
             0,
         )])));
+        scene.wallpaper_shaded(80);
         scene.draw(&mut out);
         scene.scroll_and_draw(&mut out, -50);
         let mut reference = Surface::new(440, 360);
@@ -680,6 +681,7 @@ mod tests {
                     scene.set_wallpaper(Some(stellarr_client::images::Wallpaper::new(vec![
                         frame(0),
                     ])));
+                    scene.wallpaper_shaded(80);
                 }
                 if name == "shade" {
                     scene.open_appearance();

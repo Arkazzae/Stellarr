@@ -9,6 +9,7 @@ pub mod order;
 pub mod ownership;
 mod startup;
 pub mod voice_members;
+pub mod wallpaper;
 pub mod webhooks;
 use super::*;
 use serde::Serialize;
@@ -19,6 +20,8 @@ use stellarr_cache::Scope;
 pub enum Request {
     Startup(Option<bool>),
     Picture(assets::Picture, Option<String>, Option<PathBuf>),
+    /// A new wallpaper for the account, or none.
+    Wallpaper(Option<wallpaper::Source>),
     Ownership(Option<Box<ownership::Verified>>),
     Assets(assets::Action),
     Notices(notices::Source, Option<notices::Edit>),
@@ -68,6 +71,9 @@ pub enum Panel {
     Access(access::View),
     Sheet(Box<Context>),
     Account(Account),
+    /// The account after its wallpaper changed, and whether only the first
+    /// frame of an animation was kept.
+    Wallpaper(Account, bool),
     Roles(Vec<Role>),
     Commands(Vec<BotCommand>),
     Interaction(String, String),
@@ -530,6 +536,10 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
             Panel::UpdatedServer(s)
         }
         Picture(kind,expected,path)=>Panel::Account(assets::picture(api,scope,kind,expected,path).await?),
+        Wallpaper(source)=>{
+            let (account,first_frame)=wallpaper::change(api,source).await?;
+            Panel::Wallpaper(account,first_frame)
+        }
         Account=>Panel::Account(read(get("me")).await?),
         Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",keep_status(json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns})))).await?),
         Preference(key,enabled)=>{
@@ -591,7 +601,11 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         Status(key)=>interaction(read(get(&format!("interactions/{}",id(&key)?))).await?,id(&scope.channel_id)?,Some(&key))?,
     };
     match &result {
-        Panel::Account(a) | Panel::UpdatedProfile(a) if a.id != scope.user_id => Err(INVALID),
+        Panel::Account(a) | Panel::UpdatedProfile(a) | Panel::Wallpaper(a, _)
+            if a.id != scope.user_id =>
+        {
+            Err(INVALID)
+        }
         Panel::UpdatedChannel(r) if !valid_id(&r.id) => Err(INVALID),
         _ => Ok(result),
     }

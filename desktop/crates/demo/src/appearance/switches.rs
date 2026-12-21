@@ -76,7 +76,10 @@ pub(super) fn sheet_answer(result: &ResultView, asked: Option<Ask>) -> bool {
         (ResultView::Error(_), _) => true,
         (ResultView::Board(view), Some(Ask::Voice(wish))) => wish.answered(view),
         (_, Some(Ask::Voice(_))) => false,
-        (ResultView::Admin(Panel::Account(_) | Panel::UpdatedProfile(_)), _) => true,
+        (
+            ResultView::Admin(Panel::Account(_) | Panel::UpdatedProfile(_) | Panel::Wallpaper(..)),
+            _,
+        ) => true,
         (ResultView::Admin(Panel::Startup(_)), asked) => asked.is_some(),
         _ => false,
     }

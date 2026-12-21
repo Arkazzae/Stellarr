@@ -155,6 +155,19 @@ impl Reader {
         .await;
     }
 
+    async fn appearance(&mut self, change: stellarr_client::chat_ops::appearance::Change) {
+        let command = Command::Appearance(Box::new(change));
+        assert!(self.client.command(command));
+        self.wait(|event, _| match event {
+            Event::Appearance(result) => {
+                assert_eq!(*result, Ok(()));
+                true
+            }
+            _ => false,
+        })
+        .await;
+    }
+
     fn count(&self, text: &str) -> usize {
         self.rows.iter().filter(|m| m.content == text).count()
     }
@@ -1087,18 +1100,15 @@ async fn native_settings() {
         ..Default::default()
     };
     reader
-        .operation(
-            Op::Appearance(Some(Change {
-                before: Theme::default(),
-                after: after.clone(),
-                reset: false,
-            })),
-            |r| matches!(r,ResultView::Applied(theme) if *theme==after),
-        )
+        .appearance(Change {
+            before: Theme::default(),
+            after: after.clone(),
+            reset: false,
+        })
         .await;
     reader
         .operation(
-            Op::Appearance(None),
+            Op::Appearance,
             |r| matches!(r,ResultView::Theme(Some(theme)) if *theme==after),
         )
         .await;
@@ -1109,18 +1119,15 @@ async fn native_settings() {
         ..after.clone()
     };
     reader
-        .operation(
-            Op::Appearance(Some(Change {
-                before: after,
-                after: custom.clone(),
-                reset: false,
-            })),
-            |r| matches!(r,ResultView::Applied(theme) if *theme==custom),
-        )
+        .appearance(Change {
+            before: after,
+            after: custom.clone(),
+            reset: false,
+        })
         .await;
     reader
         .operation(
-            Op::Appearance(None),
+            Op::Appearance,
             |r| matches!(r,ResultView::Theme(Some(theme)) if *theme==custom),
         )
         .await;

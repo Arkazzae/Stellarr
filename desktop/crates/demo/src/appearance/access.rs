@@ -12,7 +12,7 @@ impl ChatScene {
     pub(crate) fn accessible_settings(&self, tree: &mut Snapshot) {
         // A question or a step of a security change holds the sheet; only
         // that is read.
-        if self.accessible_question(tree) || self.accessible_security_step(tree) {
+        if self.accessible_theme_question(tree) || self.accessible_security_step(tree) {
             return;
         }
         let a = &self.appearance;
@@ -205,7 +205,7 @@ impl ChatScene {
             | Target::Shade(_)
             | Target::Blur(_)
             | Target::Reset
-            | Target::Save
+            | Target::ShowWallpaper
             | Target::Format(_)
             | Target::Picture(_)
             | Target::Unpicture(_)

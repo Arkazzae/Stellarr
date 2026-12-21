@@ -857,14 +857,20 @@ impl State {
             WindowEvent::Occluded(hidden) => {
                 main.hidden = hidden;
                 main.sync_access(&mut self.scene);
-                if !hidden {
+                if hidden {
+                    self.scene.hidden(now);
+                } else {
                     main.window.request_redraw();
                 }
             }
             WindowEvent::Focused(true) => main.window.request_redraw(),
             WindowEvent::CloseRequested | WindowEvent::Destroyed => events.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                main.resize(&mut self.scene)?
+                main.resize(&mut self.scene)?;
+                // Minimized on Windows: no size, and no word of being hidden.
+                if !main.drawable {
+                    self.scene.hidden(now)
+                }
             }
             // A covered or minimized window draws nothing; it draws again
             // when it shows.

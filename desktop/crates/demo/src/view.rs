@@ -259,7 +259,7 @@ impl ChatScene {
         let before = self.room().timeline.offset();
         self.scroll_by(delta);
         if self.appearance.open
-            || self.images.wallpaper.is_some()
+            || self.shown_wallpaper().is_some()
             || self.gallery_open()
             || self.suggesting()
             || self.pointer.is_some()

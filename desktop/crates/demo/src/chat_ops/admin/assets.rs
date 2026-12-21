@@ -28,19 +28,11 @@ impl ChatScene {
                     ),
                     Some(file) => {
                         let name = file.file_name().unwrap_or_default().to_string_lossy();
-                        let notice = if kind == Picture::Wallpaper {
-                            tr!(
-                                "Prywatna tapeta zostanie zapisana jako JPEG, do 2560 px.",
-                                "Private wallpaper will be saved as JPEG, up to 2560 px.",
-                                "Privater Hintergrund wird als JPEG mit bis zu 2560 px gespeichert."
-                            )
-                        } else {
-                            tr!(
-                                "Publiczny obraz profilu. Plik może zawierać metadane lokalizacji.",
-                                "Public profile image. File may include location metadata.",
-                                "Öffentliches Profilbild. Datei kann Standortdaten enthalten."
-                            )
-                        };
+                        let notice = tr!(
+                            "Publiczny obraz profilu. Plik może zawierać metadane lokalizacji.",
+                            "Public profile image. File may include location metadata.",
+                            "Öffentliches Profilbild. Datei kann Standortdaten enthalten."
+                        );
                         (
                             web!("profile.sendTitle"),
                             format!("{} · {name}. {notice}", kind.label()),
@@ -87,6 +79,9 @@ impl ChatScene {
     }
     pub fn image_selected(&mut self, path: PathBuf) {
         if let Some((kind, expected)) = self.settings_picture() {
+            if kind == Picture::Wallpaper {
+                return self.wallpaper_picked(path);
+            }
             self.confirm_picture(kind, expected, Some(path));
             return;
         }
@@ -104,7 +99,7 @@ impl ChatScene {
 }
 
 pub(super) fn pictures(rows: &mut Vec<Choice>, account: &Account) {
-    for kind in [Picture::Avatar, Picture::Banner, Picture::Wallpaper] {
+    for kind in [Picture::Avatar, Picture::Banner] {
         let current = kind.url(account).map(str::to_owned);
         let label = if current.is_some() {
             tr!("Zastąp", "Replace", "Ersetzen")

@@ -64,10 +64,14 @@ fn reach(update: &Update) -> Option<Cause> {
         Update::Voice(Call::Picture(..) | Call::Preview(..) | Call::SharePreview(..)) => {
             Cause::Pictures
         }
-        // The counts sent with it carry what a read changes.
-        Update::Read(_) => return None,
+        // The counts sent with it carry what a read changes, and a saved
+        // theme has been on screen since it was chosen.
+        Update::Read(_) | Update::Appearance(_) => return None,
         // It is told outside the windows, if at all.
         Update::Entry(_) => return None,
+        // The theme colours every window.
+        Update::Bootstrap { .. } => Cause::Input,
+        Update::Chat(_, stellarr_client::chat_ops::ResultView::Theme(_)) => Cause::Input,
         Update::Snapshot { .. }
         | Update::Unread(..)
         | Update::Typing(_)
@@ -110,7 +114,6 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::TrustedDevice { .. }
         | Update::ChallengeMessage(_)
         | Update::Chat(..)
-        | Update::Bootstrap { .. }
         | Update::ChannelLayout { .. }
         | Update::ServerUpdated(_)
         | Update::SwitchFailed
@@ -556,6 +559,7 @@ impl Session {
             .chain(chat.search_deadline())
             .chain(chat.security_deadline())
             .chain(chat.encryption_deadline())
+            .chain(chat.theme_deadline())
             .min()
     }
     /// [ChatScene::recheck], and when to ask next.
@@ -567,7 +571,33 @@ impl Session {
             _ => (false, None),
         }
     }
+    /// Saves the theme once the person paused after changing it, or what
+    /// still waits right now.
+    fn save_theme(&mut self, now: u64, at_once: bool) {
+        if let (Some(chat), Some(client)) = (&mut self.chat, &self.client) {
+            let change = if at_once {
+                chat.flush_theme()
+            } else {
+                chat.poll_theme(now)
+            };
+            if let Some(change) = change
+                && !client.command(Command::Appearance(Box::new(change)))
+            {
+                chat.theme_not_sent()
+            }
+        }
+    }
+    /// The main window is covered or minimized and draws no more, so the
+    /// wait for the next change would not end.
+    pub fn hidden(&mut self, now: u64) {
+        if !self.switching && !self.signing_out {
+            self.save_theme(now, true)
+        }
+    }
     pub fn advance(&mut self, now: u64) -> Advance {
+        if !self.switching && !self.signing_out && self.login.is_none() {
+            self.save_theme(now, false)
+        }
         if !self.switching
             && !self.signing_out
             && self.login.is_none()
@@ -1195,6 +1225,10 @@ impl Session {
                 }
             }
             Action::Logout => {
+                // Before the session goes: the worker answers in order.
+                if let Some(change) = chat.flush_theme() {
+                    client.command(Command::Appearance(Box::new(change)));
+                }
                 if client.command(Command::Logout) {
                     chat.leave_voice();
                     self.signing_out = true;
@@ -1382,7 +1416,14 @@ impl Session {
     /// waits in the fields is written.
     pub fn close(&mut self, now: u64, patience: std::time::Duration) {
         let end = std::time::Instant::now() + patience;
-        while self.chat.as_ref().is_some_and(ChatScene::sending)
+        // What the server does not take in time goes up at the next start.
+        if !self.switching && !self.signing_out {
+            self.save_theme(now, true)
+        }
+        while self
+            .chat
+            .as_ref()
+            .is_some_and(|c| c.sending() || c.saving_theme())
             && self.client.is_some()
             && std::time::Instant::now() < end
         {
@@ -1402,6 +1443,10 @@ impl Session {
     fn drop_session(&mut self) {
         self.keep_drafts();
         self.drafts = Mirror::fresh();
+        // Nothing can be sent any more, but this device keeps the theme.
+        if let Some(chat) = &mut self.chat {
+            chat.flush_theme();
+        }
         self.switching = false;
         self.open_after = None;
         self.follow_after = None;
@@ -1436,7 +1481,9 @@ impl Session {
         let (theme, page) = self.chat.as_mut().map_or((false, false), |chat| {
             (chat.receive_theme_file(), chat.receive_activity(now))
         });
-        let own = if theme | self.draft_news() {
+        let own = if theme {
+            Some(Cause::Input)
+        } else if self.draft_news() {
             Some(Cause::Update)
         } else {
             page.then_some(Cause::Room)
@@ -1631,6 +1678,15 @@ impl Session {
                     chat.language_result(change, result)
                 }
             }
+            Update::Appearance(result) => {
+                if let Some(chat) = &mut self.chat {
+                    chat.theme_saved(result.is_ok());
+                }
+                // One chosen meanwhile waited for this answer.
+                if !self.switching {
+                    self.save_theme(now, false)
+                }
+            }
             Update::Bootstrap {
                 layout,
                 voice,
@@ -1679,10 +1735,16 @@ impl Session {
                 let (ids, names) = servers.into_iter().map(|v| (v.id, v.name)).unzip();
                 self.servers = ids;
                 chat.system_scheme(self.light);
+                if let Some(old) = &mut previous {
+                    chat.adopt_theme(old);
+                } else {
+                    let kept = stellarr_client::chat_ops::appearance::kept::location();
+                    chat.kept_theme(kept, &self.me);
+                }
                 if let Some(client) = &self.client {
                     client.command(Command::Chat(
                         self.ids.first().cloned().unwrap_or_default(),
-                        stellarr_client::chat_ops::Op::Appearance(None),
+                        stellarr_client::chat_ops::Op::Appearance,
                     ));
                 }
                 chat.composer_permissions(permissions);
@@ -2198,6 +2260,9 @@ fn what_only_the_rooms_show_leaves_the_stage_window_be() {
     ] {
         assert_eq!(reach(&update), Some(Cause::Update), "{update:?}");
     }
+    // A theme colours picture in picture too.
+    let theme = stellarr_client::chat_ops::ResultView::Theme(None);
+    assert_eq!(reach(&Update::Chat("c".into(), theme)), Some(Cause::Input));
 }
 
 #[test]

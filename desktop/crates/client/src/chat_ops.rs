@@ -80,7 +80,8 @@ pub enum Op {
     /// Decodes a recording for the sound editor.
     Waveform(crate::voice::board::Source),
     SuggestCommands(u64),
-    Appearance(Option<appearance::Change>),
+    /// Reads the account's theme; changes go by `Command::Appearance`.
+    Appearance,
     Security(security::Op),
     Servers(servers::Request),
     Moderate(moderation::Task),
@@ -197,7 +198,6 @@ pub enum ResultView {
     Waveform(Box<crate::voice::board::Waveform>),
     Suggested(u64, Vec<admin::BotCommand>),
     Theme(Option<appearance::Theme>),
-    Applied(appearance::Theme),
     Security(Box<security::View>),
     Servers(servers::View),
     Moderated(moderation::View),
@@ -662,7 +662,7 @@ pub(crate) async fn run(
     // a selected text room. Message transfers use the stricter path above.
     let server_only = matches!(
         op,
-        Op::Appearance(_)
+        Op::Appearance
             | Op::Agenda(
                 agenda::Request::Inbox(_)
                     | agenda::Request::Read(_)
@@ -717,13 +717,10 @@ pub(crate) async fn run(
                 .await
                 .map(|w| ResultView::Waveform(Box::new(w)));
         }
-        Op::Appearance(change) => {
-            let loading = change.is_none();
-            let result = appearance::execute(api, change, out).await;
-            return if loading && !matches!(result, Err(crate::SESSION)) {
-                Ok(ResultView::Theme(result.ok()))
-            } else {
-                result.map(ResultView::Applied)
+        Op::Appearance => {
+            return match appearance::load(api, out).await {
+                Err(crate::SESSION) => Err(crate::SESSION),
+                result => Ok(ResultView::Theme(result.ok())),
             };
         }
 

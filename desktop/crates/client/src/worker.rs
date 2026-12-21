@@ -1315,6 +1315,13 @@ impl Chat<'_> {
                     }
                     self.out.emit(Event::Language(change, result)).await;
                 }
+                Some(Command::Appearance(change)) => {
+                    let result = chat_ops::appearance::save(&self.api, &change).await;
+                    if result == Err(SESSION) {
+                        return Err(SESSION);
+                    }
+                    self.out.emit(Event::Appearance(result)).await;
+                }
                 Some(Command::Photo(photo)) => {
                     if let Err(error) = self.photos.try_send(photo) {
                         self.out
@@ -1678,11 +1685,10 @@ impl Chat<'_> {
                         | ResultView::Admin(chat_ops::admin::Panel::Notices(_)) => {
                             Some(Refresh::Account)
                         }
-                        ResultView::Admin(chat_ops::admin::Panel::Account(a))
-                            if a.id == self.cache.scope().user_id =>
-                        {
-                            Some(Refresh::account(a))
-                        }
+                        ResultView::Admin(
+                            chat_ops::admin::Panel::Account(a)
+                            | chat_ops::admin::Panel::Wallpaper(a, _),
+                        ) if a.id == self.cache.scope().user_id => Some(Refresh::account(a)),
                         _ => None,
                     };
                     // The settings card shows the account's own banner.

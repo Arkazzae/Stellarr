@@ -9,45 +9,49 @@ use stellarr_client::chat_ops::{
 pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
     let file = server.dir.join("asset.png");
     image::RgbImage::new(32, 32).save(&file).unwrap();
-    use stellarr_client::chat_ops::admin::assets::Picture;
+    use stellarr_client::chat_ops::admin::{assets::Picture, wallpaper::Source};
     for kind in [Picture::Avatar, Picture::Banner, Picture::Wallpaper] {
         let url = std::cell::RefCell::new(None);
+        // The wallpaper is prepared on its own way and answers for itself.
+        let request = |url: Option<String>, file: Option<std::path::PathBuf>| {
+            Op::Admin(match kind {
+                Picture::Wallpaper => Request::Wallpaper(file.map(Source::File)),
+                _ => Request::Picture(kind, url, file),
+            })
+        };
         reader
-            .operation(
-                Op::Admin(Request::Picture(kind, None, Some(file.clone()))),
-                |v| {
-                    let ResultView::Admin(Panel::Account(account)) = v else {
-                        return false;
-                    };
-                    url.replace(kind.url(account).map(str::to_owned));
-                    kind.url(account).is_some()
-                },
-            )
+            .operation(request(None, Some(file.clone())), |v| {
+                let ResultView::Admin(Panel::Account(account) | Panel::Wallpaper(account, false)) =
+                    v
+                else {
+                    return false;
+                };
+                url.replace(kind.url(account).map(str::to_owned));
+                kind.url(account).is_some()
+            })
             .await;
         if kind == Picture::Wallpaper {
             reader.wait(|event,_|matches!(event,Event::Wallpaper(Some(w)) if w.layers().len()==7 && w.layers()[0].width==32)).await;
             use stellarr_client::chat_ops::appearance::{Backdrop, Change, Theme};
             let before = Theme::default();
             let after = Theme {
-                wallpaper: Backdrop {
+                wallpaper: Some(Backdrop {
                     shade: 50,
                     blur: 12,
-                },
+                    placeholder: None,
+                }),
                 ..before.clone()
             };
             reader
-                .operation(
-                    Op::Appearance(Some(Change {
-                        before,
-                        after: after.clone(),
-                        reset: false,
-                    })),
-                    |v| matches!(v,ResultView::Applied(theme) if theme.wallpaper==after.wallpaper),
-                )
+                .appearance(Change {
+                    before,
+                    after: after.clone(),
+                    reset: false,
+                })
                 .await;
-            reader.operation(Op::Appearance(None),|v|matches!(v,ResultView::Theme(Some(theme)) if theme.wallpaper==after.wallpaper && theme.own && theme.selected().is_some_and(|c|c.name=="Harbor"))).await;
+            reader.operation(Op::Appearance,|v|matches!(v,ResultView::Theme(Some(theme)) if theme.wallpaper==after.wallpaper && theme.own && theme.selected().is_some_and(|c|c.name=="Harbor"))).await;
         }
-        reader.operation(Op::Admin(Request::Picture(kind,url.take(),None)),|v|matches!(v,ResultView::Admin(Panel::Account(account)) if kind.url(account).is_none())).await;
+        reader.operation(request(url.take(), None),|v|matches!(v,ResultView::Admin(Panel::Account(account) | Panel::Wallpaper(account, _)) if kind.url(account).is_none())).await;
         if kind == Picture::Wallpaper {
             reader
                 .wait(|event, _| matches!(event, Event::Wallpaper(None)))

@@ -74,7 +74,7 @@ pub fn emoji_file(path: &Path) -> ResultWire<Option<Icon>> {
     let (bytes, _) = image_file(path, EMOJI_LIMIT)?;
     Ok(crate::images::emoji::decode(bytes, 112))
 }
-fn image_part(path: &Path, limit: u64, wallpaper: bool) -> ResultWire<Part> {
+fn image_part(path: &Path, limit: u64) -> ResultWire<Part> {
     let (bytes, format) = image_file(path, limit)?;
     let ext = extension(format).ok_or(BAD)?;
     let (w, h) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), format)
@@ -82,28 +82,6 @@ fn image_part(path: &Path, limit: u64, wallpaper: bool) -> ResultWire<Part> {
         .map_err(|_| BAD)?;
     if w == 0 || h == 0 {
         return Err(BAD);
-    }
-    if wallpaper {
-        if u64::from(w) * u64::from(h) > 32_000_000 {
-            return Err("Tapeta przekracza 32 megapiksele.");
-        }
-        let decoded = image::load_from_memory_with_format(&bytes, format).map_err(|_| BAD)?;
-        let resized = if w.max(h) > 2560 {
-            decoded.thumbnail(2560, 2560)
-        } else {
-            decoded
-        };
-        let mut data = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 90)
-            .encode_image(&resized.to_rgb8())
-            .map_err(|_| BAD)?;
-        if data.len() as u64 > limit {
-            return Err(SIZE);
-        }
-        return Part::bytes(data)
-            .file_name("wallpaper.jpg")
-            .mime_str("image/jpeg")
-            .map_err(|_| BAD);
     }
     Part::bytes(bytes)
         .file_name(format!("upload.{ext}"))
@@ -159,7 +137,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
                     (emoji, EMOJI_LIMIT, Form::new().text("shortcode", name))
                 }
             };
-            let part = tokio::task::spawn_blocking(move || image_part(&path, limit, false))
+            let part = tokio::task::spawn_blocking(move || image_part(&path, limit))
                 .await
                 .map_err(|_| INVALID)??;
             api.client.post(url).multipart(form.part("file", part))
@@ -228,16 +206,15 @@ pub(super) async fn picture(
     let name = match kind {
         Picture::Avatar => "avatar",
         Picture::Banner => "banner",
-        Picture::Wallpaper => "wallpaper",
+        // Prepared first: see `wallpaper.rs`.
+        Picture::Wallpaper => return Err(INVALID),
     };
     let url = format!("{}/api/me/images/{name}", api.origin);
     let upload = path.is_some();
     let req = if let Some(path) = path {
-        let part = tokio::task::spawn_blocking(move || {
-            image_part(&path, kind.mib() * 1024 * 1024, kind == Picture::Wallpaper)
-        })
-        .await
-        .map_err(|_| INVALID)??;
+        let part = tokio::task::spawn_blocking(move || image_part(&path, kind.mib() * 1024 * 1024))
+            .await
+            .map_err(|_| INVALID)??;
         api.client
             .post(url)
             .multipart(Form::new().part("file", part))

@@ -210,11 +210,21 @@ impl ChatScene {
     /// Takes the answers meant for the sheet; everything else goes on to
     /// the dialogs.
     pub(crate) fn settings_result(&mut self, i: usize, result: ResultView) -> Option<ResultView> {
+        let rest = self.sheet_answer(i, result);
+        // A wallpaper chosen meanwhile waited for the sheet's one request.
+        self.send_wallpaper();
+        rest
+    }
+    fn sheet_answer(&mut self, i: usize, result: ResultView) -> Option<ResultView> {
         let result = self.security_result(i, result)?;
         let p = &mut self.appearance.profile;
         let asked = self.appearance.switches.asked;
         if p.waiting == Some(i) && super::switches::sheet_answer(&result, asked) {
             p.waiting = None;
+            if self.wallpaper_answers() {
+                self.wallpaper_answer(result);
+                return None;
+            }
             if let Some(ask) = self.appearance.switches.asked.take() {
                 self.switch_answer(ask, result);
                 self.ask_next();
@@ -1516,7 +1526,7 @@ mod tests {
         c.activate_setting(Target::Picture(Picture::Wallpaper));
         assert_eq!(c.take_action(), Some(Action::BrowseImage));
         c.image_selected("wall.jpg".into());
-        assert!(c.tools.is_open());
+        assert!(!c.tools.is_open() && c.take_action().is_some());
     }
     #[test]
     fn bio_toolbar_wraps_the_selection_or_a_placeholder() {

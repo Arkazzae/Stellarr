@@ -72,7 +72,7 @@ impl ChatScene {
                     ],
                 )
             }
-            Panel::Account(a) => {
+            Panel::Account(a) | Panel::Wallpaper(a, _) => {
                 let mut choices = vec![
                     edit(web!("profile.editTitle"), Edit::Profile(a.clone())),
                     notices::personal(),

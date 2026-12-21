@@ -111,6 +111,8 @@ pub enum Compose {
 pub enum Command {
     Refresh(Vec<live::Read>),
     Language(Option<language::Locale>),
+    /// Saves the theme without a dialog; `Event::Appearance` answers.
+    Appearance(Box<chat_ops::appearance::Change>),
     Enroll(Enroll),
     Photo(images::Photo),
     Social(social::Op),
@@ -172,6 +174,8 @@ pub enum Event {
         Option<language::Locale>,
         Result<Option<language::Locale>, &'static str>,
     ),
+    /// How the oldest `Command::Appearance` not answered yet went.
+    Appearance(ResultWire<()>),
     Recovery(Recovery),
     /// The owner's account and first server exist. Carries the first invite
     /// link when one could be made; the worker waits for Enroll::Acknowledge.
