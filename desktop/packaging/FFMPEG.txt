@@ -132,6 +132,7 @@ Configure line (windows):
     --enable-d3d11va
     --enable-filter=ddagrab,hwdownload
     --extra-ldflags=-static
+    --extra-ldflags=-Wl,--no-insert-timestamp
 
 
 FFmpeg: GNU Lesser General Public License, version 2.1

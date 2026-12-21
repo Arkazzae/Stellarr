@@ -102,6 +102,8 @@ WINDOWS=(
     --enable-d3d11va
     --enable-filter=ddagrab,hwdownload
     --extra-ldflags=-static
+    # No link time in the header, so the same sources give the same bytes.
+    --extra-ldflags=-Wl,--no-insert-timestamp
 )
 # Configure's base: nothing it is not told, no GPL, nothing non-free, no
 # network, no documentation. Everything else is a list above.
@@ -170,13 +172,17 @@ build() {
     export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig:$prefix/share/pkgconfig"
     unset PKG_CONFIG_PATH
 
-    local vpx=(--prefix="$prefix" --enable-static --disable-shared --disable-examples --disable-tools
+    # libvpx keeps its configure line in the library, and FFmpeg links it
+    # in, so the line names no folder: make gets the install place instead.
+    local vpx=(--enable-static --disable-shared --disable-examples --disable-tools
         --disable-docs --disable-unit-tests --disable-install-docs --disable-install-bins
         --disable-install-srcs --enable-vp8 --enable-vp9 --as=nasm)
+    local vpxdir=(PREFIX="$prefix" DIST_DIR="$prefix")
     unpack "${LIBVPX[0]}" "$src/libvpx"
     case $os in
     linux)
-        (cd "$src/libvpx" && ./configure --target=x86_64-linux-gcc --enable-pic "${vpx[@]}" && make -j"$jobs" && make install)
+        (cd "$src/libvpx" && ./configure --target=x86_64-linux-gcc --enable-pic "${vpx[@]}" &&
+            make -j"$jobs" "${vpxdir[@]}" && make install "${vpxdir[@]}")
         # libxcb and libXau, static, for x11grab.
         local x=(--prefix="$prefix" --enable-static --disable-shared --with-pic)
         unpack "${XORGPROTO[0]}" "$src/xorgproto"
@@ -203,7 +209,7 @@ build() {
         done
         export PATH="$work/mingw:$PATH"
         (cd "$src/libvpx" && CROSS=x86_64-w64-mingw32- ./configure --target=x86_64-win64-gcc "${vpx[@]}" &&
-            make -j"$jobs" && make install)
+            make -j"$jobs" "${vpxdir[@]}" && make install "${vpxdir[@]}")
         ;;
     esac
 
@@ -219,11 +225,13 @@ build() {
     grep -qx '#define CONFIG_GPL 0' "$src/ffmpeg/config.h" && grep -qx '#define CONFIG_NONFREE 0' "$src/ffmpeg/config.h" &&
         grep -qx '#define CONFIG_VERSION3 0' "$src/ffmpeg/config.h" || die 'config.h enables GPL, non-free or version 3 code'
     make -C "$src/ffmpeg" -j"$jobs"
-    local exe=ffmpeg strip=strip
+    local exe=ffmpeg linked=ffmpeg_g strip=strip
     if [[ $os == windows ]]; then
-        exe=ffmpeg.exe strip=x86_64-w64-mingw32-strip
+        exe=ffmpeg.exe linked=ffmpeg_g.exe strip=x86_64-w64-mingw32-strip
     fi
-    "$strip" -o "$out/$exe" "$src/ffmpeg/$exe"
+    # From the linker's output, not make's stripped copy: strip writes the
+    # time into a Windows header unless SOURCE_DATE_EPOCH names one.
+    SOURCE_DATE_EPOCH=0 "$strip" -o "$out/$exe" "$src/ffmpeg/$linked"
     imports "$os" "$out/$exe"
     ls -l "$out/$exe"
 }
