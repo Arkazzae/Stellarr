@@ -2729,6 +2729,56 @@ fn a_saved_sound_is_heard_from_its_row() {
 }
 
 #[test]
+fn a_clip_heard_in_a_call_stops_from_its_row_and_ends_on_time() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Sounds);
+    let mut voice = stellarr_client::voice::fixture();
+    voice.select(Some(0));
+    s.voice = Some(voice);
+    s.voice_update(stellarr_client::voice::Update::Connected(1));
+    let hear = |s: &mut ChatScene| {
+        click(s, Hit::Act(Act::PlaySound("b1".into())));
+        assert!(matches!(
+            board_sent(s),
+            Some(BoardOp::Preview(id, true)) if id == "b1"
+        ));
+        s.chat_result(
+            0,
+            ResultView::Board(Box::new(BoardView::Preview(Pcm::from_samples(vec![
+                0.;
+                48_000
+            ])))),
+        );
+    };
+    hear(&mut s);
+    // The call's output plays it, and its row can stop it, as on the web.
+    assert!(s.sheet.error.is_empty(), "{}", s.sheet.error);
+    let row = |s: &ChatScene| s.sheet.playing.as_ref().and_then(|p| p.id.clone());
+    assert_eq!(row(&s).as_deref(), Some("b1"));
+    let stop = |s: &ChatScene| {
+        s.blocks().into_iter().any(|b| {
+            matches!(b, Block::Sorted(_, row) if matches!(row.as_ref(),
+            Block::Item { buttons, .. } if buttons.iter().any(|b| {
+                b.label == web!("settings.soundPreviewStop")
+                    && b.act == Act::PlaySound("b1".into())
+            })))
+        })
+    };
+    assert!(stop(&s));
+    assert!(s.sound_tick());
+    click(&mut s, Hit::Act(Act::PlaySound("b1".into())));
+    assert_eq!(row(&s), None);
+    assert!(
+        board_sent(&mut s).is_none(),
+        "stopping asks the server nothing"
+    );
+    // Heard again, it ends by itself once its second is over.
+    hear(&mut s);
+    s.sheet.playing.as_mut().unwrap().ends = std::time::Instant::now();
+    assert!(!s.sound_tick());
+    assert_eq!(row(&s), None);
+}
+
+#[test]
 #[ignore = "writes soundboard previews to STELLARR_PREVIEW_DIR"]
 fn preview_sound_page() {
     use std::io::Write;

@@ -7,6 +7,8 @@ use tokio::task::JoinSet;
 pub(super) enum Action {
     Send(String),
     Preview(Pcm),
+    /// Ends the audition, leaving the room's clips playing.
+    Unpreview,
     Stop,
 }
 #[derive(Clone, Debug)]
@@ -64,6 +66,11 @@ impl Controller {
         self.playing.clear();
         self.board_command(Action::Stop)
     }
+    /// Stops the audition a call plays, and only it: the room's clips play
+    /// on, as the web's preview stops only itself.
+    pub fn board_unpreview(&mut self) {
+        self.board_command(Action::Unpreview)
+    }
     fn board_command(&mut self, action: Action) {
         self.board.seq += 1;
         self.board.action = action;
@@ -119,6 +126,8 @@ struct Playing {
     start: Instant,
     arrival: bool,
     offset: usize,
+    /// Your own audition, not a clip played for the room.
+    preview: bool,
 }
 #[derive(Default)]
 pub(in crate::voice) struct Stage {
@@ -160,15 +169,18 @@ impl Stage {
             match &c.action {
                 Action::Send(id) if self.pending.len() < 8 => return Some(id.clone()),
                 Action::Preview(pcm) if !deaf && c.volume > 0 => {
-                    self.stop();
+                    // One audition at a time; the room's clips play on.
+                    self.voices.retain(|v| !v.preview);
                     self.voices.push(Playing {
                         id: None,
                         pcm: pcm.clone(),
                         start: Instant::now(),
                         arrival: false,
                         offset: 0,
+                        preview: true,
                     });
                 }
+                Action::Unpreview => self.voices.retain(|v| !v.preview),
                 Action::Stop => self.stop(),
                 _ => {}
             }
@@ -222,6 +234,7 @@ impl Stage {
                 start,
                 offset: 0,
                 arrival,
+                preview: false,
             })
         });
     }
@@ -281,6 +294,43 @@ fn scheduled_local_mix_tracks_volume_and_stops() {
 }
 
 #[test]
+fn an_audition_stops_alone_and_leaves_the_rooms_clips() {
+    let mut board = Stage::default();
+    let start = Instant::now();
+    board.voices.push(Playing {
+        id: Some("room".into()),
+        pcm: Pcm(vec![0.5; audio::N * 3].into()),
+        start,
+        arrival: false,
+        offset: 0,
+        preview: false,
+    });
+    let mut c = Controls {
+        seq: 1,
+        action: Action::Preview(Pcm(vec![0.25; audio::N * 3].into())),
+        ..Default::default()
+    };
+    board.apply(&c, false);
+    let mut frame = [0.; audio::N];
+    assert!(board.mix(&mut frame, Instant::now()));
+    assert_eq!(frame[0], 0.75);
+    // A second audition takes the first one's place.
+    c.seq = 2;
+    c.action = Action::Preview(Pcm(vec![0.125; audio::N * 3].into()));
+    board.apply(&c, false);
+    frame.fill(0.);
+    assert!(board.mix(&mut frame, Instant::now()));
+    assert_eq!(frame[0], 0.625);
+    // Stopping it leaves the room's clip playing.
+    c.seq = 3;
+    c.action = Action::Unpreview;
+    board.apply(&c, false);
+    frame.fill(0.);
+    assert!(board.mix(&mut frame, Instant::now()));
+    assert_eq!(frame[0], 0.5);
+}
+
+#[test]
 #[ignore = "short detached mixer timing"]
 fn mixer_bench() {
     let pcm = Pcm(vec![0.; audio::N * 500].into());
@@ -294,6 +344,7 @@ fn mixer_bench() {
                 start,
                 arrival: false,
                 offset: 0,
+                preview: false,
             })
         }
         let mut durations = [Duration::ZERO; 500];

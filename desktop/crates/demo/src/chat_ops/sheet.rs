@@ -491,6 +491,7 @@ impl ChatScene {
             self.notice(wait_first());
             return true;
         }
+        self.stop_sound();
         let mut queue = std::mem::take(&mut self.sheet.queue);
         if self.sheet.chat != self.active {
             queue.clear();
@@ -535,6 +536,7 @@ impl ChatScene {
     pub(crate) fn close_server_settings(&mut self) {
         // A sound's symbol grid is shared with the composer; it closes too.
         self.close_sound();
+        self.stop_sound();
         let back = self.sheet.parent && self.live.is_some();
         let queue = std::mem::take(&mut self.sheet.queue);
         self.sheet = Sheet {

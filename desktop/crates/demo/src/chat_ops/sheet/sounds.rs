@@ -48,7 +48,10 @@ pub(super) enum Edge {
 /// What the pane plays now: a saved sound by its ID, or the draft.
 pub(super) struct Playing {
     pub id: Option<String>,
-    handle: Playback,
+    /// The local playback, or none while the call's output plays it.
+    handle: Option<Playback>,
+    /// When the clip ends in the call's output.
+    pub(super) ends: std::time::Instant,
 }
 
 fn units(text: &str) -> usize {
@@ -459,8 +462,19 @@ impl ChatScene {
             self.stop_sound();
         }
     }
+    /// Stops the clip the pane plays, and only it, as the web's preview: a
+    /// local one ends with its handle, one in the call's output is stopped
+    /// there while the room's clips play on.
     pub(super) fn stop_sound(&mut self) {
-        self.sheet.playing = None;
+        if self
+            .sheet
+            .playing
+            .take()
+            .is_some_and(|p| p.handle.is_none())
+            && let Some(voice) = self.voice.as_mut()
+        {
+            voice.board_unpreview()
+        }
     }
     fn play_sound(&mut self, id: Option<String>, pcm: board::Pcm) {
         self.stop_sound();
@@ -468,10 +482,10 @@ impl ChatScene {
             self.sheet.error = web!("soundboard.playFailed").into();
             return;
         };
+        let ends = std::time::Instant::now() + std::time::Duration::from_secs_f64(pcm.seconds());
+        // In a call the clip plays through the call's own output.
         match voice.board_preview(pcm) {
-            Ok(Some(handle)) => self.sheet.playing = Some(Playing { id, handle }),
-            // In a call the clip plays through the call's own output.
-            Ok(None) => {}
+            Ok(handle) => self.sheet.playing = Some(Playing { id, handle, ends }),
             Err(e) => self.sheet.error = language::worker_message(e).into(),
         }
     }
@@ -532,7 +546,11 @@ impl ChatScene {
         let Some(p) = &mut self.sheet.playing else {
             return false;
         };
-        match p.handle.poll() {
+        let done = match &mut p.handle {
+            Some(handle) => handle.poll(),
+            None => (std::time::Instant::now() >= p.ends).then_some(Ok(())),
+        };
+        match done {
             None => true,
             Some(done) => {
                 self.sheet.playing = None;

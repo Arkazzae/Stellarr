@@ -83,6 +83,7 @@ impl ChatScene {
             queue.clear();
         }
         self.close_sound();
+        self.stop_sound();
         self.sheet = Sheet {
             open: true,
             scope,
