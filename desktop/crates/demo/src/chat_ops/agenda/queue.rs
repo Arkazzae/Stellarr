@@ -1545,6 +1545,20 @@ impl ChatScene {
         self.scheduled = Some(rows);
         self.waiting_changed(before);
     }
+    /// The reader's channels changed: the session says again where each of
+    /// the author's messages goes, so the bars and the channel lists follow.
+    pub fn place_scheduled_again(&mut self, mut place: impl FnMut(&mut Scheduled)) {
+        for change in self.scheduled_heard.iter_mut().flatten() {
+            if let Queued::Changed(row) = change {
+                place(row)
+            }
+        }
+        let Some(mut rows) = self.scheduled.clone() else {
+            return;
+        };
+        rows.iter_mut().for_each(&mut place);
+        self.show_scheduled(rows);
+    }
     /// The scheduled list a conversation's bar opened: the one dialog that
     /// lies over the conversations and takes their input.
     pub(crate) fn conversation_list_open(&self) -> bool {

@@ -446,6 +446,17 @@ fn a_lost_read_is_asked_again_when_a_list_opens() {
     assert_eq!(ids(&c), ["a", "b"]);
 }
 #[test]
+fn rows_placed_again_follow_the_channels() {
+    let mut c = sized(1280, 800);
+    // A message for a channel the reader had not learned of yet.
+    let mut early = row("a", TOMORROW);
+    early.target.channel_index = None;
+    c.take_scheduled(vec![early]);
+    assert_eq!(c.waiting_here(), None);
+    c.place_scheduled_again(|r| r.target.channel_index = Some(0));
+    assert_eq!(c.waiting_here().map(|w| w.count), Some(1));
+}
+#[test]
 fn a_conversations_list_keeps_to_it_through_a_change() {
     let to = |id: &str, conversation: &str| {
         let mut r = row(id, TOMORROW);

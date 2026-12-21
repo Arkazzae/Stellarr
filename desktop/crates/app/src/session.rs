@@ -1138,6 +1138,7 @@ impl Session {
                             v.members = context.voice;
                         }
                     }
+                    let known = self.ids.len();
                     for room in layout.rooms.iter().filter(|r| r.kind == "text") {
                         if !self.ids.contains(&room.id) {
                             self.ids.push(room.id.clone());
@@ -1148,6 +1149,12 @@ impl Session {
                         }
                     }
                     chat.navigation(layout, &self.ids);
+                    // A message may already wait for a channel just learned.
+                    if self.ids.len() > known {
+                        let here = self.servers.get(chat.active_server());
+                        let ids = &self.ids;
+                        chat.place_scheduled_again(|row| place_scheduled(row, ids, here));
+                    }
                 }
             }
             Update::ThreadMetadata(channel, message) => {
