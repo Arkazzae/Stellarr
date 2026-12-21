@@ -314,6 +314,11 @@ impl ChatScene {
         }
         self.relayout();
     }
+    /// The drawer and the thread reader cover the conversation; the docked
+    /// list panel sits beside it.
+    pub(super) fn panel_covers_room(&self) -> bool {
+        self.panel.open && !(self.panel_pressed() && self.panel.docked(self.geometry.w))
+    }
     pub(super) fn close_channel_panel(&mut self) {
         if self.panel.reader.is_some() {
             self.threads.keep_drafts();

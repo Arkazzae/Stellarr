@@ -681,12 +681,14 @@ impl ChatScene {
         }
     }
     pub fn channel_touch(&mut self, x: i32, y: i32, begin: bool) -> bool {
+        // Taps reach the list panel's own controls, docked or as a drawer.
+        let in_panel = self.panel.open && !self.panel.reading() && self.panel_rect().contains(x, y);
         if self.live.is_none()
             || self.social.open
             || self.gallery_open()
             || self.appearance.open
             || self.emoji.is_open()
-            || self.panel.open
+            || (self.panel_covers_room() && !in_panel)
             || self.shell.drawer
             || self.overlay()
             || self.shell.card.is_some()
@@ -700,6 +702,7 @@ impl ChatScene {
         }
         self.pointer = Some((x, y));
         !begin
+            || in_panel
             || self.tools.is_open()
             || self.geometry.field.contains(x, y)
             || matches!(self.hit(), Some(Control::More(_) | Control::Preview(..)))
