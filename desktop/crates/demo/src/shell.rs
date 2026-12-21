@@ -1450,9 +1450,8 @@ impl ChatScene {
                 Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
                 | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
                 | ShareAudio | ConfirmShare | Tile(_) | Grid | FullStage | Strip | Unwatch
-                | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle | Call(_) => {
-                    self.media_action(action)
-                }
+                | ScreenFull | StopCamera | StopScreen | ListenShare | MicToggle | SoundToggle
+                | Call(_) => self.media_action(action),
                 Mute if !v.muted => v.mute(),
                 Deafen if !v.deaf => v.deafen(),
                 _ => {}
