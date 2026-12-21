@@ -114,6 +114,11 @@ Section
     File "PFFFT.txt"
     File "OGG.txt"
     File "SYMPHONIA.txt"
+    File "FFMPEG.txt"
+    ; Video runs FFmpeg from beside the app; windows.ps1 copies it when built.
+!if /FileExists "${DIST}\ffmpeg.exe"
+    File "${DIST}\ffmpeg.exe"
+!endif
     File "..\..\web\public\fonts\OFL.txt"
 !ifdef ENGINE
     ; The activity engine: the helper and its licences beside the app, and
@@ -158,6 +163,8 @@ Section "-un.${APP}"
     Delete "$INSTDIR\PFFFT.txt"
     Delete "$INSTDIR\OGG.txt"
     Delete "$INSTDIR\SYMPHONIA.txt"
+    Delete "$INSTDIR\FFMPEG.txt"
+    Delete "$INSTDIR\ffmpeg.exe"
     Delete "$INSTDIR\OFL.txt"
     Delete "$INSTDIR\stellarr-engine-helper.exe"
     Delete "$INSTDIR\CEF-LICENSE.txt"

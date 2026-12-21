@@ -38,6 +38,14 @@ if [[ -f $ship/stellarr-engine-helper && -d $ship/engine ]]; then
     cp "$ship/licences/CEF-LICENSE.txt" "$ship/licences/CHROMIUM-CREDITS.html" "$app/usr/share/doc/stellarr/"
 fi
 cp packaging/PULSE.txt packaging/SONORA.txt packaging/SPEEXDSP.txt packaging/RNNOISE.txt packaging/GTCRN.txt packaging/PFFFT.txt packaging/OGG.txt packaging/SYMPHONIA.txt packaging/OPUS.txt packaging/TURN.txt packaging/ACCESSKIT.txt ../web/public/fonts/OFL.txt ../LICENSE "$app/usr/share/doc/stellarr/"
+# Video runs FFmpeg from beside the app; packaging/ffmpeg.sh builds it.
+ffmpeg="$(dirname "$binary")/ffmpeg"
+if [[ -f $ffmpeg ]]; then
+    install -m 755 "$ffmpeg" "$app/usr/bin/ffmpeg"
+else
+    echo "warning: no $ffmpeg, so this AppImage has no video" >&2
+fi
+cp packaging/FFMPEG.txt "$app/usr/share/doc/stellarr/"
 # The app ID names the entry and its icon, and StartupWMClass ties windows of
 # that class to the entry.
 cp packaging/linux/online.stellarr.Stellarr.desktop "$app/"

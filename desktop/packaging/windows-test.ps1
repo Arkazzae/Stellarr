@@ -27,6 +27,9 @@ $appIdKey = 'HKCU:\Software\Classes\AppUserModelId\Stellarr.Desktop'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Stellarr Desktop.lnk'
 $settings = Join-Path $env:APPDATA 'stellarr'
 $keys = Join-Path $env:LOCALAPPDATA 'stellarr'
+# FFmpeg's licence always, and FFmpeg itself when the build has it.
+$files += 'FFMPEG.txt'
+if (Test-Path (Join-Path $Dist 'ffmpeg.exe')) { $files += 'ffmpeg.exe' }
 
 function Check([bool]$ok, [string]$what) {
     if (-not $ok) { throw "Failed: $what" }
@@ -168,6 +171,13 @@ Check ((Get-Value $uninstallKey 'Publisher') -eq 'Stellarr') 'Apps shows the pub
 Check ((Get-Value $uninstallKey 'EstimatedSize') -gt 10000) "Apps shows the size ($(Get-Value $uninstallKey 'EstimatedSize') KB)"
 Check ((Get-Value $uninstallKey 'InstallLocation') -eq $dir) 'Apps knows the folder'
 Check (Test-Path $shortcut) 'Start has a shortcut'
+if ($files -contains 'ffmpeg.exe') {
+    $ffmpeg = Join-Path $dir 'ffmpeg.exe'
+    $ffmpegVersion = & $ffmpeg -hide_banner -version
+    $ffmpegCode = $LASTEXITCODE
+    $ffmpegVersion = $ffmpegVersion | Select-Object -First 1
+    Check ($ffmpegCode -eq 0 -and "$ffmpegVersion" -like 'ffmpeg version *') "the installed FFmpeg runs ($ffmpegVersion)"
+}
 
 Write-Host '== The installed app'
 # DirectX 12 can use the WARP software adapter on a machine without a GPU.

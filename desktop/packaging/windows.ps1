@@ -10,7 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$licences = 'OPUS', 'TURN', 'ACCESSKIT', 'SONORA', 'SPEEXDSP', 'RNNOISE', 'GTCRN', 'PFFFT', 'OGG', 'SYMPHONIA' |
+$licences = 'OPUS', 'TURN', 'ACCESSKIT', 'SONORA', 'SPEEXDSP', 'RNNOISE', 'GTCRN', 'PFFFT', 'OGG', 'SYMPHONIA', 'FFMPEG' |
     ForEach-Object { "packaging/$_.txt" }
 $files = @($Exe, '../LICENSE', '../web/public/fonts/OFL.txt') + $licences
 # The activity engine, when the build has it: the helper and its licences
@@ -26,6 +26,9 @@ if ($withEngine) {
 }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
+# Video runs FFmpeg from beside the app; packaging/ffmpeg.sh builds it.
+$ffmpeg = Join-Path (Split-Path $Exe) 'ffmpeg.exe'
+if (Test-Path $ffmpeg) { $files += $ffmpeg } else { Write-Warning "No $ffmpeg, so the packages have no video" }
 Copy-Item $files $Out
 $packed = $files | ForEach-Object { Join-Path $Out (Split-Path $_ -Leaf) }
 
