@@ -3,6 +3,7 @@
 //! Room indices are stable during a session. Only drafts cross a same-user,
 //! same-server rebuild and they are remapped by channel ID.
 mod keys;
+mod later;
 mod reader;
 mod transcript;
 use super::*;
@@ -155,6 +156,8 @@ impl ChatScene {
     pub(crate) fn retain_threads(&mut self) {
         let allowed = &self.shell.order;
         self.threads.drafts.retain(|(i, _), _| allowed.contains(i));
+        // A draft's time goes with its words.
+        self.timing.threads.retain(|(i, _), _| allowed.contains(i));
         if self.threads.rail.is_some_and(|i| !allowed.contains(&i)) {
             self.threads.select(None)
         }
@@ -549,13 +552,19 @@ impl ChatScene {
         self.fit_thread();
     }
     /// Sends the thread's field: its words, and its files once every one is
-    /// on the server, as a reply to the thread's first message.
+    /// on the server, as a reply to the thread's first message. With a time
+    /// it schedules them instead, and while a reply sent for later waits
+    /// for its answer nothing goes.
     fn send_thread(&mut self) {
-        let r = self.panel.reader.as_mut().unwrap();
+        let r = self.panel.reader.as_ref().unwrap();
         let place = crate::composer::chips::Place {
             room: r.target.0,
             thread: Some(r.target.1.clone()),
         };
+        if self.thread_later_at().is_some() || self.sending_later(&place) {
+            return self.schedule_thread_draft();
+        }
+        let r = self.panel.reader.as_mut().unwrap();
         let words = self
             .threads
             .drafts

@@ -22,7 +22,17 @@ impl ChatScene {
         if self.thread_waiting_show(laid.base()).is_some() {
             stops.push(Some(Hit::ShowScheduled));
         }
-        stops.extend([Some(Hit::Extras), None]);
+        // The time's × on its strip comes before the plus, in the row
+        // after it, as the channel's does.
+        let cross = laid.time.map(|_| Some(Hit::DropTime));
+        if laid.strip > 0 {
+            stops.extend(cross);
+            stops.extend([Some(Hit::Extras), None]);
+        } else {
+            stops.push(Some(Hit::Extras));
+            stops.extend(cross);
+            stops.push(None);
+        }
         stops.extend(laid.slots.iter().map(|&(c, _)| {
             Some(match c {
                 Control::Format => Hit::Format,
@@ -50,6 +60,7 @@ impl ChatScene {
             Some(Hit::Tool(c)) => slot(c),
             Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.base()),
             Some(Hit::Chip(n, part)) => laid.chips.at(n, part),
+            Some(Hit::DropTime) => laid.time.map(|(_, remove)| remove),
             Some(Hit::Discard | Hit::Style(_)) => None,
         }
     }
@@ -105,13 +116,14 @@ impl ChatScene {
     }
     /// The ring on the button the keyboard is on.
     pub(super) fn paint_thread_stop(&self, s: &mut Surface, r: Rect, laid: &ThreadBox) {
-        // The bar's button and the chips' draw their rings as the
-        // channel's do.
+        // The bar's button, the chips', the time's × and the wide
+        // Zaplanuj draw their rings as the channel's do.
         if !self.panel.focused
             || matches!(
                 self.panel.stop,
-                None | Some(Hit::ShowScheduled | Hit::Chip(..))
+                None | Some(Hit::ShowScheduled | Hit::Chip(..) | Hit::DropTime)
             )
+            || self.panel.stop == Some(Hit::Send) && laid.at.is_some()
         {
             return;
         }
@@ -155,6 +167,7 @@ impl ChatScene {
         let blocked = self
             .thread_place()
             .is_some_and(|place| self.chips.blocked(place));
+        let schedules = self.thread_later_key().is_some();
         for (i, stop) in self.thread_stops(&laid).into_iter().enumerate() {
             let Some(at) = self.thread_stop_rect(r, &laid, stop) else {
                 continue;
@@ -173,7 +186,9 @@ impl ChatScene {
                 Some(Hit::Tool(Control::Gif)) => web!("gif.browse"),
                 Some(Hit::Tool(Control::Record)) => web!("composer.recordVoice"),
                 Some(Hit::Send) if blocked => web!("composer.waitForAttachments"),
+                Some(Hit::Send) if laid.at.is_some() => web!("composer.schedule.send"),
                 Some(Hit::Send) => web!("composer.send"),
+                Some(Hit::DropTime) => web!("composer.schedule.remove"),
                 Some(Hit::ShowScheduled) => web!("scheduled.bar.show"),
                 Some(Hit::Chip(n, part)) => {
                     item = crate::composer::chips::chip_name(n, part);
@@ -191,6 +206,11 @@ impl ChatScene {
             let node = tree.control(Access::Thread(i), at, role, name, focused);
             if stop == Some(Hit::Format) {
                 node.set_expanded(reader.format)
+            }
+            // The send button's menu, closed while the reader reads it.
+            if stop == Some(Hit::Send) && schedules {
+                node.set_has_popup(accesskit::HasPopup::Menu);
+                node.set_expanded(false);
             }
             // The chip's file and how far it is, as the channel's chips say.
             if let Some(about) = about {

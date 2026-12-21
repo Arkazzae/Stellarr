@@ -661,7 +661,7 @@ impl ChatScene {
             // As on the web: the popover over the field gives the draft a
             // time, and the files and the reply go with it.
             Schedule => {
-                self.open_channel_when();
+                self.open_later_when();
                 return;
             }
             Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Compose)),
@@ -1141,6 +1141,15 @@ impl ChatScene {
                     // The bars over the field belong to the channel left.
                     self.relayout();
                 }
+                return;
+            }
+            // The thread's field takes a time as the channel's does, from
+            // the popover over it.
+            Pick::Agenda(step)
+                if matches!(*step, agenda::Step::Message) && self.tools.in_thread() =>
+            {
+                self.tools = Tools::default();
+                self.open_later_when();
                 return;
             }
             Pick::Agenda(step)

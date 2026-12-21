@@ -4,32 +4,41 @@
 //! the field has room and over the box where it does not; the box takes the
 //! accent edge and the send button says **Zaplanuj**. Sending then schedules
 //! the words, the files and the reply instead of posting them, and only a
-//! saved message takes them and the time from the field.
+//! saved message takes them and the time from the field. An open thread's
+//! field takes a time the same way, from its plus menu's **Zaplanuj
+//! wiadomość**.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::agenda::picker;
 use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
 use crate::chat_ops::agenda::when::{self, Card, Outcome, Spot, When};
+use crate::composer::chips::{Chip, Place};
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 use stellarr_client::chat_ops::agenda::{Request, View};
 use stellarr_client::chat_ops::{Op, ResultView};
 
-/// The channel composer's popover and menu, and the message on its way;
-/// the time itself is the room's.
+/// The popover and menu of the open field, the channel's or a thread's,
+/// and the message on its way. A channel draft's time is its room's.
 #[derive(Default)]
 pub(crate) struct Timing {
     when: Option<Box<When>>,
     menu: Option<Box<SendMenu>>,
+    /// The field the popover or the menu opened for: either goes once
+    /// that field is no longer the open one.
+    place: Option<Place>,
     /// The message sent for later and waiting for its answer.
     out: Option<Out>,
     /// The number the last one went under.
     tag: u64,
+    /// The times of the threads' drafts, by channel and first message.
+    pub(crate) threads: std::collections::HashMap<(usize, String), Timestamp>,
 }
 impl Timing {
     fn close(&mut self) {
         self.when = None;
         self.menu = None;
+        self.place = None;
     }
 }
 
@@ -37,7 +46,7 @@ impl Timing {
 /// its answer comes back with.
 struct Out {
     tag: u64,
-    room: usize,
+    place: Place,
     chips: Vec<u64>,
     words: String,
 }
@@ -121,36 +130,76 @@ impl ChatScene {
         self.focus.focused = Some(Control::Input);
         self.relayout();
     }
-    /// **/schedule** and **Wybierz termin…** open the popover on the draft's
-    /// time, or tomorrow at 9:00.
-    pub(crate) fn open_channel_when(&mut self) {
-        if !self.channel_schedules() {
-            return;
+    /// The open field that can take a time: the thread's while one is
+    /// read, as the web's composer moves into the thread, or else the
+    /// channel's.
+    fn later_place(&self) -> Option<Place> {
+        if !self.panel.reading() {
+            return self.channel_schedules().then(|| self.active.into());
         }
-        let at = self.room().send_at;
-        self.timing.when = Some(Box::new(When::new(at)));
+        let (room, root) = self.thread_later_key()?;
+        Some(Place {
+            room,
+            thread: Some(root),
+        })
+    }
+    /// The open field's time.
+    fn later_at(&self) -> Option<Timestamp> {
+        if self.panel.reading() {
+            self.thread_later_at()
+        } else {
+            self.channel_later_at()
+        }
+    }
+    fn set_later_at(&mut self, at: Option<Timestamp>) {
+        if !self.panel.reading() {
+            self.rooms[self.active].send_at = at;
+            return self.relayout();
+        }
+        let Some(key) = self.thread_later_key() else {
+            return;
+        };
+        match at {
+            Some(at) => self.timing.threads.insert(key, at),
+            None => self.timing.threads.remove(&key),
+        };
+        self.fit_thread();
+    }
+    /// **/schedule**, the thread's **Zaplanuj wiadomość** and **Wybierz
+    /// termin…** open the popover on the draft's time, or tomorrow at 9:00.
+    pub(crate) fn open_later_when(&mut self) {
+        let Some(place) = self.later_place() else {
+            return;
+        };
+        self.timing.place = Some(place);
+        self.timing.when = Some(Box::new(When::new(self.later_at())));
         self.timing.menu = None;
         self.focus.hovered = None;
         self.focus.pressed = None;
     }
-    pub(crate) fn channel_when(&self) -> Option<&When> {
-        self.timing
-            .when
-            .as_deref()
-            .filter(|_| self.channel_schedules())
+    /// Whether the field the popover or the menu opened for is still the
+    /// open one: a thread that closed under them takes them along.
+    fn timing_here(&self) -> bool {
+        self.timing.place.is_some() && self.later_place() == self.timing.place
+    }
+    pub(crate) fn later_when(&self) -> Option<&When> {
+        let when = self.timing.when.as_deref()?;
+        self.timing_here().then_some(when)
     }
     /// Right-aligned with the box, over the bar, the files and what else
     /// stands on it, as the web's popover stands over its form.
-    pub(crate) fn channel_when_card(&self) -> Option<Card> {
-        let when = self.channel_when()?;
+    pub(crate) fn later_when_card(&self) -> Option<Card> {
+        let when = self.later_when()?;
+        if self.panel.reading() {
+            let (field, over) = self.thread_when_place()?;
+            return Some(when.card(field, over, self.geometry.w));
+        }
         let over = self.over_chips() - if self.room().mode.is_some() { 42 } else { 0 };
         Some(when.card(self.geometry.field, over, self.geometry.w))
     }
     fn later_menu(&self) -> Option<&SendMenu> {
-        self.timing
-            .menu
-            .as_deref()
-            .filter(|_| self.channel_schedules())
+        let menu = self.timing.menu.as_deref()?;
+        self.timing_here().then_some(menu)
     }
     pub(crate) fn later_menu_layout(&self) -> Option<send_menu::Layout> {
         let menu = self.later_menu()?;
@@ -160,41 +209,52 @@ impl ChatScene {
     /// Whether the send button offers **Wyślij później**: there is
     /// something to send and nothing is on its way.
     fn later_menu_offered(&self) -> bool {
-        let room = self.active;
-        self.channel_schedules()
-            && self.show_send()
-            && (!self.room().draft.body.trim().is_empty() || self.chips_go())
-            && self
-                .live
-                .as_ref()
-                .is_some_and(|l| l.pending[room].is_none())
-            && !self.channel_sending_later(room)
-            && !self.tools.is_open()
+        let Some(place) = self.later_place() else {
+            return false;
+        };
+        let free = self
+            .live
+            .as_ref()
+            .is_some_and(|l| l.pending[self.active].is_none())
+            && !self.sending_later(&place)
+            && !self.tools.is_open();
+        if place.thread.is_some() {
+            return free && self.thread_send_rect().is_some();
+        }
+        free && self.show_send() && (!self.room().draft.body.trim().is_empty() || self.chips_go())
     }
-    /// Whether a message `room`'s field sent for later waits for its
+    /// Whether a message the field at `place` sent for later waits for its
     /// answer: the field sends nothing more until it comes.
-    pub(crate) fn channel_sending_later(&self, room: usize) -> bool {
-        self.timing.out.as_ref().is_some_and(|o| o.room == room) || self.chips.scheduling_in(room)
+    pub(crate) fn sending_later(&self, place: &Place) -> bool {
+        self.timing.out.as_ref().is_some_and(|o| o.place == *place)
+            || self.chips.scheduling_place() == Some(place)
     }
-    fn close_channel_timing(&mut self) {
+    pub(crate) fn channel_sending_later(&self, room: usize) -> bool {
+        self.sending_later(&room.into()) || self.chips.scheduling_in(room)
+    }
+    /// Back to the field, where typing goes on.
+    fn close_later(&mut self) {
         self.timing.close();
         self.focus.hovered = None;
         self.focus.pressed = None;
-        self.focus.focused = Some(Control::Input);
-    }
-    fn choose_channel_time(&mut self, at: Timestamp) {
-        self.rooms[self.active].send_at = Some(at);
-        if let Some(l) = &mut self.live {
-            l.notice.clear();
+        if self.panel.reading() {
+            self.thread_field_focus();
+        } else {
+            self.focus.focused = Some(Control::Input);
         }
-        self.close_channel_timing();
-        self.relayout();
+    }
+    fn choose_later_time(&mut self, at: Timestamp) {
+        if let Some(place) = self.later_place() {
+            self.field_notice(&place, "");
+        }
+        self.set_later_at(Some(at));
+        self.close_later();
     }
     /// The popover and the menu take every event while open. Closed, a
     /// right click on the send button or the menu key on it opens the menu.
     pub(crate) fn channel_timing_event(&mut self, e: &Event) -> bool {
         if self.timing.when.is_some() {
-            let Some(card) = self.channel_when_card() else {
+            let Some(card) = self.later_when_card() else {
                 self.timing.close();
                 return false;
             };
@@ -207,8 +267,8 @@ impl ChatScene {
             };
             match when.event(e, &card, pointer) {
                 Outcome::Open => {}
-                Outcome::Cancelled => self.close_channel_timing(),
-                Outcome::Chosen(at) => self.choose_channel_time(at),
+                Outcome::Cancelled => self.close_later(),
+                Outcome::Chosen(at) => self.choose_later_time(at),
             }
             return true;
         }
@@ -226,25 +286,37 @@ impl ChatScene {
             };
             match menu.event(e, &layout, pointer) {
                 send_menu::Outcome::Open => {}
-                send_menu::Outcome::Closed => self.close_channel_timing(),
-                send_menu::Outcome::Chosen(Item::At(at)) => self.choose_channel_time(at),
+                send_menu::Outcome::Closed => self.close_later(),
+                send_menu::Outcome::Chosen(Item::At(at)) => self.choose_later_time(at),
                 send_menu::Outcome::Chosen(Item::Pick) => {
                     self.timing.menu = None;
-                    self.open_channel_when();
+                    self.open_later_when();
                 }
             }
             return true;
         }
+        let reading = self.panel.reading();
         let open = match e {
+            Event::Secondary if reading => self.thread_send_pointed(),
             Event::Secondary => self.hit() == Some(Control::Send),
+            Event::Key(Key::Menu) if reading => self.thread_send_focused(),
             Event::Key(Key::Menu) => self.focus.focused == Some(Control::Send),
             _ => false,
         };
         if !open || !self.later_menu_offered() {
             return false;
         }
-        let menu = SendMenu::new(self.geometry.send, Timestamp::now(), &clock::zone());
+        let send = if reading {
+            self.thread_send_rect()
+        } else {
+            Some(self.geometry.send)
+        };
+        let Some(send) = send else {
+            return false;
+        };
+        let menu = SendMenu::new(send, Timestamp::now(), &clock::zone());
         self.timing.menu = Some(Box::new(menu));
+        self.timing.place = self.later_place();
         self.focus.hovered = None;
         self.focus.pressed = None;
         true
@@ -297,27 +369,70 @@ impl ChatScene {
             });
         }
         let (chips, ids): (Vec<u64>, Vec<String>) = files.into_iter().unzip();
-        let minute = clock::utc_minute(at);
-        let request = if ids.is_empty() {
-            Request::Save(content, minute)
-        } else {
-            Request::Attached(ids, content, minute)
-        };
+        let request = later_request(ids, content, at);
         let op = match &self.room().mode {
             Some(Mode::Reply(id, _)) => Op::ThreadPost(id.clone(), Box::new(Op::Agenda(request))),
             _ => Op::Agenda(request),
         };
+        self.notice("");
+        self.send_later(room.into(), chips, words, op);
+        self.focus.focused = Some(Control::Input);
+    }
+    /// The open thread's draft for later, as the channel's: its words and
+    /// its files once all are up, as a reply to the thread's first message.
+    /// Refused over its field when the time has passed or lies too far.
+    pub(crate) fn schedule_thread_draft(&mut self) {
+        let (Some(at), Some((room, root))) = (self.thread_later_at(), self.thread_later_key())
+        else {
+            return;
+        };
+        if self.live.as_ref().is_none_or(|l| l.pending[room].is_some())
+            || self.timing.out.is_some()
+            || self.chips.scheduling()
+            || !self.preedit.is_empty()
+        {
+            return;
+        }
+        let place = Place {
+            room,
+            thread: Some(root.clone()),
+        };
+        let words = self
+            .thread_draft()
+            .map_or_else(String::new, |d| d.body.clone());
+        if words.trim().is_empty() && !self.chips.any(&place) {
+            return;
+        }
+        let Some(files) = self.chips.ready(&place) else {
+            return self.field_notice(&place, web!("composer.waitForAttachments"));
+        };
+        if let Some(problem) = clock::problem(at, Timestamp::now()) {
+            let said = if matches!(problem, clock::Problem::TooFar) {
+                web!("composer.schedule.tooFar")
+            } else {
+                web!("composer.schedule.passed")
+            };
+            return self.field_notice(&place, said);
+        }
+        let (chips, ids): (Vec<u64>, Vec<String>) = files.into_iter().unzip();
+        let request = later_request(ids, words.trim().to_owned(), at);
+        let op = Op::ThreadPost(root, Box::new(Op::Agenda(request)));
+        self.field_notice(&place, "");
+        self.send_later(place, chips, words, op);
+    }
+    /// Sends `op` under a new number and keeps what it took from the field
+    /// at `place` until its answer comes back under that number.
+    fn send_later(&mut self, place: Place, chips: Vec<u64>, words: String, op: Op) {
         self.timing.tag += 1;
         let tag = self.timing.tag;
+        let room = place.room;
         self.timing.out = Some(Out {
             tag,
-            room,
+            place,
             chips,
             words,
         });
-        self.notice("");
         self.action = Some(Action::Chat(room, Op::Tagged(tag, Box::new(op))));
-        self.focus.focused = Some(Control::Input);
     }
     /// The answer to a message sent for later, known by its number: saved,
     /// its words, files, reply and time leave the field; refused, they all
@@ -329,19 +444,24 @@ impl ChatScene {
         };
         let ResultView::Agenda(View::Changed(..)) = view else {
             if let ResultView::Error(e) = view {
-                self.notice(language::worker_message(e));
+                self.field_notice(&out.place, language::worker_message(e));
             }
             return;
         };
-        let r = &mut self.rooms[out.room];
-        r.draft.consume(&out.words);
-        r.send_at = None;
-        r.cancel();
-        let used = |c: &crate::composer::chips::Chip| out.chips.contains(&c.id);
-        while let Some(n) = self.chips.list(out.room).iter().position(used) {
-            self.chips.remove(out.room, n);
+        let used = |c: &Chip| out.chips.contains(&c.id);
+        while let Some(n) = self.chips.list(&out.place).iter().position(used) {
+            self.chips.remove(&out.place, n);
         }
-        self.notice("");
+        match out.place.thread {
+            Some(root) => self.thread_later_saved((out.place.room, root), &out.words),
+            None => {
+                let r = &mut self.rooms[out.place.room];
+                r.draft.consume(&out.words);
+                r.send_at = None;
+                r.cancel();
+                self.notice("");
+            }
+        }
         self.chips_moved();
     }
     /// An assistive tool's focus on a control of the popover or the menu.
@@ -365,7 +485,7 @@ impl ChatScene {
     /// The popover as a modal dialog named by its month, or the menu named
     /// as the web's, with their controls. False while neither is open.
     pub(crate) fn accessible_channel_timing(&self, tree: &mut Snapshot) -> bool {
-        if let (Some(when), Some(card)) = (self.channel_when(), self.channel_when_card()) {
+        if let (Some(when), Some(card)) = (self.later_when(), self.later_when_card()) {
             let mut node = Node::new(Role::Dialog);
             node.set_label(when.picker.month());
             node.set_modal();
@@ -404,7 +524,7 @@ impl ChatScene {
         true
     }
     pub(crate) fn paint_channel_timing(&self, s: &mut Surface) {
-        if let (Some(when), Some(card)) = (self.channel_when(), self.channel_when_card()) {
+        if let (Some(when), Some(card)) = (self.later_when(), self.later_when_card()) {
             when.paint(s, &card);
         }
         if let (Some(menu), Some(layout)) = (self.later_menu(), self.later_menu_layout()) {
@@ -423,6 +543,17 @@ impl ChatScene {
         if let Some(r) = send {
             self.paint_later_send(s, r, self.look(Control::Send), busy);
         }
+    }
+}
+
+/// The message for later: the words at the time's minute, with the files
+/// when there are any.
+fn later_request(ids: Vec<String>, content: String, at: Timestamp) -> Request {
+    let minute = clock::utc_minute(at);
+    if ids.is_empty() {
+        Request::Save(content, minute)
+    } else {
+        Request::Attached(ids, content, minute)
     }
 }
 
@@ -486,7 +617,7 @@ mod tests {
         for w in [1280, 560] {
             let mut scene = scene(w);
             scene.slash_form(crate::suggestions::Command::Schedule);
-            let card = scene.channel_when_card().expect("the popover");
+            let card = scene.later_when_card().expect("the popover");
             let field = scene.geometry.field;
             // Over the field, right-aligned with it or as wide on a phone.
             assert!(card.frame.y + card.frame.height as i32 <= field.y - 12);
@@ -494,7 +625,7 @@ mod tests {
             assert_eq!(card.frame.x + card.frame.width as i32, right);
             // A modal dialog named by its month, the chosen day focused and
             // the page under it out of reach.
-            let popover = scene.channel_when().unwrap();
+            let popover = scene.later_when().unwrap();
             assert_eq!(popover.focus, Spot::Pick(picker::Part::Grid));
             let month = popover.picker.month();
             let tree = Snapshot::new(1., None, Some(&scene));
@@ -508,13 +639,13 @@ mod tests {
             // Tab to Zaplanuj and press it: the draft has its time, nothing
             // goes and the words stay.
             for _ in 0..8 {
-                if scene.channel_when().unwrap().focus == Spot::Confirm {
+                if scene.later_when().unwrap().focus == Spot::Confirm {
                     break;
                 }
                 scene.event(Event::Tab { reverse: false }, 0);
             }
             key(&mut scene, Key::Enter);
-            assert!(scene.channel_when().is_none());
+            assert!(scene.later_when().is_none());
             assert!(scene.take_action().is_none());
             assert_eq!(scene.room().send_at, Some(tomorrow_at_nine()));
             assert_eq!(scene.room().draft.body, "Lunch");
@@ -718,10 +849,10 @@ mod tests {
         key(&mut scene, Key::End);
         key(&mut scene, Key::Enter);
         assert!(scene.later_menu_layout().is_none());
-        let picked = scene.channel_when().expect("the popover").picker.at();
+        let picked = scene.later_when().expect("the popover").picker.at();
         assert_eq!(picked, Some(offered[0].1));
         key(&mut scene, Key::Escape);
-        assert!(scene.channel_when().is_none());
+        assert!(scene.later_when().is_none());
         assert_eq!(scene.room().send_at, Some(offered[0].1));
         // Escape and a press beside it close it with the time kept.
         for close in [Event::Key(Key::Escape), Event::Down] {
@@ -861,7 +992,7 @@ mod tests {
             scene.rooms[0].mode = Some(Mode::Reply("m1".into(), "Ola · hej".into()));
             scene.relayout();
             shot(&scene, &format!("channel-time-stack-{w}"));
-            scene.open_channel_when();
+            scene.open_later_when();
             shot(&scene, &format!("channel-time-popover-{w}"));
             key(&mut scene, Key::Escape);
             scene.focus.focused = Some(Control::Send);

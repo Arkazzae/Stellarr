@@ -438,15 +438,15 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     assert_eq!(c.room().draft.body, "channel");
     c.event(Event::Text("sample".into()), 0);
     click(&mut c, 36, 655);
+    // Zaplanuj wiadomość gives the reply a time, and its send schedules it.
     select(&mut c, 3);
-    select(&mut c, 2);
-    let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
-        panic!()
-    };
-    assert_eq!(root, "0");
-    assert!(matches!(*op,Op::Agenda(Request::Save(body,_)) if body=="sample"));
-    c.chat_result(0, ResultView::Error("offline"));
-    c.event(Event::Key(Key::Escape), 0);
+    confirm_time(&mut c);
+    c.event(Event::Key(Key::Enter), 0);
+    let (tag, op) = sent_later(&mut c);
+    assert!(matches!(op,Op::Agenda(Request::Save(body,_)) if body=="sample"));
+    c.chat_result(0, tagged(tag, ResultView::Error("offline")));
+    assert_eq!(c.thread_caption(), "sample");
+    c.drop_thread_time();
     click(&mut c, 36, 655);
     select(&mut c, 4);
     select(&mut c, 1);
@@ -481,27 +481,24 @@ fn poll_form_and_scheduled_files_keep_root() {
     assert!(matches!(*op, Op::Poll { .. }));
     c.chat_result(0, ResultView::Done);
     assert_eq!(c.thread_caption(), "caption");
-    // A file on the thread's field goes with its words when the thread's
-    // menu schedules a message, as the web schedules the composer's files.
+    // A file on the thread's field goes with its words when the reply is
+    // sent for later, as the web schedules the composer's files.
     c.event(Event::Drop("file.png".into()), 0);
     let ids = attached(&mut c);
     c.chat_result(0, uploaded(ids[0], "f1"));
     c.thread_menu();
     select(&mut c, 3);
-    select(&mut c, 3);
-    let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
-        panic!()
-    };
-    assert_eq!(root, "0");
+    confirm_time(&mut c);
+    c.event(Event::Key(Key::Enter), 0);
+    let (tag, op) = sent_later(&mut c);
     assert!(
-        matches!(*op,Op::Agenda(Request::Attached(files,body,_)) if files==["f1"] && body=="caption")
+        matches!(op,Op::Agenda(Request::Attached(files,body,_)) if files==["f1"] && body=="caption")
     );
-    c.chat_result(
-        0,
-        ResultView::Agenda(View::Changed("Zaplanowano", Request::AccountQueue)),
-    );
+    let saved = View::Changed("Zaplanowano", Request::AccountQueue);
+    c.chat_result(0, tagged(tag, ResultView::Agenda(saved)));
     assert!(!c.chips.any(thread_place()));
     assert_eq!(c.thread_caption(), "");
+    assert!(c.thread_later_at().is_none());
     assert!(!c.tools.is_open());
 }
 
@@ -536,6 +533,10 @@ fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
     scene.event(Event::Text("secret".into()), 0);
     scene.event(Event::Drop("file.png".into()), 0);
     assert!(scene.chips.any(thread_place()));
+    scene
+        .timing
+        .threads
+        .insert((0, "0".into()), tomorrow_at_nine());
     // The file is not up yet: nothing goes.
     select(&mut scene, 0);
     assert!(scene.take_action().is_none());
@@ -544,6 +545,10 @@ fn rail_click_and_lost_access_never_resurrect_a_draft_or_attachment() {
     scene.retain_chips();
     assert!(!scene.has_drafts() && !scene.tools.is_open() && !scene.panel.open);
     assert!(!scene.chips.anywhere());
+    assert!(
+        scene.timing.threads.is_empty(),
+        "the time goes with the draft"
+    );
     scene.lookup_result(0, token, ResultView::Thread("0".into(), rows(2)));
     assert!(scene.panel.reader.is_none());
 }
@@ -1256,5 +1261,335 @@ fn preview_chips_in_a_thread() {
         let mut surface = Surface::new(w, h);
         c.draw(&mut surface);
         crate::room_header::preview(&surface, &format!("thread-chips-{w}"));
+    }
+}
+
+/// Tomorrow at 9:00, where the popover starts without a time.
+fn tomorrow_at_nine() -> stellarr_client::chat_ops::agenda::clock::Timestamp {
+    use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
+    let zone = clock::zone();
+    let today = clock::wall(Timestamp::now(), &zone).date;
+    clock::instant_at(clock::add_days(today, 1), 9, 0, &zone).unwrap()
+}
+/// Tabs to the popover's Zaplanuj and presses it.
+fn confirm_time(c: &mut ChatScene) {
+    use crate::chat_ops::agenda::when::Spot;
+    for _ in 0..8 {
+        if c.later_when().expect("the popover").focus == Spot::Confirm {
+            break;
+        }
+        c.event(Event::Tab { reverse: false }, 0);
+    }
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.later_when().is_none());
+}
+/// The reply the thread's field sent for later, and the number its answer
+/// comes back under.
+fn sent_later(c: &mut ChatScene) -> (u64, Op) {
+    match c.take_action() {
+        Some(Action::Chat(0, Op::Tagged(tag, op))) => match *op {
+            Op::ThreadPost(root, op) if root == "0" => (tag, *op),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+fn tagged(tag: u64, view: ResultView) -> ResultView {
+    ResultView::Tagged(tag, Box::new(view))
+}
+/// The reader's buttons and field as a screen reader hears them, by the
+/// number of their stop.
+fn thread_nodes(c: &ChatScene) -> Vec<(usize, accesskit::Node)> {
+    use crate::accessibility::{Snapshot, Target};
+    Snapshot::new(1., None, Some(c))
+        .items
+        .into_iter()
+        .filter_map(|i| match *i.target() {
+            Target::Thread(n) => Some((n, i.node)),
+            _ => None,
+        })
+        .collect()
+}
+/// The stop named `name`, and its node.
+fn heard<'a>(
+    nodes: &'a [(usize, accesskit::Node)],
+    name: &str,
+) -> Option<(usize, &'a accesskit::Node)> {
+    nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some(name))
+        .map(|(i, n)| (*i, n))
+}
+fn the_schedule_choice(c: &ChatScene) -> usize {
+    if c.compact_composer(&c.geometry) {
+        3
+    } else {
+        2
+    }
+}
+
+#[test]
+fn the_thread_menu_gives_the_reply_a_time_that_its_send_schedules() {
+    use crate::chat_ops::agenda::when;
+    use stellarr_client::chat_ops::agenda::{Request, View, clock};
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut seen = [false; 2];
+    for expanded in [false, true] {
+        let mut c = scene(1440, 900);
+        c.rooms[0].draft.insert("channel");
+        load(&mut c, expanded, 3);
+        c.event(Event::Text("Lunch".into()), 0);
+        c.thread_menu();
+        let schedule = the_schedule_choice(&c);
+        select(&mut c, schedule);
+        // The popover stands over the thread's field, right-aligned with
+        // it, and the reader under it is out of reach.
+        assert!(!c.tools.is_open());
+        let card = c.later_when_card().expect("the popover");
+        let laid = c.thread_box(c.panel_rect());
+        assert!(card.frame.y + card.frame.height as i32 <= c.thread_field_top(&laid));
+        assert_eq!(
+            card.frame.x + card.frame.width as i32,
+            laid.frame.x + laid.frame.width as i32
+        );
+        assert!(thread_nodes(&c).is_empty());
+        // Zaplanuj gives the reply its time; nothing goes, the words stay
+        // and the keys are back in the thread's field.
+        confirm_time(&mut c);
+        assert!(c.take_action().is_none());
+        assert_eq!(c.thread_later_at(), Some(tomorrow_at_nine()));
+        assert_eq!(c.thread_caption(), "Lunch");
+        assert!(c.panel.focused && c.panel.stop.is_none());
+        assert!(c.room().send_at.is_none(), "the channel's draft keeps none");
+        // The chip in the row where the box has room, on a strip over it
+        // where it does not; the send button says Zaplanuj.
+        let laid = c.thread_box(c.panel_rect());
+        let (chip, remove) = laid.time.expect("the chip");
+        assert!(chip.contains(remove.x, remove.y));
+        let wide = laid.frame.width >= when::ROOM_FOR_TIME;
+        seen[usize::from(wide)] = true;
+        if wide {
+            assert!(laid.frame.contains(chip.x, chip.y) && chip.x < laid.text.x);
+            assert!(laid.lead.x + (laid.lead.width as i32) <= chip.x);
+            assert_eq!(laid.top(), laid.frame.y);
+        } else {
+            assert_eq!(chip.y, laid.frame.y - when::STRIP);
+            assert_eq!(laid.top(), laid.frame.y - when::STRIP);
+        }
+        let send = laid.send.expect("the send button");
+        assert_eq!(send.width, when::later_width());
+        assert!(
+            laid.slots
+                .iter()
+                .all(|(_, s)| s.x + (s.width as i32) <= send.x)
+        );
+        assert!(laid.text.x + laid.text.width as i32 <= send.x);
+        let nodes = thread_nodes(&c);
+        assert!(heard(&nodes, web!("composer.schedule.remove")).is_some());
+        let (_, send) = heard(&nodes, web!("composer.schedule.send")).expect("Zaplanuj");
+        assert_eq!(send.has_popup(), Some(accesskit::HasPopup::Menu));
+        c.draw(&mut Surface::new(1440, 900));
+        // Enter schedules the words at the time as a reply to the thread's
+        // first message; one at a time, and only a saved one takes the
+        // words and the time from the field.
+        c.event(Event::Key(Key::Enter), 0);
+        let (tag, op) = sent_later(&mut c);
+        let minute = clock::utc_minute(tomorrow_at_nine());
+        assert!(matches!(
+            op,
+            Op::Agenda(Request::Save(text, at)) if text == "Lunch" && at == minute
+        ));
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(c.take_action().is_none(), "one at a time");
+        let saved = View::Changed("Zapisano wiadomość", Request::AccountQueue);
+        c.chat_result(0, tagged(tag, ResultView::Agenda(saved)));
+        assert!(
+            c.take_action().is_none(),
+            "the hub's row brings it to the bar"
+        );
+        assert_eq!(c.thread_caption(), "");
+        assert!(c.thread_later_at().is_none());
+        assert!(c.thread_box(c.panel_rect()).time.is_none());
+        assert_eq!(c.room().draft.body, "channel");
+    }
+    assert_eq!(seen, [true, true], "both places of the chip");
+}
+
+#[test]
+fn a_refused_thread_time_keeps_the_reply_and_its_cross_drops_the_time() {
+    use stellarr_client::chat_ops::agenda::clock::Timestamp;
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    c.event(Event::Text("Lunch".into()), 0);
+    let error = |c: &ChatScene| c.panel.reader.as_ref().unwrap().error.clone();
+    // Passed already: refused over the field, nothing sent.
+    let now = Timestamp::now().as_millisecond();
+    let passed = Timestamp::from_millisecond(now - 60_000).unwrap();
+    c.timing.threads.insert((0, "0".into()), passed);
+    c.fit_thread();
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.take_action().is_none());
+    assert_eq!(error(&c).as_deref(), Some(web!("composer.schedule.passed")));
+    // Another answer of the room settles nothing; its own refusal keeps
+    // the words and the time, and says why over the field.
+    let at = tomorrow_at_nine();
+    c.timing.threads.insert((0, "0".into()), at);
+    c.fit_thread();
+    c.event(Event::Key(Key::Enter), 0);
+    let (tag, _) = sent_later(&mut c);
+    c.chat_result(0, ResultView::Error("offline"));
+    assert!(c.sending_later(&thread_place()));
+    c.chat_result(0, tagged(tag + 1, ResultView::Error("offline")));
+    assert!(c.sending_later(&thread_place()));
+    c.chat_result(0, tagged(tag, ResultView::Error("offline")));
+    assert!(!c.sending_later(&thread_place()));
+    assert_eq!(c.thread_caption(), "Lunch");
+    assert_eq!(c.thread_later_at(), Some(at));
+    let offline = crate::language::worker_message("offline");
+    assert_eq!(error(&c).as_deref(), Some(offline));
+    // Its × comes after the bar and before the plus on the strip over a
+    // narrow box, as the channel's does.
+    let nodes = thread_nodes(&c);
+    let (cross, _) = heard(&nodes, web!("composer.schedule.remove")).expect("the ×");
+    let plus = heard(&nodes, web!("composer.commands.open")).map(|(i, _)| i);
+    assert_eq!(plus, Some(cross + 1));
+    // A press on it drops the time and gives the keys to the words; the
+    // next Enter posts the reply at once.
+    let (_, remove) = c.thread_box(c.panel_rect()).time.unwrap();
+    click(
+        &mut c,
+        remove.x + remove.width as i32 / 2,
+        remove.y + remove.height as i32 / 2,
+    );
+    assert!(c.thread_later_at().is_none());
+    assert_eq!(error(&c), None);
+    assert!(c.panel.focused && c.panel.stop.is_none());
+    assert_eq!(c.thread_caption(), "Lunch");
+    // The keyboard reaches it too.
+    c.timing.threads.insert((0, "0".into()), at);
+    c.fit_thread();
+    assert!(c.focus_thread_stop(cross));
+    assert_eq!(c.panel.stop, Some(Hit::DropTime));
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.thread_later_at().is_none());
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Reply(0, root, text)) if root == "0" && text == "Lunch"
+    ));
+}
+
+#[test]
+fn the_thread_send_button_offers_the_send_later_menu() {
+    use crate::chat_ops::agenda::send_menu::presets;
+    use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 3);
+    c.event(Event::Text("Lunch".into()), 0);
+    // A reader hears that the button opens a menu, closed for now.
+    let nodes = thread_nodes(&c);
+    let (_, send) = heard(&nodes, web!("composer.send")).expect("the send button");
+    assert_eq!(send.has_popup(), Some(accesskit::HasPopup::Menu));
+    assert_eq!(send.is_expanded(), Some(false));
+    // A right click on it opens the menu from its top right corner, as the
+    // web's: up, and to the right while the window has room there.
+    let button = c.thread_send_rect().unwrap();
+    c.event(Event::Move(button.x + 4, button.y + 4), 0);
+    c.event(Event::Secondary, 0);
+    let layout = c.later_menu_layout().expect("the menu");
+    assert_eq!(layout.card.x, button.x + button.width as i32);
+    assert_eq!(layout.card.y + layout.card.height as i32, button.y);
+    assert!(thread_nodes(&c).is_empty(), "the reader is out of reach");
+    // The first preset gives the reply its time; nothing is sent.
+    let offered = presets(Timestamp::now(), &clock::zone());
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.later_menu_layout().is_none());
+    assert!(c.take_action().is_none());
+    assert_eq!(c.thread_later_at(), Some(offered[0].1));
+    assert_eq!(c.thread_caption(), "Lunch");
+    assert!(c.room().send_at.is_none());
+    // The menu key on the button opens it too; Wybierz termin… opens the
+    // popover on the reply's time, and Escape keeps the time.
+    let nodes = thread_nodes(&c);
+    let (send, _) = heard(&nodes, web!("composer.schedule.send")).unwrap();
+    assert!(c.focus_thread_stop(send));
+    c.event(Event::Key(Key::Menu), 0);
+    assert!(c.later_menu_layout().is_some());
+    c.event(Event::Key(Key::End), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.later_menu_layout().is_none());
+    let picked = c.later_when().expect("the popover").picker.at();
+    assert_eq!(picked, Some(offered[0].1));
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.later_when().is_none());
+    assert!(c.panel.reading(), "Escape closes only the popover");
+    assert_eq!(c.thread_later_at(), Some(offered[0].1));
+    assert!(c.panel.focused && c.panel.stop.is_none());
+    // With nothing to send there is no button and no menu.
+    c.threads.drafts.clear();
+    c.fit_thread();
+    assert!(c.thread_send_rect().is_none());
+    c.panel.stop = Some(Hit::Send);
+    c.event(Event::Key(Key::Menu), 0);
+    assert!(c.later_menu_layout().is_none());
+}
+
+#[test]
+fn the_popover_and_the_menu_go_with_the_thread_they_opened_for() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    for menu in [false, true] {
+        let mut c = scene(1440, 900);
+        load(&mut c, false, 3);
+        c.event(Event::Text("Lunch".into()), 0);
+        if menu {
+            let button = c.thread_send_rect().unwrap();
+            c.event(Event::Move(button.x + 4, button.y + 4), 0);
+            c.event(Event::Secondary, 0);
+            assert!(c.later_menu_layout().is_some());
+        } else {
+            c.open_later_when();
+            assert!(c.later_when().is_some());
+        }
+        // The thread's first message is deleted under them: the reader
+        // closes and neither turns to the channel's field.
+        c.invalidate_threads(Some(0), Some("0"));
+        assert!(!c.panel.reading());
+        assert!(c.later_when().is_none() && c.later_when_card().is_none());
+        assert!(c.later_menu_layout().is_none());
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(c.room().send_at.is_none());
+        assert!(c.later_when().is_none() && c.later_menu_layout().is_none());
+    }
+}
+
+#[test]
+#[ignore = "writes thread time previews to STELLARR_PREVIEW_DIR"]
+fn preview_thread_time() {
+    crate::language::sign_in(crate::language::Locale::Pl);
+    let shot = |c: &ChatScene, name: &str| {
+        let g = &c.geometry;
+        let mut surface = Surface::new(g.w, g.h);
+        c.draw(&mut surface);
+        crate::room_header::preview(&surface, name);
+    };
+    for (w, h, expanded) in [(1280, 800, false), (1440, 900, true), (420, 760, true)] {
+        let mut c = scene(w, h);
+        load(&mut c, expanded, 3);
+        c.take_scheduled(waiting_rows());
+        c.event(Event::Text("Do zobaczenia jutro".into()), 0);
+        c.event(Event::Drop("trasa.gpx".into()), 0);
+        let ids = attached(&mut c);
+        c.chat_result(0, crate::composer::chips::uploaded(ids[0], "f1"));
+        c.timing.threads.insert((0, "0".into()), tomorrow_at_nine());
+        c.fit_thread();
+        shot(&c, &format!("thread-time-{w}"));
+        c.open_later_when();
+        shot(&c, &format!("thread-time-popover-{w}"));
+        c.event(Event::Key(Key::Escape), 0);
+        c.panel.stop = Some(Hit::Send);
+        c.event(Event::Key(Key::Menu), 0);
+        shot(&c, &format!("thread-time-menu-{w}"));
     }
 }

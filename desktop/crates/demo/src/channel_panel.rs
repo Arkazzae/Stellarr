@@ -153,6 +153,8 @@ enum Hit {
     ShowScheduled,
     /// A button of the `n`th chip over the field.
     Chip(usize, crate::composer::chips::Part),
+    /// The × on the chip of the draft's time.
+    DropTime,
     /// Composer actions shared with the channel row.
     Tool(Control),
 }

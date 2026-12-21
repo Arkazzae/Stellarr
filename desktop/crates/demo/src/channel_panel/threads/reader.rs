@@ -1,6 +1,8 @@
 use super::*;
+use crate::chat_ops::agenda::when;
 use crate::composer::chips::{self, Strip};
 use crate::composer::{self, Look, ROW};
+use stellarr_client::chat_ops::agenda::clock::Timestamp;
 
 pub(super) fn column(b: Rect) -> u32 {
     b.width.saturating_sub(84).max(1)
@@ -18,13 +20,20 @@ pub(crate) struct ThreadBox {
     /// The thread's files, over the bar of scheduled replies as the web's
     /// chips stand over its bar.
     pub chips: Strip,
+    /// The draft's time, and its chip with the chip's ×: in the row where
+    /// the box has room, else on a strip over it.
+    pub at: Option<Timestamp>,
+    pub time: Option<(Rect, Rect)>,
+    /// The chip's strip over a narrow box, or 0.
+    pub strip: u32,
 }
 
 impl ThreadBox {
     /// Where what stands on the box begins: the bar of scheduled replies
-    /// rests here, and everything over the field stacks from it.
+    /// rests here, over the time's strip, and everything over the field
+    /// stacks from it.
     pub(crate) fn top(&self) -> i32 {
-        self.frame.y
+        self.frame.y - self.strip as i32
     }
     /// The box as what stands on it sees it: its edges, lifted to `top`.
     pub(crate) fn base(&self) -> Rect {
@@ -73,22 +82,65 @@ impl ChatScene {
             slots.len(),
             payload,
         );
-        let count = draft.map_or(1, |d| self.shell.wrapped.count(d, probe.text) as u32);
+        // A time takes room from the words, as on the channel's field: the
+        // chip where the row has room for it, and the wider send button.
+        let time = self.thread_time_label();
+        let inline = width >= when::ROOM_FOR_TIME;
+        let shift = match &time {
+            Some((_, label)) if inline => when::chip_width(label) + 8,
+            _ => 0,
+        };
+        let grow = if time.is_some() && payload {
+            when::later_width().saturating_sub(probe.send.width)
+        } else {
+            0
+        };
+        let narrowed = |t: Rect| {
+            Rect::new(
+                t.x + shift as i32,
+                t.y,
+                t.width.saturating_sub(shift + grow),
+                t.height,
+            )
+        };
+        let strip_over = if time.is_some() && !inline {
+            when::STRIP as u32
+        } else {
+            0
+        };
+        let count = draft.map_or(1, |d| {
+            self.shell.wrapped.count(d, narrowed(probe.text)) as u32
+        });
         // The strip never takes more than a quarter of the window, as over
         // the channel's field; the field gives up rows before it does.
         let limit = (self.geometry.h / 4).max(50);
         let strip = |bottom| chips::lay(list, x, bottom, width, limit, touch);
         let lifted = strip(0).height;
-        let room = r
-            .height
-            .saturating_sub(52 + 24 + 88 + self.thread_waiting_reserve() as u32 + lifted);
+        let room = r.height.saturating_sub(
+            52 + 24 + 88 + self.thread_waiting_reserve() as u32 + strip_over + lifted,
+        );
         let rows = count
             .min(composer::max_rows(self.geometry.h))
             .min(room / ROW + 1)
             .max(1);
         let height = composer::box_height(rows, touch);
         let frame = Rect::new(x, r.y + r.height as i32 - 16 - height as i32, width, height);
-        let row = composer::row(frame, rows, touch, true, slots.len(), payload);
+        let mut row = composer::row(frame, rows, touch, true, slots.len(), payload);
+        let chip = time.as_ref().map(|(_, label)| {
+            let words = if inline { row.text.x } else { frame.x };
+            when::chip_rects(frame, words, label)
+        });
+        row.text = narrowed(row.text);
+        // The send button widens to the left to say it schedules.
+        row.send = Rect::new(
+            row.send.x - grow as i32,
+            row.send.y,
+            row.send.width + grow,
+            row.send.height,
+        );
+        for a in &mut row.actions {
+            a.x -= grow as i32;
+        }
         ThreadBox {
             frame,
             lead: row.lead,
@@ -96,7 +148,10 @@ impl ChatScene {
             slots: slots.into_iter().zip(row.actions).collect(),
             send: payload.then_some(row.send),
             touch,
-            chips: strip(frame.y - self.thread_waiting_reserve()),
+            chips: strip(frame.y - strip_over as i32 - self.thread_waiting_reserve()),
+            at: time.map(|(at, _)| at),
+            time: chip,
+            strip: strip_over,
         }
     }
     /// The top of what stands on the thread's field: its chips, the bar of
@@ -217,6 +272,8 @@ impl ChatScene {
             Some(Hit::Chip(n, part))
         } else if show.is_some_and(|s| s.contains(x, y)) {
             Some(Hit::ShowScheduled)
+        } else if laid.time.is_some_and(|(_, remove)| remove.contains(x, y)) {
+            Some(Hit::DropTime)
         } else if laid.lead.contains(x, y) {
             Some(Hit::Extras)
         } else if laid.send.is_some_and(|s| s.contains(x, y)) {
@@ -283,6 +340,7 @@ impl ChatScene {
                         }
                         Some(Hit::Discard) if current.confirming => {
                             self.threads.drafts.remove(key);
+                            self.timing.threads.remove(key);
                             // The draft's files go with its words.
                             self.chips.clear(&chips::Place {
                                 room: key.0,
@@ -332,6 +390,7 @@ impl ChatScene {
                             self.open_recorder()
                         }
                         Some(Hit::Send) => self.send_thread(),
+                        Some(Hit::DropTime) => self.drop_thread_time(),
                         Some(Hit::Chip(n, part)) => {
                             let next = self.press_chip(n, part);
                             // A key press keeps the keyboard on the strip, as
@@ -581,8 +640,11 @@ impl ChatScene {
                 (look(r).hover, ring)
             });
         }
-        // Web `.send.waiting`: dimmed until the files are up.
-        let blocked = place.is_some_and(|place| self.chips.blocked(place));
+        // Web `.send.waiting`: dimmed until the files are up, and while a
+        // reply sent for later waits for its answer.
+        let blocked = place
+            .as_ref()
+            .is_some_and(|place| self.chips.blocked(place) || self.sending_later(place));
         if let Some(show) = self.thread_waiting_show(laid.base()) {
             let ring = focused && self.panel.stop == Some(Hit::ShowScheduled);
             self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
@@ -632,8 +694,10 @@ impl ChatScene {
                 _ => {}
             }
         }
-        if let Some(r) = laid.send {
-            let ready = !t.rows.is_empty() && !pending && !blocked;
+        let busy = !t.rows.is_empty() && (pending || blocked);
+        if let Some(r) = laid.send
+            && laid.at.is_none()
+        {
             self.paint_send(
                 s,
                 r,
@@ -642,7 +706,7 @@ impl ChatScene {
                     disabled: t.rows.is_empty(),
                     ..look(r)
                 },
-                !ready && !t.rows.is_empty(),
+                busy,
             );
         }
         self.paint_draft(
@@ -653,6 +717,7 @@ impl ChatScene {
             focused,
             None,
         );
+        self.paint_thread_time(s, laid, busy);
         if t.format {
             let bar = self.thread_format(laid);
             self.paint_format_bar(s, &bar, |c| {
