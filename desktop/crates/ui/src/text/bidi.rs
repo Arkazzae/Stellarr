@@ -308,6 +308,88 @@ mod tests {
         assert_eq!(wrap(&oversized, 15, 0).count(), 2);
     }
 
+    /// Arabic and Hebrew prose, `bytes` long, in one paragraph.
+    fn prose(bytes: usize) -> String {
+        let words = [
+            "مرحباً",
+            "بكم",
+            "في",
+            "النادي،",
+            "كيف",
+            "حالكم",
+            "اليوم؟",
+            "שלום",
+            "לכולם,",
+            "מה",
+            "שלומכם",
+            "היום?",
+            "نلتقي",
+            "غداً",
+            "في",
+            "الحديقة",
+            "19:30",
+        ];
+        let mut text = String::new();
+        for word in words.iter().cycle() {
+            if text.len() + word.len() + 1 > bytes {
+                break;
+            }
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+        }
+        text
+    }
+
+    /// Wrapping as the chat does every frame, and breaking lines as the
+    /// composer does: each rest of a paragraph fitted in turn.
+    fn composer_lines(text: &str, width: u32) -> usize {
+        let mut lines = 0;
+        for paragraph in text.split('\n') {
+            let mut start = 0;
+            while start < paragraph.len() {
+                start += fitting_prefix(&paragraph[start..], 15, width);
+                lines += 1;
+            }
+        }
+        lines
+    }
+
+    #[test]
+    #[ignore = "timing; run with --release --nocapture"]
+    fn right_to_left_wrapping_cost() {
+        use std::time::Instant;
+        let message = (0..10).map(|_| prose(90)).collect::<Vec<_>>().join("\n");
+        let cases = [
+            ("message, 10 lines", message),
+            ("paste, 10 KB", prose(10 * 1024)),
+            ("paste, 32 KB", prose(32 * 1024)),
+        ];
+        let time = |f: &dyn Fn() -> usize| {
+            let started = Instant::now();
+            let lines = f();
+            (lines, started.elapsed())
+        };
+        let again = |f: &dyn Fn() -> usize| (0..3).map(|_| time(f).1).min().unwrap();
+        for (name, text) in &cases {
+            for width in [380, 700] {
+                fallback::clear_cache();
+                let chat = || wrap(text, 15, width).count();
+                let (lines, first) = time(&chat);
+                let repeat = again(&chat);
+                fallback::clear_cache();
+                let composer = || composer_lines(text, width);
+                let (_, composer_first) = time(&composer);
+                let composer_repeat = again(&composer);
+                println!(
+                    "{name} at {width} px, {lines} lines: chat wrap first {first:.2?}, again \
+                     {repeat:.2?}; composer first {composer_first:.2?}, again {composer_repeat:.2?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn clipped_and_tiled_rgba_matches_recording() {
         for value in [
