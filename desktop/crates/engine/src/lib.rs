@@ -135,12 +135,14 @@ impl Engine {
 
     /// Runs the stand-in helper of [`fake`] on a thread of this process
     /// instead of starting the helper: an in-memory stream, a real picture
-    /// file and the same hello rule as [`Engine::spawn`]. For tests of the
-    /// app's side; no executable and no browser engine are needed.
+    /// file and the same hello rule and `wake` as [`Engine::spawn`]. For
+    /// tests of the app's side; no executable and no browser engine are
+    /// needed.
     #[doc(hidden)]
     pub fn spawn_fake(
         config: &Config,
         mode: fake::Mode,
+        wake: Option<Box<dyn Fn() + Send>>,
     ) -> io::Result<(Engine, Receiver<FromHelper>)> {
         let frames = Frames::create(&config.runtime, config.max_width, config.max_height)?;
         let theirs = Frames::open(frames.path().expect("new file"))?;
@@ -156,7 +158,7 @@ impl Engine {
                 return Err(error);
             }
         };
-        start(Helper::Thread(thread), reader, writer, first, frames, None)
+        start(Helper::Thread(thread), reader, writer, first, frames, wake)
     }
 
     pub fn send(&self, message: &ToHelper) -> io::Result<()> {

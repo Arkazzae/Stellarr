@@ -317,7 +317,12 @@ fn a_helper_that_never_says_hello_is_stopped() {
 #[test]
 fn a_fake_on_a_thread_paints_answers_and_closes() {
     let dir = workdir("thread");
-    let (engine, events) = Engine::spawn_fake(&config(&dir), Mode::Normal).unwrap();
+    let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = woken.clone();
+    let wake = Box::new(move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    let (engine, events) = Engine::spawn_fake(&config(&dir), Mode::Normal, Some(wake)).unwrap();
     assert!(matches!(events.recv().unwrap(), FromHelper::Hello { .. }));
     assert_eq!(engine.pid(), None);
     assert_eq!(
@@ -347,6 +352,8 @@ fn a_fake_on_a_thread_paints_answers_and_closes() {
         next(&events, |e| matches!(e, FromHelper::Console { .. })),
         FromHelper::Console { text, .. } if text == "reply true {}"
     ));
+    // Every message after the hello woke the app's loop.
+    assert!(woken.load(std::sync::atomic::Ordering::Relaxed) >= 3);
     assert!(
         engine
             .close(Duration::from_secs(5))
@@ -365,7 +372,7 @@ fn a_fake_on_a_thread_that_never_says_hello_is_given_up() {
     let mut config = config(&dir);
     config.patience = Duration::from_millis(300);
     let started = Instant::now();
-    let error = Engine::spawn_fake(&config, Mode::Silent)
+    let error = Engine::spawn_fake(&config, Mode::Silent, None)
         .err()
         .expect("no hello, no engine");
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
@@ -383,7 +390,7 @@ fn a_fake_on_a_thread_that_never_says_hello_is_given_up() {
 #[test]
 fn a_fake_on_a_thread_that_crashes_ends_the_stream_after_its_frame() {
     let dir = workdir("thread-crash");
-    let (engine, events) = Engine::spawn_fake(&config(&dir), Mode::Crash).unwrap();
+    let (engine, events) = Engine::spawn_fake(&config(&dir), Mode::Crash, None).unwrap();
     engine.send(&open()).unwrap();
     let mut said = Vec::new();
     loop {
