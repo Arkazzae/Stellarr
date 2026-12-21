@@ -2,14 +2,89 @@
 //! pair whose second end the helper inherits as a file descriptor, so no
 //! path or name exists for anybody else to open. On Windows it is two
 //! one-way named pipes, because one synchronous handle cannot read and write
-//! at the same time; each accepts a single local client.
+//! at the same time; each accepts a single local client. A helper on a thread
+//! of the app's own process (the stand-in of `fake`) gets an in-memory pair.
 
 use std::io::{self, Read, Write};
 use std::process::Command;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 pub struct Link {
     pub reader: Box<dyn Read + Send>,
     pub writer: Box<dyn Write + Send>,
+}
+
+/// Two ends of a stream inside this process: what one writes, the other
+/// reads. Dropping an end's writer ends the other's reading, and writing
+/// fails once the other end's reader is gone, as with a socket.
+pub fn pair() -> (Link, Link) {
+    let (up, from_up) = channel();
+    let (down, from_down) = channel();
+    (
+        Link {
+            reader: Box::new(Incoming::new(from_up)),
+            writer: Box::new(Outgoing(down)),
+        },
+        Link {
+            reader: Box::new(Incoming::new(from_down)),
+            writer: Box::new(Outgoing(up)),
+        },
+    )
+}
+
+struct Incoming {
+    chunks: Receiver<Vec<u8>>,
+    chunk: Vec<u8>,
+    at: usize,
+}
+
+impl Incoming {
+    fn new(chunks: Receiver<Vec<u8>>) -> Self {
+        Self {
+            chunks,
+            chunk: Vec::new(),
+            at: 0,
+        }
+    }
+}
+
+impl Read for Incoming {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        while self.at == self.chunk.len() {
+            match self.chunks.recv() {
+                Ok(chunk) => {
+                    self.chunk = chunk;
+                    self.at = 0;
+                }
+                // The writer is gone: the end of the stream.
+                Err(_) => return Ok(0),
+            }
+        }
+        let count = buf.len().min(self.chunk.len() - self.at);
+        buf[..count].copy_from_slice(&self.chunk[self.at..self.at + count]);
+        self.at += count;
+        Ok(count)
+    }
+}
+
+struct Outgoing(Sender<Vec<u8>>);
+
+impl Write for Outgoing {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if !buf.is_empty() {
+            self.0
+                .send(buf.to_vec())
+                .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The app's end before the helper runs.

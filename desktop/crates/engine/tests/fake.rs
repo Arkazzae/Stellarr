@@ -1,11 +1,13 @@
-//! The app's side against the fake helper: no browser engine needed.
+//! The app's side against the fake helper, as a process and on a thread:
+//! no browser engine needed.
 
 #[path = "common/scene.rs"]
 mod scene;
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use stellarr_engine::fake::Mode;
 use stellarr_engine::wire::{Button, Pointer};
 use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, Rect, ToHelper};
 use stellarr_ui::paint::Surface;
@@ -310,4 +312,110 @@ fn a_helper_that_never_says_hello_is_stopped() {
         !dir.join("profile/silent-alive").exists(),
         "the silent helper kept running"
     );
+}
+
+#[test]
+fn a_fake_on_a_thread_paints_answers_and_closes() {
+    let dir = workdir("thread");
+    let (engine, events) = Engine::spawn_fake(&config(&dir), Mode::Normal).unwrap();
+    assert!(matches!(events.recv().unwrap(), FromHelper::Hello { .. }));
+    assert_eq!(engine.pid(), None);
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        0,
+        "the picture file has no name once both sides map it"
+    );
+    engine.send(&open()).unwrap();
+    let mut picture = Picture::default();
+    let (slot, w, h, dirty) = frame(&events);
+    assert_eq!((w, h), (64, 48));
+    picture.take(&engine, slot, w, h, dirty).unwrap();
+    assert_eq!(&picture.rgba[..4], &[0, 0, 200, 255]);
+    let FromHelper::Bridge { id, body } = next(&events, |e| matches!(e, FromHelper::Bridge { .. }))
+    else {
+        unreachable!()
+    };
+    assert!(body.contains(r#""op":"open""#), "{body}");
+    engine
+        .send(&ToHelper::Reply {
+            id,
+            ok: true,
+            body: "{}".into(),
+        })
+        .unwrap();
+    assert!(matches!(
+        next(&events, |e| matches!(e, FromHelper::Console { .. })),
+        FromHelper::Console { text, .. } if text == "reply true {}"
+    ));
+    assert!(
+        engine
+            .close(Duration::from_secs(5))
+            .is_some_and(|s| s.success())
+    );
+    assert_eq!(
+        next(&events, |e| matches!(e, FromHelper::Closed)),
+        FromHelper::Closed
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_fake_on_a_thread_that_never_says_hello_is_given_up() {
+    let dir = workdir("thread-silent");
+    let mut config = config(&dir);
+    config.patience = Duration::from_millis(300);
+    let started = Instant::now();
+    let error = Engine::spawn_fake(&config, Mode::Silent)
+        .err()
+        .expect("no hello, no engine");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
+    // `spawn_fake` waited for the stand-in's thread, which ended once the
+    // app let go of the stream.
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        0,
+        "the picture file is gone"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_fake_on_a_thread_that_crashes_ends_the_stream_after_its_frame() {
+    let dir = workdir("thread-crash");
+    let (engine, events) = Engine::spawn_fake(&config(&dir), Mode::Crash).unwrap();
+    engine.send(&open()).unwrap();
+    let mut said = Vec::new();
+    loop {
+        let event = events
+            .recv_timeout(Duration::from_secs(10))
+            .expect("helper went quiet");
+        let last = event == FromHelper::Closed;
+        said.push(event);
+        if last {
+            break;
+        }
+    }
+    let at = said
+        .iter()
+        .position(|e| matches!(e, FromHelper::Frame { .. }))
+        .unwrap_or_else(|| panic!("no frame before the crash: {said:?}"));
+    assert!(at < said.len() - 1, "{said:?}");
+    // What it painted before it went is still there to read.
+    let FromHelper::Frame {
+        slot,
+        width,
+        height,
+        dirty,
+    } = said[at]
+    else {
+        unreachable!()
+    };
+    let mut picture = Picture::default();
+    picture
+        .apply(engine.frames(), slot, width, height, dirty)
+        .unwrap();
+    assert_eq!(&picture.rgba[..4], &[0, 0, 200, 255]);
+    assert_eq!(engine.close(Duration::from_secs(1)), None, "a crash");
+    std::fs::remove_dir_all(dir).unwrap();
 }

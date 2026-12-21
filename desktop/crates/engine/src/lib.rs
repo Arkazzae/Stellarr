@@ -8,6 +8,8 @@
 //! asks for as `Bridge` messages; the app answers them with its own signed-in
 //! client and sends back `Reply`.
 
+#[doc(hidden)]
+pub mod fake;
 pub mod frames;
 pub mod link;
 pub mod wire;
@@ -15,9 +17,10 @@ pub mod wire;
 use frames::Frames;
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use wire::{FromHelper, Open, Rect, ToHelper};
 
@@ -57,9 +60,18 @@ pub struct Config {
 
 /// A running helper. Dropping it asks the helper to close, then stops it.
 pub struct Engine {
-    child: Mutex<Child>,
+    helper: Mutex<Helper>,
     writer: Mutex<BufWriter<Box<dyn Write + Send>>>,
     frames: Frames,
+}
+
+/// What shows the activity: the helper process, or the stand-in of [`fake`]
+/// on a thread of this process.
+enum Helper {
+    Process(Child),
+    Thread(JoinHandle<io::Result<()>>),
+    /// Stopped by `close`.
+    Stopped,
 }
 
 impl Engine {
@@ -69,7 +81,7 @@ impl Engine {
         config: &Config,
         wake: Option<Box<dyn Fn() + Send>>,
     ) -> io::Result<(Engine, Receiver<FromHelper>)> {
-        let mut frames = Frames::create(&config.runtime, config.max_width, config.max_height)?;
+        let frames = Frames::create(&config.runtime, config.max_width, config.max_height)?;
         let offer = link::Offer::new()?;
         let mut command = Command::new(&config.helper);
         command
@@ -113,21 +125,33 @@ impl Engine {
                     return Err(error);
                 }
             };
-        // The helper has the file mapped now; nobody else needs its name.
-        frames.unlink()?;
-        let (tx, rx) = channel();
-        tx.send(first).ok();
-        std::thread::Builder::new()
-            .name("engine-reader".into())
-            .spawn(move || forward(reader, tx, wake))?;
-        Ok((
-            Engine {
-                child: Mutex::new(child),
-                writer: Mutex::new(BufWriter::new(writer)),
-                frames,
-            },
-            rx,
-        ))
+        start(Helper::Process(child), reader, writer, first, frames, wake)
+    }
+
+    /// Runs the stand-in helper of [`fake`] on a thread of this process
+    /// instead of starting the helper: an in-memory stream, a real picture
+    /// file and the same hello rule as [`Engine::spawn`]. For tests of the
+    /// app's side; no executable and no browser engine are needed.
+    #[doc(hidden)]
+    pub fn spawn_fake(
+        config: &Config,
+        mode: fake::Mode,
+    ) -> io::Result<(Engine, Receiver<FromHelper>)> {
+        let frames = Frames::create(&config.runtime, config.max_width, config.max_height)?;
+        let theirs = Frames::open(frames.path().expect("new file"))?;
+        let (ours, link) = link::pair();
+        let thread = std::thread::Builder::new()
+            .name("engine-fake".into())
+            .spawn(move || fake::run(link, theirs, mode))?;
+        let (reader, writer, first) = match hello(ours, config.patience) {
+            Ok(started) => started,
+            Err(error) => {
+                // Our end of the stream is gone, so the stand-in ends now.
+                let _ = thread.join();
+                return Err(error);
+            }
+        };
+        start(Helper::Thread(thread), reader, writer, first, frames, None)
     }
 
     pub fn send(&self, message: &ToHelper) -> io::Result<()> {
@@ -138,24 +162,82 @@ impl Engine {
         &self.frames
     }
 
-    /// The helper's process id, for measurements.
-    pub fn pid(&self) -> u32 {
-        self.child.lock().unwrap().id()
+    /// The helper's process id while it runs, for measurements; `None` for
+    /// the stand-in on a thread and once closed.
+    pub fn pid(&self) -> Option<u32> {
+        match &*self.helper.lock().unwrap() {
+            Helper::Process(child) => Some(child.id()),
+            _ => None,
+        }
     }
 
-    /// Asks the helper to close and waits up to `patience` before stopping it.
-    pub fn close(&self, patience: Duration) -> Option<std::process::ExitStatus> {
+    /// Asks the helper to close and waits up to `patience` before stopping
+    /// it. Returns the process's exit status. The stand-in on a thread counts
+    /// as a success when it ended by itself in time; otherwise its stream is
+    /// cut, which ends it, and the answer is `None`, as it is once closed.
+    pub fn close(&self, patience: Duration) -> Option<ExitStatus> {
         let _ = self.send(&ToHelper::Close);
-        let mut child = self.child.lock().unwrap();
-        let start = Instant::now();
-        while start.elapsed() < patience {
-            if let Ok(Some(status)) = child.try_wait() {
-                return Some(status);
+        let helper = std::mem::replace(&mut *self.helper.lock().unwrap(), Helper::Stopped);
+        stop(helper, patience, || {
+            *self.writer.lock().unwrap() = BufWriter::new(Box::new(io::sink()));
+        })
+    }
+}
+
+/// Makes the engine of a helper that said hello and forwards what it says
+/// from here on to the returned receiver.
+fn start(
+    helper: Helper,
+    reader: Reader,
+    writer: Box<dyn Write + Send>,
+    first: FromHelper,
+    frames: Frames,
+    wake: Option<Box<dyn Fn() + Send>>,
+) -> io::Result<(Engine, Receiver<FromHelper>)> {
+    let mut engine = Engine {
+        helper: Mutex::new(helper),
+        writer: Mutex::new(BufWriter::new(writer)),
+        frames,
+    };
+    // The helper has the file mapped now; nobody else needs its name.
+    engine.frames.unlink()?;
+    let (tx, rx) = channel();
+    tx.send(first).ok();
+    std::thread::Builder::new()
+        .name("engine-reader".into())
+        .spawn(move || forward(reader, tx, wake))?;
+    Ok((engine, rx))
+}
+
+/// Waits up to `patience` for a helper that was asked to close, then stops
+/// it: a process is killed, and a thread loses its stream when `cut` runs.
+fn stop(helper: Helper, patience: Duration, cut: impl FnOnce()) -> Option<ExitStatus> {
+    let start = Instant::now();
+    match helper {
+        Helper::Process(mut child) => {
+            while start.elapsed() < patience {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return Some(status);
+                }
+                std::thread::sleep(Duration::from_millis(20));
             }
-            std::thread::sleep(Duration::from_millis(20));
+            let _ = child.kill();
+            child.wait().ok()
         }
-        let _ = child.kill();
-        child.wait().ok()
+        Helper::Thread(thread) => {
+            while !thread.is_finished() && start.elapsed() < patience {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !thread.is_finished() {
+                cut();
+                return None;
+            }
+            match thread.join() {
+                Ok(Ok(())) => Some(ExitStatus::default()),
+                _ => None,
+            }
+        }
+        Helper::Stopped => None,
     }
 }
 

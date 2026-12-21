@@ -62,7 +62,7 @@ fn memory_with_one_activity_idle() {
     run.idle(Duration::from_secs(10));
     let mut pss = 0;
     let mut rss = 0;
-    for process in family(run.engine.pid()) {
+    for process in family(run.engine.pid().expect("a helper process")) {
         let p = kilobytes(process.pid, "smaps_rollup", "Pss:");
         let r = kilobytes(process.pid, "status", "VmRSS:");
         eprintln!(
@@ -84,7 +84,7 @@ fn memory_with_one_activity_idle() {
 /// CPU of every process of the family and of this process (the app's side)
 /// over `time`, as percent of one core, with the frames that arrived.
 fn sample(run: &mut Run, time: Duration) -> (BTreeMap<String, f64>, f64, usize) {
-    let root = run.engine.pid();
+    let root = run.engine.pid().expect("a helper process");
     let before: Vec<(u32, String, u64)> = family(root)
         .into_iter()
         .map(|p| (p.pid, p.kind.clone(), cpu_ticks(p.pid)))
