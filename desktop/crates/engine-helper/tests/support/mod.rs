@@ -27,8 +27,13 @@ pub fn shots() -> Option<PathBuf> {
     Some(dir)
 }
 
+/// The folder `workdir` gives `name` in the process `pid`.
+pub fn workdir_of(name: &str, pid: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("stellarr-engine-{name}-{pid}"))
+}
+
 pub fn workdir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("stellarr-engine-{name}-{}", std::process::id()));
+    let dir = workdir_of(name, std::process::id());
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

@@ -194,7 +194,9 @@ impl Engine {
 /// Starts the helper process. On Linux the helper is told to stop when the
 /// thread that started it ends (`PR_SET_PDEATHSIG` follows the thread, not
 /// the process), so every helper is started by one thread of this crate that
-/// lives as long as the app, whichever thread calls `Engine::spawn`.
+/// lives as long as the app, whichever thread calls `Engine::spawn`. On
+/// Windows the helper joins the app's job, which ends it and every process of
+/// the engine when the app ends, also when it crashes or is killed.
 fn launch(command: Command) -> io::Result<Child> {
     #[cfg(target_os = "linux")]
     {
@@ -223,7 +225,99 @@ fn launch(command: Command) -> io::Result<Child> {
     #[cfg(not(target_os = "linux"))]
     {
         let mut command = command;
-        command.spawn()
+        let child = command.spawn()?;
+        // Without the job a helper still leaves when its stream ends, as it
+        // does when the app goes.
+        #[cfg(windows)]
+        if let Err(error) = job::join(&child) {
+            eprintln!("stellarr-engine: the helper runs outside the app's job: {error}");
+        }
+        Ok(child)
+    }
+}
+
+/// The job every helper of this app runs in. Only the app holds its handle,
+/// open until the app ends, and Windows then stops every process in the job:
+/// the helpers and the processes the engine started under them.
+#[cfg(windows)]
+mod job {
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+
+    /// The job's handle as a number, or 0 when Windows gave none.
+    static JOB: OnceLock<usize> = OnceLock::new();
+
+    fn create() -> usize {
+        // SAFETY: an unnamed job with default security, then its limits from
+        // a zeroed plain struct; a job without them is closed again.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return 0;
+            }
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if set == 0 {
+                CloseHandle(job);
+                return 0;
+            }
+            job as usize
+        }
+    }
+
+    pub(super) fn join(child: &Child) -> io::Result<()> {
+        let job = *JOB.get_or_init(create);
+        if job == 0 {
+            return Err(io::Error::other("no job for the engine"));
+        }
+        // SAFETY: the job stays open for the app's life and the child's
+        // handle while `child` lives.
+        if unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::os::windows::io::AsRawHandle;
+        use std::process::{Command, Stdio};
+        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+
+        #[test]
+        fn a_started_helper_runs_in_the_job_that_ends_with_the_app() {
+            let mut command = Command::new("cmd");
+            command
+                .args(["/c", "ping -n 30 127.0.0.1"])
+                .stdout(Stdio::null());
+            let mut child = super::super::launch(command).unwrap();
+            let job = *super::JOB.get().unwrap();
+            let mut inside = 0;
+            // SAFETY: both handles are open; the answer is a plain BOOL.
+            let asked =
+                unsafe { IsProcessInJob(child.as_raw_handle() as _, job as _, &mut inside) };
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(
+                asked != 0 && inside != 0,
+                "{}",
+                std::io::Error::last_os_error()
+            );
+        }
     }
 }
 

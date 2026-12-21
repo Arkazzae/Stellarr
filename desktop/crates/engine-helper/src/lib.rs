@@ -290,6 +290,29 @@ fn browser_process(
 
 static READER: Mutex<Option<Box<dyn std::io::Read + Send>>> = Mutex::new(None);
 
+/// How long the engine has to close once the app's stream ended.
+const LEAVING: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Ends this process without running anything more of it: the engine's
+/// threads may hold what an orderly exit waits for. The engine's processes
+/// notice their browser process went and end too.
+fn leave_now() -> ! {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            safe fn _exit(status: c_int) -> !;
+        }
+        _exit(exit::NO_APP)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: ends this process, which the pseudo handle always names.
+        unsafe { TerminateProcess(GetCurrentProcess(), exit::NO_APP as u32) };
+        unreachable!("the process ended")
+    }
+}
+
 /// Starts reading the app's messages once the engine can take them.
 pub(crate) fn start_reading() {
     let Some(reader) = READER.lock().unwrap().take() else {
@@ -302,10 +325,12 @@ pub(crate) fn start_reading() {
             loop {
                 match wire::receive::<ToHelper>(&mut reader) {
                     Ok(Some(message)) => receive(message),
-                    // The app went away: close the browser and leave.
+                    // The app went away: close the browser and leave, at
+                    // once if closing takes longer than a moment.
                     _ => {
                         on_ui(browser::close);
-                        return;
+                        std::thread::sleep(LEAVING);
+                        leave_now();
                     }
                 }
             }
