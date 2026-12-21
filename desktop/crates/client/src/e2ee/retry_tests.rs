@@ -5,6 +5,12 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
+// The files a stored message lists, as the server answers with them.
+fn listed(posted: &Value) -> Value {
+    let ids = posted["attachmentIds"].as_array().into_iter().flatten();
+    json!(ids.map(|id| json!({ "id": id })).collect::<Vec<_>>())
+}
+
 #[tokio::test]
 async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
     for (encrypted, file) in [(false, true), (true, true), (true, false)] {
@@ -110,7 +116,7 @@ async fn explicit_retry_after_lost_direct_ack_reuses_uploads_and_envelope() {
                         assert_eq!(uploads,usize::from(file));
                         assert_eq!(original,body);
                         done=true;
-                        json!({"channelId":id,"id":posted["clientMessageId"],"author":{"id":me,"displayName":"Me","username":"me"},"content":if encrypted{""}else{"hello"},"encrypted":posted["encrypted"],"attachments":[],"createdAt":"2026-01-01T00:00:00Z"})
+                        json!({"channelId":id,"id":posted["clientMessageId"],"author":{"id":me,"displayName":"Me","username":"me"},"content":if encrypted{""}else{"hello"},"encrypted":posted["encrypted"],"attachments":listed(&posted),"createdAt":"2026-01-01T00:00:00Z"})
                     }
                     _=>panic!("unexpected path {path}"),
                 }.to_string();

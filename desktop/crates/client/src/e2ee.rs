@@ -247,6 +247,8 @@ fn account_payload(payload: Bytes, own: &Value) -> ResultWire<Account> {
 struct Body {
     v: u8,
     text: String,
+    // None listed is none sent, as the web reads it (message.ts 133).
+    #[serde(default)]
     attachments: Vec<files::File>,
 }
 pub(crate) struct Epoch {
@@ -417,10 +419,15 @@ impl Epoch {
         }
         let aad = format!("{}|{}|{author}", self.conversation, self.id);
         let plain = open(&self.key, payload, aad.as_bytes())?;
-        let body: Body = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
+        let mut body: Body = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
         if body.v != 1 || body.attachments.len() > 64 {
             return Err(LOCKED);
         }
+        body.attachments = body
+            .attachments
+            .into_iter()
+            .map(files::File::named)
+            .collect();
         Ok(body)
     }
     fn encrypt(&self, text: &str, attachments: &[files::File]) -> ResultWire<Value> {
@@ -1247,10 +1254,19 @@ impl Vault {
             .filter(|e| e.conversation == conversation && e.id == id)
             .ok_or(LOCKED)
     }
+    /// Decrypts a message for showing. As the web (client.ts 1116–1119),
+    /// one whose plaintext names a file the message does not list stays
+    /// sealed.
     pub fn present(&self, message: &mut Message) {
+        let listed: HashSet<&str> = (message.attachments.iter())
+            .filter_map(|a| a["id"].as_str())
+            .collect();
         if let Some(data) = &message.encrypted
             && let Ok(epoch) = self.reader(&message.channel_id, data)
             && let Ok(body) = epoch.decrypt(&message.author.id, data)
+            && (body.attachments.iter())
+                .flat_map(files::File::ids)
+                .all(|id| listed.contains(id))
         {
             message.content = body.text;
             message.attachments = body.attachments.iter().map(files::File::metadata).collect();
@@ -1529,6 +1545,45 @@ mod tests {
             assert!(vault.safety("dm").is_err() && !vault.plain("dm"));
             assert_eq!(vault.pins["peer"], "pin");
         }
+    }
+    #[test]
+    fn a_file_the_message_does_not_list_leaves_it_sealed() {
+        // As the web (client.ts 1116–1119): every file the plaintext names,
+        // with a poster, must be one the message lists. Names are read as
+        // the web reads them (message.ts 115–116).
+        let directory = json!({"encryption":{"state":"on","currentEpochId":"now"},"currentEpoch":{"id":"now","sequence":1}});
+        let epoch = Epoch::sample("dm", "me", "peer", directory);
+        let files = [
+            files::File::sample("file-1", "../up\\name.txt", Some("poster-1")),
+            files::File::sample("file-2", &"a".repeat(300), None),
+        ];
+        let payload = epoch.encrypt("hi", &files).unwrap();
+        let mut vault = Vault::default();
+        vault.open_with(epoch);
+        let message = |listed: &[&str]| -> Message {
+            let listed: Vec<_> = listed.iter().map(|id| json!({ "id": id })).collect();
+            let author = json!({"id":"me","username":"me","displayName":"Me"});
+            serde_json::from_value(json!({"id":"m","channelId":"dm","author":author,"content":"","createdAt":"now","encrypted":payload,"system":null,"attachments":listed})).unwrap()
+        };
+        for listed in [&["file-1", "file-2", "other"][..], &["file-1", "poster-1"]] {
+            let mut foreign = message(listed);
+            vault.present(&mut foreign);
+            assert!(!foreign.decrypted && foreign.content.is_empty());
+        }
+        let mut shown = message(&["file-1", "poster-1", "file-2"]);
+        vault.present(&mut shown);
+        assert!(shown.decrypted && shown.content == "hi");
+        assert_eq!(shown.attachments[0]["name"], ".._up_name.txt");
+        assert_eq!(shown.attachments[1]["name"], "a".repeat(255));
+        // A payload without a list carries no files, as on the web.
+        let plain = br#"{"v":1,"text":"bare"}"#;
+        let key = Zeroizing::new(vec![7; 32]);
+        let mut bare = seal(&key, plain, b"dm|now|me").unwrap();
+        bare["epochId"] = json!("now");
+        let mut bare_message = message(&[]);
+        bare_message.encrypted = Some(bare);
+        vault.present(&mut bare_message);
+        assert!(bare_message.decrypted && bare_message.content == "bare");
     }
     #[test]
     fn web_recovery_epoch_and_message_interoperate() {

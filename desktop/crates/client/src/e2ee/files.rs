@@ -18,6 +18,16 @@ pub(super) struct File {
     mime: String,
     key: String,
     iv: String,
+    // A video poster or picture preview a web client sends along. Not shown
+    // here, but a file the message must list all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    poster: Option<Named>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview: Option<Named>,
+}
+#[derive(Deserialize, serde::Serialize)]
+struct Named {
+    id: String,
 }
 
 impl Drop for File {
@@ -27,6 +37,34 @@ impl Drop for File {
 }
 
 impl File {
+    /// As the web reads a name (message.ts 115–116): it is shown and offered
+    /// as a file name, so nothing in it may be a path, and it is cut at 255.
+    pub(super) fn named(mut self) -> Self {
+        self.name = (self.name.chars())
+            .map(|c| if matches!(c, '/' | '\\') { '_' } else { c })
+            .take(255)
+            .collect();
+        self
+    }
+    /// A file as one sent with a message, its key made up.
+    #[cfg(test)]
+    pub(super) fn sample(id: &str, name: &str, poster: Option<&str>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            size: 1,
+            mime: "text/plain".into(),
+            key: BASE64.encode(&[1; 32]),
+            iv: BASE64.encode(&[2; 12]),
+            poster: poster.map(|id| Named { id: id.into() }),
+            preview: None,
+        }
+    }
+    /// Every file the plaintext names: this one, its poster and preview.
+    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
+        let extra = [&self.poster, &self.preview];
+        std::iter::once(self.id.as_str()).chain(extra.into_iter().flatten().map(|n| n.id.as_str()))
+    }
     pub(super) fn metadata(&self) -> Value {
         json!({"id":self.id,"name":self.name,"size":self.size,"contentType":self.mime})
     }
@@ -81,6 +119,8 @@ pub(super) async fn upload(api: &Api, path: PathBuf) -> ResultWire<File> {
             size: meta.len(),
             key: BASE64.encode(key.as_ref()),
             iv: BASE64.encode(&iv),
+            poster: None,
+            preview: None,
         };
         Ok((file, std::mem::take(&mut *data)))
     })
