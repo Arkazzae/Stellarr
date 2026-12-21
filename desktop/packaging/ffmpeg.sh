@@ -1,0 +1,366 @@
+#!/usr/bin/env bash
+# Builds the ffmpeg executable the packages carry beside stellarr-desktop,
+# from pinned upstream sources and LGPL-only. The client runs it for the
+# camera, screen sharing, call video and video files in messages.
+#
+#   packaging/ffmpeg.sh build linux [OUT]    on x86-64 Linux, for the AppImage
+#   packaging/ffmpeg.sh build windows [OUT]  on x86-64 Linux with MinGW-w64,
+#                                            for the Windows packages
+#   packaging/ffmpeg.sh check FILE           proves a built executable on its
+#                                            own OS: licence, parts, round trips
+#   packaging/ffmpeg.sh line linux|windows   the configure line, one argument a line
+#
+# OUT defaults to target/ffmpeg/<os>, relative to desktop/. Sources download
+# to $FFMPEG_WORK/downloads (default target/ffmpeg-work) and must match the
+# pins below before they unpack. Every library is linked statically: the
+# Linux executable needs only glibc, the Windows one only system DLLs.
+# FFMPEG.txt carries the licences and the configure lines that ship; check
+# compares the executable's own configuration with it.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+desktop=$(dirname "$here")
+
+# Pins: name, URL, SHA-256 of the file at that URL.
+FFMPEG=(ffmpeg-9.1.tar.xz https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+    1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433)
+# GitHub's archive of the v1.17.0 tag of chromium.googlesource.com/webm/libvpx.
+LIBVPX=(libvpx-1.17.0.tar.gz https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz
+    1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a)
+LIBVPX_COMMIT=6df3ec34557879fff673706f4a1d9fbd0f3a6f0e
+# The assembler for FFmpeg's and libvpx's x86 code; it ships nothing.
+NASM=(nasm-3.02.tar.xz https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.xz
+    87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d)
+# libxcb for X11 screen capture, linked in so ffmpeg starts without X11
+# libraries on the system.
+XORGPROTO=(xorgproto-2026.1.tar.xz https://xorg.freedesktop.org/archive/individual/proto/xorgproto-2026.1.tar.xz
+    f9bfe4a9ed8c8ab9d2a3b0d49797f046052dadd06b7a8b45dbffaffb137e8290)
+LIBXAU=(libXau-1.0.12.tar.xz https://xorg.freedesktop.org/archive/individual/lib/libXau-1.0.12.tar.xz
+    74d0e4dfa3d39ad8939e99bda37f5967aba528211076828464d2777d477fc0fb)
+XCBPROTO=(xcb-proto-1.17.0.tar.xz https://xorg.freedesktop.org/archive/individual/proto/xcb-proto-1.17.0.tar.xz
+    2c1bacd2110f4799f74de6ebb714b94cf6f80fb112316b1219480fd22562148c)
+LIBXCB=(libxcb-1.17.0.tar.xz https://xorg.freedesktop.org/archive/individual/lib/libxcb-1.17.0.tar.xz
+    599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55)
+
+# What the client asks of ffmpeg and nothing more. Names are configure's.
+#
+# Patent-licensed codecs, decode only, by the owner's decision of
+# 2026-12-21: H.264 and AAC so that MP4 and MOV clips from phones play.
+# HEVC stays out, and so does every encoder for these formats.
+PATENTED=(--enable-decoder=h264,aac --enable-parser=h264,aac)
+COMMON=(
+    --enable-protocol=file,pipe
+    # The lavfi input hands over its pictures wrapped.
+    --enable-indev=lavfi
+    --enable-decoder=wrapped_avframe
+    # Calls: VP8 and VP9 out through libvpx, in through FFmpeg's own decoders,
+    # which are faster. MJPEG and raw are what cameras give. Raw frames
+    # travel between processes bare or as YUV4MPEG.
+    --enable-libvpx
+    --enable-encoder=libvpx_vp8,libvpx_vp9,rawvideo,wrapped_avframe
+    --enable-decoder=vp8,vp9,mjpeg,rawvideo
+    --enable-parser=vp8,vp9,mjpeg
+    --enable-demuxer=ivf,rawvideo,yuv4mpegpipe
+    --enable-muxer=ivf,rawvideo,yuv4mpegpipe,nut
+    # Decoding with nothing written, for checks and probes.
+    --enable-muxer=null
+    # Video files in messages: MP4 and MOV, WebM and Matroska, Ogg (the
+    # server's video types), as pictures in PAM and mono sound in f32le.
+    --enable-demuxer=mov,matroska,ogg,mp3,wav,image2pipe
+    --enable-decoder=theora,opus,vorbis,mp3float,flac
+    --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_f32be,pcm_u8,pcm_alaw,pcm_mulaw
+    --enable-parser=opus,vorbis,flac,mpegaudio,vp3
+    --enable-encoder=pam,pcm_f32le
+    --enable-muxer=image2pipe,pcm_f32le
+    # The tests' synthetic clip: Matroska with VP8 and PCM.
+    --enable-encoder=pcm_s16le
+    --enable-muxer=matroska
+    # Scaling, padding and rates for the presets; crop, rotation and trims
+    # the ffmpeg tool inserts itself; split for layers from one capture.
+    --enable-filter=scale,fps,format,null,setsar,pad,crop,split,setpts,transpose,hflip,vflip,rotate,trim,alphamerge
+    --enable-filter=aresample,aformat,anull,atrim,asetpts
+    # Test sources for the hardware-free checks.
+    --enable-filter=color,testsrc2,sine
+    "${PATENTED[@]}"
+)
+LINUX=(
+    --enable-pthreads
+    --enable-indev=v4l2,xcbgrab
+    --enable-libxcb --enable-libxcb-shm --enable-libxcb-xfixes --enable-libxcb-shape
+    --toolchain=hardened
+    --extra-ldflags=-static-libgcc
+)
+WINDOWS=(
+    --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32-
+    # A cross build asks x86_64-w64-mingw32-pkg-config by default, which
+    # is not installed; without it configure drops the libvpx encoders.
+    --pkg-config=pkg-config
+    --enable-w32threads
+    --enable-indev=dshow,gdigrab,vfwcap
+    # Desktop Duplication gives D3D11 frames; hwdownload brings them to
+    # memory for the encoder. Windows Graphics Capture (gfxcapture) needs
+    # WinRT headers that MinGW-w64 11 lacks.
+    --enable-d3d11va
+    --enable-filter=ddagrab,hwdownload
+    --extra-ldflags=-static
+)
+# Configure's base: nothing it is not told, no GPL, nothing non-free, no
+# network, no documentation. Everything else is a list above.
+BASE=(
+    --disable-everything --disable-autodetect
+    --disable-gpl --disable-nonfree --disable-version3
+    --disable-network --disable-doc --disable-debug
+    --disable-ffplay --disable-ffprobe
+    --disable-shared --enable-static
+    --pkg-config-flags=--static
+)
+
+die() {
+    echo "ffmpeg.sh: $*" >&2
+    exit 1
+}
+sha256() {
+    if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+# The configure line for an OS, one argument a line, as -buildconf prints it.
+line() {
+    local os=$1 arg
+    case $os in
+    linux) set -- "${BASE[@]}" "${COMMON[@]}" "${LINUX[@]}" ;;
+    windows) set -- "${BASE[@]}" "${COMMON[@]}" "${WINDOWS[@]}" ;;
+    *) die "unknown OS $os" ;;
+    esac
+    for arg; do printf '%s\n' "$arg"; done
+}
+
+fetch() {
+    local name=$1 url=$2 sum=$3 file="$work/downloads/$1"
+    mkdir -p "$work/downloads"
+    if [[ ! -f $file ]] || [[ $(sha256 "$file") != "$sum" ]]; then
+        curl -fsSL --retry 3 -o "$file.part" "$url"
+        mv "$file.part" "$file"
+    fi
+    [[ $(sha256 "$file") == "$sum" ]] || die "$url is $(sha256 "$file"), the pin is $sum"
+}
+unpack() {
+    local name=$1 dir=$2
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    tar -xf "$work/downloads/$name" -C "$dir" --strip-components=1
+}
+
+build() {
+    local os=$1 out=$2
+    local jobs=${JOBS:-$(nproc)}
+    local src="$work/src-$os" prefix="$work/prefix-$os" tools="$work/tools"
+    local pin list
+    for pin in FFMPEG LIBVPX NASM XORGPROTO LIBXAU XCBPROTO LIBXCB; do
+        list="$pin[@]"
+        fetch "${!list}"
+    done
+    [[ $(gzip -dc "$work/downloads/${LIBVPX[0]}" | git get-tar-commit-id) == "$LIBVPX_COMMIT" ]] ||
+        die "the libvpx archive is not commit $LIBVPX_COMMIT"
+    rm -rf "$src" "$prefix"
+    mkdir -p "$src" "$prefix" "$out"
+
+    if [[ ! -x $tools/bin/nasm ]]; then
+        unpack "${NASM[0]}" "$src/nasm"
+        (cd "$src/nasm" && ./configure -q --prefix="$tools" && make -j"$jobs" nasm && mkdir -p "$tools/bin" && cp nasm "$tools/bin/")
+    fi
+    export PATH="$tools/bin:$PATH"
+    export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig:$prefix/share/pkgconfig"
+    unset PKG_CONFIG_PATH
+
+    local vpx=(--prefix="$prefix" --enable-static --disable-shared --disable-examples --disable-tools
+        --disable-docs --disable-unit-tests --disable-install-docs --disable-install-bins
+        --disable-install-srcs --enable-vp8 --enable-vp9 --as=nasm)
+    unpack "${LIBVPX[0]}" "$src/libvpx"
+    case $os in
+    linux)
+        (cd "$src/libvpx" && ./configure --target=x86_64-linux-gcc --enable-pic "${vpx[@]}" && make -j"$jobs" && make install)
+        # libxcb and libXau, static, for x11grab.
+        local x=(--prefix="$prefix" --enable-static --disable-shared --with-pic)
+        unpack "${XORGPROTO[0]}" "$src/xorgproto"
+        (cd "$src/xorgproto" && ./configure -q --prefix="$prefix" && make install)
+        unpack "${LIBXAU[0]}" "$src/libXau"
+        (cd "$src/libXau" && ./configure -q "${x[@]}" && make -j"$jobs" && make install)
+        unpack "${XCBPROTO[0]}" "$src/xcb-proto"
+        (cd "$src/xcb-proto" && ./configure -q --prefix="$prefix" && make install)
+        unpack "${LIBXCB[0]}" "$src/libxcb"
+        (cd "$src/libxcb" && ./configure -q "${x[@]}" --disable-devel-docs --without-doxygen &&
+            make -j"$jobs" && make install)
+        ;;
+    windows)
+        # The win32 thread model, whichever one the system made the default:
+        # FFmpeg and libvpx bring their own Windows threads, so no
+        # winpthreads goes in. libvpx compiles some C++ as well.
+        rm -rf "$work/mingw"
+        mkdir -p "$work/mingw"
+        local tool
+        for tool in gcc g++ cpp; do
+            command -v "x86_64-w64-mingw32-$tool-win32" >/dev/null ||
+                die "needs MinGW-w64 with the win32 thread model (x86_64-w64-mingw32-$tool-win32)"
+            ln -sf "$(command -v "x86_64-w64-mingw32-$tool-win32")" "$work/mingw/x86_64-w64-mingw32-$tool"
+        done
+        export PATH="$work/mingw:$PATH"
+        (cd "$src/libvpx" && CROSS=x86_64-w64-mingw32- ./configure --target=x86_64-win64-gcc "${vpx[@]}" &&
+            make -j"$jobs" && make install)
+        ;;
+    esac
+
+    unpack "${FFMPEG[0]}" "$src/ffmpeg"
+    local args
+    mapfile -t args < <(line "$os")
+    (cd "$src/ffmpeg" && ./configure "${args[@]}" | tee "$work/configure-$os.txt")
+    grep -q '^License: LGPL version 2.1 or later$' "$work/configure-$os.txt" ||
+        die 'configure did not settle on LGPL version 2.1 or later'
+    # Configure drops a component it was asked for, with a warning only,
+    # when its library check fails.
+    ! grep '^WARNING: Disabled' "$work/configure-$os.txt" || die 'configure dropped a component it was asked for'
+    grep -qx '#define CONFIG_GPL 0' "$src/ffmpeg/config.h" && grep -qx '#define CONFIG_NONFREE 0' "$src/ffmpeg/config.h" &&
+        grep -qx '#define CONFIG_VERSION3 0' "$src/ffmpeg/config.h" || die 'config.h enables GPL, non-free or version 3 code'
+    make -C "$src/ffmpeg" -j"$jobs"
+    local exe=ffmpeg strip=strip
+    if [[ $os == windows ]]; then
+        exe=ffmpeg.exe strip=x86_64-w64-mingw32-strip
+    fi
+    "$strip" -o "$out/$exe" "$src/ffmpeg/$exe"
+    imports "$os" "$out/$exe"
+    ls -l "$out/$exe"
+}
+
+# The libraries the executable loads: glibc on Linux, system DLLs on Windows.
+imports() {
+    local os=$1 file=$2 needed
+    case $os in
+    linux)
+        needed=$(readelf -d "$file" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' | sort | tr '\n' ' ')
+        echo "needs: $needed"
+        for lib in $needed; do
+            [[ $lib =~ ^(libc|libm|libpthread|libdl|ld-linux-x86-64)\.so\. ]] || die "links $lib, which a system may lack"
+        done
+        ;;
+    windows)
+        needed=$(x86_64-w64-mingw32-objdump -p "$file" | sed -n 's/.*DLL Name: //p' | tr 'A-Z' 'a-z' | sort | tr '\n' ' ')
+        echo "needs: $needed"
+        for lib in $needed; do
+            [[ $lib =~ ^(kernel32|user32|gdi32|ole32|oleaut32|shell32|shlwapi|psapi|advapi32|bcrypt|msvcrt|ucrtbase|api-ms-win-[a-z0-9-]+|avicap32|vfw32|msvfw32|d3d11|dxgi|dwmapi|d3dcompiler_47|combase|windowsapp|ws2_32|userenv|ntdll|mfplat|setupapi|strmiids|uuid|version|winmm|crypt32|cfgmgr32|runtimeobject|coremessaging)\.dll$ ]] ||
+                die "imports $lib, which is not part of Windows"
+        done
+        ;;
+    esac
+}
+
+# Proves an executable on the OS it runs on: its licence, its configuration
+# against FFMPEG.txt, the parts the client uses and none it must not have,
+# and VP8 and VP9 round trips through the call path's arguments.
+check() {
+    local exe=$1 os
+    [[ -x $exe ]] || die "$exe is not an executable"
+    case $(uname -s) in
+    Linux) os=linux ;;
+    MINGW* | MSYS* | CYGWIN*) os=windows ;;
+    *) die "check runs on Linux or Windows" ;;
+    esac
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    run() { "$exe" -hide_banner "$@" 2>&1 | tr -d '\r'; }
+
+    run -version | head -n 1
+    local licence
+    licence=$(run -L)
+    grep -q 'GNU Lesser General Public' <<<"$licence" && grep -q 'version 2.1 of the License' <<<"$licence" ||
+        die "-L does not say LGPL 2.1: $licence"
+    ! grep -qE 'GNU General Public License|version 3 of the License' <<<"$licence" || die "-L names the GPL or version 3"
+    # The executable's configuration is exactly the one FFMPEG.txt lists.
+    # -buildconf quotes an argument with a comma, and prints the argument
+    # after one that ends in "pkg-config" on the same line.
+    run -buildconf | sed -n 's/^ *\(--.*\)$/\1/p' | sed 's/ --/\n--/g' | tr -d "'" >"$tmp/built"
+    sed -n "/^Configure line ($os):$/,/^$/p" "$here/FFMPEG.txt" | sed -n 's/^    \(--.*\)$/\1/p' >"$tmp/listed"
+    [[ -s $tmp/listed ]] || die "FFMPEG.txt lists no configure line for $os"
+    diff -u "$tmp/listed" "$tmp/built" || die "the executable's configuration differs from FFMPEG.txt"
+    diff -u <(line "$os") "$tmp/built" || die "the executable's configuration differs from this recipe"
+
+    # Each listing: names after the dashes, the second word of a line;
+    # protocols are one a line.
+    names() {
+        if [[ $1 == protocols ]]; then
+            run -protocols | awk 'NF == 1 && !/:$/ {print $1}'
+        else
+            run "-$1" | sed -n '/^ *-\{2,\}/,$p' | sed 1d | awk '{print $2}' | tr ',' '\n'
+        fi
+    }
+    need() {
+        local kind=$1 list
+        shift
+        list=$(names "$kind")
+        for name; do
+            grep -qx -- "$name" <<<"$list" || die "no $name among the $kind"
+        done
+    }
+    lack() {
+        local kind=$1 list
+        shift
+        list=$(names "$kind")
+        for name; do
+            ! grep -qx -- "$name" <<<"$list" || die "$name is among the $kind, which it must not be"
+        done
+    }
+    need encoders libvpx libvpx-vp9 rawvideo wrapped_avframe pam pcm_f32le pcm_s16le
+    lack encoders libx264 libx265 h264_mf aac hevc_mf
+    need decoders vp8 vp9 mjpeg rawvideo h264 aac theora opus vorbis mp3float flac \
+        pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_f32le pcm_f32be pcm_u8 pcm_alaw pcm_mulaw
+    lack decoders hevc libvpx libvpx-vp9
+    need demuxers ivf rawvideo yuv4mpegpipe mov mp4 matroska webm ogg mp3 wav image2pipe
+    need muxers ivf rawvideo yuv4mpegpipe image2pipe f32le nut matroska null
+    need protocols file pipe
+    lack protocols http https tcp udp rtmp
+    need filters scale fps format pad setsar crop transpose hflip vflip trim atrim aresample aformat color testsrc2 sine split
+    case $os in
+    linux) need devices lavfi v4l2 x11grab ;;
+    windows)
+        need devices lavfi dshow gdigrab vfwcap
+        need filters ddagrab hwdownload
+        ;;
+    esac
+
+    # The call path: a camera's frames to VP8 or VP9 in IVF, then back to RGBA.
+    local codec frames
+    for codec in libvpx libvpx-vp9; do
+        run -nostdin -loglevel error -f lavfi -i testsrc2=s=320x240:r=12:d=2 -an \
+            -vf 'fps=12,scale=320:240:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1' \
+            -pix_fmt yuv420p -c:v "$codec" -deadline realtime -cpu-used 8 -lag-in-frames 0 -b:v 300k -g 12 \
+            -f ivf "$tmp/$codec.ivf"
+        run -nostdin -loglevel error -max_alloc 67108864 -f ivf -i "$tmp/$codec.ivf" -an -pix_fmt rgba -f rawvideo "$tmp/$codec.rgba"
+        frames=$(($(wc -c <"$tmp/$codec.rgba") / (320 * 240 * 4)))
+        ((frames == 24)) || die "$codec: $frames of 24 frames came back"
+        echo "ok: $codec round trip, $frames frames"
+    done
+    # A clip as messages play it: Matroska from the start and from 1 s in.
+    run -nostdin -loglevel error -f lavfi -i testsrc2=s=320x180:r=24:d=2 -f lavfi -i sine=frequency=440:duration=2 \
+        -shortest -pix_fmt yuv420p -c:v libvpx -deadline realtime -cpu-used 8 -c:a pcm_s16le "$tmp/clip.mkv"
+    run -nostdin -loglevel error -ss 1.000 -i "$tmp/clip.mkv" -map 0:v:0 -an -sn -dn -vf 'fps=30' \
+        -pix_fmt rgba -c:v pam -f image2pipe "$tmp/clip.pam"
+    run -nostdin -loglevel error -ss 1.000 -i "$tmp/clip.mkv" -map '0:a:0?' -vn -sn -dn -ac 1 -ar 48000 -f f32le "$tmp/clip.f32"
+    [[ -s $tmp/clip.pam && $(wc -c <"$tmp/clip.f32") -gt 100000 ]] || die 'the clip did not decode'
+    echo "ok: clip pictures and sound"
+    echo "ok: $exe"
+}
+
+cmd=${1:-}
+case $cmd in
+build)
+    os=${2:-}
+    [[ $os == linux || $os == windows ]] || die 'usage: ffmpeg.sh build linux|windows [OUT]'
+    [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'builds run on x86-64 Linux'
+    cd "$desktop"
+    work=$(mkdir -p "${FFMPEG_WORK:-target/ffmpeg-work}" && cd "${FFMPEG_WORK:-target/ffmpeg-work}" && pwd)
+    out=$(mkdir -p "${3:-target/ffmpeg/$os}" && cd "${3:-target/ffmpeg/$os}" && pwd)
+    build "$os" "$out"
+    ;;
+check)
+    [[ -n ${2:-} ]] || die 'usage: ffmpeg.sh check FILE'
+    check "$2"
+    ;;
+line) line "${2:-}" ;;
+*) die 'usage: ffmpeg.sh build linux|windows [OUT] | check FILE | line linux|windows' ;;
+esac
