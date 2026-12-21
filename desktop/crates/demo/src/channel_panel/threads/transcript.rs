@@ -36,6 +36,25 @@ impl Reader {
         let inset = (b.height as i64 - self.timeline.row_y(self.rows.len())).max(0);
         b.y + (inset + self.timeline.row_y(n)) as i32
     }
+    /// The row under `y`.
+    fn row_at(&self, b: Rect, y: i32) -> Option<usize> {
+        self.timeline
+            .visible()
+            .find(|&n| (self.at(b, n)..self.at(b, n) + self.timeline.height(n) as i32).contains(&y))
+    }
+    /// Message `n`'s `.msg-entry`, as the channel's: from its text to the
+    /// row's foot, 8 px wider than the column on both sides.
+    pub(super) fn entry(&self, b: Rect, n: usize) -> Rect {
+        let at = self.at(b, n);
+        let top = at + self.rows[n].divider_inset() as i32 + 33;
+        let bottom = at + self.timeline.height(n) as i32 - 6;
+        Rect::new(
+            b.x + 60,
+            top,
+            b.width.saturating_sub(68),
+            (bottom - top).max(0) as u32,
+        )
+    }
     pub(super) fn extra(&self, b: Rect, n: usize) -> Rect {
         let width = column(b).min(480);
         let height = self.rows[n].thread_extra(width);
@@ -62,15 +81,73 @@ impl ChannelPanel {
     }
 }
 impl ChatScene {
+    /// A message of the open thread by its ID, while the thread is the open
+    /// channel's.
+    pub(crate) fn thread_message(&self, id: &str) -> Option<&Row> {
+        let t = self.panel.reader.as_ref()?;
+        if t.target.0 != self.active {
+            return None;
+        }
+        t.rows
+            .iter()
+            .find(|row| row.wire().is_some_and(|m| m.id == id))
+    }
+    /// Answering one of the thread's messages is answering the thread, as
+    /// on the web: its field takes the keyboard.
+    pub(crate) fn reply_in_thread(&mut self) {
+        if self.panel.reply_target().is_none() {
+            return;
+        }
+        self.focus = Focus::default();
+        self.panel.focused = true;
+        self.panel.stop = None;
+        if let Some(t) = &mut self.panel.reader {
+            t.selected = None;
+        }
+    }
+    /// A right click on a message of the open thread opens its menu at the
+    /// pointer; the author's face and name do not.
+    pub(crate) fn raise_thread_menu(&mut self, x: i32, y: i32) -> bool {
+        if !self.panel.open {
+            return false;
+        }
+        let b = self.thread_body();
+        let Some(t) = self.panel.reader.as_ref() else {
+            return false;
+        };
+        if t.target.0 != self.active || !b.contains(x, y) {
+            return false;
+        }
+        let Some(id) = t
+            .row_at(b, y)
+            .and_then(|n| t.rows[n].wire())
+            .map(|m| m.id.clone())
+        else {
+            return false;
+        };
+        if matches!(self.transcript_hit(b, x, y), Some((_, Target::Profile))) {
+            return false;
+        }
+        self.open_thread_message_menu(&id, (x, y), false)
+    }
+    /// The menu key on the selected message: its menu at its corner, the
+    /// first entry lit.
+    pub(super) fn thread_menu_key(&mut self, n: usize, b: Rect) -> bool {
+        let Some(t) = self.panel.reader.as_ref() else {
+            return false;
+        };
+        let Some(id) = t.rows.get(n).and_then(Row::wire).map(|m| m.id.clone()) else {
+            return false;
+        };
+        let r = t.entry(b, n);
+        self.open_thread_message_menu(&id, (r.x + 24, r.y + 8), true)
+    }
     pub(super) fn transcript_hit(&self, b: Rect, x: i32, y: i32) -> Option<(usize, Target)> {
         if !b.contains(x, y) {
             return None;
         }
         let t = self.panel.reader.as_ref()?;
-        let n = t
-            .timeline
-            .visible()
-            .find(|&n| (t.at(b, n)..t.at(b, n) + t.timeline.height(n) as i32).contains(&y))?;
+        let n = t.row_at(b, y)?;
         let row = &t.rows[n];
         let m = row.wire()?;
         let top = t.at(b, n) + row.divider_inset() as i32 + 10;

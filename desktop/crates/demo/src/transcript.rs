@@ -31,6 +31,16 @@ const QUICK: [&str; 3] = ["👍", "❤️", "😂"];
 /// Recent reactions kept for the quick row, as the picker's recents.
 const RECENT: usize = stellarr_client::recent_reactions::LIMIT;
 
+/// The transcript a message's picker, menu or toolbar was raised from. The
+/// open thread's root sits in both, and so may its replies, so a message's
+/// ID alone does not say which row it was.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Source {
+    #[default]
+    Channel,
+    Thread,
+}
+
 /// A reaction or a pin sent from a message, answered without a dialog.
 #[derive(Debug, PartialEq, Eq)]
 enum Quiet {
@@ -41,6 +51,7 @@ enum Quiet {
 /// The picker raised from one message's toolbar or sheet.
 struct Picking {
     id: String,
+    source: Source,
     /// The control it was raised from, which takes focus back.
     from: Option<Control>,
     anchor: Rect,
@@ -58,8 +69,9 @@ pub(crate) struct Entries {
     picker: social::EmojiPicker,
     picking: Option<Picking>,
     /// What went out from the toolbars, the chips and the menu, oldest
-    /// first, with the channel it went to; each answer settles the oldest.
-    quiet: VecDeque<(usize, Quiet)>,
+    /// first, with the channel it went to and, from a thread, the message
+    /// whose thread reads it again; each answer settles the oldest.
+    quiet: VecDeque<(usize, Quiet, Option<String>)>,
     pub(crate) menu: Option<MessageMenu>,
     pub(crate) deleting: Option<Deleting>,
     /// The toolbar coming in over one message and going out over the last.
@@ -213,9 +225,13 @@ impl Row {
 impl ChatScene {
     /// What this reader may do to row `i`. The demo has every reaction.
     pub(crate) fn viewer(&self, i: usize) -> Viewer {
-        let Some(row) = self.room().messages.get(i) else {
-            return Viewer::default();
-        };
+        self.room()
+            .messages
+            .get(i)
+            .map_or_else(Viewer::default, |row| self.viewer_of(row))
+    }
+    /// What this reader may do to `row`, in either transcript.
+    pub(crate) fn viewer_of(&self, row: &Row) -> Viewer {
         let live = self.live.is_some();
         let marker = row.wire().and_then(|m| m.integration.as_ref());
         Viewer {
@@ -249,9 +265,15 @@ impl ChatScene {
             .saturating_sub(row.head(style));
         Rect::new(x, top, (right - x).max(0) as u32, h)
     }
+    /// Whether the channel panel lies over the transcript at `(x, y)`, as a
+    /// thread reader covering the channel does.
+    fn under_panel(&self, x: i32, y: i32) -> bool {
+        self.panel.open && self.panel_rect().contains(x, y)
+    }
     /// The row whose entry holds the pointer.
     fn entry_at(&self, x: i32, y: i32) -> Option<usize> {
-        if !self.geometry.viewport.contains(x, y) || !self.entries_open() {
+        if !self.geometry.viewport.contains(x, y) || !self.entries_open() || self.under_panel(x, y)
+        {
             return None;
         }
         self.room()
@@ -264,7 +286,7 @@ impl ChatScene {
     /// entry for.
     pub(crate) fn pointed_entry(&self) -> Option<usize> {
         let (x, y) = self.pointer?;
-        if !self.entries_open() {
+        if !self.entries_open() || self.under_panel(x, y) {
             return None;
         }
         let kept = match self.focus.hovered {
@@ -307,15 +329,27 @@ impl ChatScene {
             .and_then(entry_of)
             .or_else(|| self.pointed_entry())
     }
-    /// The row the picker or the menu belongs to.
-    fn engaged_row(&self) -> Option<usize> {
-        let id = self
+    /// The message the picker or the menu belongs to, and its transcript.
+    pub(crate) fn engaged(&self) -> Option<(Source, &str)> {
+        let picking = self
             .entries
             .picking
             .as_ref()
-            .map(|p| p.id.as_str())
-            .or(self.entries.menu.as_ref().map(|m| m.id.as_str()))?;
-        self.row_of(id)
+            .map(|p| (p.source, p.id.as_str()));
+        let menu = self
+            .entries
+            .menu
+            .as_ref()
+            .filter(|m| m.dm.is_none())
+            .map(|m| (m.source, m.id.as_str()));
+        picking.or(menu)
+    }
+    /// The channel row the picker or the menu belongs to.
+    fn engaged_row(&self) -> Option<usize> {
+        match self.engaged()? {
+            (Source::Channel, id) => self.row_of(id),
+            (Source::Thread, _) => None,
+        }
     }
     /// Row `i`'s index again, found by the message's ID.
     pub(crate) fn row_of(&self, id: &str) -> Option<usize> {
@@ -326,8 +360,10 @@ impl ChatScene {
             .position(|(j, row)| row.id(j) == id)
     }
     /// Sends a reaction or a pin and notes that its answer needs no dialog.
-    fn send_quiet(&mut self, kind: Quiet, op: Op) {
-        self.entries.quiet.push_back((self.active, kind));
+    /// One sent from a thread names its message, which the thread reads
+    /// again once the server answers.
+    fn send_quiet(&mut self, kind: Quiet, op: Op, thread: Option<String>) {
+        self.entries.quiet.push_back((self.active, kind, thread));
         self.action = Some(Action::Chat(self.active, op));
     }
     /// The answer to something sent from a message. A refused pin opens the
@@ -339,12 +375,15 @@ impl ChatScene {
         if !matches!(result, ResultView::Done | ResultView::Error(_)) {
             return false;
         }
-        if self.entries.quiet.front().is_none_or(|(c, _)| *c != i) {
+        if self.entries.quiet.front().is_none_or(|(c, ..)| *c != i) {
             return i == self.active && self.delete_result(result);
         }
-        let Some((_, kind)) = self.entries.quiet.pop_front() else {
+        let Some((_, kind, thread)) = self.entries.quiet.pop_front() else {
             return false;
         };
+        if let Some(id) = thread {
+            self.thread_metadata(i, &id);
+        }
         if kind == Quiet::Pin && i == self.active && matches!(result, ResultView::Error(_)) {
             self.show_pin_failure();
         }
@@ -373,7 +412,7 @@ impl ChatScene {
             }
             return;
         }
-        self.send_quiet(Quiet::React, Op::React(id, emoji.into(), !mine));
+        self.send_quiet(Quiet::React, Op::React(id, emoji.into(), !mine), None);
     }
     /// Pins or unpins row `i`, labelled from the same fact as the menu.
     pub(crate) fn toggle_pin(&mut self, i: usize) {
@@ -384,7 +423,18 @@ impl ChatScene {
             return;
         };
         let op = Op::Pin(m.id.clone(), m.pinned_at.is_none());
-        self.send_quiet(Quiet::Pin, op);
+        self.send_quiet(Quiet::Pin, op, None);
+    }
+    /// Pins or unpins message `id` of the open thread.
+    pub(crate) fn toggle_thread_pin(&mut self, id: &str) {
+        let Some(row) = self.thread_message(id) else {
+            return;
+        };
+        let Some(m) = row.wire().filter(|_| self.viewer_of(row).pin()) else {
+            return;
+        };
+        let op = Op::Pin(m.id.clone(), m.pinned_at.is_none());
+        self.send_quiet(Quiet::Pin, op, Some(id.to_owned()));
     }
     /// Opens the thread of row `i`: its own, or the one it answers in.
     pub(crate) fn open_entry_thread(&mut self, i: usize) {
@@ -456,6 +506,7 @@ impl ChatScene {
     pub(crate) fn entry_hit(&self, x: i32, y: i32) -> Option<Control> {
         if !self.geometry.viewport.contains(x, y)
             || !self.entries_open()
+            || self.under_panel(x, y)
             || self.format_pop().is_some_and(|r| r.contains(x, y))
         {
             return None;

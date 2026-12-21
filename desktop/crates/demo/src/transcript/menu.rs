@@ -13,7 +13,9 @@ pub(crate) struct MessageMenu {
     /// The entries as last shown. An entry runs only while it is unchanged.
     shown: Vec<Option<Item>>,
     /// A message of the open conversation rather than of the channel.
-    dm: Option<DmTarget>,
+    pub(super) dm: Option<DmTarget>,
+    /// The transcript the message was found in.
+    pub(super) source: Source,
 }
 /// What the menu of a conversation's message works on: the web gives it no
 /// actions, only saving the file under the pointer and copying.
@@ -74,15 +76,22 @@ const RULE: u32 = 11;
 impl ChatScene {
     /// The entries for row `i`; `None` is a rule between groups.
     pub(crate) fn message_entries(&self, i: usize) -> Vec<Option<Item>> {
-        let Some(row) = self.room().messages.get(i) else {
-            return vec![];
-        };
-        let v = self.viewer(i);
+        self.room()
+            .messages
+            .get(i)
+            .map_or_else(Vec::new, |row| self.entries_for(row, Source::Channel))
+    }
+    /// The entries for `row` of `source`. A thread's message is already in
+    /// the thread the entry would open, and it is not rewritten in place
+    /// there.
+    fn entries_for(&self, row: &Row, source: Source) -> Vec<Option<Item>> {
+        let v = self.viewer_of(row);
+        let channel = source == Source::Channel;
         let mut actions = vec![Item::Reply];
-        if row.wire().is_some() {
+        if row.wire().is_some() && channel {
             actions.push(Item::Thread);
         }
-        if v.edit() {
+        if v.edit() && channel {
             actions.push(Item::Edit);
         }
         if v.pin() {
@@ -111,7 +120,7 @@ impl ChatScene {
     }
     fn menu_row(&self) -> Option<usize> {
         let menu = self.entries.menu.as_ref()?;
-        if menu.dm.is_some() {
+        if menu.dm.is_some() || menu.source != Source::Channel {
             return None;
         }
         self.row_of(&menu.id)
@@ -132,11 +141,14 @@ impl ChatScene {
     /// What the open menu offers now.
     fn open_menu_entries(&self) -> Option<Vec<Option<Item>>> {
         let menu = self.entries.menu.as_ref()?;
-        Some(match &menu.dm {
+        Some(match (&menu.dm, menu.source) {
             // Nothing of a conversation stays over the channel.
-            Some(_) if !self.social.open => return None,
-            Some(target) => self.dm_entries(target),
-            None => self.message_entries(self.menu_row()?),
+            (Some(_), _) if !self.social.open => return None,
+            (Some(target), _) => self.dm_entries(target),
+            (None, Source::Channel) => self.message_entries(self.menu_row()?),
+            (None, Source::Thread) => {
+                self.entries_for(self.thread_message(&menu.id)?, Source::Thread)
+            }
         })
     }
     /// The card and each entry's row; `None` rows are the rules.
@@ -186,6 +198,30 @@ impl ChatScene {
             return false;
         };
         let shown = self.message_entries(i);
+        self.show_message_menu(id, Source::Channel, shown, at, keyboard)
+    }
+    /// Opens the menu of message `id` of the open thread at `at`; from the
+    /// keyboard its first entry is lit. False when it would offer nothing.
+    pub(crate) fn open_thread_message_menu(
+        &mut self,
+        id: &str,
+        at: (i32, i32),
+        keyboard: bool,
+    ) -> bool {
+        let Some(row) = self.thread_message(id) else {
+            return false;
+        };
+        let shown = self.entries_for(row, Source::Thread);
+        self.show_message_menu(id.to_owned(), Source::Thread, shown, at, keyboard)
+    }
+    fn show_message_menu(
+        &mut self,
+        id: String,
+        source: Source,
+        shown: Vec<Option<Item>>,
+        at: (i32, i32),
+        keyboard: bool,
+    ) -> bool {
         if shown.is_empty() {
             return false;
         }
@@ -198,6 +234,7 @@ impl ChatScene {
                 .flatten(),
             shown,
             dm: None,
+            source,
         });
         self.focus.hovered = None;
         true
@@ -215,6 +252,7 @@ impl ChatScene {
             cursor: None,
             shown,
             dm: Some(target),
+            source: Source::Channel,
         });
         self.focus.hovered = None;
         true
@@ -303,13 +341,20 @@ impl ChatScene {
                 matches!(e, Event::Down)
             }
             Event::Secondary => {
-                // A conversation raises its own menu again.
+                // A conversation raises its own menu again; the open
+                // thread's messages before the channel's, as it lies over
+                // them.
                 let dm = self.dm_menu_open();
                 self.close_message_menu();
                 if dm {
                     return false;
                 }
-                self.raise_message_menu(e);
+                if !self
+                    .pointer
+                    .is_some_and(|(x, y)| self.raise_thread_menu(x, y))
+                {
+                    self.raise_message_menu(e);
+                }
                 true
             }
             Event::Key(Key::Up | Key::Down) => {
@@ -345,6 +390,14 @@ impl ChatScene {
         if self.dm_menu_open() {
             return self.run_dm_item(k);
         }
+        if self
+            .entries
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.source == Source::Thread)
+        {
+            return self.run_thread_item(k);
+        }
         let Some(i) = self.menu_row() else {
             self.close_message_menu();
             return;
@@ -372,6 +425,31 @@ impl ChatScene {
             }
             Item::Delete => self.ask_delete(i),
             Item::Download => {}
+        }
+    }
+    /// Runs entry `k` of a thread message's menu if it is still offered.
+    /// Answering it is answering the thread, which the field already does.
+    fn run_thread_item(&mut self, k: u8) {
+        let Some(menu) = self.entries.menu.as_ref() else {
+            return;
+        };
+        let id = menu.id.clone();
+        let row = self.thread_message(&id);
+        let entries = row.map_or_else(Vec::new, |row| self.entries_for(row, Source::Thread));
+        let item = entries.get(usize::from(k)).copied().flatten();
+        let still = menu.shown.get(usize::from(k)) == Some(&item);
+        let body = row.map(|row| row.body.clone());
+        self.close_message_menu();
+        let (true, Some(item)) = (still, item) else {
+            return;
+        };
+        match item {
+            Item::Reply => self.reply_in_thread(),
+            Item::Pin(_) => self.toggle_thread_pin(&id),
+            Item::CopyText => self.action = body.map(Action::Copy),
+            Item::CopyId => self.action = Some(Action::Copy(id)),
+            Item::Delete => self.ask_thread_delete(&id),
+            Item::Thread | Item::Edit | Item::Download => {}
         }
     }
     /// Runs entry `k` of a conversation's menu if it is still offered.

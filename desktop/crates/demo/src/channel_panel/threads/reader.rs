@@ -409,6 +409,11 @@ impl ChatScene {
                 }
             }
             Event::Scroll(d) if inside => current.timeline.scroll_by(*d),
+            Event::Secondary if inside => {
+                if let Some((x, y)) = p.pointer {
+                    self.raise_thread_menu(x, y);
+                }
+            }
             Event::Key(Key::Escape) if current.selected.take().is_some() => {}
             Event::Key(Key::Escape) if current.format => current.format = false,
             Event::Key(Key::Escape) => self.close_channel_panel(),
@@ -442,6 +447,10 @@ impl ChatScene {
             Event::Key(Key::Enter) if current.selected.is_some() => {
                 let n = current.selected.unwrap();
                 self.activate_thread_row(n, RowTarget::Menu, b)
+            }
+            Event::Key(Key::Menu) if current.selected.is_some() => {
+                let n = current.selected.unwrap();
+                self.thread_menu_key(n, b);
             }
             Event::Key(Key::PageDown) => current.timeline.scroll_by(b.height as i64),
             Event::Key(Key::PageUp) => current.timeline.scroll_by(-(b.height as i64)),

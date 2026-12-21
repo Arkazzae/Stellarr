@@ -50,18 +50,31 @@ fn button_width(label: &str) -> u32 {
 impl ChatScene {
     /// Asks before deleting row `i`, if this reader may.
     pub(crate) fn ask_delete(&mut self, i: usize) {
-        if !self.viewer(i).delete() {
-            return;
-        }
         let Some(row) = self.room().messages.get(i) else {
             return;
         };
+        let question = self.delete_question(row, row.id(i));
+        self.raise_delete_question(question)
+    }
+    /// Asks before deleting message `id` of the open thread.
+    pub(crate) fn ask_thread_delete(&mut self, id: &str) {
+        let Some(row) = self.thread_message(id) else {
+            return;
+        };
+        let question = self.delete_question(row, id.to_owned());
+        self.raise_delete_question(question)
+    }
+    /// The question about `row`, if this reader may delete it.
+    fn delete_question(&self, row: &Row, id: String) -> Option<Deleting> {
+        if !self.viewer_of(row).delete() {
+            return None;
+        }
         let author_id = row
             .remote
             .as_ref()
             .map_or_else(|| row.name().to_owned(), |m| m.author_id.clone());
-        self.entries.deleting = Some(Deleting {
-            id: row.id(i),
+        Some(Deleting {
+            id,
             author: row.name().to_owned(),
             author_id,
             text: row.body.clone(),
@@ -70,7 +83,13 @@ impl ChatScene {
             focus: 0,
             hover: None,
             down: None,
-        });
+        })
+    }
+    fn raise_delete_question(&mut self, question: Option<Deleting>) {
+        let Some(question) = question else {
+            return;
+        };
+        self.entries.deleting = Some(question);
         self.entries.menu = None;
         self.close_reaction_picker(false);
         self.focus.hovered = None;

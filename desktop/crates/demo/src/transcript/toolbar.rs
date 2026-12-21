@@ -382,7 +382,12 @@ impl ChatScene {
         self.entries.menu = None;
         self.entries.picker.server(names);
         self.entries.picker.open();
-        self.entries.picking = Some(Picking { id, from, anchor });
+        self.entries.picking = Some(Picking {
+            id,
+            source: Source::Channel,
+            from,
+            anchor,
+        });
         self.focus.hovered = None;
         if self.live.is_some() {
             // The server's list, newest, replaces the one cached here.

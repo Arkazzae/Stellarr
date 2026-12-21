@@ -1593,3 +1593,149 @@ fn preview_thread_time() {
         shot(&c, &format!("thread-time-menu-{w}"));
     }
 }
+
+/// A point on message `n`'s words in the open thread.
+fn words(c: &ChatScene, n: usize) -> (i32, i32) {
+    let b = c.thread_body();
+    let e = c.panel.reader.as_ref().unwrap().entry(b, n);
+    (e.x + 40, e.y + 6)
+}
+
+/// The names of the open message menu's entries, and the lit one.
+fn menu_names(c: &ChatScene) -> (Vec<&'static str>, Option<&'static str>) {
+    let (_, items) = c.message_menu_nodes().unwrap();
+    let lit = items.iter().find(|i| i.3).map(|i| i.2);
+    (items.iter().map(|i| i.2).collect(), lit)
+}
+
+#[test]
+fn a_covering_thread_keeps_the_channel_under_it_out_of_reach() {
+    let mut c = scene(1440, 900);
+    let posts = rows(12).into_iter().map(Arc::new).collect::<Vec<_>>();
+    c.snapshot(
+        0,
+        posts.iter().map(|m| Message {
+            raw: Some(m),
+            id: &m.id,
+            name: &m.author.display_name,
+            author_id: &m.author.id,
+            created_at: &m.created_at,
+            own: false,
+            edited: false,
+            likes: 0,
+            liked: false,
+            reply: None,
+            content: &m.content,
+        }),
+        false,
+    );
+    // The full-width reader lies over the whole channel; above its two
+    // messages there is a channel message under it.
+    load(&mut c, true, 2);
+    assert_eq!(c.panel_rect().x, c.geometry.viewport.x);
+    let b = c.thread_body();
+    let first = c.panel.reader.as_ref().unwrap().at(b, 0);
+    let (x, y) = c
+        .room()
+        .timeline
+        .visible()
+        .map(|i| c.entry_rect(i))
+        .map(|r| (r.x + 120, r.y + r.height as i32 / 2))
+        .find(|&(x, y)| b.contains(x, y) && y < first - 8)
+        .unwrap();
+    // The menu of a thread message follows the pointer there, and the
+    // channel's toolbar does not wake under the reader.
+    let (rx, ry) = words(&c, 1);
+    c.event(Event::Move(rx, ry), 0);
+    c.event(Event::Secondary, 0);
+    assert!(c.message_menu_nodes().is_some());
+    c.event(Event::Move(x, y), 0);
+    assert_eq!(c.toolbar_row(), None);
+    // A right click there has no thread message under it, and raises no
+    // menu for the channel's.
+    c.event(Event::Secondary, 0);
+    assert!(c.message_menu_nodes().is_none());
+}
+
+#[test]
+fn a_thread_message_opens_the_channels_message_menu() {
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 4);
+    // Emil's reply: answered and copied, nothing of his to delete. The
+    // thread it would open is the one it is in.
+    let (x, y) = words(&c, 1);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Secondary, 0);
+    assert_eq!(
+        menu_names(&c),
+        (
+            vec![
+                web!("message.action.reply"),
+                web!("message.action.copyText")
+            ],
+            None
+        )
+    );
+    for key in [Key::Down, Key::Down, Key::Enter] {
+        c.event(Event::Key(key), 0);
+    }
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Copy("Ja! Spotkajmy się o 20:30.".into()))
+    );
+    assert!(c.message_menu_nodes().is_none());
+    // Your own reply is yours to delete, after the same question.
+    let (x, y) = words(&c, 3);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Secondary, 0);
+    assert_eq!(
+        menu_names(&c).0,
+        [
+            web!("message.action.reply"),
+            web!("message.action.copyText"),
+            web!("message.action.deleteMessage")
+        ]
+    );
+    for key in [Key::Up, Key::Enter] {
+        c.event(Event::Key(key), 0);
+    }
+    assert!(c.delete_question_open());
+    c.event(Event::Tab { reverse: false }, 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(c.take_action(), Some(Action::Chat(0, Op::Remove(id))) if id == "3"));
+    c.chat_result(0, ResultView::Done);
+    assert!(!c.delete_question_open());
+    // A moderator pins it from the menu key on the selected reply, and the
+    // thread reads the pin back once the server answers.
+    let mut granted = vec!["manageMessages".to_owned()];
+    granted.extend(["sendMessages", "addReactions", "viewChannel"].map(String::from));
+    c.composer_permissions(granted);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    c.event(Event::Key(Key::Up), 0);
+    c.event(Event::Key(Key::Menu), 0);
+    let (names, lit) = menu_names(&c);
+    assert_eq!(lit, Some(web!("message.action.reply")));
+    assert!(names.contains(&web!("message.action.pinMessage")));
+    let pin = names
+        .iter()
+        .position(|n| *n == web!("message.action.pinMessage"))
+        .unwrap();
+    for _ in 0..pin {
+        c.event(Event::Key(Key::Down), 0);
+    }
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(matches!(c.take_action(), Some(Action::Chat(0, Op::Pin(id, true))) if id == "3"));
+    c.panel.reader.as_mut().unwrap().dirty = false;
+    c.chat_result(0, ResultView::Done);
+    assert!(c.panel.reader.as_ref().unwrap().dirty);
+    assert!(!c.tools.is_open());
+    // Answering from the menu is answering the thread: its field.
+    c.event(Event::Key(Key::Up), 0);
+    c.event(Event::Key(Key::Menu), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(c.panel.focused && c.panel.reader.as_ref().unwrap().selected.is_none());
+    c.event(Event::Text("ok".into()), 0);
+    assert_eq!(c.thread_caption(), "ok");
+}
