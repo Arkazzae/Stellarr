@@ -39,10 +39,23 @@ impl Directory {
                 .as_ref()
                 .is_none_or(|id| self.seated.contains_key(id))
     }
+    /// Someone other than the person called says how they take part.
     pub fn mismatch(&self) -> bool {
-        self.roles
-            .iter()
-            .any(|(id, r)| id != &self.peer_id || r.encrypted != Some(self.encrypted))
+        self.roles.keys().any(|id| id != &self.peer_id)
+    }
+    /// The person called says they encrypt when this side does not, or the
+    /// other way round. Their media waits, and the call goes on.
+    pub fn disagrees(&self) -> bool {
+        (self.roles.get(&self.peer_id))
+            .is_some_and(|r| r.encrypted.unwrap_or(false) != self.encrypted)
+    }
+    /// The person called says they encrypt.
+    pub fn peer_encrypts(&self) -> bool {
+        (self.roles.get(&self.peer_id)).is_some_and(|r| r.encrypted == Some(true))
+    }
+    /// This side encrypts from now on.
+    pub fn encrypt(&mut self) {
+        self.encrypted = true;
     }
     // The hub never reflects our own state. Wait for the peer to explicitly
     // agree on the encryption mode before accepting or sending private media.

@@ -2,6 +2,7 @@
 //! key is not held between uses: the validated backup payload stays sealed
 //! on this device (see `locker`), and opening a conversation, a send that
 //! needs a new epoch and a new epoch from someone else open it briefly.
+mod calls;
 mod files;
 pub(crate) mod locker;
 mod settings;
@@ -582,15 +583,16 @@ pub(crate) const PLAIN_REFUSED: &str = "Połączenie wymaga rozmowy bez E2EE.";
 /// What a direct call asks the chat task, with the conversation, the person
 /// and where the answer goes: the epoch an encrypted call starts or goes on
 /// with, or whether a plain one may start, as the web's callKeys decides
-/// (client.ts 787–795).
+/// (client.ts 787–795); the epoch a plain call follows into encryption
+/// with; or the epoch a frame names by its 16 bits (see `calls`).
 pub(crate) enum CallKeys {
-    Epoch(
-        String,
-        String,
-        tokio::sync::oneshot::Sender<ResultWire<std::sync::Arc<Epoch>>>,
-    ),
+    Epoch(String, String, CallEpoch),
     Plain(String, String, tokio::sync::oneshot::Sender<ResultWire<()>>),
+    Follow(String, String, CallEpoch),
+    Lookup(String, String, u16, CallEpoch),
 }
+/// Where the epoch a call asked for goes.
+pub(crate) type CallEpoch = tokio::sync::oneshot::Sender<ResultWire<std::sync::Arc<Epoch>>>;
 // The conversation open for sending, with the directory it was last
 // checked against: at the unlock, the last send or call, or a confirmed code.
 struct Unlocked {

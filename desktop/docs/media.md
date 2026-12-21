@@ -1,6 +1,6 @@
 # Voice and video on the development branch
 
-The steps below apply to builds from `dev`. The native client uses the Stellarr SFU over ICE-UDP or ICE-TCP, DTLS-SRTP and mono Opus at 48 kHz. Encrypted direct calls also use SFrame with a separate sender key and counter for each track. They require a current unlocked conversation and a matching participant. A new conversation key is taken during the call, as on the web; a change of call identity ends it.
+The steps below apply to builds from `dev`. The native client uses the Stellarr SFU over ICE-UDP or ICE-TCP, DTLS-SRTP and mono Opus at 48 kHz. Encrypted direct calls also use SFrame with a separate sender key and counter for each track. They require a current unlocked conversation and a matching participant. As on the web, a new conversation key is taken during the call, and a key a frame names that the call lacks is looked up on the server. Switching encryption off keeps an encrypted call encrypted. A plain direct call follows its conversation into encryption over a new media session when this device can have the key, and otherwise stays plain. A change of call identity ends the call.
 
 ## Connection fallback
 

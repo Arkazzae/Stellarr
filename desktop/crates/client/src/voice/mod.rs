@@ -51,6 +51,8 @@ const REPLACED: &str = "Rozmowa została przeniesiona do innej karty lub urządz
 const KICKED: &str = "Moderator rozłączył Cię z kanału głosowego.";
 const REVOKED: &str = "Nie masz już dostępu do tego kanału głosowego.";
 const ENCRYPTION: &str = "Zmiana szyfrowania zakończyła rozmowę.";
+// Never shown: a plain call goes on encrypted, on a new connection.
+const FOLLOW: &str = "follow";
 
 /// Someone seated in a voice room, as the server lists them in the
 /// bootstrap and in `VoiceParticipantChanged`.
@@ -108,6 +110,8 @@ pub enum Update {
     Link(u64, Option<u32>, f32),
     Roster(Roster),
     Connected(u64),
+    /// The plain call followed its conversation into encryption.
+    Encrypted(u64),
     /// The call opened another device than the one chosen, or none.
     Device(u64, DeviceKind, Fallback),
     Failed(u64, &'static str),
@@ -801,6 +805,7 @@ impl Controller {
                 }
             }
             Update::Connected(g) if g == self.generation => self.connected = true,
+            Update::Encrypted(g) if g == self.generation && self.direct => self.encrypted = true,
             Update::Device(g, kind, change) if g == self.generation => self.fell_back(kind, change),
             Update::Failed(g, msg) if g == self.generation => {
                 let problem = problem::Problem::ended(msg, self.seat());
@@ -897,6 +902,14 @@ struct Link {
     // The conversation's keys changed: the call asks for the epoch the next
     // message would take.
     rekey: bool,
+    // A plain call's conversation was switched on, or the other side
+    // encrypts: the call asks for an epoch to follow them with.
+    follow: bool,
+    // The frame keys it follows with, for the next connection.
+    followed: Option<sframe::Session>,
+    // The other side agreed on how the call is protected at least once, so
+    // a later disagreement waits rather than ends it.
+    agreed: bool,
     ws: Hub,
     direct: bool,
     encrypted: bool,
@@ -961,19 +974,40 @@ impl Link {
                             let paired = self.directory.paired();
                             let ready = self.directory.ready();
                             self.directory.receive(&v)?;
+                            // The other side encrypting or not ends nothing,
+                            // as on the web: their media waits until both
+                            // agree, and a plain call follows one that
+                            // encrypts (webrtc.ts 880–884).
                             if self.direct
                                 && (name == Some("DirectCallDeclined")
                                     || paired && !self.directory.paired()
-                                    || ready && !self.directory.ready()
+                                    || ready
+                                        && !self.directory.ready()
+                                        && !self.directory.disagrees()
                                     || self.directory.mismatch())
                             {
                                 return Err(LOST);
+                            }
+                            if self.direct
+                                && !self.encrypted
+                                && name == Some("VoiceSignal")
+                                && self.directory.peer_encrypts()
+                            {
+                                self.follow = true;
                             }
                         }
                         if self.direct && v["data"]["conversationId"] == self.channel {
                             let epoch = &v["data"]["epoch"]["id"];
                             match name {
-                                Some("DirectEncryptionChanged") => return Err(ENCRYPTION),
+                                // Switching encryption off leaves an
+                                // encrypted call on the epoch it has, and
+                                // switching it on makes a plain call follow,
+                                // as the web's (callCrypto.ts 13–14,
+                                // webrtc.ts 1077–1085).
+                                Some("DirectEncryptionChanged") => {
+                                    self.follow |=
+                                        !self.encrypted && v["data"]["encryption"]["state"] == "on"
+                                }
                                 // As the web's call (callCrypto.ts 108–110,
                                 // 219–244): changed keys, or an epoch it was
                                 // not given, ask for the epoch the next
@@ -1025,7 +1059,15 @@ impl Link {
                             }
                             Some("VoiceChannelKicked") => return Err(KICKED),
                             Some("VoiceSessionReplaced") => return Err(REPLACED),
-                            Some("MediaSessionClosed") => return Err(LOST),
+                            // One replaced by a newer session of this call
+                            // closes unheeded.
+                            Some("MediaSessionClosed")
+                                if v["data"]["sessionId"]
+                                    .as_str()
+                                    .is_none_or(|id| id == self.session) =>
+                            {
+                                return Err(LOST);
+                            }
                             _ => {}
                         }
                     }
@@ -1082,6 +1124,9 @@ async fn join(
             deaf: target.deaf,
             epochs: Vec::new(),
             rekey: false,
+            follow: false,
+            followed: None,
+            agreed: false,
             ws: socket::open(api).await?,
             direct: target.direct,
             encrypted: target.encrypted,
@@ -1136,7 +1181,28 @@ async fn join(
     })
     .await
     .map_err(|_| CONNECT)??;
-    peer::run(&mut link, target, settings, out, crypto, requests).await
+    let (mut target, mut crypto) = (target.clone(), crypto);
+    loop {
+        let result = peer::run(&mut link, &target, settings, out, crypto, requests).await;
+        let Some(session) = link.followed.take().filter(|_| result == Err(FOLLOW)) else {
+            return result.map_err(|e| if e == FOLLOW { LOST } else { e });
+        };
+        // As the web's follow (webrtc.ts 1087–1115): the seat stays, and a
+        // new media session carries the call encrypted from now on.
+        link.encrypted = true;
+        link.directory.encrypt();
+        link.directory.local_id = Some(session.local_id.clone());
+        link.session.clear();
+        link.session = link.invoke("OpenMediaSession").await?["sessionId"]
+            .as_str()
+            .ok_or(INVALID)?
+            .to_string();
+        link.state(true, [false; 2], None).await?;
+        out.emit(Event::Voice(Update::Encrypted(target.generation)))
+            .await;
+        target.encrypted = true;
+        crypto = Some(session);
+    }
 }
 
 /// Detached view data for UI tests and snapshot export. No worker or hardware.

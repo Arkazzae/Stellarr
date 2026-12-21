@@ -197,6 +197,9 @@ pub(crate) struct Session {
     recv: HashMap<u64, ReceiveKey>,
     remaining: u8,
     refill: Instant,
+    // The 16 bits of epochs frames named that this call does not hold, for
+    // the call to look them up.
+    missing: Vec<u16>,
 }
 impl Session {
     pub(crate) fn new(
@@ -220,6 +223,7 @@ impl Session {
             recv: HashMap::new(),
             remaining: RATE,
             refill: Instant::now(),
+            missing: Vec::new(),
         })
     }
     /// Holds another epoch of the conversation, as the web's worker is given
@@ -258,6 +262,12 @@ impl Session {
     /// The full sequence of the epoch the senders seal under.
     pub(crate) fn sending(&self) -> u64 {
         self.sending
+    }
+    /// The 16 bits of the epochs frames named since the last call that this
+    /// call does not hold, as the web's frame worker asks for each
+    /// (callCrypto.ts 253–255).
+    pub(crate) fn take_missing(&mut self) -> Vec<u16> {
+        std::mem::take(&mut self.missing)
     }
     // Never let a reassigned MID inherit a decoder, identity or replay state.
     // Keep retired entries pinned until teardown to detect later reuse.
@@ -316,8 +326,15 @@ impl Session {
             if self.remaining == 0 || self.recv.len() >= KEY_LIMIT {
                 return None;
             }
-            // A frame under an epoch this call does not hold is dropped.
-            let ctx = (self.epochs.iter()).find(|c| c.named() == (id >> 48) as u16)?;
+            // A frame under an epoch this call does not hold is dropped, and
+            // the epoch it names is kept for a lookup.
+            let named = (id >> 48) as u16;
+            let Some(ctx) = self.epochs.iter().find(|c| c.named() == named) else {
+                if !self.missing.contains(&named) && self.missing.len() < EPOCHS {
+                    self.missing.push(named);
+                }
+                return None;
+            };
             self.remaining -= 1;
             Some(ReceiveKey {
                 key: ctx.derive(&self.room, user, id).ok()?,
@@ -399,6 +416,10 @@ mod tests {
         assert_eq!(tx.sending(), 65540);
         let after = tx.seal(0, codec, vec![2; 20]).unwrap();
         assert!(rx.open("m", "alice", codec, &after).is_none());
+        assert!(rx.open("m", "alice", codec, &after).is_none());
+        // It is named once for a lookup, by its 16 bits.
+        assert_eq!(rx.take_missing(), [4]);
+        assert!(rx.take_missing().is_empty());
         rx.give(&[43; 32], "later", 65540).unwrap();
         // During the grace period frames under both open, once each.
         assert_eq!(rx.open("m", "alice", codec, &before), Some(vec![1; 20]));

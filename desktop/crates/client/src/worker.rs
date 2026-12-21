@@ -1038,8 +1038,17 @@ impl Chat<'_> {
                     continue;
                 }
                 Some(ask) = call_keys.recv() => {
-                    let (id, peer, reply) = match ask {
-                        crate::e2ee::CallKeys::Epoch(id, peer, reply) => (id, peer, reply),
+                    let (id, peer, reply, follow) = match ask {
+                        crate::e2ee::CallKeys::Epoch(id, peer, reply) => (id, peer, reply, false),
+                        crate::e2ee::CallKeys::Follow(id, peer, reply) => (id, peer, reply, true),
+                        crate::e2ee::CallKeys::Lookup(id, peer, named, reply) => {
+                            let result = self.vault.call_epoch(&self.api, &id, &peer, named).await;
+                            let _ = reply.send(result.clone());
+                            if matches!(result, Err(SESSION)) {
+                                return Err(SESSION);
+                            }
+                            continue;
+                        }
                         crate::e2ee::CallKeys::Plain(id, peer, reply) => {
                             let result = if self.vault.plain_for(&id, &peer) {
                                 social::plain_call(&self.api, &id, &peer).await
@@ -1053,7 +1062,11 @@ impl Chat<'_> {
                             continue;
                         }
                     };
-                    let (result, locked) = self.vault.call_keys(&self.api, &id, &peer).await;
+                    let (result, locked) = if follow {
+                        self.vault.follow_call(&self.api, &id, &peer).await
+                    } else {
+                        self.vault.call_keys(&self.api, &id, &peer).await
+                    };
                     let _ = reply.send(result.clone());
                     if matches!(result, Err(SESSION)) {
                         return Err(SESSION);

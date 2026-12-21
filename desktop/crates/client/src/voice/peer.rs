@@ -329,6 +329,26 @@ const SWITCH_GRACE: Duration = Duration::from_millis(1_500);
 // grace (webrtcSfu.ts DEFAULT_RECOVERY_GRACE_MS).
 const ICE_GRACE: Duration = Duration::from_secs(10);
 
+// An epoch a frame names is looked for at most this often (callCrypto.ts
+// 51–52).
+const EPOCH_LOOKUP: Duration = Duration::from_secs(2);
+
+/// When each epoch a frame named was last looked for.
+#[derive(Default)]
+pub(super) struct Lookups(HashMap<u16, Instant>);
+impl Lookups {
+    /// The first of `named` not looked for within the last two seconds,
+    /// marked as looked for now.
+    pub(super) fn next(&mut self, named: Vec<u16>, now: Instant) -> Option<u16> {
+        self.0
+            .retain(|_, at| now.duration_since(*at) < EPOCH_LOOKUP);
+        let found = named.into_iter().find(|n| !self.0.contains_key(n))?;
+        self.0.insert(found, now);
+        Some(found)
+    }
+}
+type Asked = tokio::sync::oneshot::Receiver<ResultWire<Arc<crate::e2ee::Epoch>>>;
+
 pub(super) async fn run(
     link: &mut Link,
     target: &Target,
@@ -410,9 +430,11 @@ pub(super) async fn run(
     let mut shared = false;
     // The epoch asked for after a key change, and when the senders move to
     // the one it brought.
-    let mut asked: Option<tokio::sync::oneshot::Receiver<ResultWire<Arc<crate::e2ee::Epoch>>>> =
-        None;
+    let mut asked: Option<Asked> = None;
     let mut switch: Option<(Instant, u64)> = None;
+    // The epoch a frame named, and the one a plain call follows with.
+    let (mut looking, mut following): (Option<Asked>, Option<Asked>) = (None, None);
+    let mut lookups = Lookups::default();
     loop {
         for user in link.announced.drain(..) {
             chimes.announce(user, Instant::now(), current.board.arrivals);
@@ -428,6 +450,33 @@ pub(super) async fn run(
                     asked = Some(answer);
                 }
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => link.rekey = false,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
+            }
+        }
+        // A frame named an epoch this call was not given: it is looked up
+        // rather than waited for (callCrypto.ts 253–265).
+        if looking.is_none()
+            && let Some(session) = &mut peer.crypto
+            && let Some(named) = lookups.next(session.take_missing(), Instant::now())
+        {
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            let (id, peer_id) = (target.id.clone(), target.peer_id.clone());
+            let ask = crate::e2ee::CallKeys::Lookup(id, peer_id, named, reply);
+            if requests.try_send(ask).is_ok() {
+                looking = Some(answer);
+            }
+        }
+        // A plain call asks for an epoch to follow its conversation into
+        // encryption with (webrtc.ts 1087–1115).
+        if link.follow && following.is_none() && peer.crypto.is_none() {
+            let (reply, answer) = tokio::sync::oneshot::channel();
+            let (id, peer_id) = (target.id.clone(), target.peer_id.clone());
+            match requests.try_send(crate::e2ee::CallKeys::Follow(id, peer_id, reply)) {
+                Ok(()) => {
+                    link.follow = false;
+                    following = Some(answer);
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => link.follow = false,
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {}
             }
         }
@@ -710,6 +759,28 @@ pub(super) async fn run(
                     }
                 }
             }
+            answer=async{looking.as_mut().unwrap().await}, if looking.is_some()=>{
+                looking=None;
+                // One that cannot be had leaves its frames dropped.
+                if let Ok(Ok(epoch))=answer
+                    && let Some(session)=&mut peer.crypto
+                    && epoch.give_to(session,&target.id,&target.peer_id).is_ok()
+                    && !link.epochs.iter().any(|id|id==epoch.id())
+                {
+                    link.epochs.push(epoch.id().to_owned());
+                }
+            }
+            answer=async{following.as_mut().unwrap().await}, if following.is_some()=>{
+                following=None;
+                // No keys to follow with: the call stays as it is.
+                if let Ok(Ok(epoch))=answer
+                    && let Ok(session)=epoch.session(&target.id,&target.peer_id)
+                {
+                    link.epochs.push(epoch.id().to_owned());
+                    link.followed=Some(session);
+                    return Err(FOLLOW);
+                }
+            }
             _=tick.tick()=>{
                 if let Some((at,sequence))=switch && Instant::now()>=at{
                     switch=None;
@@ -722,7 +793,9 @@ pub(super) async fn run(
                 if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){return Err(LOST)}
                 if !active && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
                 if target.direct && !link.directory.ready() {
-                    if start.elapsed()>Duration::from_secs(60) { return Err(LOST) }
+                    // Only a call the other side never agreed on ends: one
+                    // that encrypts while the other does not goes on.
+                    if !link.agreed && start.elapsed()>Duration::from_secs(60) { return Err(LOST) }
                     // While it rings, your own sounds still play as you make them.
                     if active && sounds.active() {
                         devices.update(true,deaf,true)?;
@@ -730,6 +803,7 @@ pub(super) async fn run(
                     }
                     continue;
                 }
+                link.agreed=true;
                 if active{
                     if let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
                     devices.update(!talk::Talk::microphone(&current),deaf,sounds.active())?;

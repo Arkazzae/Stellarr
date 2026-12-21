@@ -411,13 +411,30 @@ async fn exercise(end: End) {
             ws.send(Message::text(changed.to_string())).await.unwrap();
             assert_eq!(questions.recv().await, Some(3));
             assert!(updates.try_recv().is_err());
-            // Switching encryption off ends it.
+            // Switching encryption off, or the other side saying it does not
+            // encrypt, leaves it on the epoch it has, as the web's
+            // (callCrypto.ts 13–14).
             let off = json!({"type":"event","name":"DirectEncryptionChanged","data":{"conversationId":"dm","encryption":{"state":"off"}}});
             ws.send(Message::text(off.to_string())).await.unwrap();
+            let plain = json!({"type":"event","name":"VoiceSignal","data":{"channelId":"dm","fromUserId":"peer","kind":"state","protocolVersion":1,"payload":json!({"encrypted":false}).to_string()}});
+            ws.send(Message::text(plain.to_string())).await.unwrap();
+            let quiet = tokio::time::sleep(Duration::from_millis(300));
+            tokio::pin!(quiet);
+            loop {
+                tokio::select! {
+                    _ = &mut quiet => break,
+                    update = updates.recv() => {
+                        assert!(!matches!(update, Some(Event::Voice(Update::Failed(..)))), "{update:?}");
+                    }
+                }
+            }
+            assert!(questions.try_recv().is_err());
+            // Only this device's keys going ends it.
+            ends.send_replace(());
             let Some(Event::Voice(Update::Failed(1, reason))) = updates.recv().await else {
                 panic!()
             };
-            assert_eq!(reason, ENCRYPTION);
+            assert_eq!(reason, LOST);
             return;
         }
         if matches!(end, End::Locked) {
@@ -607,7 +624,10 @@ fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
     for encrypted in [false, true] {
         d.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":"b","kind":"state","protocolVersion":1,"payload":json!({"encrypted":encrypted}).to_string()}})).unwrap();
         assert_eq!(d.ready(), !encrypted);
-        assert_eq!(d.mismatch(), encrypted);
+        // An encrypting peer waits, and the call goes on.
+        assert_eq!(d.disagrees(), encrypted);
+        assert_eq!(d.peer_encrypts(), encrypted);
+        assert!(!d.mismatch());
     }
 }
 
@@ -624,7 +644,13 @@ fn encrypted_seat_requires_exact_participants_and_stable_mids() {
     d.receive(&state(true)).unwrap();
     assert!(d.ready() && !d.mismatch() && d.playback(&tracks, None).contains_key("1"));
     d.receive(&state(false)).unwrap();
-    assert!(!d.ready() && d.mismatch() && d.playback(&tracks, None).is_empty());
+    assert!(!d.ready() && d.disagrees() && d.playback(&tracks, None).is_empty());
+    // Only someone other than the person called is a mismatch.
+    assert!(!d.mismatch());
+    let mut other = state(true);
+    other["data"]["fromUserId"] = json!("third");
+    d.receive(&other).unwrap();
+    assert!(d.mismatch());
     let mut session = sframe::fixture("me", "remote");
     session.bind(&tracks).unwrap();
     session.bind(&[]).unwrap();
@@ -776,4 +802,166 @@ fn the_signed_in_account_reads_its_own_people() {
     detached.update(account("ada"));
     assert!(!detached.suppressed("Mira Lis"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_epoch_a_frame_names_is_looked_for_at_most_every_two_seconds() {
+    // As the web's CallCrypto.lookUp (callCrypto.ts 253–265).
+    let mut lookups = peer::Lookups::default();
+    let now = Instant::now();
+    let after = |ms| now + Duration::from_millis(ms);
+    assert_eq!(lookups.next(vec![4, 5], now), Some(4));
+    assert_eq!(lookups.next(vec![4], after(1_000)), None);
+    assert_eq!(lookups.next(vec![4, 5], after(1_000)), Some(5));
+    assert_eq!(lookups.next(vec![], after(1_500)), None);
+    assert_eq!(lookups.next(vec![5, 4], after(2_000)), Some(4));
+}
+
+// The next request the call sends the hub.
+async fn request(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Value {
+    let message = ws.next().await.unwrap().unwrap();
+    serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_plain_call_follows_its_conversation_into_encryption() {
+    // As the web's call (webrtc.ts 1077–1115): the conversation switched on,
+    // or the other side encrypting, makes a plain call ask for an epoch. With
+    // none it stays plain; with one, a new media session carries it
+    // encrypted on the same seat.
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        origin: format!("http://{}", socket.local_addr().unwrap()),
+        cookie: "mock=only".parse().unwrap(),
+        server: "srv".into(),
+        client: Default::default(),
+    };
+    let (mut ui, rx) = controls();
+    let (events, mut updates) = mpsc::channel(10);
+    let output = Output {
+        events,
+        wake: Box::new(|| {}),
+    };
+    let mail = outbox::Outbox::default();
+    ui.call("dm", "Mira", "peer", false);
+    let (_ends, keys) = watch::channel(());
+    let (requests, mut asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
+    let (told, mut questions) = mpsc::unbounded_channel();
+    let answer = async {
+        let mut follows = 0;
+        while let Some(ask) = asked.recv().await {
+            match ask {
+                crate::e2ee::CallKeys::Plain(id, peer, reply) => {
+                    assert_eq!((id.as_str(), peer.as_str()), ("dm", "peer"));
+                    let _ = reply.send(Ok(()));
+                    let _ = told.send("plain");
+                }
+                crate::e2ee::CallKeys::Follow(id, peer, reply) => {
+                    assert_eq!((id.as_str(), peer.as_str()), ("dm", "peer"));
+                    follows += 1;
+                    let directory = json!({
+                        "encryption": {"state": "on", "currentEpochId": "now"},
+                        "currentEpoch": {"id": "now", "sequence": 3},
+                    });
+                    let _ = reply.send(if follows == 1 {
+                        Err(crate::encryption::CODE_CHANGED)
+                    } else {
+                        Ok(Arc::new(crate::e2ee::Epoch::sample(
+                            "dm", "me", "peer", directory,
+                        )))
+                    });
+                    let _ = told.send("follow");
+                }
+                _ => panic!("a plain call asks only to start and to follow"),
+            }
+        }
+        std::future::pending::<()>().await
+    };
+    let hub = async {
+        let (tcp, _) = socket.accept().await.unwrap();
+        let mut ws = accept_hdr_async(tcp, |_: &Request, mut resp: Response| {
+            resp.headers_mut()
+                .insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
+            Ok(resp)
+        })
+        .await
+        .unwrap();
+        ws.send(Message::text(r#"{"type":"ready"}"#)).await.unwrap();
+        assert_eq!(questions.recv().await, Some("plain"));
+        for (id, method) in [
+            (1, "JoinVoice"),
+            (2, "OpenMediaSession"),
+            (3, "SendVoiceSignal"),
+            (4, "SendMediaSignal"),
+        ] {
+            let req = request(&mut ws).await;
+            assert_eq!((&req["id"], &req["method"]), (&json!(id), &json!(method)));
+            if id < 3 {
+                let value = if id == 1 {
+                    json!(null)
+                } else {
+                    json!({"sessionId":"sid"})
+                };
+                let result = json!({"type":"result","id":id,"value":value});
+                ws.send(Message::text(result.to_string())).await.unwrap();
+            }
+            if id == 3 {
+                let payload = req["args"][0]["payload"].as_str().unwrap();
+                assert_eq!(
+                    serde_json::from_str::<Value>(payload).unwrap()["encrypted"],
+                    false
+                );
+            }
+        }
+        // Switched on, with no keys to follow with: it stays as it is.
+        let on = json!({"type":"event","name":"DirectEncryptionChanged","data":{"conversationId":"dm","encryption":{"state":"on"}}});
+        ws.send(Message::text(on.to_string())).await.unwrap();
+        assert_eq!(questions.recv().await, Some("follow"));
+        let quiet = timeout(Duration::from_millis(300), ws.next()).await;
+        assert!(quiet.is_err(), "{quiet:?}");
+        // The other side encrypts: asked again, it follows them.
+        let encrypts = json!({"type":"event","name":"VoiceSignal","data":{"channelId":"dm","fromUserId":"peer","kind":"state","protocolVersion":1,"payload":json!({"encrypted":true}).to_string()}});
+        ws.send(Message::text(encrypts.to_string())).await.unwrap();
+        assert_eq!(questions.recv().await, Some("follow"));
+        let mut req = request(&mut ws).await;
+        while req["method"] != "OpenMediaSession" {
+            assert_ne!(req["method"], "JoinVoice", "{req}");
+            req = request(&mut ws).await;
+        }
+        assert_eq!(req["args"], json!(["dm"]));
+        let result = json!({"type":"result","id":req["id"],"value":{"sessionId":"sid2"}});
+        ws.send(Message::text(result.to_string())).await.unwrap();
+        // The session it replaced closes unheeded.
+        let closed = json!({"type":"event","name":"MediaSessionClosed","data":{"channelId":"dm","sessionId":"sid"}});
+        ws.send(Message::text(closed.to_string())).await.unwrap();
+        let state = request(&mut ws).await;
+        assert_eq!(state["method"], "SendVoiceSignal");
+        let payload = state["args"][0]["payload"].as_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(payload).unwrap()["encrypted"],
+            true
+        );
+        let offer = request(&mut ws).await;
+        assert_eq!(offer["method"], "SendMediaSignal");
+        assert_eq!(offer["args"][0]["sessionId"], "sid2");
+        assert_eq!(offer["args"][0]["kind"], "offer");
+        loop {
+            match updates.recv().await {
+                Some(Event::Voice(Update::Encrypted(1))) => break,
+                Some(Event::Voice(Update::Failed(..))) | None => panic!("the call ended"),
+                _ => {}
+            }
+        }
+        // The call shows as encrypted.
+        assert!(!ui.encrypted());
+        ui.update(Update::Encrypted(1));
+        assert!(ui.encrypted());
+    };
+    tokio::select! {
+        _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
+        _=mail.forward(&output)=>unreachable!(),
+        _=answer=>panic!(),
+        _=hub=>{},
+        _=tokio::time::sleep(Duration::from_secs(8))=>panic!("hub timeout")
+    }
 }

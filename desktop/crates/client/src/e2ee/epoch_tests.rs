@@ -1189,3 +1189,93 @@ async fn opening_a_conversation_gives_up_on_a_server_that_does_not_answer() {
     assert_eq!(unlock.await.unwrap_err(), crate::NETWORK);
     assert!(started.elapsed() < Duration::from_secs(15));
 }
+
+#[tokio::test]
+async fn a_frame_under_an_epoch_the_call_was_not_given_has_it_looked_up() {
+    // As the web's CallCrypto.lookUp and callEpoch (callCrypto.ts 253–265,
+    // client.ts 1250–1275): the epoch a frame names by its 16 bits is read
+    // from the server, opened under a code that may be read, and given to
+    // the call, whose frames under it then open.
+    use str0m::format::Codec;
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let (api, me) = (chat.api.clone(), chat.me.clone());
+    let (id, peer) = (chat.id.clone(), chat.peer.clone());
+    let first = chat.vault.call_keys(&api, &id, &peer).await.0.unwrap();
+    let mut call = first.call(&api, &id, &peer).await.unwrap();
+    // The other side moved to an epoch this call never heard of.
+    let theirs = chat.stand.lock().unwrap().theirs();
+    let sequence = theirs["sequence"].as_u64().unwrap();
+    let named = sequence as u16;
+    let found = chat
+        .vault
+        .call_epoch(&api, &id, &peer, named)
+        .await
+        .unwrap();
+    assert_eq!(found.id(), theirs["id"]);
+    let key = (&found.key[..], found.id.as_str());
+    let mut sender =
+        crate::voice::sframe::Session::new(key.0, key.1, sequence, &id, &peer, &me).unwrap();
+    let frame = sender.seal(0, Codec::Opus, vec![1; 20]).unwrap();
+    assert!(call.open("m", &peer, Codec::Opus, &frame).is_none());
+    assert_eq!(call.take_missing(), [named]);
+    found.give_to(&mut call, &id, &peer).unwrap();
+    assert_eq!(
+        call.open("m", &peer, Codec::Opus, &frame),
+        Some(vec![1; 20])
+    );
+    // One the server does not list, or one asked for someone else, cannot
+    // be had.
+    assert!(
+        chat.vault
+            .call_epoch(&api, &id, &peer, named + 1)
+            .await
+            .is_err()
+    );
+    let other = chat
+        .vault
+        .call_epoch(&api, &id, "someone-else", named)
+        .await;
+    assert_eq!(other.err(), Some(LOCKED));
+    // Nor one under codes said to differ since.
+    chat.vault.differ(&peer).unwrap();
+    let refused = chat.vault.call_epoch(&api, &id, &peer, named).await;
+    assert_eq!(refused.err(), Some(CHANGED));
+}
+
+#[tokio::test]
+async fn a_plain_call_follows_with_the_epoch_the_web_would_take() {
+    // As the web's followCall (client.ts 1225–1248). Not open here: the
+    // newest epoch this device opens, whatever the switch says.
+    let mut chat = Chat::new(false).await;
+    let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
+    let theirs = chat.stand.lock().unwrap().theirs();
+    let (followed, locked) = chat.vault.follow_call(&api, &id, &peer).await;
+    let followed = followed.unwrap();
+    assert!(locked.is_none());
+    assert_eq!(followed.id(), theirs["id"]);
+    assert!(followed.session(&id, &peer).is_ok());
+    assert!(followed.session("elsewhere", &peer).is_err());
+    chat.stand.lock().unwrap().keys["encryption"]["state"] = json!("off");
+    let off = chat.vault.follow_call(&api, &id, &peer).await.0.unwrap();
+    assert_eq!(off.id(), theirs["id"]);
+
+    // Open here for sending while encrypted: the epoch the next message
+    // would take, made for today's keys when there is none.
+    let mut chat = Chat::new(true).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
+    let (followed, locked) = chat.vault.follow_call(&api, &id, &peer).await;
+    assert!(locked.is_none());
+    let made = chat.epochs();
+    assert_eq!(made.len(), 1);
+    assert_eq!(followed.unwrap().id(), made[0]["epochId"]);
+
+    // A code compared here that changed since: nothing to follow with.
+    let mut chat = Chat::new(false).await;
+    let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
+    chat.verify();
+    chat.renew_peer();
+    let refused = chat.vault.follow_call(&api, &id, &peer).await.0;
+    assert_eq!(refused.err(), Some(CHANGED));
+}
