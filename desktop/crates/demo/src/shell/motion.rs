@@ -94,7 +94,7 @@ impl ChatScene {
     /// Follows the pointer, a held tile and the channel menu; true while a
     /// highlight is still moving.
     pub(in crate::shell) fn rail_motion_tick(&mut self, now: u64) -> bool {
-        let hovered = self.focus.hovered;
+        let hovered = self.shell_hover();
         let held = self.focus.pressed.filter(|&c| hovered == Some(c));
         let item = self.channel_menu_lit();
         let open = self.shell.channel_menu.is_some();
@@ -133,6 +133,24 @@ impl ChatScene {
             Event::Down | Event::Secondary => self.shell.motion.keyboard = false,
             Event::Tab { .. } | Event::Key(_) => self.shell.motion.keyboard = true,
             _ => {}
+        }
+    }
+    /// The shell control under the pointer. The messages side keeps its
+    /// own pointer and keyboard, and of the shell's controls has only its
+    /// rail's footer.
+    pub(crate) fn shell_hover(&self) -> Option<Control> {
+        if self.social.open {
+            self.dm_footer_hot().0
+        } else {
+            self.focus.hovered
+        }
+    }
+    /// The shell control the keyboard is on, the same way.
+    pub(crate) fn shell_focus(&self) -> Option<Control> {
+        if self.social.open {
+            self.dm_footer_hot().1
+        } else {
+            self.focus.focused
         }
     }
     /// How far `c` is lit by the pointer, out of 255.
@@ -205,7 +223,8 @@ impl ChatScene {
     }
     /// A focus outline while focus is visible: two pixels `offset` outside
     /// the shape, inside it when negative, following its radius. `accent`
-    /// takes the accent itself instead of `--accent-quiet`.
+    /// takes the accent itself instead of `--accent-quiet`. The messages
+    /// side shows the focus it keeps, which only keys set.
     pub(crate) fn rail_focus_ring(
         &self,
         s: &mut Surface,
@@ -214,7 +233,7 @@ impl ChatScene {
         offset: i32,
         accent: bool,
     ) {
-        if self.shell.motion.keyboard {
+        if self.shell.motion.keyboard || self.social.open {
             self.rail_ring(s, r, radius, offset, accent);
         }
     }
@@ -245,7 +264,7 @@ impl ChatScene {
     /// inside the row, the toggles' and seats' just outside, the rest the
     /// page's default two pixels out.
     pub(crate) fn rail_focus(&self, s: &mut Surface, c: Control, r: Rect) {
-        if self.focus.focused != Some(c) || self.dragging_rail() {
+        if self.shell_focus() != Some(c) || self.dragging_rail() {
             return;
         }
         let rail = self.geometry.rail;

@@ -344,7 +344,7 @@ impl ChatScene {
         let coarse = self.shell.coarse;
         let (x, width, bottom) = if dock {
             let d = self.dock_rect();
-            (g.rail.x, g.rail.width, d.y + 6)
+            (d.x, d.width, d.y + 6)
         } else if menu == Menu::More {
             let r = self.stage_rect();
             let w = r.width.saturating_sub(24).min(420);
@@ -501,7 +501,7 @@ impl ChatScene {
         let pointer = self.pointer;
         let focused = |c: Call| {
             let c = Some(Control::Call(c));
-            self.shell.media_focus == c || !self.shell.media_open && self.focus.focused == c
+            self.shell.media_focus == c || !self.shell.media_open && self.shell_focus() == c
         };
         s.with_clip(l.inner, |s| {
             for (row, r) in &l.rows {

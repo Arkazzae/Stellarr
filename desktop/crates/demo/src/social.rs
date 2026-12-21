@@ -143,6 +143,9 @@ enum Button {
     Differ,
     /// The box that says the new recovery code was saved.
     Saved,
+    /// A control of the rail's footer, the server rail's own: your own
+    /// activity's row, the call's dock and the panel it opens.
+    Footer(Control),
 }
 struct BoxArea {
     x: i32,
@@ -1025,8 +1028,12 @@ impl ChatScene {
         if self.social.security.is_some() {
             return self.dialog_controls();
         }
-        self.overlay_controls()
-            .unwrap_or_else(|| self.social_layer())
+        let mut list = self
+            .overlay_controls()
+            .unwrap_or_else(|| self.social_layer());
+        // The dock's open panel lies over everything, its background last.
+        list.splice(0..0, self.dm_pop_controls());
+        list
     }
     /// The room's controls under any menu, drawer or confirmation.
     fn social_layer(&self) -> Vec<(Button, Rect, &'static str)> {
@@ -1321,11 +1328,25 @@ impl ChatScene {
             }
             _ => return,
         };
+        // The call and the activity's cross answer while anything is
+        // pending, as the voice strip always has. The activity's row leaves
+        // this side, so it waits as the back button does.
+        if let Button::Footer(c) = action
+            && c != Control::RailActivity
+        {
+            self.dm_footer_press(c);
+            return;
+        }
+        let p = &mut self.social;
         if p.pending {
             if action == Button::Back && p.transferring {
                 p.transferring = false;
                 self.action = Some(Action::Social(Op::CancelTransfer));
             }
+            return;
+        }
+        if let Button::Footer(c) = action {
+            self.dm_footer_press(c);
             return;
         }
         if action == Button::ShowScheduled {
@@ -2663,7 +2684,9 @@ mod tests {
         let mut scene = live_voice(320, 300);
         scene.activate(Control::Social);
         assert!(scene.voice.as_ref().unwrap().muted);
-        assert_eq!(scene.voice_overlay(), Some(Rect::new(0, 258, 320, 42)));
+        // The call waits in the rail's drawer, as on the server side, and
+        // no strip covers the side.
+        assert_eq!(scene.voice_overlay(), None);
         scene.social_result(View::List(state()));
         if scene.side_width() == 0 {
             let drawer = scene
@@ -2673,6 +2696,13 @@ mod tests {
                 .unwrap()
                 .1;
             click(&mut scene, drawer);
+        }
+        let hang = Button::Footer(Control::Call(crate::shell::Call::Hang));
+        assert!(scene.social_buttons().iter().any(|(b, ..)| *b == hang));
+        // The dock leaves the list less room; the first contact scrolls in.
+        scene.event(Event::Move(140, 120), 0);
+        for _ in 0..4 {
+            scene.event(Event::Scroll(1), 0);
         }
         let read = scene
             .social_buttons()

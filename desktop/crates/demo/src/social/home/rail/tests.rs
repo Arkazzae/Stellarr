@@ -1,4 +1,6 @@
 use super::*;
+use crate::chat_ops::ActivityLayer;
+use crate::shell::Call;
 use stellarr_client::social::{Encryption, Message, Request, State};
 
 fn person(id: &str, name: &str, presence: &str) -> User {
@@ -351,4 +353,419 @@ fn rail_rows_fade_in_and_tiles_sink_as_on_the_web() {
     assert!(s.side_hover(SideKey::Row(0)) < 255);
     s.rail_tick(2200);
     assert_eq!(s.side_press(SideKey::Server(0)), 255);
+}
+
+/// In the voice fixture's first room, then on this side.
+fn in_call(w: u32, h: u32) -> ChatScene {
+    let mut s = ChatScene::connected(
+        w,
+        h,
+        "Klub".into(),
+        "Ja".into(),
+        vec!["ogólny".into(), "podróże".into()],
+    );
+    s.me_id("ja".into());
+    s.voice = Some(stellarr_client::voice::fixture());
+    s.activate(Control::Voice(0));
+    s.voice_update(stellarr_client::voice::Update::Connected(1));
+    s.open_social();
+    s.take_action();
+    s.social_result(View::List(list()));
+    s
+}
+/// A control of the shared footer, where this rail has it.
+fn footer(s: &ChatScene, c: Control) -> Option<Rect> {
+    s.social_buttons()
+        .into_iter()
+        .find(|(b, ..)| *b == Button::Footer(c))
+        .map(|(_, r, _)| r)
+}
+fn press(s: &mut ChatScene, c: Control) {
+    let r = footer(s, c).unwrap_or_else(|| panic!("{c:?} is in the footer"));
+    click(s, r);
+}
+fn call(s: &ChatScene) -> &stellarr_client::voice::Controller {
+    s.voice.as_ref().unwrap()
+}
+/// Draws the scene, and with STELLARR_ACTIVITY_PPM set writes it there.
+fn shot(s: &ChatScene, name: &str) {
+    let (w, h) = (s.geometry.w, s.geometry.h);
+    let mut surface = Surface::new(w, h);
+    s.draw(&mut surface);
+    if let Some(dir) = std::env::var_os("STELLARR_ACTIVITY_PPM") {
+        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+        for px in surface.pixels().as_chunks::<4>().0 {
+            out.extend_from_slice(&px[..3])
+        }
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.ppm")), out).unwrap();
+    }
+}
+/// The footer as a screen reader has it, name and description, in order.
+fn read_footer(s: &ChatScene, dm: bool) -> Vec<(String, Option<String>)> {
+    use crate::accessibility::{Snapshot, Target};
+    let buttons = s.social_buttons();
+    Snapshot::new(1., None, Some(s))
+        .items
+        .into_iter()
+        .filter(|i| match i.target() {
+            Target::Social(k) if dm => matches!(buttons[*k].0, Button::Footer(_)),
+            Target::Shell(c) if !dm => matches!(
+                c,
+                Control::RailActivity | Control::RailActivityClose | Control::Call(_)
+            ),
+            _ => false,
+        })
+        .map(|i| {
+            (
+                i.node.label().unwrap_or_default().to_owned(),
+                i.node.description().map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
+    let mut s = scene(1280, 800);
+    let view = s.rail_view();
+    // Nothing runs: the list reaches the rail's own footer row.
+    assert_eq!(view.y + view.height as i32, 800 - 54);
+    assert!(
+        !s.social_buttons()
+            .iter()
+            .any(|(b, ..)| matches!(b, Button::Footer(_)))
+    );
+    // Your own activity: its row and its cross over the footer row, and
+    // the list gives up the row's height.
+    let _rx = s.run_own_activity("Orbita");
+    assert!(s.social.open);
+    assert_eq!(s.rail_view().height, view.height - 47);
+    let row = footer(&s, Control::RailActivity).unwrap();
+    let cross = footer(&s, Control::RailActivityClose).unwrap();
+    let end = |r: Rect| r.y + r.height as i32;
+    assert!(row.y > end(s.rail_view()) && end(row) <= 800 - 54);
+    assert!(cross.x >= row.x + row.width as i32 && row.intersection(cross).is_none());
+    // The call's dock under it, over the rail's back button.
+    s.voice = Some(stellarr_client::voice::fixture());
+    s.activate(Control::Voice(0));
+    s.voice_update(stellarr_client::voice::Update::Connected(1));
+    assert!(s.social.open);
+    assert_eq!(s.rail_view().height, view.height - 47 - 96);
+    let row = footer(&s, Control::RailActivity).unwrap();
+    let status = footer(&s, Control::Call(Call::Status)).unwrap();
+    let hang = footer(&s, Control::Call(Call::Hang)).unwrap();
+    assert!(row.y > end(s.rail_view()) && end(row) <= status.y);
+    assert!(end(hang) <= rect(&s, &Button::ExitRail).y);
+    // No strip over the side: the call is in the rail, as on the web.
+    assert!(s.voice_overlay().is_none());
+    // Each ends, and the list has its height back.
+    press(&mut s, Control::Call(Call::Hang));
+    assert_eq!(s.rail_view().height, view.height - 47);
+    press(&mut s, Control::RailActivityClose);
+    assert_eq!(s.rail_view(), view);
+    assert!(
+        !s.social_buttons()
+            .iter()
+            .any(|(b, ..)| matches!(b, Button::Footer(_)))
+    );
+}
+
+#[test]
+fn a_scrolled_list_comes_back_when_the_footer_goes() {
+    let mut s = in_call(1280, 400);
+    let _rx = s.run_own_activity("Orbita");
+    let most = s.rail_max_scroll();
+    assert!(most > 0, "the footer leaves the rows less room");
+    s.event(Event::Move(150, 120), 0);
+    for _ in 0..6 {
+        s.event(Event::Scroll(1), 0);
+    }
+    assert_eq!(s.social.home.rail_scroll, most);
+    press(&mut s, Control::Call(Call::Hang));
+    press(&mut s, Control::RailActivityClose);
+    assert_eq!(s.rail_max_scroll(), 0);
+    assert_eq!(
+        rect(&s, &Button::Find).y,
+        FIND_Y,
+        "the list is back at its top"
+    );
+}
+
+#[test]
+fn every_dock_control_works_from_the_messages_rail() {
+    let mut s = in_call(1280, 800);
+    assert!(call(&s).muted);
+    press(&mut s, Control::Call(Call::Mic));
+    assert!(!call(&s).muted);
+    press(&mut s, Control::Call(Call::Sound));
+    assert!(call(&s).deaf && call(&s).muted);
+    press(&mut s, Control::Call(Call::Sound));
+    assert!(!call(&s).deaf);
+    // The camera and the screen keep their consent on the call's stage.
+    press(&mut s, Control::Call(Call::Camera));
+    assert!(s.stage_panel() && call(&s).preview_only());
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.social.open && call(&s).source().is_none());
+    press(&mut s, Control::Call(Call::Screen));
+    assert!(s.shell.share_warning && call(&s).source().is_none());
+    s.event(Event::Key(Key::Escape), 0);
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.social.open && !s.shell.media_open);
+    // The line leads back to the call.
+    press(&mut s, Control::Call(Call::Status));
+    assert!(s.stage_panel());
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.social.open && !s.stage_panel());
+    // The caret's panel opens over the rail, its rows answer, and it
+    // closes as it opened.
+    let caret = s
+        .social_buttons()
+        .into_iter()
+        .find(|(b, ..)| matches!(b, Button::Footer(Control::Call(Call::Menu(_)))))
+        .unwrap();
+    click(&mut s, caret.1);
+    assert!(s.shell.pop.menu.is_some());
+    let (id, pick) = s
+        .social_buttons()
+        .into_iter()
+        .filter_map(|(b, r, _)| match b {
+            Button::Footer(Control::Call(Call::Pick(id))) => Some((id, r)),
+            _ => None,
+        })
+        .next_back()
+        .expect("the panel's rows take the pointer first");
+    // As `menus::pick` reads a row's id: the setting, then its value.
+    let (setting, value) = ([3, 4, 11, 16][(id / 10).min(3) as usize], id % 10);
+    click(&mut s, pick);
+    assert!(s.shell.pop.menu.is_some(), "a pick keeps the panel open");
+    assert_eq!(call(&s).choice(setting), value);
+    click(&mut s, caret.1);
+    assert!(s.shell.pop.menu.is_none());
+    // Its way to the sound settings opens them over this side, and
+    // Escape brings this side back.
+    click(&mut s, caret.1);
+    press(&mut s, Control::Call(Call::Footer));
+    assert!(s.shell.pop.menu.is_none() && s.shell.media_open);
+    assert!(s.shell.sound_page.is_some());
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.social.open && !s.shell.media_open);
+    // The soundboard hangs over the dock and closes on Escape.
+    press(&mut s, Control::Call(Call::Board));
+    assert!(s.dock_board_open());
+    load_board(&mut s);
+    shot(&s, "dm-footer-board-1280");
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(!s.tools.is_open() && s.social.open);
+    // Leaving works while the side waits on the server, as the strip did.
+    s.social.pending = true;
+    press(&mut s, Control::Call(Call::Hang));
+    assert!(call(&s).current.is_none());
+    assert!(s.social.open);
+}
+
+/// The soundboard the dock asked for arrives, empty.
+fn load_board(s: &mut ChatScene) {
+    s.take_action();
+    let board = stellarr_client::voice::board::Board {
+        sounds: vec![],
+        settings: stellarr_client::voice::board::Rules {
+            everyone_can_play: true,
+            rate_limited: false,
+        },
+        can_manage: false,
+        can_play: true,
+    };
+    s.chat_result(
+        0,
+        stellarr_client::chat_ops::ResultView::Board(Box::new(
+            stellarr_client::voice::board::View::Board(board),
+        )),
+    );
+}
+
+#[test]
+fn the_soundboard_stays_when_the_rail_under_it_goes() {
+    let mut s = in_call(1280, 800);
+    press(&mut s, Control::Call(Call::Board));
+    load_board(&mut s);
+    assert!(s.board_anchor().is_some());
+    // Too narrow for the rail: the board stands as a sheet, still drawn
+    // and still taking the keys.
+    s.resize(680, 720);
+    assert!(s.board_anchor().is_none() && s.dock_board_open());
+    let mut surface = Surface::new(680, 720);
+    s.draw(&mut surface);
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(!s.tools.is_open() && s.social.open);
+}
+
+#[test]
+fn an_open_picture_brings_the_strip_back_over_the_rail() {
+    let mut s = in_call(1280, 800);
+    assert!(s.voice_overlay().is_none());
+    // The picture covers the rail, so the call's way out is the strip.
+    let url = "/assets/p1".to_string();
+    s.gallery(vec![(url.clone(), "zdjęcie.png".into())], &url);
+    assert!(s.gallery_open() && s.voice_overlay().is_some());
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(!s.gallery_open() && s.social.open);
+    assert!(s.voice_overlay().is_none());
+}
+
+#[test]
+fn a_failed_call_waits_in_the_rail_with_its_way_back() {
+    let mut s = in_call(1280, 800);
+    s.voice_update(stellarr_client::voice::Update::Failed(
+        1,
+        "Połączenie głosowe zostało zakończone.",
+    ));
+    assert!(call(&s).current.is_none() && s.dock_height() > 0);
+    let fix = s
+        .social_buttons()
+        .into_iter()
+        .find(|(b, ..)| matches!(b, Button::Footer(Control::Call(Call::Fix(_)))))
+        .unwrap()
+        .1;
+    click(&mut s, fix);
+    assert!(call(&s).current.is_some() && call(&s).problem.is_none());
+}
+
+#[test]
+fn a_private_call_has_its_dock_here_without_a_soundboard() {
+    let mut s = scene(1280, 800);
+    s.voice = Some(stellarr_client::voice::fixture());
+    s.voice
+        .as_mut()
+        .unwrap()
+        .call("dm1", "Maja Nowak", "maja", false);
+    s.voice_update(stellarr_client::voice::Update::Connected(1));
+    assert_eq!(call(&s).direct(), Some("dm1"));
+    assert!(footer(&s, Control::Call(Call::Status)).is_some());
+    assert!(footer(&s, Control::Call(Call::Board)).is_none());
+    press(&mut s, Control::Call(Call::Mic));
+    assert!(!call(&s).muted);
+    shot(&s, "dm-footer-direct-1280");
+    press(&mut s, Control::Call(Call::Hang));
+    assert!(call(&s).current.is_none() && s.dock_height() == 0);
+}
+
+#[test]
+fn your_activity_row_leads_back_to_where_the_activity_shows() {
+    let mut s = scene(1280, 800);
+    let _rx = s.run_own_activity("Orbita");
+    // This side covers the window: the row says it runs out of sight.
+    let row = footer(&s, Control::RailActivity).unwrap();
+    let words = read_footer(&s, true);
+    assert_eq!(
+        words[0],
+        ("Orbita, W tle".into(), Some("Wróć do Orbita".into()))
+    );
+    assert_eq!(words[1], ("Zamknij Orbita".into(), None));
+    shot(&s, "dm-footer-activity-1280");
+    // While this side waits on the server, the row waits too.
+    s.social.pending = true;
+    click(&mut s, row);
+    assert!(s.social.open && s.activity_layer() == ActivityLayer::Off);
+    s.social.pending = false;
+    // Its window was open: back on the server side it shows there, with
+    // the keyboard on the server rail's row.
+    click(&mut s, row);
+    assert!(!s.social.open);
+    assert!(matches!(s.activity_layer(), ActivityLayer::Beside));
+    // From the background it comes back the way that row shows it.
+    s.activate(Control::RailActivity);
+    assert!(matches!(s.activity_layer(), ActivityLayer::Off));
+    s.open_social();
+    s.take_action();
+    s.social_result(View::List(list()));
+    s.social.home.focus = Some(Button::Footer(Control::RailActivity));
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(!s.social.open);
+    assert!(matches!(s.activity_layer(), ActivityLayer::Beside));
+    assert_eq!(s.focus.focused, Some(Control::RailActivity));
+    // A draft in the open conversation keeps you here, as the back button.
+    s.open_social();
+    s.take_action();
+    s.social_result(View::Conversation(
+        list(),
+        "dm1".into(),
+        stellarr_client::social::Page {
+            messages: vec![],
+            next_cursor: None,
+        },
+    ));
+    s.social.field.insert("Szkic");
+    press(&mut s, Control::RailActivity);
+    assert!(s.social.open && s.social.field.body == "Szkic");
+}
+
+#[test]
+fn the_footer_reads_and_tabs_as_on_the_server_rail() {
+    let mut s = ChatScene::connected(
+        1280,
+        800,
+        "Klub".into(),
+        "Ja".into(),
+        vec!["ogólny".into(), "podróże".into()],
+    );
+    s.me_id("ja".into());
+    s.voice = Some(stellarr_client::voice::fixture());
+    s.activate(Control::Voice(0));
+    s.voice_update(stellarr_client::voice::Update::Connected(1));
+    let _rx = s.run_own_activity("Orbita");
+    // In the background, where both rails word the row alike.
+    s.activate(Control::RailActivity);
+    let server = read_footer(&s, false);
+    let mut tabbed = vec![Control::RailActivity];
+    while let Some(c) = s
+        .next(tabbed.last().copied(), false)
+        .filter(|c| matches!(c, Control::RailActivityClose | Control::Call(_)))
+    {
+        tabbed.push(c);
+    }
+    s.open_social();
+    s.take_action();
+    s.social_result(View::List(list()));
+    assert_eq!(read_footer(&s, true), server);
+    assert!(server.len() >= 10, "{server:?}");
+    let mut keys = vec![Control::RailActivity];
+    s.social.home.focus = Some(Button::Footer(Control::RailActivity));
+    loop {
+        s.event(Event::Tab { reverse: false }, 0);
+        match s.dm_footer_hot().1 {
+            Some(c) => keys.push(c),
+            None => break,
+        }
+    }
+    assert_eq!(keys, tabbed);
+}
+
+#[test]
+#[ignore = "writes the messages rail's footer to STELLARR_ACTIVITY_PPM"]
+fn dm_footer_preview() {
+    for w in [1280, 680] {
+        let h = if w < 768 { 720 } else { 800 };
+        // A call in a server's channel, the drawer open where it is one.
+        let mut s = in_call(w, h);
+        s.call_tick(0);
+        s.call_tick(83_000);
+        if s.side_width() == 0 {
+            s.social.home.drawer = true;
+        }
+        shot(&s, &format!("dm-footer-call-{w}"));
+        // Your own activity over it.
+        let _rx = s.run_own_activity("Orbita");
+        shot(&s, &format!("dm-footer-both-{w}"));
+        // Your own activity alone.
+        let mut s = scene(w, h);
+        let _rx = s.run_own_activity("Orbita");
+        if s.side_width() == 0 {
+            s.social.home.drawer = true;
+        }
+        let row = footer(&s, Control::RailActivity).unwrap();
+        s.event(Event::Move(row.x + 4, row.y + 4), 0);
+        s.tick(100);
+        s.tick(300);
+        shot(&s, &format!("dm-footer-activity-{w}"));
+    }
 }

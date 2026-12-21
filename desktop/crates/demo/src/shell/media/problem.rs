@@ -245,7 +245,7 @@ impl ChatScene {
         }
         for (i, (f, b, text)) in n.buttons.iter().enumerate() {
             let control = Some(Control::Call(Call::Fix(*f)));
-            let hot = self.focus.hovered == control;
+            let hot = self.shell_hover() == control;
             if *f == Fix::Close {
                 if hot {
                     s.rounded(*b, 6, OVER);
@@ -267,7 +267,7 @@ impl ChatScene {
                     if i == 0 || hot { INK } else { BODY },
                 );
             }
-            if self.focus.focused == control {
+            if self.shell_focus() == control {
                 s.border(*b, 6, 1, LILAC);
             }
         }

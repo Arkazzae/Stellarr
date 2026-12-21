@@ -493,16 +493,23 @@ impl ChatScene {
                 p.home.focus = None;
             }
             Event::Tab { reverse } if !controls.is_empty() => {
-                let i = controls
+                // The dock's open panel takes presses on its background,
+                // which is no stop for the keyboard.
+                let pop = Button::Footer(Control::Call(crate::shell::Call::Pop));
+                let stops: Vec<_> = controls.iter().filter(|(b, ..)| *b != pop).collect();
+                let i = stops
                     .iter()
                     .position(|(b, ..)| Some(b) == p.home.focus.as_ref());
-                let n = controls.len();
+                let n = stops.len();
+                if n == 0 {
+                    return None;
+                }
                 let next = if reverse {
                     (i.unwrap_or(0) + n - 1) % n
                 } else {
                     i.map_or(0, |i| (i + 1) % n)
                 };
-                let b = controls[next].0.clone();
+                let b = stops[next].0.clone();
                 p.home.find = b == Button::Find;
                 p.home.focus = Some(b);
                 return None;
@@ -567,8 +574,9 @@ impl ChatScene {
                         56 * (self.shell.servers.len() as i32 - ((h - 72) / 56).max(1)).max(0),
                     )
                 } else {
-                    p.home.rail_scroll =
-                        (p.home.rail_scroll + d.signum() as i32 * rail::ROW_STEP).clamp(0, most)
+                    p.home.rail_scroll = (p.home.rail_scroll.min(most)
+                        + d.signum() as i32 * rail::ROW_STEP)
+                        .clamp(0, most)
                 }
                 p.hover = None;
                 return None;

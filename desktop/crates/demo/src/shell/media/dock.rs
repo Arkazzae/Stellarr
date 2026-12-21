@@ -2,7 +2,8 @@
 //! it, where, how it goes, then the controls in the bar's two groups. Your
 //! own activity's row stands over it (`chat_ops::activities::rail`). Below
 //! 768 px it sits in the drawer with the rail, and the conversation keeps
-//! its full height, as the web's does.
+//! its full height, as the web's does. The messages rail has the same
+//! footer, painted here too: whichever rail is on screen holds it.
 use super::menus::Menu;
 use super::*;
 use stellarr_client::voice::{Controller, Quality};
@@ -124,44 +125,82 @@ impl ChatScene {
     pub(super) fn live_call(&self) -> Option<&Controller> {
         self.voice.as_ref().filter(|v| v.current.is_some())
     }
+    /// Whether the rail holding the footer is on screen at a window width:
+    /// the messages rail (`dm`) beside or in its drawer, or the server rail,
+    /// in its drawer below 768 px.
+    pub(crate) fn footer_shown_at(&self, w: u32, dm: bool) -> bool {
+        if dm {
+            self.dm_rail_shown()
+        } else {
+            w >= 768 || self.shell.drawer
+        }
+    }
+    /// The left edge and width of the rail the footer stands in.
+    pub(crate) fn footer_span(&self, dm: bool) -> (i32, u32) {
+        if dm {
+            self.dm_rail_span()
+        } else {
+            (self.geometry.rail.x, self.geometry.rail.width)
+        }
+    }
+    /// The footer's top, under the rail's list: the server rail's list
+    /// keeps its height without it, the messages rail's gives it up live.
+    pub(crate) fn footer_top(&self) -> i32 {
+        if self.social.open {
+            self.dm_footer_bottom() - self.footer_height() as i32
+        } else {
+            let r = self.geometry.rail;
+            r.y + r.height as i32
+        }
+    }
     /// The dock's height at a window width, while the rail is on screen:
     /// a waiting problem's notice, then the call.
-    pub(crate) fn dock_height_at(&self, w: u32) -> u32 {
-        if w < 768 && !self.shell.drawer {
+    pub(crate) fn dock_height_at(&self, w: u32, dm: bool) -> u32 {
+        if !self.footer_shown_at(w, dm) {
             0
         } else if self.live_call().is_none() {
-            self.problem_height()
+            self.problem_height_at(dm)
         } else if self.shell.coarse {
-            DOCK_COARSE + self.problem_height()
+            DOCK_COARSE + self.problem_height_at(dm)
         } else {
-            DOCK + self.problem_height()
+            DOCK + self.problem_height_at(dm)
         }
     }
     /// The problem notice in the dock, laid out at its top in the rail's width.
     pub(super) fn dock_problem(&self, y: i32) -> Option<super::problem::Notice> {
+        self.dock_problem_at(self.social.open, y)
+    }
+    fn dock_problem_at(&self, dm: bool, y: i32) -> Option<super::problem::Notice> {
         let v = self.voice.as_ref()?;
         let p = v.problem.as_ref()?;
-        let r = self.geometry.rail;
-        (r.width > 40).then(|| self.problem_layout(v, p, r.x + 8, y + 8, r.width - 16))
+        let (x, width) = self.footer_span(dm);
+        (width > 40).then(|| self.problem_layout(v, p, x + 8, y + 8, width - 16))
     }
-    fn problem_height(&self) -> u32 {
-        self.dock_problem(0).map_or(0, |n| n.card.height + 8)
+    fn problem_height_at(&self, dm: bool) -> u32 {
+        self.dock_problem_at(dm, 0).map_or(0, |n| n.card.height + 8)
     }
     pub(crate) fn dock_height(&self) -> u32 {
-        self.dock_height_at(self.geometry.w)
+        self.dock_height_at(self.geometry.w, self.social.open)
     }
-    /// The rail's footer over the account row at a window width: your own
+    /// A rail's footer over the account row at a window width: your own
     /// activity's row, then the call's dock, as the web's footer stacks them.
-    pub(crate) fn footer_height_at(&self, w: u32) -> u32 {
-        self.rail_activity_height_at(w) + self.dock_height_at(w)
+    pub(crate) fn footer_height_at(&self, w: u32, dm: bool) -> u32 {
+        self.rail_activity_height_at(w, dm) + self.dock_height_at(w, dm)
     }
+    /// The footer of the rail on screen.
     pub(crate) fn footer_height(&self) -> u32 {
-        self.footer_height_at(self.geometry.w)
+        self.footer_height_at(self.geometry.w, self.social.open)
     }
     pub(super) fn dock_rect(&self) -> Rect {
-        let r = self.geometry.rail;
-        let top = r.y + r.height as i32 + self.rail_activity_height_at(self.geometry.w) as i32;
-        Rect::new(r.x, top, r.width, self.dock_height())
+        let dm = self.social.open;
+        let (x, width) = self.footer_span(dm);
+        let top = self.footer_top() + self.rail_activity_height_at(self.geometry.w, dm) as i32;
+        Rect::new(x, top, width, self.dock_height())
+    }
+    /// Whether the soundboard the dock opened is open: over the dock, or
+    /// as the sheet once the dock is out of sight.
+    pub(crate) fn dock_board_open(&self) -> bool {
+        self.tools.is_open() && self.shell.pop.board
     }
     /// The dock's two groups: what you say and hear, then what you show.
     fn dock_groups(&self, v: &Controller) -> [Vec<Call>; 2] {
@@ -183,7 +222,7 @@ impl ChatScene {
         if d.height == 0 {
             return (list, pills);
         }
-        let notice = self.problem_height();
+        let notice = self.problem_height_at(self.social.open);
         d.y += notice as i32;
         d.height = d.height.saturating_sub(notice);
         let coarse = self.shell.coarse;
@@ -359,7 +398,7 @@ impl ChatScene {
             _ => ("board", false, false),
         };
         let size = if matches!(c, Call::Menu(_)) { 12 } else { size };
-        let hot = self.focus.hovered == Some(control);
+        let hot = self.shell_hover() == Some(control);
         let (bg, fg) = if matches!(c, Call::Menu(_)) {
             (hot.then_some(OVER), if hot { INK } else { DIM })
         } else if muted {
@@ -382,7 +421,7 @@ impl ChatScene {
             size,
             if v.connected { fg } else { DIM },
         );
-        if self.focus.focused == Some(control) {
+        if self.shell_focus() == Some(control) {
             s.border(b, 9, 1, LILAC);
         }
     }
@@ -428,10 +467,10 @@ impl ChatScene {
         // back to it, as your screen does.
         let away = self.activity_away();
         let live = v.sharing() || away.is_some();
-        if live || self.focus.hovered == Some(control) {
+        if live || self.shell_hover() == Some(control) {
             s.rounded(r, 10, if live { OVER } else { ROOM });
         }
-        if self.focus.focused == Some(control) {
+        if self.shell_focus() == Some(control) {
             s.border(r, 10, 1, LILAC);
         }
         let mid = r.y + r.height as i32 / 2;
@@ -511,7 +550,7 @@ impl ChatScene {
         s.rounded(
             b,
             10,
-            if self.focus.hovered == Some(control) {
+            if self.shell_hover() == Some(control) {
                 rgb(190, 58, 72)
             } else {
                 HANG
@@ -525,7 +564,7 @@ impl ChatScene {
             size,
             WHITE,
         );
-        if self.focus.focused == Some(control) {
+        if self.shell_focus() == Some(control) {
             s.border(b, 10, 1, LILAC);
         }
     }

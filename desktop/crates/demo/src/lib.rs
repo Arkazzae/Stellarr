@@ -259,11 +259,12 @@ impl ChatScene {
             self.room().mode.is_some(),
         );
         // Your own activity's row and the call's dock sit between the room
-        // list and the account row.
+        // list and the account row. This is the server rail's, kept while
+        // the messages side is open; that rail measures its own live.
         next.rail.height = next
             .rail
             .height
-            .saturating_sub(self.footer_height_at(width));
+            .saturating_sub(self.footer_height_at(width, false));
         next.compact_actions = self.live.is_some() && width < 768;
         self.panel.constrain(&mut next);
         if self.panel.reading() {
@@ -298,8 +299,12 @@ impl ChatScene {
         self.scrolled();
     }
 
+    /// The voice strip's height. The messages side has the call in its
+    /// rail's footer, as the server side has it in the dock; there the strip
+    /// stands in only over what covers that rail.
     fn voice_inset(&self) -> u32 {
-        if self.voice.as_ref().is_some_and(|v| v.current.is_some()) {
+        let call = self.voice.as_ref().is_some_and(|v| v.current.is_some());
+        if call && (!self.social.open || self.dm_rail_covered()) {
             42
         } else {
             0
@@ -378,6 +383,11 @@ impl ChatScene {
             // lies over the conversation.
             if self.conversation_list_open() {
                 self.tools_event(&event);
+                return true;
+            }
+            // So does the soundboard the dock opened; a press beside its
+            // popover closes it and still lands, as on the server side.
+            if self.dock_board_open() && self.tools_event(&event) {
                 return true;
             }
             // A profile card opened from the friends lists takes the input

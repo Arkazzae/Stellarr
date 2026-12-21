@@ -3,6 +3,8 @@
 //! enlarged in the room or in the background. The whole row shows the
 //! window, or minimises it while it shows; the quiet cross beside it closes
 //! the activity. A call's activity has no row: the call's dock leads to it.
+//! The messages rail has the row too; an activity never shows over that
+//! side, so there it is in the background and the row leads back to it.
 use super::window::Target;
 use super::*;
 use crate::shell::{ellipsize, fade};
@@ -15,9 +17,10 @@ impl ChatScene {
     fn own_activity(&self) -> Option<&Session> {
         self.activity.session.as_deref().filter(|s| !s.voice())
     }
-    /// The row's height at a window width, while the rail is on screen.
-    pub(crate) fn rail_activity_height_at(&self, w: u32) -> u32 {
-        if self.activity.rail_row && (w >= 768 || self.shell.drawer) {
+    /// The row's height at a window width, while the rail is on screen:
+    /// the messages rail's with `dm`, else the server rail's.
+    pub(crate) fn rail_activity_height_at(&self, w: u32, dm: bool) -> u32 {
+        if self.activity.rail_row && self.footer_shown_at(w, dm) {
             ROW
         } else {
             0
@@ -27,15 +30,15 @@ impl ChatScene {
     /// and the call's dock, as the web's `.rail-activity` lays them out.
     fn rail_activity_parts(&self) -> Option<(Rect, Rect)> {
         self.own_activity()?;
-        let h = self.rail_activity_height_at(self.geometry.w);
-        let r = self.geometry.rail;
-        if h == 0 || r.width < 80 {
+        let h = self.rail_activity_height_at(self.geometry.w, self.social.open);
+        let (x, span) = self.footer_span(self.social.open);
+        if h == 0 || span < 80 {
             return None;
         }
-        let top = r.y + r.height as i32;
-        let end = r.x + r.width as i32;
+        let top = self.footer_top();
+        let end = x + span as i32;
         let close = Rect::new(end - 12 - 28, top + 10, 28, 28);
-        let main = Rect::new(r.x + 6, top + 7, (close.x - 4 - r.x - 6) as u32, 34);
+        let main = Rect::new(x + 6, top + 7, (close.x - 4 - x - 6) as u32, 34);
         Some((main, close))
     }
     pub(crate) fn rail_activity_controls(&self, list: &mut Vec<(Control, Rect)>) {
@@ -45,8 +48,12 @@ impl ChatScene {
         }
     }
     /// Where the activity is, in the web's words, and whether it shows in
-    /// its window. Below 768 px a window fills the room, as on the web.
+    /// its window. Below 768 px a window fills the room, as on the web. The
+    /// messages side covers it wherever it is.
     fn rail_activity_place(&self, s: &Session) -> (&'static str, bool) {
+        if self.social.open {
+            return (web!("activities.dock.background"), false);
+        }
         let mode = if s.mode == Mode::Full {
             s.before
         } else {
@@ -76,11 +83,28 @@ impl ChatScene {
     /// The row pressed: the window shows, or goes while it shows. Where the
     /// rail is a drawer the activity fills the room and the drawer gives
     /// way, as the web's `showActivityWindow` does. The keyboard stays on
-    /// the row.
+    /// the row. On the messages side the row leads back to the server side,
+    /// where the activity shows in its window or the room as it was, and
+    /// from the background as the row would show it there.
     pub(crate) fn rail_activity_press(&mut self) {
         let Some(s) = self.own_activity() else {
             return;
         };
+        if self.social.open {
+            let hidden = s.mode == Mode::Hidden;
+            // A draft in the open conversation keeps you there.
+            if !self.dm_activity_press() {
+                return;
+            }
+            self.shell.drawer = false;
+            if hidden {
+                self.session_fire(Target::Show, self.activity.clock);
+            }
+            if self.geometry.w >= 768 {
+                self.focus.focused = Some(Control::RailActivity);
+            }
+            return;
+        }
         let (_, windowed) = self.rail_activity_place(s);
         let now = self.activity.clock;
         self.session_fire(
@@ -118,8 +142,8 @@ impl ChatScene {
         else {
             return;
         };
-        let r = self.geometry.rail;
-        s.fill(Rect::new(r.x, r.y + r.height as i32, r.width, 1), LINE);
+        let (x, span) = self.footer_span(self.social.open);
+        s.fill(Rect::new(x, self.footer_top(), span, 1), LINE);
         let row = Control::RailActivity;
         self.rail_wash(s, main, 10, OVER, self.rail_hover(row));
         let mid = main.y + main.height as i32 / 2;
@@ -146,7 +170,7 @@ impl ChatScene {
         // The cross shows with the pointer on the row or the keyboard in
         // it, and always on a touch screen, as the web's.
         let cross = Control::RailActivityClose;
-        let focused = matches!(self.focus.focused, Some(c) if c == row || c == cross);
+        let focused = matches!(self.shell_focus(), Some(c) if c == row || c == cross);
         let shown = if self.shell.coarse || focused {
             255
         } else {
@@ -160,5 +184,23 @@ impl ChatScene {
         }
         self.rail_focus(s, row, main);
         self.rail_focus(s, cross, close);
+    }
+}
+
+#[cfg(test)]
+impl ChatScene {
+    /// Your own activity running, as after a launch from the picker, for
+    /// tests on other sides of the app. Keep what it returns: the channel
+    /// the activity hears on.
+    pub(crate) fn run_own_activity(&mut self, title: &str) -> Box<dyn std::any::Any> {
+        let (handle, rx) = Handle::fixture("room-1", "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f", title);
+        let state = State {
+            presence: Presence::default(),
+            content: Content::Quiz(Default::default()),
+            phase: Phase::Ready,
+        };
+        let view = View::Playing(PERSONAL.into(), handle, Box::new(state));
+        self.chat_result(7, ResultView::Activity(Box::new(view)));
+        Box::new(rx)
     }
 }

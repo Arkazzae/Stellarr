@@ -143,6 +143,10 @@ impl Snapshot {
 }
 
 impl Item {
+    #[cfg(test)]
+    pub(crate) fn target(&self) -> &Target {
+        &self.target
+    }
     pub fn same_target(&self, other: &Self) -> bool {
         self.target == other.target
             && self.identity == other.identity
@@ -214,6 +218,33 @@ pub(crate) fn public_text(s: &str) -> bool {
 }
 
 impl ChatScene {
+    /// A control of a rail's footer as a screen reader has it: its name,
+    /// and what pressing it does where the name does not say. Both rails
+    /// read their footers here.
+    pub(crate) fn footer_words(&self, c: Control) -> Option<(String, Option<String>)> {
+        match c {
+            Control::RailActivity | Control::RailActivityClose => {
+                let (row, action, close) = self.rail_activity_words()?;
+                Some(if c == Control::RailActivity {
+                    (row, Some(action))
+                } else {
+                    (close, None)
+                })
+            }
+            // The dock's line leads back to the call's activity out of view.
+            Control::Call(shell::Call::Status) if self.activity_away().is_some() => {
+                let name = self.activity_away()?;
+                Some((
+                    tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name),
+                    None,
+                ))
+            }
+            // The open panel's background takes presses, not a name.
+            Control::Call(shell::Call::Pop) => None,
+            Control::Call(call) => Some((call.label(self.voice.as_ref()?).to_owned(), None)),
+            _ => None,
+        }
+    }
     fn accessible_drag(&self, tree: &mut Snapshot) {
         let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
         let mut node = Node::new(Role::Status);
@@ -361,8 +392,9 @@ impl ChatScene {
         if matches!(layer, ActivityLayer::Room | ActivityLayer::Beside) {
             self.accessible_activity(tree);
         }
-        // The scheduled list over a conversation covers it.
-        if self.social.open && !self.conversation_list_open() {
+        // The scheduled list over a conversation covers it, as the
+        // soundboard over the dock does.
+        if self.social.open && !self.conversation_list_open() && !self.dock_board_open() {
             return self.accessible_social(tree);
         }
         if self.stage_panel()
@@ -396,13 +428,6 @@ impl ChatScene {
         let list = shifted.as_ref().map_or(controls.as_slice(), |p| &p.rows);
         let hint = self.drag_hint();
         let hidden = tr!("Ukryto", "Hidden", "Ausgeblendet");
-        // The dock's line leads back to the call's activity out of view.
-        let back = self
-            .activity_away()
-            .map(|name| tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name));
-        // Your own activity's row in the rail's footer: what it shows, what
-        // pressing it does and its cross.
-        let rail_row = self.rail_activity_words();
         // An activity in the room column lies over the room's own controls;
         // the drawer lies over it, the rail's footer included.
         let under = self.activity_room().filter(|_| !self.shell.drawer);
@@ -420,6 +445,7 @@ impl ChatScene {
                 _ => window,
             };
             let mut identity = None;
+            let mut about = None;
             let more;
             let bell;
             let item: String;
@@ -496,11 +522,14 @@ impl ChatScene {
                     &item
                 }
                 AccountMenu => tr!("Konto", "Account", "Konto"),
-                RailActivity | RailActivityClose => match &rail_row {
-                    Some((row, _, _)) if c == RailActivity => row.as_str(),
-                    Some((_, _, close)) => close.as_str(),
-                    None => continue,
-                },
+                RailActivity | RailActivityClose | Call(_) => {
+                    let Some((name, action)) = self.footer_words(c) else {
+                        continue;
+                    };
+                    about = action;
+                    item = name;
+                    &item
+                }
                 Social => web!("shell.friendsAndMessages"),
                 Directory => web!("shell.addServerMore"),
                 Launch(k) => Self::launch_item(k).1,
@@ -552,11 +581,6 @@ impl ChatScene {
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
                 Confirm => web!("common.remove"),
                 ShowScheduled => web!("scheduled.bar.show"),
-                Call(shell::Call::Status) if back.is_some() => back.as_deref().unwrap_or_default(),
-                Call(call) => match &self.voice {
-                    Some(v) => call.label(v),
-                    None => continue,
-                },
                 _ => continue,
             };
             if under.is_some_and(|column| r.intersection(column) == Some(r)) {
@@ -602,12 +626,10 @@ impl ChatScene {
                         node.set_description(format!("{count} {rest}"))
                     }
                 }
-                RailActivity => {
-                    if let Some((_, action, _)) = &rail_row {
-                        node.set_description(action.as_str())
-                    }
-                }
                 _ => {}
+            }
+            if let Some(about) = about {
+                node.set_description(about);
             }
             if focused && hint {
                 node.set_description(tr!(

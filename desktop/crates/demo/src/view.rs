@@ -489,7 +489,12 @@ impl ChatScene {
         }
         if self.social.open {
             self.draw_social(s);
-            if self.conversation_list_open() {
+            // The dock in the messages rail opens its panel and the
+            // soundboard as the server rail's does.
+            if !self.shell.media_open {
+                self.paint_pop(s);
+            }
+            if self.conversation_list_open() || self.dock_board_open() {
                 self.draw_tools(s);
             }
             self.paint_voice_overlay(s);

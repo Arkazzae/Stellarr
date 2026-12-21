@@ -117,6 +117,11 @@ impl ChatScene {
                     node.add_action(accesskit::Action::Click);
                 }
                 Button::Refused(_) => node.set_description(web!("voiceError.titleEncryption")),
+                Button::Footer(c) => {
+                    if let Some((_, Some(about))) = self.footer_words(*c) {
+                        node.set_description(about)
+                    }
+                }
                 _ => {}
             }
         }
@@ -177,6 +182,15 @@ impl ChatScene {
         }
         Some(match b {
             Button::Scrim | Button::Avatar(..) => return None,
+            // Read as the server rail reads its footer.
+            Button::Footer(c) => {
+                let (name, _) = self.footer_words(*c)?;
+                if public_text(&name) {
+                    name
+                } else {
+                    hidden.to_owned()
+                }
+            }
             Button::Back | Button::HideProfile => web!("common.close").into(),
             Button::Exit => {
                 tr!("Wróć do serwera", "Back to the server", "Zurück zum Server").into()
