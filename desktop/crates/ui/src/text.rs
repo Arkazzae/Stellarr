@@ -185,7 +185,15 @@ impl Place {
     }
 }
 fn advance(atlas: &Cut, ch: char) -> u64 {
+    if hidden(ch) {
+        return 0;
+    }
     atlas.glyphs[index(ch)].advance.into()
+}
+/// Control characters other than tabs and line breaks take no room and
+/// draw nothing, as in the browser.
+fn hidden(c: char) -> bool {
+    c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r')
 }
 /// Size and bytes of every baked mask, all cuts and phases.
 #[cfg(test)]
@@ -206,11 +214,13 @@ pub(crate) fn every_mask() -> impl Iterator<Item = (u32, u32, &'static [u8])> {
         places.map(move |p| (p.w.into(), p.h.into(), p.mask(cut)))
     })
 }
+/// A tab, or a line break drawn on one line, takes a space as where the
+/// browser collapses white space. Other controls are [hidden].
 fn index(ch: char) -> usize {
     if (' '..='~').contains(&ch) {
         ch as usize - 32
     } else {
-        extended_index(ch).unwrap_or('?' as usize - 32)
+        extended_index(ch).unwrap_or(0)
     }
 }
 
@@ -302,7 +312,7 @@ const fn latin(atlas: &Cut) -> [u16; 384] {
         let c = char::from_u32(n as u32).unwrap();
         let index = match c {
             ' '..='~' => Some(n - 32),
-            '\0'..='\x1f' | '\x7f' => Some('?' as usize - 32),
+            '\t' | '\n' | '\r' => Some(0),
             _ => extended_index(c),
         };
         if let Some(i) = index {
@@ -351,8 +361,9 @@ pub fn line_count(value: &str, size: u32, max_width: u32) -> u32 {
 ///
 /// LF, CR and CRLF force breaks. Empty input yields one empty line, and a
 /// trailing break yields a final empty line. ASCII spaces are trimmed at
-/// both ends of each line and preserved inside it. Tabs and other whitespace
-/// use the ordinary glyph fallback. Overlong words split at grapheme
+/// both ends of each line and preserved inside it. A tab takes a space's
+/// advance and other control characters none; other whitespace uses the
+/// ordinary glyph fallback. Overlong words split at grapheme
 /// boundaries, allowing one character to exceed the limit even at zero width.
 pub fn wrap(value: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str> {
     wrap_inner(value, size, max_width, true)
@@ -506,6 +517,9 @@ fn draw_with_atlas(
     let mut pen = x;
     let slots = source * PHASES as u32 * PER_SOURCE;
     let draw_glyph = |surface: &mut Surface, pen: i64, ch| {
+        if hidden(ch) {
+            return 0;
+        }
         let i = index(ch);
         let glyph = &cut.glyphs[i];
         let quarter = (pen + 8) >> 4;
@@ -884,6 +898,27 @@ mod tests {
         let w = |weight| weighted_width("Maja Nowak", 14, weight);
         assert!(w(500) < w(600) && w(600) < heavy_width("Maja Nowak", 14));
         assert!(weighted_width("Ogólny", 16, 550) < width("Ogólny", 16));
+    }
+
+    #[test]
+    fn tabs_take_a_space_and_other_controls_nothing() {
+        for size in [12, 15, 28] {
+            assert_eq!(width("a\tb", size), width("a b", size));
+            assert_eq!(width("a\u{7}b\u{1b}[0m\u{7f}", size), width("ab[0m", size));
+            assert_eq!(run_advance("\0\u{8}", size), 0);
+            // Grapheme layout, as with a combining mark, agrees.
+            assert_eq!(width("e\u{301}\u{7}", size), width("e\u{301}", size));
+            assert_eq!(line_count("a\u{7}b", size, width("ab", size)), 1);
+        }
+        let mut s = Surface::recorder(200, 40);
+        let white = Color::rgb(255, 255, 255);
+        draw(&mut s, 0, 0, "\u{7}\t\u{1b}\u{7f}\0", 15, white);
+        assert!(s.commands().is_empty());
+        draw(&mut s, 0, 0, "a\u{7}\u{1b}b", 15, white);
+        let mut plain = Surface::recorder(200, 40);
+        draw(&mut plain, 0, 0, "ab", 15, white);
+        let rects = |s: &Surface| s.commands().iter().map(|c| c.rect).collect::<Vec<_>>();
+        assert_eq!(rects(&s), rects(&plain));
     }
 
     #[test]
