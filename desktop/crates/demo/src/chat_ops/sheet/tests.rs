@@ -2056,3 +2056,67 @@ fn a_carried_channel_deleted_elsewhere_or_lost_access_sends_nothing() {
     assert!(!s.sheet.open);
     assert!(s.take_action().is_none());
 }
+
+#[test]
+fn edge_speed_follows_the_web_band() {
+    assert_eq!(sorting::edge_speed(250, 0, 500), 0);
+    let (near, nearer) = (
+        sorting::edge_speed(480, 0, 500),
+        sorting::edge_speed(495, 0, 500),
+    );
+    assert!(0 < near && near < nearer && nearer <= 14);
+    assert_eq!(
+        sorting::edge_speed(600, 0, 500),
+        sorting::edge_speed(500, 0, 500)
+    );
+    assert_eq!(
+        sorting::edge_speed(-20, 0, 500),
+        -sorting::edge_speed(520, 0, 500)
+    );
+    assert_eq!(sorting::edge_speed(0, 0, 0), 0);
+}
+
+#[test]
+fn a_carried_row_scrolls_the_column_at_its_edges() {
+    let mut s = opened(1280, 420, ADMIN, "owner", Pane::Channels);
+    sortable(&mut s);
+    let f = s.sheet_frame();
+    assert!(f.max > 0, "the pane overflows the window");
+    let bottom = f.body.y + f.body.height as i32;
+    let (g, _) = f.rect(&Hit::Grip(room("c1"))).expect("handle on screen");
+    s.event(Event::Move(g.x + 6, g.y + 6), 0);
+    s.event(Event::Down, 0);
+    // Held at the bottom edge, the column follows frame by frame up to its end.
+    s.event(Event::Move(g.x + 80, bottom - 2), 0);
+    assert!(s.sheet_tick(1000), "the first frame only starts");
+    assert_eq!(s.sheet.scroll, 0);
+    assert!(s.sheet_tick(1016));
+    let first = s.sheet.scroll;
+    assert!(first > 0 && first <= 14);
+    let mut now = 1016;
+    while s.sheet_tick(now + 16) {
+        now += 16;
+    }
+    assert_eq!(s.sheet.scroll, f.max);
+    // Away from the edges it stays; at the top it goes back.
+    s.event(
+        Event::Move(g.x + 80, f.body.y + f.body.height as i32 / 2),
+        0,
+    );
+    assert!(!s.sheet_tick(now + 32));
+    assert_eq!(s.sheet.scroll, f.max);
+    s.event(Event::Move(g.x + 80, f.body.y + 1), 0);
+    s.sheet_tick(now + 48);
+    s.sheet_tick(now + 64);
+    assert!(s.sheet.scroll < f.max);
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.sheet.drag.is_none() && !s.sheet_tick(now + 80));
+    // A handle carried by the keyboard never scrolls on its own.
+    s.sheet.scroll = 0;
+    s.sheet.focus = Some(Hit::Grip(room("c1")));
+    s.event(Event::Text(" ".into()), 0);
+    assert!(s.sheet.drag.is_some());
+    s.pointer = Some((g.x + 80, bottom - 2));
+    assert!(!s.sheet_tick(now + 96));
+    assert_eq!(s.sheet.scroll, 0);
+}

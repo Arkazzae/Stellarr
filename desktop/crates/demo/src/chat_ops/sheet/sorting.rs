@@ -33,6 +33,8 @@ pub(super) struct Drag {
     start: (i32, i32),
     active: bool,
     keys: Option<(Vec<(Sort, Place)>, usize)>,
+    /// When the column last scrolled under the pointer; 0 until it has.
+    tick: u64,
 }
 /// Where a drop lands and the mark it shows.
 pub(super) struct Landing {
@@ -50,6 +52,24 @@ fn rooms<'a>(c: &'a Context, section: Option<&'a str>) -> impl Iterator<Item = &
             .iter()
             .filter(move |r| r.kind == kind && r.section_id.as_deref() == section)
     })
+}
+/// Pixels a carried row scrolls the column this frame with the pointer at
+/// `y`: negative is up, 0 away from the edges. The band along each edge is a
+/// fifth of the column and at most 72 px; past an edge is full speed.
+pub(super) fn edge_speed(y: i32, top: i32, bottom: i32) -> i32 {
+    let band = ((bottom - top) as f32 * 0.2).min(72.);
+    if band <= 0. {
+        return 0;
+    }
+    let (y, top, bottom) = (y as f32, top as f32, bottom as f32);
+    let speed = if y < top + band {
+        -14. * ((top + band - y) / band).min(1.)
+    } else if y > bottom - band {
+        14. * ((y - (bottom - band)) / band).min(1.)
+    } else {
+        return 0;
+    };
+    speed.signum() as i32 * (speed.abs().round() as i32).max(1)
 }
 fn channels_word(n: usize) -> String {
     language::counted(
@@ -223,6 +243,45 @@ impl ChatScene {
             }
         }
     }
+    /// While the pointer carries a handle near the top or bottom of the
+    /// column, the column scrolls under it, as the web's list does: faster
+    /// towards the edge, up to 14 px a frame. True while it can still move.
+    pub(crate) fn sheet_tick(&mut self, now: u64) -> bool {
+        if !self
+            .sheet
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.active && d.keys.is_none())
+        {
+            return false;
+        }
+        let Some((_, y)) = self.pointer else {
+            return false;
+        };
+        let f = self.sheet_frame();
+        let bottom = f.save.map_or(f.body.y + f.body.height as i32, |r| r.y);
+        let speed = edge_speed(y, f.body.y, bottom);
+        let Some(d) = self.sheet.drag.as_mut() else {
+            return false;
+        };
+        // Frames are counted from the last step, so a slow frame scrolls as
+        // far as the frames it stands for, and the first one only starts.
+        let frames = if d.tick == 0 {
+            0
+        } else {
+            (now.saturating_sub(d.tick) / 16).min(4) as i32
+        };
+        if speed == 0 {
+            d.tick = 0;
+            return false;
+        }
+        if frames > 0 || d.tick == 0 {
+            d.tick = now.max(1);
+        }
+        let next = (self.sheet.scroll + speed * frames).clamp(0, f.max);
+        self.sheet.scroll = next;
+        speed < 0 && next > 0 || speed > 0 && next < f.max
+    }
     fn lift_handle(&mut self, sort: Sort, pointer: bool) {
         if self.sheet.confirm.is_some() || !self.can("manageChannels") {
             return;
@@ -248,6 +307,7 @@ impl ChatScene {
             start: self.pointer.unwrap_or_default(),
             active: !pointer,
             keys,
+            tick: 0,
         });
     }
     /// The places the keyboard steps through, top to bottom. The carried

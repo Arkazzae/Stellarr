@@ -625,6 +625,7 @@ impl ChatScene {
         self.tick_gifs(now_ms);
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
         self.rail_tick(now_ms)
+            | self.sheet_tick(now_ms)
             | self.board_tick(now_ms)
             | self.call_tick(now_ms)
             | self.memo_tick()
