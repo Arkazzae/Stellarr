@@ -11,10 +11,13 @@
 //!   `scroll DELTA`, `wheel DELTA`
 //! - `text WORDS`, `key NAME`, `tab`, `backtab`, `drop PATH`
 //! - `hold` stops the scene's clock, `step MS` moves it on, `run` lets it go
+//! - `frame` draws a frame now
 //! - `tree` lists what a screen reader finds on the main window
 //! - `state` says how much each window drew and what was received, whether
 //!   anything moves and what is still due
 //! - `shot PATH` draws a frame and writes the GPU's picture as raw RGBA
+//!
+//! The app closes when its standard input does.
 use super::*;
 use stellarr_demo::Key;
 
@@ -40,6 +43,7 @@ pub fn listen(wake: EventLoopProxy<Wake>) {
                 return;
             }
         }
+        let _ = wake.send_event(Wake::Shots("quit".into()));
     });
 }
 
@@ -87,6 +91,9 @@ impl State {
             for event in list {
                 self.scene.event(event, now);
             }
+            // While the clock is held, the next frame has the same moment as
+            // the last one, and what the input started begins with it.
+            self.ticked = None;
             self.redraw(Cause::Input);
             Ok(String::new())
         };
@@ -175,15 +182,13 @@ impl State {
                 self.main.canvas.height(),
                 self.main.canvas.scale(),
             )),
+            "frame" => self.shots_frame(events, now).map(|()| String::new()),
+            "quit" => {
+                events.exit();
+                Ok(String::new())
+            }
             "shot" => {
-                let before = self.main.frames;
-                for _ in 0..50 {
-                    self.render(events, Role::Main, Mode::Interactive, now)?;
-                    if self.main.frames > before {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
+                self.shots_frame(events, now)?;
                 let gpu = self.main.gpu.as_ref().ok_or("no GPU device")?;
                 let (width, height, rgba) = gpu.read()?;
                 std::fs::write(rest, rgba)?;
@@ -191,5 +196,17 @@ impl State {
             }
             _ => Err(wrong().into()),
         }
+    }
+    /// Draws a frame of the main window, waiting for the surface if it must.
+    fn shots_frame(&mut self, events: &ActiveEventLoop, now: u64) -> Result<()> {
+        let before = self.main.frames;
+        for _ in 0..50 {
+            self.render(events, Role::Main, Mode::Interactive, now)?;
+            if self.main.frames > before {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
     }
 }

@@ -1288,6 +1288,11 @@ impl State {
         if role == Role::Main && stage_bench {
             stage_bench::feed(&mut self.scene, self.main.frames);
         }
+        // A held clock moves by the script's steps only.
+        #[cfg(feature = "shots")]
+        let held = self.shots.held().is_some();
+        #[cfg(not(feature = "shots"))]
+        let held = false;
         let Self {
             main,
             popout,
@@ -1413,7 +1418,7 @@ impl State {
                         );
                     }
                 }
-                if animating {
+                if animating && !held {
                     win.window.request_redraw();
                 }
             }
