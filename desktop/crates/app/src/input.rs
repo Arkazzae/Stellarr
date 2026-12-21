@@ -1,4 +1,4 @@
-use stellarr_client::voice::keys::{Bindings, Chord};
+use stellarr_client::voice::keys::{Bindings, Chord, TALK};
 use stellarr_demo::{ChatScene, Event, Key};
 use winit::{
     event::{Ime, MouseButton, MouseScrollDelta, WindowEvent},
@@ -10,11 +10,39 @@ pub struct Input {
     modifiers: ModifiersState,
     remainder: f64,
     composing: bool,
-    talk: Option<winit::keyboard::PhysicalKey>,
+    /// The talk key while it is held: its chord, for the release.
+    talk: Option<Chord>,
     pad_touch: Option<u64>,
 }
 
+/// The web's `KeyboardEvent.code` for a physical key; winit says Super for Meta.
+fn web_code(code: winit::keyboard::KeyCode) -> String {
+    let name = format!("{code:?}");
+    match name.strip_prefix("Super") {
+        Some(side) => format!("Meta{side}"),
+        None => name,
+    }
+}
+/// Whether this key coming up lets the held talk key go.
+fn releases(talk: &Chord, code: &str) -> bool {
+    code == talk.code || talk.held_with(code)
+}
+/// Whether the modifiers now down still include every one the talk key needs.
+fn still_held(talk: &Chord, m: ModifiersState) -> bool {
+    !(talk.ctrl && !m.control_key()
+        || talk.alt && !m.alt_key()
+        || talk.shift && !m.shift_key()
+        || talk.meta && !m.super_key())
+}
 fn shortcut(keys: &Bindings, c: &Chord) -> Option<Key> {
+    // The bound actions first: a chord the person chose wins over a fixed one.
+    if let Some(i) = keys.action(c) {
+        return Some(match i {
+            3 => Key::VoiceLeave,
+            TALK => Key::Talk(true),
+            _ => Key::VoiceCommand(i as u8),
+        });
+    }
     if c.ctrl && c.shift && !c.meta && !c.alt {
         match c.code.as_str() {
             "KeyX" => return Some(Key::VoiceStopVideo),
@@ -22,12 +50,7 @@ fn shortcut(keys: &Bindings, c: &Chord) -> Option<Key> {
             _ => {}
         }
     }
-    let i = keys.0.iter().position(|k| k.as_ref() == Some(c))?;
-    Some(match i {
-        3 => Key::VoiceLeave,
-        4 => Key::Talk(true),
-        _ => Key::VoiceCommand(i as u8),
-    })
+    None
 }
 impl Input {
     pub fn route(
@@ -74,13 +97,18 @@ impl Input {
             chat.pointer_coarse(false);
             return self.translate(event, scale);
         }
+        // Only the chord's own modifiers let the talk key go: one it is held
+        // with coming up, or seen gone when its key-up was missed.
         if let WindowEvent::ModifiersChanged(mods) = &event
-            && self.talk.is_some()
-            && self.modifiers != mods.state()
+            && let Some(talk) = &self.talk
         {
-            self.talk = None;
-            self.modifiers = mods.state();
-            return Some(Event::Key(Key::Talk(false)));
+            let m = mods.state();
+            self.modifiers = m;
+            if !still_held(talk, m) {
+                self.talk = None;
+                return Some(Event::Key(Key::Talk(false)));
+            }
+            return None;
         }
         if let WindowEvent::KeyboardInput {
             event: key,
@@ -88,19 +116,29 @@ impl Input {
             ..
         } = &event
         {
-            if !key.state.is_pressed() && self.talk == Some(key.physical_key) {
-                self.talk = None;
-                return Some(Event::Key(Key::Talk(false)));
+            let code = match key.physical_key {
+                winit::keyboard::PhysicalKey::Code(code) => Some(web_code(code)),
+                _ => None,
+            };
+            if !key.state.is_pressed()
+                && let (Some(talk), Some(code)) = (&self.talk, &code)
+            {
+                // Its own key by the code alone, since the modifiers may have
+                // changed by then, or a modifier it is held with.
+                if releases(talk, code) {
+                    self.talk = None;
+                    return Some(Event::Key(Key::Talk(false)));
+                }
             }
             if key.state.is_pressed()
                 && !*is_synthetic
                 && !self.composing
                 && let Some(chat) = chat
-                && let winit::keyboard::PhysicalKey::Code(code) = key.physical_key
+                && let Some(code) = code
             {
                 let m = self.modifiers;
                 let chord = Chord {
-                    code: format!("{code:?}"),
+                    code,
                     ctrl: m.control_key(),
                     alt: m.alt_key(),
                     shift: m.shift_key(),
@@ -125,19 +163,28 @@ impl Input {
                         _ => {}
                     }
                 }
+                // The held talk key repeating: still its own, and nothing new.
+                if self.talk.as_ref().is_some_and(|t| t.code == chord.code) {
+                    return None;
+                }
                 if let Some(v) = chat.voice.as_ref()
                     && let Some(action) = shortcut(&v.keys, &chord)
+                    && !key.repeat
                 {
-                    if key.repeat {
-                        return None;
+                    // A talk key that may not act now, or a single key in a text
+                    // field, is an ordinary key: typing is never swallowed.
+                    if action != Key::Talk(true) {
+                        return Some(Event::Key(action));
                     }
-                    if action == Key::Talk(true) {
-                        if !v.connected || !v.push_to_talk() || v.deaf || chat.block_talk() {
-                            return None;
-                        }
-                        self.talk = Some(key.physical_key);
+                    if v.connected
+                        && v.push_to_talk()
+                        && !v.deaf
+                        && !chat.block_talk()
+                        && !(chord.single() && chat.typing())
+                    {
+                        self.talk = Some(chord);
+                        return Some(Event::Key(action));
                     }
-                    return Some(Event::Key(action));
                 }
             }
         }
@@ -371,8 +418,49 @@ fn physical_voice_bindings_require_exact_modifiers_and_respect_clears() {
     assert_eq!(shortcut(&b, &c), None);
     c.code = "KeyX".into();
     assert_eq!(shortcut(&b, &c), Some(Key::VoiceStopVideo));
+    // A chord the person bound wins over the fixed one.
+    b.assign(1, Some(c.clone())).unwrap();
+    assert_eq!(shortcut(&b, &c), Some(Key::VoiceCommand(1)));
+    // No talk key until one is chosen; then a plain key may be it.
+    let v = Chord {
+        code: "KeyV".into(),
+        ctrl: false,
+        alt: false,
+        shift: false,
+        meta: false,
+    };
+    assert_eq!(shortcut(&b, &v), None);
+    b.assign(TALK, Some(v)).unwrap();
     assert_eq!(
-        shortcut(&b, b.0[4].as_ref().unwrap()),
+        shortcut(&b, b.0[TALK].as_ref().unwrap()),
         Some(Key::Talk(true))
     );
+}
+
+#[test]
+fn talk_key_lets_go_only_on_its_own_key_and_modifiers() {
+    use winit::keyboard::KeyCode;
+    let talk = Chord {
+        code: "KeyV".into(),
+        ctrl: true,
+        alt: false,
+        shift: false,
+        meta: false,
+    };
+    assert!(releases(&talk, "KeyV") && releases(&talk, "ControlRight"));
+    assert!(!releases(&talk, "ShiftLeft") && !releases(&talk, "KeyB"));
+    // Shift added or let go while talking changes nothing; Ctrl gone does.
+    assert!(still_held(
+        &talk,
+        ModifiersState::CONTROL | ModifiersState::SHIFT
+    ));
+    assert!(!still_held(&talk, ModifiersState::SHIFT));
+    let plain = Chord {
+        ctrl: false,
+        ..talk
+    };
+    assert!(still_held(&plain, ModifiersState::empty()));
+    assert_eq!(web_code(KeyCode::SuperLeft), "MetaLeft");
+    assert_eq!(web_code(KeyCode::NumpadEnter), "NumpadEnter");
+    assert_eq!(web_code(KeyCode::Backquote), "Backquote");
 }

@@ -244,6 +244,15 @@ impl ChatScene {
             "Nachricht an #{name}"
         )
     }
+    /// Whether a key without Ctrl, Alt or Meta belongs to what is being typed,
+    /// as the web's `isEditableTarget`: a field has the keyboard, or a sheet
+    /// with fields of its own is open over the chat.
+    pub fn typing(&self) -> bool {
+        self.ime_position().is_some()
+            || self.tools.is_open()
+            || self.social.open
+            || self.appearance.open
+    }
     pub fn ime_position(&self) -> Option<(i32, i32)> {
         if self.shell.card.is_some() {
             return self.profile_ime();

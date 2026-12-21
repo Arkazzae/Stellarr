@@ -633,6 +633,21 @@ mod tests {
         assert!(v.muted);
     }
     #[test]
+    fn voice_single_talk_key_leaves_text_fields_alone() {
+        let mut scene = call(1280, 800);
+        scene.focus.focused = None;
+        assert!(!scene.typing());
+        // The composer takes plain keys as text, and so do the sheets.
+        scene.focus.focused = Some(Input);
+        assert!(scene.typing());
+        scene.focus.focused = None;
+        scene.sound_menu(true);
+        assert!(scene.typing());
+        // No talk key until the person picks one, as on the web.
+        let v = scene.voice.as_ref().unwrap();
+        assert_eq!(super::dock::talk_key(v), web!("keybinds.unassigned"));
+    }
+    #[test]
     fn voice_consent_keyboard_and_stop() {
         let mut scene = call(320, 300);
         enter(&mut scene, Control::Call(Call::Status));

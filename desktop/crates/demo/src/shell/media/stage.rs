@@ -158,7 +158,12 @@ impl ChatScene {
             )
             .to_string()
         } else if v.push_to_talk() {
-            tr_fmt!("Mów · {}", "Talk · {}", "Sprechen · {}", v.keys.label(4))
+            tr_fmt!(
+                "Mów · {}",
+                "Talk · {}",
+                "Sprechen · {}",
+                super::dock::talk_key(v)
+            )
         } else {
             if v.save_notice.is_empty() {
                 v.activity.as_ref().map_or_else(String::new, |a| {

@@ -524,9 +524,11 @@ macro_rules! web {
     ("keybinds.disconnect") => { tr!("Rozłącz rozmowę", "Disconnect from call", "Anruf verlassen") };
     ("keybinds.disconnectDetail") => { tr!("Opuszcza aktualny kanał głosowy lub rozmowę prywatną.", "Leaves the current voice channel or private call.", "Verlässt den aktuellen Sprachkanal oder beendet den privaten Anruf.") };
     ("keybinds.everywhere") => { tr!("Wszędzie", "Everywhere", "Überall") };
+    ("keybinds.needsModifier") => { tr!("Dodaj Ctrl, Alt albo Meta. Sam znak mógłby przeszkadzać podczas pisania.", "Add Ctrl, Alt or Meta. A plain key could interfere while typing.", "Fügen Sie Strg, Alt oder Meta hinzu. Ein einfacher Schlüssel könnte beim Tippen stören.") };
     ("keybinds.newLine") => { tr!("Nowa linia bez wysyłania", "New line without sending", "Neue Linie ohne Versand") };
     ("keybinds.pushToTalk") => { tr!("Naciśnij i mów", "Push to talk", "Push-to-Talk") };
     ("keybinds.pushToTalkDetail") => { tr!("Przytrzymaj, aby mówić, gdy mikrofon działa w trybie „Naciśnij i mów”. Wystarczy jeden klawisz; w polu tekstowym zwyczajnie pisze.", "Hold to speak while the microphone is set to push to talk. A single key works; in a text field it types instead.", "Gedrückt halten, um zu sprechen, wenn das Mikrofon auf Push-to-Talk steht. Eine einzelne Taste genügt; in einem Textfeld tippt sie wie gewohnt.") };
+    ("keybinds.reserved") => { tr!("Ta kombinacja jest zarezerwowana przez aplikację lub system.", "That shortcut is reserved by the app or operating system.", "Diese Verknüpfung ist von der App oder dem Betriebssystem reserviert.") };
     ("keybinds.reset") => { tr!("Przywróć domyślne", "Restore defaults", "Standardeinstellungen wiederherstellen") };
     ("keybinds.sendMessage") => { tr!("Wysyła wiadomość", "Sends a message", "Sendet eine Nachricht") };
     ("keybinds.toggleCamera") => { tr!("Włącz lub wyłącz kamerę", "Turn camera on or off", "Kamera ein- oder ausschalten") };
@@ -536,6 +538,7 @@ macro_rules! web {
     ("keybinds.toggleMute") => { tr!("Wycisz lub włącz mikrofon", "Mute or unmute microphone", "Stummschalten oder unstummes Mikrofon") };
     ("keybinds.toggleMuteDetail") => { tr!("Przełącza wysyłanie dźwięku z mikrofonu podczas rozmowy.", "Toggles microphone audio sent during a call.", "Schaltet Mikrofon-Audio ein, das während eines Anrufs gesendet wird.") };
     ("keybinds.typing") => { tr!("Pisanie", "Typing", "Tippen") };
+    ("keybinds.unassigned") => { tr!("Nieprzypisany", "Unassigned", "Nicht zugewiesen") };
     ("keybinds.voiceControls") => { tr!("Sterowanie rozmową", "Voice controls", "Sprachsteuerung") };
     ("language.interface.description") => { tr!("Daty, elementy sterujące i komunikaty systemowe używają wybranego języka. Treść wiadomości innych osób pozostaje bez zmian.", "Dates, controls and system messages use the selected language. Messages written by people are never changed.", "Datumsangaben, Bedienelemente und Systemmeldungen erscheinen in der gewählten Sprache. Geschriebene Nachrichten bleiben im Original erhalten.") };
     ("language.interface.title") => { tr!("Język interfejsu", "Interface language", "Sprache der Benutzeroberfläche") };

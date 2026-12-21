@@ -233,7 +233,12 @@ impl Settings {
                 match id {
                     2 => {
                         value = if v.push_to_talk() {
-                            tr_fmt!("Przytrzymaj {}", "Hold {}", "{} halten", v.keys.label(4))
+                            tr_fmt!(
+                                "Przytrzymaj {}",
+                                "Hold {}",
+                                "{} halten",
+                                super::dock::talk_key(v)
+                            )
                         } else {
                             tr!("Otwarty mikrofon", "Open mic", "Offenes Mikrofon").into()
                         }

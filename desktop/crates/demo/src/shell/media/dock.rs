@@ -108,6 +108,12 @@ pub(crate) fn ellipsize(text: &str, size: u32, space: u32) -> String {
     out.push('…');
     out
 }
+/// The talk key as a legend shows it, or that none is chosen yet.
+pub(crate) fn talk_key(v: &Controller) -> String {
+    v.keys
+        .talk()
+        .map_or_else(|| web!("keybinds.unassigned").into(), |k| k.label())
+}
 /// Minutes and seconds, as the web's `CallClock`.
 pub(crate) fn clock(seconds: u64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)

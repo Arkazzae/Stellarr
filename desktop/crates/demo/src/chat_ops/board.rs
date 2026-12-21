@@ -2,7 +2,7 @@ use super::*;
 mod pads;
 use stellarr_client::voice::{
     board::{Board, Edit, Request as R, Sound, View},
-    keys::{Bindings, Chord, labels},
+    keys::{Bindings, Chord, Refusal, labels},
     memo::Playback,
 };
 
@@ -548,18 +548,30 @@ impl ChatScene {
         let Some(i) = t.board.pending else {
             return false;
         };
-        if c.code.starts_with("Shift")
-            || c.code.starts_with("Control")
-            || c.code.starts_with("Alt")
-            || c.code.starts_with("Super")
-        {
+        // Modifiers alone do not make a chord; the main key is still to come.
+        if ["Shift", "Control", "Alt", "Meta"].iter().any(|m| {
+            c.code
+                .strip_prefix(m)
+                .is_some_and(|s| s == "Left" || s == "Right")
+        }) {
             return true;
         }
         if let Some(mut keys) = t.board.draft.clone() {
+            let clear = matches!(c.code.as_str(), "Backspace" | "Delete");
             if c.code == "Escape" {
                 t.bindings(keys)
-            } else if let Err(e) = keys.assign(i, (c.code != "Backspace").then(|| c.clone())) {
-                t.error = language::worker_message(e).into()
+            } else if let Err(e) = keys.assign(i, (!clear).then(|| c.clone())) {
+                // As on the web, a refused chord leaves the recording open.
+                t.error = match e {
+                    Refusal::NeedsModifier => web!("keybinds.needsModifier").into(),
+                    Refusal::Reserved => web!("keybinds.reserved").into(),
+                    Refusal::Conflict(n) => tr_fmt!(
+                        "Ta kombinacja jest już przypisana do: {}.",
+                        "That shortcut is already assigned to: {}.",
+                        "Diese Verknüpfung ist bereits zugeordnet: {}.",
+                        labels()[n]
+                    ),
+                }
             } else {
                 t.bindings(keys);
                 t.selected = i;
