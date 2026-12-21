@@ -192,8 +192,17 @@ impl ChatScene {
                 (Hit::Act(_), Some(Paint::Segment(_, label, ..))) => {
                     (Role::RadioButton, label.clone(), true)
                 }
+                (Hit::Act(Act::Pick(audit::WHO)), _) => {
+                    (Role::ComboBox, web!("srv.audit.who").to_owned(), true)
+                }
+                (Hit::Act(Act::Pick(audit::WHAT)), _) => {
+                    (Role::ComboBox, web!("srv.audit.what").to_owned(), true)
+                }
                 (Hit::Act(_), Some(Paint::Choice(..))) => {
                     (Role::ComboBox, title.clone().unwrap_or_default(), true)
+                }
+                (Hit::Act(_), Some(Paint::Own(_, own))) => {
+                    (Role::Button, own.said().name, true)
                 }
                 (Hit::Act(_), Some(Paint::Glyph(_, voice))) => (
                     Role::Button,
@@ -247,6 +256,15 @@ impl ChatScene {
                     }
                 }
                 (_, Some(Paint::Choice(_, value))) => node.set_value(value.as_str()),
+                (_, Some(Paint::Own(_, own))) => {
+                    let own = own.said();
+                    if let Some(open) = own.open {
+                        node.set_expanded(open);
+                    }
+                    if !own.detail.is_empty() {
+                        node.set_description(own.detail.as_str());
+                    }
+                }
                 _ => {}
             }
             // Enter acts on these as a click does; a field's Enter saves,

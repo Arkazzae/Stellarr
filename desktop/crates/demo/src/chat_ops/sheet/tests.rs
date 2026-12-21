@@ -12,7 +12,7 @@ const MODERATOR: &[&str] = &[
     "manageBans",
     "viewAuditLog",
 ];
-const ADMIN: &[&str] = &["administrator"];
+pub(super) const ADMIN: &[&str] = &["administrator"];
 
 fn context(perms: &[&str], roles: &[&str]) -> Box<Context> {
     let perms = perms
@@ -55,7 +55,7 @@ fn context(perms: &[&str], roles: &[&str]) -> Box<Context> {
             r#"[{"userId":"zed","displayName":"Zed","reason":"spam"}]"#,
         )),
         audit: Some(from_json(
-            r#"[{"at":"2026-12-01T10:00:00Z","summary":"Zmieniono nazwę serwera","actor":{"displayName":"Ola"}}]"#,
+            r#"[{"id":"a1","at":"2026-12-01T10:00:00Z","summary":"Zmieniono nazwę serwera","actor":{"id":"owner","displayName":"Ola"}}]"#,
         )),
         emoji: Some(from_json(r#"[{"id":"e1","shortcode":"party_frog"}]"#)),
         board: Some(from_json(
@@ -74,7 +74,7 @@ fn scene(w: u32, h: u32, perms: &[&str], me: &str) -> ChatScene {
     s.composer_permissions(perms.iter().map(|p| (*p).to_owned()).collect());
     s
 }
-fn opened(w: u32, h: u32, perms: &[&str], me: &str, pane: Pane) -> ChatScene {
+pub(super) fn opened(w: u32, h: u32, perms: &[&str], me: &str, pane: Pane) -> ChatScene {
     let mut s = scene(w, h, perms, me);
     assert!(s.open_server_settings(pane));
     assert!(matches!(
@@ -199,7 +199,7 @@ fn hook_sent(s: &mut ChatScene) -> Option<webhooks::Action> {
     }
 }
 /// Scrolls a target into view the way a person would, then clicks it.
-fn click(s: &mut ChatScene, hit: Hit) {
+pub(super) fn click(s: &mut ChatScene, hit: Hit) {
     let f = s.sheet_frame();
     let (r, scrolls) = f.rect(&hit).unwrap_or_else(|| panic!("no target {hit:?}"));
     if scrolls {
@@ -217,11 +217,11 @@ fn click(s: &mut ChatScene, hit: Hit) {
     s.event(Event::Down, 0);
     s.event(Event::Up, 0);
 }
-fn press(s: &mut ChatScene, f: impl Fn(&Act) -> bool) {
+pub(super) fn press(s: &mut ChatScene, f: impl Fn(&Act) -> bool) {
     let hit = act(s, f);
     click(s, hit)
 }
-fn act(s: &ChatScene, f: impl Fn(&Act) -> bool) -> Hit {
+pub(super) fn act(s: &ChatScene, f: impl Fn(&Act) -> bool) -> Hit {
     s.sheet_frame()
         .targets
         .iter()
@@ -290,6 +290,12 @@ fn one_read_fills_every_list() {
     ] {
         click(&mut s, Hit::Nav(pane));
         assert_eq!(s.sheet.pane, pane);
+        if pane == Pane::Audit {
+            // It grows while the sheet is open, so it is read again.
+            assert!(s.take_action().is_some());
+            s.chat_result(0, ResultView::Error("Brak połączenia."));
+            assert!(s.sheet.error.is_empty());
+        }
         assert!(s.take_action().is_none(), "{pane:?} asked again");
     }
     assert_eq!(s.sheet.invites.as_ref().unwrap().len(), 1);

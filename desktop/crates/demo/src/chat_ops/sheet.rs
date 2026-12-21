@@ -13,6 +13,7 @@ mod frame;
 mod invite;
 mod making;
 mod panes;
+mod piece;
 mod preview;
 mod scope;
 mod sorting;
@@ -205,6 +206,8 @@ pub(super) struct Issued {
 enum Wait {
     Load,
     List(Pane),
+    /// The audit entries before the last one shown.
+    Older,
     /// A channel or section moved in the channels pane.
     Order,
     Save,
@@ -337,6 +340,7 @@ pub(crate) struct Sheet {
     bans: Option<Vec<Ban>>,
     audit: Option<Vec<Entry>>,
     audit_more: bool,
+    log: audit::Log,
     emoji: Option<Vec<Emoji>>,
     board: Option<Arc<stellarr_client::voice::board::Board>>,
     /// The roles and their exceptions on the open channel or section.
@@ -589,6 +593,9 @@ impl ChatScene {
     fn enter_pane(&mut self) {
         self.load_form();
         self.request_list();
+        if self.sheet.pane == Pane::Audit {
+            self.refresh_audit();
+        }
     }
     /// Asks again for a list the pane shows when the sheet's own read left
     /// it out, such as one that failed to load.
@@ -699,6 +706,7 @@ impl ChatScene {
             c.sheet.renaming = None;
             c.sheet.bots.open = None;
             c.sheet.bots.done = None;
+            c.sheet.log = audit::Log::default();
             c.sheet.drag = None;
             c.close_sound();
             c.stop_sound();
@@ -916,6 +924,9 @@ impl ChatScene {
                 s.error = web!("settings.soundSaveFailed").into();
                 self.reload_sheet();
             }
+            (Wait::Older, ResultView::Error(_)) => s.older_failed(),
+            // What was read of the log before stays.
+            (Wait::List(Pane::Audit), ResultView::Error(_)) if s.audit.is_some() => {}
             (_, ResultView::Error(e)) => {
                 s.error = language::worker_message(e).into();
                 if matches!(wait, Wait::Save | Wait::Write) {
@@ -937,8 +948,9 @@ impl ChatScene {
                 let editing = s.role.clone();
                 s.invites = context.invites.take();
                 s.bans = context.bans.take();
-                s.audit_more = context.audit.as_ref().is_some_and(|a| a.len() >= 50);
-                s.audit = context.audit.take();
+                if let Some(page) = context.audit.take() {
+                    s.newest_entries(page);
+                }
                 s.emoji = context.emoji.take();
                 s.board = context.board.take().map(Arc::new);
                 s.context = Some(context);
@@ -1016,10 +1028,10 @@ impl ChatScene {
                     stellarr_client::chat_ops::admin::access::View::Audit(rows),
                 )),
             ) => {
-                s.audit_more = rows.len() >= 50;
-                match &mut s.audit {
-                    Some(list) if wait == Wait::Write => list.extend(rows),
-                    _ => s.audit = Some(rows),
+                if wait == Wait::Older {
+                    s.older_entries(rows);
+                } else {
+                    s.newest_entries(rows);
                 }
             }
             (_, ResultView::Moderated(Moderated::Invites(list))) => s.invites = Some(list),

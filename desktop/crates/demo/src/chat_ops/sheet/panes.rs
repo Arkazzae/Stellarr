@@ -49,6 +49,9 @@ pub(super) enum Act {
     UploadEmoji,
     DeleteEmoji(Emoji),
     Older,
+    /// Opens a line of the audit log to what changed, or closes it.
+    OpenEntry(String),
+    ClearFilters,
     Rules(bool, bool),
     RemoveSound(String, String),
     AddSound,
@@ -221,6 +224,10 @@ pub(super) enum Block {
     Times([(&'static str, String); 3], Button),
     /// One of the web's stickers, over a page's title.
     Sticker(&'static str),
+    /// A row of a card that lays itself out.
+    Own(Box<dyn super::piece::Piece>),
+    /// One that stands between the cards.
+    Loose(Box<dyn super::piece::Piece>),
 }
 pub(super) const SWATCHES: [&str; 9] = [
     "#8b7cf6", "#9146ff", "#e93d82", "#e5484d", "#f76b15", "#1db954", "#12a594", "#1a9fff",
@@ -343,6 +350,12 @@ pub(super) fn permission(key: &str) -> (&'static str, &'static str) {
             web!("srv.perm.administrator"),
         ),
     }
+}
+/// A permission by its name in the app's language, or as the server calls it
+/// when this client does not know it.
+pub(super) fn permission_name(key: &str) -> &str {
+    let known = groups().iter().any(|(_, keys)| keys.contains(&key));
+    if known { permission(key).0 } else { key }
 }
 fn date(at: &str) -> &str {
     at.get(..10).unwrap_or(at)
@@ -1162,18 +1175,7 @@ impl ChatScene {
                 self.sheet_send(Wait::Write, Op::Moderate(Task::CreateInvite))
             }
             Act::Copy(url) => self.action = Some(Action::Copy(url)),
-            Act::Older if !busy => {
-                let before = self
-                    .sheet
-                    .audit
-                    .as_ref()
-                    .and_then(|r| r.last())
-                    .map(|e| e.at.clone());
-                self.sheet_send(
-                    Wait::Write,
-                    Op::Admin(Request::Access(Access::Audit(before))),
-                )
-            }
+            Act::Older | Act::OpenEntry(_) | Act::ClearFilters => self.audit_acts(act),
             Act::Rules(everyone, limited) if !busy => self.sheet_send(
                 Wait::Write,
                 Op::Board(Box::new(Board::Rules(everyone, limited))),

@@ -67,6 +67,13 @@ fn hide_label(n: u32) -> String {
     }
     .into()
 }
+/// One option of a picked value: whether it is the one chosen, its words and
+/// what is picked with it.
+pub(super) struct Picked {
+    pub on: bool,
+    pub label: String,
+    pub value: String,
+}
 /// A typed channel name as the rail spells it, as the web makes it.
 pub(super) fn slug(typed: &str) -> String {
     let mut out = String::new();
@@ -741,27 +748,24 @@ impl ChatScene {
     }
     /// The options of a picked value, on a card over the sheet.
     pub(super) fn pick(&mut self, slot: usize) {
+        if slot == audit::WHO || slot == audit::WHAT {
+            let title = if slot == audit::WHO {
+                web!("srv.audit.who")
+            } else {
+                web!("srv.audit.what")
+            };
+            let options = self.audit_options(slot);
+            return self.offer(slot, title, options);
+        }
         if slot == panes::HOOK_ROOM {
             let Some(h) = &self.sheet.hooks else { return };
-            let current = self.sheet.hook_room;
-            self.sheet.choices = h
-                .rooms
-                .iter()
-                .enumerate()
-                .map(|(i, r)| {
-                    let mark = if i == current { "✓  " } else { "" };
-                    (format!("{mark}#{}", r.name), i.to_string())
-                })
-                .collect();
-            self.sheet.confirm = Some(Confirm {
-                title: web!("srv.webhooks.channel").into(),
-                detail: String::new(),
-                button: String::new(),
-                act: Act::Number(slot),
-                typed: None,
-                field: Draft::default(),
+            let options = h.rooms.iter().enumerate().map(|(i, r)| Picked {
+                on: i == self.sheet.hook_room,
+                label: format!("#{}", r.name),
+                value: i.to_string(),
             });
-            return;
+            let options = options.collect();
+            return self.offer(slot, web!("srv.webhooks.channel"), options);
         }
         let (title, options): (&str, Vec<(String, u32)>) = match slot {
             0 => (
@@ -778,6 +782,16 @@ impl ChatScene {
             ),
         };
         let current = self.sheet.form.numbers.get(slot).copied();
+        let options = options.into_iter().map(|(label, n)| Picked {
+            on: Some(n) == current,
+            label,
+            value: n.to_string(),
+        });
+        let options = options.collect();
+        self.offer(slot, title, options);
+    }
+    /// Opens the options of a picked value, the chosen one ticked.
+    fn offer(&mut self, slot: usize, title: &str, options: Vec<Picked>) {
         self.sheet.confirm = Some(Confirm {
             title: title.into(),
             detail: String::new(),
@@ -788,14 +802,17 @@ impl ChatScene {
         });
         self.sheet.choices = options
             .into_iter()
-            .map(|(label, n)| {
-                let mark = if Some(n) == current { "✓  " } else { "" };
-                (format!("{mark}{label}"), n.to_string())
+            .map(|o| {
+                let mark = if o.on { "✓  " } else { "" };
+                (format!("{mark}{}", o.label), o.value)
             })
             .collect();
     }
     /// Sets a picked value from its card.
     pub(super) fn picked(&mut self, slot: usize, value: &str) {
+        if slot == audit::WHO || slot == audit::WHAT {
+            return self.audit_picked(slot, value);
+        }
         if slot == panes::HOOK_ROOM {
             if let Ok(i) = value.parse() {
                 self.sheet.hook_room = i;

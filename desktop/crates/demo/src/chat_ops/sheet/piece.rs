@@ -1,0 +1,28 @@
+//! What a pane lays out and paints itself, where the shared blocks have no
+//! shape for it.
+use super::frame::Frame;
+use super::*;
+
+/// A row of a card, or a strip between two of them.
+pub(super) trait Piece {
+    /// Adds itself to `f` from the top left of `at`, as wide as `at`, and
+    /// says how high it came out.
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32;
+}
+/// What a piece paints itself, laid out already.
+pub(super) trait Drawn {
+    /// `hot` while the pointer is on `r` and nothing covers it there.
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, hot: bool);
+    /// How a reader meets it, for one that can be pressed.
+    fn said(&self) -> Said {
+        Said::default()
+    }
+}
+/// A button by its name, with whether it is open and what it then shows, for
+/// one that opens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Said {
+    pub name: String,
+    pub open: Option<bool>,
+    pub detail: String,
+}

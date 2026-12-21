@@ -76,6 +76,8 @@ pub(super) enum Paint {
     Symbol(Rect, String),
     Radio(Rect, bool),
     Sticker(Rect, &'static str),
+    /// What a pane paints itself.
+    Own(Rect, Box<dyn super::piece::Drawn>),
 }
 impl Paint {
     /// The box of a control that can be reached.
@@ -90,7 +92,8 @@ impl Paint {
             | Paint::Symbol(at, _)
             | Paint::Plus(at)
             | Paint::Glyph(at, _)
-            | Paint::Field(at, ..) => Some(*at),
+            | Paint::Field(at, ..)
+            | Paint::Own(at, _) => Some(*at),
             _ => None,
         }
     }
@@ -678,6 +681,19 @@ impl ChatScene {
                     f.paint.push(Paint::Rule(Rect::default()));
                     rows_in_card = 0;
                 }
+                Block::Own(piece) => {
+                    if card.is_none() {
+                        card = Some((f.paint.len(), y));
+                        f.paint.push(Paint::Rule(Rect::default()));
+                        rows_in_card = 0;
+                    }
+                    rule(&mut f.paint, &mut rows_in_card, y);
+                    y += piece.place(f, Rect::new(ix, y, iw, 0)) as i32;
+                }
+                Block::Loose(piece) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    y += piece.place(f, Rect::new(x0, y, w, 0)) as i32;
+                }
                 Block::Break => close(&mut f.paint, &mut card, &mut y),
                 Block::Title(text) => {
                     close(&mut f.paint, &mut card, &mut y);
@@ -1153,12 +1169,7 @@ impl ChatScene {
                     };
                     // Long details wrap and the row grows with them.
                     let copy = 22 + text_height(&detail, 13, text_w, 19).max(18);
-                    // The audit log's lines are `.ss-log-line`, 14/400.
-                    let face = if s.pane == Pane::Audit {
-                        Face::regular(14)
-                    } else {
-                        item_face(sort.as_ref())
-                    };
+                    let face = item_face(sort.as_ref());
                     f.paint.push(Paint::Copy(
                         Rect::new(tx, y + 13, text_w, copy),
                         title.clone(),
@@ -1692,6 +1703,12 @@ impl ChatScene {
                         }
                     }
                     Paint::Sticker(r, name) => crate::login::sticker(s, name, *r),
+                    Paint::Own(r, own) => {
+                        let over = |(x, y)| r.contains(x, y) && f.hit(x, y).is_some();
+                        if r.intersection(f.main).is_some() {
+                            own.draw(self, s, *r, self.pointer.is_some_and(over));
+                        }
+                    }
                     Paint::Glyph(r, voice) => {
                         let hot = hover_at(*r) || focus == Some(&Hit::Act(Act::Kind));
                         s.rounded(*r, 8, if hot { OVER } else { FIELD });

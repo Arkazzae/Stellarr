@@ -33,6 +33,41 @@ macro_rules! tr_fmt {
     };
 }
 
+/// A `web_form!` label cut at its parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Part<'a> {
+    Words(&'a str),
+    /// The name of a parameter, without its braces.
+    Value(&'a str),
+}
+pub(super) fn parts(form: &str) -> impl Iterator<Item = Part<'_>> {
+    let mut rest = form;
+    std::iter::from_fn(move || {
+        let end = match (rest.find('{'), rest.find('}')) {
+            (Some(0), Some(end)) => {
+                let name = &rest[1..end];
+                rest = &rest[end + 1..];
+                return Some(Part::Value(name));
+            }
+            (Some(start), _) if start > 0 => start,
+            _ => rest.len(),
+        };
+        let words = &rest[..end];
+        rest = &rest[end..];
+        (!words.is_empty()).then_some(Part::Words(words))
+    })
+}
+/// A `web_form!` label with its parameters filled in. A value goes in as it
+/// is, braces and all.
+pub(super) fn filled(form: &str, values: &[(&str, &str)]) -> String {
+    parts(form)
+        .map(|part| match part {
+            Part::Words(words) => words,
+            Part::Value(name) => values.iter().find(|v| v.0 == name).map_or("", |v| v.1),
+        })
+        .collect()
+}
+
 pub(super) fn connection(value: &str) -> &str {
     match value {
         "Połączono" => tr!("Połączono", "Connected", "Verbunden"),
@@ -183,6 +218,16 @@ pub(super) fn plural<'a>(n: u64, pl: [&'a str; 3], en: [&'a str; 2], de: [&'a st
         Locale::En => en[usize::from(n != 1)],
         Locale::De => de[usize::from(n != 1)],
     }
+}
+#[test]
+fn forms_take_values_as_they_are() {
+    let form = "{actor} moved {target}.";
+    assert_eq!(
+        filled(form, &[("target", "{actor}"), ("actor", "Ola")]),
+        "Ola moved {actor}."
+    );
+    assert_eq!(filled("no parameters", &[]), "no parameters");
+    assert_eq!(filled("cut {short", &[]), "cut {short");
 }
 #[test]
 fn cardinal_forms() {
