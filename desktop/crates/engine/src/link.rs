@@ -66,10 +66,10 @@ impl Offer {
     }
 
     /// The app's end once the helper started.
-    pub(crate) fn accept(mut self) -> io::Result<Link> {
+    pub(crate) fn accept(self) -> io::Result<Link> {
         #[cfg(unix)]
         {
-            drop(self.theirs.take());
+            drop(self.theirs);
             Ok(Link {
                 reader: Box::new(self.ours.try_clone()?),
                 writer: Box::new(self.ours),

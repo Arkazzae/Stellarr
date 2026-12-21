@@ -513,6 +513,8 @@ unsafe extern "C" fn render_terminated(
 ) {
     // SAFETY: the reference is ours.
     let _browser = unsafe { Ref::adopt(browser) };
+    // Unsigned on Linux, signed on Windows.
+    #[allow(clippy::unnecessary_cast)]
     tell(FromHelper::Crashed {
         status: status as i32,
     });

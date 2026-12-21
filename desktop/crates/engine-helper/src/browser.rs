@@ -451,6 +451,8 @@ unsafe extern "C" fn console_message(
     // SAFETY: the reference is ours, strings lent.
     unsafe {
         let _browser = Ref::adopt(browser);
+        // Unsigned on Linux, signed on Windows.
+        #[allow(clippy::unnecessary_cast)]
         tell(FromHelper::Console {
             level: level as i32,
             source: cef::read(source),
