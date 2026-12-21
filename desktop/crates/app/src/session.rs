@@ -36,6 +36,37 @@ fn shown(unread: &[u32], open: usize) -> Vec<u32> {
     counts
 }
 
+/// A made server's name and description by its ID.
+type Made = (String, String, String);
+
+/// The made server whose invite screen waits for a switch to land on it: the
+/// one the create dialog has just made, or one a refused switch kept, while
+/// the switch goes to it. The web keeps the made server's ID the same way and
+/// forgets it once the session comes back anywhere else.
+fn created_for(
+    made: Option<(usize, String, String)>,
+    kept: Option<Made>,
+    servers: &[String],
+    i: usize,
+) -> Option<Made> {
+    let id = servers.get(i)?;
+    made.filter(|(at, ..)| *at == i)
+        .map(|(_, name, about)| (id.clone(), name, about))
+        .or(kept)
+        .filter(|(kept, ..)| kept == id)
+}
+
+/// The made server's name and description once the session lands on it. A
+/// session that comes back on the server it was on, after a reconnect or a
+/// new layout, leaves it waiting.
+fn landed(created: &mut Option<Made>, server: &str) -> Option<(String, String)> {
+    if created.as_ref().is_some_and(|(id, ..)| id == server) {
+        created.take().map(|(_, name, about)| (name, about))
+    } else {
+        None
+    }
+}
+
 /// Sends the older page the transcript asked for, or tells it the queue is full.
 fn older_page(chat: &mut ChatScene, client: Option<&Client>, ids: &[String]) {
     if let Some((i, token)) = chat.next_history_page()
@@ -144,8 +175,9 @@ pub struct Session {
     /// An event to open once the switch to its server lands: server id, event id.
     open_after: Option<(String, String)>,
     /// A server the create dialog just made: its ID, name and description.
-    /// The dialog comes back on it with its invite screen once it opens.
-    created_after: Option<(String, String, String)>,
+    /// The dialog comes back on it with its invite screen once it opens,
+    /// after a refused switch too, until a switch goes elsewhere.
+    created_after: Option<Made>,
     unread: Vec<u32>,
     // Last rendered message id vs last submitted receipt, per channel.
     latest: Vec<Option<String>>,
@@ -771,10 +803,13 @@ impl Session {
             }
             Action::Server(i) => {
                 // An event waits for its server's room; a refused switch drops it.
-                let created = chat
-                    .take_created_after_switch()
-                    .filter(|(server, ..)| *server == i)
-                    .and_then(|(_, name, about)| Some((self.servers.get(i)?.clone(), name, about)));
+                // A made server waits for the switch that lands on it.
+                self.created_after = created_for(
+                    chat.take_created_after_switch(),
+                    self.created_after.take(),
+                    &self.servers,
+                    i,
+                );
                 self.open_after = chat
                     .take_event_after_switch()
                     .filter(|(server, _)| *server == i)
@@ -795,7 +830,6 @@ impl Session {
                     leave(client, &self.ids, &self.latest, &mut self.read, self.open);
                     if client.command(Command::Server(self.servers[i].clone())) {
                         chat.leave_voice();
-                        self.created_after = created;
                         self.switching = true;
                         chat.status("Łączenie…");
                         return true;
@@ -949,6 +983,8 @@ impl Session {
 
     fn end(&mut self, reason: &'static str) {
         self.switching = false;
+        self.open_after = None;
+        self.created_after = None;
         self.notices = Default::default();
         self.me.clear();
         self.members.clear();
@@ -1168,11 +1204,7 @@ impl Session {
                 {
                     chat.open_event(event);
                 }
-                if let Some((_, name, about)) = self
-                    .created_after
-                    .take()
-                    .filter(|(id, ..)| *id == server.id)
-                {
+                if let Some((name, about)) = landed(&mut self.created_after, &server.id) {
                     chat.open_created_server(name, about);
                 }
                 self.chat = Some(chat);
@@ -1516,6 +1548,30 @@ impl Session {
             chat.finish_send(i, error);
         }
     }
+}
+
+#[test]
+fn a_made_server_waits_for_the_switch_that_lands_on_it() {
+    let servers = ["s1".to_string(), "s2".to_string()];
+    let made = || Some((1, "Klub".to_string(), "Gramy".to_string()));
+    let kept = created_for(made(), None, &servers, 1);
+    assert_eq!(kept, Some(("s2".into(), "Klub".into(), "Gramy".into())));
+    // A refused switch keeps it for the next switch to that server, and the
+    // session coming back where it is leaves it waiting.
+    assert_eq!(created_for(None, kept.clone(), &servers, 1), kept);
+    let mut armed = kept.clone();
+    assert_eq!(landed(&mut armed, "s1"), None);
+    assert_eq!(armed, kept);
+    assert_eq!(
+        landed(&mut armed, "s2"),
+        Some(("Klub".into(), "Gramy".into()))
+    );
+    assert_eq!(armed, None);
+    // A switch elsewhere forgets it, as does a dialog's server that is not
+    // the one switched to.
+    assert_eq!(created_for(None, kept, &servers, 0), None);
+    assert_eq!(created_for(made(), None, &servers, 0), None);
+    assert_eq!(created_for(made(), None, &servers, 5), None);
 }
 
 #[test]
