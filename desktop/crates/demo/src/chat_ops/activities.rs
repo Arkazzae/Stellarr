@@ -311,15 +311,11 @@ impl ChatScene {
             .activity
             .icons
             .get(&install.to_ascii_lowercase())
-            .and_then(|url| self.cached_picture(url));
-        if let Some((w, h, data)) = picture
-            && s.bitmap(
-                Rect::new(x, y, size, size),
-                w,
-                h,
-                &round_corners(w, h, data, 28),
-                false,
-            )
+            .and_then(|url| self.kept_picture(url));
+        // `.act-icon`: covered, its corners rounded by 0.28 of its side.
+        let radius = (size * 28 + 50) / 100;
+        if let Some(picture) = picture
+            && s.kept_cover(Rect::new(x, y, size, size), picture, radius)
         {
             return;
         }
@@ -328,9 +324,10 @@ impl ChatScene {
     /// A picture cropped to cover `r`, as the web's `object-fit: cover`.
     /// False when it has not arrived or did not fit this frame.
     pub(super) fn paint_cover(&self, s: &mut Surface, url: &str, r: Rect) -> bool {
-        let Some((w, h, data)) = self.cached_picture(url) else {
+        let Some(picture) = self.kept_picture(url) else {
             return false;
         };
+        let (w, h) = (picture.width, picture.height);
         let scale = (r.width as f32 / w as f32).max(r.height as f32 / h as f32);
         let (dw, dh) = (
             (w as f32 * scale).round().max(1.0) as u32,
@@ -342,38 +339,8 @@ impl ChatScene {
             dw,
             dh,
         );
-        s.with_clip(r, |s| s.bitmap(dest, w, h, data, false))
+        s.with_clip(r, |s| s.kept_bitmap(dest, picture, false))
     }
-}
-/// A copy of a picture with its corners cut round, the radius a share of
-/// its shorter side, so it holds at any size it is drawn at.
-pub(super) fn round_corners(w: u32, h: u32, data: &[u8], percent: u32) -> Vec<u8> {
-    let mut out = data.to_vec();
-    let r = (w.min(h) * percent / 100) as f32;
-    let (fw, fh) = (w as f32, h as f32);
-    for y in 0..h {
-        for x in 0..w {
-            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let cx = if px < r {
-                r
-            } else if px > fw - r {
-                fw - r
-            } else {
-                continue;
-            };
-            let cy = if py < r {
-                r
-            } else if py > fh - r {
-                fh - r
-            } else {
-                continue;
-            };
-            let cover = (r - ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() + 0.5).clamp(0.0, 1.0);
-            let a = &mut out[((y * w + x) * 4 + 3) as usize];
-            *a = (f32::from(*a) * cover) as u8;
-        }
-    }
-    out
 }
 /// What lies outside a quarter circle in a square corner of `side` pixels,
 /// as coverage: the top-left corner, or mirrored the top-right one.
