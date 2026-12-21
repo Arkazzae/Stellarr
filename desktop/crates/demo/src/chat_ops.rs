@@ -487,7 +487,6 @@ impl ChatScene {
                     votes += 1;
                     votes == n + 1
                 }
-                (Reaction(n), Op::React(_, emoji, _)) => emoji == &m.reactions[*n].emoji,
                 (CardAction(cards::Hit::Listen(n)), Op::Listen(_, file))
                 | (CardAction(cards::Hit::Download(n)), Op::Download(_, file)) => {
                     file == &m.attachments[*n].id
@@ -1658,30 +1657,6 @@ impl ChatScene {
             );
         });
     }
-    pub(super) fn thread_reactions<'a>(
-        &'a self,
-        m: &'a Wire,
-        area: Rect,
-    ) -> impl Iterator<Item = (usize, Rect)> + 'a {
-        let mut x = area.x;
-        m.reactions
-            .iter()
-            .enumerate()
-            .map(move |(n, r)| {
-                let glyph = if r.emoji == stellarr_client::HEART
-                    || self.images.emoji.contains_key(r.emoji.trim_matches(':'))
-                {
-                    18
-                } else {
-                    width(&r.emoji, 16)
-                };
-                let w = glyph + 18 + view::reaction_face().width(&r.count.to_string());
-                let rect = Rect::new(x, area.y, w, 22);
-                x += w as i32 + 6;
-                (n, rect)
-            })
-            .take_while(move |(_, r)| r.x < area.x + area.width as i32)
-    }
     pub(super) fn draw_extra(&self, s: &mut Surface, i: usize, x: i32, y: i32) {
         let row = &self.room().messages[i];
         let w = self.geometry.column().min(480);
@@ -1726,29 +1701,6 @@ impl ChatScene {
                     self.file_card(s, f, x, y, w);
                 }
                 y += cards::file_height(f, w) as i32;
-            }
-            if channel_index.is_none() {
-                for (n, rect) in self.thread_reactions(m, Rect { y, ..area }) {
-                    let r = &m.reactions[n];
-                    s.rounded(rect, 7, if r.mine { SOFT } else { OVER });
-                    let glyph = Rect::new(rect.x + 6, y + 2, 18, 18);
-                    if !images::draw_emoji(s, &self.images.emoji, &r.emoji, glyph) {
-                        if r.emoji == stellarr_client::HEART {
-                            stellarr_ui::icons::draw(s, "heart", glyph.x, glyph.y, 18, RED);
-                        } else {
-                            draw(s, glyph.x, y + 1, &r.emoji, 16, BODY);
-                        }
-                    }
-                    let count = r.count.to_string();
-                    let face = view::reaction_face();
-                    face.draw(
-                        s,
-                        rect.x + rect.width as i32 - face.width(&count) as i32 - 6,
-                        y + 3,
-                        &count,
-                        if r.mine { LILAC } else { BODY },
-                    );
-                }
             }
         })
     }

@@ -79,14 +79,25 @@ impl ChatScene {
         let Some(row) = self.room().messages.get(i) else {
             return;
         };
+        let chips = self.chip_rects(i).into_iter().map(|(c, r)| {
+            let hot = self.focus.hovered == Some(c);
+            (r, hot, self.focus.focused == Some(c))
+        });
+        self.paint_chips_of(s, row, chips)
+    }
+    /// `row`'s chips at their places, each with whether the pointer and
+    /// the keyboard are on it, in either transcript.
+    pub(crate) fn paint_chips_of(
+        &self,
+        s: &mut Surface,
+        row: &Row,
+        chips: impl Iterator<Item = (Rect, bool, bool)>,
+    ) {
         // `--line-subtle`, `--line-strong` and `--accent-quiet`.
         let subtle = self.role_tint(4, 26);
         let strong = shell::mix(self.rail_tone(LINE), self.rail_tone(INK), 46);
         let quiet = shell::mix(self.rail_tone(BRAND), Color::rgba(0, 0, 0, 255), 110);
-        for ((c, mut r), (emoji, count, mine)) in
-            self.chip_rects(i).into_iter().zip(row.reactions())
-        {
-            let hot = self.focus.hovered == Some(c);
+        for ((mut r, hot, ring), (emoji, count, mine)) in chips.zip(row.reactions()) {
             if hot {
                 r.y -= 1;
             }
@@ -99,7 +110,7 @@ impl ChatScene {
                 subtle
             };
             s.border(r, 12, 1, line);
-            if self.focus.focused == Some(c) {
+            if ring {
                 self.rail_ring(s, r, 12, 0, false);
             }
             let mut x = r.x + 9;

@@ -630,6 +630,7 @@ impl ChatScene {
                         draw(s, left, baseline, web!("message.edited"), 12, DIM)
                     }
                     self.draw_row_extra(s, row, None, t.extra(b, n));
+                    self.paint_thread_chips(s, b, t, n);
                 }
                 self.paint_thread_bars(s, b, t);
             });

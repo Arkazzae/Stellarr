@@ -8,7 +8,6 @@ pub(crate) enum Target {
     Text(inline::Hit),
     Card(usize),
     CardAction(cards::Hit),
-    Reaction(usize),
     /// The root's own text, which shows the root in the channel.
     Root,
     /// The toolbar hanging over the message.
@@ -16,20 +15,20 @@ pub(crate) enum Target {
 }
 
 impl Row {
-    fn thread_extra(&self, w: u32) -> u32 {
-        // The thread keeps its pin line and one reaction strip under the
-        // message's poll, previews and files.
+    /// Under the message's text: the thread's pin line, its poll, previews
+    /// and files at most 480 px wide, then the channel's reaction chips,
+    /// which wrap at the column.
+    fn thread_extra(&self, column: u32) -> u32 {
         self.wire().map_or(0, |m| {
-            24 * (u32::from(m.pinned_at.is_some()) + u32::from(!m.reactions.is_empty()))
-                + self.material_height(w)
-        })
+            24 * u32::from(m.pinned_at.is_some()) + self.material_height(column.min(480))
+        }) + self.chip_height(column)
     }
     pub(super) fn thread_height(&self, b: Rect, style: Type) -> u32 {
         let w = column(b);
         self.divider_inset()
             + 50
             + self.body_height(w, style)
-            + self.thread_extra(w.min(480))
+            + self.thread_extra(w)
             + 18 * u32::from(self.edited)
     }
 }
@@ -59,7 +58,7 @@ impl Reader {
     }
     pub(super) fn extra(&self, b: Rect, n: usize) -> Rect {
         let width = column(b).min(480);
-        let height = self.rows[n].thread_extra(width);
+        let height = self.rows[n].thread_extra(column(b));
         Rect::new(
             b.x + 68,
             self.at(b, n) + self.timeline.height(n) as i32 - height as i32 - 10,
@@ -153,6 +152,9 @@ impl ChatScene {
         }
         let t = self.panel.reader.as_ref()?;
         let n = t.row_at(b, y)?;
+        if let Some(k) = t.chips(b, n).iter().position(|r| r.contains(x, y)) {
+            return Some((n, Target::Entry(Part::Chip(k as u8))));
+        }
         let row = &t.rows[n];
         let m = row.wire()?;
         let top = t.at(b, n) + row.divider_inset() as i32 + 10;
@@ -227,9 +229,7 @@ impl ChatScene {
             }
             area.y += h;
         }
-        self.thread_reactions(m, area)
-            .find(|(_, r)| r.contains(x, y))
-            .and_then(|(i, _)| hit(Target::Reaction(i)))
+        None
     }
     pub(super) fn activate_thread_row(&mut self, n: usize, target: Target, b: Rect) {
         let Some(t) = &mut self.panel.reader else {
@@ -265,6 +265,15 @@ impl ChatScene {
                 self.clip_use(&m, i, part, Some(along))
             }
             Target::Entry(Part::Button(button)) => self.press_thread_button(n, button, b),
+            Target::Entry(Part::Chip(k)) => {
+                let emoji = row
+                    .reactions()
+                    .nth(usize::from(k))
+                    .map(|(e, ..)| e.to_owned());
+                if let Some(emoji) = emoji {
+                    self.toggle_thread_reaction(&m.id, &emoji)
+                }
+            }
             Target::Entry(Part::Bar) => {}
             Target::CardAction(cards::Hit::Image(i)) => {
                 let file = &m.attachments[i];

@@ -6,17 +6,32 @@ use super::*;
 use crate::transcript::{BarKey, Button, Source, bar_layout};
 
 /// What of a message's entry the pointer is on: one of its toolbar's
-/// buttons or the toolbar between them.
+/// buttons, the toolbar between them, or one of its reaction chips.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     Button(Button),
     Bar,
+    Chip(u8),
 }
 
 impl Reader {
     /// Message `n`'s ID.
     fn id(&self, n: usize) -> Option<&str> {
         self.rows.get(n)?.wire().map(|m| m.id.as_str())
+    }
+    /// Message `n`'s chips where they are drawn: at the foot of what is
+    /// under its text, wrapped at the column as in the channel.
+    pub(super) fn chips(&self, b: Rect, n: usize) -> Vec<Rect> {
+        let Some(row) = self.rows.get(n) else {
+            return vec![];
+        };
+        let area = self.extra(b, n);
+        let column = column(b);
+        let top = area.y + area.height as i32 - row.chip_height(column) as i32;
+        row.chip_layout(column)
+            .into_iter()
+            .map(|r| Rect::new(area.x + r.x, top + 6 + r.y, r.width, r.height))
+            .collect()
     }
     /// The row of message `id`.
     fn position(&self, id: &str) -> Option<usize> {
@@ -97,6 +112,9 @@ impl ChatScene {
             return None;
         }
         let n = t.row_at(b, y)?;
+        if let Some(k) = t.chips(b, n).iter().position(|r| r.contains(x, y)) {
+            return Some((n, Some(Part::Chip(k as u8))));
+        }
         t.entry(b, n).contains(x, y).then_some((n, None))
     }
     /// Whether the smiley on the toolbar over message `id` is under
@@ -143,6 +161,16 @@ impl ChatScene {
             // `--surface-hover` is the hover colour at 58 %.
             s.rounded(t.entry(b, n), 6, self.role_tint(10, 148));
         }
+    }
+    /// Message `n`'s reaction chips, the one under the pointer lifted.
+    pub(super) fn paint_thread_chips(&self, s: &mut Surface, b: Rect, t: &Reader, n: usize) {
+        let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
+        let chips = t
+            .chips(b, n)
+            .into_iter()
+            .enumerate()
+            .map(|(k, r)| (r, pointed == Some(Part::Chip(k as u8)), false));
+        self.paint_chips_of(s, &t.rows[n], chips)
     }
     /// The thread's toolbars: the one the pointer left goes out under the
     /// one it came to.

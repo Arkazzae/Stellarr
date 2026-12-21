@@ -798,22 +798,15 @@ fn detached_targets_follow_painted_geometry_and_current_permissions() {
             matches!(c.take_action(),Some(Action::Social(stellarr_client::social::Op::Profile(id,_))) if id.ends_with("02"))
         );
         c.event(Event::Key(Key::Escape), 0);
+        // A chip is a toggle whoever reads it, as the web's: the server
+        // decides who may react.
         c.composer_permissions(vec!["viewChannel".into()]);
-        let t = c.panel.reader.as_ref().unwrap();
-        let m = t.rows[1].wire().unwrap();
-        let (_, second) = c
-            .thread_reactions(
-                m,
-                Rect {
-                    y: file.y + 72,
-                    ..file
-                },
-            )
-            .nth(1)
-            .unwrap();
+        let second = c.panel.reader.as_ref().unwrap().chips(b, 1)[1];
         click(&mut c, second.x + 5, second.y + 4);
-        assert!(c.tools.is_open());
-        assert!(c.take_action().is_none());
+        assert!(
+            matches!(c.take_action(),Some(Action::Chat(0,Op::React(id,e,true))) if id=="1" && e=="👍")
+        );
+        assert!(!c.tools.is_open());
     }
 }
 
@@ -825,7 +818,7 @@ fn changes_cancel_row_clicks_and_stale_dialogs() {
     let b = c.thread_body();
     let t = c.panel.reader.as_ref().unwrap();
     let a = t.extra(b, 1);
-    c.event(Event::Move(a.x + 2, a.y + 76), 0);
+    c.event(Event::Move(a.x + 2, a.y + 82), 0);
     c.event(Event::Down, 0);
     c.thread_result(ResultView::Thread("0".into(), rich_rows(3)));
     c.event(Event::Up, 0);
