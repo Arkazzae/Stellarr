@@ -4,7 +4,7 @@ Na kanale tekstowym otwórz menu **+** obok pola wiadomości i wybierz **Aktywno
 
 ## Wybór aktywności
 
-Wybór wygląda jak w kliencie WWW. Po lewej są kategorie z liczbą aktywności, a od czterech aktywności także wyszukiwarka. Po prawej są karty z nazwą, autorem, opisem, liczbą graczy i kategorią. W oknie węższym niż 768 px kategorie stoją w rzędzie nad kartami, a każda karta zajmuje cały wiersz.
+Wybór wygląda jak w kliencie WWW. Po lewej są kategorie z liczbą aktywności, a od czterech aktywności także wyszukiwarka. Po prawej są karty z nazwą, autorem, opisem, liczbą graczy i kategorią. W oknie węższym niż 768 px kategorie stoją w jednym rzędzie nad kartami, który kółko myszy przesuwa w bok, a każda karta zajmuje cały wiersz.
 
 Kliknięcie karty od razu uruchamia aktywność. Na kanale głosowym uruchamia ją dla wszystkich na kanale, a w trybie dla mnie otwiera ją w oknie. Na kanale głosowym przycisk **Solo** na karcie otwiera aktywność tylko dla Ciebie. Gdy na kanale coś trwa, nad kartami jest wiersz **Trwa na kanale** z przyciskiem **Dołącz**. Zamiast przycisku pojawia się **Komplet**, gdy nie ma wolnych miejsc, albo powód, dla którego ta aktywność nie zadziała na komputerze. Ktoś, kto już jest w środku, nie traci miejsca przez komplet.
 

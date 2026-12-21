@@ -173,7 +173,13 @@ fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
             View::Catalogue(VOICE.into(), library(Some(live(QUIZ, &["a", "b"], "a")))),
         );
         let layout = c.picker_layout();
-        for (_, r) in layout.targets() {
+        // Only a category row too long for the screen goes past its edge.
+        let moves = layout.strip.is_some_and(|(_, most)| most > 0);
+        assert_eq!(moves, w == 320);
+        for (t, r) in layout.targets() {
+            if moves && matches!(t, picker::Target::Group(_)) {
+                continue;
+            }
             assert!(r.x >= 0 && r.x + r.width as i32 <= w as i32, "{w}: {r:?}");
         }
         shot(&c, &format!("picker-{w}"));
@@ -194,8 +200,10 @@ fn picker_lays_out_joins_in_one_click_and_refuses_undeclared_cards() {
         );
         let card = picker_target(&c, picker::Target::Card(1));
         if let Some(r) = card.filter(|r| r.y + 20 < layout.body.y + layout.body.height as i32) {
-            click(&mut c, r);
+            // Its top, which is on screen even when the rest is not.
+            click(&mut c, Rect::new(r.x, r.y, r.width, 20));
             assert!(c.take_action().is_none());
+            assert!(c.activity.picker.is_some());
         }
         // The running quiz is one click away.
         let join = picker_target(&c, picker::Target::Join).unwrap();
@@ -281,6 +289,34 @@ fn solo_pill_search_and_categories() {
     let group = picker_target(&c, picker::Target::Group(4)).unwrap();
     click(&mut c, group);
     assert_eq!(c.activity.picker.as_ref().unwrap().shown(), vec![0]);
+    // On a phone the categories are one row that moves sideways.
+    let mut c = scene(320);
+    c.open_activities(VOICE.into(), "Głośny".into());
+    c.take_action();
+    deliver(&mut c, View::Catalogue(VOICE.into(), library(None)));
+    let (row, most) = c.picker_layout().strip.unwrap();
+    assert!(most > 0);
+    let last = picker_target(&c, picker::Target::Group(5)).unwrap();
+    let first = picker_target(&c, picker::Target::Group(0)).unwrap();
+    assert_eq!((first.y, last.y), (row.y, row.y));
+    assert!(last.x >= row.x + row.width as i32);
+    // The wheel over the row brings it in.
+    c.event(Event::Move(row.x + 40, row.y + 20), 0);
+    c.event(Event::Scroll(10_000), 0);
+    assert_eq!(c.activity.picker.as_ref().unwrap().shift, most);
+    let last = picker_target(&c, picker::Target::Group(5)).unwrap();
+    assert!(last.x + last.width as i32 <= row.x + row.width as i32 - 12);
+    click(&mut c, last);
+    assert_eq!(c.activity.picker.as_ref().unwrap().group, 5);
+    shot(&c, "picker-categories-320");
+    // Tab to the first category moves the row back.
+    c.activity.picker.as_mut().unwrap().focus = Some(picker::Target::Search);
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(
+        c.activity.picker.as_ref().unwrap().focus,
+        Some(picker::Target::Group(0))
+    );
+    assert_eq!(c.activity.picker.as_ref().unwrap().shift, 0);
 }
 
 #[test]

@@ -194,7 +194,8 @@ pub(super) fn mark(s: &mut Surface, install: &str, name: &str, x: i32, y: i32, s
     draw(
         s,
         x + (size.saturating_sub(width(&text, f)) / 2) as i32,
-        y + (size as i32 - f as i32) / 2,
+        // The line box is four pixels taller than the font.
+        y + (size as i32 - f as i32 - 4) / 2,
         &text,
         f,
         LIGHT,

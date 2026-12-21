@@ -50,6 +50,8 @@ pub(super) struct Picker {
     preedit: String,
     pub(super) group: usize,
     pub(super) scroll: u32,
+    /// How far the row of categories is moved sideways on a narrow screen.
+    pub(super) shift: u32,
     pub(super) focus: Option<Target>,
     pressed: Option<Target>,
 }
@@ -67,6 +69,7 @@ impl Picker {
             preedit: String::new(),
             group: 0,
             scroll: 0,
+            shift: 0,
             focus: None,
             pressed: None,
         }
@@ -247,6 +250,9 @@ pub(super) struct Layout {
     close: Rect,
     search: Option<Rect>,
     groups: Vec<(usize, Rect)>,
+    /// The row the categories scroll in on a narrow screen, and how far
+    /// it can move.
+    pub(super) strip: Option<(Rect, u32)>,
     title: (i32, i32),
     hint: Vec<String>,
     hint_y: i32,
@@ -305,11 +311,15 @@ impl Layout {
         if !self.sheet.contains(x, y) {
             return Some(Target::Close);
         }
+        let shown = |t: &Target| match t {
+            Target::Group(_) => self.strip.is_none_or(|(r, _)| r.contains(x, y)),
+            t => !scrolled(t) || self.body.contains(x, y),
+        };
         // The Solo pill lies over its card.
         self.targets()
             .into_iter()
             .rev()
-            .find(|(t, r)| r.contains(x, y) && (!scrolled(t) || self.body.contains(x, y)))
+            .find(|(t, r)| r.contains(x, y) && shown(t))
             .map(|(t, _)| t)
     }
 }
@@ -336,6 +346,7 @@ impl ChatScene {
         let tabs = p.tabs();
         let mut groups = vec![];
         let mut search = None;
+        let mut strip = None;
         let nav;
         let close;
         let title;
@@ -355,19 +366,24 @@ impl ChatScene {
                 ));
                 y += 40;
             }
-            let mut x = sheet.x + 12;
-            let right = sheet.x + sheet.width as i32 - 12;
+            // One row of tabs, moved sideways when it does not fit.
+            let mut x = 0;
             for (i, key) in tabs.iter().enumerate() {
                 let count = entries.iter().filter(|e| Picker::in_group(e, key)).count();
                 let w = 24 + width(group_name(key), 14) + 8 + width(&count.to_string(), 12);
-                if x + w as i32 > right && x > sheet.x + 12 {
-                    x = sheet.x + 12;
-                    y += 42;
-                }
                 groups.push((i, Rect::new(x, y, w, 40)));
                 x += w as i32 + 2;
             }
             if !tabs.is_empty() {
+                let row = Rect::new(sheet.x, y, sheet.width, 40);
+                let room = sheet.width.saturating_sub(24);
+                let most = (x - 2).max(0) as u32;
+                let most = most.saturating_sub(room);
+                let shift = p.shift.min(most) as i32;
+                for (_, r) in &mut groups {
+                    r.x += sheet.x + 12 - shift;
+                }
+                strip = Some((row, most));
                 y += 40;
             }
             y += 8;
@@ -522,6 +538,7 @@ impl ChatScene {
             close,
             search,
             groups,
+            strip,
             title,
             hint,
             hint_y,
@@ -755,9 +772,14 @@ impl ChatScene {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave => self.pointer = None,
             Event::Blur => p.pressed = None,
-            Event::Scroll(d) => {
-                p.scroll = (i64::from(p.scroll) + d).clamp(0, layout.max_scroll() as i64) as u32
-            }
+            Event::Scroll(d) => match layout.strip {
+                Some((row, most)) if pointer.is_some_and(|(x, y)| row.contains(x, y)) => {
+                    p.shift = (i64::from(p.shift.min(most)) + d).clamp(0, i64::from(most)) as u32
+                }
+                _ => {
+                    p.scroll = (i64::from(p.scroll) + d).clamp(0, layout.max_scroll() as i64) as u32
+                }
+            },
             Event::Down => p.pressed = pointer.and_then(|xy| layout.hit(xy)),
             Event::Up => {
                 fire = p
@@ -951,25 +973,26 @@ impl ChatScene {
             );
         }
         s.rounded(l.sheet, radius, ROOM);
-        // The categories' column, deeper than the sheet.
-        s.with_clip(l.sheet, |s| {
-            if l.small {
-                s.fill(
-                    Rect::new(l.nav.x, l.nav.y + l.nav.height as i32, l.nav.width, 1),
-                    LINE,
-                );
-            } else {
+        // The categories' column, deeper than the sheet: rounded on the
+        // sheet's side only.
+        if l.small {
+            s.fill(
+                Rect::new(l.nav.x, l.nav.y + l.nav.height as i32, l.nav.width, 1),
+                LINE,
+            );
+        } else {
+            s.with_clip(l.nav, |s| {
                 s.rounded(
                     Rect::new(l.nav.x, l.nav.y, l.nav.width + radius, l.nav.height),
                     radius,
                     PANEL,
-                );
-                s.fill(
-                    Rect::new(l.nav.x + l.nav.width as i32, l.nav.y, 1, l.nav.height),
-                    LINE,
-                );
-            }
-        });
+                )
+            });
+            s.fill(
+                Rect::new(l.nav.x + l.nav.width as i32, l.nav.y, 1, l.nav.height),
+                LINE,
+            );
+        }
         let (tx, ty) = l.title;
         let title_end = if l.small {
             l.close.x - 8
@@ -1018,42 +1041,8 @@ impl ChatScene {
             let y = l.groups.first().map_or(0, |(_, r)| r.y) - 24;
             draw(s, l.nav.x + 22, y, web!("activities.categories"), 12, DIM);
         }
-        for (i, r) in &l.groups {
-            let key = tabs[*i];
-            let on = *i == p.group;
-            if on {
-                s.rounded(*r, 8, OVER)
-            } else if lit(Target::Group(*i)) {
-                s.rounded(*r, 8, FIELD)
-            }
-            if p.focus == Some(Target::Group(*i)) {
-                s.border(*r, 8, 2, BRAND)
-            }
-            let count = p
-                .entries()
-                .iter()
-                .filter(|e| Picker::in_group(e, key))
-                .count()
-                .to_string();
-            let cw = width(&count, 12);
-            view::label(
-                s,
-                r.x + 12,
-                r.y + (r.height as i32 - 18) / 2,
-                r.x + r.width as i32 - 20 - cw as i32,
-                group_name(key),
-                14,
-                if on { INK } else { BODY },
-            );
-            draw(
-                s,
-                r.x + r.width as i32 - 12 - cw as i32,
-                r.y + (r.height as i32 - 16) / 2,
-                &count,
-                12,
-                DIM,
-            );
-        }
+        let row = l.strip.map_or(l.sheet, |(r, _)| r);
+        s.with_clip(row, |s| self.paint_groups(s, p, &l, &lit));
         // The main column's head.
         let pad = if l.small { 16 } else { 32 };
         let mx = l.body.x + pad;
@@ -1089,6 +1078,45 @@ impl ChatScene {
                 ),
                 LINE,
             )
+        }
+    }
+    fn paint_groups(&self, s: &mut Surface, p: &Picker, l: &Layout, lit: &dyn Fn(Target) -> bool) {
+        let tabs = p.tabs();
+        for (i, r) in &l.groups {
+            let key = tabs[*i];
+            let on = *i == p.group;
+            if on {
+                s.rounded(*r, 8, OVER)
+            } else if lit(Target::Group(*i)) {
+                s.rounded(*r, 8, FIELD)
+            }
+            if p.focus == Some(Target::Group(*i)) {
+                s.border(*r, 8, 2, BRAND)
+            }
+            let count = p
+                .entries()
+                .iter()
+                .filter(|e| Picker::in_group(e, key))
+                .count()
+                .to_string();
+            let cw = width(&count, 12);
+            view::label(
+                s,
+                r.x + 12,
+                r.y + (r.height as i32 - 18) / 2,
+                r.x + r.width as i32 - 20 - cw as i32,
+                group_name(key),
+                14,
+                if on { INK } else { BODY },
+            );
+            draw(
+                s,
+                r.x + r.width as i32 - 12 - cw as i32,
+                r.y + (r.height as i32 - 16) / 2,
+                &count,
+                12,
+                DIM,
+            );
         }
     }
     fn paint_picker_body(
@@ -1340,7 +1368,7 @@ impl ChatScene {
         draw(
             s,
             art.x + (art.width.saturating_sub(width(&initials, 25)) / 2) as i32,
-            art.y + (art.height as i32 - 25) / 2,
+            art.y + (art.height as i32 - 29) / 2,
             &initials,
             25,
             if off { BODY } else { LIGHT },
@@ -1410,12 +1438,24 @@ impl ChatScene {
 fn pill_width(pill: Pill, label: &str) -> u32 {
     18 + width(label, 12) + if pill == Pill::Players { 18 } else { 0 }
 }
-/// Scroll the focused target into the body.
+/// Scroll the focused target into the body, or a category into its row.
 fn reveal(p: &mut Picker, l: &Layout) {
     let Some(f) = p.focus else { return };
     let Some((_, r)) = l.targets().into_iter().find(|(t, _)| *t == f) else {
         return;
     };
+    if let (Target::Group(_), Some((row, most))) = (f, l.strip) {
+        let (left, right) = (row.x + 12, row.x + row.width as i32 - 12);
+        let shift = p.shift.min(most) as i32;
+        p.shift = if r.x < left {
+            (shift - (left - r.x)).max(0) as u32
+        } else if r.x + r.width as i32 > right {
+            ((shift + r.x + r.width as i32 - right) as u32).min(most)
+        } else {
+            shift as u32
+        };
+        return;
+    }
     if !matches!(
         f,
         Target::Card(_)

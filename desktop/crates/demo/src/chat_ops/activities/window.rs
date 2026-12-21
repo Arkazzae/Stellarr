@@ -372,13 +372,23 @@ impl ChatScene {
             "{} für alle beenden?",
             s.handle.title
         );
-        let detail = tr_fmt!(
-            "Aktywność zamknie się u {} os. na kanale {}.",
-            "The activity closes for {} people in {}.",
-            "Die Aktivität endet für {} Personen in {}.",
-            s.presence.inside.max(1),
-            s.channel
-        );
+        let people = s.presence.inside.max(1);
+        let detail = if s.channel.is_empty() {
+            tr_fmt!(
+                "Aktywność zamknie się u {} os.",
+                "The activity closes for {} people.",
+                "Die Aktivität endet für {} Personen.",
+                people
+            )
+        } else {
+            tr_fmt!(
+                "Aktywność zamknie się u {} os. na kanale {}.",
+                "The activity closes for {} people in {}.",
+                "Die Aktivität endet für {} Personen in {}.",
+                people,
+                s.channel
+            )
+        };
         let lines = |text: &str, size| -> Vec<String> {
             wrap(text, size, w.saturating_sub(40))
                 .filter(|l| !l.is_empty())
@@ -865,6 +875,17 @@ impl ChatScene {
         s.with_clip(parts.content, |s| match &session.content {
             Content::Quiz(_) => self.paint_quiz(s, parts.content, session, &lit),
         });
+        // The dock goes under its own buttons.
+        if let Some(d) = parts.dock {
+            s.rounded(
+                Rect::new(d.x - 2, d.y + 2, d.width + 4, d.height + 8),
+                20,
+                Color::rgba(0, 0, 0, 90),
+            );
+            s.rounded(d, 18, OVER);
+            s.border(d, 18, 1, LINE);
+        }
+        let hover = if parts.dock.is_some() { SOFT } else { OVER };
         for (t, r) in &parts.targets {
             let name = match t {
                 Target::Minimize | Target::Hide => "minimize",
@@ -877,7 +898,7 @@ impl ChatScene {
             };
             let radius = if parts.bar.is_some() { 6 } else { 12 };
             if lit(*t) {
-                s.rounded(*r, radius, OVER)
+                s.rounded(*r, radius, hover)
             }
             let size = if r.width >= 40 { 18 } else { 16 };
             icon(
@@ -893,14 +914,7 @@ impl ChatScene {
         if let Some(foot) = parts.foot {
             self.paint_foot(s, foot, &parts, session, &lit);
         }
-        if let Some(d) = parts.dock {
-            s.rounded(
-                Rect::new(d.x - 2, d.y + 2, d.width + 4, d.height + 8),
-                20,
-                Color::rgba(0, 0, 0, 90),
-            );
-            s.rounded(d, 18, OVER);
-            s.border(d, 18, 1, LINE);
+        if parts.dock.is_some() {
             let r = parts
                 .targets
                 .iter()
