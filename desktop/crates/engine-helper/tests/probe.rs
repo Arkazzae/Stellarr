@@ -1,9 +1,9 @@
 //! What reaches an activity through the engine and what comes back: input,
 //! text and composition, cursors, sound, pointer lock, full screen,
-//! downloads, the clipboard, popups and codecs. The probe package
-//! (`tests/probe`) logs each finding to the console as `probe <what> <json>`;
-//! the test drives it and prints a report. Needs the engine pack,
-//! `STELLARR_API_BIN` and `sqlite3`.
+//! downloads, the clipboard, popups, codecs, the bridge seen from the frame
+//! and input at device scale 2. The probe package (`tests/probe`) logs each
+//! finding to the console as `probe <what> <json>`; the test drives it and
+//! prints a report. Needs the engine pack, `STELLARR_API_BIN` and `sqlite3`.
 #![cfg(target_os = "linux")]
 
 mod support;
@@ -128,6 +128,16 @@ fn what_reaches_an_activity_through_the_engine() {
     for what in ["codecs", "webgl2", "webgpu", "wasm", "scale"] {
         note(what, finding(&run, what).unwrap_or_default());
     }
+
+    // The bridge from inside the activity: answered by the network, not by the app.
+    for what in ["bridge", "bridge-worker"] {
+        note(
+            &format!("{what} from the frame"),
+            expect(&mut run, what, Duration::from_secs(5)).unwrap_or_default(),
+        );
+    }
+    run.idle(Duration::from_millis(500));
+    assert_eq!(run.calls("probe-bridge"), 0, "the frame reached the bridge");
 
     // Pointer: moves over the pad, the cursor the page asks for.
     for (x, y) in [(500, 200), (520, 210), (540, 220)] {
@@ -394,6 +404,74 @@ fn what_reaches_an_activity_through_the_engine() {
     if let Some(dir) = support::shots() {
         run.save(&dir.join("probe.ppm"));
     }
+
+    // Device scale 2 with the same layout: the page's own scale, where a
+    // move in physical pixels lands, and a click that changes the picture.
+    run.click(100, 500);
+    run.idle(Duration::from_millis(300));
+    run.send(ToHelper::Resize {
+        width: 1600,
+        height: 1200,
+        scale: 2.0,
+    });
+    let end = Instant::now() + Duration::from_secs(5);
+    while (finding(&run, "scale").as_deref() != Some("2") || run.picture.width != 1600)
+        && Instant::now() < end
+    {
+        run.idle(Duration::from_millis(50));
+    }
+    note(
+        "scale 2",
+        format!(
+            "page {:?}, picture {}x{}",
+            finding(&run, "scale"),
+            run.picture.width,
+            run.picture.height
+        ),
+    );
+    let seen = findings(&run).len();
+    for (x, y) in [(1060, 460), (1080, 480), (1100, 500)] {
+        run.send(ToHelper::Pointer {
+            x,
+            y,
+            event: Pointer::Move,
+            modifiers: 0,
+        });
+    }
+    let end = Instant::now() + Duration::from_secs(5);
+    let landed = loop {
+        let moves: Vec<String> = findings(&run)[seen..]
+            .iter()
+            .filter(|(w, _)| w == "pointermove")
+            .map(|(_, v)| v.clone())
+            .collect();
+        if moves.iter().any(|v| v == "[550,250]") || Instant::now() > end {
+            break moves;
+        }
+        run.idle(Duration::from_millis(50));
+    };
+    note("pointermove at scale 2", format!("{landed:?}"));
+    let before = run.pixel(1220, 620);
+    run.click(1220, 620);
+    let end = Instant::now() + Duration::from_secs(2);
+    while run.pixel(1220, 620) == before && Instant::now() < end {
+        run.idle(Duration::from_millis(20));
+    }
+    let changed = run.pixel(1220, 620) != before;
+    note(
+        "click at scale 2",
+        format!(
+            "{:?}, picture changed {changed}",
+            finding(&run, "click").unwrap_or_default()
+        ),
+    );
+    if let Some(dir) = support::shots() {
+        run.save(&dir.join("probe-2x.ppm"));
+    }
+    assert_eq!(finding(&run, "scale").as_deref(), Some("2"));
+    assert!(landed.iter().any(|v| v == "[550,250]"), "{landed:?}");
+    assert_eq!(finding(&run, "click").as_deref(), Some("[610,310,1]"));
+    assert!(changed, "the click at scale 2 left the picture as it was");
     assert!(
         run.said
             .iter()

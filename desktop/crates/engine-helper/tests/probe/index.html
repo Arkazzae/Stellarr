@@ -110,6 +110,27 @@
     catch (e) { log("nav", "error " + e.name + ": " + e.message); }
   };
   el("pick").addEventListener("change", () => log("pick", el("pick").value));
+
+  // A new device scale: report it and log the next moves again.
+  const watchScale = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => {
+    moves = 0;
+    log("scale", devicePixelRatio);
+    watchScale();
+  }, { once: true });
+  watchScale();
+
+  // The host page's bridge belongs to the helper: a call from this frame, or
+  // from a worker it starts, has to go to the network and never reach the app.
+  const bridge = new URL("/_stellarr/host/bridge", location.href).href;
+  fetch(bridge, { method: "POST", mode: "no-cors", body: '{"kind":"probe-bridge"}' })
+    .then(r => log("bridge", r.type + " " + r.status), e => log("bridge", "error " + e));
+  try {
+    const source = `fetch(${JSON.stringify(bridge)}, { method: "POST", mode: "no-cors", body: '{"kind":"probe-bridge-worker"}' })
+      .then(r => postMessage(r.type + " " + r.status), e => postMessage("error " + e));`;
+    const worker = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+    worker.onmessage = e => log("bridge-worker", e.data);
+    worker.onerror = e => { e.preventDefault(); log("bridge-worker", "error " + (e.message || "refused")); };
+  } catch (e) { log("bridge-worker", "error " + e.name + ": " + e.message); }
   log("ready", true);
 </script>
 </body>
