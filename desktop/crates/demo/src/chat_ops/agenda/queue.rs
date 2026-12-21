@@ -1498,6 +1498,11 @@ impl ChatScene {
         self.scheduled = Some(rows);
         self.waiting_changed(before);
     }
+    /// The scheduled list a conversation's bar opened: the one dialog that
+    /// lies over the conversations and takes their input.
+    pub(crate) fn conversation_list_open(&self) -> bool {
+        self.tools.is_open() && self.queue().is_some_and(|q| q.only.is_some())
+    }
     /// Opens one conversation's scheduled messages over its view, from the
     /// author's list the scene keeps; until that is read, the list is.
     pub(crate) fn open_conversation_scheduled(&mut self, id: String) {

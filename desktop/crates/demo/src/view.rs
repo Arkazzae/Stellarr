@@ -482,7 +482,7 @@ impl ChatScene {
         }
         if self.social.open {
             self.draw_social(s);
-            if self.tools.is_open() {
+            if self.conversation_list_open() {
                 self.draw_tools(s);
             }
             self.paint_voice_overlay(s);

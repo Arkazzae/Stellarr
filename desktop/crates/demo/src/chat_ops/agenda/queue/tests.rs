@@ -396,6 +396,66 @@ fn the_authors_list_is_read_once_then_after_each_change() {
     assert!(account(&c, true).is_some());
 }
 #[test]
+fn a_conversations_list_keeps_to_it_through_a_change() {
+    let to = |id: &str, conversation: &str| {
+        let mut r = row(id, TOMORROW);
+        r.target.kind = "conversation".into();
+        r.target.conversation_id = Some(conversation.into());
+        r.target.channel_id = None;
+        r.target.channel_index = None;
+        r
+    };
+    let all = || {
+        vec![
+            to("a", "dm"),
+            to("b", "dm"),
+            to("x", "other"),
+            row("c", TOMORROW),
+        ]
+    };
+    let ids = |c: &ChatScene| {
+        let q = c.queue().unwrap();
+        q.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
+    };
+    let mut c = sized(1280, 800);
+    c.take_scheduled(all());
+    // Opened from the author's list at hand: nothing is read.
+    c.open_conversation_scheduled("dm".into());
+    assert!(c.conversation_list_open());
+    assert!(c.take_action().is_none());
+    still(c.queue_mut().unwrap());
+    assert_eq!(ids(&c), ["a", "b"]);
+    press(&mut c, Spot::Delete(0));
+    press(&mut c, Spot::Confirm);
+    let (_, change) = managed(&mut c);
+    assert!(matches!(change, Change::Cancel));
+    changed(&mut c);
+    // The list asks for the author's list again and keeps to its place.
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(_, Op::Agenda(Request::AccountQueue)))
+    ));
+    let mut after = all();
+    after.remove(0);
+    c.chat_result(0, ResultView::Agenda(View::AccountQueue(after)));
+    assert_eq!(ids(&c), ["b"]);
+    assert!(c.conversation_list_open());
+    // Before the author's list is read, the dialog reads it.
+    let mut c = sized(1280, 800);
+    c.open_conversation_scheduled("dm".into());
+    assert!(c.queue().is_some_and(|q| q.loading));
+    assert!(matches!(
+        c.take_action(),
+        Some(Action::Chat(_, Op::Agenda(Request::AccountQueue)))
+    ));
+    c.chat_result(0, ResultView::Agenda(View::AccountQueue(all())));
+    assert_eq!(ids(&c), ["a", "b"]);
+    // Other dialogs are not this one.
+    c.tools = Default::default();
+    c.open_scheduled();
+    assert!(!c.conversation_list_open());
+}
+#[test]
 fn the_inbox_counts_and_lists_what_waits() {
     let mut c = sized(1280, 800);
     let channels = ["general".to_string()];

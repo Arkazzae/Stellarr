@@ -352,7 +352,7 @@ impl ChatScene {
             self.accessible_activity(tree);
         }
         // The scheduled list over a conversation covers it.
-        if self.social.open && !self.tools.is_open() {
+        if self.social.open && !self.conversation_list_open() {
             return self.accessible_social(tree);
         }
         if self.stage_panel()

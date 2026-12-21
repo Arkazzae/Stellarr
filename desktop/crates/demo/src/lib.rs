@@ -361,7 +361,7 @@ impl ChatScene {
         if self.social.open {
             // The scheduled list the bar over a conversation's field opens
             // lies over the conversation.
-            if self.tools.is_open() {
+            if self.conversation_list_open() {
                 self.tools_event(&event);
                 return true;
             }
