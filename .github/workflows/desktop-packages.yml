@@ -75,6 +75,27 @@ jobs:
         run: |
           cargo build --locked --profile ship -p stellarr-desktop --features windows-gui
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check the Windows executable needs no Visual C++ runtime
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        # desktop/.cargo/config.toml links the C runtime in. An import of
+        # vcruntime140.dll or msvcp140.dll would fail to start on a PC
+        # without the Visual C++ Redistributable.
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' |
+            Select-Object -First 1
+          if (-not $dumpbin) { throw 'dumpbin.exe was not found.' }
+          $dependents = & $dumpbin /nologo /dependents target/ship/stellarr-desktop.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dependents
+          # A listing without KERNEL32.dll is no listing of this executable.
+          if (-not ($dependents -match '(?i)^\s*kernel32\.dll\s*$')) {
+            throw 'dumpbin listed no imports to check.'
+          }
+          if ($dependents -match '(?i)\b(vcruntime|msvcp)[0-9_]*\.dll') {
+            throw 'The executable imports the Visual C++ runtime.'
+          }
       - name: Package and smoke-test the Linux AppImage
         if: runner.os == 'Linux'
         timeout-minutes: 10
