@@ -506,7 +506,7 @@ pub(super) async fn run(
                 if requested!=current.routes.scan && scan.is_none(){
                     scan=Some(tokio::task::spawn_blocking(devices::Choices::scan));
                 }
-                let mut changed=muted!=current.muted;
+                let mut changed=muted!=talk::Talk::signalled(&current);
                 for (i,next) in [current.capture.as_ref(),current.sharing.as_ref()].into_iter().enumerate(){
                     if old[i].as_ref().is_some_and(|p|next.is_none_or(|q|!Arc::ptr_eq(p,q))){
                         captures[i]=None;published[i]=false;changed=true;
@@ -527,7 +527,7 @@ pub(super) async fn run(
                     changed=true;
                 }
                 talk.follow(was_muted,&current,Instant::now());
-                muted=current.muted;
+                muted=talk::Talk::signalled(&current);
                 deaf=current.deaf;
                 link.deaf=deaf;
                 if !target.direct && let Some(id)=link.board.apply(&current.board,deaf){

@@ -87,8 +87,9 @@ fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
     ui.toggle_talk_mode();
     let epoch = target(&rx).routes.input_epoch;
     let (at, mut talk) = (Instant::now(), Talk::default());
-    // Nothing opens the microphone before the first press.
-    assert!(!Talk::microphone(&target(&rx)));
+    // Nothing opens the microphone before the first press, and the others
+    // see the seat muted.
+    assert!(!Talk::microphone(&target(&rx)) && Talk::signalled(&target(&rx)));
     ui.talk(true);
     let down = target(&rx);
     talk.follow(true, &down, at);
@@ -96,8 +97,9 @@ fn push_to_talk_keeps_the_microphone_open_behind_the_held_gate() {
     ui.talk(false);
     let up = target(&rx);
     talk.follow(false, &up, at);
-    // The microphone stays open; the gate stays open for the tail, then holds.
-    assert!(Talk::microphone(&up));
+    // The microphone stays open; the gate stays open for the tail, then
+    // holds. The others are told of no mute between presses.
+    assert!(Talk::microphone(&up) && !Talk::signalled(&up));
     assert_eq!(talk.hold(&up, at + TAIL / 2), Some(true));
     assert_eq!(talk.hold(&up, at + TAIL), Some(false));
     assert!(!talk.transmits(&up, at + TAIL));

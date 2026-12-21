@@ -35,6 +35,13 @@ impl Talk {
             .ptt
             .then(|| !t.muted || self.tail.is_some_and(|end| at < end))
     }
+    /// The mute the others are told of. In push to talk the web signals
+    /// nothing per press: once the key has opened the microphone the seat
+    /// shows unmuted between presses, and the others' rings show the voice
+    /// when it arrives.
+    pub fn signalled(t: &Target) -> bool {
+        t.deaf || (t.muted && !(t.routes.ptt && t.talk_open))
+    }
     /// Whether what the microphone hears goes out: unmuted, and in push to
     /// talk the key down or its tail running.
     pub fn transmits(&self, t: &Target, at: Instant) -> bool {
