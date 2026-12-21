@@ -31,6 +31,9 @@ enum Before {
     Fail,
     /// The message is stored and its answer cut short.
     Cut,
+    /// The message is stored, the other person signs in on a new device,
+    /// and the connection closes before the answer.
+    Lost,
 }
 
 /// The conversation as the server keeps it, answering as the real one does
@@ -270,6 +273,11 @@ impl Stand {
                     Some(Before::Cut) => {
                         self.post(&body);
                         return (1, Value::Null);
+                    }
+                    Some(Before::Lost) => {
+                        self.post(&body);
+                        self.add_device();
+                        return (0, Value::Null);
                     }
                     Some(Before::Theirs) => {
                         self.theirs();
@@ -576,6 +584,29 @@ async fn a_lost_answer_is_posted_again_twice_without_counting_a_round() {
     chat.before_messages(&[Before::HangUp; 3]);
     assert_eq!(chat.send("lost").await.unwrap_err(), NETWORK);
     assert_eq!(chat.messages().len(), 3);
+}
+
+#[tokio::test]
+async fn a_message_stored_before_its_answer_was_lost_comes_back_as_stored() {
+    // The retry goes under a newer epoch; the server answers it with the
+    // message it stored under the one before (`produced` in
+    // api/crates/server/src/direct/post.rs), which reads from the epoch
+    // kept for reading.
+    let mut chat = Chat::new(false).await;
+    let before = chat.current();
+    assert_eq!(chat.unlock("").await, Ok(true));
+    chat.before_messages(&[Before::Lost]);
+    let message = sent(chat.send("stored once").await, "stored once");
+    let posted = chat.messages();
+    assert_eq!(posted.len(), 2);
+    assert_eq!(posted[0]["clientMessageId"], posted[1]["clientMessageId"]);
+    assert_eq!(posted[0]["encrypted"]["epochId"], before);
+    assert_ne!(chat.current(), before);
+    assert_eq!(posted[1]["encrypted"]["epochId"], chat.current());
+    assert_eq!(chat.epochs().len(), 1);
+    assert_eq!(chat.stand.lock().unwrap().messages.len(), 1);
+    assert_eq!(message.encrypted.unwrap()["epochId"], before);
+    assert!(chat.vault.older.contains_key(before.as_str().unwrap()));
 }
 
 #[tokio::test]
