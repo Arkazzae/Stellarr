@@ -1,14 +1,19 @@
 //! What reaches an activity through the engine and what comes back: input,
 //! text and composition, cursors, sound, pointer lock, full screen,
-//! downloads, the clipboard, popups, codecs, the bridge seen from the frame
-//! and input at device scale 2. The probe package (`tests/probe`) logs each
-//! finding to the console as `probe <what> <json>`; the test drives it and
-//! prints a report. Needs the engine pack, `STELLARR_API_BIN` and `sqlite3`.
+//! downloads, the clipboard, popups, codecs, the bridge seen from the frame,
+//! the session's dock, shared files and GIFs answered by the app, input at
+//! device scale 2 and focus leaving the page. The probe package
+//! (`tests/probe`) logs each finding to the console as `probe <what> <json>`;
+//! the test drives it and prints a report. Needs the engine pack,
+//! `STELLARR_API_BIN` and `sqlite3`.
 #![cfg(target_os = "linux")]
 
 mod support;
 
+use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use stellarr_engine::wire::{Button, Key, KeyKind, Pointer, modifiers};
 use stellarr_engine::{FromHelper, Open, ToHelper};
@@ -83,6 +88,28 @@ fn type_char(run: &Run, character: char) {
     }));
 }
 
+/// Presses Tab (Shift+Tab with `back`) up to `times` times until focus
+/// leaves the page; how many it took.
+fn tab_out(run: &mut Run, back: bool, times: usize) -> Option<usize> {
+    let mods = if back { modifiers::SHIFT } else { 0 };
+    for pressed in 1..=times {
+        press(run, 0x09, 23, '\t', mods);
+        let left = run.wait(Duration::from_millis(400), |e| {
+            matches!(e, FromHelper::TakeFocus { .. })
+        });
+        if let Some(FromHelper::TakeFocus { next }) = left {
+            assert_eq!(next, !back, "focus left the wrong way");
+            return Some(pressed);
+        }
+    }
+    None
+}
+
+/// The bytes a base64 text holds.
+fn decoded_len(data: &str) -> usize {
+    data.len() / 4 * 3 - data.bytes().rev().take_while(|b| *b == b'=').count()
+}
+
 /// One line of the printed report.
 fn note(what: &str, value: String) {
     eprintln!("REPORT {what}: {value}");
@@ -106,8 +133,64 @@ fn what_reaches_an_activity_through_the_engine() {
     let install = instance.install(&package, "probe");
     let launch = instance.launch(&install);
     let mut run = Run::start("probe", false, &instance.switches()).unwrap();
-    let (host, relayed) = (&instance, launch.clone());
-    run.relay = Some(Box::new(move |body| host.relay(&relayed, body)));
+    // The app's part of the session: calls go to the instance; the dock,
+    // shared files and GIFs are answered here as the app would, and every
+    // request is noted with the frame it came for.
+    let seen: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
+    let (host, relayed, noted) = (&instance, launch.clone(), seen.clone());
+    let mut kept = String::new();
+    run.relay = Some(Box::new(move |body| {
+        let message: Value = serde_json::from_str(body).unwrap_or_default();
+        let kind = message["kind"].as_str().unwrap_or_default().to_owned();
+        let (what, frame) = match kind.as_str() {
+            "call" => (
+                format!(
+                    "call {}",
+                    message["input"]["op"].as_str().unwrap_or_default()
+                ),
+                &message["input"]["frame"],
+            ),
+            _ => (kind.clone(), &message["frame"]),
+        };
+        let frame = frame.as_str().unwrap_or_default().to_owned();
+        noted.borrow_mut().push((what, frame));
+        let answer = |value: Value| (true, value.to_string());
+        match kind.as_str() {
+            "shell" => answer(json!({})),
+            "filePut" => {
+                kept = message["data"].as_str().unwrap_or_default().to_owned();
+                answer(json!({
+                    "id": "probe-file",
+                    "name": message["name"],
+                    "type": message["type"],
+                    "size": decoded_len(&kept),
+                    "author": null,
+                    "createdAt": 0,
+                }))
+            }
+            "fileGet" => answer(json!({"type": "application/octet-stream", "data": kept})),
+            "gifSearch" => answer(json!({
+                "items": [{"id": "abc123", "alt": "kot", "width": 200, "height": 150, "url": "https://x.test/a.gif"}],
+                "offset": 0,
+                "total": 1,
+            })),
+            "gifLoad" if message["gif"] == "abc123" => answer(json!({
+                "type": "image/gif",
+                "width": 200,
+                "height": 150,
+                "alt": "kot",
+                "data": "R0lGODlhAQABAAAAACw=",
+            })),
+            "gifLoad" => (
+                false,
+                json!({"error": "No such GIF.", "status": 404, "code": "notFound"}).to_string(),
+            ),
+            _ => host.relay(&relayed, body),
+        }
+    }));
+    let downloads = run.dir.join("downloads");
+    let mut permissions = launch.permissions.clone();
+    permissions.extend(["storage.shared".into(), "media.gifs".into()]);
     run.send(ToHelper::Resize {
         width: 800,
         height: 600,
@@ -117,11 +200,14 @@ fn what_reaches_an_activity_through_the_engine() {
         origin: ORIGIN.into(),
         src: launch.src.clone(),
         title: "Probe".into(),
-        permissions: launch.permissions.clone(),
+        permissions,
         embed_hosts: vec![],
         locale: "pl".into(),
         volume: 1.0,
-        ..Default::default()
+        dock: true,
+        files: true,
+        gifs: true,
+        downloads: downloads.display().to_string(),
     }));
     expect(&mut run, "ready", Duration::from_secs(30))
         .unwrap_or_else(|| panic!("probe not ready: {:?}", run.said));
@@ -369,12 +455,30 @@ fn what_reaches_an_activity_through_the_engine() {
         ),
     );
 
-    // Download, clipboard, window.open, top navigation, a select list.
-    run.click(710, 40);
-    let download = run.wait(Duration::from_secs(5), |e| {
-        matches!(e, FromHelper::Download { .. })
-    });
-    note("download message", format!("{download:?}"));
+    // Download, twice: saved in the app's folder, the second beside the
+    // first. Then the clipboard, window.open, top navigation, a select list.
+    let mut saved = Vec::new();
+    for _ in 0..2 {
+        run.click(710, 40);
+        let download = run.wait(Duration::from_secs(5), |e| {
+            matches!(e, FromHelper::Download { .. })
+        });
+        note("download message", format!("{download:?}"));
+        let done = run.wait(Duration::from_secs(10), |e| {
+            matches!(e, FromHelper::Downloaded { .. })
+        });
+        note("downloaded", format!("{done:?}"));
+        if let Some(FromHelper::Downloaded { name, path }) = done {
+            saved.push((name, path));
+        }
+    }
+    let files: Vec<String> = std::fs::read_dir(&downloads)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    note("download folder", format!("{files:?}"));
     run.click(110, 100);
     run.idle(Duration::from_secs(1));
     run.click(310, 100);
@@ -405,6 +509,84 @@ fn what_reaches_an_activity_through_the_engine() {
     if let Some(dir) = support::shots() {
         run.save(&dir.join("probe.ppm"));
     }
+    assert_eq!(
+        saved
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["probe.txt", "probe (2).txt"]
+    );
+    for (name, path) in &saved {
+        assert_eq!(Path::new(path), downloads.join(name));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "probe");
+    }
+
+    // The session, answered by the app through the host page: the dock, a
+    // 16 MiB shared file there and back, and GIFs. A click on the page's
+    // empty part closes the select list first.
+    run.click(100, 500);
+    run.idle(Duration::from_millis(300));
+    run.click(310, 420);
+    let session = |run: &mut Run, what: &str, seconds: u64| {
+        let value = expect(run, what, Duration::from_secs(seconds)).unwrap_or_default();
+        note(what, value.clone());
+        value
+    };
+    let opened = session(&mut run, "session-open", 15);
+    let shell = session(&mut run, "session-shell", 10);
+    run.send(ToHelper::Push {
+        body: r#"{"shell":{"dock":{"fullscreen":true,"visible":true,"held":true,"height":48}}}"#
+            .into(),
+    });
+    let dock = session(&mut run, "session-dock", 10);
+    let started = Instant::now();
+    let put = session(&mut run, "session-put", 60);
+    let got = session(&mut run, "session-get", 60);
+    note("16 MiB there and back", format!("{:?}", started.elapsed()));
+    let gifs = session(&mut run, "session-gifs", 10);
+    let gif = session(&mut run, "session-gif", 10);
+    let refused = session(&mut run, "session-gif-refused", 10);
+    let seen = seen.borrow().clone();
+    note("bridge requests", format!("{seen:?}"));
+    let opened: Value = serde_json::from_str(&opened).unwrap_or_default();
+    assert_eq!(
+        opened["shell"],
+        json!({"dock": {"fullscreen": false, "visible": false, "held": false, "height": 0}})
+    );
+    assert_eq!(opened["storageFiles"], json!(true));
+    assert_eq!(shell, "{}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&dock).unwrap_or_default(),
+        json!({"fullscreen": true, "visible": true, "held": true, "height": 48})
+    );
+    let put: Value = serde_json::from_str(&put).unwrap_or_default();
+    assert_eq!(put["size"], json!(16 << 20), "{put}");
+    let got: Value = serde_json::from_str(&got).unwrap_or_default();
+    assert_eq!(got["size"], json!(16 << 20), "{got}");
+    assert_eq!(got["same"], json!(true), "{got}");
+    let gifs: Value = serde_json::from_str(&gifs).unwrap_or_default();
+    assert_eq!(
+        gifs,
+        json!({"items": [{"id": "abc123", "alt": "kot", "width": 200, "height": 150}], "offset": 0, "total": 1})
+    );
+    let gif: Value = serde_json::from_str(&gif).unwrap_or_default();
+    assert_eq!(
+        gif,
+        json!({"type": "image/gif", "bytes": 14, "width": 200, "alt": "kot"})
+    );
+    let refused: Value = serde_json::from_str(&refused).unwrap_or_default();
+    assert_eq!(refused["code"], json!("notFound"), "{refused}");
+    // Shared files go for the frame whose calls carry the same id.
+    let frame_of = |what: &str| {
+        seen.iter()
+            .find(|(w, _)| w == what)
+            .map(|(_, f)| f.clone())
+            .unwrap_or_default()
+    };
+    let frame = frame_of("call open");
+    assert!(!frame.is_empty(), "{seen:?}");
+    assert_eq!(frame_of("filePut"), frame);
+    assert_eq!(frame_of("fileGet"), frame);
 
     // Device scale 2 with the same layout: the page's own scale, where a
     // move in physical pixels lands, and a click that changes the picture.
@@ -478,5 +660,27 @@ fn what_reaches_an_activity_through_the_engine() {
             .iter()
             .any(|e| matches!(e, FromHelper::Download { name, .. } if name == "probe.txt")),
         "no download reported"
+    );
+
+    // Last, since focus leaves the page: Tab from the text field past the
+    // page's last control, then Shift+Tab past its first.
+    run.click(400, 320);
+    run.idle(Duration::from_millis(200));
+    let forward = tab_out(&mut run, false, 10);
+    note(
+        "take focus forward",
+        format!("after {forward:?} Tab presses"),
+    );
+    run.click(400, 320);
+    run.idle(Duration::from_millis(200));
+    let back = tab_out(&mut run, true, 20);
+    note(
+        "take focus back",
+        format!("after {back:?} Shift+Tab presses"),
+    );
+    assert!(forward.is_some(), "Tab never moved focus out of the page");
+    assert!(
+        back.is_some(),
+        "Shift+Tab never moved focus out of the page"
     );
 }

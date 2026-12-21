@@ -21,6 +21,7 @@
 <select class="c" id="pick" style="left:620px;top:80px"><option>one</option><option>two</option></select>
 <input class="c" id="text" style="left:20px;top:140px;width:360px" autocomplete="off">
 <div class="c" id="pad"></div>
+<button class="c" id="session" style="left:220px;top:400px">session</button>
 <script>
   // Every finding goes to the console as one line: "probe <what> <json>".
   const log = (what, value = "") => console.log("probe " + what + " " + JSON.stringify(value));
@@ -131,6 +132,50 @@
     worker.onmessage = e => log("bridge-worker", e.data);
     worker.onerror = e => { e.preventDefault(); log("bridge-worker", "error " + (e.message || "refused")); };
   } catch (e) { log("bridge-worker", "error " + e.name + ": " + e.message); }
+  // The session as the SDK opens it: a port for calls (the dock among them)
+  // and one for media (shared files, GIFs), both answered by the app through
+  // the host page.
+  const nonce = new URLSearchParams(location.hash.slice(1)).get("stellarr");
+  const calls = new MessageChannel(), media = new MessageChannel();
+  parent.postMessage({ type: "stellarr:dev-connect:v1", nonce }, "*", [calls.port2]);
+  parent.postMessage({ type: "stellarr:media:v1", nonce }, "*", [media.port2]);
+  const waiting = new Map();
+  let asked = 0;
+  const ask = (port, message) => new Promise(resolve => {
+    const id = ++asked;
+    waiting.set(id, resolve);
+    port.postMessage({ ...message, id });
+  });
+  const answered = data => {
+    waiting.get(data?.id)?.(data);
+    waiting.delete(data?.id);
+  };
+  calls.port1.onmessage = ({ data }) => data?.shell ? log("session-dock", data.shell.dock) : answered(data);
+  media.port1.onmessage = ({ data }) => { if (data?.op === "reply") answered(data); };
+  const outcome = reply => reply.value ?? { error: reply.error ?? null, code: reply.code ?? null };
+  el("session").onclick = async () => {
+    const opened = await ask(calls.port1, { input: { op: "open", initialState: {} } });
+    log("session-open", { shell: opened.value?.shell ?? null, storageFiles: opened.value?.storageFiles ?? null,
+      error: opened.error ?? null, status: opened.status ?? null });
+    log("session-shell", outcome(await ask(calls.port1, { input: { op: "shell", dock: "hold" } })));
+    const size = 16 * 1024 * 1024;
+    const bytes = new Uint8Array(size);
+    for (let i = 0; i < size; i++) bytes[i] = (i * 31 + (i >> 9)) & 255;
+    const put = await ask(media.port1, { op: "filePut", scope: "instance", blob: new Blob([bytes]), name: "big.bin", type: "application/octet-stream" });
+    log("session-put", put.value?.file ?? outcome(put));
+    const got = await ask(media.port1, { op: "fileGet", scope: "instance", file: put.value?.file?.id ?? "none" });
+    if (got.value?.blob) {
+      const back = new Uint8Array(await got.value.blob.arrayBuffer());
+      let same = back.length === size;
+      for (let i = 0; same && i < size; i++) same = back[i] === bytes[i];
+      log("session-get", { size: back.length, type: got.value.blob.type, same });
+    } else log("session-get", outcome(got));
+    log("session-gifs", outcome(await ask(media.port1, { op: "gifSearch", query: "kot", offset: 0, limit: 2 })));
+    const gif = await ask(media.port1, { op: "gifLoad", gif: "abc123", size: "preview" });
+    log("session-gif", gif.value ? { type: gif.value.type, bytes: gif.value.bytes.byteLength, width: gif.value.width, alt: gif.value.alt } : outcome(gif));
+    log("session-gif-refused", outcome(await ask(media.port1, { op: "gifLoad", gif: "missing", size: "full" })));
+  };
+
   log("ready", true);
 </script>
 </body>
