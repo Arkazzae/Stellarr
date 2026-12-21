@@ -378,7 +378,9 @@ impl ChatScene {
             .and_then(|i| self.rooms[index].messages.get(i))
             .and_then(|row| row.remote.as_ref())
             .map(|m| m.id.clone());
-        let (last, near) = (self.last_id(), self.at_bottom());
+        // Only a reader away from the end can miss what arrives.
+        let near = self.at_bottom();
+        let last = if near { None } else { self.last_id() };
         self.merge_rows(index, rows);
         self.settle_reading(last, near);
         self.retain_gallery();
