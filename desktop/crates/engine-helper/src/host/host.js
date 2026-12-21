@@ -61,6 +61,11 @@ try {
   console.error("media host: " + (error?.message ?? error));
 }
 
+// The call dock over a full-screen activity, which the app draws and tells
+// this page about.
+const offersDock = config.dock === true;
+let dock = { fullscreen: false, visible: false, held: false, height: 0 };
+
 let connected;
 function bind(event) {
   if (event.source !== frame.contentWindow || event.origin !== "null" || !event.ports[0]) return;
@@ -72,7 +77,14 @@ function bind(event) {
     if (!data || !Number.isSafeInteger(data.id) || !data.input) return;
     const op = data.input.op;
     try {
-      if (op === "shell") throw Object.assign(new Error("Unknown session operation."), { status: 400 });
+      if (op === "shell") {
+        const asked = data.input.dock;
+        if (!offersDock || !["hold", "release", "peek"].includes(asked)) {
+          throw Object.assign(new Error("Unknown session operation."), { status: 400 });
+        }
+        port.postMessage({ id: data.id, value: await bridge({ kind: "shell", dock: asked }) });
+        return;
+      }
       const value = await bridge({ kind: "call", input: { ...data.input, frame: id } });
       if (op === "open" || op === "read") {
         value.locale = config.locale;
@@ -86,6 +98,7 @@ function bind(event) {
         value.volume = volume;
         value.embedHosts = embedHosts.filter(host => "https://" + host !== location.origin);
         value.hostedEmbeds = true;
+        if (offersDock) value.shell = { dock };
       }
       port.postMessage({ id: data.id, value });
     } catch (error) {
@@ -97,13 +110,20 @@ function bind(event) {
 }
 window.addEventListener("message", bind);
 
-// What the app pushes: room updates for the frame and the listener's volume.
+// What the app pushes: room updates for the frame, the listener's volume and
+// the dock's state.
 window.__stellarrHost = {
   deliver(message) {
     if (message?.update && connected) connected.postMessage({ update: message.update });
     if (Number.isFinite(message?.volume)) {
       volume = Math.min(1, Math.max(0, message.volume));
       media?.setVolume(volume);
+    }
+    const next = message?.shell?.dock;
+    if (offersDock && next && typeof next === "object") {
+      dock = { fullscreen: next.fullscreen === true, visible: next.visible === true, held: next.held === true,
+        height: Number.isFinite(next.height) ? Math.max(0, next.height) : 0 };
+      connected?.postMessage({ shell: { dock } });
     }
   },
 };

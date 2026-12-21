@@ -97,6 +97,7 @@ fn hello() -> serde_json::Value {
         "embedHosts": open.embed_hosts,
         "locale": open.locale,
         "volume": open.volume,
+        "dock": open.dock,
     })
 }
 
