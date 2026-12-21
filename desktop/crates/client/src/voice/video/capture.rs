@@ -174,6 +174,9 @@ struct Shared {
     /// The generation of each layer's encoder; packets of an older one are
     /// dropped.
     live: [AtomicU64; 2],
+    /// Pictures handed to each layer's encoder, which may still skip some
+    /// when it falls behind.
+    handed: [AtomicU64; 2],
 }
 impl Shared {
     fn fail(&self, error: &'static str) {
@@ -645,25 +648,17 @@ impl Job {
                     encoders[i] = Some(encoder);
                 }
                 let Some(e) = &mut encoders[i] else { continue };
-                let fps = limit
-                    .max_fps
-                    .map_or(profile.fps, |f| f.min(profile.fps))
-                    .max(1);
-                // A picture a little early still counts, so a source at the
-                // rate is not halved by jitter, and a faster one is thinned
-                // to the rate on average.
-                let gap = Duration::from_secs(1) / fps;
-                let early = gap / 4;
-                if at + early < e.due {
+                let fps = limit.max_fps.map_or(profile.fps, |f| f.min(profile.fps));
+                if !admit(&mut e.due, at, fps) {
                     continue;
                 }
-                e.due = (e.due + gap).max(at + gap - early);
                 let key = e.key && e.last_key.is_none_or(|t| t.elapsed() >= KEY_GAP);
                 if key {
                     e.key = false;
                     e.last_key = Some(at);
                 }
                 e.slot.put(tick | u64::from(key), data.clone());
+                self.shared.handed[i].fetch_add(1, Ordering::Relaxed);
             }
         }
     }
@@ -840,6 +835,20 @@ impl Job {
             self.permit.retire(e.id);
         }
     }
+}
+
+/// Whether a picture captured `at` goes to a layer sent at `fps`, moving
+/// `due` on when it does. A picture a little early still counts, so a
+/// source at the rate is not halved by jitter, and a faster one is thinned
+/// to the rate on average.
+fn admit(due: &mut Instant, at: Instant, fps: u32) -> bool {
+    let gap = Duration::from_secs(1) / fps.max(1);
+    let early = gap / 4;
+    if at + early < *due {
+        return false;
+    }
+    *due = (*due + gap).max(at + gap - early);
+    true
 }
 
 /// An I420 picture as RGBA fitted in the middle of 960 by 540 on black,
@@ -1123,6 +1132,32 @@ mod tests {
     }
 
     #[test]
+    fn the_pump_keeps_a_layers_rate_through_jitter() {
+        // Pictures at `rate` a second for ten seconds, each up to 7 ms
+        // early or late, and how many a layer at `fps` takes.
+        let taken = |rate: u32, fps: u32| {
+            let start = Instant::now() + Duration::from_secs(1);
+            let mut due = start;
+            let gap = Duration::from_secs(1) / rate;
+            (0..rate * 10)
+                .filter(|&n| {
+                    let at = start + gap * n + Duration::from_millis(7);
+                    let at = at - Duration::from_millis([0, 13, 4, 10, 1][n as usize % 5]);
+                    admit(&mut due, at, fps)
+                })
+                .count()
+        };
+        // A source at the layer's rate keeps every picture.
+        assert_eq!(taken(30, 30), 300);
+        assert_eq!(taken(15, 15), 150);
+        // A faster source is thinned to the rate.
+        assert!((147..=151).contains(&taken(30, 15)), "{}", taken(30, 15));
+        assert!((295..=301).contains(&taken(60, 30)), "{}", taken(60, 30));
+        // A slower one keeps all it gives.
+        assert_eq!(taken(24, 30), 240);
+    }
+
+    #[test]
     fn ivf_records_come_back_with_their_ticks() {
         let mut ivf = Vec::new();
         ivf.extend(b"DKIF\0\0\x20\0VP80\x40\x01\xb4\0");
@@ -1208,7 +1243,7 @@ mod tests {
             let data = frames.next().unwrap();
             let n = got.len() as u64;
             let tick = (started.elapsed().as_micros() as u64 * 2) & !1;
-            let key = n == 30 && asked.is_none();
+            let key = n >= 30 && asked.is_none();
             if key {
                 asked = Some(tick / 2);
             }
@@ -1222,7 +1257,13 @@ mod tests {
         // tick would key every picture or none.
         let keys: Vec<u64> = got.iter().filter(|e| e.keyframe).map(|e| e.at_us).collect();
         assert_eq!(keys.len(), 2, "{keys:?}");
-        assert_eq!(Some(keys[1]), asked);
+        // The slot keeps only the newest picture, and a marked one that is
+        // replaced before the encoder takes it hands its mark on. So the
+        // key is the first picture encoded at or after the ask: the one
+        // asked for, or under load a later one, never an earlier one.
+        let asked = asked.unwrap();
+        let next = got.iter().map(|e| e.at_us).find(|&at| at >= asked);
+        assert_eq!(Some(keys[1]), next, "asked at {asked}");
         assert!(got.windows(2).all(|w| w[0].at_us < w[1].at_us));
         // VP8's keyframe header carries the size.
         let key = &got[0].data;
@@ -1300,11 +1341,25 @@ mod tests {
             let last = seen.last().unwrap().at_us;
             assert!(last <= now && now - last < 1_500_000, "{last} µs at {now}");
         };
-        // Two seconds of both layers.
+        // Three seconds of both layers, and the rate the source kept after
+        // the first second, past FFmpeg's initial burst under -re.
+        let shared = capture.shared.clone();
+        let counts = || {
+            let handed = shared.handed[Layer::Main.index()].load(Ordering::Relaxed);
+            (shared.pictures.load(Ordering::Relaxed), handed)
+        };
         let started = Instant::now();
+        let mut mark = None;
         let seen = follow(&mut capture, Duration::from_secs(20), |_| {
+            if mark.is_none() && started.elapsed() > Duration::from_secs(1) {
+                mark = Some((Instant::now(), counts()));
+            }
             started.elapsed() > Duration::from_secs(3)
         });
+        let (at, from) = mark.unwrap();
+        let (span, to) = (at.elapsed().as_secs_f64(), counts());
+        let source = (to.0 - from.0) as f64 / span;
+        let handed = (to.1 - from.1) as f64 / span;
         timed(&seen);
         let main: Vec<&Encoded> = seen.iter().filter(|e| e.layer == Layer::Main).collect();
         let thumb: Vec<&Encoded> = seen.iter().filter(|e| e.layer == Layer::Thumb).collect();
@@ -1319,21 +1374,32 @@ mod tests {
             let span = (l[l.len() - 1].at_us - l[0].at_us) as f64 / 1e6;
             (l.len() - 1) as f64 / span
         };
-        assert!((26. ..34.).contains(&rate(&main)), "main {}", rate(&main));
-        assert!(
-            (12. ..17.).contains(&rate(&thumb)),
-            "thumb {}",
+        let rates = format!(
+            "main {:.1} of {handed:.1} handed, thumb {:.1}, source {source:.1} fps",
+            rate(&main),
             rate(&thumb)
         );
+        // The pump hands the main layer every picture of this source; a
+        // gate that thinned it would hand about half.
+        // the_pump_keeps_a_layers_rate_through_jitter checks the gate
+        // exactly. What the encoder sends of them depends on the machine:
+        // starved of the processor it skips pictures, as it should, down
+        // to 10 of 30 a second on four cores shared with a build. So the
+        // sent rate is held only to what it was handed and to moving at
+        // all, and the thumb, cheap to encode, to its 15.
+        assert!(handed > source * 0.85 && handed < source * 1.05, "{rates}");
+        assert!(
+            rate(&main) > 5. && rate(&main) < handed * 1.05 + 1.,
+            "{rates}"
+        );
+        assert!((12. ..17.).contains(&rate(&thumb)), "{rates}");
         let bits = |l: &[&Encoded]| {
             let span = (l[l.len() - 1].at_us - l[0].at_us) as f64 / 1e6;
             l.iter().map(|e| e.data.len() * 8).sum::<usize>() as f64 / span
         };
         eprintln!(
-            "main {:.1} fps {:.0} kb/s, thumb {:.1} fps {:.0} kb/s",
-            rate(&main),
+            "{rates}; main {:.0} kb/s, thumb {:.0} kb/s",
             bits(&main) / 1e3,
-            rate(&thumb),
             bits(&thumb) / 1e3
         );
         assert!(bits(&main) < 1.5e6 * 1.5, "main {}", bits(&main));
