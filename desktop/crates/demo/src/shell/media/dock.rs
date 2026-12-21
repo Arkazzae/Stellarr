@@ -32,6 +32,8 @@ pub(crate) enum Call {
     Pop,
     /// One of the problem notice's buttons.
     Fix(super::problem::Fix),
+    /// The web's invite button, first at the bar's right end.
+    Invite,
 }
 const HANG: Color = rgb(171, 48, 62);
 const WARN: Color = rgb(232, 179, 76);
@@ -72,6 +74,7 @@ impl Call {
             Call::Footer => web!("voiceBar.moreSoundSettings"),
             Call::Pop => "",
             Call::Fix(f) => v.problem.as_ref().map_or("", |p| f.label(p, false)),
+            Call::Invite => web!("voiceBar.inviteChannel"),
         }
     }
 }
@@ -302,6 +305,7 @@ impl ChatScene {
                 }
                 Call::Menu(_) => return,
                 Call::Footer | Call::More(_) => return self.menu_action(open, c),
+                Call::Invite => return self.invite_from_call(),
                 _ => {}
             }
         }
@@ -314,7 +318,12 @@ impl ChatScene {
                 v.choose(index, value);
                 v.save_choices()
             }
-            Call::Menu(_) | Call::More(_) | Call::Footer | Call::Pop | Call::Fix(_) => {}
+            Call::Menu(_)
+            | Call::More(_)
+            | Call::Footer
+            | Call::Pop
+            | Call::Fix(_)
+            | Call::Invite => {}
             Call::Hang => self.leave_voice(),
             Call::Status => {
                 if self.activity_away().is_some() {

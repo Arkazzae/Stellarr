@@ -1333,6 +1333,8 @@ macro_rules! web {
     ("voiceBar.disconnect") => { tr!("Rozłącz", "Disconnect", "Verbindung trennen") };
     ("voiceBar.fullscreen") => { tr!("Pełny ekran", "Fullscreen", "Vollbild") };
     ("voiceBar.fullscreenExit") => { tr!("Wyjdź z pełnego ekranu (Esc)", "Exit fullscreen (Esc)", "Vollbild beenden (Esc)") };
+    ("voiceBar.inviteChannel") => { tr!("Zaproś na kanał", "Invite to channel", "In den Kanal einladen") };
+    ("voiceBar.invitePerson") => { tr!("Zaproś osobę", "Invite a person", "Person einladen") };
     ("voiceBar.leaveFullscreen") => { tr!("Opuść pełny ekran", "Leave fullscreen", "Vollbild beenden") };
     ("voiceBar.lessOften") => { tr!("Rzadziej używane podczas połączenia", "Used less often during a call", "Weniger häufig während eines Anrufs verwendet") };
     ("voiceBar.micDrawerTitle") => { tr!("Mikrofon", "Microphone", "Mikrofon") };

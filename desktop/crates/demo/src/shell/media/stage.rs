@@ -213,12 +213,12 @@ impl ChatScene {
             if hot {
                 hint = title.into()
             }
-            // The bar and the activity paint theirs.
-            if bar::bar_control(c) || matches!(c, Act(_)) {
+            if matches!(c, Cinema | FullStage | PopOut | Control::Call(Call::Invite)) {
+                self.paint_side(s, c, b, hot);
                 continue;
             }
-            if matches!(c, Cinema | FullStage | PopOut) {
-                self.paint_side(s, c, b, hot);
+            // The bar and the activity paint theirs.
+            if bar::bar_control(c) || matches!(c, Act(_)) {
                 continue;
             }
             let glyph = match c {

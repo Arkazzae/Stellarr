@@ -2,9 +2,10 @@
 //! microphone, sound and camera share the first group, the screen and
 //! activities the second, then the soundboard and hang up. Each caret opens
 //! its quality panel. The view's own controls stand at the right end, as
-//! the web's `vc-side`: cinema, full screen and the call's own window. At
-//! 920 px and below the carets, the soundboard, cinema and full screen give
-//! way to More, as the web's compact bar, and the own window is not offered.
+//! the web's `vc-side`: the invite, cinema, full screen and the call's own
+//! window. At 920 px and below the carets, the soundboard, the invite, cinema
+//! and full screen give way to More, as the web's compact bar, and the own
+//! window is not offered.
 use super::*;
 use stellarr_client::voice::Controller;
 use stellarr_ui::icons::draw as icon;
@@ -33,14 +34,18 @@ pub(super) fn bar_control(c: Control) -> bool {
 
 impl ChatScene {
     /// The view's own controls at the bar's right end, ending at `end`, as
-    /// the web's `vc-side`: cinema while an activity has the stage, full
-    /// screen, and the call's own window where the call can have one.
-    /// None at 920 px and below, where the web keeps them in More.
+    /// the web's `vc-side`: the invite for whoever may invite, cinema while
+    /// an activity has the stage, full screen, and the call's own window
+    /// where the call can have one. None at 920 px and below, where the web
+    /// keeps them in More.
     pub(super) fn bar_side(&self, r: Rect, cinema: bool, end: i32) -> Vec<Button> {
         if r.width <= COMPACT {
             return vec![];
         }
         let mut side = vec![];
+        if self.call_invites() {
+            side.push((Control::Call(Call::Invite), web!("voiceBar.inviteChannel")));
+        }
         if cinema {
             let on = self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema);
             side.push((
@@ -84,6 +89,7 @@ impl ChatScene {
             _ => false,
         };
         let (glyph, size) = match c {
+            Control::Call(Call::Invite) => ("userAdd", 19),
             Cinema if on => ("cinemaOff", 21),
             Cinema => ("cinema", 18),
             FullStage if on => ("collapse", 18),
@@ -108,6 +114,36 @@ impl ChatScene {
         if self.shell.media_focus == Some(c) {
             s.border(b, 12, 1, LILAC);
         }
+    }
+    /// The web's invite in a call: a channel call, for whoever may manage
+    /// the server, as the rail header's invite and `CallStage`'s
+    /// `canManageServer`. A direct call has none.
+    pub(crate) fn call_invites(&self) -> bool {
+        self.live.is_some()
+            && !self.social.open
+            && self.live_call().is_some_and(|v| v.direct().is_none())
+            && self.may("manageServer")
+    }
+    /// The bar's invite and More's: the server's invite dialog, which the
+    /// rail opens too. The dialog draws over the room, so the stage gives way
+    /// to it as it does to the soundboard's sheet, and the stage's own window
+    /// closes for it; the call goes on in the dock.
+    pub(crate) fn invite_from_call(&mut self) {
+        if !self.call_invites() {
+            return;
+        }
+        if let Some(p) = self.shell.popout.as_mut().filter(|p| p.active) {
+            p.closing = true;
+        }
+        if let Some(v) = self.voice.as_mut() {
+            v.monitor(false);
+        }
+        self.shell.media_open = false;
+        self.shell.stage_full = false;
+        self.shell.sound_page = None;
+        self.shell.devices_open = false;
+        self.shell.media_focus = None;
+        self.open_server_invites();
     }
     fn bar_groups(&self, v: &Controller, compact: bool) -> Vec<Vec<(Control, &'static str)>> {
         let caret = |m: Menu| (Control::Call(Call::Menu(m)), m.label());
@@ -545,6 +581,162 @@ mod tests {
         click(&mut scene, Control::Call(Call::More(1)));
         assert!(scene.stage_fullscreen());
     }
+    const INVITE: Control = Control::Call(Call::Invite);
+    /// A call on a server you are signed in to, with these rights.
+    fn server_call(w: u32, h: u32, rights: &[&str]) -> ChatScene {
+        let mut scene = ChatScene::connected(w, h, "Test".into(), "Ja".into(), vec!["one".into()]);
+        scene.composer_permissions(rights.iter().map(|r| (*r).to_owned()).collect());
+        scene.voice = Some(fixture());
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene.media_action(Media);
+        while scene.take_action().is_some() {}
+        scene
+    }
+    fn inviting(w: u32, h: u32) -> ChatScene {
+        server_call(w, h, &["manageServer"])
+    }
+    fn more_actions(scene: &ChatScene) -> Vec<(Control, &'static str)> {
+        scene
+            .pop_buttons()
+            .into_iter()
+            .filter(|b| matches!(b.0, Control::Call(Call::More(_))))
+            .map(|b| (b.0, b.2))
+            .collect()
+    }
+    #[test]
+    fn the_invite_leads_the_view_controls_or_waits_in_more() {
+        // At 1280 it comes first at the bar's right end, before full screen
+        // and the call's own window, with the web's name.
+        let scene = inviting(1280, 800);
+        let order: Vec<Control> = scene.media_buttons().into_iter().map(|b| b.0).collect();
+        let at = |c| order.iter().position(|&k| k == c).unwrap();
+        assert!(
+            at(Hangup) < at(INVITE) && at(INVITE) < at(FullStage) && at(FullStage) < at(PopOut)
+        );
+        let (invite, full, hang) = (
+            find(&scene, INVITE),
+            find(&scene, FullStage),
+            find(&scene, Hangup),
+        );
+        assert_eq!(invite.x + invite.width as i32 + 4, full.x);
+        assert_eq!((invite.width, invite.height), (40, 40));
+        assert!(hang.x + hang.width as i32 <= invite.x);
+        let title = scene
+            .media_buttons()
+            .into_iter()
+            .find(|b| b.0 == INVITE)
+            .unwrap()
+            .2;
+        assert_eq!(title, web!("voiceBar.inviteChannel"));
+        let v = scene.voice.as_ref().unwrap();
+        assert_eq!(Call::Invite.label(v), web!("voiceBar.inviteChannel"));
+        // Just above the compact width, the right end keeps clear of the
+        // call's own controls.
+        for w in [969, 1000] {
+            let scene = inviting(w, 800);
+            let v = scene.voice.as_ref().unwrap();
+            let r = scene.stage_rect();
+            assert!(r.width > COMPACT);
+            let right = scene
+                .bar_layout(v, r)
+                .0
+                .iter()
+                .map(|b| b.1.x + b.1.width as i32)
+                .max()
+                .unwrap();
+            let side = scene.bar_side(r, false, r.x + r.width as i32 - 16);
+            assert_eq!(side.len(), 3, "{w}");
+            assert!(right < side[0].1.x, "{w}: {right} overlaps {:?}", side[0].1);
+        }
+        // At 920 px and below it waits in More, under the web's other words,
+        // after the soundboard and before full screen.
+        for (w, h) in [(860, 800), (680, 680), (320, 700)] {
+            let mut scene = inviting(w, h);
+            assert!(!scene.media_buttons().iter().any(|b| b.0 == INVITE));
+            click(&mut scene, Control::Call(Call::Menu(Menu::More)));
+            let more = more_actions(&scene);
+            let ids: Vec<Control> = more.iter().map(|m| m.0).collect();
+            assert_eq!(
+                ids[..3],
+                [
+                    Control::Call(Call::More(0)),
+                    Control::Call(Call::More(5)),
+                    Control::Call(Call::More(1)),
+                ],
+                "{w}"
+            );
+            assert_eq!(more[1].1, web!("voiceBar.invitePerson"));
+        }
+        // Without the right to manage the server, and in a direct call,
+        // there is none, as on the web.
+        let scene = server_call(1280, 800, &[]);
+        assert!(scene.stage_panel() && !scene.call_invites());
+        assert!(!scene.media_buttons().iter().any(|b| b.0 == INVITE));
+        let mut scene = server_call(680, 680, &[]);
+        click(&mut scene, Control::Call(Call::Menu(Menu::More)));
+        assert!(
+            !more_actions(&scene)
+                .iter()
+                .any(|m| m.0 == Control::Call(Call::More(5)))
+        );
+        let mut dm =
+            ChatScene::connected(1280, 800, "Test".into(), "Ja".into(), vec!["one".into()]);
+        dm.composer_permissions(vec!["manageServer".into()]);
+        dm.voice = Some(fixture());
+        dm.voice
+            .as_mut()
+            .unwrap()
+            .call("dm", "Mira", "Mira Lis", false);
+        dm.voice_update(Update::Connected(1));
+        dm.media_action(Media);
+        assert!(dm.stage_panel() && !dm.call_invites());
+        assert!(!dm.media_buttons().iter().any(|b| b.0 == INVITE));
+    }
+    #[test]
+    fn the_calls_invite_opens_the_servers_invite_dialog() {
+        use crate::chat_ops::sheet::{Pane, Scope};
+        use stellarr_client::chat_ops::{Op, moderation::Task};
+        let opened = |scene: &mut ChatScene| {
+            assert_eq!(
+                scene.sheet_target().map(|t| (t.0, t.1)),
+                Some((Scope::Invite, Pane::Room))
+            );
+            assert!(matches!(
+                scene.take_action(),
+                Some(crate::Action::Chat(_, Op::Moderate(Task::Invites)))
+            ));
+            // The dialog draws over the room, so the stage gave way to it,
+            // and the call goes on.
+            assert!(!scene.stage_panel());
+            assert!(scene.voice.as_ref().unwrap().connected);
+        };
+        let mut scene = inviting(1280, 800);
+        click(&mut scene, INVITE);
+        opened(&mut scene);
+        // The same from More on a narrow bar.
+        let mut scene = inviting(680, 680);
+        click(&mut scene, Control::Call(Call::Menu(Menu::More)));
+        click(&mut scene, Control::Call(Call::More(5)));
+        opened(&mut scene);
+        assert!(scene.shell.pop.menu.is_none());
+        // From the stage's own window, which closes; the dialog opens in
+        // the main window.
+        let mut scene = inviting(1280, 800);
+        scene.media_action(PopOut);
+        assert!(scene.parked());
+        scene.with_popout(|c| {
+            let b = c
+                .media_buttons()
+                .into_iter()
+                .find(|b| b.0 == INVITE)
+                .unwrap()
+                .1;
+            click_at(c, b.x + 4, b.y + 4);
+        });
+        assert!(!scene.popped());
+        opened(&mut scene);
+    }
     #[test]
     fn voice_more_and_dock_menus_open_in_place() {
         let mut scene = stage(680, 680);
@@ -589,8 +781,9 @@ mod tests {
     #[test]
     #[ignore = "writes the call's bar and panels as images"]
     fn voice_bar_preview() {
-        for (w, h) in [(1440, 900), (680, 680), (320, 700)] {
-            let mut scene = stage(w, h);
+        // Someone who may manage the server, so the bar carries the invite.
+        for (w, h) in [(1440, 900), (1280, 800), (680, 680), (320, 700)] {
+            let mut scene = inviting(w, h);
             shot(&scene, "bar");
             let menus = if w > COMPACT {
                 vec![

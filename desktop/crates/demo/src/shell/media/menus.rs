@@ -168,6 +168,7 @@ pub(crate) fn action_label(id: u8) -> &'static str {
         1 => web!("voiceBar.fullscreen"),
         2 => web!("voice.microphone"),
         4 => web!("voiceBar.cinema"),
+        5 => web!("voiceBar.invitePerson"),
         _ => web!("voice.camera"),
     }
 }
@@ -278,6 +279,10 @@ impl ChatScene {
                 ));
                 if v.direct().is_none() && self.live.is_some() && !self.social.open {
                     rows.push(Row::Action(0, "board", action_label(0), false));
+                }
+                // The invite's own words here, as the web's compact menu.
+                if self.call_invites() {
+                    rows.push(Row::Action(5, "userAdd", action_label(5), false));
                 }
                 // Cinema while an activity has the stage; the web offers it
                 // always, as it also hides the room's header and members.
@@ -460,6 +465,7 @@ impl ChatScene {
             Call::More(1) => self.shell.stage_full = !self.shell.stage_full,
             Call::More(2) => self.more_settings(0),
             Call::More(4) => self.media_action(Cinema),
+            Call::More(5) => self.invite_from_call(),
             Call::More(_) => self.more_settings(2),
             _ => {}
         }
