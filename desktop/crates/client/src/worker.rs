@@ -1364,7 +1364,7 @@ impl Chat<'_> {
                     ) = &view
                         && let Some(path) = chat_ops::admin::assets::Picture::Banner.url(a)
                     {
-                        crate::images::queue(&self.images, path, false);
+                        crate::images::queue_banner(&self.images, path);
                     }
                     self.out.emit(Event::Chat(id, view)).await;
                     if let Some(update) = update {

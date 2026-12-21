@@ -32,7 +32,9 @@ pub(super) struct Profile {
     pub error: Option<&'static str>,
     /// The picture the file dialog was opened for.
     pub browsing: Option<Picture>,
-    banner: Option<Vec<u8>>,
+    /// The account's default scene, and its pixels at the size last shown.
+    scene: Option<stellarr_client::images::Scene>,
+    banner: std::cell::RefCell<Option<(u32, u32, Vec<u8>)>>,
 }
 fn units(s: &str) -> usize {
     s.encode_utf16().count()
@@ -65,9 +67,19 @@ impl Profile {
         self.saved = false;
         self.saved_until = None;
         self.browsing = None;
-        if self.banner.is_none() {
-            self.banner = stellarr_client::images::default_banner(me);
+        if self.scene.is_none() {
+            self.scene = stellarr_client::images::default_scene(me);
         }
+    }
+    /// The default scene cropped to the card, made again only when the card
+    /// changes size, so the banner is never stretched from a small copy.
+    fn banner(&self, w: u32, h: u32) -> Option<std::cell::Ref<'_, [u8]>> {
+        let fresh = matches!(&*self.banner.borrow(), Some((bw, bh, _)) if (*bw, *bh) == (w, h));
+        if !fresh {
+            let pixels = self.scene.as_ref().and_then(|s| s.fill(w, h));
+            *self.banner.borrow_mut() = pixels.map(|p| (w, h, p));
+        }
+        std::cell::Ref::filter_map(self.banner.borrow(), |b| b.as_ref().map(|b| &b.2[..])).ok()
     }
     pub fn close(&mut self) {
         self.blocked = false;
@@ -145,23 +157,6 @@ pub(super) fn text_rect(target: Target, r: Rect) -> Rect {
             22,
         )
     }
-}
-/// Draws a picture over the whole rectangle, cropping what overflows.
-fn cover(s: &mut Surface, r: Rect, w: u32, h: u32, rgba: &[u8]) {
-    let scale = (r.width as f64 / w as f64).max(r.height as f64 / h as f64);
-    let (dw, dh) = (
-        (w as f64 * scale).ceil() as u32,
-        (h as f64 * scale).ceil() as u32,
-    );
-    let dest = Rect::new(
-        r.x - (dw as i32 - r.width as i32) / 2,
-        r.y - (dh as i32 - r.height as i32) / 2,
-        dw,
-        dh,
-    );
-    s.with_clip(r, |s| {
-        s.bitmap(dest, w, h, rgba, false);
-    });
 }
 /// Paints the sheet's colour outside the card's rounded top corners.
 fn round_top(s: &mut Surface, r: Rect, radius: u32, outside: Color) {
@@ -887,8 +882,8 @@ impl ChatScene {
                 let custom = account.and_then(|a| kind.url(a));
                 let veil = hot || focus;
                 if kind == Picture::Banner {
-                    if let Some(bytes) = &p.banner {
-                        cover(s, r, 320, 88, bytes);
+                    if let Some(bytes) = p.banner(r.width, r.height) {
+                        s.bitmap(r, r.width, r.height, &bytes, false);
                     } else {
                         s.fill(r, SOFT);
                     }
@@ -1005,6 +1000,23 @@ mod tests {
         c.draw(&mut Surface::recorder(w, h));
         c.chat_result(0, ResultView::Admin(Panel::Account(ada())));
         c
+    }
+    #[test]
+    fn the_default_banner_is_drawn_at_the_size_of_its_card() {
+        let mut c = sheet(1280, 800);
+        for (w, h) in [(1280, 800), (900, 700), (320, 660)] {
+            c.resize(w, h);
+            let r = rect(&c, Target::Picture(Picture::Banner));
+            let mut s = Surface::recorder(w, h);
+            c.draw(&mut s);
+            // One pixel of the picture to one pixel of the card: cropped, not stretched.
+            assert!(
+                s.commands().iter().any(|k| k.rect == r
+                    && k.picture
+                        .is_some_and(|p| (p.width, p.height) == (r.width, r.height))),
+                "{w}"
+            );
+        }
     }
     fn rect(c: &ChatScene, target: Target) -> Rect {
         c.settings_layout()
