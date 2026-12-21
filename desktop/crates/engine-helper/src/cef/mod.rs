@@ -54,7 +54,7 @@ pub fn load(dir: &Path) -> Result<&'static Library, String> {
     let path = dir.join(LIBRARY);
     // SAFETY: loading a library runs its initialisers; libcef is the engine
     // we pinned, and its exports are checked below before any other call.
-    let library = unsafe { Library::new(&path) }.map_err(|e| {
+    let library = unsafe { open(&path, dir) }.map_err(|e| {
         format!(
             "The activity engine could not be loaded from {}: {e}",
             path.display()
@@ -75,6 +75,39 @@ pub fn load(dir: &Path) -> Result<&'static Library, String> {
         ));
     }
     Ok(LIB.get_or_init(|| library))
+}
+
+/// Opens libcef at `path` in the engine folder `dir`.
+///
+/// # Safety
+/// Loading a library runs its initialisers.
+#[cfg(not(windows))]
+unsafe fn open(path: &Path, _dir: &Path) -> Result<Library, libloading::Error> {
+    // SAFETY: forwarded from the caller.
+    unsafe { Library::new(path) }
+}
+
+/// Opens libcef at `path` in the engine folder `dir`. On Windows the DLLs
+/// libcef needs (chrome_elf.dll, the graphics ones) sit beside it in the
+/// engine folder, not beside the helper, and Windows looks for a library's
+/// DLLs beside the executable: the engine folder joins the search, for
+/// libcef's own imports and for what it loads later.
+///
+/// # Safety
+/// Loading a library runs its initialisers.
+#[cfg(windows)]
+unsafe fn open(path: &Path, dir: &Path) -> Result<Library, libloading::Error> {
+    use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library as Raw};
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated path, copied by the call; only this process's
+    // DLL search changes, and the helper loads nothing else from elsewhere.
+    unsafe { windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW(wide.as_ptr()) };
+    // SAFETY: forwarded from the caller; the path is absolute, as the
+    // altered search needs.
+    let raw = unsafe { Raw::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }?;
+    // SAFETY: the library is libcef, which the bindings describe.
+    unsafe { Library::from_library(raw) }
 }
 
 /// A UTF-16 string we own, lent to CEF as a `cef_string_t` it copies.
