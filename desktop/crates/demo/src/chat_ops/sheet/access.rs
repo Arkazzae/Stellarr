@@ -181,11 +181,7 @@ impl ChatScene {
                     .to_owned(),
                     false,
                 ),
-                (Hit::Back, Some(Paint::Button(_, b))) => (
-                    Role::Button,
-                    b.label.trim_start_matches("←  ").to_owned(),
-                    true,
-                ),
+                (Hit::Back, Some(Paint::Own(_, own))) => (Role::Button, own.said().name, true),
                 (Hit::Back, _) => (Role::Button, web!("activities.back").to_owned(), true),
                 (Hit::Act(_), Some(Paint::Button(_, b))) if !b.said.is_empty() => {
                     (Role::Button, b.said.clone(), true)
@@ -204,7 +200,7 @@ impl ChatScene {
                 (Hit::Act(_), Some(Paint::Switch(..))) => {
                     (Role::Switch, title.clone().unwrap_or_default(), true)
                 }
-                (Hit::Act(_), Some(Paint::Radio(..) | Paint::Swatch(..))) => {
+                (Hit::Act(_), Some(Paint::Radio(..))) => {
                     (Role::RadioButton, title.clone().unwrap_or_default(), true)
                 }
                 (Hit::Act(_), Some(Paint::Segment(_, label, ..))) => {
@@ -219,7 +215,14 @@ impl ChatScene {
                 (Hit::Act(_), Some(Paint::Choice(..))) => {
                     (Role::ComboBox, title.clone().unwrap_or_default(), true)
                 }
-                (Hit::Act(_), Some(Paint::Own(_, own))) => (Role::Button, own.said().name, true),
+                (Hit::Act(_), Some(Paint::Own(_, own))) => {
+                    let own = own.said();
+                    let role = match own.chosen {
+                        Some(_) => Role::RadioButton,
+                        None => Role::Button,
+                    };
+                    (role, own.name, true)
+                }
                 (Hit::Act(_), Some(Paint::Glyph(_, voice))) => (
                     Role::Button,
                     if *voice {
@@ -262,9 +265,7 @@ impl ChatScene {
                         node.set_disabled();
                     }
                 }
-                (_, Some(Paint::Radio(_, on) | Paint::Swatch(_, _, on))) => {
-                    node.set_toggled(Toggled::from(*on))
-                }
+                (_, Some(Paint::Radio(_, on))) => node.set_toggled(Toggled::from(*on)),
                 (_, Some(Paint::Segment(_, _, _, picked))) => {
                     node.set_toggled(Toggled::from(*picked));
                     if let Some(row) = &title {
@@ -282,6 +283,9 @@ impl ChatScene {
                     let own = own.said();
                     if let Some(open) = own.open {
                         node.set_expanded(open);
+                    }
+                    if let Some(chosen) = own.chosen {
+                        node.set_toggled(Toggled::from(chosen));
                     }
                     if !own.detail.is_empty() {
                         node.set_description(own.detail);

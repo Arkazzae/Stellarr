@@ -630,14 +630,8 @@ impl Drawn for Laid {
     fn draw(&self, c: &ChatScene, s: &mut Surface, _: Rect, at: State) {
         let (line, row) = (&self.line, self.row);
         let opens = !line.changes.is_empty();
-        // `--set-hover`: 5% of the text.
-        let ink = c.appearance.colors[4];
-        let wash = Color::rgba(ink.r, ink.g, ink.b, if at.hot && opens { 13 } else { 0 });
-        let wash = s.ease("audit.row", &line.id, wash, FAST);
-        s.rounded(row, 10, wash);
-        if at.focus {
-            // Inside the row, which fills its card.
-            s.border(row, 10, 2, BRAND);
+        if opens {
+            rows::pressable(c, s, row, &line.id, at);
         }
         let top = row.y + 12;
         let face = Rect::new(row.x + 10, top + 1, 32, 32);
@@ -681,7 +675,7 @@ impl Drawn for Laid {
             name: format!("{sentence}, {}", line.meta.replace(" · ", ", ")),
             open: Some(line.open),
             detail: detail.join(". "),
-            off: false,
+            ..Said::default()
         }
     }
 }

@@ -174,7 +174,9 @@ pub(super) fn shown(s: &ChatScene) -> String {
             b => b,
         };
         match b {
-            Block::Section(t) | Block::Note(t) | Block::Alert(t) => out += &t,
+            Block::Section(t) | Block::Marked(_, _, t) | Block::Note(t) | Block::Alert(t) => {
+                out += &t
+            }
             Block::Row(t, d, c) => {
                 out += &t;
                 out += &d;
@@ -400,9 +402,9 @@ fn losing_a_permission_moves_or_closes_the_sheet() {
         "me",
         Pane::Roles,
     );
-    let edit = act(&s, |a| matches!(a, Act::Role(Some(id)) if id == "r-mod"));
+    let edit = act(&s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
     click(&mut s, edit);
-    assert_eq!(s.sheet.role, Some(Some("r-mod".into())));
+    assert_eq!(s.sheet.role, Some("r-mod".into()));
     typed(&mut s, Hit::Field(0), "Straż");
     assert!(s.sheet.dirty());
     s.composer_permissions(vec!["viewAuditLog".into()]);
@@ -417,7 +419,7 @@ fn losing_a_permission_moves_or_closes_the_sheet() {
 #[test]
 fn role_deleted_elsewhere_closes_its_editor() {
     let mut s = opened(1280, 800, &["manageRoles"], "me", Pane::Roles);
-    let edit = act(&s, |a| matches!(a, Act::Role(Some(id)) if id == "r-mod"));
+    let edit = act(&s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
     click(&mut s, edit);
     typed(&mut s, Hit::Field(0), "Straż");
     click(&mut s, Hit::Save);
@@ -442,31 +444,6 @@ fn role_deleted_elsewhere_closes_its_editor() {
     assert!(s.sheet.role.is_none());
     assert!(!s.sheet.dirty());
     assert!(s.sheet.error.contains("usunięto") || s.sheet.error.contains("deleted"));
-}
-
-#[test]
-fn role_editor_toggles_permissions_and_colour() {
-    let mut s = opened(1280, 800, &["manageRoles"], "me", Pane::Roles);
-    let new = act(&s, |a| matches!(a, Act::Role(None)));
-    click(&mut s, new);
-    typed(&mut s, Hit::Field(0), "Pomocnik");
-    let swatch = act(&s, |a| matches!(a, Act::Color("#1db954")));
-    click(&mut s, swatch);
-    let bans = act(&s, |a| matches!(a, Act::Permission("manageBans")));
-    click(&mut s, bans);
-    click(&mut s, Hit::Save);
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Role(None, name, color, perms))))
-            if name == "Pomocnik" && color == "#1db954" && perms.contains(&"manageBans".to_owned())
-    ));
-    // The owner role is shown but never edited.
-    let mut s = opened(1280, 800, &["manageRoles"], "me", Pane::Roles);
-    s.sheet_act(Act::Role(Some("r-owner".into())));
-    assert!(!s.sheet_frame().targets.iter().any(|(_, h, _)| matches!(
-        h,
-        Hit::Field(_) | Hit::Act(Act::Permission(_) | Act::Color(_))
-    )));
 }
 
 #[test]
@@ -653,7 +630,7 @@ fn preview_server_settings() {
                 typed(&mut s, Hit::Field(0), "Ognisko nocne");
             }
             if pane == Pane::Roles {
-                s.sheet_act(Act::Role(Some("r-mod".into())));
+                s.sheet_act(Act::Role("r-mod".into()));
             }
             let mut surface = Surface::new(w, h);
             s.draw(&mut surface);
@@ -849,10 +826,7 @@ fn role_exceptions_save_inherit_allow_or_deny() {
     // The owner's role takes no exceptions.
     let (roles, _) = s.sheet.rules.as_ref().unwrap();
     assert!(roles.iter().all(|r| !r.is_owner));
-    press(
-        &mut s,
-        |a| matches!(a, Act::Role(Some(id)) if id == "r-mod"),
-    );
+    press(&mut s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
     assert_eq!(s.sheet.form.perms, vec!["sendMessages".to_owned()]);
     assert_eq!(s.sheet.form.deny, vec!["attachFiles".to_owned()]);
     click(&mut s, Hit::Act(Act::Grant("attachFiles", 0)));
@@ -1248,7 +1222,7 @@ fn preview_channel_dialogs() {
                         rules(),
                     ))),
                 );
-                s.sheet_act(Act::Role(Some("r-mod".into())));
+                s.sheet_act(Act::Role("r-mod".into()));
             }
             if name == "new-channel" {
                 s.event(Event::Text("Nowy kanał".into()), 0);
@@ -1596,10 +1570,7 @@ fn exceptions_editor_survives_a_failed_save_without_role_access() {
             rules(),
         ))),
     );
-    press(
-        &mut s,
-        |a| matches!(a, Act::Role(Some(id)) if id == "r-mod"),
-    );
+    press(&mut s, |a| matches!(a, Act::Role(id) if id == "r-mod"));
     click(&mut s, Hit::Act(Act::Grant("connect", 1)));
     click(&mut s, Hit::Save);
     assert!(matches!(
@@ -1612,7 +1583,7 @@ fn exceptions_editor_survives_a_failed_save_without_role_access() {
     s.chat_result(0, ResultView::Error("Brak dostępu"));
     assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
     s.chat_result(0, ResultView::Admin(Panel::Sheet(context(perms, &[]))));
-    assert_eq!(s.sheet.role, Some(Some("r-mod".into())));
+    assert_eq!(s.sheet.role, Some("r-mod".into()));
     assert!(s.sheet.dirty() && !s.sheet.error.is_empty());
 }
 

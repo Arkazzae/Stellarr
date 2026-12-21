@@ -52,7 +52,6 @@ pub(super) enum Paint {
     Button(Rect, panes::Button),
     Mark(Rect, Mark),
     Rule(Rect),
-    Swatch(Rect, Color, bool),
     Tag(Rect, String),
     Choice(Rect, String),
     /// The joined pill the next segments lie in.
@@ -89,7 +88,6 @@ impl Paint {
             Paint::Button(at, _)
             | Paint::Switch(at, ..)
             | Paint::Radio(at, _)
-            | Paint::Swatch(at, ..)
             | Paint::Choice(at, _)
             | Paint::Segment(at, ..)
             | Paint::Symbol(at, _)
@@ -696,6 +694,18 @@ impl ChatScene {
                     f.paint.push(Paint::Rule(Rect::default()));
                     rows_in_card = 0;
                 }
+                Block::Marked(mark, color, title) => {
+                    close(&mut f.paint, &mut card, &mut y);
+                    // `.sc-h`: an 18 px mark and 8 px before the title.
+                    let r = Rect::new(x0 + 4, y + 4, 18, 18);
+                    f.paint
+                        .push(Paint::Own(r, Box::new(rows::Mark(mark, color))));
+                    f.paint.push(Paint::Heading(r.x + 26, y + 6, title));
+                    y += 38;
+                    card = Some((f.paint.len(), y));
+                    f.paint.push(Paint::Rule(Rect::default()));
+                    rows_in_card = 0;
+                }
                 Block::Own(piece) => {
                     if card.is_none() {
                         card = Some((f.paint.len(), y));
@@ -705,7 +715,11 @@ impl ChatScene {
                     if piece.ruled() {
                         rule(&mut f.paint, &mut rows_in_card, y);
                     }
+                    let begins = piece.begins();
                     y += piece.place(f, Rect::new(ix, y, iw, 0)) as i32;
+                    if begins {
+                        rows_in_card = 0;
+                    }
                 }
                 Block::Loose(piece) => {
                     close(&mut f.paint, &mut card, &mut y);
@@ -891,11 +905,11 @@ impl ChatScene {
                     y += h as i32 + 16;
                 }
                 Block::Back(label) => {
-                    let b = panes::button(format!("←  {label}"), Act::CloseSound, Tone::Plain);
-                    let r = Rect::new(x0, y, sized(&b, place), 32);
-                    f.paint.push(Paint::Button(r, b));
+                    let back = rows::Back(label);
+                    let r = Rect::new(x0 - 6, y, back.width(), 33);
+                    f.paint.push(Paint::Own(r, Box::new(back)));
                     f.targets.push((r, Hit::Back, true));
-                    y += 46;
+                    y += 47;
                 }
                 Block::Preview(p) => {
                     close(&mut f.paint, &mut card, &mut y);
@@ -1055,20 +1069,6 @@ impl ChatScene {
                                 f.targets.push((r, Hit::Act(b.act.clone()), true));
                             }
                             h
-                        }
-                        Control::Swatches(list) => {
-                            let per = ((cw + 8) / 36).max(1) as usize;
-                            for (n, (color, act, on)) in list.iter().enumerate() {
-                                let r = Rect::new(
-                                    cx + (n % per) as i32 * 36,
-                                    cy + (n / per) as i32 * 36,
-                                    28,
-                                    28,
-                                );
-                                f.paint.push(Paint::Swatch(r, *color, *on));
-                                f.targets.push((r, Hit::Act(act.clone()), true));
-                            }
-                            list.len().div_ceil(per) as u32 * 36 - 8
                         }
                         Control::Choice(slot, label) => {
                             let h = select_height(self.geometry.w);
@@ -1298,7 +1298,7 @@ impl ChatScene {
         let c = &self.appearance.colors;
         let side_bg = mix(c[13], c[0], 45);
         // Nothing under an open list or menu is pointed at.
-        let covered = self.sheet.picks.over || f.menu.is_some();
+        let covered = self.sheet.picks.over || f.menu.is_some() || self.sheet.colour.is_some();
         let hover_at = |r: Rect| !covered && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
         let tint = |base: Color, p| mix(base, c[4], p);
         let d = f.dialog;
@@ -1600,16 +1600,6 @@ impl ChatScene {
                     }
                     Paint::Mark(r, mark) => self.mark(s, *r, mark),
                     Paint::Rule(r) => s.fill(*r, LINE),
-                    Paint::Swatch(r, color, on) => {
-                        if *on {
-                            s.rounded(
-                                Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6),
-                                17,
-                                INK,
-                            );
-                        }
-                        s.rounded(*r, 14, *color);
-                    }
                     Paint::Tag(r, text) => {
                         s.rounded(*r, 10, SOFT);
                         tag_face().draw(s, r.x + 7, r.y + 2, text, LILAC);
@@ -1868,6 +1858,7 @@ impl ChatScene {
         self.draw_sound_picker(s, &f);
         self.draw_card(s, &f);
         self.draw_picks(s, &f);
+        self.draw_role_colour(s, &f);
         self.draw_sheet_menu(s, &f);
     }
     fn draw_card(&self, s: &mut Surface, f: &Frame) {
@@ -2048,7 +2039,7 @@ impl ChatScene {
     }
 
     pub(crate) fn server_sheet_cursor(&self) -> Cursor {
-        if self.sheet.picks.over {
+        if self.sheet.picks.over || self.sheet.colour.is_some() {
             return Cursor::Pointer;
         }
         match self.pointer.and_then(|(x, y)| self.sheet_frame().hit(x, y)) {
@@ -2072,7 +2063,10 @@ impl ChatScene {
     }
     fn sheet_input(&mut self, e: &Event, now_ms: u64) {
         let f = self.sheet_frame();
-        if self.sheet_menu_event(e, &f, now_ms) || self.pick_event(e, &f, now_ms) {
+        if self.sheet_menu_event(e, &f, now_ms)
+            || self.pick_event(e, &f, now_ms)
+            || self.role_colour_event(e, &f)
+        {
             return;
         }
         if self.trim_event(e, &f) || self.sort_event(e, &f) {
@@ -2241,6 +2235,7 @@ impl ChatScene {
             (Some(Hit::Field(_)), Pane::Overview) => 280,
             (Some(Hit::Field(_)), Pane::Emoji) => 32,
             (Some(Hit::Field(_)), Pane::Webhooks) => 64,
+            (Some(Hit::Field(_)), Pane::Roles) => 32,
             (Some(Hit::Field(_)), Pane::Sounds) => sounds::NAME_LIMIT,
             (Some(Hit::Field(1)), Pane::Room) => 1024,
             (Some(Hit::Field(_)), Pane::Room) => 60,

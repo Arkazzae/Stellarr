@@ -1134,6 +1134,7 @@ macro_rules! web {
     ("settings.allSounds") => { tr!("Wszystkie dźwięki", "All sounds", "Alle Sounds") };
     ("settings.appearance.detail") => { tr!("Motyw, kontrast, rozmiar tekstu i animacje", "Theme, contrast, text size and motion", "Design, Kontrast, Textgröße und Animationen") };
     ("settings.appearance.title") => { tr!("Wygląd", "Appearance", "Darstellung") };
+    ("settings.deleteRole") => { tr!("Usuń rolę", "Delete role", "Rolle löschen") };
     ("settings.deleteSoundDescription") => { tr!("Zniknie z soundboardu wszystkich na serwerze.", "It will disappear from the server's soundboard for everyone.", "Der Sound wird für alle aus dem Soundboard dieses Servers entfernt.") };
     ("settings.deleteSoundTitle") => { tr!("Usunąć ten dźwięk?", "Delete this sound?", "Diesen Sound löschen?") };
     ("settings.description") => { tr!("Opis", "Description", "Beschreibung") };
@@ -1187,6 +1188,8 @@ macro_rules! web {
     ("settings.privacy.title") => { tr!("Prywatność", "Privacy", "Datenschutz") };
     ("settings.publicServer") => { tr!("Serwer publiczny", "Public server", "Öffentlicher Server") };
     ("settings.revoke") => { tr!("Unieważnij", "Revoke", "Widerrufen") };
+    ("settings.roleActionFailed") => { tr!("Nie udało się zapisać zmiany roli.", "The role change could not be saved.", "Der Rollenwechsel konnte nicht gespeichert werden.") };
+    ("settings.roleName") => { tr!("Nazwa", "Name", "Name") };
     ("settings.save") => { tr!("Zapisz", "Save", "Speichern") };
     ("settings.security.detail") => { tr!("E-mail, hasło, logowanie dwuetapowe i dostawcy logowania", "Email, password, two-step login and sign-in providers", "E-Mail, Passwort, Zwei-Faktor-Anmeldung und Anmeldedienste") };
     ("settings.security.title") => { tr!("Logowanie i bezpieczeństwo", "Login and security", "Anmeldung und Sicherheit") };
@@ -1521,8 +1524,11 @@ macro_rules! web {
     ("srv.profile") => { tr!("Profil", "Profile", "Profil") };
     ("srv.publicDetail") => { tr!("Każdy znajdzie go w Odkrywaniu i dołączy bez zaproszenia. Wyłączony: dołączyć można tylko przez zaproszenie.", "Anyone can find it in Discover and join without an invite. When off, people join only through an invite.", "Jeder kann es in Discover finden und ohne Einladung mitmachen. Wenn sie aus sind, schließen sich die Leute nur durch eine Einladung an.") };
     ("srv.roles.back") => { tr!("Wszystkie role", "All roles", "Alle Rollen") };
+    ("srv.roles.colMembers") => { tr!("Członkowie", "Members", "Mitglieder") };
+    ("srv.roles.colRole") => { tr!("Rola", "Role", "Rolle") };
     ("srv.roles.color") => { tr!("Kolor", "Color", "Farbe") };
     ("srv.roles.colorDetail") => { tr!("Oznacza rolę wszędzie, gdzie jest na liście.", "Marks this role wherever it is listed.", "Markiert diese Rolle, wo immer sie aufgeführt ist.") };
+    ("srv.roles.customColor") => { tr!("Własny kolor", "Your own color", "Ihre eigene Farbe") };
     ("srv.roles.default") => { tr!("Rola domyślna", "Default role", "Standardrolle") };
     ("srv.roles.defaultDetail") => { tr!("Każdy dostaje ją po dołączeniu i ma, dopóki nie dostanie innej.", "Everyone gets it when they join, and keeps it until they are given another role.", "Jeder bekommt es, wenn er beitritt, und behält es, bis er eine andere Rolle erhält.") };
     ("srv.roles.defaultLock") => { tr!("Każdy dostaje tę rolę po dołączeniu, więc nie da się jej usunąć. Nazwę, kolor i uprawnienia można zmienić.", "Everyone gets this role when they join, so it cannot be deleted. Its name, color and permissions can change.", "Jeder bekommt diese Rolle, wenn er beitritt, so dass er nicht gelöscht werden kann. Sein Name, Farbe und Berechtigungen können sich ändern.") };
@@ -1544,7 +1550,6 @@ macro_rules! web {
     ("srv.roles.ownerLock") => { tr!("Właściciel może wszystko, więc tej roli nie da się zmienić ani usunąć. Serwer przekażesz w Przeglądzie.", "The owner can do everything, so this role cannot be changed or deleted. Hand the server over in Overview.", "Der Besitzer kann alles tun, so dass diese Rolle nicht geändert oder gelöscht werden kann. Übergeben Sie den Server in Overview.") };
     ("srv.roles.people") => { tr!("Osoby", "People", "Personen") };
     ("srv.roles.permissions") => { tr!("Uprawnienia", "Permissions", "Berechtigungen") };
-    ("srv.roles.summaryOwner") => { tr!("wszystko, na stałe", "everything, fixed", "alle, fest vorgegeben") };
     ("srv.sounds.empty") => { tr!("Nie ma jeszcze dźwięków. Dodaj klip, a pojawi się na soundboardzie na każdym kanale głosowym.", "No sounds yet. Add a clip and it shows up on the soundboard in every voice channel.", "Noch keine Sounds. Fügen Sie einen Clip hinzu, damit er in den Soundboards aller Sprachkanäle erscheint.") };
     ("srv.sounds.note") => { tr!("Klip gra do 15 sekund; przycinasz go po wybraniu pliku.", "A clip plays for up to 15 seconds; you trim it after choosing the file.", "Ein Clip wird bis zu 15 Sekunden lang abgespielt; Sie schneiden ihn nach der Auswahl der Datei.") };
     ("srv.sounds.playback") => { tr!("Odtwarzanie", "Playback", "Wiedergabe") };
@@ -1582,6 +1587,15 @@ macro_rules! web {
     ("stage.grid") => { tr!("Siatka", "Grid", "Raster") };
     ("stage.hidePeople") => { tr!("Schowaj osoby", "Hide people", "Personen ausblenden") };
     ("stage.showPeople") => { tr!("Pokaż osoby", "Show people", "Personen anzeigen") };
+    ("theme.accent.blue") => { tr!("Niebieski", "Blue", "Blau") };
+    ("theme.accent.green") => { tr!("Zieleń", "Green", "Grün") };
+    ("theme.accent.indigo") => { tr!("Indygo", "Indigo", "Indigo") };
+    ("theme.accent.orange") => { tr!("Pomarańcz", "Orange", "Orange") };
+    ("theme.accent.pink") => { tr!("Róż", "Pink", "Rosa") };
+    ("theme.accent.red") => { tr!("Czerwień", "Red", "Rot") };
+    ("theme.accent.sky") => { tr!("Błękit", "Sky", "Himmel") };
+    ("theme.accent.teal") => { tr!("Morski", "Teal", "Blaugrün") };
+    ("theme.accent.violet") => { tr!("Fiolet", "Violet", "Violett") };
     ("theme.custom.replaceConfirm") => { tr!("Zastąp", "Replace", "Ersetzen") };
     ("theme.custom.replaceDetail") => { tr!("Zmiana koloru w gotowym motywie robi z niego nowy własny motyw. Masz już jeden i ten nowy zajmie jego miejsce.", "Changing a color of a preset makes it a new theme of your own. You already have one, and the new one takes its place.", "Wenn Sie die Farbe einer Vorlage ändern, entsteht ein eigenes Design. Es ersetzt Ihr bisheriges eigenes Design.") };
     ("theme.custom.replaceTitle") => { tr!("Zastąpić własny motyw?", "Replace your theme?", "Eigenes Design ersetzen?") };
@@ -1834,4 +1848,8 @@ macro_rules! web_form {
     ("srv.members.joined") => { tr!("Dołączył(a) {date}", "Joined {date}", "Beigetreten am {date}") };
     ("srv.members.more") => { tr!("Więcej dla {name}", "More for {name}", "Mehr für {name}") };
     ("srv.members.role") => { tr!("Rola {name}: {role}", "Role of {name}: {role}", "Rolle von {name}: {role}") };
+    ("srv.roles.andMore") => { tr!("{names} i jeszcze {count}", "{names} and {count} more", "{names} und {count} weitere") };
+    ("srv.roles.deleteFallback") => { tr!("Osoby z tą rolą ({people}) dostaną rolę domyślną.", "The {people} with it get the default role.", "Die {people} mit ihr erhält die Standardrolle.") };
+    ("srv.roles.edit") => { tr!("Edytuj rolę {name}", "Edit role {name}", "Rolle {name} bearbeiten") };
+    ("srv.roles.holders") => { tr!("{people} z tą rolą.", "{people} with this role.", "{people} mit dieser Rolle.") };
 }

@@ -148,7 +148,7 @@ pub(super) fn form(s: &Sheet) -> Form {
             None => Form::default(),
         },
         (_, Pane::Access, _) => match (&s.role, &s.rules) {
-            (Some(Some(id)), Some((_, rules))) => {
+            (Some(id), Some((_, rules))) => {
                 let rule = role_rule(rules, id);
                 Form::new(
                     vec![],
@@ -430,7 +430,7 @@ impl ChatScene {
                 let Some((roles, rules)) = &s.rules else {
                     return s.unread(web!("channel.channelPermissions"), b);
                 };
-                if let Some(Some(id)) = &s.role
+                if let Some(id) = &s.role
                     && let Some(r) = roles.iter().find(|r| &r.id == id)
                 {
                     return self.grants(r, b);
@@ -460,7 +460,7 @@ impl ChatScene {
                         title: r.name.clone(),
                         detail: summary(role_rule(rules, &r.id)),
                         tag: None,
-                        buttons: vec![button(edit(), Act::Role(Some(r.id.clone())), Tone::Plain)],
+                        buttons: vec![button(edit(), Act::Role(r.id.clone()), Tone::Plain)],
                     });
                 }
             }
@@ -635,7 +635,7 @@ impl ChatScene {
                 Request::Access(Access::Section(Some(id.clone()), name.into()))
             }
             (scope, Pane::Access) => match (scope.target(), &s.role) {
-                (Some(target), Some(Some(role))) => Request::Access(Access::Save(
+                (Some(target), Some(role)) => Request::Access(Access::Save(
                     target,
                     Rule {
                         subject: Subject::Role {
@@ -717,7 +717,7 @@ impl ChatScene {
             return;
         }
         let roles: Vec<_> = roles.into_iter().filter(|r| !r.is_owner).collect();
-        let lost = matches!(&s.role, Some(Some(id)) if !roles.iter().any(|r| &r.id == id));
+        let lost = matches!(&s.role, Some(id) if !roles.iter().any(|r| &r.id == id));
         s.rules = Some((roles, rules));
         if lost {
             s.role = None;

@@ -14,6 +14,10 @@ pub(super) trait Piece {
     fn ruled(&self) -> bool {
         true
     }
+    /// Whether the rows after it begin anew, without a rule over the first.
+    fn begins(&self) -> bool {
+        false
+    }
     /// What it says, for the tests.
     #[cfg(test)]
     fn words(&self) -> String {
@@ -35,7 +39,7 @@ impl ChatScene {
     /// what is painted differently while a row or a tile is pointed at.
     pub(super) fn sheet_points_at(&self, r: Rect) -> bool {
         let s = &self.sheet;
-        let covered = s.confirm.is_some() || s.menu.is_some() || s.picks.over;
+        let covered = s.confirm.is_some() || s.menu.is_some() || s.picks.over || s.colour.is_some();
         !covered && self.pointer.is_some_and(|(x, y)| r.contains(x, y))
     }
 }
@@ -46,6 +50,8 @@ pub(super) struct Said {
     pub name: String,
     pub open: Option<bool>,
     pub detail: String,
+    /// Whether it is picked, for one choice of a group.
+    pub chosen: Option<bool>,
     /// It cannot be used now.
     pub off: bool,
 }

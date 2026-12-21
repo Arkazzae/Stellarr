@@ -35,8 +35,12 @@ pub(super) enum Act {
     EditChannel(String),
     NewSection,
     EditSection(String),
-    Role(Option<String>),
+    /// Opens a role, or what it is allowed on a channel or in a section.
+    Role(String),
+    NewRole,
     Color(&'static str),
+    /// Opens the card for a role's colour other than those offered.
+    OwnColor,
     Permission(&'static str),
     DeleteRole(String),
     /// Opens the roles a member can be given.
@@ -189,7 +193,6 @@ pub(super) enum Control {
     Area(usize, &'static str),
     Switch(bool, Option<Act>),
     Buttons(Vec<Button>),
-    Swatches(Vec<(Color, Act, bool)>),
     Value(String),
     /// A picked value shown as a field that opens its options.
     Choice(usize, String),
@@ -201,6 +204,8 @@ pub(super) enum Control {
 pub(super) enum Block {
     /// A heading over a lifted group; the rows after it sit in the group.
     Section(String),
+    /// One whose heading starts with an icon in a colour.
+    Marked(&'static str, Color, String),
     Row(String, String, Control),
     Item {
         mark: Mark,
@@ -294,9 +299,9 @@ impl ChatScene {
             Pane::Emoji => self.emoji_pane(&mut b),
             Pane::Sounds => self.soundboard_pane(&mut b),
             Pane::Members => self.member_rows(c, &mut b),
-            Pane::Roles => match &s.role {
-                Some(id) => self.role_editor(c, id.as_deref(), &mut b),
-                None => roles::roles(c, &mut b),
+            Pane::Roles => match s.open_role() {
+                Some(role) => self.role_editor(c, role, &mut b),
+                None => roles::roles(c, s.busy(), &mut b),
             },
             Pane::Invites => self.invites(&mut b),
             Pane::Bans => self.bans_pane(&mut b),
@@ -425,23 +430,11 @@ impl ChatScene {
                 Act::DeleteEmoji(e),
             ),
             Act::DeleteRole(id) => {
-                let holders = self
-                    .sheet
-                    .context
-                    .as_ref()
-                    .map_or(0, |c| c.members.iter().filter(|m| m.role_id == id).count());
+                let Some(c) = &self.sheet.context else { return };
                 self.sheet_ask(
                     web!("srv.roles.deleteTitle"),
-                    if holders == 0 {
-                        web!("srv.roles.deleteNobody").to_owned()
-                    } else {
-                        tr_fmt!(
-                            "Osoby z tą rolą ({holders}) dostaną rolę domyślną.",
-                            "People with this role ({holders}) get the default role.",
-                            "Personen mit dieser Rolle ({holders}) erhalten die Standardrolle."
-                        )
-                    },
-                    web!("common.remove"),
+                    roles::after_delete(c, &id),
+                    web!("settings.deleteRole"),
                     Act::DeleteRole(id),
                 )
             }
@@ -528,13 +521,11 @@ impl ChatScene {
                 self.sheet.scroll = 0;
                 self.sheet.error.clear();
                 self.sheet.saved = false;
+                self.sheet.focus = Some(Hit::Back);
                 self.load_form();
             }
-            Act::Color(h) => {
-                if !h.is_empty() {
-                    self.sheet.form.color = h.into()
-                }
-            }
+            Act::NewRole if !busy => self.role_acts(act),
+            Act::Color(_) | Act::OwnColor => self.role_acts(act),
             Act::Permission(key) => {
                 let perms = &mut self.sheet.form.perms;
                 if perms.iter().any(|p| p == key) {

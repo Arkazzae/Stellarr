@@ -1,0 +1,104 @@
+use super::super::tests::{act, click, opened, shown};
+use super::*;
+
+const ROLES: &[&str] = &["manageRoles"];
+fn editing(role: &str) -> ChatScene {
+    let mut s = opened(1280, 800, ROLES, "me", Pane::Roles);
+    click(&mut s, Hit::Act(Act::Role(role.into())));
+    s
+}
+fn saved(s: &mut ChatScene) -> Option<Request> {
+    match s.take_action() {
+        Some(Action::Chat(0, Op::Admin(request))) => Some(request),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_new_role_is_made_at_once_and_opens_to_be_named() {
+    let made = || {
+        ResultView::Admin(Panel::UpdatedRole(Role {
+            id: "r-new".into(),
+            name: web!("settings.newRole").into(),
+            permissions: vec![],
+            color: NEW_COLOR.into(),
+            is_owner: false,
+            is_system: false,
+        }))
+    };
+    let mut s = opened(1280, 800, ROLES, "me", Pane::Roles);
+    click(&mut s, Hit::Act(Act::NewRole));
+    let plain = Request::Role(
+        None,
+        web!("settings.newRole").into(),
+        NEW_COLOR.into(),
+        vec![],
+    );
+    assert_eq!(saved(&mut s), Some(plain));
+    s.chat_result(0, made());
+    assert_eq!(s.sheet.role.as_deref(), Some("r-new"));
+    assert_eq!(s.sheet.focus, Some(Hit::Back));
+    assert!(!s.sheet.saved && !s.sheet.dirty());
+
+    // One that lands after its pane was left only joins the list.
+    let mut s = opened(1280, 800, &["administrator"], "me", Pane::Roles);
+    click(&mut s, Hit::Act(Act::NewRole));
+    s.take_action();
+    click(&mut s, Hit::Nav(Pane::Emoji));
+    s.chat_result(0, made());
+    assert!(s.sheet.role.is_none());
+    click(&mut s, Hit::Nav(Pane::Roles));
+    assert!(shown(&s).contains(web!("settings.newRole")));
+}
+
+#[test]
+fn a_role_is_edited_as_one_draft() {
+    let mut s = editing("r-mod");
+    click(&mut s, Hit::Field(0));
+    s.event(Event::Key(Key::SelectAll), 0);
+    s.event(Event::Text("Pomocnik".into()), 0);
+    click(&mut s, Hit::Act(Act::Color("#1db954")));
+    click(&mut s, Hit::Act(Act::Permission("manageBans")));
+    assert!(
+        s.take_action().is_none(),
+        "nothing is sent before it is saved"
+    );
+    click(&mut s, Hit::Save);
+    assert!(matches!(
+        saved(&mut s),
+        Some(Request::Role(Some(id), name, color, perms))
+            if id == "r-mod" && name == "Pomocnik" && color == "#1db954"
+                && perms.contains(&"manageBans".to_owned())
+    ));
+    // The owner's role is shown and never edited.
+    let s = editing("r-owner");
+    let edits = |h: &Hit| match h {
+        Hit::Field(_) => true,
+        Hit::Act(a) => matches!(
+            a,
+            Act::Permission(_) | Act::Color(_) | Act::OwnColor | Act::DeleteRole(_)
+        ),
+        _ => false,
+    };
+    assert!(!s.sheet_frame().targets.iter().any(|(_, h, _)| edits(h)));
+}
+
+#[test]
+fn any_colour_is_taken_from_the_card() {
+    let mut s = editing("r-mod");
+    let wheel = Hit::Act(Act::OwnColor);
+    click(&mut s, wheel.clone());
+    s.event(Event::Tab { reverse: true }, 0);
+    s.event(Event::Key(Key::SelectAll), 0);
+    s.event(Event::Text("#c0a001".into()), 0);
+    assert_eq!(s.sheet.form.color, "#c0a001");
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.sheet.colour.is_none() && s.sheet.role.is_some());
+    // A press outside closes it and goes on to what it was on.
+    click(&mut s, wheel);
+    let bans = act(&s, |a| matches!(a, Act::Permission("manageBans")));
+    let before = s.sheet.form.perms.len();
+    click(&mut s, bans);
+    assert!(s.sheet.colour.is_none());
+    assert_ne!(s.sheet.form.perms.len(), before);
+}

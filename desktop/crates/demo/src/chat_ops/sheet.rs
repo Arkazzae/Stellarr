@@ -364,9 +364,10 @@ pub(crate) struct Sheet {
     /// The kind and section of the channel being created.
     kind: &'static str,
     place: Option<String>,
-    /// The role editor, or the role whose exception is edited: `Some(None)`
-    /// makes a new role.
-    role: Option<Option<String>>,
+    /// The role in the editor, or the one whose exceptions are edited.
+    role: Option<String>,
+    /// The card for a role's own colour.
+    colour: Option<crate::controls::Colour>,
     form: Form,
     blocked: bool,
     nudges: u32,
@@ -449,6 +450,10 @@ impl Sheet {
         if !self.error.is_empty() {
             b.push(panes::Block::Alert(self.error.clone()));
         }
+    }
+    /// The role in the editor, unless it is gone.
+    fn open_role(&self) -> Option<&stellarr_client::chat_ops::admin::Role> {
+        self.role(self.role.as_ref()?)
     }
     fn role(&self, id: &str) -> Option<&stellarr_client::chat_ops::admin::Role> {
         self.context.as_ref()?.roles.iter().find(|r| r.id == id)
@@ -680,18 +685,7 @@ impl ChatScene {
                 vec![],
                 String::new(),
             ),
-            (Pane::Roles, Some(None), _) => Form::new(
-                vec![String::new()],
-                vec![
-                    "viewChannel".into(),
-                    "sendMessages".into(),
-                    "attachFiles".into(),
-                    "addReactions".into(),
-                    "connect".into(),
-                ],
-                "#8b7cf6".into(),
-            ),
-            (Pane::Roles, Some(Some(id)), Some(c)) => match c.roles.iter().find(|r| &r.id == id) {
+            (Pane::Roles, Some(id), Some(c)) => match c.roles.iter().find(|r| &r.id == id) {
                 Some(r) => Form::new(vec![r.name.clone()], r.permissions.clone(), r.color.clone()),
                 None => Form::default(),
             },
@@ -731,6 +725,7 @@ impl ChatScene {
             c.sheet.log = audit::Log::default();
             c.sheet.picks = picks::Picks::default();
             c.sheet.menu = None;
+            c.sheet.colour = None;
             c.sheet.copied = None;
             c.sheet.query = Draft::default();
             c.sheet.drag = None;
@@ -997,7 +992,7 @@ impl ChatScene {
                 }
                 // Exceptions name roles from their own read; only the role
                 // editor checks the bundled list.
-                if let Some(Some(id)) = editing
+                if let Some(id) = editing
                     && s.pane == Pane::Roles
                     && s.role(&id).is_none()
                 {
@@ -1031,15 +1026,22 @@ impl ChatScene {
                 self.load_form();
             }
             (_, ResultView::Admin(Panel::UpdatedRole(role))) => {
-                s.saved = true;
-                s.role = Some(Some(role.id.clone()));
+                s.saved = wait == Wait::Save;
+                let id = role.id.clone();
                 if let Some(c) = &mut s.context {
-                    match c.roles.iter_mut().find(|r| r.id == role.id) {
+                    match c.roles.iter_mut().find(|r| r.id == id) {
                         Some(r) => *r = role,
                         None => c.roles.push(role),
                     }
                 }
-                self.load_form();
+                if s.pane == Pane::Roles {
+                    if s.role.is_none() {
+                        // One just made opens to be named.
+                        (s.scroll, s.focus) = (0, Some(Hit::Back));
+                    }
+                    s.role = Some(id);
+                    self.load_form();
+                }
             }
             (_, ResultView::Admin(Panel::Assets(view))) => {
                 s.emoji = Some(view.emoji);
@@ -1230,7 +1232,7 @@ impl ChatScene {
                     return;
                 }
                 Request::Role(
-                    id.clone(),
+                    Some(id.clone()),
                     f.value(0).into(),
                     f.color.clone(),
                     f.perms.clone(),

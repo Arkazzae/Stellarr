@@ -42,8 +42,8 @@ pub(super) struct Row {
     pub fold: Option<i32>,
 }
 
-const NAME: Face = Face::new(14, 550);
-const DETAIL: Face = Face::regular(12);
+pub(super) const NAME: Face = Face::new(14, 550);
+pub(super) const DETAIL: Face = Face::regular(12);
 const TAG: Face = Face::new(11, 650);
 /// A pill's name.
 const LABEL: Face = Face::new(13, 550);
@@ -259,6 +259,79 @@ impl Drawn for Role {
         Said {
             name: self.menu.as_ref().map_or_else(String::new, |m| m.1.clone()),
             off: self.off,
+            ..Said::default()
+        }
+    }
+}
+
+/// What is under a row that is pressed as a whole, which reaches 10 px past
+/// the others on both sides: a wash of the text's colour while pointed at,
+/// and the ring inside it, as the row fills its card.
+pub(super) fn pressable(c: &ChatScene, s: &mut Surface, r: Rect, key: &str, at: State) {
+    // `--set-hover`: 5% of the text.
+    let ink = c.appearance.colors[4];
+    let wash = Color::rgba(ink.r, ink.g, ink.b, if at.hot { 13 } else { 0 });
+    let wash = s.ease("sheet.row", key, wash, FAST);
+    s.rounded(r, 10, wash);
+    if at.focus {
+        s.border(r, 10, 2, BRAND);
+    }
+}
+/// `.ss-subcap`: what the rows under it have in common.
+pub(super) struct Caption(pub &'static str);
+impl Piece for Caption {
+    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        let r = Rect::new(at.x, at.y + 18, at.width, 19);
+        let face = Face::new(12, 600);
+        f.paint.push(Paint::Faced(r, self.0.into(), face, 19, DIM));
+        39
+    }
+    fn begins(&self) -> bool {
+        true
+    }
+    #[cfg(test)]
+    fn words(&self) -> String {
+        self.0.into()
+    }
+}
+
+/// An icon in a colour, before a heading.
+pub(super) struct Mark(pub &'static str, pub Color);
+impl Drawn for Mark {
+    fn draw(&self, _: &ChatScene, s: &mut Surface, r: Rect, _: State) {
+        icon(s, self.0, r.x, r.y, r.width, self.1);
+    }
+}
+/// `.ss-back`: the way from what a row opened back to the list.
+pub(super) struct Back(pub String);
+impl Back {
+    pub fn width(&self) -> u32 {
+        6 + 16 + 6 + LABEL.width(&self.0) + 10
+    }
+}
+impl Drawn for Back {
+    fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
+        let ink = if at.hot { INK } else { BODY };
+        if at.hot {
+            s.rounded(r, 8, c.appearance.tones.surface_hover);
+        }
+        icon(
+            s,
+            "arrowLeft",
+            r.x + 6,
+            r.y + (r.height as i32 - 16) / 2,
+            16,
+            ink,
+        );
+        let y = r.y + centred_in(13, 13 * 160, r.height);
+        LABEL.draw(s, r.x + 28, y, &self.0, ink);
+        if at.focus {
+            c.kit(Place::Sheet, ROOM).ring(s, r, 8);
+        }
+    }
+    fn said(&self) -> Said {
+        Said {
+            name: self.0.clone(),
             ..Said::default()
         }
     }
