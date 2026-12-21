@@ -1,4 +1,4 @@
-//! Roles and members share the same tri-state permissions. An absent rule inherits from the parent.
+//! Roles carry tri-state permissions. An absent rule inherits from the parent.
 use super::*;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -27,10 +27,6 @@ pub enum Subject {
     Role {
         #[serde(rename = "roleId")]
         role_id: String,
-    },
-    Member {
-        #[serde(rename = "userId")]
-        user_id: String,
     },
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -61,7 +57,6 @@ pub enum Action {
     ConfirmDelete(Section),
     Delete(Section),
     List(Target),
-    Members(Target),
     Save(Target, Rule),
     Audit(Option<String>),
 }
@@ -72,7 +67,6 @@ pub enum View {
     ConfirmDelete(Section),
     Deleted,
     Rules(Target, String, Vec<Role>, Vec<Rule>),
-    Members(Target, String, Vec<(crate::social::User, Rule)>),
     Saved(Target, Subject),
     Audit(Vec<Entry>),
 }
@@ -102,36 +96,6 @@ impl Target {
         .ok_or(INVALID)
     }
 }
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EntryMember {
-    user: crate::social::User,
-    role_id: String,
-}
-async fn members(api: &Api, scope: &Scope, roles: &[Role]) -> ResultWire<Vec<crate::social::User>> {
-    let rows: Vec<EntryMember> =
-        read(api.session(api.client.get(format!("{}/api/admin/members", api.origin)))).await?;
-    let mut ranks = std::collections::HashMap::new();
-    for role in roles {
-        if ranks.insert(id(&role.id)?, role.is_owner).is_some() {
-            return Err(INVALID);
-        }
-    }
-    let mut users = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for row in rows {
-        let owner = *ranks.get(row.role_id.as_str()).ok_or(INVALID)?;
-        let user = row.user;
-        if !valid_id(&user.id) || !seen.insert(user.id.clone()) {
-            return Err(INVALID);
-        }
-        if !owner && user.id != scope.user_id {
-            users.push(user);
-        }
-    }
-    Ok(users)
-}
-
 const STALE: &str = "Lista sekcji zmieniła się. Otwórz ustawienia ponownie.";
 fn reordered(
     current: &[Section],
@@ -220,35 +184,6 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
             }
             View::Rules(target, title, roles, rules)
         }
-        Action::Members(target) => {
-            let title = target.title(&menu(api, scope).await?)?;
-            let roles: Vec<Role> = read(get("admin/roles")).await?;
-            let users = members(api, scope, &roles).await?;
-            let rules: Vec<Rule> = read(get(&format!("{}/members", target.path()?))).await?;
-            let mut by_user = std::collections::HashMap::new();
-            for rule in rules {
-                let Subject::Member { user_id } = &rule.subject else {
-                    return Err(INVALID);
-                };
-                if by_user.insert(id(user_id)?.to_owned(), rule).is_some() {
-                    return Err(INVALID);
-                }
-            }
-            let rows = users
-                .into_iter()
-                .map(|user| {
-                    let rule = by_user.remove(&user.id).unwrap_or_else(|| Rule {
-                        subject: Subject::Member {
-                            user_id: user.id.clone(),
-                        },
-                        allow: vec![],
-                        deny: vec![],
-                    });
-                    (user, rule)
-                })
-                .collect();
-            View::Members(target, title, rows)
-        }
         Action::Save(target, rule) => {
             target.title(&menu(api, scope).await?)?;
             let roles: Vec<Role> = read(get("admin/roles")).await?;
@@ -257,14 +192,6 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
                     if roles.iter().any(|r| r.id == *role_id && !r.is_owner) =>
                 {
                     id(role_id)?.to_owned()
-                }
-                Subject::Member { user_id }
-                    if members(api, scope, &roles)
-                        .await?
-                        .iter()
-                        .any(|u| u.id == *user_id) =>
-                {
-                    format!("members/{}", id(user_id)?)
                 }
                 _ => return Err(INVALID),
             };

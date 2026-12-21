@@ -144,7 +144,7 @@ pub(super) fn show(t: &mut Tools, view: View) {
             "",
             vec![back],
         ),
-        View::Saved(target, subject) => t.show(
+        View::Saved(target, _) => t.show(
             tr!(
                 "Zapisano uprawnienia",
                 "Permissions saved",
@@ -152,56 +152,15 @@ pub(super) fn show(t: &mut Tools, view: View) {
             ),
             "",
             vec![
-                match subject {
-                    Subject::Member { .. } => access(
-                        tr!("Uprawnienia osób", "Member permissions", "Mitgliederrechte"),
-                        Action::Members(target),
-                    ),
-                    Subject::Role { .. } => access(
-                        tr!("Uprawnienia ról", "Role permissions", "Rollenrechte"),
-                        Action::List(target),
-                    ),
-                },
+                access(
+                    tr!("Uprawnienia ról", "Role permissions", "Rollenrechte"),
+                    Action::List(target),
+                ),
                 back,
             ],
         ),
-        View::Members(target, title, rows) => {
-            let mut items = vec![access(
-                tr!("Wróć do ról", "Back to roles", "Zurück zu Rollen"),
-                Action::List(target.clone()),
-            )];
-            for (user, rule) in rows {
-                let label = format!(
-                    "@{} · {} · +{} / −{}",
-                    user.username,
-                    user.display_name,
-                    rule.allow.len(),
-                    rule.deny.len()
-                );
-                items.push(edit(
-                    label,
-                    Edit::Rule(
-                        target.clone(),
-                        format!("@{} · {title}", user.username),
-                        rule,
-                    ),
-                ));
-            }
-            t.show(
-                tr_fmt!(
-                    "Osoby · {title}",
-                    "Members · {title}",
-                    "Mitglieder · {title}"
-                ),
-                "",
-                items,
-            )
-        }
         View::Rules(target, title, roles, rules) => {
-            let mut items = vec![access(
-                tr!("Uprawnienia osób", "Member permissions", "Mitgliederrechte"),
-                Action::Members(target.clone()),
-            )];
+            let mut items = vec![];
             for role in roles.into_iter().filter(|r| !r.is_owner) {
                 let rule = rules
                     .iter()
@@ -317,38 +276,6 @@ fn rule_cycles_without_changing_other_permissions() {
         assert_eq!(rule.deny.contains(&"viewChannel".into()), deny);
         assert!(rule.deny.contains(&"sendMessages".into()));
     }
-}
-
-#[test]
-fn member_editor_preserves_subject_and_target() {
-    let mut t = Tools::default();
-    let target = Target::Channel("room".into());
-    let subject = Subject::Member {
-        user_id: "person".into(),
-    };
-    t.editor_form(Box::new(Edit::Rule(
-        target.clone(),
-        "@anna · #room".into(),
-        Rule {
-            subject: subject.clone(),
-            allow: vec![],
-            deny: vec![],
-        },
-    )));
-    assert!(t.title.contains("@anna · #room"));
-    for _ in 0..2 {
-        t.permission(0, "viewChannel", "Dostęp");
-    }
-    let (_, Pick::Submit(edit)) = &t.choices[t.choices.len() - 2] else {
-        panic!()
-    };
-    let Request::Access(Action::Save(place, rule)) = t.request(edit).unwrap() else {
-        panic!()
-    };
-    assert_eq!(place, target);
-    assert_eq!(rule.subject, subject);
-    assert_eq!(rule.deny, ["viewChannel"]);
-    assert!(rule.allow.is_empty());
 }
 
 #[test]
