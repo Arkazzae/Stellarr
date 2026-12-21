@@ -354,7 +354,13 @@ fn preview_requires_new_capture_and_discards_stale_frames() {
 
 #[test]
 fn receiver_level_is_bounded_and_only_for_people_in_the_current_call() {
-    let mut ui = fixture();
+    let (mut ui, _rx) = controls();
+    let mira = Member {
+        user_id: "Mira Lis".into(),
+        display_name: "Mira Lis".into(),
+        muted: false,
+    };
+    ui.members.insert("room".into(), vec![mira]);
     assert!(!ui.set_level("Mira Lis", 150));
     ui.current = Some(0);
     assert!(!ui.set_level("Someone else", 150));
