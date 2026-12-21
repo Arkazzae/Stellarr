@@ -34,7 +34,11 @@ pub(super) struct Candidate {
 
 /// Groups whose word, in either language, starts with the query come first,
 /// then usernames that start with it, then names that hold it.
-pub(super) fn matching(members: &[Member], query: &str, groups: bool) -> Vec<Candidate> {
+pub(super) fn matching<'a>(
+    members: impl Iterator<Item = &'a Member> + Clone,
+    query: &str,
+    groups: bool,
+) -> Vec<Candidate> {
     let mut found = Vec::new();
     for (en, pl, name) in super::groups() {
         if groups && (en.starts_with(query) || pl.starts_with(query)) {
@@ -52,7 +56,6 @@ pub(super) fn matching(members: &[Member], query: &str, groups: bool) -> Vec<Can
     }
     let starts = |m: &&Member| m.key.starts_with(query);
     let holds = |m: &&Member| !m.key.starts_with(query) && m.display.contains(query);
-    let members = members.iter().filter(|m| !m.reserved);
     let people = members.clone().filter(starts).chain(members.filter(holds));
     found.extend(people.take(MOST - found.len()).map(|m| Candidate {
         id: m.id.clone(),
@@ -140,7 +143,7 @@ impl People {
             s.with_clip(inside(card), |s| {
                 for (i, one) in self.found.iter().enumerate() {
                     let on = i == self.selected || hover == Some(i);
-                    one.paint(s, self.row(card, i), on);
+                    one.paint(s, self.row(card, i), on, tones.accent_soft);
                 }
             });
             scroll_mark(
@@ -155,12 +158,12 @@ impl People {
 impl Candidate {
     /// `.mention-copy`: the name at 13/600 over the username at 11, both at
     /// a line height of 1.25. A group shows its word and what it does.
-    fn paint(&self, s: &mut Surface, r: Rect, on: bool) {
+    fn paint(&self, s: &mut Surface, r: Rect, on: bool, ground: Color) {
         if on {
             s.rounded(r, 10, OVER)
         }
         let face = Rect::new(r.x + 9, r.y + 7, 30, 30);
-        s.rounded(face, 15, SOFT);
+        s.rounded(face, 15, ground);
         let mark: String = if self.id.is_empty() {
             "@".into()
         } else {

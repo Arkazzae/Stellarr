@@ -53,9 +53,16 @@ impl ChatScene {
         let list = self
             .thread_place()
             .map_or(&[] as &[chips::Chip], |place| self.chips.list(place));
-        let payload = draft.is_some_and(|d| !d.body.trim().is_empty()) || !list.is_empty();
+        let x = r.x + 16;
+        let width = r.width.saturating_sub(32);
+        // A command in the field takes the row between the plus and send.
+        let command = self.argument_height(width, self.geometry.w);
+        let words = draft.is_some_and(|d| !d.body.trim().is_empty());
+        let payload = command.is_none() && (words || !list.is_empty());
         let touch = self.compact_composer(&self.geometry);
-        let slots: Vec<_> = if touch {
+        let slots: Vec<_> = if command.is_some() {
+            Vec::new()
+        } else if touch {
             [Some(Emoji), (!payload).then_some(Record)]
                 .into_iter()
                 .flatten()
@@ -72,8 +79,6 @@ impl ChatScene {
             .flatten()
             .collect()
         };
-        let x = r.x + 16;
-        let width = r.width.saturating_sub(32);
         let probe = composer::row(
             Rect::new(x, 0, width, 54),
             1,
@@ -123,10 +128,11 @@ impl ChatScene {
             .min(composer::max_rows(self.geometry.h))
             .min(room / ROW + 1)
             .max(1);
-        let height = composer::box_height(rows, touch);
+        let height = command.unwrap_or(composer::box_height(rows, touch));
         let frame = Rect::new(x, r.y + r.height as i32 - 16 - height as i32, width, height);
         let mut row = composer::row(frame, rows, touch, true, slots.len(), payload);
-        let chip = time.as_ref().map(|(_, label)| {
+        let shown = time.as_ref().filter(|_| command.is_none() || !inline);
+        let chip = shown.map(|(_, label)| {
             let words = if inline { row.text.x } else { frame.x };
             when::chip_rects(frame, words, label)
         });
@@ -369,7 +375,7 @@ impl ChatScene {
                         Some(Hit::Discard) => current.confirming = true,
                         Some(Hit::Extras) => {
                             current.format = false;
-                            self.thread_menu()
+                            self.open_commands()
                         }
                         Some(Hit::Format) => current.format = !current.format,
                         Some(Hit::Emoji) => {
@@ -685,7 +691,15 @@ impl ChatScene {
             self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
         }
         self.paint_box(s, laid.frame, typing);
-        self.paint_lead(s, laid.lead, look(laid.lead), focused);
+        let lead = Look {
+            active: self.plus_open(),
+            ..look(laid.lead)
+        };
+        self.paint_lead(s, laid.lead, lead, focused);
+        if self.commanding() {
+            self.paint_thread_time(s, laid, false);
+            return self.paint_arguments(s);
+        }
         for &(c, r) in &laid.slots {
             let l = look(r);
             match c {

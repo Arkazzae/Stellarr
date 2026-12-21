@@ -1,6 +1,6 @@
 use super::*;
 use std::ops::Range;
-use stellarr_ui::text::{bidi, mono};
+use stellarr_ui::text::{Face, bidi, mono};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Draft {
@@ -284,6 +284,9 @@ impl ChatScene {
         if self.gifs.open() {
             return Some(self.gif_ime());
         }
+        if let Some(at) = self.command_ime() {
+            return Some(at);
+        }
         let empty = Draft::default();
         let (r, draft, multi, code) = if let Some((r, d)) = self.thread_editor() {
             (r, d.unwrap_or(&empty), true, false)
@@ -415,6 +418,14 @@ impl ChatScene {
         focused: bool,
         control: Option<Control>,
     ) {
+        if focused && draft.selection().is_empty() && self.typed_command(draft) {
+            let face = Face::new(15, 550);
+            let x = r.x + face.caret_x(&draft.body, draft.caret) as i32;
+            return s.with_clip(r, |s| {
+                face.draw(s, r.x, r.y + 1, &draft.body, LILAC);
+                s.fill(Rect::new(x, r.y, 1, 22), LILAC)
+            });
+        }
         let c = control.unwrap_or(Control::Input);
         let ime = if focused { self.preedit.as_str() } else { "" };
         let l = draft.layout(

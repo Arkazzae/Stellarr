@@ -66,6 +66,8 @@ impl ChatScene {
         if !self.recorder_available() {
             return;
         }
+        // In a thread the recording is a reply.
+        self.tools.thread = self.panel.reply_target();
         self.tools.show(
             web!("attachment.voiceMessageLabel"),
             &tr_fmt!(
@@ -338,14 +340,7 @@ fn thread_recording_review_keeps_target_without_recording_audio() {
             }],
         ),
     );
-    scene.thread_menu();
-    let index = scene
-        .tools
-        .choices
-        .iter()
-        .position(|(_, p)| matches!(p, Pick::ThreadVoice))
-        .unwrap();
-    scene.choose(index);
+    scene.open_recorder();
     scene.tools.memo.clip = Some(stellarr_client::voice::memo::synthetic_voice_message());
     scene.memo_review();
     scene.choose(1);

@@ -179,7 +179,7 @@ fn a_name_typed_in_a_thread_offers_people_over_its_field() {
         c.event(Event::Text("@".into()), 0);
         assert!(c.suggesting());
         let field = c.thread_box(c.panel_rect()).frame;
-        let (card, _) = c.suggestion_rect();
+        let card = c.suggestion_rect();
         assert_eq!(card.y + card.height as i32, field.y - 7);
         // The press takes the row, not the message under the list.
         c.event(Event::Move(card.x + 40, card.y + 20), 0);
@@ -389,9 +389,9 @@ fn picker_and_formatting_route_only_to_the_reader() {
         if let Some(format) = slot(&laid, Control::Format) {
             tap(&mut c, format);
         } else {
-            // Touch keeps formatting in the plus menu, first entry.
+            // Touch keeps formatting in the sheet behind the plus.
             tap(&mut c, laid.lead);
-            c.event(Event::Key(Key::Enter), 0);
+            find(&mut c, web!("composer.format"));
         }
         let bold = c.thread_format(&c.thread_box(r))[0].1;
         tap(&mut c, bold);
@@ -464,6 +464,12 @@ fn a_connection_that_comes_back_reads_the_open_thread_again() {
     }
 }
 
+/// Chooses what the sheet behind the plus finds first by `name`.
+fn find(c: &mut ChatScene, name: &str) {
+    c.event(Event::Text(name.into()), 0);
+    c.event(Event::Tab { reverse: false }, 0);
+    c.event(Event::Key(Key::Enter), 0);
+}
 fn select(c: &mut ChatScene, n: usize) {
     for _ in 0..n {
         c.event(Event::Key(Key::Down), 0);
@@ -498,8 +504,7 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     load(&mut c, true, 3);
     c.event(Event::Text("sample".into()), 0);
     click(&mut c, 36, 655);
-    // Touch starts the plus menu with formatting.
-    select(&mut c, 1);
+    find(&mut c, web!("composer.command.file.label"));
     assert_eq!(c.take_action(), Some(Action::Browse));
     // The picked files wait as the thread's chips, not the channel's.
     for name in ["one.png", "two.png"] {
@@ -537,8 +542,8 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     assert_eq!(c.room().draft.body, "channel");
     c.event(Event::Text("sample".into()), 0);
     click(&mut c, 36, 655);
-    // Zaplanuj wiadomość gives the reply a time, and its send schedules it.
-    select(&mut c, 3);
+    // The command gives the reply a time, and its send schedules it.
+    find(&mut c, web!("composer.command.schedule.label"));
     confirm_time(&mut c);
     c.event(Event::Key(Key::Enter), 0);
     let (tag, op) = sent_later(&mut c);
@@ -547,7 +552,7 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     assert_eq!(c.thread_caption(), "sample");
     c.drop_thread_time();
     click(&mut c, 36, 655);
-    select(&mut c, 4);
+    find(&mut c, web!("composer.command.code.label"));
     select(&mut c, 1);
     assert_eq!(c.thread_caption(), code::fenced("rust", "sample"));
     c.event(Event::Drop("file.png".into()), 0);
@@ -566,8 +571,7 @@ fn poll_form_and_scheduled_files_keep_root() {
     let mut c = scene(680, 700);
     load(&mut c, true, 3);
     c.event(Event::Text("caption".into()), 0);
-    c.thread_menu();
-    select(&mut c, 2);
+    c.run_named("poll");
     for value in ["Question", "A", "B"] {
         c.event(Event::Text(value.into()), 0);
         c.event(Event::Key(Key::Enter), 0);
@@ -585,8 +589,7 @@ fn poll_form_and_scheduled_files_keep_root() {
     c.event(Event::Drop("file.png".into()), 0);
     let ids = attached(&mut c);
     c.chat_result(0, uploaded(ids[0], "f1"));
-    c.thread_menu();
-    select(&mut c, 3);
+    c.run_named("schedule");
     confirm_time(&mut c);
     c.event(Event::Key(Key::Enter), 0);
     let (tag, op) = sent_later(&mut c);
@@ -1530,16 +1533,9 @@ fn heard<'a>(
         .find(|(_, n)| n.label() == Some(name))
         .map(|(i, n)| (*i, n))
 }
-fn the_schedule_choice(c: &ChatScene) -> usize {
-    if c.compact_composer(&c.geometry) {
-        3
-    } else {
-        2
-    }
-}
 
 #[test]
-fn the_thread_menu_gives_the_reply_a_time_that_its_send_schedules() {
+fn a_command_gives_the_reply_a_time_that_its_send_schedules() {
     use crate::chat_ops::agenda::when;
     use stellarr_client::chat_ops::agenda::{Request, View, clock};
     crate::language::sign_in(crate::language::Locale::Pl);
@@ -1549,9 +1545,7 @@ fn the_thread_menu_gives_the_reply_a_time_that_its_send_schedules() {
         c.rooms[0].draft.insert("channel");
         load(&mut c, expanded, 3);
         c.event(Event::Text("Lunch".into()), 0);
-        c.thread_menu();
-        let schedule = the_schedule_choice(&c);
-        select(&mut c, schedule);
+        c.run_named("schedule");
         // The popover stands over the thread's field, right-aligned with
         // it, and the reader under it is out of reach.
         assert!(!c.tools.is_open());
@@ -1772,6 +1766,23 @@ fn the_popover_and_the_menu_go_with_the_thread_they_opened_for() {
         assert!(c.room().send_at.is_none());
         assert!(c.later_when().is_none() && c.later_menu_layout().is_none());
     }
+}
+
+#[test]
+fn the_command_sheet_goes_with_the_thread_it_opened_from() {
+    let mut c = scene(320, 700);
+    c.rooms[0].draft.insert("channel");
+    load(&mut c, false, 3);
+    c.event(Event::Text("reply".into()), 0);
+    c.open_commands();
+    assert!(c.plus_open());
+    // The thread's first message is deleted under it. What was to be chosen
+    // had the reply's words with it, and the channel has its own.
+    c.thread_changed(0, ThreadChange::Removed("0".into()));
+    assert!(!c.plus_open() && !c.suggesting());
+    c.event(Event::Tab { reverse: true }, 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.room().draft.body, "channel");
 }
 
 #[test]

@@ -2,12 +2,11 @@ pub(super) mod assets;
 pub(super) mod bots;
 pub(super) mod notices;
 use super::*;
-use stellarr_client::chat_ops::admin::{Account, BotCommand, Panel, Request, preference_labels};
+use stellarr_client::chat_ops::admin::{Account, Panel, Request, preference_labels};
 
 #[derive(Clone)]
 pub(super) enum Edit {
     Profile(Account),
-    Invoke(BotCommand),
 }
 
 pub(super) fn request(name: impl Into<String>, r: Request) -> Choice {
@@ -122,34 +121,8 @@ impl ChatScene {
                     choices,
                 )
             }
-            Panel::Commands(commands) => {
-                let items = commands
-                    .into_iter()
-                    .map(|cmd| {
-                        edit(
-                            format!(
-                                "/{}    ·    {}    ·    {}",
-                                cmd.name, cmd.bot.name, cmd.description
-                            ),
-                            Edit::Invoke(cmd),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                t.show(
-                    if items.is_empty() {
-                        tr!(
-                            "Brak poleceń na tym kanale",
-                            "No commands in this channel",
-                            "Keine Befehle in diesem Kanal"
-                        )
-                    } else {
-                        tr!("Polecenia botów", "Bot commands", "Bot-Befehle")
-                    },
-                    "",
-                    items,
-                );
-                t.watch = Some(stellarr_client::live::Target::Commands);
-            }
+            // The list over the field reads these, with a request of its own.
+            Panel::Commands(_) => {}
             Panel::Interaction(id, state) => {
                 let label = match state.as_str() {
                     "answered" => tr!("Bot odpowiedział", "Bot replied", "Bot hat geantwortet"),
@@ -216,37 +189,13 @@ impl Tools {
     pub(super) fn editor_form(&mut self, edit: Box<Edit>) {
         let mut fields = Vec::<(String, String)>::new();
         let mut add = |name: &str, value: &str| fields.push((name.into(), value.into()));
-        let mut submit = web!("settings.save");
         let title = match &*edit {
             Edit::Profile(a) => {
                 add(web!("srv.audit.f.name"), &a.display_name);
                 add("Status", &a.custom_status);
                 add(web!("account.aboutMe"), &a.bio);
                 add(web!("account.pronouns"), &a.pronouns);
-                tr!("Mój profil", "My profile", "Mein Profil").into()
-            }
-            Edit::Invoke(cmd) => {
-                for opt in &cmd.options {
-                    let suffix = match opt.kind.as_str() {
-                        "integer" => tr!(" (liczba)", " (number)", " (Zahl)"),
-                        "boolean" => tr!(" (tak/nie)", " (yes/no)", " (ja/nein)"),
-                        _ => "",
-                    };
-                    add(
-                        &format!(
-                            "{}{}{suffix}",
-                            if opt.required { "*" } else { "" },
-                            opt.name
-                        ),
-                        "",
-                    );
-                }
-                submit = tr!(
-                    "Wyślij polecenie do bota",
-                    "Send command to bot",
-                    "Befehl an Bot senden"
-                );
-                format!("/{}   ·   {}", cmd.name, cmd.bot.name)
+                tr!("Mój profil", "My profile", "Mein Profil")
             }
         };
         let mut choices: Vec<_> = fields
@@ -254,7 +203,7 @@ impl Tools {
             .enumerate()
             .map(|(i, (label, _))| (label.clone(), Pick::Field(i)))
             .collect();
-        choices.push((submit.into(), Pick::Submit(edit)));
+        choices.push((web!("settings.save").into(), Pick::Submit(edit)));
         self.show(title, "", choices);
         self.form.fields = fields
             .into_iter()
@@ -280,7 +229,7 @@ impl Tools {
                 "Formularfeld fehlt."
             ))
         };
-        if !matches!(edit, Edit::Invoke(_)) && values.first().is_none_or(String::is_empty) {
+        if values.first().is_none_or(String::is_empty) {
             return Err(tr!("Wpisz nazwę.", "Enter a name.", "Namen eingeben."));
         }
         Ok(match edit {
@@ -290,7 +239,6 @@ impl Tools {
                 bio: next()?,
                 pronouns: next()?,
             },
-            Edit::Invoke(cmd) => cmd.invoke(&values, self.nonce.clone())?,
         })
     }
 }
@@ -329,47 +277,22 @@ fn responsive_native_forms() {
         }),
         false,
     );
-    c.open_attach();
-    c.choose(0);
+    c.open_poll("");
     for value in ["O której robimy przegląd?", "14:00", "16:30"] {
         c.event(Event::Text(value.into()), 0);
         c.event(Event::Key(Key::Enter), 0);
     }
-    for panel in ["poll", "admin"] {
-        if panel == "admin" {
-            use stellarr_client::chat_ops::admin::{Bot, Field};
-            let field = |name: &str, kind: &str| Field {
-                name: name.into(),
-                description: String::new(),
-                kind: kind.into(),
-                required: kind == "string",
-            };
-            c.tools.editor_form(Box::new(Edit::Invoke(BotCommand {
-                installation_id: "bot".into(),
-                name: "ankieta".into(),
-                description: "Zakłada ankietę".into(),
-                bot: Bot {
-                    name: "Redakcja".into(),
-                },
-                options: vec![
-                    field("pytanie", "string"),
-                    field("czas", "integer"),
-                    field("anonimowa", "boolean"),
-                ],
-            })));
-        }
-        for w in [1280, 420, 290] {
-            c.resize(w, 800);
-            let mut s = Surface::new(w, 800);
-            c.draw(&mut s);
-            assert!(c.tools.is_open());
-            if let Some(dir) = std::env::var_os("STELLARR_PREVIEW_PATH") {
-                std::fs::write(
-                    PathBuf::from(dir).join(format!("{panel}-{w}.rgba")),
-                    s.pixels(),
-                )
-                .unwrap();
-            }
+    for w in [1280, 420, 290] {
+        c.resize(w, 800);
+        let mut s = Surface::new(w, 800);
+        c.draw(&mut s);
+        assert!(c.tools.is_open());
+        if let Some(dir) = std::env::var_os("STELLARR_PREVIEW_PATH") {
+            std::fs::write(
+                PathBuf::from(dir).join(format!("poll-{w}.rgba")),
+                s.pixels(),
+            )
+            .unwrap();
         }
     }
 }

@@ -750,17 +750,19 @@ impl ChatScene {
         }
         if !self.panel.reading() {
             list.push((Input, g.field));
-            if self.live.is_some() {
+            if self.live.is_some() && self.room().language().is_none() {
                 list.push((Attach, g.lead));
             }
             self.channel_time_controls(list);
             list.extend(g.slots.iter().copied());
-            if self.room().language().is_some() {
+            if self.commanding() {
+                // The command's box has its own buttons.
+            } else if self.room().language().is_some() {
                 list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
             } else if self.shell.format {
                 list.extend(self.format_rects());
             }
-            if self.show_send() {
+            if self.show_send() && !self.commanding() {
                 list.push((Send, g.send));
             }
         }
@@ -990,6 +992,7 @@ impl ChatScene {
             || self.shell.menu.is_some()
             || self.account_open()
             || self.suggesting()
+            || self.commanding()
             || self.panel.open
             || self.emoji.is_open()
             || self.shell.format
@@ -1212,7 +1215,7 @@ impl ChatScene {
                 self.dm_drawer(false);
                 self.open_user_settings();
             }
-            Attach => self.open_attach(),
+            Attach => self.open_commands(),
             More(i) => self.open_more(i),
             History => {
                 if self.panel.open && !self.panel.reading() {

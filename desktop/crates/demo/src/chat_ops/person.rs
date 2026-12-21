@@ -162,6 +162,14 @@ impl ChatScene {
         self.tools.choices.pop();
         self.tools.deed = true;
     }
+    /// **/kick** and **/ban**: the same question, with the reason given.
+    pub(crate) fn ask_removal(&mut self, ban: bool, id: &str, reason: &str) {
+        let item = if ban { MenuItem::Ban } else { MenuItem::Kick };
+        self.confirm_deed(item, id.to_owned(), Origin::Row { more: false });
+        if self.tools.is_open() {
+            self.tools.edit = Draft::kept(reason);
+        }
+    }
     /// Rechecks a confirmed action against the current member, seat and
     /// rights, then returns the request to send.
     pub(super) fn deed_op(&mut self, deed: Deed) -> Option<Op> {

@@ -277,6 +277,12 @@ impl ChatScene {
             ..Default::default()
         });
     }
+    /// Opens on what a command was told to look for.
+    pub(crate) fn find_gifs(&mut self, words: &str) {
+        self.gifs.close();
+        self.gifs.words = words.to_owned();
+        self.open_gifs()
+    }
     fn dismiss_gifs(&mut self) {
         self.gifs.close();
         self.focus.focused = Some(Control::Gif);
@@ -817,12 +823,12 @@ fn click_targets_page_and_motion_lifecycle() {
         };
         if w < 768 {
             // The touch row keeps emoji and the microphone; GIFs open from
-            // the plus sheet, after formatting and code.
+            // the plus sheet.
             assert!(!controls.iter().any(|(k, _)| *k == Control::Gif));
             click(&mut c, rect(Control::Attach));
-            for key in [Key::Down, Key::Down, Key::Enter] {
-                c.event(Event::Key(key), 0);
-            }
+            c.event(Event::Text("gif".into()), 0);
+            c.event(Event::Tab { reverse: false }, 0);
+            c.event(Event::Key(Key::Enter), 0);
         } else {
             let gif = rect(Control::Gif);
             assert!(gif.x < rect(Control::Emoji).x);

@@ -32,12 +32,9 @@ impl ChatScene {
         changed
     }
     /// Whether a file dropped now joins the open field's chips: the field
-    /// is there, and nothing but its own plus menu lies over it.
+    /// is there, and no dialog lies over it.
     pub(crate) fn chips_take_drop(&self) -> bool {
-        self.chip_place().is_some_and(|place| {
-            !self.tools.is_open()
-                || self.tools.plus_menu() && self.tools.in_thread() == place.thread.is_some()
-        })
+        self.chip_place().is_some() && !self.tools.is_open()
     }
     /// A picture pasted into a field joins its files as `image.png`, the
     /// name a browser gives a pasted picture: `rgba` holds `width` ×

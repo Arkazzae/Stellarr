@@ -1,0 +1,525 @@
+use super::*;
+use crate::accessibility::Item;
+use commands::Base;
+use registry::{Entry, What};
+use stellarr_client::chat_ops::moderation::Task;
+
+impl ChatScene {
+    /// Runs one of the client's own commands over the open field's draft.
+    pub(crate) fn run_named(&mut self, alias: &str) {
+        self.enter_keys();
+        self.enter_field();
+        let base = Base::of(self.listed().expect("a field").1);
+        let mut own = What::OWN.into_iter();
+        let what = own.find(|what| Entry::of(what).alias == alias);
+        self.run_command(&what.expect("a command"), &[], base);
+    }
+}
+fn scene(w: u32) -> ChatScene {
+    let mut scene =
+        ChatScene::connected(w, 620, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
+    let users = [
+        "everyone", "here", "wszyscy", "obecni", "marta", "ada", "żaba",
+    ]
+    .map(|name| stellarr_client::Member {
+        id: name.into(),
+        username: name.into(),
+        display_name: if name == "ada" {
+            "Marta A.".into()
+        } else {
+            name.into()
+        },
+        presence: "online".into(),
+        ..Default::default()
+    });
+    scene.roster_members(&users);
+    scene.mention_members(&users);
+    scene
+}
+fn write(c: &mut ChatScene, text: &str) {
+    c.event(Event::Text(text.into()), 0);
+}
+fn key(c: &mut ChatScene, key: Key) {
+    c.event(Event::Key(key), 0);
+}
+fn press(c: &mut ChatScene, r: Rect) {
+    let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+    c.event(Event::Move(x, y), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+}
+/// The names the list offers, in its order.
+fn offered(c: &ChatScene) -> Vec<&str> {
+    let items = &c.suggestions.list.items;
+    items.iter().map(|item| item.entry.name.as_ref()).collect()
+}
+#[test]
+fn matches_at_caret_without_overwriting_suffix_or_sending() {
+    let mut c = scene(320);
+    c.event(Event::Text("hej @MA dalej".into()), 0);
+    for _ in 0..6 {
+        c.event(Event::Key(Key::Left), 0);
+    }
+    assert_eq!(c.suggestions.people.found[0].word, "marta");
+    c.event(Event::Key(Key::Down), 0);
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(c.room().draft.body, "hej @ada dalej");
+    assert_eq!(c.room().draft.caret, 8);
+    // The caret stands at the end of a name again, and it is written.
+    assert!(!c.suggesting());
+    assert!(c.action.is_none());
+    // The narrow editor wraps the suffix. End stops at a visual line break.
+    for _ in 0..6 {
+        c.event(Event::Key(Key::Right), 0);
+    }
+    assert_eq!(c.room().draft.caret, c.room().draft.body.len());
+    c.event(Event::Text(" @Ż".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.room().draft.body, "hej @ada dalej @żaba ");
+    assert!(c.action.is_none());
+}
+/// The field stays where it was with what is typed, and the list over
+/// it reads as the web's, led to from the field.
+#[test]
+fn a_reader_keeps_the_field_and_hears_the_picked_row() {
+    let mut c = scene(1280);
+    c.event(Event::Text("hej @ma".into()), 0);
+    let row = |c: &ChatScene| {
+        let tree = Snapshot::new(1., None, Some(c));
+        let field = tree.items.iter().find(|i| i.focused).unwrap();
+        assert_eq!(field.node.value(), Some("hej @ma"));
+        let row = &tree.items[field.leads.unwrap()].node;
+        assert_eq!(row.is_selected(), Some(true));
+        row.label().unwrap().to_owned()
+    };
+    assert_eq!(row(&c), "marta @marta");
+    c.event(Event::Key(Key::Down), 0);
+    assert_eq!(row(&c), "Marta A. @ada");
+    // A click from the reader moves to a row, and its Enter takes it.
+    let tree = Snapshot::new(1., None, Some(&c));
+    let named = |i: &&Item| i.node.label() == Some("marta @marta");
+    let marta = tree.items.iter().find(named).unwrap();
+    assert!(marta.focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.room().draft.body, "hej @marta ");
+}
+/// A click from a reader: it moves to what has the name, and Enter follows.
+fn click(c: &mut ChatScene, name: &str) {
+    let tree = Snapshot::new(1., None, Some(&*c));
+    let named = |i: &&Item| i.node.label() == Some(name);
+    let item = tree.items.iter().find(named).expect(name);
+    assert!(item.focus(None, Some(&mut *c)), "{name}");
+    key(c, Key::Enter);
+}
+#[test]
+fn a_reader_fills_a_command_in_and_reaches_the_phones_sheet() {
+    let mut c = scene(1280);
+    c.composer_permissions(vec!["moderateMembers".into()]);
+    write(&mut c, "/ankieta");
+    // The field is typed in, and leads to the chosen row and its hint.
+    let tree = Snapshot::new(1., None, Some(&c));
+    let field = tree.items.iter().find(|i| i.focused).unwrap();
+    let row = &tree.items[field.leads.unwrap()].node;
+    assert!(row.label().unwrap().starts_with("/ankieta "));
+    assert!(row.description().unwrap().contains("Kiedy gramy"));
+    key(&mut c, Key::Enter);
+    // Its fields stand in place of the draft.
+    write(&mut c, "Obiad?");
+    let tree = Snapshot::new(1., None, Some(&c));
+    let field = tree.items.iter().find(|i| i.focused).unwrap();
+    assert_eq!(field.node.label(), Some("pytanie"));
+    assert_eq!(field.node.value(), Some("Obiad?"));
+    click(&mut c, "Anuluj komendę");
+    assert!(!c.commanding() && c.room().draft.body.is_empty());
+
+    let mut c = scene(360);
+    c.composer_permissions(vec!["moderateMembers".into()]);
+    c.activate(Control::Attach);
+    let tree = Snapshot::new(1., None, Some(&c));
+    // What the sheet covers is not read, and what it scrolls is.
+    let field = |i: &Item| i.node.role() == Role::MultilineTextInput;
+    assert!(!tree.items.iter().any(field));
+    click(&mut c, "Wyrzuć /wyrzuć");
+    assert!(c.commanding() && !c.plus_open());
+}
+#[test]
+fn groups_require_permission_and_aliases_do_not_impersonate_members() {
+    let mut c = scene(1280);
+    c.event(Event::Text("a@b".into()), 0);
+    assert!(!c.suggesting());
+    c.event(Event::Text(" @".into()), 0);
+    assert_eq!(c.suggestions.people.found.len(), 3);
+    c.composer_permissions(vec!["mentionEveryone".into()]);
+    assert_eq!(c.suggestions.people.found.len(), 5);
+    c.event(Event::Text("EV".into()), 0);
+    assert_eq!(c.suggestions.people.found[0].word, "wszyscy");
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.suggesting());
+    // Put away for this word, whoever comes meanwhile.
+    c.composer_permissions(vec!["mentionEveryone".into()]);
+    assert!(!c.suggesting());
+    c.event(Event::Key(Key::Backspace), 0);
+    c.event(Event::Key(Key::Backspace), 0);
+    let r = c.suggestion_rect();
+    c.event(Event::Move(r.x + 18, r.y + 54), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+    assert_eq!(c.room().draft.body, "a@b @obecni ");
+}
+
+/// The person whose row is there.
+fn row(c: &ChatScene, at: (i32, i32)) -> Option<usize> {
+    c.suggestions.people.at(c.people_card(), at)
+}
+fn crowd(c: &mut ChatScene) {
+    let users: Vec<_> = (0..12)
+        .map(|i| stellarr_client::Member {
+            id: format!("id{i}"),
+            username: format!("osoba{i:02}"),
+            display_name: format!("Osoba {i}"),
+            ..Default::default()
+        })
+        .collect();
+    c.mention_members(&users);
+}
+#[test]
+fn a_long_list_scrolls_and_the_pointer_chooses_nothing_by_itself() {
+    let mut c = scene(1280);
+    crowd(&mut c);
+    c.event(Event::Text("@".into()), 0);
+    let card = c.suggestion_rect();
+    let field = c.geometry.field;
+    assert_eq!((card.x, card.width, card.height), (field.x + 1, 390, 300));
+    assert_eq!(card.y + 300, field.y - 7);
+    // The pointer only marks a row: Enter still takes the first one.
+    let (x, y) = (card.x + 30, card.y + 150);
+    c.event(Event::Move(x, y), 0);
+    assert_eq!(row(&c, (x, y)), Some(3));
+    assert_eq!(c.suggestions.people.selected, 0);
+    let transcript = c.room().timeline.offset();
+    c.event(Event::Scroll(44), 0);
+    assert_eq!(row(&c, (x, y)), Some(4));
+    assert_eq!(c.room().timeline.offset(), transcript);
+    // The keys bring their row into sight, round the end too.
+    c.event(Event::Key(Key::Up), 0);
+    assert_eq!(c.suggestions.people.selected, 7);
+    assert_eq!(row(&c, (x, card.y + card.height as i32 - 12)), Some(7));
+    c.event(Event::Key(Key::Down), 0);
+    assert_eq!(row(&c, (x, card.y + 12)), Some(0));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.room().draft.body, "@osoba00 ");
+}
+#[test]
+fn a_low_window_keeps_the_whole_list_in_reach() {
+    let mut c = scene(1280);
+    c.resize(1280, 300);
+    crowd(&mut c);
+    c.event(Event::Text("@".into()), 0);
+    let card = c.suggestion_rect();
+    assert!(card.y >= 0 && card.y + (card.height as i32) < c.geometry.field.y);
+    c.event(Event::Key(Key::Up), 0);
+    let (x, low) = (card.x + 30, card.y + card.height as i32 - 12);
+    assert_eq!(row(&c, (x, low)), Some(7));
+}
+#[test]
+fn words_kept_from_before_open_no_list_by_themselves() {
+    let mut c = scene(1280);
+    c.rooms[0].draft = Draft::kept("hej @ma");
+    c.event(Event::Move(5, 5), 0);
+    assert!(!c.suggesting());
+    c.event(Event::Text("r".into()), 0);
+    assert!(c.suggesting());
+}
+
+#[test]
+fn a_command_needs_its_right_and_a_removal_is_confirmed() {
+    use stellarr_client::chat_ops::{ResultView, moderation::View};
+    for (permission, typed, task) in [
+        ("moderateMembers", "/kick", Task::Kick("żaba".into())),
+        (
+            "manageBans",
+            "/ban",
+            Task::Ban("żaba".into(), "spam".into()),
+        ),
+    ] {
+        let mut c = scene(1280);
+        write(&mut c, typed);
+        c.take_action();
+        assert!(!c.suggesting(), "{typed}: not allowed");
+        c.composer_permissions(vec![permission.into()]);
+        assert!(c.suggesting());
+        key(&mut c, Key::Enter);
+        assert!(c.commanding() && c.room().draft.body.is_empty());
+        // It asks for a person, and one has to be picked from the list.
+        write(&mut c, "ż");
+        assert_eq!(c.suggestions.people.found.len(), 1);
+        key(&mut c, Key::Enter);
+        if typed == "/ban" {
+            write(&mut c, "spam");
+        }
+        key(&mut c, Key::Enter);
+        assert!(!c.commanding() && c.tools.is_open(), "{typed}: asks first");
+        assert!(c.take_action().is_none());
+        key(&mut c, Key::Up);
+        key(&mut c, Key::Enter);
+        assert_eq!(c.take_action(), Some(Action::Chat(0, Op::Moderate(task))));
+        // As on the web, the card closes and nothing opens after it.
+        c.chat_result(0, ResultView::Moderated(View::Done));
+        assert!(!c.tools.is_open(), "{typed}: closed");
+        assert!(c.take_action().is_none(), "{typed}: nothing sent");
+    }
+}
+#[test]
+fn a_picked_person_goes_as_a_whole_and_typing_lets_go_of_them() {
+    let mut c = scene(1280);
+    c.composer_permissions(vec!["moderateMembers".into()]);
+    write(&mut c, "/kick");
+    write(&mut c, " ");
+    assert!(c.commanding(), "a space after the whole name takes it up");
+    write(&mut c, "@mar");
+    key(&mut c, Key::Down);
+    key(&mut c, Key::Enter);
+    let asked = |c: &ChatScene| c.suggestions.active.as_ref().unwrap().asked();
+    assert_eq!(asked(&c), None, "picked, so nobody is looked for");
+    assert!(!c.suggesting());
+    write(&mut c, "x");
+    key(&mut c, Key::Enter);
+    assert!(c.commanding(), "words that name nobody do not run");
+    assert_eq!(asked(&c).as_deref(), Some("marta a.x"));
+    key(&mut c, Key::SelectAll);
+    write(&mut c, "mar");
+    key(&mut c, Key::Enter);
+    key(&mut c, Key::Backspace);
+    assert_eq!(asked(&c).as_deref(), Some(""));
+}
+#[test]
+fn leaving_a_command_gives_the_draft_back() {
+    // Typed after a slash: the name stays to be edited, before the words it
+    // was put in front of.
+    let mut c = scene(1280);
+    write(&mut c, " obiad");
+    key(&mut c, Key::Home);
+    write(&mut c, "/ankieta");
+    assert!(c.suggesting());
+    key(&mut c, Key::Enter);
+    assert!(c.commanding() && c.room().draft.body == "obiad");
+    key(&mut c, Key::Backspace);
+    assert!(!c.commanding());
+    assert_eq!(c.room().draft.body, "/ankieta obiad");
+    assert_eq!(c.room().draft.caret, 8);
+
+    // Escape on the list says that the word is text, so the space after it
+    // is only a space.
+    let mut c = scene(1280);
+    write(&mut c, "/ankieta");
+    key(&mut c, Key::Escape);
+    assert!(!c.suggesting());
+    write(&mut c, " ");
+    assert!(!c.commanding() && c.room().draft.body == "/ankieta ");
+
+    // From the plus: the draft is as it was.
+    let mut c = scene(1280);
+    write(&mut c, "obiad");
+    c.activate(Control::Attach);
+    assert!(c.plus_open());
+    key(&mut c, Key::Enter);
+    assert!(c.commanding() && c.room().draft.body == "obiad");
+    key(&mut c, Key::Escape);
+    assert!(!c.commanding() && !c.suggesting());
+    assert_eq!(c.room().draft.body, "obiad");
+}
+#[test]
+fn a_command_stays_in_the_channel_it_was_given_in() {
+    let names = ["a", "b"].map(String::from).to_vec();
+    let mut c = ChatScene::connected(1280, 620, "S".into(), "Ja".into(), names);
+    write(&mut c, "/ankieta");
+    write(&mut c, " ");
+    write(&mut c, "Kto?");
+    assert!(c.commanding());
+    for i in [1, 0] {
+        c.focus.focused = Some(Control::Channel(i));
+        c.activate_live();
+        write(&mut c, "x");
+        assert!(!c.commanding() && c.room().draft.body == "x");
+    }
+}
+#[test]
+fn the_plus_opens_and_closes_the_list_and_writing_closes_it() {
+    let mut c = scene(1280);
+    write(&mut c, "hej");
+    let plus = c.geometry.lead;
+    press(&mut c, plus);
+    assert!(c.plus_open());
+    assert_eq!(offered(&c)[0], "ankieta", "no right to attach files");
+    press(&mut c, plus);
+    assert!(!c.plus_open());
+    press(&mut c, plus);
+    write(&mut c, "!");
+    assert!(!c.plus_open());
+    assert_eq!(c.room().draft.body, "hej!");
+}
+/// Walks to the command in the open list and chooses it.
+fn choose(c: &mut ChatScene, name: &str) {
+    let i = offered(c).iter().position(|one| *one == name);
+    assert!(i.is_some(), "{name}: not listed");
+    while c.suggestions.list.selected != i {
+        key(c, Key::Down);
+    }
+    key(c, Key::Enter);
+}
+#[test]
+fn a_command_that_cannot_run_now_stays_listed_and_does_nothing() {
+    let voice = || {
+        let mut voice = stellarr_client::voice::fixture();
+        voice.current = None;
+        Some(voice)
+    };
+    let mut c = scene(1280);
+    c.voice = voice();
+    write(&mut c, "hej");
+    c.activate(Control::Attach);
+    choose(&mut c, "głosówka");
+    assert!(c.plus_open() && !c.tools.is_open());
+    // The typed word is not a message that would have to go first.
+    let mut c = scene(1280);
+    c.voice = voice();
+    write(&mut c, "/voice");
+    choose(&mut c, "głosówka");
+    assert!(c.tools.is_open());
+}
+#[test]
+fn a_name_two_commands_share_waits_for_a_choice() {
+    use stellarr_client::chat_ops::admin::{Bot, Field, Request};
+    let mut c = scene(1280);
+    write(&mut c, "/pogoda");
+    let Some(Action::Chat(0, Op::SuggestCommands(token))) = c.take_action() else {
+        panic!()
+    };
+    let bot = |installation: &str, name: &str| BotCommand {
+        installation_id: installation.into(),
+        name: "pogoda".into(),
+        description: "Weather".into(),
+        bot: Bot {
+            name: name.into(),
+            slug: String::new(),
+        },
+        options: vec![Field {
+            name: "days".into(),
+            kind: "integer".into(),
+            required: true,
+            description: "How many?".into(),
+        }],
+    };
+    let both = vec![bot("one", "Chmurka"), bot("two", "Wicher")];
+    c.receive_commands(token + 1, both.clone());
+    assert!(!c.suggesting(), "another request's answer");
+    c.receive_commands(token, both);
+    assert_eq!(c.suggestions.list.items.len(), 2);
+    key(&mut c, Key::Enter);
+    write(&mut c, " ");
+    assert!(!c.commanding() && c.take_action().is_none());
+    key(&mut c, Key::Backspace);
+    c.take_action();
+    key(&mut c, Key::Up);
+    key(&mut c, Key::Enter);
+    assert!(c.commanding());
+    // A bot gets nothing it would refuse.
+    write(&mut c, "dwa");
+    key(&mut c, Key::Enter);
+    assert!(c.commanding() && c.take_action().is_none());
+    key(&mut c, Key::SelectAll);
+    write(&mut c, "2");
+    key(&mut c, Key::Enter);
+    let Some(Action::Chat(0, Op::Admin(Request::Invoke { installation, .. }))) = c.take_action()
+    else {
+        panic!()
+    };
+    assert_eq!(installation, "two");
+}
+#[test]
+fn what_a_command_is_told_reaches_what_it_opens() {
+    let given = |typed: [&str; 2]| {
+        let mut c = scene(1280);
+        write(&mut c, typed[0]);
+        write(&mut c, " ");
+        write(&mut c, typed[1]);
+        key(&mut c, Key::Enter);
+        c
+    };
+    let mut c = given(["/zaplanuj", "kiedyś"]);
+    assert!(c.commanding(), "no time came of it");
+    key(&mut c, Key::SelectAll);
+    write(&mut c, "za 2 h");
+    key(&mut c, Key::Enter);
+    assert!(!c.commanding() && c.room().send_at.is_some());
+
+    let c = given(["/poll", "Kto\nidzie?"]);
+    assert_eq!(c.poll_question(), "Ktoidzie?");
+
+    let mut c = scene(1280);
+    write(&mut c, "mord");
+    c.activate(Control::Attach);
+    choose(&mut c, "spoiler");
+    write(&mut c, "ogrodnik");
+    key(&mut c, Key::Enter);
+    assert_eq!(c.room().draft.body, "mord ||ogrodnik|| ");
+}
+#[test]
+fn the_hint_stands_beside_the_list_only_where_there_is_room() {
+    for (w, beside) in [(1600, true), (800, false)] {
+        let mut c = scene(w);
+        c.resize(w, 700);
+        let rights = [
+            "attachFiles",
+            "createEvents",
+            "moderateMembers",
+            "manageBans",
+        ];
+        c.composer_permissions(rights.map(String::from).to_vec());
+        write(&mut c, "/");
+        let card = c.suggestion_rect();
+        assert_eq!(card.width > 440, beside, "{w}");
+        assert!(card.x + card.width as i32 <= w as i32);
+        // The wheel over it brings the last command into sight.
+        let lowest = |c: &ChatScene| {
+            let mut up = (card.y..card.y + card.height as i32).rev();
+            up.find_map(|y| c.row_at((card.x + 60, y)))
+        };
+        let last = offered(&c).len() - 1;
+        assert!(lowest(&c) < Some(last));
+        c.event(Event::Move(card.x + 60, card.y + 100), 0);
+        c.event(Event::Scroll(1000), 0);
+        assert_eq!(lowest(&c), Some(last));
+    }
+}
+#[test]
+fn the_phone_reaches_the_commands_through_a_sheet() {
+    let mut c = scene(360);
+    c.composer_permissions(vec!["moderateMembers".into()]);
+    write(&mut c, "hej");
+    let open = |c: &mut ChatScene, name: &str| {
+        c.activate(Control::Attach);
+        assert!(c.plus_open());
+        write(c, name);
+        // The one entry found is the lowest thing a press can reach.
+        let mut up = (0..c.geometry.h as i32).rev().map(|y| (180, y));
+        let entry = |at: &(i32, i32)| matches!(c.sheet_stop_at(*at), Some(sheet::Stop::Entry(_)));
+        let (x, y) = up.find(entry).expect("an entry");
+        press(c, Rect::new(x, y, 1, 1));
+        assert!(!c.plus_open());
+    };
+    // What can be left out is not asked for.
+    open(&mut c, "ankieta");
+    assert!(!c.commanding() && c.tools.is_open());
+    c.tools = Default::default();
+    // Found without its diacritics, and it needs to be told whom.
+    open(&mut c, "wyrzuc");
+    assert!(c.commanding());
+    key(&mut c, Key::Escape);
+    assert!(!c.commanding());
+    assert_eq!(c.room().draft.body, "hej");
+    // A press beside it closes it, and reaches nothing under it.
+    c.activate(Control::Attach);
+    press(&mut c, Rect::new(180, 10, 1, 1));
+    assert!(!c.plus_open() && c.room().draft.body == "hej");
+}

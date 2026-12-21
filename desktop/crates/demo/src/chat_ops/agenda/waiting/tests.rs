@@ -193,10 +193,6 @@ fn a_message_that_did_not_go_out_is_found_in_the_inbox_tab() {
     use stellarr_client::chat_ops::agenda::Inbox;
     sign_in(Locale::Pl);
     let mut c = scene();
-    // As on the web, the channel's menu has no list of its own.
-    c.open_attach();
-    assert!(!c.choice_labels().contains(&"Zaplanowane wiadomości"));
-    c.tools = Default::default();
     let mut failed = row("f", "2026-11-26T09:00:00Z", Some(0));
     failed.state = "failed".into();
     c.take_scheduled(vec![failed]);

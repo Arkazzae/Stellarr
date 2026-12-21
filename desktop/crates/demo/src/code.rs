@@ -41,7 +41,6 @@ impl ChatScene {
         r.code = if r.code.is_none() { Some(0) } else { None };
         self.shell.format = false;
         self.focus.focused = Some(Control::Input);
-        self.complete_at_caret();
         self.relayout();
     }
     pub(super) fn paint_code_header(&self, s: &mut Surface, r: Rect) {

@@ -355,8 +355,21 @@ impl ChatScene {
     }
     pub(super) fn grow_field(&self, g: &mut Geometry) {
         let touch = self.compact_composer(g);
+        // A command in the field takes the row between the plus and send.
+        if !self.panel.reading()
+            && let Some(height) = self.argument_height(g.field.width, g.w)
+        {
+            let bottom = g.field.y + g.field.height as i32;
+            g.field = Rect::new(g.field.x, bottom - height as i32, g.field.width, height);
+            g.viewport.height = g.viewport.height.saturating_sub(height - 54);
+            let r = row(g.field, 1, touch, true, 1, true);
+            (g.lead, g.text, g.send) = (r.lead, r.text, r.send);
+            g.slots.clear();
+            return;
+        }
         let code = self.room().language().is_some();
-        let lead = self.live.is_some();
+        // The code's own bar stands in the plus's place.
+        let lead = self.live.is_some() && !code;
         let slots = self.composer_slots(g);
         let send = self.show_send();
         let bottom = g.field.y + g.field.height as i32;
@@ -555,6 +568,13 @@ impl ChatScene {
         self.paint_chips(s);
         self.paint_waiting(s, list);
         self.paint_box(s, g.field, self.composer_focused());
+        if self.commanding() {
+            self.paint_channel_time(s, None, false);
+            if let Some(r) = control(Attach) {
+                self.paint_lead(s, r, self.look(Attach), self.composer_focused());
+            }
+            return self.paint_arguments(s);
+        }
         self.paint_edit(s, Input, g.text, &self.room().draft, &self.composer_hint());
         let pending = self
             .live
@@ -571,7 +591,11 @@ impl ChatScene {
         for &(c, r) in list {
             let look = self.look(c);
             match c {
-                Attach => self.paint_lead(s, r, look, self.composer_focused()),
+                Attach => {
+                    let active = self.plus_open();
+                    let look = Look { active, ..look };
+                    self.paint_lead(s, r, look, self.composer_focused())
+                }
                 Format => self.paint_round(
                     s,
                     r,

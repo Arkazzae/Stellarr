@@ -33,13 +33,6 @@ const NOTICE_MS: u64 = 5000;
 /// web client has no such limit: its frame shows what the page draws.
 const LOAD_MS: u64 = 20_000;
 
-#[derive(Clone)]
-pub(super) enum Step {
-    /// Open the picker for a place: `personal` or a voice channel ID, and
-    /// the channel's name.
-    Open(String, String),
-}
-
 #[derive(Default)]
 pub(crate) struct Activities {
     picker: Option<Box<picker::Picker>>,
@@ -197,36 +190,6 @@ impl Session {
             Phase::Ready => None,
         }
     }
-}
-
-fn open(label: String, place: String, channel: String) -> Choice {
-    (label, Pick::Activity(Box::new(Step::Open(place, channel))))
-}
-/// The composer menu's entries; each opens the picker for its place.
-pub(super) fn menu(scene: &ChatScene) -> Vec<Choice> {
-    let mut rows = vec![open(
-        tr!(
-            "Aktywności   ·   dla mnie",
-            "Activities   ·   for me",
-            "Aktivitäten   ·   für mich"
-        )
-        .into(),
-        PERSONAL.into(),
-        String::new(),
-    )];
-    if let Some((id, name)) = scene.voice_place() {
-        rows.push(open(
-            tr_fmt!(
-                "Aktywności   ·   {}",
-                "Activities   ·   {}",
-                "Aktivitäten   ·   {}",
-                name
-            ),
-            id,
-            name,
-        ));
-    }
-    rows
 }
 
 /// The hue an activity without art wears, the same for the same install.
@@ -387,12 +350,8 @@ impl ChatScene {
         let room = v.current.and_then(|i| v.rooms.get(i))?;
         Some((room.id.clone(), room.name.clone()))
     }
-    pub(super) fn activity_step(&mut self, step: Step) {
-        let Step::Open(place, channel) = step;
-        self.tools = Tools::default();
-        self.open_activities(place, channel);
-    }
-    /// Open the picker and ask for its list.
+    /// Open the picker for a place, [PERSONAL] or a voice channel's ID with
+    /// the channel's name, and ask for its list.
     pub(crate) fn open_activities(&mut self, place: String, channel: String) {
         if self.live.is_none() || self.social.open || self.appearance.open {
             return;
@@ -791,7 +750,7 @@ impl ChatScene {
         let over = |r: Rect| r.intersection(room).is_some();
         (self.emoji.is_open() && over(self.picker_area()))
             || self.gif_panel().is_some_and(over)
-            || (self.suggesting() && over(self.suggestion_rect().0))
+            || (self.suggesting() && over(self.suggestion_rect()))
             || self.card_rect().is_some_and(over)
             || self.account_over().is_some_and(over)
     }

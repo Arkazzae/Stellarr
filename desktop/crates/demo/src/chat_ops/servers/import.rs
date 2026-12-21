@@ -278,7 +278,7 @@ impl Wizard {
                     vec![
                         row("", TokenField),
                         row("", Portal),
-                        super::menu(),
+                        super::creation(),
                         row("", Fetch),
                     ],
                 )

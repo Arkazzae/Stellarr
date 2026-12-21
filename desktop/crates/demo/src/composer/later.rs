@@ -102,6 +102,10 @@ impl ChatScene {
         if g.field.width < when::ROOM_FOR_TIME {
             return Some(when::chip_rects(g.field, g.field.x, &label));
         }
+        // A command in the row has the words' room to itself.
+        if self.commanding() {
+            return None;
+        }
         let tray = if self.room().language().is_some() {
             32
         } else {
@@ -134,7 +138,7 @@ impl ChatScene {
     /// The open field that can take a time: the thread's while one is
     /// read, as the web's composer moves into the thread, or else the
     /// channel's.
-    fn later_place(&self) -> Option<Place> {
+    pub(crate) fn later_place(&self) -> Option<Place> {
         if !self.panel.reading() {
             return self.channel_schedules().then(|| self.active.into());
         }
@@ -243,7 +247,7 @@ impl ChatScene {
             self.focus.focused = Some(Control::Input);
         }
     }
-    fn choose_later_time(&mut self, at: Timestamp) {
+    pub(crate) fn choose_later_time(&mut self, at: Timestamp) {
         if let Some(place) = self.later_place() {
             self.field_notice(&place, "");
         }
@@ -623,7 +627,7 @@ mod tests {
         let mut inline = [false; 2];
         for w in [1280, 560] {
             let mut scene = scene(w);
-            scene.slash_form(crate::suggestions::Command::Schedule);
+            scene.run_named("schedule");
             let card = scene.later_when_card().expect("the popover");
             let field = scene.geometry.field;
             // Over the field, right-aligned with it or as wide on a phone.

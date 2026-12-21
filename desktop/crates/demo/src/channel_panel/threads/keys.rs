@@ -181,6 +181,10 @@ impl ChatScene {
                 }
                 picked = self.accessible_suggestions(tree);
             }
+            // A command stands in the field in place of the draft.
+            if stop.is_none() && self.accessible_arguments(tree, picked) {
+                continue;
+            }
             let Some(at) = self.thread_stop_rect(r, &laid, stop) else {
                 continue;
             };
@@ -221,6 +225,10 @@ impl ChatScene {
             let node = tree.control(Access::Thread(i), at, role, name, focused);
             if stop == Some(Hit::Format) {
                 node.set_expanded(reader.format)
+            }
+            if stop == Some(Hit::Extras) {
+                node.set_has_popup(accesskit::HasPopup::Listbox);
+                node.set_expanded(self.plus_open());
             }
             // The send button's menu, closed while the reader reads it.
             if stop == Some(Hit::Send) && schedules {

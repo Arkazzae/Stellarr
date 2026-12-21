@@ -59,7 +59,8 @@ pub(super) fn scene(width: u32, height: u32) -> ChatScene {
         "Ada".into(),
         vec!["ogólny".into()],
     );
-    super::super::list(&mut c.tools);
+    let entry = super::super::import_entry();
+    c.tools.show("", "", vec![entry]);
     send(&mut c, Latest);
     reply(&mut c, Ok(View::Job(None)));
     c
@@ -151,7 +152,8 @@ fn close_reopen_ignores_late_result_and_repair_never_discards() {
     }));
     c.event(Event::Key(Key::Escape), 0);
     assert!(c.tools.import.is_none());
-    super::super::list(&mut c.tools);
+    let entry = super::super::import_entry();
+    c.tools.show("", "", vec![entry]);
     send(&mut c, Latest);
     c.chat_result(0, ResultView::Servers(stale));
     assert!(c.tools.busy);

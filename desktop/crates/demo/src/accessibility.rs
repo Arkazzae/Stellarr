@@ -51,6 +51,10 @@ pub(super) enum Target {
     Read,
     /// A row of the list a slash or an "@" opens over the message field.
     Suggestion(usize),
+    /// A field or a button of the command in the message field, and a stop
+    /// of the sheet the phone's plus opens.
+    Argument(suggestions::Part),
+    CommandSheet(suggestions::Stop),
     /// A step of a security change over the sheet, and its control by position.
     SecurityStep,
     SecurityStepControl(usize),
@@ -208,6 +212,10 @@ impl Item {
             (_, None, Some(chat)) if chat.server_sheet_in_front() => return false,
             (Target::MenuStop(k), None, Some(chat)) => return chat.menu_focus(*k),
             (Target::Suggestion(i), None, Some(chat)) => return chat.focus_suggestion(*i),
+            (Target::Argument(part), None, Some(chat)) => return chat.focus_argument(*part),
+            (Target::CommandSheet(stop), None, Some(chat)) => {
+                return chat.focus_command_sheet(*stop);
+            }
             (Target::Setting(k), None, Some(chat)) => return chat.settings_focus(*k),
             (Target::SecurityStepControl(k), None, Some(chat)) => {
                 return chat.security_step_focus(*k);
@@ -581,6 +589,10 @@ impl ChatScene {
         if self.accessible_channel_timing(tree) {
             return;
         }
+        // So is the sheet behind the phone's plus.
+        if !self.shell.drawer && !self.overlay() && self.accessible_command_sheet(tree) {
+            return;
+        }
         // The thread reader is read on its own, its buttons and its field.
         let call = self.room_in_call();
         if self.panel.reading() && !call {
@@ -603,6 +615,10 @@ impl ChatScene {
         // The list over the message field comes before it.
         let picked = self.accessible_suggestions(tree);
         for &(c, mut r) in list {
+            // A command stands in the field in place of the draft.
+            if c == Input && self.accessible_arguments(tree, picked) {
+                continue;
+            }
             let clip = match c {
                 Events | Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_)
                 | ThreadList(_) | ThreadRow(..) | ChannelCog(_) | VoiceCog(_) => g.rail,
@@ -829,6 +845,10 @@ impl ChatScene {
                         .is_some_and(|t| self.shows_thread(i, &t.root.id) == Some(true)),
                 ),
                 Menu => node.set_expanded(self.shell.drawer),
+                Attach => {
+                    node.set_has_popup(HasPopup::Listbox);
+                    node.set_expanded(self.plus_open());
+                }
                 AccountMenu => {
                     node.set_has_popup(HasPopup::Dialog);
                     node.set_expanded(self.account_open());

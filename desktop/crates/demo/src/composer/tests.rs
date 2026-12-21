@@ -411,22 +411,19 @@ fn reply_bar_names_the_author_and_cancels() {
 #[test]
 fn touch_plus_sheet_offers_formatting_code_and_gifs() {
     let mut c = channel(320, 700);
-    c.activate(Control::Attach);
-    assert_eq!(
-        c.choice_labels()[..3],
-        [
-            web!("composer.format"),
-            web!("composer.command.code.label"),
-            "GIF"
-        ]
-    );
-    c.event(Event::Key(Key::Down), 0);
-    c.event(Event::Key(Key::Enter), 0);
+    let find = |c: &mut ChatScene, name: &str| {
+        c.activate(Control::Attach);
+        assert!(c.plus_open());
+        c.event(Event::Text(name.into()), 0);
+        c.event(Event::Tab { reverse: false }, 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(!c.plus_open());
+    };
+    find(&mut c, "code");
     assert!(c.room().language().is_some());
     assert_eq!(slots(&c), [Control::CodeMode]);
     c.activate(Control::CodeMode);
-    c.activate(Control::Attach);
-    c.event(Event::Key(Key::Enter), 0);
+    find(&mut c, web!("composer.format"));
     assert!(c.shell.format);
     let r = c.format_rects()[0].1;
     assert_eq!((r.width, r.height), (44, 44));

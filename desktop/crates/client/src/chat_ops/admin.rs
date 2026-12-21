@@ -282,6 +282,8 @@ pub struct BotCommand {
 #[derive(Debug, Deserialize, Clone)]
 pub struct Bot {
     pub name: String,
+    #[serde(default)]
+    pub slug: String,
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 pub struct Field {

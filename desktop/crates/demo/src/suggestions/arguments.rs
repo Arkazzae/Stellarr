@@ -1,0 +1,769 @@
+//! A chosen command in the field in place of the draft: its name, then one
+//! chip for each thing it is told, the web's `CommandArgs`. Tab and
+//! Shift+Tab move between the chips. A person is picked from the list "@"
+//! opens; typing over a picked person lets go of them.
+use super::commands::{Base, Flow, SLIDE};
+use super::registry::Entry;
+use super::*;
+use crate::accessibility::typed::Wrap;
+use crate::composer::{self, Look};
+use std::borrow::Cow;
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::Pose;
+use stellarr_ui::text::{centred, in_input};
+
+/// `.commandName`, and the words of `.arg i`.
+const NAME: Face = Face::new(15, 550);
+const LABEL: Face = Face::new(13, 400);
+/// `.args`: 6 px between what is in it.
+const GAP: i32 = 6;
+/// `.argumentHint`.
+const HINT: u32 = 360;
+
+/// What a press in the box reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Chip(usize),
+    Cancel,
+    Run,
+}
+
+#[derive(Default)]
+struct Field {
+    words: Draft,
+    /// The person picked, whose name the words are.
+    person: Option<String>,
+}
+
+pub(super) struct Active {
+    entry: Entry,
+    /// Typed after a slash, not chosen from the plus: going back leaves
+    /// "/name" in the field to edit.
+    typed: bool,
+    base: Base,
+    /// The field it stands in.
+    place: Place,
+    fields: Vec<Field>,
+    current: usize,
+    /// The argument and the words the list of people last answered, and
+    /// whether Escape put it away for them.
+    seen: Option<(usize, String)>,
+    dismissed: bool,
+    pressed: Option<Part>,
+    /// The button a reader moved to, which the next Enter presses.
+    held: Option<Part>,
+}
+
+/// What the row depends on besides its width.
+#[derive(Clone, Copy)]
+struct Fit {
+    /// The phone's row of the composer.
+    touch: bool,
+    coarse: bool,
+    /// One line that scrolls, under 768 px.
+    narrow: bool,
+}
+impl Fit {
+    fn chip(self) -> i32 {
+        if self.coarse { 36 } else { 28 }
+    }
+    fn face(self) -> Face {
+        Face::new(if self.coarse { 16 } else { 13 }, 400)
+    }
+}
+
+struct Laid {
+    /// The room for the name and the chips.
+    view: Rect,
+    name: (i32, i32),
+    /// Each chip with the words' part of it.
+    chips: Vec<(Rect, Rect)>,
+    cancel: Rect,
+    run: Rect,
+}
+
+/// What a field of one line keeps of `text`.
+pub(super) fn one_line(text: &str) -> String {
+    let text = text.replace('\t', " ");
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// One line of words being typed, with the composition in its place.
+pub(super) struct Typed<'a> {
+    pub draft: &'a Draft,
+    pub ime: &'a str,
+    pub face: Face,
+}
+impl Typed<'_> {
+    fn text(&self) -> Cow<'_, str> {
+        if self.ime.is_empty() {
+            return Cow::Borrowed(&self.draft.body);
+        }
+        let mut text = self.draft.body.clone();
+        text.insert_str(self.draft.caret, self.ime);
+        Cow::Owned(text)
+    }
+    fn caret(&self) -> i32 {
+        let at = self.draft.caret + self.ime.len();
+        self.face.caret_x(&self.text(), at) as i32
+    }
+    /// How far the words move left in `r` to keep the caret in it.
+    fn shift(&self, r: Rect) -> i32 {
+        (self.caret() + 2 - r.width as i32).max(0)
+    }
+    /// The place in the words under `x`.
+    pub fn at(&self, r: Rect, x: i32) -> usize {
+        let x = (x - r.x + self.shift(r)).max(0) as u32;
+        self.face.caret_at(&self.draft.body, x)
+    }
+    /// Where an input method puts its window.
+    pub fn place(&self, r: Rect) -> (i32, i32) {
+        (r.x + self.caret() - self.shift(r), r.y + r.height as i32)
+    }
+    pub fn paint(&self, s: &mut Surface, r: Rect, hint: &str, focused: bool) {
+        let (face, text) = (self.face, self.text());
+        let y = r.y + in_input(face.size(), r.height);
+        let high = face.size() + 4;
+        let x = r.x - if focused { self.shift(r) } else { 0 };
+        let offset = |at: usize| face.caret_x(&text, at) as i32;
+        s.with_clip(r, |s| {
+            let marked = self.draft.selection();
+            if focused && self.ime.is_empty() && !marked.is_empty() {
+                let (from, to) = (offset(marked.start), offset(marked.end));
+                s.fill(Rect::new(x + from, y, (to - from) as u32, high), BRAND);
+            }
+            if text.is_empty() {
+                face.draw(s, x, y, hint, DIM);
+            } else {
+                face.draw(s, x, y, &text, INK);
+            }
+            if !focused {
+                return;
+            }
+            let caret = self.caret();
+            if !self.ime.is_empty() {
+                let from = offset(self.draft.caret);
+                let line = Rect::new(x + from, y + high as i32 - 1, (caret - from) as u32, 1);
+                s.fill(line, LILAC);
+            }
+            s.fill(Rect::new(x + caret, y, 1, high), LILAC);
+        });
+    }
+}
+
+impl Active {
+    /// The draft the command found.
+    pub fn base(&self) -> &Base {
+        &self.base
+    }
+    fn words(&self) -> &str {
+        &self.fields[self.current].words.body
+    }
+    fn typed<'a>(&'a self, i: usize, ime: &'a str, face: Face) -> Typed<'a> {
+        Typed {
+            draft: &self.fields[i].words,
+            ime: if i == self.current { ime } else { "" },
+            face,
+        }
+    }
+    fn placeholder(&self, i: usize) -> &'static str {
+        if self.entry.args[i].optional {
+            web!("composer.commands.optional")
+        } else {
+            ""
+        }
+    }
+    /// What the list of people answers, while the argument asks for one and
+    /// has none: the whole of what is typed, with or without the "@".
+    pub fn asked(&self) -> Option<String> {
+        let arg = self.entry.args.get(self.current)?;
+        if !arg.person || self.fields[self.current].person.is_some() || self.dismissed {
+            return None;
+        }
+        let words = self.words().trim();
+        Some(words.strip_prefix('@').unwrap_or(words).to_lowercase())
+    }
+    /// Escape on the list of people. False on an empty argument, whose list
+    /// opened by itself.
+    pub fn dismiss(&mut self) -> bool {
+        self.dismissed = !self.words().is_empty();
+        self.dismissed
+    }
+    fn problem(&self) -> Option<&'static str> {
+        self.entry.problem(self.current, self.words())
+    }
+    /// Everything it needs is there, and all of it can be used.
+    fn ready(&self) -> bool {
+        let mut args = self.entry.args.iter().zip(&self.fields).enumerate();
+        args.all(|(i, (arg, field))| {
+            let given = if arg.person {
+                field.person.is_some()
+            } else {
+                !field.words.body.trim().is_empty()
+            };
+            (arg.optional || given) && self.entry.problem(i, &field.words.body).is_none()
+        })
+    }
+    fn label(&self, i: usize) -> i32 {
+        9 + LABEL.width(&self.entry.args[i].label) as i32 + 6
+    }
+    /// The left edge, the line and the width of each chip in `space` pixels,
+    /// after the name, and the number of lines.
+    fn flow(&self, space: i32, fit: Fit, ime: &str) -> (Vec<(i32, i32, i32)>, i32) {
+        let face = fit.face();
+        let least = 4 * face.width("0") as i32;
+        let pad = if fit.narrow { 4 } else { 0 };
+        let name = NAME.width(&format!("/{}", self.entry.name)) as i32;
+        let (mut x, mut line) = (pad + name + GAP, 0);
+        let mut chips = Vec::with_capacity(self.fields.len());
+        for i in 0..self.fields.len() {
+            let typed = self.typed(i, ime, face);
+            let text = typed.text();
+            let shown = if text.is_empty() {
+                self.placeholder(i)
+            } else {
+                &text
+            };
+            let words = (7 + face.width(shown) as i32 + 1 + 9).max(least);
+            let wide = (2 + self.label(i) + words).min(space - 2 * pad);
+            if !fit.narrow && x + wide > space {
+                (x, line) = (0, line + 1);
+            }
+            chips.push((x, line, wide));
+            x += wide + GAP;
+        }
+        (chips, line + 1)
+    }
+    fn lay(&self, frame: Rect, fit: Fit, ime: &str) -> Laid {
+        let strip = composer::row(frame, 1, fit.touch, true, 1, true);
+        let view = Rect::new(
+            strip.text.x,
+            frame.y + 1,
+            strip.text.width,
+            frame.height.saturating_sub(2),
+        );
+        let space = view.width as i32;
+        let (chips, lines) = self.flow(space, fit, ime);
+        let high = fit.chip();
+        let top = frame.y + (frame.height as i32 - lines * (high + GAP) + GAP) / 2;
+        // The line scrolls so that the chip with the keys is whole.
+        let scroll = match chips.get(self.current) {
+            Some(&(x, _, wide)) if fit.narrow => (x + wide + 4 - space).max(0).min(x - 4),
+            _ => 0,
+        };
+        let pad = if fit.narrow { 4 } else { 0 };
+        let chip = |(i, (x, line, wide)): (usize, (i32, i32, i32))| {
+            let x = view.x + x - scroll;
+            let r = Rect::new(x, top + line * (high + GAP), wide as u32, high as u32);
+            let label = 1 + self.label(i) + 7;
+            let words = Rect::new(
+                r.x + label,
+                r.y + 1,
+                (wide - label - 10).max(0) as u32,
+                r.height - 2,
+            );
+            (r, words)
+        };
+        Laid {
+            view,
+            name: (view.x + pad - scroll, top + centred(15, high as u32)),
+            chips: chips.into_iter().enumerate().map(chip).collect(),
+            cancel: strip.actions[0],
+            run: strip.send,
+        }
+    }
+}
+
+impl ChatScene {
+    /// The command in the open field, if one is there.
+    fn command(&self) -> Option<&Active> {
+        let active = self.suggestions.active.as_ref()?;
+        let Place { room, thread } = &active.place;
+        let here = if self.panel.reading() {
+            let place = self.panel.thread_place();
+            place.is_some_and(|(r, root)| r == *room && thread.as_deref() == Some(root))
+        } else {
+            thread.is_none() && *room == self.active && self.room().language().is_none()
+        };
+        (here && !self.no_text()).then_some(active)
+    }
+    /// A command stands in the open field in place of the draft.
+    pub(crate) fn commanding(&self) -> bool {
+        self.command().is_some()
+    }
+    fn argument_fit(&self, window: u32) -> Fit {
+        let (coarse, narrow) = (self.shell.coarse, window < 768);
+        Fit {
+            touch: narrow || coarse,
+            coarse,
+            narrow,
+        }
+    }
+    /// The height of the box, `width` wide in a window as wide as `window`,
+    /// while a command stands in it.
+    pub(crate) fn argument_height(&self, width: u32, window: u32) -> Option<u32> {
+        let active = self.command()?;
+        let fit = self.argument_fit(window);
+        let probe = Rect::new(0, 0, width, 54);
+        let space = composer::row(probe, 1, fit.touch, true, 1, true).text.width;
+        let (_, lines) = active.flow(space as i32, fit, &self.preedit);
+        let high = (8 + lines * (fit.chip() + GAP) - GAP) as u32;
+        Some(if fit.touch {
+            (high + 16).max(62)
+        } else {
+            (high + 18).max(54)
+        })
+    }
+    fn argument_laid(&self, active: &Active) -> Laid {
+        let fit = self.argument_fit(self.geometry.w);
+        active.lay(self.field_box(), fit, &self.preedit)
+    }
+    pub(super) fn argument_part(&self, (x, y): (i32, i32)) -> Option<Part> {
+        let active = self.command()?;
+        let laid = self.argument_laid(active);
+        if laid.cancel.contains(x, y) {
+            return Some(Part::Cancel);
+        }
+        if laid.run.contains(x, y) {
+            return active.ready().then_some(Part::Run);
+        }
+        let mut chips = laid.chips.iter();
+        let i = chips.position(|(r, _)| r.contains(x, y))?;
+        laid.view.contains(x, y).then_some(Part::Chip(i))
+    }
+    /// Puts the command in the field to be given its arguments; `base` is
+    /// the draft it leaves.
+    pub(super) fn begin(&mut self, entry: Entry, base: Base, typed: bool) {
+        let Some(place) = self.open_place() else {
+            return;
+        };
+        self.write_draft(&base);
+        let fields = entry.args.iter().map(|_| Field::default()).collect();
+        self.suggestions.active = Some(Active {
+            entry,
+            typed,
+            base,
+            place,
+            fields,
+            current: 0,
+            seen: None,
+            dismissed: false,
+            pressed: None,
+            held: None,
+        });
+        self.enter_keys();
+        self.follow_argument();
+        self.refit();
+    }
+    /// Out of the command and back to writing. With `keep`, one typed after
+    /// a slash stays as text; else the draft is as the command found it.
+    fn leave_command(&mut self, keep: bool) {
+        let Some(active) = self.suggestions.active.take() else {
+            return;
+        };
+        let mut base = active.base;
+        if keep && active.typed {
+            let mut text = format!("/{}", active.entry.name);
+            base.caret = text.len();
+            if !base.text.is_empty() {
+                text = text + " " + &base.text;
+            }
+            base.text = text;
+        }
+        self.write_draft(&base);
+    }
+    /// Neither a command nor the sheet goes along to another field, and a
+    /// command not into code. The draft it found is already in its field.
+    pub(super) fn drop_command_elsewhere(&mut self) {
+        if self.suggestions.sheet.is_some() && self.command_sheet().is_none() {
+            self.suggestions.sheet = None;
+        }
+        if self.suggestions.active.is_some() && !self.commanding() {
+            self.suggestions.active = None;
+            self.suggestions.people = People::default();
+        }
+    }
+    /// Looks for the person being typed once the words or the argument with
+    /// the keys have changed.
+    pub(super) fn follow_argument(&mut self) {
+        let p = &mut self.suggestions;
+        let Some(active) = &mut p.active else {
+            return;
+        };
+        let same = |(i, words): &(usize, String)| *i == active.current && words == active.words();
+        if active.seen.as_ref().is_some_and(same) {
+            return;
+        }
+        active.seen = Some((active.current, active.words().to_owned()));
+        active.dismissed = false;
+        p.people = People::default();
+        p.find_people(&self.shell.me_id);
+    }
+    /// The person goes in the argument, and the keys to the next one.
+    pub(super) fn pick_person(&mut self, i: usize) {
+        let p = &mut self.suggestions;
+        let (Some(active), Some(one)) = (&mut p.active, p.people.found.get(i)) else {
+            return;
+        };
+        active.fields[active.current] = Field {
+            words: Draft::kept(&one.name),
+            person: Some(one.id.clone()),
+        };
+        self.go_to_argument(true);
+    }
+    fn go_to_argument(&mut self, on: bool) {
+        let Some(active) = &mut self.suggestions.active else {
+            return;
+        };
+        active.current = if on {
+            (active.current + 1).min(active.fields.len() - 1)
+        } else {
+            active.current.saturating_sub(1)
+        };
+        // A picked person closes the list even where the keys stay.
+        active.seen = None;
+        self.follow_argument();
+        self.refit();
+    }
+    fn edit_argument(&mut self, edit: impl FnOnce(&mut Draft, usize) -> Option<String>) {
+        let Some(active) = &mut self.suggestions.active else {
+            return;
+        };
+        let most = active.entry.args[active.current].most;
+        let field = &mut active.fields[active.current];
+        let before = field.words.body.clone();
+        let copied = edit(&mut field.words, most);
+        if field.words.body != before {
+            field.person = None;
+        }
+        if let Some(copied) = copied {
+            self.action = Some(Action::Copy(copied));
+        }
+        self.follow_argument();
+        self.refit();
+    }
+    fn run_active(&mut self) {
+        if !self.command().is_some_and(Active::ready) {
+            return;
+        }
+        let Some(active) = self.suggestions.active.take() else {
+            return;
+        };
+        let given = |field: Field| field.person.unwrap_or(field.words.body);
+        let given: Vec<_> = active.fields.into_iter().map(given).collect();
+        self.run_command(&active.entry.what, &given, active.base);
+    }
+    pub(super) fn argument_event(&mut self, event: &Event, now: u64) -> bool {
+        let frame = self.field_box();
+        let plus = self.plus_rect();
+        let covers = |x: i32, y: i32| frame.contains(x, y) && !plus.contains(x, y);
+        let over = self.list_pointer().filter(|&(x, y)| covers(x, y));
+        match event {
+            Event::Move(x, y) if covers(*x, *y) && self.focus.pressed.is_none() => {
+                if self.pointer.is_none_or(|(x, y)| !covers(x, y)) {
+                    self.leave_below(now);
+                }
+                self.pointer = Some((*x, *y));
+                return true;
+            }
+            Event::Down if over.is_some() => {
+                let part = over.and_then(|at| self.argument_part(at));
+                self.enter_keys();
+                self.point_argument(part, over);
+                return true;
+            }
+            Event::Up => {
+                let active = self.suggestions.active.as_mut();
+                let Some(pressed) = active.and_then(|active| active.pressed.take()) else {
+                    return false;
+                };
+                if over.and_then(|at| self.argument_part(at)) == Some(pressed) {
+                    self.press_part(pressed)
+                }
+                return true;
+            }
+            Event::Secondary if over.is_some() => return true,
+            _ if !self.field_keys() => return false,
+            _ => {}
+        }
+        let active = self.suggestions.active.as_mut();
+        let held = active.and_then(|active| active.held.take());
+        match event {
+            Event::Key(Key::Enter | Key::Submit) if held.is_some() => {
+                held.into_iter().for_each(|part| self.press_part(part))
+            }
+            Event::Preedit(text) => {
+                self.preedit.clone_from(text);
+                self.refit();
+            }
+            Event::Text(text) => {
+                self.preedit.clear();
+                self.edit_argument(|words, most| {
+                    let units = |text: &str| text.encode_utf16().count();
+                    let marked = units(&words.body[words.selection()]);
+                    // The field is one line, and takes what fits.
+                    let mut room = most
+                        .saturating_add(marked)
+                        .saturating_sub(units(&words.body));
+                    let text = one_line(text);
+                    let fits = |c: &char| match room.checked_sub(c.len_utf16()) {
+                        Some(left) => {
+                            room = left;
+                            true
+                        }
+                        None => false,
+                    };
+                    let text: String = text.chars().take_while(fits).collect();
+                    if !text.is_empty() {
+                        words.insert(&text);
+                    }
+                    None
+                });
+            }
+            Event::Key(Key::Find | Key::PageUp | Key::PageDown) => return false,
+            Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if !self.preedit.is_empty() => {}
+            Event::Tab { reverse } => self.go_to_argument(!reverse),
+            Event::Key(Key::Escape) => self.leave_command(true),
+            Event::Key(Key::Enter | Key::Submit) => self.run_active(),
+            Event::Key(Key::Backspace) => self.erase_argument(),
+            Event::Key(
+                key @ (Key::SelectAll
+                | Key::Copy
+                | Key::Cut
+                | Key::Delete
+                | Key::Left
+                | Key::Right
+                | Key::Home
+                | Key::End),
+            ) => self
+                .edit_argument(|words, _| words.key_at(Rect::default(), false, false, *key, false)),
+            Event::Extend(key) => {
+                self.edit_argument(|words, _| {
+                    words.key_at(Rect::default(), false, false, *key, true)
+                });
+            }
+            // One line has no way up or down, and no formatting.
+            Event::Key(Key::Up | Key::Down | Key::Bold | Key::Italic | Key::Strike | Key::Code) => {
+            }
+            _ => return false,
+        }
+        true
+    }
+    fn press_part(&mut self, part: Part) {
+        match part {
+            Part::Cancel => self.leave_command(false),
+            Part::Run => self.run_active(),
+            Part::Chip(_) => {}
+        }
+    }
+    /// The command as the web's group: a field for each thing it is told,
+    /// then its two buttons. `picked` is the person chosen in the list.
+    pub(crate) fn accessible_arguments(&self, tree: &mut Snapshot, picked: Option<usize>) -> bool {
+        let Some(active) = self.command() else {
+            return false;
+        };
+        let (laid, keys) = (self.argument_laid(active), self.field_keys());
+        let name = format!("/{}", active.entry.name);
+        let mut group = Node::new(Role::Group);
+        group.set_label(tr_fmt!("Komenda {name}", "Command {name}", "Befehl {name}"));
+        tree.plain(Target::Read, self.field_box(), group);
+        for (i, arg) in active.entry.args.iter().enumerate() {
+            let (view, words) = (laid.view, &active.fields[i].words);
+            let out = Rect::new(view.x, view.y, 0, 0);
+            let r = laid.chips[i].0.intersection(view).unwrap_or(out);
+            let target = Target::Argument(Part::Chip(i));
+            let on = keys && active.held.is_none() && i == active.current;
+            let node = tree.control(target, r, Role::TextInput, &arg.label, on);
+            let problem = active.entry.problem(i, &words.body);
+            if problem.is_some() {
+                node.set_invalid(accesskit::Invalid::True);
+            }
+            if words.body.is_empty() && arg.optional {
+                node.set_placeholder(active.placeholder(i));
+            }
+            if i == active.current && picked.is_none() {
+                let hint: &str = &arg.hint;
+                let hint = problem.map_or(hint.to_owned(), |why| format!("{hint} {why}"));
+                node.set_description(hint);
+            }
+            tree.typed(words, Wrap::One);
+            if i == active.current {
+                tree.leads(picked);
+            }
+        }
+        let run = web!("composer.commands.run");
+        for (part, r, name) in [
+            (Part::Cancel, laid.cancel, web!("composer.commands.cancel")),
+            (Part::Run, laid.run, run),
+        ] {
+            let on = keys && active.held == Some(part);
+            let node = tree.control(Target::Argument(part), r, Role::Button, name, on);
+            if part == Part::Run && !active.ready() {
+                node.set_disabled();
+            }
+        }
+        true
+    }
+    /// A reader moved to a part of the command.
+    pub(crate) fn focus_argument(&mut self, part: Part) -> bool {
+        let there = self.command().is_some_and(|active| match part {
+            Part::Chip(i) => i < active.fields.len(),
+            Part::Cancel => true,
+            Part::Run => active.ready(),
+        });
+        if !there || !self.preedit.is_empty() {
+            return false;
+        }
+        self.enter_keys();
+        if let Some(active) = &mut self.suggestions.active {
+            active.held = Some(part).filter(|part| !matches!(part, Part::Chip(_)));
+            if let Part::Chip(i) = part {
+                active.current = i;
+                self.follow_argument();
+                self.refit();
+            }
+        }
+        true
+    }
+    /// A press on a chip gives it the keys, and puts the caret under it.
+    fn point_argument(&mut self, part: Option<Part>, at: Option<(i32, i32)>) {
+        let Some(active) = self.command() else {
+            return;
+        };
+        let mut place = None;
+        if let (Some(Part::Chip(i)), Some((x, _))) = (part, at) {
+            let (_, words) = self.argument_laid(active).chips[i];
+            let face = self.argument_fit(self.geometry.w).face();
+            let typed = active.typed(i, "", face);
+            place = Some((i, (x >= words.x).then(|| typed.at(words, x))));
+        }
+        let Some(active) = &mut self.suggestions.active else {
+            return;
+        };
+        active.pressed = part;
+        if let Some((i, caret)) = place {
+            self.preedit.clear();
+            active.current = i;
+            if let Some(caret) = caret {
+                let words = &mut active.fields[i].words;
+                (words.caret, words.anchor) = (caret, None);
+            }
+            self.follow_argument();
+            self.refit();
+        }
+    }
+    /// Backspace: a picked person goes as a whole, and from an empty
+    /// argument the keys go back to the one before it or to the draft.
+    fn erase_argument(&mut self) {
+        let Some(active) = &mut self.suggestions.active else {
+            return;
+        };
+        let field = &mut active.fields[active.current];
+        if field.person.is_some() {
+            *field = Field::default();
+            self.follow_argument();
+            return self.refit();
+        }
+        if !field.words.body.is_empty() {
+            let key = Key::Backspace;
+            return self
+                .edit_argument(|words, _| words.key_at(Rect::default(), false, false, key, false));
+        }
+        if active.current == 0 {
+            self.leave_command(true)
+        } else {
+            self.go_to_argument(false)
+        }
+    }
+    /// Where the words with the keys are, for an input method's window.
+    pub(super) fn argument_ime(&self) -> Option<(i32, i32)> {
+        let active = self.command().filter(|_| self.field_keys())?;
+        let (_, words) = *self.argument_laid(active).chips.get(active.current)?;
+        let face = self.argument_fit(self.geometry.w).face();
+        Some(
+            active
+                .typed(active.current, &self.preedit, face)
+                .place(words),
+        )
+    }
+    /// The command in the box, whose ground is drawn, beside the plus.
+    pub(crate) fn paint_arguments(&self, s: &mut Surface) {
+        let Some(active) = self.command() else {
+            return;
+        };
+        let fit = self.argument_fit(self.geometry.w);
+        let laid = self.argument_laid(active);
+        let hot = self.list_pointer().and_then(|at| self.argument_part(at));
+        let keys = self.field_keys();
+        s.with_clip(laid.view, |s| {
+            let (x, y) = laid.name;
+            NAME.draw(s, x, y, &format!("/{}", active.entry.name), LILAC);
+            for (i, &(r, words)) in laid.chips.iter().enumerate() {
+                let here = i == active.current;
+                if here {
+                    let ring = Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6);
+                    s.border(ring, 9, 3, self.appearance.tones.accent_soft);
+                }
+                // `--text` at 8 %, and at 6 % more under the label.
+                s.rounded(r, 6, self.role_tint(4, 20));
+                let label = Rect::new(r.x, r.y, 1 + active.label(i) as u32, r.height);
+                s.with_clip(label, |s| s.rounded(r, 6, self.role_tint(4, 15)));
+                if here {
+                    s.border(r, 6, 1, BRAND);
+                }
+                let y = r.y + centred(13, r.height);
+                LABEL.draw(s, r.x + 10, y, &active.entry.args[i].label, DIM);
+                let typed = active.typed(i, &self.preedit, fit.face());
+                typed.paint(s, words, active.placeholder(i), here && keys);
+            }
+        });
+        let (r, on) = (laid.cancel, hot == Some(Part::Cancel));
+        if on {
+            s.rounded(r, r.width / 2, OVER);
+        }
+        let inset = (r.width as i32 - 16) / 2;
+        let ink = if on { INK } else { DIM };
+        icon(s, "x", r.x + inset, r.y + inset, 16, ink);
+        let look = Look {
+            hover: hot == Some(Part::Run),
+            ..Look::default()
+        };
+        if active.ready() {
+            self.paint_send(s, laid.run, "send", look, false)
+        } else {
+            s.group(Pose::faded(0.45), laid.run, |s| {
+                self.paint_send(s, laid.run, "send", look, false)
+            })
+        }
+    }
+    /// What goes in the argument with the keys, over the box: where the list
+    /// of people is not.
+    pub(super) fn paint_argument_hint(&self, s: &mut Surface) {
+        let Some(active) = self.command() else {
+            return;
+        };
+        let Some(arg) = active.entry.args.get(active.current) else {
+            return;
+        };
+        let (over, tones) = (self.field_box(), &self.appearance.tones);
+        let wide = HINT.min(over.width.saturating_sub(2));
+        let space = wide.saturating_sub(34);
+        let mut flow = Flow::default();
+        let optional = arg.optional.then_some(web!("composer.commands.optional"));
+        flow.syntax(space, &arg.label, optional.into_iter());
+        flow.gap(10);
+        flow.text(0, space, &arg.hint, Face::new(13, 400), BODY);
+        if let Some(problem) = active.problem() {
+            flow.gap(10);
+            flow.text(0, space, problem, Face::new(12, 400), tones.warn_text);
+        }
+        let high = flow.high() + 30;
+        let y = (over.y - 7 - high as i32).max(4);
+        let r = Rect::new(over.x + 1, y, wide, high);
+        let pose = s.play("argument.hint", (), &SLIDE);
+        s.group(pose, r, |s| {
+            people::floating(s, tones, r);
+            flow.paint(s, (r.x + 17, r.y + 15), space, tones.line_subtle)
+        });
+    }
+}

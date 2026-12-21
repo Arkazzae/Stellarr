@@ -479,12 +479,8 @@ impl ChatScene {
         if self.sheet.open && !self.tools.is_open() {
             return self.server_sheet_cursor();
         }
-        if self
-            .pointer
-            .and_then(|(x, y)| self.choice_at(x, y))
-            .is_some()
-        {
-            return Cursor::Pointer;
+        if let Some(cursor) = self.command_cursor() {
+            return cursor;
         }
         match self.focus.hovered {
             Some(Control::Input | Control::Query) => Cursor::Text,
@@ -507,12 +503,14 @@ impl ChatScene {
         if matches!(event, Event::Down) {
             self.leave_field();
         }
+        let spot = self.spot();
         // The members list shows how far it is scrolled under the pointer.
         let listed = self.over_people();
         let redraw = self.handle_event(event, now_ms) || landed || listed != self.over_people();
         self.follow_field();
         self.settle_side();
         self.settle_call_view();
+        let redraw = redraw || spot != self.spot();
         self.place_activity();
         self.follow_voice_pane();
         self.settle_voice();
@@ -607,7 +605,10 @@ impl ChatScene {
         if self.entry_layer_event(&event) {
             return true;
         }
-        if self.tools_event(&event) || self.people_event(&event, now_ms) {
+        if self.tools_event(&event)
+            || self.command_event(&event, now_ms)
+            || self.people_event(&event, now_ms)
+        {
             return true;
         }
         if self.carry_channel_chip(&event) {
@@ -674,27 +675,9 @@ impl ChatScene {
         } else {
             event
         };
-        if self.suggestion_event(&event) || self.inline_edit_event(&event) {
+        if self.inline_edit_event(&event) {
             return true;
         }
-        let track = matches!(
-            event,
-            Event::Down
-                | Event::Blur
-                | Event::Tab { .. }
-                | Event::Preedit(_)
-                | Event::Extend(_)
-                | Event::Key(
-                    Key::Left
-                        | Key::Right
-                        | Key::Up
-                        | Key::Down
-                        | Key::Home
-                        | Key::End
-                        | Key::SelectAll
-                        | Key::Enter
-                )
-        );
         let body_changed = matches!(
             event,
             Event::Text(_)
@@ -722,7 +705,6 @@ impl ChatScene {
                     && let Some((x, y)) = self.pointer
                 {
                     self.point_editor(x, y, true);
-                    self.complete_at_caret();
                     return true;
                 }
                 let hit = self.hit();
@@ -840,9 +822,6 @@ impl ChatScene {
         }
         if self.focus.focused != focused {
             self.preedit.clear()
-        }
-        if body_changed || track || focused != self.focus.focused {
-            self.complete_at_caret()
         }
         if self.focus.focused == Some(Query) && self.shell.last_query != self.shell.query.body {
             self.shell.last_query = self.shell.query.body.clone();

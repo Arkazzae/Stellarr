@@ -18,6 +18,8 @@ pub(crate) enum Line {
     Uploading,
     NotUploaded,
     Invite,
+    /// More than one command has the name typed.
+    Commands,
 }
 
 /// What words of a sign-in page are.

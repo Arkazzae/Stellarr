@@ -25,7 +25,7 @@ mod servers;
 mod settings;
 pub(crate) mod sheet;
 use std::{path::PathBuf, sync::Arc};
-use stellarr_client::chat_ops::moderation::Task;
+use stellarr_client::chat_ops::{admin::BotCommand, moderation::Task};
 use stellarr_client::{
     Message as Wire,
     chat_ops::{Op, ResultView},
@@ -77,14 +77,7 @@ enum Pick {
     ShowGif(String),
     Relationship(String, Box<stellarr_client::social::Op>),
     Deed(Box<person::Deed>),
-    FormatTray,
-    CodeMode,
-    ThreadFormat,
-    /// The thread's **Zaplanuj wiadomość**: the popover over its field.
-    ThreadLater,
-    ThreadVoice,
-    ThreadGif,
-    ThreadCode(Option<usize>),
+    ThreadCode(usize),
     MessageAction(String, fn(usize) -> Control),
     /// An action of the phone's sheet for a message of the open thread.
     ThreadAction(String, crate::transcript::Button),
@@ -94,17 +87,13 @@ enum Pick {
     Board(Box<board::Step>),
     Asset(Box<admin::assets::Step>),
     Info,
-    Servers(servers::Step),
     Import(servers::import::Step),
-    Activity(Box<activities::Step>),
     Agenda(Box<agenda::Step>),
     Confirm(String, Task),
     Apply(Task),
-    Browse,
     Edit(Box<admin::Edit>),
     Submit(Box<admin::Edit>),
     Run(Op),
-    Poll,
     Field(usize),
     Add,
     Remove,
@@ -117,6 +106,8 @@ enum Pick {
     Custom(Arc<Wire>),
     Copy(String),
     Close,
+    /// The dialog that creates a server.
+    NewServer,
 }
 type Choice = (String, Pick);
 
@@ -130,7 +121,7 @@ fn code_languages() -> Vec<Choice> {
             } else {
                 name
             };
-            (label.into(), Pick::ThreadCode(Some(i)))
+            (label.into(), Pick::ThreadCode(i))
         })
         .collect()
 }
@@ -181,14 +172,6 @@ pub(super) struct Tools {
     after_switch: Option<(usize, String)>,
 }
 impl Tools {
-    /// A thread's request, not the channel's.
-    pub(super) fn in_thread(&self) -> bool {
-        self.thread.is_some()
-    }
-    /// The composer's plus menu is what is open: it offers a poll.
-    pub(super) fn plus_menu(&self) -> bool {
-        self.choices.iter().any(|(_, p)| matches!(p, Pick::Poll))
-    }
     pub(super) fn is_open(&self) -> bool {
         !self.choices.is_empty()
     }
@@ -519,45 +502,6 @@ impl ChatScene {
             self.tools = Tools::default()
         }
     }
-    pub(crate) fn thread_menu(&mut self) {
-        let Some(key) = self.panel.reply_target() else {
-            return;
-        };
-        let mut choices = Vec::new();
-        if self.compact_composer(&self.geometry) {
-            choices.push((web!("composer.format").into(), Pick::ThreadFormat));
-        }
-        choices.extend([
-            (
-                tr!("Wybierz pliki", "Choose files", "Dateien wählen").into(),
-                Pick::Browse,
-            ),
-            (
-                tr!("Utwórz ankietę", "Create poll", "Umfrage erstellen").into(),
-                Pick::Poll,
-            ),
-            (
-                tr!("Zaplanuj wiadomość", "Schedule message", "Nachricht planen").into(),
-                Pick::ThreadLater,
-            ),
-            (
-                tr!("Blok kodu", "Code block", "Codeblock").into(),
-                Pick::ThreadCode(None),
-            ),
-        ]);
-        if self.gif_offered() {
-            choices.push(("GIF".into(), Pick::ThreadGif))
-        }
-        if self.recorder_available() {
-            choices.push((
-                web!("attachment.voiceMessageLabel").into(),
-                Pick::ThreadVoice,
-            ))
-        }
-        self.tools.thread = Some(key);
-        self.tools
-            .show(format!("#{}", self.channel(self.active)), "", choices)
-    }
     /// The code button in the thread composer: pick a language, then the
     /// draft or selection becomes a fenced block.
     pub(crate) fn thread_code_menu(&mut self) {
@@ -571,59 +515,9 @@ impl ChatScene {
             code_languages(),
         )
     }
-    pub(super) fn open_attach(&mut self) {
-        // The touch row keeps only emoji and the microphone, so formatting,
-        // code and GIFs open from here, as in the web plus sheet.
-        let mut compact: Vec<Choice> = Vec::new();
-        if self.compact_composer(&self.geometry) && self.room().language().is_none() {
-            compact.push((web!("composer.format").into(), Pick::FormatTray));
-            compact.push((web!("composer.command.code.label").into(), Pick::CodeMode));
-            if self.gif_offered() {
-                compact.push(("GIF".into(), Pick::ThreadGif));
-            }
-        }
-        self.tools.show(
-            tr!(
-                "Przeciągnij plik do okna czatu",
-                "Drag a file to the chat window",
-                "Datei ins Chatfenster ziehen"
-            ),
-            "",
-            compact
-                .into_iter()
-                .chain([
-                    (
-                        tr!("Utwórz ankietę", "Create poll", "Umfrage erstellen").into(),
-                        Pick::Poll,
-                    ),
-                    (
-                        tr!(
-                            "Wybierz pliki z komputera",
-                            "Choose files from computer",
-                            "Dateien vom Computer wählen"
-                        )
-                        .into(),
-                        Pick::Browse,
-                    ),
-                    run(
-                        tr!("/  Polecenia botów", "/  Bot commands", "/  Bot-Befehle"),
-                        Op::Admin(stellarr_client::chat_ops::admin::Request::Commands),
-                    ),
-                    run(tr!("Wątki", "Threads", "Threads"), Op::Threads),
-                    run(
-                        tr!(
-                            "Przypięte wiadomości",
-                            "Pinned messages",
-                            "Angeheftete Nachrichten"
-                        ),
-                        Op::Pins,
-                    ),
-                ])
-                .chain(agenda::menu())
-                .chain(activities::menu(self))
-                .chain([servers::menu()])
-                .collect(),
-        )
+    #[cfg(test)]
+    pub(super) fn poll_question(&self) -> &str {
+        &self.tools.form.fields[0].body
     }
     #[cfg(test)]
     pub(super) fn choice_labels(&self) -> Vec<&str> {
@@ -644,50 +538,38 @@ impl ChatScene {
             )],
         );
     }
-    pub(super) fn slash_form(&mut self, command: suggestions::Command) {
-        use stellarr_client::chat_ops::agenda::{
-            Request as ScheduleRequest, events::Action as Calendar,
+    /// **/poll**: the form, with the question already written, for the
+    /// channel or the open thread.
+    pub(super) fn open_poll(&mut self, question: &str) {
+        self.tools = Tools {
+            thread: self.panel.reply_target(),
+            ..Tools::default()
         };
-        use suggestions::Command::*;
-        let op = match command {
-            Bot(command) => {
-                self.tools
-                    .editor_form(Box::new(admin::Edit::Invoke(command)));
-                return;
+        self.tools.poll(0);
+        self.tools.form.fields[0] = Draft::kept(question);
+    }
+    /// **/event**: the form for a new event.
+    pub(super) fn compose_event(&mut self) {
+        use stellarr_client::chat_ops::agenda::{Request, events::Action as Calendar};
+        let op = Op::Agenda(Request::Calendar(Calendar::Compose));
+        self.ask_at_once(web!("composer.event.title"), op)
+    }
+    /// A bot's command goes to its bot, and a refusal is said in the dialog,
+    /// where it can be sent again.
+    pub(super) fn send_to_bot(&mut self, command: &BotCommand, given: &[String]) {
+        match command.invoke(given, new_message_id()) {
+            Ok(request) => {
+                let title = format!("/{} · {}", command.name, command.bot.name);
+                self.ask_at_once(&title, Op::Admin(request))
             }
-            File => {
-                self.action = Some(Action::Browse);
-                return;
-            }
-            Poll => {
-                self.tools.poll(0);
-                return;
-            }
-            // As on the web: the popover over the field gives the draft a
-            // time, and the files and the reply go with it.
-            Schedule => {
-                self.open_later_when();
-                return;
-            }
-            Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Compose)),
-            Pinned => {
-                self.open_channel_panel(1);
-                return;
-            }
-            Status => {
-                self.reveal_account();
-                return;
-            }
-            Moderate(task, name) => {
-                self.tools.confirmation(name, task);
-                return;
-            }
-        };
-        self.tools.show(
-            tr!("Polecenie", "Command", "Befehl"),
-            "",
-            vec![run(web!("room.retry"), op)],
-        );
+            Err(why) => self.notice(language::worker_message(why)),
+        }
+    }
+    /// Opens a dialog on a request already on its way.
+    fn ask_at_once(&mut self, title: &str, op: Op) {
+        self.tools = Tools::default();
+        self.tools
+            .show(title, "", vec![run(web!("room.retry"), op)]);
         self.choose(0);
     }
     /// The list of the server's events is open.
@@ -1052,38 +934,9 @@ impl ChatScene {
                 );
                 return;
             }
-            Pick::ThreadCode(Some(n)) => {
+            Pick::ThreadCode(n) => {
                 self.tools = Tools::default();
                 self.thread_code(n);
-                return;
-            }
-            Pick::ThreadCode(None) => {
-                self.tools.show(
-                    tr!("Język kodu", "Language", "Sprache"),
-                    "",
-                    code_languages(),
-                );
-                return;
-            }
-            Pick::ThreadFormat => {
-                self.tools = Tools::default();
-                self.open_thread_format();
-                return;
-            }
-            // The thread's field takes a time as the channel's does, from
-            // the popover over it.
-            Pick::ThreadLater => {
-                self.tools = Tools::default();
-                self.open_later_when();
-                return;
-            }
-            Pick::ThreadGif => {
-                self.tools = Tools::default();
-                self.open_gifs();
-                return;
-            }
-            Pick::ThreadVoice => {
-                self.open_recorder();
                 return;
             }
             Pick::ShowGif(url) => {
@@ -1118,6 +971,11 @@ impl ChatScene {
                 Some(op) => op,
                 None => return,
             },
+            Pick::NewServer => {
+                self.tools = Tools::default();
+                self.open_server_create();
+                return;
+            }
             Pick::Close => {
                 self.tools = Tools::default();
                 return;
@@ -1128,10 +986,6 @@ impl ChatScene {
                 return;
             }
             Pick::Info => return,
-            Pick::Activity(step) => {
-                self.activity_step(*step);
-                return;
-            }
             Pick::Agenda(step) if matches!(*step, agenda::Step::Channel(_)) => {
                 if let agenda::Step::Channel(index) = *step
                     && index < self.rooms.len()
@@ -1159,25 +1013,6 @@ impl ChatScene {
                     return;
                 };
                 op
-            }
-            Pick::Servers(step) => {
-                match step {
-                    servers::Step::Menu => servers::list(&mut self.tools),
-                    servers::Step::Find => {
-                        self.tools = Tools::default();
-                        self.open_server_discovery();
-                    }
-                    servers::Step::New => {
-                        self.tools = Tools::default();
-                        self.open_server_create();
-                    }
-                }
-                return;
-            }
-            Pick::Run(op @ (Op::Pins | Op::Threads)) => {
-                self.tools = Tools::default();
-                self.open_channel_panel(if matches!(op, Op::Pins) { 1 } else { 4 });
-                return;
             }
             Pick::Run(Op::Thread(id)) => {
                 self.tools = Tools::default();
@@ -1276,26 +1111,8 @@ impl ChatScene {
                 self.press_thread_message(&id, button);
                 return;
             }
-            Pick::FormatTray => {
-                self.tools = Tools::default();
-                self.activate(Control::Format);
-                return;
-            }
-            Pick::CodeMode => {
-                self.tools = Tools::default();
-                self.activate(Control::CodeMode);
-                return;
-            }
-            Pick::Browse => {
-                self.action = Some(Action::Browse);
-                return;
-            }
             Pick::Field(_) => {
                 self.tools.selected = (i + 1).min(self.tools.choices.len() - 1);
-                return;
-            }
-            Pick::Poll => {
-                self.tools.poll(0);
                 return;
             }
             Pick::Add => {
@@ -1787,8 +1604,7 @@ mod tests {
     #[test]
     fn create_poll_search_and_render() {
         let mut scene = scene();
-        scene.open_attach();
-        scene.event(Event::Key(Key::Enter), 0);
+        scene.open_poll("");
         for value in ["Pytanie", "A", "B"] {
             scene.event(Event::Text(value.into()), 0);
             scene.event(Event::Key(Key::Enter), 0);
