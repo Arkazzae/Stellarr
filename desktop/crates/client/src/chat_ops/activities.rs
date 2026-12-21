@@ -5,10 +5,12 @@ use crate::Event;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 pub mod dock;
+mod page;
 #[cfg(test)]
 mod probe;
 mod quiz;
 mod stream;
+pub use page::{Caller, Page, Reply};
 pub use quiz::{Board, Move};
 
 const UNSUPPORTED: &str = "Ta wersja aktywności nie obsługuje natywnego quizu.";
@@ -30,6 +32,8 @@ const GRACE: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 45 });
 /// How often the channel list renews the lease, as the web client does. The
 /// server drops a seat after 60 s without one.
 const RENEW: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
+/// How often the room task passes when nothing else wakes it.
+const TICK: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -137,6 +141,10 @@ impl Entry {
     /// An HTML package, which runs as a page.
     pub fn page(&self) -> bool {
         self.support() == Support::Page
+    }
+    /// What the room task runs: a native kind or a page.
+    fn runs(&self) -> bool {
+        self.native() || self.page()
     }
     /// The description people read, without the declaration.
     pub fn summary(&self) -> &str {
@@ -279,12 +287,12 @@ impl Presence {
         }
     }
 }
-/// What one kind of activity shows. A package page rendered by the engine
-/// is meant to be another kind beside the quiz, under the same presence,
-/// phase and bar.
+/// What one kind of activity shows, under the same presence, phase and bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
     Quiz(Board),
+    /// A package page, which the app shows in its engine.
+    Page(Page),
     /// The room task's stand-in kind in tests: a counter.
     #[cfg(test)]
     Probe(u64),
@@ -309,8 +317,13 @@ impl State {
     pub fn quiz(&self) -> Option<&Board> {
         match &self.content {
             Content::Quiz(b) => Some(b),
-            #[cfg(test)]
-            Content::Probe(_) => None,
+            _ => None,
+        }
+    }
+    pub fn page(&self) -> Option<&Page> {
+        match &self.content {
+            Content::Page(p) => Some(p),
+            _ => None,
         }
     }
 }
@@ -342,10 +355,15 @@ pub struct Handle {
     pub install: String,
     pub title: String,
     sender: mpsc::Sender<Input>,
+    caller: Option<Caller>,
 }
 impl Handle {
     pub fn submit(&self, input: Input) -> bool {
         self.sender.try_send(input).is_ok()
+    }
+    /// The page's caller; None for native kinds.
+    pub fn caller(&self) -> Option<Caller> {
+        self.caller.clone()
     }
     #[cfg(any(test, feature = "fixtures"))]
     pub fn fixture(id: &str, install: &str, title: &str) -> (Self, mpsc::Receiver<Input>) {
@@ -355,6 +373,7 @@ impl Handle {
             install: install.into(),
             title: title.into(),
             sender,
+            caller: None,
         };
         (handle, receiver)
     }
@@ -451,9 +470,9 @@ async fn launch(
     {
         return Err(INVALID);
     }
-    // An undeclared package is refused here, before any request.
+    // A package that cannot run here is refused before any request.
     if let Some(entry) = &wanted
-        && !entry.native()
+        && !entry.runs()
     {
         return Err(entry.support().reason());
     }
@@ -469,7 +488,7 @@ async fn launch(
     let Some(entry) = catalogue.activities.iter().find(|e| e.same(&entry)) else {
         return Err(CHANGED);
     };
-    if !entry.native() {
+    if !entry.runs() {
         return Err(entry.support().reason());
     }
     if let Some(live) = &catalogue.live {
@@ -516,6 +535,7 @@ async fn launch(
         install: entry.install.clone(),
         title: entry.name.clone(),
         sender,
+        caller: kind.caller(),
     };
     tokio::spawn(room.run(
         id,
@@ -547,6 +567,9 @@ struct Room {
 /// moves into writes. It never sees the lease and never leaves or ends.
 enum Kind {
     Quiz(quiz::Run),
+    /// A package page reads and writes its room itself; the room task
+    /// answers its calls.
+    Page(page::Run),
     #[cfg(test)]
     Probe(probe::Probe),
 }
@@ -569,10 +592,28 @@ impl Kind {
             _ => Err(UNSUPPORTED),
         }
     }
+    /// Whether the room task reads the room for this kind.
+    fn reads(&self) -> bool {
+        !matches!(self, Self::Page(_))
+    }
+    fn caller(&self) -> Option<Caller> {
+        match self {
+            Self::Page(p) => Some(p.caller()),
+            _ => None,
+        }
+    }
+    /// A page's next call or what one found out; never for other kinds.
+    async fn news(&mut self) -> page::News {
+        match self {
+            Self::Page(p) => p.news().await,
+            _ => std::future::pending().await,
+        }
+    }
     /// The state a room starts from when nobody opened it yet.
     fn initial(&self) -> Value {
         match self {
             Self::Quiz(_) => quiz::Run::initial(),
+            Self::Page(_) => Value::Null,
             #[cfg(test)]
             Self::Probe(_) => probe::Probe::initial(),
         }
@@ -581,6 +622,7 @@ impl Kind {
     async fn opened(&mut self, room: &Room, opened: &Value) -> ResultWire<()> {
         match self {
             Self::Quiz(q) => q.opened(room, opened).await,
+            Self::Page(_) => Ok(()),
             #[cfg(test)]
             Self::Probe(p) => p.read(opened).map(|_| ()),
         }
@@ -588,6 +630,7 @@ impl Kind {
     fn content(&self) -> Content {
         match self {
             Self::Quiz(q) => Content::Quiz(q.board.clone()),
+            Self::Page(p) => Content::Page(p.page.clone()),
             #[cfg(test)]
             Self::Probe(p) => Content::Probe(p.count),
         }
@@ -606,6 +649,7 @@ impl Kind {
     async fn flush(&mut self, room: &Room) -> ResultWire<Option<&'static str>> {
         match self {
             Self::Quiz(q) => q.flush(room).await,
+            Self::Page(_) => Ok(None),
             #[cfg(test)]
             Self::Probe(p) => p.flush(room).await,
         }
@@ -618,6 +662,7 @@ impl Kind {
     ) -> ResultWire<(bool, Option<&'static str>)> {
         match self {
             Self::Quiz(q) => q.read(room, read).await,
+            Self::Page(_) => Ok((false, None)),
             #[cfg(test)]
             Self::Probe(p) => p.read(read).map(|changed| (changed, None)),
         }
@@ -626,6 +671,10 @@ impl Kind {
     async fn reload(&mut self, room: &Room) -> ResultWire<()> {
         match self {
             Self::Quiz(q) => q.reload(room).await,
+            Self::Page(p) => {
+                p.reload(room);
+                Ok(())
+            }
             #[cfg(test)]
             Self::Probe(_) => Ok(()),
         }
@@ -668,18 +717,45 @@ impl Room {
             .map(|_| ())
     }
     async fn open(&mut self, entry: &Entry, launch: Value) -> ResultWire<(Kind, State)> {
-        if launch["install"] != entry.install
+        let page = if entry.page() {
+            if launch["install"] != entry.install {
+                return Err(INVALID);
+            }
+            Some(Page::from_launch(&self.host.api, &launch)?)
+        } else if launch["install"] != entry.install
             || launch["permissions"] != json!([])
             || launch["embedHosts"] != json!([])
         {
             return Err(UNSUPPORTED);
-        }
+        } else {
+            None
+        };
         self.launch = launch;
         let listed = self.host.list(Some(&self.lease)).await?;
         if !listed.activities.iter().any(|e| e.running && e.same(entry)) {
             return Err(CHANGED);
         }
         self.live = listed.live;
+        // A page opens its room itself. Until it does, you are inside alone
+        // and the launch or the list says who hosts.
+        if let Some(page) = page {
+            let mut presence = Presence::default();
+            presence.summarize(self.live.as_ref(), &self.host.me, self.personal);
+            if self.live.is_none() && !self.personal {
+                presence.host = self.launch["host"] == self.host.me;
+            }
+            let kind = Kind::Page(page::Run::new(page));
+            let content = kind.content();
+            let phase = Phase::Ready;
+            return Ok((
+                kind,
+                State {
+                    presence,
+                    content,
+                    phase,
+                },
+            ));
+        }
         let mut kind = Kind::load(self, entry.kind().unwrap_or_default()).await?;
         let opened = self
             .act(json!({"op":"open","initialState":kind.initial()}))
@@ -743,12 +819,22 @@ impl Room {
                 round.live = live;
             }
         }
-        let read = self.act(json!({"op":"read"})).await?;
-        let (shown, note) = kind.read(self, &read).await?;
-        if note.is_some() {
-            *warning = note;
-        }
-        let mut presence = Presence::from_room(&read)?;
+        let (shown, mut presence) = if kind.reads() {
+            let read = self.act(json!({"op":"read"})).await?;
+            let (shown, note) = kind.read(self, &read).await?;
+            if note.is_some() {
+                *warning = note;
+            }
+            (shown, Presence::from_room(&read)?)
+        } else {
+            // A page reads its room itself: who it named last stays.
+            let presence = Presence {
+                offline: false,
+                warning: None,
+                ..round.presence.clone()
+            };
+            (false, presence)
+        };
         presence.summarize(round.live.as_ref(), &self.host.me, self.personal);
         if round.live.is_none() && !self.personal {
             presence.host = round.presence.host;
@@ -811,6 +897,9 @@ impl Room {
         let (wake, mut updates_ready) = mpsc::channel(1);
         let subscription = self.watch(wake);
         tokio::pin!(subscription);
+        // Only a pass moves the timer, so a page that calls more often than
+        // it ticks never holds up the lease.
+        let mut due = tokio::time::Instant::now() + TICK;
         let (reason, leave) = loop {
             let mut cmd = tokio::select! {
                 _ = updates.closed() => break (ENDED, true),
@@ -820,18 +909,48 @@ impl Room {
                     None | Some(Input::Leave) => break (LEFT, true),
                     Some(cmd) => Some(cmd),
                 },
-                _ = tokio::time::sleep(Duration::from_secs(2)) => None,
+                news = kind.news() => {
+                    let Kind::Page(page) = &mut kind else { continue };
+                    let shown = match page.hear(news, &self) {
+                        None => continue,
+                        Some(page::Change::Lost) => break self.outcome(ENDED).await,
+                        Some(page::Change::Roster(room)) => {
+                            let Ok(mut presence) = Presence::from_room(&room) else { continue };
+                            presence.summarize(round.live.as_ref(), &self.host.me, self.personal);
+                            if round.live.is_none() && !self.personal {
+                                presence.host = round.presence.host;
+                            }
+                            presence.offline = round.presence.offline;
+                            let changed = presence != round.presence;
+                            round.presence = presence;
+                            changed
+                        }
+                    };
+                    if shown
+                        && send(View::Update(id.clone(), Box::new(round.state(&kind))))
+                            .await
+                            .is_err()
+                    {
+                        break (ENDED, true);
+                    }
+                    continue;
+                }
+                _ = tokio::time::sleep_until(due) => None,
             };
+            due = tokio::time::Instant::now() + TICK;
             let mut reloaded = false;
             if matches!(cmd, Some(Input::Reload)) {
                 cmd = None;
                 reloaded = true;
-                round.phase = Phase::Loading;
-                if send(View::Update(id.clone(), Box::new(round.state(&kind))))
-                    .await
-                    .is_err()
-                {
-                    break (ENDED, true);
+                // A page loads in the app; the room has nothing to load for it.
+                if kind.reads() {
+                    round.phase = Phase::Loading;
+                    if send(View::Update(id.clone(), Box::new(round.state(&kind))))
+                        .await
+                        .is_err()
+                    {
+                        break (ENDED, true);
+                    }
                 }
                 // A content that cannot load says why; the seat stays.
                 round.phase = match kind.reload(&self).await {
@@ -877,6 +996,15 @@ impl Room {
                 Err(e) => break self.outcome(e).await,
             }
         };
+        // A page's calls end with the room; its frame disconnects before the leave.
+        let frame = match &kind {
+            Kind::Page(p) => p.frame(),
+            _ => None,
+        };
+        drop(kind);
+        if leave && let Some(frame) = frame {
+            page::disconnect(&self.host.api, &self.host.base, &self.lease, &frame).await;
+        }
         let left = if leave { self.leave().await } else { Ok(()) };
         let _ = send(View::Closed(
             id,

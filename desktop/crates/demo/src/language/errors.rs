@@ -186,6 +186,7 @@ messages! {
     ("Aktywność została zakończona.", "The activity has ended.", "Die Aktivität wurde beendet."),
     ("Połączenie zerwane. Miejsce w aktywności wygasło.", "Connection lost. Your seat in the activity expired.", "Verbindung unterbrochen. Ihr Platz in der Aktivität ist abgelaufen."),
     ("Ta aktywność działa tylko w kliencie WWW.", "This activity only works in the web client.", "Diese Aktivität funktioniert nur im Web-Client."),
+    ("Ta aktywność wymaga domeny aktywności, której aplikacja na komputer jeszcze nie obsługuje.", "This activity needs the activity domain, which the desktop app does not support yet.", "Diese Aktivität braucht die Aktivitätsdomain, die die Desktop-App noch nicht unterstützt."),
     ("Ta aktywność nie działa na komputerze.", "This activity does not work on a computer.", "Diese Aktivität funktioniert nicht auf einem Computer."),
     ("Ta wersja aplikacji nie zna tego rodzaju aktywności.", "This version of the app does not know this kind of activity.", "Diese App-Version kennt diese Art von Aktivität nicht."),
     ("Twoje miejsce przejęło inne urządzenie.", "Another device took your seat.", "Ein anderes Gerät hat Ihren Platz übernommen."),

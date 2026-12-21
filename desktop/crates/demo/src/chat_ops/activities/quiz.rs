@@ -129,7 +129,9 @@ impl Quiz {
 
 impl Body for Quiz {
     fn update(&mut self, content: Content) {
-        let Content::Quiz(board) = content;
+        let Content::Quiz(board) = content else {
+            return;
+        };
         self.board = board;
         self.sent = None;
         // A choice that is gone takes its focus with it.

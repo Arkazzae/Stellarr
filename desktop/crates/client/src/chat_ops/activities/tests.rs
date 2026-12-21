@@ -636,7 +636,7 @@ fn declarations_and_seats() {
 }
 
 #[tokio::test]
-async fn undeclared_packages_are_refused_before_any_request() {
+async fn packages_that_cannot_run_are_refused_before_any_request() {
     use std::sync::{Arc, Mutex};
     let script = Arc::new(Mutex::new(scripted::Script::default()));
     let (api, scope) = scripted::api(scripted::start(script.clone()).await);
@@ -647,7 +647,6 @@ async fn undeclared_packages_are_refused_before_any_request() {
         e
     };
     for (description, supported, support) in [
-        ("Piaskownica cząstek.", true, Support::Page),
         ("[native:chess-v1] Szachy.", true, Support::Unknown),
         ("[native:quiz-v1] Quiz.", false, Support::Device),
         ("[native:quiz-v1]Quiz.", true, Support::Invalid),

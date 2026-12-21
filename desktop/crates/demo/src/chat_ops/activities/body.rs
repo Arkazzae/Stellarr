@@ -97,5 +97,7 @@ pub(crate) trait Body: Send {
 pub(super) fn body(content: Content, title: &str) -> Box<dyn Body> {
     match content {
         Content::Quiz(board) => Box::new(quiz::Quiz::new(board, title)),
+        // The app launches no page yet (`unsupported`), so none comes here.
+        Content::Page(_) => unreachable!("a page is launched only where the app shows it"),
     }
 }
