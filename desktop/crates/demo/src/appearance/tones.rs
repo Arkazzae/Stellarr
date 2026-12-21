@@ -46,6 +46,14 @@ pub(crate) struct Tones {
     pub elev_pop: Color,
     /// The colour of `--elev-modal`, cast 34 px down over 90.
     pub elev_modal: Color,
+    /// `--danger-line`: the danger colour as chosen, under what destroys and
+    /// round what refuses.
+    pub danger_line: Color,
+    /// `--accent-edge`, `--neutral-edge` and `--danger-edge`: the solid edge
+    /// a standing button sinks onto.
+    pub accent_edge: Color,
+    pub neutral_edge: Color,
+    pub danger_edge: Color,
 }
 /// A colour written with its opacity in the lowest byte.
 fn rgba(n: u32) -> Color {
@@ -137,6 +145,14 @@ impl Tones {
             elev_drawer: cast(128, 46),
             elev_pop: cast(115, 36),
             elev_modal: cast(158, 61),
+            danger_line: color(danger),
+            accent_edge: color(mixed(
+                if light { mixed(accent, 76, 0) } else { accent },
+                60,
+                0,
+            )),
+            neutral_edge: blend(surface_active, 55, rgb(0, 0, 0)),
+            danger_edge: color(mixed(danger, 55, 0)),
         }
     }
 }
@@ -271,26 +287,37 @@ mod tests {
         "554d40", "857b6b", "00000014", "cfc6b8", "9b917f", "2e8b57", "b8860b", "c0392b", "2f6f9f",
     ];
 
+    /// The theme and scheme of a row of the tables here.
+    fn themed(row: usize) -> (Theme, bool) {
+        let mut theme = Theme {
+            high: row % 2 == 1,
+            ..Theme::default()
+        };
+        if row < 24 {
+            theme.preset = row / 4;
+        } else {
+            let mut paper = Custom::fork(3);
+            for (i, hex) in PAPER.iter().enumerate() {
+                assert!(paper.set_hex(i, hex));
+            }
+            theme.own = true;
+            theme.custom = Some(Arc::new(paper));
+        }
+        (theme, row % 4 > 1)
+    }
+    /// Browsers round a mixed channel their own way.
+    fn near(got: Color, want: u32) -> bool {
+        [got.r, got.g, got.b, got.a]
+            .into_iter()
+            .zip(want.to_be_bytes())
+            .all(|(a, b)| a.abs_diff(b) <= 1)
+    }
+
     #[test]
     fn every_theme_has_the_tones_a_browser_paints() {
-        let mut paper = Custom::fork(3);
-        for (i, hex) in PAPER.iter().enumerate() {
-            assert!(paper.set_hex(i, hex));
-        }
-        let channels = |c: Color| [c.r, c.g, c.b, c.a];
         let solid = |c: Color| rgb(c.r, c.g, c.b);
         for (row, want) in CHROME.iter().enumerate() {
-            let (light, high) = (row % 4 > 1, row % 2 == 1);
-            let mut theme = Theme {
-                high,
-                ..Theme::default()
-            };
-            if row < 24 {
-                theme.preset = row / 4;
-            } else {
-                theme.own = true;
-                theme.custom = Some(Arc::new(paper.clone()));
-            }
+            let (theme, light) = themed(row);
             let t = Tones::of(&theme, light);
             let got = [
                 t.line_subtle,
@@ -309,12 +336,10 @@ mod tests {
                 t.face_away,
             ];
             for (i, (got, want)) in got.into_iter().zip(want).enumerate() {
-                // Browsers round a mixed channel their own way.
-                let near = channels(got)
-                    .into_iter()
-                    .zip(want.to_be_bytes())
-                    .all(|(a, b)| a.abs_diff(b) <= 1);
-                assert!(near, "row {row}, tone {i}: {got:?} for {want:08x}");
+                assert!(
+                    near(got, *want),
+                    "row {row}, tone {i}: {got:?} for {want:08x}"
+                );
             }
             let casts = [
                 t.scrim,
@@ -329,6 +354,142 @@ mod tests {
                 [128, 140, 128, 115, 158]
             };
             assert_eq!(casts.map(|c| c.a), want);
+        }
+    }
+    /// The same for `--text`, `--text-muted`, `--text-faint`, `--line`,
+    /// `--accent`, `--on-accent`, `--accent-text`, `--live`, `--danger-text`,
+    /// `--accent-edge`, `--neutral-edge` and `--danger-edge`.
+    const LETTERING: [[u32; 12]; 28] = [
+        [
+            0xf3f4f6, 0xb9bec9, 0x9aa0ad, 0x292e39, 0x6f65d1, 0xffffff, 0xc4c5f1, 0x94e6b5,
+            0xffa29e, 0x342f68, 0x111114, 0x6b2123,
+        ],
+        [
+            0xffffff, 0xdddee2, 0xcecfd5, 0x5b5d68, 0x6f65d1, 0xffffff, 0xdcddf7, 0xcff4dc,
+            0xffccc9, 0x342f68, 0x111114, 0x6b2123,
+        ],
+        [
+            0x1c1e24, 0x50525a, 0x61636d, 0xccced6, 0x4b4490, 0xffffff, 0x2f2a5e, 0x248958,
+            0x9c3437, 0x211d46, 0x616265, 0x6b2123,
+        ],
+        [
+            0x090909, 0x2c2d34, 0x3b3d45, 0x90929b, 0x4b4490, 0xffffff, 0x24204b, 0x186540,
+            0x7f282b, 0x211d46, 0x616265, 0x6b2123,
+        ],
+        [
+            0xf2f3f5, 0xb5bac1, 0xafb3bb, 0x3f4147, 0x6f65d1, 0xffffff, 0xc4c5f1, 0x82c694,
+            0xff9a92, 0x342f68, 0x16171a, 0x6b1618,
+        ],
+        [
+            0xffffff, 0xdcdee3, 0xcdcfd6, 0x595d6a, 0x6f65d1, 0xffffff, 0xdcddf7, 0xc5e5cc,
+            0xffc8c2, 0x342f68, 0x16171a, 0x6b1618,
+        ],
+        [
+            0x1b1e25, 0x4f525c, 0x5f636f, 0xcaced8, 0x4b4490, 0xffffff, 0x2f2a5e, 0x126936,
+            0x9c2527, 0x211d46, 0x606266, 0x6b1618,
+        ],
+        [
+            0x090909, 0x2b2e35, 0x3a3d46, 0x8e929d, 0x4b4490, 0xffffff, 0x24204b, 0x0b4d26,
+            0x7f1c1e, 0x211d46, 0x606266, 0x6b1618,
+        ],
+        [
+            0xe8e8e8, 0xa7a7a7, 0xa0a0a0, 0x282828, 0x1db954, 0x000000, 0xb8e6bf, 0x85d493,
+            0xfd8e85, 0x095b26, 0x111111, 0x67040c,
+        ],
+        [
+            0xffffff, 0xdedede, 0xcfcfcf, 0x5d5d5d, 0x1db954, 0x000000, 0xd6f1da, 0xc7ebcc,
+            0xffc2bb, 0x095b26, 0x111111, 0x67040c,
+        ],
+        [
+            0x1e1e1e, 0x525252, 0x636363, 0xcecece, 0x117f38, 0xffffff, 0x075221, 0x0f7633,
+            0x960916, 0x043d17, 0x626262, 0x67040c,
+        ],
+        [
+            0x090909, 0x2e2e2e, 0x3d3d3d, 0x929292, 0x117f38, 0xffffff, 0x044119, 0x085724,
+            0x7a0510, 0x043d17, 0x626262, 0x67040c,
+        ],
+        [
+            0xf1f1f1, 0xc7d5e0, 0xd1d9df, 0x2a475e, 0x1a9fff, 0x000000, 0xb5dcff, 0xa6cd7f,
+            0xf19785, 0x074d80, 0x11212f, 0x5f170b,
+        ],
+        [
+            0xffffff, 0xd4dfec, 0xc3d1e2, 0x445f82, 0x1a9fff, 0x000000, 0xd4ebff, 0xd5e8c4,
+            0xfac6bb, 0x074d80, 0x11212f, 0x5f170b,
+        ],
+        [
+            0x0f1f32, 0x3f546e, 0x4c6584, 0xbbd1eb, 0x0e6db1, 0xffffff, 0x064674, 0x497012,
+            0x8b2614, 0x033357, 0x5a636d, 0x5f170b,
+        ],
+        [
+            0x090909, 0x1e2f43, 0x2a3e57, 0x7d94b1, 0x0e6db1, 0xffffff, 0x04375d, 0x34520a,
+            0x711d0f, 0x033357, 0x5a636d, 0x5f170b,
+        ],
+        [
+            0xefeff1, 0xadadb8, 0xa4a4ae, 0x35353b, 0x9146ff, 0xffffff, 0xd1bfff, 0x92fabb,
+            0xfe8d7d, 0x461e80, 0x101014, 0x680100,
+        ],
+        [
+            0xffffff, 0xdddee1, 0xcfcfd3, 0x5d5d65, 0x9146ff, 0xffffff, 0xe4daff, 0xd0fedf,
+            0xffc2b7, 0x461e80, 0x101014, 0x680100,
+        ],
+        [
+            0x1e1e22, 0x525258, 0x62626a, 0xceced4, 0x632eb1, 0xffffff, 0x3f1b74, 0x009e5d,
+            0x970100, 0x2e1157, 0x616164, 0x680100,
+        ],
+        [
+            0x090909, 0x2d2d32, 0x3c3c42, 0x919198, 0x632eb1, 0xffffff, 0x32145d, 0x007543,
+            0x7b0100, 0x2e1157, 0x616164, 0x680100,
+        ],
+        [
+            0xf0f6fc, 0xb1bac4, 0xa8b1bb, 0x30363d, 0x58a6ff, 0x000000, 0xc1deff, 0x8ed391,
+            0xffa196, 0x285180, 0x0b0e13, 0x6e1f1b,
+        ],
+        [
+            0xffffff, 0xd9dee6, 0xc9d0da, 0x515f72, 0x58a6ff, 0x000000, 0xdbecff, 0xcbebcc,
+            0xffccc5, 0x285180, 0x0b0e13, 0x6e1f1b,
+        ],
+        [
+            0x171e29, 0x495362, 0x586476, 0xc5cfde, 0x3a72b1, 0xffffff, 0x234974, 0x257630,
+            0xa0312c, 0x183557, 0x5e6268, 0x6e1f1b,
+        ],
+        [
+            0x090909, 0x262e3a, 0x343e4c, 0x8893a4, 0x3a72b1, 0xffffff, 0x1b3a5d, 0x195722,
+            0x822622, 0x183557, 0x5e6268, 0x6e1f1b,
+        ],
+        [
+            0x221d15, 0x554d40, 0x5b5f66, 0xcfc6b8, 0x1a9fff, 0x000000, 0x064471, 0x1a5735,
+            0x7b2118, 0x074d80, 0x5b564f, 0x54140d,
+        ],
+        [
+            0x000000, 0x030303, 0x0a0a09, 0x706e69, 0x1a9fff, 0x000000, 0x01182e, 0x062312,
+            0x340905, 0x074d80, 0x5b564f, 0x54140d,
+        ],
+        [
+            0x231d14, 0x595245, 0x6b6253, 0xd5cdc1, 0x0e6db1, 0xffffff, 0x064674, 0x1a5735,
+            0x7b2118, 0x033357, 0x64615c, 0x54140d,
+        ],
+        [
+            0x090909, 0x332d23, 0x433c30, 0x999183, 0x0e6db1, 0xffffff, 0x04375d, 0x103f25,
+            0x631911, 0x033357, 0x64615c, 0x54140d,
+        ],
+    ];
+    #[test]
+    fn every_theme_has_the_lettering_a_browser_paints() {
+        for (row, want) in LETTERING.iter().enumerate() {
+            let (theme, light) = themed(row);
+            let t = Tones::of(&theme, light);
+            let p = palette(theme, light);
+            let edges = [t.accent_edge, t.neutral_edge, t.danger_edge];
+            let roles = [4, 5, 6, 3, 7, 14, 8, 9, 12].map(|i| p[i]);
+            for (i, (got, want)) in roles.into_iter().chain(edges).zip(want).enumerate() {
+                // The faint of one's own colours is worked out here, and the
+                // page the table is from was given one.
+                let given = i == 2 && row == 24;
+                assert!(
+                    given || near(got, want << 8 | 255),
+                    "row {row}, {i}: {got:?} for {want:06x}"
+                );
+            }
         }
     }
 }

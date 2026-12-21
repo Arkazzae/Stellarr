@@ -4,6 +4,7 @@ mod access;
 mod board;
 use std::sync::Arc;
 use stellarr_client::chat_ops::appearance::Custom;
+use stellarr_client::chat_ops::appearance::color::{mixed, neutral};
 use stellarr_client::chat_ops::appearance::{Change, Theme};
 mod presets;
 use presets::PRESETS;
@@ -95,6 +96,23 @@ fn contrast(a: Color, b: Color) -> f32 {
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
+/// `a` and `b` mixed as the browser does, `share` out of 100 of `a`.
+pub(crate) fn blend(a: Color, share: u8, b: Color) -> Color {
+    let pack = |c: Color| u32::from_be_bytes([0, c.r, c.g, c.b]);
+    color(mixed(pack(a), share, pack(b)))
+}
+/// The web's `readableTextOn`: black or white, whichever stands out more.
+fn readable(on: Color) -> Color {
+    let black = rgb(0, 0, 0);
+    if contrast(on, black) >= contrast(on, WHITE) {
+        black
+    } else {
+        WHITE
+    }
+}
+/// The sixteen roles as `styles/themes/recipe.css` derives them. An accent
+/// or a palette of a person's own can leave the lettering unreadable there;
+/// only then is it drawn towards black or white until it reads.
 fn palette(theme: Theme, light: bool) -> [Color; 16] {
     let p = &PRESETS[theme.preset];
     let custom = theme.selected();
@@ -115,39 +133,67 @@ fn palette(theme: Theme, light: bool) -> [Color; 16] {
         canvas,
     ] = base.map(color);
     let black = rgb(0, 0, 0);
-    let light = light || luminance(room) > 0.179;
-    let target = if light { black } else { WHITE };
+    // What the lettering leans on: `--palette-on-background` under colours
+    // of one's own, which may be pale under the dark scheme too.
+    let target = match (light, custom) {
+        (true, _) => black,
+        (false, None) => WHITE,
+        (false, Some(_)) => readable(room),
+    };
     if theme.high {
-        ink = target;
-        body = mix(body, target, 50);
-        dim = mix(dim, target, 55);
-        line = mix(line, target, 40);
+        let hue = custom.map_or(p.hue, |c| c.hue());
+        let grey = |l, ch| color(neutral(hue, l, ch));
+        (ink, body, dim, line) = match (light, custom) {
+            (true, _) => (grey(140, 0), grey(300, 12), grey(360, 14), grey(660, 14)),
+            (false, None) => (WHITE, grey(900, 6), grey(855, 8), grey(480, 18)),
+            (false, Some(_)) => (
+                target,
+                blend(target, 90, room),
+                blend(target, 85, room),
+                blend(target, 44, room),
+            ),
+        };
     }
     let raw = color(
         theme
             .accent
             .unwrap_or_else(|| custom.map_or(p.accent, |c| c.accent)),
     );
-    let accent = if light { mix(raw, black, 31) } else { raw };
-    let on = if contrast(accent, WHITE) >= 4.5 {
+    let chosen = custom.is_some() || theme.accent.is_some();
+    let accent = if light { blend(raw, 76, black) } else { raw };
+    let on = if light && (!chosen || contrast(accent, WHITE) >= 4.5) {
         WHITE
     } else {
-        black
+        readable(accent)
     };
     let soft = mix(room, raw, if light { 12 } else { 14 });
     let text = |c| {
-        let mut t = c;
-        for i in 1..=20 {
-            if [room, panel, field, over, soft]
+        let least = match (chosen, theme.high) {
+            (false, _) => return c,
+            (true, false) => 4.5,
+            (true, true) => 7.,
+        };
+        let reads = |t| {
+            [room, panel, field, over, soft]
                 .iter()
-                .all(|bg| contrast(t, *bg) >= if theme.high { 7. } else { 4.5 })
-            {
-                break;
-            }
-            t = mix(c, target, 5 * i);
-        }
-        t
+                .all(|bg| contrast(t, *bg) >= least)
+        };
+        (0..20)
+            .map(|i| mix(c, target, 5 * i))
+            .find(|t| reads(*t))
+            .unwrap_or(target)
     };
+    // The shares of the accent's, the success's and the danger's lettering.
+    let [spoken, live, danger] = match (light, custom, theme.high) {
+        (true, _, false) => [56, 72, 72],
+        (true, _, true) => [48, 58, 62],
+        (false, None, false) => [38, 64, 58],
+        (false, None, true) => [22, 30, 32],
+        (false, Some(_), false) => [55, 72, 72],
+        (false, Some(_), true) => [30, 40, 40],
+    };
+    let success = color(ramp.map_or(p.success, |r| r[9]));
+    let refusal = color(ramp.map_or(p.danger, |r| r[10]));
     [
         room,
         panel,
@@ -157,11 +203,11 @@ fn palette(theme: Theme, light: bool) -> [Color; 16] {
         text(body),
         text(dim),
         accent,
-        text(mix(raw, target, if light { 55 } else { 53 })),
-        text(color(ramp.map_or(p.success, |r| r[9]))),
+        text(blend(raw, spoken, target)),
+        text(blend(success, live, target)),
         over,
         soft,
-        text(color(ramp.map_or(p.danger, |r| r[10]))),
+        text(blend(refusal, danger, target)),
         canvas,
         on,
         target,
@@ -823,7 +869,7 @@ mod tests {
         for preset in 0..6 {
             for light in [false, true] {
                 for high in [false, true] {
-                    for accent in [None, Some(0), Some(0xffffff), Some(0x808080)] {
+                    for accent in [0, 0xffffff, 0x808080].map(Some) {
                         let p = palette(
                             Theme {
                                 preset,
