@@ -394,8 +394,11 @@ impl ChatScene {
         let back = self
             .activity_away()
             .map(|name| tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name));
+        // Your own activity's row in the rail's footer: what it shows, what
+        // pressing it does and its cross.
+        let rail_row = self.rail_activity_words();
         // An activity in the room column lies over the room's own controls;
-        // the drawer lies over it.
+        // the drawer lies over it, the rail's footer included.
         let under = self.activity_room().filter(|_| !self.shell.drawer);
         for &(c, mut r) in list {
             let clip = match c {
@@ -487,6 +490,11 @@ impl ChatScene {
                     &item
                 }
                 AccountMenu => tr!("Konto", "Account", "Konto"),
+                RailActivity | RailActivityClose => match &rail_row {
+                    Some((row, _, _)) if c == RailActivity => row.as_str(),
+                    Some((_, _, close)) => close.as_str(),
+                    None => continue,
+                },
                 Social => web!("shell.friendsAndMessages"),
                 Directory => web!("shell.addServerMore"),
                 Launch(k) => Self::launch_item(k).1,
@@ -586,6 +594,11 @@ impl ChatScene {
                 ShowScheduled => {
                     if let Some((count, rest)) = self.waiting_words() {
                         node.set_description(format!("{count} {rest}"))
+                    }
+                }
+                RailActivity => {
+                    if let Some((_, action, _)) = &rail_row {
+                        node.set_description(action.as_str())
                     }
                 }
                 _ => {}

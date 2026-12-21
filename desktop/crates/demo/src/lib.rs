@@ -257,8 +257,12 @@ impl ChatScene {
             self.shell.search,
             self.room().mode.is_some(),
         );
-        // The call's dock sits between the room list and the account row.
-        next.rail.height = next.rail.height.saturating_sub(self.dock_height_at(width));
+        // Your own activity's row and the call's dock sit between the room
+        // list and the account row.
+        next.rail.height = next
+            .rail
+            .height
+            .saturating_sub(self.footer_height_at(width));
         next.compact_actions = self.live.is_some() && width < 768;
         self.panel.constrain(&mut next);
         if self.panel.reading() {

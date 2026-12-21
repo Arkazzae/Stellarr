@@ -18,6 +18,11 @@ pub(super) enum Control {
     Latest,
     Social,
     AccountMenu,
+    /// Your own activity's row in the rail's footer: shows its window, or
+    /// minimises it while it shows.
+    RailActivity,
+    /// The cross beside that row, which closes the activity.
+    RailActivityClose,
     Menu,
     Attach,
     Admin,
@@ -363,6 +368,13 @@ impl ChatScene {
     pub(super) fn relayout(&mut self) {
         self.resize(self.geometry.w, self.geometry.h)
     }
+    /// Keeps the rail's scroll within its list once the rail grew.
+    pub(super) fn clamp_rail_scroll(&mut self) {
+        self.shell.rail_y = self
+            .shell
+            .rail_y
+            .min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));
+    }
     pub(super) fn refresh(&mut self) {
         self.focus.hovered = self.hit();
         self.fade = Fade::settled(self.focus.hovered.is_some());
@@ -623,7 +635,7 @@ impl ChatScene {
             }
             if self.live.is_some() {
                 let end = g.rail.x + g.rail.width as i32;
-                let bottom = g.rail.y + g.rail.height as i32 + 78 + self.dock_height() as i32;
+                let bottom = g.rail.y + g.rail.height as i32 + 78 + self.footer_height() as i32;
                 let launcher = Rect::new(tile, bottom - 62, 46, 46);
                 list.push((Directory, launcher));
                 self.launcher_controls(launcher, |c, r| list.push((c, r)));
@@ -644,6 +656,7 @@ impl ChatScene {
                     Rect::new(g.rail.x + 6, bottom - 63, g.rail.width - 56, 48),
                 ));
             }
+            self.rail_activity_controls(&mut list);
             self.dock_controls(&mut list);
             let dragging = self.dragging_rail();
             // Only a hovered or focused row can show a cog, so most frames
@@ -1109,6 +1122,8 @@ impl ChatScene {
                 self.shell.drawer = false;
                 self.open_account_menu();
             }
+            RailActivity => self.rail_activity_press(),
+            RailActivityClose => self.rail_activity_close(),
             Older => {
                 self.ask_older(true);
             }

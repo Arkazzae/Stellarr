@@ -38,7 +38,7 @@ pub(super) enum Target {
     End,
     Cancel,
     Confirm,
-    /// The pill of an activity in the background.
+    /// Back from the background, from the rail's row.
     Show,
     /// The bar's game sound switch and the activity's settings.
     Sound,
@@ -125,39 +125,9 @@ impl ChatScene {
         let mut targets = vec![];
         let wide = g.w >= 768;
         let mut parts = match mode {
-            Mode::Hidden => {
-                let label = tr_fmt!(
-                    "{} w tle",
-                    "{} in the background",
-                    "{} im Hintergrund",
-                    s.handle.title
-                );
-                let w = (12
-                    + 22
-                    + 8
-                    + width(&label, 13)
-                    + 12
-                    + width(web!("activities.back"), 13)
-                    + 14)
-                    .min(g.end().saturating_sub(g.viewport.x + 32).max(0) as u32);
-                // Over the reply's bar and the scheduled one, as over the
-                // field, so their buttons stay free.
-                let top = self.over_composer();
-                let r = Rect::new(g.end() - 16 - w as i32, top - 54, w, 40);
-                targets.push((Target::Show, r));
-                Parts {
-                    frame: r,
-                    content: Rect::new(r.x, r.y, 0, 0),
-                    bar: None,
-                    foot: None,
-                    dock: None,
-                    identity: None,
-                    menu: None,
-                    settings: None,
-                    card: None,
-                    targets,
-                }
-            }
+            // In the background nothing of it is on screen; the rail's row
+            // brings it back.
+            Mode::Hidden => return None,
             Mode::Window => {
                 let frame = fit_box(s.frame, self.window_area());
                 let bar = Rect::new(frame.x, frame.y, frame.width, BAR);
@@ -314,10 +284,8 @@ impl ChatScene {
                 }
             }
         };
-        if mode != Mode::Hidden {
-            self.content_card(s, &mut parts);
-            self.settings_box(s, &mut parts);
-        }
+        self.content_card(s, &mut parts);
+        self.settings_box(s, &mut parts);
         Some(parts)
     }
     /// The dock at the bottom of full screen, with its way back and out,
@@ -597,9 +565,8 @@ impl ChatScene {
     }
     /// The stops in the order Tab visits them: the body, then the app's.
     pub(super) fn session_order(&self, parts: &Parts) -> Vec<Target> {
-        let s = self.activity.session.as_ref().unwrap();
         let mut order = vec![];
-        if s.mode != Mode::Hidden && parts.card.is_none() {
+        if parts.card.is_none() {
             order.push(Target::Body);
         }
         order.extend(
@@ -627,7 +594,9 @@ impl ChatScene {
         if mode == Mode::Stage {
             return self.stage_controls_event(event, now);
         }
-        let parts = self.session_parts().unwrap();
+        let Some(parts) = self.session_parts() else {
+            return false;
+        };
         let pointer = match event {
             Event::Move(x, y) => Some((*x, *y)),
             _ => self.pointer,
@@ -852,7 +821,7 @@ impl ChatScene {
                 self.activity.frame = Some(s.frame);
             }
             // Every other key the activity has is the body's.
-            _ if mode != Mode::Hidden && parts.card.is_none() => {
+            _ if parts.card.is_none() => {
                 let used = s.body.input(content, event, pointer, &s.handle);
                 if used && s.body.focused() {
                     s.focus = Some(Target::Body);
@@ -971,8 +940,7 @@ impl ChatScene {
                     Mode::Window
                 } else {
                     Mode::Room
-                };
-                s.focused = true;
+                }
             }
             Target::Full => {
                 s.before = s.mode;
@@ -1507,40 +1475,6 @@ impl ChatScene {
                 draw(s, m.x + 8, end.y + 42 + i as i32 * 17, line, 12, DIM);
             }
         }
-    }
-    pub(super) fn paint_pill(&self, s: &mut Surface) {
-        let Some(parts) = self.session_parts() else {
-            return;
-        };
-        let session = self.activity.session.as_ref().unwrap();
-        let r = parts.frame;
-        let lit = self.pointer.is_some_and(|(x, y)| r.contains(x, y))
-            || (session.focused && session.focus == Some(Target::Show));
-        s.rounded(
-            Rect::new(r.x - 1, r.y + 2, r.width + 2, r.height + 3),
-            13,
-            Color::rgba(0, 0, 0, 70),
-        );
-        s.rounded(r, 12, if lit { SOFT } else { OVER });
-        s.border(r, 12, 1, LINE);
-        self.activity_mark(
-            s,
-            &session.handle.install,
-            &session.handle.title,
-            r.x + 12,
-            r.y + 9,
-            22,
-        );
-        let back = web!("activities.back");
-        let bx = r.x + r.width as i32 - 14 - width(back, 13) as i32;
-        let label = tr_fmt!(
-            "{} w tle",
-            "{} in the background",
-            "{} im Hintergrund",
-            session.handle.title
-        );
-        view::label(s, r.x + 42, r.y + 11, bx - 12, &label, 13, BODY);
-        draw(s, bx, r.y + 11, back, 13, LILAC);
     }
     pub(super) fn paint_confirm(&self, s: &mut Surface) {
         let g = &self.geometry;

@@ -1,8 +1,9 @@
 //! What a screen reader is told of an activity: the picker and the swap
 //! question, the window or the room's bar with its settings and the host's
-//! menu, the stops inside the body, the pill of one in the background and
-//! the question before ending it. Labels are the web client's. Names from
-//! packages and people pass the filter channel rows pass.
+//! menu, the stops inside the body and the question before ending it. Your
+//! own activity's row in the rail is read with the rail (`rail.rs`).
+//! Labels are the web client's. Names from packages and people pass the
+//! filter channel rows pass.
 use super::window::{Parts, Target as Bar};
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access, public_text};
@@ -43,7 +44,7 @@ pub(crate) enum Layer {
     /// In the room column, where the room's rows and controls were; the
     /// rails stay.
     Room,
-    /// A window or the pill over the chat, read with it.
+    /// A window over the chat, read with it.
     Beside,
     /// On the call's stage, read after the stage, whose stop names it.
     Stage,
@@ -130,7 +131,8 @@ impl ChatScene {
         };
         if s.confirm || mode == Mode::Full {
             Layer::Alone
-        } else if self.activity_covered(mode) {
+        } else if mode == Mode::Hidden || self.activity_covered(mode) {
+            // In the background nothing of it is on screen.
             Layer::Off
         } else if mode == Mode::Stage {
             Layer::Stage
@@ -230,7 +232,7 @@ impl ChatScene {
         true
     }
     fn focus_inside(&mut self, k: usize) -> bool {
-        if self.picker_shown() || self.activity_mode() == Some(Mode::Hidden) {
+        if self.picker_shown() {
             return false;
         }
         let Some(parts) = self.session_parts() else {
@@ -254,41 +256,40 @@ impl ChatScene {
         let title = public(&s.handle.title);
         let mut lines = Lines::default();
         // On the stage the stage's own stop names the activity's part.
-        if mode != Mode::Stage && mode != Mode::Hidden {
+        if mode != Mode::Stage {
             let frame = holder(tree, At::Frame, parts.frame, Role::Region, title);
             if mode == Mode::Room {
                 frame.set_description(public(&Self::identity_line(s)));
             }
         }
-        if mode != Mode::Hidden {
-            if let Some((_, words)) = Self::status_line(s) {
-                status(tree, At::Status, parts.content, words, Live::Polite);
+        if let Some((_, words)) = Self::status_line(s) {
+            status(tree, At::Status, parts.content, words, Live::Polite);
+        }
+        match &parts.card {
+            Some((r, words)) => {
+                let failed = matches!(s.state(self.activity.clock), Some(Err(_)));
+                let live = if failed {
+                    Live::Assertive
+                } else {
+                    Live::Polite
+                };
+                status(tree, At::Notice, *r, &words.join(" "), live);
             }
-            match &parts.card {
-                Some((r, words)) => {
-                    let failed = matches!(s.state(self.activity.clock), Some(Err(_)));
-                    let live = if failed {
-                        Live::Assertive
-                    } else {
-                        Live::Polite
-                    };
-                    status(tree, At::Notice, *r, &words.join(" "), live);
-                }
-                None => {
-                    let area = parts.content;
-                    for (r, words) in s.body.reading(area) {
-                        if let Some(r) = r.intersection(area) {
-                            lines.say(tree, r, public(&words));
-                        }
+            None => {
+                let area = parts.content;
+                for (r, words) in s.body.reading(area) {
+                    if let Some(r) = r.intersection(area) {
+                        lines.say(tree, r, public(&words));
                     }
-                    let current = s.body.current().filter(|_| {
-                        (s.focused || mode == Mode::Full) && s.focus == Some(Bar::Body)
-                    });
-                    for (k, (r, name)) in s.body.stops(area).into_iter().enumerate() {
-                        if let Some(r) = r.intersection(area) {
-                            let at = At::Inside(k);
-                            stop(tree, at, r, Role::Button, public(&name), current == Some(k));
-                        }
+                }
+                let current = s
+                    .body
+                    .current()
+                    .filter(|_| (s.focused || mode == Mode::Full) && s.focus == Some(Bar::Body));
+                for (k, (r, name)) in s.body.stops(area).into_iter().enumerate() {
+                    if let Some(r) = r.intersection(area) {
+                        let at = At::Inside(k);
+                        stop(tree, at, r, Role::Button, public(&name), current == Some(k));
                     }
                 }
             }
@@ -377,8 +378,8 @@ impl ChatScene {
     }
 }
 
-/// What a control of the frame, the bar, the dock, the menu, the settings
-/// or the pill is, with the web client's words for it.
+/// What a control of the frame, the bar, the dock, the menu or the
+/// settings is, with the web client's words for it.
 fn bar_label(s: &Session, t: Bar, title: &str) -> Option<(Role, String)> {
     let button = |label: &str| Some((Role::Button, label.to_owned()));
     match t {

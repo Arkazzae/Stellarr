@@ -377,12 +377,8 @@ impl ChatScene {
     /// small bar right-aligned over the composer.
     pub(super) fn format_rects(&self) -> Vec<(Control, Rect)> {
         let g = &self.geometry;
-        format_bar(g.field, self.over_composer(), self.compact_composer(g))
-    }
-    /// The top of what stands on the field: the reply's bar over the bar of
-    /// scheduled messages, either alone, or the field itself.
-    pub(crate) fn over_composer(&self) -> i32 {
-        self.over_field() - if self.room().mode.is_some() { 42 } else { 0 }
+        let top = self.over_field() - if self.room().mode.is_some() { 42 } else { 0 };
+        format_bar(g.field, top, self.compact_composer(g))
     }
     /// The open formatting bar, padding included.
     pub(super) fn format_pop(&self) -> Option<Rect> {

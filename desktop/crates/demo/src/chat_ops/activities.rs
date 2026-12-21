@@ -12,6 +12,7 @@ mod access;
 mod body;
 mod picker;
 mod quiz;
+mod rail;
 mod stage;
 mod swap;
 #[cfg(test)]
@@ -61,6 +62,8 @@ pub(crate) struct Activities {
     dock_file: Option<std::path::PathBuf>,
     /// The stage's activity is the session's, put there by this view.
     staged: bool,
+    /// The rail's footer keeps a row for your own activity, as laid out.
+    rail_row: bool,
 }
 struct Notice {
     text: String,
@@ -102,7 +105,7 @@ pub(super) enum Mode {
     Room,
     /// The whole window, with a small dock.
     Full,
-    /// Running in the background, a pill to bring it back.
+    /// Running in the background; the rail's row brings it back.
     Hidden,
     /// A call's activity: on the call's stage, in the part the stage keeps
     /// for it, its controls in the call's bar. Out of sight it runs on.
@@ -745,6 +748,7 @@ impl ChatScene {
     pub(super) fn sync_body(&mut self) {
         self.sync_stage_activity();
         self.follow_stage_keys();
+        self.follow_rail_row();
         if self.activity.session.is_none() {
             return;
         }
@@ -814,10 +818,10 @@ impl ChatScene {
     }
     /// The composer's surfaces and a person's card count only where they are
     /// drawn over the activity. The emoji and GIF pickers, the suggestions
-    /// and the card are painted after a room activity and before the window
-    /// and the pill, so they cover a room activity where they reach into its
-    /// column, and never a window. The formatting bar sits inside the
-    /// composer, which a room activity is painted over, so it covers neither.
+    /// and the card are painted after a room activity and before the window,
+    /// so they cover a room activity where they reach into its column, and
+    /// never a window. The formatting bar sits inside the composer, which a
+    /// room activity is painted over, so it covers neither.
     fn drawn_over_room(&self) -> bool {
         let over = |r: Rect| r.intersection(self.room_column()).is_some();
         (self.emoji.is_open() && over(self.picker_area()))
@@ -989,13 +993,11 @@ impl ChatScene {
             mode => mode,
         })
     }
-    /// The picker and everything over the app: the window, full screen, the
-    /// pill of a hidden activity and the notice.
+    /// The picker and everything over the app: the window, full screen and
+    /// the notice.
     pub(crate) fn paint_activity_overlay(&self, s: &mut Surface) {
-        match self.activity_mode() {
-            Some(Mode::Window | Mode::Full) => self.paint_session(s),
-            Some(Mode::Hidden) => self.paint_pill(s),
-            _ => {}
+        if matches!(self.activity_mode(), Some(Mode::Window | Mode::Full)) {
+            self.paint_session(s)
         }
         if let Some(n) = &self.activity.notice {
             self.paint_notice(s, &n.text);

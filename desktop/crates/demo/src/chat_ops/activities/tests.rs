@@ -154,6 +154,13 @@ fn session_target(c: &ChatScene, t: window::Target) -> Option<Rect> {
     let parts = c.session_parts()?;
     parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r)
 }
+/// Your own activity's row in the rail's footer, or its cross.
+fn rail_control(c: &ChatScene, k: Control) -> Option<Rect> {
+    c.controls()
+        .into_iter()
+        .find(|(o, _)| *o == k)
+        .map(|(_, r)| r)
+}
 /// A stop inside the running body: a quiz's answer.
 fn choice(c: &ChatScene, i: usize) -> Rect {
     let parts = c.session_parts().unwrap();
@@ -875,21 +882,6 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
         let answered = matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(_, 1))));
         assert_eq!(answered, !covers, "{over:?} {mode:?}");
     }
-    // The pill is drawn over a card too and still brings the window back.
-    let mut c = scene(1280);
-    c.open_activities(PERSONAL.into(), String::new());
-    c.take_action();
-    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
-    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
-    let hide = session_target(&c, window::Target::Minimize).unwrap();
-    click(&mut c, hide);
-    assert_eq!(c.activity_mode(), Some(Mode::Hidden));
-    let show = session_target(&c, window::Target::Show).unwrap();
-    c.members(vec![("u-iga".into(), "Iga".into(), true)]);
-    c.show_profile(0, show);
-    assert!(c.card_rect().is_some() && !c.activity_covered(Mode::Hidden));
-    click(&mut c, show);
-    assert_eq!(c.activity_mode(), Some(Mode::Window));
 }
 
 #[test]
@@ -1072,8 +1064,8 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     click(&mut c, hide);
     assert_eq!(log.last("shown"), Some("shown false".into()));
     assert!(log.last("volume").is_none());
-    let show = session_target(&c, window::Target::Show).unwrap();
-    click(&mut c, show);
+    let row = rail_control(&c, Control::RailActivity).unwrap();
+    click(&mut c, row);
     assert_eq!(log.last("shown"), Some("shown true".into()));
     let maximize = session_target(&c, window::Target::Maximize).unwrap();
     click(&mut c, maximize);
@@ -1424,6 +1416,15 @@ fn read(c: &ChatScene) -> crate::accessibility::Snapshot {
 fn named(c: &ChatScene, label: &str) -> bool {
     read(c).items.iter().any(|i| i.node.label() == Some(label))
 }
+/// What the tree says of the node named so, beyond its name.
+fn described(c: &ChatScene, label: &str) -> Option<String> {
+    let tree = read(c);
+    let item = tree
+        .items
+        .into_iter()
+        .find(|i| i.node.label() == Some(label))?;
+    item.node.description().map(str::to_owned)
+}
 /// Presses what the tree names so, as a screen reader does: the focus
 /// goes there, then Enter.
 fn press(c: &mut ChatScene, label: &str) {
@@ -1588,7 +1589,7 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
 }
 
 #[test]
-fn screen_readers_read_a_window_the_pill_and_full_screen() {
+fn screen_readers_read_a_window_the_rail_row_and_full_screen() {
     use accesskit::Role;
     let mut c = scene(1280);
     c.open_activities(PERSONAL.into(), String::new());
@@ -1612,11 +1613,23 @@ fn screen_readers_read_a_window_the_pill_and_full_screen() {
     assert!(c.activity.session.as_ref().unwrap().focused);
     assert!(input.focus(None, Some(&mut c)));
     assert!(!c.activity.session.as_ref().unwrap().focused);
+    // The rail's row is named by what it shows, as the web's button, and
+    // says what pressing it does; the keyboard stays on it.
+    assert_eq!(
+        described(&c, "Orbita, W oknie").as_deref(),
+        Some("Zminimalizuj Orbita")
+    );
     press(&mut c, "Zminimalizuj");
     assert_eq!(c.activity_mode(), Some(Mode::Hidden));
-    assert!(!named(&c, "Orbita"));
-    press(&mut c, "Wróć do Orbita");
+    assert!(!named(&c, "Orbita") && !named(&c, "Zminimalizuj"));
+    assert_eq!(
+        described(&c, "Orbita, W tle").as_deref(),
+        Some("Wróć do Orbita")
+    );
+    press(&mut c, "Orbita, W tle");
     assert_eq!(c.activity_mode(), Some(Mode::Window));
+    assert_eq!(focused(&c).as_deref(), Some("Orbita, W oknie"));
+    assert!(!c.activity.session.as_ref().unwrap().focused);
     // Full screen: the dock is reached even while it is down.
     press(&mut c, "Aktywność na pełnym ekranie");
     assert_eq!(c.activity_mode(), Some(Mode::Full));
@@ -1874,51 +1887,127 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
 }
 
 #[test]
-fn the_pill_leaves_the_reply_and_scheduled_bars_free() {
-    use stellarr_client::chat_ops::agenda::{Destination, Scheduled};
+fn your_own_activity_has_a_row_in_the_rail_footer() {
+    use window::Target as T;
     let mut c = scene(1280);
+    let rail = c.geometry.rail;
+    assert!(rail_control(&c, Control::RailActivity).is_none());
     c.open_activities(PERSONAL.into(), String::new());
     c.take_action();
+    let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    // The row stands between the rail's list, which gives it room, and the
+    // account row; its cross beside it.
+    assert_eq!(c.geometry.rail.height, rail.height - 47);
+    let row = rail_control(&c, Control::RailActivity).unwrap();
+    let cross = rail_control(&c, Control::RailActivityClose).unwrap();
+    let list_end = c.geometry.rail.y + c.geometry.rail.height as i32;
+    assert!(row.y > list_end && row.y + row.height as i32 <= c.geometry.h as i32 - 78);
+    assert!(cross.x >= row.x + row.width as i32 && row.intersection(cross).is_none());
+    assert_eq!(
+        c.next(Some(Control::RailActivity), false),
+        Some(Control::RailActivityClose)
+    );
+    assert!(named(&c, "Orbita, W oknie") && named(&c, "Zamknij Orbita"));
+    shot(&c, "rail-dock-1280");
+    // In its window the row minimises it; in the background it shows it.
+    click(&mut c, row);
+    assert_eq!(c.activity_mode(), Some(Mode::Hidden));
+    assert!(named(&c, "Orbita, W tle"));
+    // With the keyboard on the row its cross shows, as on the web.
+    c.focus.focused = Some(Control::RailActivity);
+    shot(&c, "rail-dock-hidden-1280");
+    c.focus.focused = None;
+    click(&mut c, row);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    // Enlarged in the room, the row takes it back to its window.
+    let maximize = session_target(&c, T::Maximize).unwrap();
+    click(&mut c, maximize);
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    assert!(named(&c, "Orbita, Powiększona"));
+    click(&mut c, row);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    // The cross closes it, and the rail has its room back.
+    click(&mut c, cross);
+    assert!(c.activity.session.is_none());
+    assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
+    assert_eq!(c.geometry.rail, rail);
+    assert!(rail_control(&c, Control::RailActivity).is_none());
+    // An end from elsewhere takes the row away too.
+    let (handle, _rx) = Handle::fixture("room-2", QUIZ, "Kometa");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    assert!(named(&c, "Kometa, W oknie"));
+    deliver(&mut c, View::Closed("room-2".into(), STOPPED));
+    assert!(c.activity.session.is_none());
+    assert_eq!(c.geometry.rail, rail);
+    assert!(!named(&c, "Kometa, W oknie"));
+    // In the background the cross is the one close on screen, and a
+    // screen reader presses it.
+    let (handle, mut rx) = Handle::fixture("room-3", QUIZ, "Gwiazda");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    let row = rail_control(&c, Control::RailActivity).unwrap();
+    click(&mut c, row);
+    assert_eq!(c.activity_mode(), Some(Mode::Hidden));
+    press(&mut c, "Zamknij Gwiazda");
+    assert!(c.activity.session.is_none());
+    assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
+}
+
+#[test]
+fn the_rail_row_stands_over_the_call_dock_and_only_for_your_own_activity() {
+    // A call's activity has no row: the call's dock leads to it.
+    let mut c = in_call(1280);
+    let footer = c.footer_height();
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    stage(&mut c, Control::Media);
+    assert!(!c.stage_panel() && c.activity.session.is_some());
+    assert!(rail_control(&c, Control::RailActivity).is_none());
+    assert_eq!(c.footer_height(), footer);
+    // Your own activity in a call: its row over the call's dock.
+    let mut c = in_call(1280);
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     let hide = session_target(&c, window::Target::Minimize).unwrap();
     click(&mut c, hide);
+    assert_eq!(c.footer_height(), footer + 47);
+    let row = rail_control(&c, Control::RailActivity).unwrap();
+    let status = rail_control(&c, Control::Call(crate::shell::Call::Status)).unwrap();
+    assert!(row.y + row.height as i32 <= status.y);
+    let g = &c.geometry;
+    assert_eq!(
+        g.rail.y + g.rail.height as i32 + c.footer_height() as i32,
+        g.h as i32 - 78
+    );
+    shot(&c, "rail-dock-call-1280");
+}
+
+#[test]
+fn in_a_drawer_the_row_brings_the_activity_into_the_room() {
+    let mut c = scene(680);
+    c.open_activities(PERSONAL.into(), String::new());
+    c.take_action();
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    // The rail and its footer are in the drawer.
+    assert!(rail_control(&c, Control::RailActivity).is_none());
+    c.activate(Control::Menu);
+    assert!(c.shell.drawer);
+    assert!(named(&c, "Orbita, Powiększona"));
+    shot(&c, "rail-dock-680");
+    let row = rail_control(&c, Control::RailActivity).unwrap();
+    click(&mut c, row);
+    assert!(!c.shell.drawer);
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    // From the background it comes back into the room the same way.
+    let hide = session_target(&c, window::Target::Hide).unwrap();
+    click(&mut c, hide);
     assert_eq!(c.activity_mode(), Some(Mode::Hidden));
-    let waiting = Scheduled {
-        reply_to_message_id: None,
-        attachments: vec![],
-        failure: None,
-        id: "a".into(),
-        content: Some("Za chwilę".into()),
-        send_at: "2099-11-27T08:00:00Z".into(),
-        state: "pending".into(),
-        target: Destination {
-            kind: "channel".into(),
-            channel_name: Some("ogólny".into()),
-            server_name: Some("Serwer".into()),
-            conversation_id: None,
-            channel_id: Some("c".into()),
-            server_id: Some("s1".into()),
-            elsewhere: false,
-            channel_index: Some(0),
-        },
-    };
-    c.take_scheduled(vec![waiting]);
-    c.rooms[0].mode = Some(crate::shell::Mode::Reply("1".into(), "Ala · hej".into()));
-    c.relayout();
-    let controls = c.controls();
-    let bars: Vec<_> = controls
-        .iter()
-        .filter(|p| matches!(p.0, Control::Cancel | Control::ShowScheduled))
-        .collect();
-    assert_eq!(bars.len(), 2);
-    let pill = session_target(&c, window::Target::Show).unwrap();
-    for (k, r) in bars {
-        assert!(pill.intersection(*r).is_none(), "{k:?}");
-        assert!(pill.y + pill.height as i32 <= r.y, "{k:?}");
-    }
-    shot(&c, "pill-over-bars-1280");
-    // The pill still brings the window back.
-    click(&mut c, pill);
-    assert_eq!(c.activity_mode(), Some(Mode::Window));
+    c.activate(Control::Menu);
+    assert!(named(&c, "Orbita, W tle"));
+    let row = rail_control(&c, Control::RailActivity).unwrap();
+    click(&mut c, row);
+    assert!(!c.shell.drawer);
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
 }

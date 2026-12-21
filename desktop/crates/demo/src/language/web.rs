@@ -59,6 +59,9 @@ macro_rules! web {
     ("activities.change") => { tr!("Zmień aktywność", "Change activity", "Aktivität ändern") };
     ("activities.clearSearch") => { tr!("Wyczyść wyszukiwanie", "Clear search", "Suche zurücksetzen") };
     ("activities.close") => { tr!("Zamknij", "Close", "Schließen") };
+    ("activities.dock.background") => { tr!("W tle", "In the background", "Im Hintergrund") };
+    ("activities.dock.enlarged") => { tr!("Powiększona", "Enlarged", "Vergrößert") };
+    ("activities.dock.window") => { tr!("W oknie", "In a window", "Im Fenster") };
     ("activities.dockAlways") => { tr!("Zawsze wysuwaj dok przy krawędzi", "Always bring up the dock at the edge", "Dock am Rand immer einblenden") };
     ("activities.dockAlwaysDetail") => { tr!("Na pełnym ekranie gra nie zajmie wtedy dolnej krawędzi. Esc zawsze wraca do zwykłego widoku.", "In full screen the game can no longer keep the bottom edge. Esc always returns to the normal view.", "Im Vollbild kann das Spiel den unteren Rand dann nicht für sich behalten. Esc führt immer zur normalen Ansicht zurück.") };
     ("activities.emptyOther") => { tr!("Dodaje je właściciel instancji.", "The instance owner adds them.", "Der Instanzbesitzer fügt sie hinzu.") };

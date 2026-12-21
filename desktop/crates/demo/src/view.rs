@@ -461,6 +461,7 @@ impl ChatScene {
             }
             self.rail_focus(s, c, r);
         }
+        self.paint_rail_activity(s);
         self.paint_dock(s);
         self.paint_column_tip(s, list);
         self.paint_rail_drag(s);

@@ -1,5 +1,6 @@
 //! The call in progress above the account row, as on the web: who else is in
-//! it, where, how it goes, then the controls in the bar's two groups. Below
+//! it, where, how it goes, then the controls in the bar's two groups. Your
+//! own activity's row stands over it (`chat_ops::activities::rail`). Below
 //! 768 px it sits in the drawer with the rail, and the conversation keeps
 //! its full height, as the web's does.
 use super::menus::Menu;
@@ -149,9 +150,18 @@ impl ChatScene {
     pub(crate) fn dock_height(&self) -> u32 {
         self.dock_height_at(self.geometry.w)
     }
+    /// The rail's footer over the account row at a window width: your own
+    /// activity's row, then the call's dock, as the web's footer stacks them.
+    pub(crate) fn footer_height_at(&self, w: u32) -> u32 {
+        self.rail_activity_height_at(w) + self.dock_height_at(w)
+    }
+    pub(crate) fn footer_height(&self) -> u32 {
+        self.footer_height_at(self.geometry.w)
+    }
     pub(super) fn dock_rect(&self) -> Rect {
         let r = self.geometry.rail;
-        Rect::new(r.x, r.y + r.height as i32, r.width, self.dock_height())
+        let top = r.y + r.height as i32 + self.rail_activity_height_at(self.geometry.w) as i32;
+        Rect::new(r.x, top, r.width, self.dock_height())
     }
     /// The dock's two groups: what you say and hear, then what you show.
     fn dock_groups(&self, v: &Controller) -> [Vec<Call>; 2] {
