@@ -99,6 +99,10 @@ impl Grid {
     }
 }
 impl ChatScene {
+    /// Where the open picker is drawn.
+    pub(crate) fn gif_panel(&self) -> Option<Rect> {
+        self.gifs.open().then(|| self.gif_grid().panel)
+    }
     pub(super) fn gif_grid(&self) -> Grid {
         let g = &self.geometry;
         let small = g.w < 768;

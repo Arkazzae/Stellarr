@@ -608,14 +608,24 @@ impl ChatScene {
             && (self.tools.is_open()
                 || self.appearance.open
                 || self.sheet.open
-                || self.gifs.open()
-                || self.emoji.is_open()
                 || self.shell.card.is_some()
                 || self.shell.menu.is_some()
-                || self.suggesting()
                 || self.shell.media_open
                 || (self.panel.open && !self.panel.docked(self.geometry.w))
-                || (mode == Mode::Room && (self.shell.drawer || self.overlay())))
+                || (mode == Mode::Room
+                    && (self.shell.drawer || self.overlay() || self.composer_over_room())))
+    }
+    /// The composer's surfaces count only where they are drawn over the
+    /// activity. The emoji and GIF pickers and the suggestions are painted
+    /// after a room activity and before the window and the pill, so they
+    /// cover a room activity where they reach into its column, and never a
+    /// window. The formatting bar sits inside the composer, which a room
+    /// activity is painted over, so it covers neither.
+    fn composer_over_room(&self) -> bool {
+        let over = |r: Rect| r.intersection(self.room_column()).is_some();
+        (self.emoji.is_open() && over(self.picker_area()))
+            || self.gif_panel().is_some_and(over)
+            || (self.suggesting() && over(self.suggestion_rect().0))
     }
     pub(crate) fn activity_cursor(&self) -> Option<Cursor> {
         // The member menu is drawn over everything and takes input first.

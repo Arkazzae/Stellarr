@@ -393,7 +393,7 @@ impl ChatScene {
             self.relayout();
         }
     }
-    fn suggestion_rect(&self) -> (Rect, usize) {
+    pub(super) fn suggestion_rect(&self) -> (Rect, usize) {
         let f = self.geometry.field;
         let p = &self.suggestions;
         let count = p.choices.len().min(((f.y - 22) / 36).max(1) as usize);

@@ -608,6 +608,70 @@ fn a_docked_channel_panel_sits_beside_a_room_activity() {
 }
 
 #[test]
+fn composer_surfaces_cover_only_a_room_activity_they_reach_into() {
+    // A surface takes the activity's input only where it is drawn over it.
+    // The formatting bar sits inside the composer, under a room activity;
+    // the pickers and suggestions are drawn over a room activity and under
+    // the window.
+    #[derive(Clone, Copy, Debug)]
+    enum Over {
+        Format,
+        Emoji,
+        Gifs,
+        Suggestions,
+        ReaderEmoji,
+    }
+    let cases = [
+        (Over::Format, Mode::Room, false),
+        (Over::Format, Mode::Window, false),
+        (Over::Emoji, Mode::Room, true),
+        (Over::Emoji, Mode::Window, false),
+        (Over::Gifs, Mode::Room, true),
+        (Over::Gifs, Mode::Window, false),
+        (Over::Suggestions, Mode::Room, true),
+        (Over::Suggestions, Mode::Window, false),
+        // The docked thread reader keeps its picker in its own column.
+        (Over::ReaderEmoji, Mode::Room, false),
+    ];
+    for (over, mode, covers) in cases {
+        let mut c = scene(1280);
+        let place = if mode == Mode::Window {
+            PERSONAL
+        } else {
+            VOICE
+        };
+        c.open_activities(place.into(), String::new());
+        c.take_action();
+        let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+        deliver(&mut c, View::Playing(place.into(), handle, playing()));
+        assert_eq!(c.activity_mode(), Some(mode), "{over:?}");
+        match over {
+            Over::Format => c.shell.format = true,
+            Over::Emoji => c.emoji.open(),
+            Over::Gifs => c.fixture_gifs(vec![0; 280 * 168 * 4]),
+            Over::Suggestions => {
+                c.activity.session.as_mut().unwrap().focused = false;
+                c.focus.focused = Some(Control::Input);
+                c.event(Event::Text("/ban".into()), 0);
+                c.composer_permissions(vec!["manageBans".into()]);
+                c.event(Event::Key(Key::Backspace), 0);
+                assert!(c.suggesting());
+            }
+            Over::ReaderEmoji => {
+                c.open_thread(0, "0".into(), false);
+                assert!(c.panel.docked(c.geometry.w));
+                c.emoji.open();
+            }
+        }
+        assert_eq!(c.activity_covered(mode), covers, "{over:?} {mode:?}");
+        let pick = choice(&c, 1);
+        click(&mut c, pick);
+        let answered = matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(_, 1))));
+        assert_eq!(answered, !covers, "{over:?} {mode:?}");
+    }
+}
+
+#[test]
 fn the_open_voice_picker_follows_the_hub() {
     let mut c = scene(1280);
     c.open_activities(VOICE.into(), "Głośny".into());
