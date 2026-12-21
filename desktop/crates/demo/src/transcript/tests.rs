@@ -353,7 +353,7 @@ fn a_cheer_of_one_to_three_emoji_is_drawn_large() {
         }),
     )]));
     let big: Vec<_> = c.room().messages.iter().map(Row::jumbo).collect();
-    assert_eq!(big, [true, false, false, false, false, true, false]);
+    assert_eq!(big, [true, true, false, false, false, true, false]);
     let style = c.appearance.style;
     let row = &c.room().messages[0];
     assert_eq!(row.body_type(style).size, jumbo::SIZE);

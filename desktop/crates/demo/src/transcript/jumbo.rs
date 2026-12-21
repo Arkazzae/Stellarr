@@ -139,12 +139,10 @@ pub(crate) fn cheer(text: &str, custom: usize) -> bool {
 }
 
 impl Row {
-    /// One text part and nothing else, no edited mark, made of one to three
-    /// emoji or server emoji.
+    /// One text part and nothing else, made of one to three emoji or server
+    /// emoji (`isJumbo`). The edited mark is not part of the text and keeps
+    /// its own size.
     pub(crate) fn jumbo(&self) -> bool {
-        if self.edited {
-            return false;
-        }
         if let Some(m) = self.wire()
             && (!m.attachments.is_empty() || !m.embeds.is_empty() || m.poll.is_some())
         {
