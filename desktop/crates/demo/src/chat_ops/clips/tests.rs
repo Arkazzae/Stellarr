@@ -6,7 +6,7 @@ use std::{
 };
 use stellarr_client::media::{Fetched, Picture, Source};
 
-type Queue = Arc<Mutex<VecDeque<f32>>>;
+type Queue = Arc<Mutex<VecDeque<[f32; 2]>>>;
 
 fn scene(w: u32, h: u32) -> ChatScene {
     let mut c = ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);

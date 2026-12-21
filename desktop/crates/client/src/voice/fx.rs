@@ -325,7 +325,7 @@ mod tests {
         };
         let taps = Taps::testing();
         let tap = taps.open(Kind::Media);
-        tap.queue().lock().unwrap().extend([0.25; N * 10]);
+        tap.queue().lock().unwrap().extend([[0.25; 2]; N * 10]);
         let mut sounds = Player::on(taps);
         sounds.play(Fx::Join);
         let mut mixer = Mixer::new().unwrap();

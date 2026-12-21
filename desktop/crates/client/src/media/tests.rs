@@ -8,7 +8,7 @@ use std::{
 /// 20 ms at 48 kHz, what a speaker takes at a time.
 const FRAME: usize = 960;
 
-type Queue = Arc<Mutex<VecDeque<f32>>>;
+type Queue = Arc<Mutex<VecDeque<[f32; 2]>>>;
 
 fn held() -> (Queue, Option<Route>) {
     let queue: Queue = Arc::default();

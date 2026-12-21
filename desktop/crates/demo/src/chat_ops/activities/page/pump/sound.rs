@@ -100,15 +100,9 @@ mod tests {
         sound.start(48_000, tap.clone());
         let left: Vec<f32> = (0..1_920).flat_map(|_| [0.5, 0.]).collect();
         sound.play(2, &left);
-        let mut frame = [0.; 2 * FRAME];
+        let mut frame = [[0.; 2]; FRAME];
         assert!(tap.mix_stereo(&mut frame));
-        assert!(
-            frame
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .all(|pair| *pair == [0.5, 0.])
-        );
+        assert_eq!(frame, [[0.5, 0.]; FRAME]);
     }
 
     #[test]

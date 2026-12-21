@@ -241,17 +241,17 @@ pub(super) fn mixdown(shares: &[Pair], interleaved: &[f32], out: &mut Vec<Pair>)
     }));
 }
 
-/// A file's rate made 48 kHz, both sides in step.
-struct Rate {
+/// Another rate made 48 kHz, both sides in step.
+pub(super) struct Rate {
     hz: u32,
-    /// None for a file at 48 kHz already.
+    /// None at 48 kHz already.
     sides: Option<[Resampler; 2]>,
     /// Frames taken and given so far.
     taken: u64,
     given: u64,
 }
 impl Rate {
-    fn new(hz: u32) -> Self {
+    pub fn new(hz: u32) -> Self {
         let side = || Resampler::new(hz, HZ);
         Self {
             hz,
@@ -260,7 +260,11 @@ impl Rate {
             given: 0,
         }
     }
-    fn process(&mut self, pairs: &[Pair], out: &mut Vec<Pair>) {
+    /// The rate it takes.
+    pub fn hz(&self) -> u32 {
+        self.hz
+    }
+    pub fn process(&mut self, pairs: &[Pair], out: &mut Vec<Pair>) {
         self.taken += pairs.len() as u64;
         self.convert(pairs, out);
     }

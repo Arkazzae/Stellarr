@@ -1,7 +1,6 @@
 //! Sound that plays beside the call's voices: an activity page's game and
-//! whatever plays in a message. Each source has a tap, a short queue at
-//! 48 kHz that one mixer takes from 20 ms at a time: a page's in stereo, a
-//! message's in mono, as the client decodes it.
+//! whatever plays in a message. Each source has a tap, a short queue of left
+//! and right at 48 kHz that one mixer takes from 20 ms at a time.
 //!
 //! During a call the call's own mixer adds the taps after its output level,
 //! beside its own sounds, as the mean of left and right, since the call is
@@ -12,14 +11,15 @@
 //! that runs across a join moves from one to the other without being routed
 //! again.
 use super::{
-    super::media::{resample::Resampler, route::Route},
-    Flag, MOST_FRAMES, N, Samples,
+    super::media::route::Route,
+    Flag, MOST_FRAMES, N,
     opener::{Answer, Ask, DEVICES, Request},
-    queue,
     side::Side,
     sink::Sink,
+    sound::{Pair, Rate},
 };
 use std::{
+    collections::VecDeque,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
         atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
@@ -31,8 +31,6 @@ use std::{
 pub const FRAME: usize = N;
 /// Samples a second on every tap.
 const HZ: u32 = 48_000;
-/// Left and right, in pairs, as the shared speaker takes them.
-const STEREO: usize = 2 * N;
 /// The most a tap holds, 200 ms; past it the oldest goes.
 const MOST: usize = N * 10;
 /// A game starts, and starts again after it ran dry, only once it has
@@ -48,6 +46,13 @@ const LINGER: Duration = Duration::from_secs(1);
 /// How often the shared speaker looks at its device and the taps.
 const LOOK: Duration = Duration::from_millis(5);
 
+/// Left and right at 48 kHz, oldest first, between whoever makes the sound
+/// and whoever plays it.
+pub(super) type Queue = Arc<Mutex<VecDeque<Pair>>>;
+pub(super) fn queue() -> Queue {
+    Arc::new(Mutex::new(VecDeque::with_capacity(N * 6)))
+}
+
 /// Takes a lock even when a thread panicked holding it: a panicking source
 /// must not take the call's loop down with it.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -58,23 +63,19 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// An activity page, whose helper hands its sound over 10 ms at a time
-    /// as it plays, in stereo.
+    /// as it plays.
     Game,
-    /// A message's sound, decoded ahead of time, in mono.
+    /// A message's sound, decoded ahead of time.
     Media,
 }
 
 struct Inner {
     kind: Kind,
-    /// 48 kHz, oldest first: one sample a frame, or left and right in pairs.
-    queue: Samples,
-    /// Channels in the queue: 2 for a game, 1 for a message.
-    sides: usize,
+    queue: Queue,
     /// The gain asked for, as `f32` bits.
     gain: AtomicU32,
-    /// Only `push` takes this: a converter for each side, for the rate last
-    /// pushed.
-    input: Mutex<Option<(u32, Vec<Resampler>)>>,
+    /// Only `push` takes this: the converter from the rate last pushed.
+    input: Mutex<Option<Rate>>,
     /// Only the mixer takes this.
     output: Mutex<Output>,
     /// Finished: what is left plays without waiting to fill.
@@ -91,14 +92,10 @@ struct Output {
 }
 
 impl Inner {
-    fn new(kind: Kind, queue: Samples, taps: Option<&'static Taps>) -> Arc<Self> {
+    fn new(kind: Kind, queue: Queue, taps: Option<&'static Taps>) -> Arc<Self> {
         Arc::new(Self {
             kind,
             queue,
-            sides: match kind {
-                Kind::Game => 2,
-                Kind::Media => 1,
-            },
             gain: AtomicU32::new(1f32.to_bits()),
             input: Mutex::new(None),
             output: Mutex::new(Output {
@@ -112,42 +109,34 @@ impl Inner {
     fn gain(&self) -> f32 {
         f32::from_bits(self.gain.load(Ordering::Acquire))
     }
-    /// Adds the next 20 ms to `frame`, left and right in pairs, ramping a
-    /// new gain over it; true when it was heard. Mono plays on both sides.
-    fn mix(&self, frame: &mut [f32; STEREO]) -> bool {
+    /// Adds the next 20 ms to `frame`, ramping a new gain over it; true
+    /// when it was heard.
+    fn mix(&self, frame: &mut [Pair; N]) -> bool {
         let mut out = lock(&self.output);
         let mut q = lock(&self.queue);
-        let sides = self.sides;
         if self.kind == Kind::Game {
             if !out.playing {
-                if q.len() < PRIME * sides && !self.ended.load(Ordering::Acquire) {
+                if q.len() < PRIME && !self.ended.load(Ordering::Acquire) {
                     return false;
                 }
                 out.playing = true;
             }
-            if q.len() > LATE * sides {
-                let late = q.len() - PRIME * sides;
+            if q.len() > LATE {
+                let late = q.len() - PRIME;
                 q.drain(..late);
             }
         }
-        let n = N.min(q.len() / sides);
+        let n = N.min(q.len());
         // A game that ran dry waits to fill again.
         out.playing &= n == N;
         if n == 0 {
             return false;
         }
         let (from, to) = (out.applied, self.gain());
-        let mut taken = q.drain(..n * sides);
-        for (i, pair) in frame.as_chunks_mut::<2>().0.iter_mut().take(n).enumerate() {
+        for (i, (pair, taken)) in frame.iter_mut().zip(q.drain(..n)).enumerate() {
             let gain = from + (to - from) * (i + 1) as f32 / n as f32;
-            let left = taken.next().unwrap_or(0.);
-            let right = if sides == 2 {
-                taken.next().unwrap_or(0.)
-            } else {
-                left
-            };
-            pair[0] += left * gain;
-            pair[1] += right * gain;
+            pair[0] += taken[0] * gain;
+            pair[1] += taken[1] * gain;
         }
         out.applied = to;
         from > 0. || to > 0.
@@ -158,9 +147,7 @@ impl Inner {
         let out = lock(&self.output);
         let q = lock(&self.queue);
         let ready = match self.kind {
-            Kind::Game => {
-                out.playing || q.len() >= PRIME * self.sides || self.ended.load(Ordering::Acquire)
-            }
+            Kind::Game => out.playing || q.len() >= PRIME || self.ended.load(Ordering::Acquire),
             Kind::Media => true,
         };
         (self.gain() > 0. || out.applied > 0.) && ready && !q.is_empty()
@@ -168,8 +155,8 @@ impl Inner {
 }
 
 /// Folds a frame of left and right into `mono` as their mean.
-fn fold(stereo: &[f32; STEREO], mono: &mut [f32; N]) {
-    for (m, [l, r]) in mono.iter_mut().zip(stereo.as_chunks::<2>().0) {
+fn fold(stereo: &[Pair; N], mono: &mut [f32; N]) {
+    for (m, [l, r]) in mono.iter_mut().zip(stereo) {
         *m += (l + r) * 0.5;
     }
 }
@@ -193,54 +180,34 @@ impl Tap {
     pub fn detached(kind: Kind) -> Tap {
         Tap(Inner::new(kind, queue(), None))
     }
-    /// Interleaved samples at `rate`, made 48 kHz in the tap's channels:
-    /// a stereo tap keeps a stereo source's left and right and plays any
-    /// other on both sides; a mono one takes the mean. Past 200 ms waiting
-    /// the oldest go. A rate or channel count no device has is ignored.
+    /// Interleaved samples at `rate`, made 48 kHz: stereo keeps its left
+    /// and right, and any other plays on both sides as the mean. Past 200 ms
+    /// waiting the oldest go. A rate or channel count no device has is
+    /// ignored.
     pub fn push(&self, rate: u32, channels: u16, interleaved: &[f32]) {
         let channels = usize::from(channels);
         if channels == 0 || !(8_000..=192_000).contains(&rate) {
             return;
         }
-        let sides = self.0.sides;
-        // Each side at the source's rate.
-        let frames = interleaved.len() / channels;
-        let mut planes: Vec<Vec<f32>> = (0..sides).map(|_| Vec::with_capacity(frames)).collect();
-        for frame in interleaved.chunks_exact(channels) {
-            if sides == 2 && channels == 2 {
-                planes[0].push(frame[0]);
-                planes[1].push(frame[1]);
-            } else {
-                let mean = frame.iter().sum::<f32>() / channels as f32;
-                planes.iter_mut().for_each(|p| p.push(mean));
-            }
-        }
+        let pairs: Vec<Pair> = interleaved
+            .chunks_exact(channels)
+            .map(|frame| match frame {
+                [left, right] => [*left, *right],
+                _ => [frame.iter().sum::<f32>() / channels as f32; 2],
+            })
+            .collect();
+        let mut out = Vec::with_capacity(pairs.len() * 6 + 64);
         let mut input = lock(&self.0.input);
-        if rate == HZ {
-            *input = None;
-        } else {
-            let converters = match &mut *input {
-                Some((at, converters)) if *at == rate => converters,
-                slot => {
-                    let made = (0..sides).map(|_| Resampler::new(rate, HZ)).collect();
-                    &mut slot.insert((rate, made)).1
-                }
-            };
-            for (plane, converter) in planes.iter_mut().zip(converters) {
-                let mut out = Vec::with_capacity(plane.len() * 6 + 64);
-                converter.process(plane, |y| out.push(y));
-                *plane = out;
-            }
+        match &mut *input {
+            Some(converter) if converter.hz() == rate => converter,
+            slot => slot.insert(Rate::new(rate)),
         }
+        .process(&pairs, &mut out);
         drop(input);
-        // Every side takes as many samples, so as many come out of each.
-        let n = planes.iter().map(Vec::len).min().unwrap_or(0);
         let tidy = |x: f32| if x.is_finite() { x.clamp(-1., 1.) } else { 0. };
         let mut q = lock(&self.0.queue);
-        for i in 0..n {
-            q.extend(planes.iter().map(|p| tidy(p[i])));
-        }
-        let over = q.len().saturating_sub(MOST * sides);
+        q.extend(out.iter().map(|pair| pair.map(tidy)));
+        let over = q.len().saturating_sub(MOST);
         q.drain(..over);
     }
     /// The level it plays at, from the next frame on, ramped over it.
@@ -253,7 +220,7 @@ impl Tap {
     }
     /// What waits to be played.
     pub fn queued(&self) -> Duration {
-        let frames = lock(&self.0.queue).len() / self.0.sides;
+        let frames = lock(&self.0.queue).len();
         Duration::from_secs_f64(frames as f64 / f64::from(HZ))
     }
     /// The source is done: what it holds plays out, then the tap goes.
@@ -272,18 +239,17 @@ impl Tap {
     /// Adds its next 20 ms to `frame` as the call's mixer does, in mono;
     /// true when heard. For a detached tap's holder.
     pub fn mix(&self, frame: &mut [f32; FRAME]) -> bool {
-        let mut both = [0.; STEREO];
+        let mut both = [[0.; 2]; N];
         let heard = self.0.mix(&mut both);
         fold(&both, frame);
         heard
     }
-    /// The same as the shared speaker does, left and right in pairs.
-    pub fn mix_stereo(&self, frame: &mut [f32; 2 * FRAME]) -> bool {
+    /// The same as the shared speaker does, left and right.
+    pub fn mix_stereo(&self, frame: &mut [[f32; 2]; FRAME]) -> bool {
         self.0.mix(frame)
     }
-    /// The queue a decoder fills directly, as the player's: 48 kHz, in the
-    /// tap's channels, which for a message's tap is mono.
-    pub(in crate::voice) fn queue(&self) -> &Samples {
+    /// The queue a decoder fills directly, as the player's.
+    pub(in crate::voice) fn queue(&self) -> &Queue {
         &self.0.queue
     }
 }
@@ -293,8 +259,7 @@ impl Tap {
 trait Out {
     /// Whether it is below the level it is kept at.
     fn wants(&mut self, now: Instant) -> bool;
-    /// Left and right in pairs.
-    fn push(&mut self, frame: &[f32; STEREO]);
+    fn push(&mut self, frame: &[Pair; N]);
     /// Samples it still has to play on each channel.
     fn queued(&self) -> usize;
 }
@@ -302,7 +267,7 @@ impl Out for Sink {
     fn wants(&mut self, now: Instant) -> bool {
         Sink::wants(self, now)
     }
-    fn push(&mut self, frame: &[f32; STEREO]) {
+    fn push(&mut self, frame: &[Pair; N]) {
         Sink::push_stereo(self, frame)
     }
     fn queued(&self) -> usize {
@@ -402,13 +367,13 @@ impl Taps {
     /// Adds the next 20 ms of every tap, as the mean of left and right for
     /// the call's mono mix; false when none was heard.
     pub(in crate::voice) fn mix(&self, frame: &mut [f32; N]) -> bool {
-        let mut both = [0.; STEREO];
+        let mut both = [[0.; 2]; N];
         let heard = self.mix_stereo(&mut both);
         fold(&both, frame);
         heard
     }
-    /// The same, left and right in pairs, for the shared speaker.
-    fn mix_stereo(&self, frame: &mut [f32; STEREO]) -> bool {
+    /// The same, left and right, for the shared speaker.
+    fn mix_stereo(&self, frame: &mut [Pair; N]) -> bool {
         let live = lock(&self.list).live(Instant::now());
         let mut heard = false;
         for tap in live {
@@ -541,9 +506,9 @@ impl Speaker {
                 if !out.wants(now) {
                     break;
                 }
-                let mut frame = [0.; STEREO];
+                let mut frame = [[0.; 2]; N];
                 self.taps.mix_stereo(&mut frame);
-                out.push(&frame.map(|x| x.clamp(-1., 1.)));
+                out.push(&frame.map(|pair| pair.map(|x| x.clamp(-1., 1.))));
             }
         }
         true
@@ -572,10 +537,9 @@ impl Taps {
     }
 }
 /// A test's speaker stream, kept at the level a call's speaker keeps for a
-/// device that takes 10 ms at a time: that and 15 ms more. It holds left
-/// and right in pairs.
+/// device that takes 10 ms at a time: that and 15 ms more.
 #[cfg(test)]
-struct Fake(Samples);
+struct Fake(Queue);
 #[cfg(test)]
 const FAKE_LEVEL: usize = 1_200;
 #[cfg(test)]
@@ -583,18 +547,18 @@ impl Out for Fake {
     fn wants(&mut self, _: Instant) -> bool {
         self.queued() < FAKE_LEVEL
     }
-    fn push(&mut self, frame: &[f32; STEREO]) {
+    fn push(&mut self, frame: &[Pair; N]) {
         self.0.lock().unwrap().extend(frame)
     }
     fn queued(&self) -> usize {
-        self.0.lock().unwrap().len() / 2
+        self.0.lock().unwrap().len()
     }
 }
 #[cfg(test)]
 impl Speaker {
     /// What the speakers opened on this thread were handed to play, which
     /// the test takes as a device would.
-    pub(in crate::voice) fn playback(&self) -> Samples {
+    pub(in crate::voice) fn playback(&self) -> Queue {
         PLAYED.with(Clone::clone)
     }
 }
@@ -604,7 +568,7 @@ thread_local! {
     /// The devices a test's speakers tried on this thread, in order.
     static OPENED: std::cell::RefCell<Vec<Option<String>>> =
         const { std::cell::RefCell::new(Vec::new()) };
-    static PLAYED: Samples = queue();
+    static PLAYED: Queue = queue();
 }
 
 #[cfg(test)]

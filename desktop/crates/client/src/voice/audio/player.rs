@@ -4,8 +4,8 @@
 //! and echo cancellation hears it, and on the chosen speaker otherwise. A
 //! clip that plays across a join or a leave moves with the mixer.
 use super::{
-    sound,
-    tap::{Kind, Tap},
+    sound::{self, Pair},
+    tap::{Kind, Queue, Tap},
     *,
 };
 use std::{
@@ -27,7 +27,7 @@ pub enum Route {
     /// chosen speaker.
     Tap,
     /// Nowhere: the queue is drained by whoever holds it, as a test does.
-    Held(Samples),
+    Held(Queue),
 }
 
 impl crate::voice::Controller {
@@ -38,18 +38,17 @@ impl crate::voice::Controller {
     }
 }
 
-/// Any sound this client reads, from `from` seconds on, as mono at 48 kHz.
+/// Any sound this client reads, from `from` seconds on, left and right at
+/// 48 kHz.
 pub fn decode(
     bytes: &[u8],
     from: f64,
-    mut feed: impl FnMut(&[f32]) -> ResultWire<()>,
+    feed: impl FnMut(&[Pair]) -> ResultWire<()>,
 ) -> ResultWire<()> {
-    sound::read(bytes, from, |block| {
-        feed(&block.iter().map(|[l, r]| (l + r) * 0.5).collect::<Vec<_>>())
-    })
+    sound::read(bytes, from, feed)
 }
 
-/// The first channel of a sound file, a block at a time at the file's own
+/// The left side of a sound file, a block at a time at the file's own
 /// rate, which `each` is told, for its waveform.
 pub fn survey(bytes: &[u8], mut each: impl FnMut(&[f32], u32)) -> ResultWire<()> {
     let mut left = Vec::new();
@@ -74,12 +73,12 @@ struct Shared {
     paused: AtomicBool,
     /// The level as `f32` bits.
     level: AtomicU32,
-    /// Samples put on the queue so far.
+    /// Frames put on the queue so far.
     pushed: AtomicU64,
-    queue: Samples,
+    queue: Queue,
     /// What was queued when the clip paused, put back when it resumes, so
     /// a pause is heard at once and loses nothing.
-    held: Mutex<Vec<f32>>,
+    held: Mutex<Vec<Pair>>,
 }
 impl Drop for Feed {
     fn drop(&mut self) {
@@ -93,7 +92,7 @@ impl Feed {
         route: Route,
         from: f64,
         level: f32,
-        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
+        produce: impl FnOnce(&mut dyn FnMut(&[Pair]) -> ResultWire<()>) -> ResultWire<()>
         + Send
         + 'static,
     ) -> ResultWire<Self> {
@@ -107,11 +106,11 @@ impl Feed {
     }
     /// Starts `produce` filling `queue`, which `tap`, if any, plays.
     fn on(
-        queue: Samples,
+        queue: Queue,
         tap: Option<Tap>,
         from: f64,
         level: f32,
-        produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>
+        produce: impl FnOnce(&mut dyn FnMut(&[Pair]) -> ResultWire<()>) -> ResultWire<()>
         + Send
         + 'static,
     ) -> ResultWire<Self> {
@@ -159,8 +158,8 @@ impl Feed {
         } else {
             let mut queue = s.queue.lock().unwrap();
             let held = std::mem::take(&mut *s.held.lock().unwrap());
-            for x in held.into_iter().rev() {
-                queue.push_front(x);
+            for pair in held.into_iter().rev() {
+                queue.push_front(pair);
             }
             s.paused.store(false, Ordering::Release);
         }
@@ -199,7 +198,7 @@ fn room(s: &Shared, limit: usize) -> ResultWire<()> {
 
 fn run(
     s: &Shared,
-    produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> ResultWire<()>) -> ResultWire<()>,
+    produce: impl FnOnce(&mut dyn FnMut(&[Pair]) -> ResultWire<()>) -> ResultWire<()>,
 ) -> ResultWire<()> {
     let result = produce(&mut |pcm| {
         if s.stop.load(Ordering::Acquire) {
@@ -218,7 +217,11 @@ fn run(
                     continue;
                 }
                 let gain = f32::from_bits(s.level.load(Ordering::Acquire));
-                queue.extend(block.iter().map(|x| (x * gain).clamp(-1., 1.)));
+                queue.extend(
+                    block
+                        .iter()
+                        .map(|pair| pair.map(|x| (x * gain).clamp(-1., 1.))),
+                );
                 s.pushed.fetch_add(block.len() as u64, Ordering::AcqRel);
                 break;
             }
@@ -244,10 +247,10 @@ fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::tap::queue, *};
 
     /// Drains a held queue as a speaker would, 20 ms at a time.
-    fn drain(queue: &Samples, mut until: impl FnMut() -> bool) -> usize {
+    fn drain(queue: &Queue, mut until: impl FnMut() -> bool) -> usize {
         let mut taken = 0;
         let started = Instant::now();
         while !until() && started.elapsed() < Duration::from_secs(5) {
@@ -265,7 +268,7 @@ mod tests {
     fn a_held_clip_plays_from_its_start_scaled_and_ends() {
         let queue = queue();
         let mut feed = Feed::start(Route::Held(queue.clone()), 1.5, 0.5, |feed| {
-            feed(&[0.8; N * 10])
+            feed(&[[0.8, 0.4]; N * 10])
         })
         .unwrap();
         assert_eq!(feed.position(), 1.5);
@@ -275,7 +278,7 @@ mod tests {
                 break x;
             }
         };
-        assert_eq!(first, 0.4, "scaled by the level");
+        assert_eq!(first, [0.4, 0.2], "scaled by the level");
         let mut done = None;
         let taken = drain(&queue, || {
             if done.is_none() {
@@ -292,7 +295,7 @@ mod tests {
     fn a_paused_clip_waits_and_a_dropped_one_stops_quietly() {
         let queue = queue();
         let feed = Feed::start(Route::Held(queue.clone()), 0., 1., |feed| {
-            feed(&[0.1; N * 50])
+            feed(&[[0.1; 2]; N * 50])
         })
         .unwrap();
         while queue.lock().unwrap().len() < N * 4 {
@@ -344,7 +347,7 @@ mod tests {
         let taps = super::super::tap::Taps::testing();
         let tap = taps.open(Kind::Media);
         let mut feed = Feed::on(tap.queue().clone(), Some(tap), 0., 0.5, |feed| {
-            feed(&[0.5; N * 60])
+            feed(&[[0.5, 0.25]; N * 60])
         })
         .unwrap();
         let mut speaker = taps.speaker();
@@ -366,13 +369,16 @@ mod tests {
                 let mut frame = [0.; N];
                 taps.mix(&mut frame);
                 heard += frame.iter().filter(|x| **x != 0.).count();
-                assert!(frame.iter().all(|x| *x == 0. || (x - 0.25).abs() < 1e-6));
+                // The mean, at the clip's level.
+                assert!(frame.iter().all(|x| *x == 0. || (x - 0.1875).abs() < 1e-6));
             }
             {
-                // The speaker plays the mono clip on both sides.
+                // The speaker keeps left and right apart.
                 let mut q = played.lock().unwrap();
-                let n = q.len().min(N * 2);
-                heard += q.drain(..n).step_by(2).filter(|x| *x != 0.).count();
+                let n = q.len().min(N);
+                let sound: Vec<_> = q.drain(..n).filter(|pair| *pair != [0.; 2]).collect();
+                assert!(sound.iter().all(|pair| *pair == [0.25, 0.125]));
+                heard += sound.len();
             }
             if let Some(done) = feed.poll() {
                 break done;
@@ -386,8 +392,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .step_by(2)
-            .filter(|x| **x != 0.)
+            .filter(|pair| **pair != [0.; 2])
             .count();
         assert!(look > 30, "the clip outlasted the call");
         assert_eq!(heard, N * 60, "every sample once, wherever it went");
@@ -401,7 +406,7 @@ mod tests {
         let taps = super::super::tap::Taps::testing();
         let tap = taps.open(Kind::Media);
         let mut feed = Feed::on(tap.queue().clone(), Some(tap), 0., 1., |feed| {
-            feed(&[0.5; N * 10])
+            feed(&[[0.5; 2]; N * 10])
         })
         .unwrap();
         let started = Instant::now();

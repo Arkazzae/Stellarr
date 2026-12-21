@@ -7,35 +7,31 @@ fn stereo(n: usize, level: f32) -> Vec<f32> {
 }
 
 /// Everything waiting in a tap, oldest first.
-fn waiting(tap: &Tap) -> Vec<f32> {
+fn waiting(tap: &Tap) -> Vec<Pair> {
     tap.queue().lock().unwrap().iter().copied().collect()
 }
 
-/// One side of what waits in a stereo tap or speaker: 0 left, 1 right.
-fn side(samples: &[f32], which: usize) -> Vec<f32> {
-    samples.iter().skip(which).step_by(2).copied().collect()
+/// One side of what waits in a tap or speaker: 0 left, 1 right.
+fn side(frames: &[Pair], which: usize) -> Vec<f32> {
+    frames.iter().map(|pair| pair[which]).collect()
 }
 
 #[test]
-fn a_page_tap_keeps_left_and_right_at_48_khz_and_a_message_tap_is_mono() {
+fn a_tap_keeps_left_and_right_at_48_khz() {
     let tap = Tap::detached(Kind::Game);
     // Stereo at 48 kHz stays as it is, sample for sample.
-    let pair: Vec<f32> = (0..480).flat_map(|_| [0.2, 0.6]).collect();
-    tap.push(48_000, 2, &pair);
+    let pairs = vec![[0.2, 0.6]; 480];
+    tap.push(48_000, 2, pairs.as_flattened());
     assert_eq!(tap.queued(), Duration::from_millis(10));
-    assert_eq!(waiting(&tap), pair);
+    assert_eq!(waiting(&tap), pairs);
     tap.queue().lock().unwrap().clear();
     // Mono, and more channels than two, play in the middle.
     tap.push(48_000, 1, &[0.3; 4]);
     tap.push(48_000, 6, &[1., 0.5, 0., 0., 0., 0.]);
-    let middle: Vec<f32> = [0.3; 8].into_iter().chain([0.25, 0.25]).collect();
+    let mut middle = vec![[0.3; 2]; 4];
+    middle.push([0.25; 2]);
     assert_eq!(waiting(&tap), middle);
     tap.queue().lock().unwrap().clear();
-    // A message's tap takes the mean.
-    let message = Tap::detached(Kind::Media);
-    message.push(48_000, 2, &pair);
-    assert_eq!(message.queued(), Duration::from_millis(10));
-    assert!(waiting(&message).iter().all(|x| (x - 0.4).abs() < 1e-6));
     // A 1 kHz tone at 44.1 kHz comes out at 48 kHz, at its level, on each
     // side through a converter of its own.
     let tone: Vec<f32> = (0..4410)
@@ -52,7 +48,6 @@ fn a_page_tap_keeps_left_and_right_at_48_khz_and_a_message_tap_is_mono() {
         "{} frames",
         left.len()
     );
-    assert_eq!(out.len(), left.len() * 2);
     let peak = left[2_400..].iter().fold(0f32, |m, x| m.max(x.abs()));
     assert!((peak - 0.5).abs() < 0.01, "peak {peak}");
     assert!(left.iter().zip(&right).all(|(l, r)| (l + r).abs() < 1e-6));
@@ -63,7 +58,7 @@ fn a_page_tap_keeps_left_and_right_at_48_khz_and_a_message_tap_is_mono() {
     tap.push(1_000_000, 1, &[0.5; 8]);
     assert_eq!(tap.queue().lock().unwrap().len(), before);
     tap.push(48_000, 2, &[f32::NAN, 2.]);
-    assert_eq!(waiting(&tap)[before..], [0., 1.]);
+    assert_eq!(waiting(&tap)[before..], [[0., 1.]]);
 }
 
 #[test]
@@ -75,11 +70,11 @@ fn a_tap_keeps_the_newest_200_ms() {
     }
     assert_eq!(tap.queued(), Duration::from_millis(200));
     let kept = waiting(&tap);
-    assert_eq!(kept.len(), MOST * 2);
-    // The oldest 100 ms went, whole frames at a time.
+    assert_eq!(kept.len(), MOST);
+    // The oldest 100 ms went.
     assert_eq!(side(&kept, 0), side(&kept, 1));
-    assert!((kept[0] - 4_800. * 1e-5).abs() < 1e-7);
-    assert!((kept[MOST * 2 - 1] - 14_399. * 1e-5).abs() < 1e-7);
+    assert!((kept[0][0] - 4_800. * 1e-5).abs() < 1e-7);
+    assert!((kept[MOST - 1][1] - 14_399. * 1e-5).abs() < 1e-7);
 }
 
 #[test]
@@ -120,7 +115,7 @@ fn a_game_fills_up_before_it_plays_and_skips_ahead_when_late() {
 fn a_new_gain_ramps_over_one_frame_and_a_muted_tap_is_not_heard() {
     let taps = Taps::testing();
     let tap = taps.open(Kind::Media);
-    tap.queue().lock().unwrap().extend([1.; N * 3]);
+    tap.queue().lock().unwrap().extend([[1.; 2]; N * 3]);
     assert!(taps.sounding());
     tap.set_gain(0.);
     let mut frame = [0.; N];
@@ -155,7 +150,7 @@ fn the_call_plays_taps_after_its_output_level_and_while_deafened() {
     sounds.take_taps();
     assert!(!sounds.active());
     let tap = taps.open(Kind::Media);
-    tap.queue().lock().unwrap().extend([0.5; N]);
+    tap.queue().lock().unwrap().extend([[0.5; 2]; N]);
     // What the gates for a deafened seat ask: the speaker stays and the
     // call's frame is made.
     assert!(sounds.active());
@@ -200,7 +195,7 @@ fn the_speaker_thread_starts_with_a_tap_and_ends_after_the_last() {
         assert!(speaking());
         // A second wake starts no second thread.
         taps.wake();
-        tap.queue().lock().unwrap().extend([0.5; N]);
+        tap.queue().lock().unwrap().extend([[0.5; 2]; N]);
         let started = Instant::now();
         while !tap.queue().lock().unwrap().is_empty() {
             assert!(
@@ -284,7 +279,7 @@ fn a_page_heard_on_the_left_stays_on_the_left_outside_a_call() {
 fn a_source_that_panicked_holding_its_queue_leaves_the_mixer_working() {
     let taps = Taps::testing();
     let tap = taps.open(Kind::Media);
-    tap.queue().lock().unwrap().extend([0.5; N]);
+    tap.queue().lock().unwrap().extend([[0.5; 2]; N]);
     let held = tap.clone();
     let _ = std::thread::spawn(move || {
         let _queue = held.queue().lock().unwrap();
@@ -314,7 +309,7 @@ fn a_speaker_thread_that_panicked_lets_the_next_tap_start_another() {
     }
     // Another speaker comes up and plays the tap.
     taps.choose(None);
-    tap.queue().lock().unwrap().extend([0.5; N]);
+    tap.queue().lock().unwrap().extend([[0.5; 2]; N]);
     taps.wake();
     assert!(speaking());
     let started = Instant::now();
@@ -369,8 +364,8 @@ fn the_speaker_hands_a_game_to_the_call_and_back_without_loss_or_doubling() {
         {
             // Left and right are the same here: one side is every sample.
             let mut q = played.lock().unwrap();
-            let n = q.len().min(960);
-            heard.extend(q.drain(..n).step_by(2));
+            let n = q.len().min(480);
+            heard.extend(q.drain(..n).map(|[l, _]| l));
         }
         if look == 50 {
             assert!(speaker.side.stream.is_none(), "it stood aside");
@@ -381,7 +376,7 @@ fn the_speaker_hands_a_game_to_the_call_and_back_without_loss_or_doubling() {
     tap.finish();
     for _ in 0..50 {
         speaker.step(Instant::now());
-        heard.extend(played.lock().unwrap().drain(..).step_by(2));
+        heard.extend(played.lock().unwrap().drain(..).map(|[l, _]| l));
     }
     assert_eq!(taps.count(), 0);
     let mut ids: Vec<u32> = heard.into_iter().filter(|x| *x != 0.).map(id).collect();
@@ -422,8 +417,6 @@ fn simulate(jitter: u64, call: bool) -> (Vec<u64>, usize) {
     let mut speaker = taps.speaker();
     let _draining = call.then(|| taps.draining());
     let playback = if call { queue() } else { speaker.playback() };
-    // The call's speaker is mono; the shared one holds left and right.
-    let sides = if call { 1 } else { 2 };
     let t0 = Instant::now();
     let mut seed = 7u64;
     let mut sent = 0u32;
@@ -465,7 +458,7 @@ fn simulate(jitter: u64, call: bool) -> (Vec<u64>, usize) {
             while q.len() < FAKE_LEVEL {
                 let mut frame = [0.; N];
                 taps.mix(&mut frame);
-                q.extend(frame);
+                q.extend(frame.map(|x| [x; 2]));
             }
         }
         if !call && ms % 5 == 0 {
@@ -473,9 +466,9 @@ fn simulate(jitter: u64, call: bool) -> (Vec<u64>, usize) {
         }
         if ms % 10 == 0 {
             let mut q = playback.lock().unwrap();
-            let n = q.len().min(480 * sides);
-            let mut gap = n < 480 * sides;
-            for x in q.drain(..n).step_by(sides) {
+            let n = q.len().min(480);
+            let mut gap = n < 480;
+            for [x, _] in q.drain(..n) {
                 gap |= x == 0.;
                 if let Some(at) = arrived.remove(&id(x)) {
                     latency.push(ms - at);

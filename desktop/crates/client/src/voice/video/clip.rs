@@ -253,10 +253,7 @@ impl Player {
             Some(route) => {
                 let programs = programs.clone();
                 Some(Feed::start(route, from, level, move |feed| {
-                    sound(&programs, &path, from, &mut |pairs| {
-                        feed(&pairs.iter().map(|[l, r]| (l + r) * 0.5).collect::<Vec<_>>())
-                    })
-                    .map(drop)
+                    sound(&programs, &path, from, feed).map(drop)
                 })?)
             }
             None => None,
@@ -700,7 +697,7 @@ mod tests {
         let refusing =
             stand_in("[vist#0:0/hevc @ 0x1] Decoding requested, but no decoder found for: hevc");
         let file = Arc::new(Spool::adopt(synthetic(&std::env::temp_dir(), 1).unwrap()));
-        let queue = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let queue: Arc<Mutex<std::collections::VecDeque<Pair>>> = Arc::default();
         let route = Some(Route::Held(queue.clone()));
         let programs = vec![refusing.clone(), programs()[0].clone()];
         let mut player = Player::launch(file, 0., route, 1., programs).unwrap();
@@ -741,7 +738,7 @@ mod tests {
     fn a_synthetic_file_plays_seeks_and_ends() {
         let dir = std::env::temp_dir();
         let path = Arc::new(Spool::adopt(synthetic(&dir, 2).unwrap()));
-        let queue = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let queue: Arc<Mutex<std::collections::VecDeque<Pair>>> = Arc::default();
         let mut player =
             Player::start(path.clone(), 0., Some(Route::Held(queue.clone())), 1.).unwrap();
         let started = Instant::now();

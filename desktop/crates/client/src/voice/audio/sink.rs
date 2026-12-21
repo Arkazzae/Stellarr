@@ -12,6 +12,7 @@ use super::{
     DEVICE, Flag, N, ResultWire,
     opener::Held,
     ring::{Reader, Writer, ring},
+    sound::Pair,
 };
 use cpal::{
     Device, SampleFormat, Stream, StreamConfig,
@@ -149,26 +150,18 @@ impl Sink {
     /// device that stopped asking leaves, drops what does not fit.
     pub fn push(&mut self, frame: &[f32; N]) {
         if self.right.is_some() {
-            let mut both = [0.; 2 * N];
-            for (pair, &s) in both.as_chunks_mut::<2>().0.iter_mut().zip(frame) {
-                *pair = [s, s];
-            }
-            return self.push_stereo(&both);
+            return self.push_stereo(&frame.map(|s| [s, s]));
         }
         let scratch = &mut self.scratch;
         scratch.clear();
         self.resampler.process(frame, |s| scratch.push(s));
         self.ring.write(scratch);
     }
-    /// The same for a frame of left and right in pairs; a mono sink plays
-    /// their mean.
-    pub fn push_stereo(&mut self, frame: &[f32; 2 * N]) {
+    /// The same for a frame of left and right; a mono sink plays their
+    /// mean.
+    pub fn push_stereo(&mut self, frame: &[Pair; N]) {
         let Some(right) = &mut self.right else {
-            let mut mono = [0.; N];
-            for (m, [l, r]) in mono.iter_mut().zip(frame.as_chunks::<2>().0) {
-                *m = (l + r) * 0.5;
-            }
-            return self.push(&mono);
+            return self.push(&frame.map(|[l, r]| (l + r) * 0.5));
         };
         let Right { resampler, scratch } = &mut **right;
         let sides = [&mut self.resampler, resampler];
@@ -177,29 +170,21 @@ impl Sink {
     }
 }
 
-/// A frame of left and right in pairs at 48 kHz, each side through its own
-/// resampler to the device's rate, into `out` in pairs again; `other`
-/// holds the right side on the way.
+/// A frame of left and right at 48 kHz, each side through its own resampler
+/// to the device's rate, into `out` in pairs again; `other` holds the right
+/// side on the way.
 fn interleave(
-    frame: &[f32; 2 * N],
+    frame: &[Pair; N],
     [left, right]: [&mut Resampler; 2],
     other: &mut Vec<f32>,
     out: &mut Vec<f32>,
 ) {
-    let (mut left_in, mut right_in) = ([0.; N], [0.; N]);
-    for ((l, r), pair) in left_in
-        .iter_mut()
-        .zip(&mut right_in)
-        .zip(frame.as_chunks::<2>().0)
-    {
-        [*l, *r] = *pair;
-    }
     other.clear();
-    right.process(&right_in, |s| other.push(s));
+    right.process(&frame.map(|[_, r]| r), |s| other.push(s));
     // Both sides take as many samples, so as many come out of each.
     out.clear();
     let mut i = 0;
-    left.process(&left_in, |s| {
+    left.process(&frame.map(|[l, _]| l), |s| {
         out.extend([s, other.get(i).copied().unwrap_or(0.)]);
         i += 1;
     });
@@ -293,13 +278,11 @@ mod tests {
     use super::{super::ring::ring, *};
 
     /// 20 ms of a 440 Hz tone on the left only, from frame `at`.
-    fn left_only(at: usize) -> [f32; 2 * N] {
-        let mut frame = [0.; 2 * N];
-        for (i, pair) in frame.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+    fn left_only(at: usize) -> [Pair; N] {
+        std::array::from_fn(|i| {
             let t = (at + i) as f32 / 48_000.;
-            pair[0] = (std::f32::consts::TAU * 440. * t).sin() * 0.5;
-        }
-        frame
+            [(std::f32::consts::TAU * 440. * t).sin() * 0.5, 0.]
+        })
     }
 
     #[test]
