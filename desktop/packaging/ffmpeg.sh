@@ -11,8 +11,9 @@
 #   packaging/ffmpeg.sh line linux|windows   the configure line, one argument a line
 #   packaging/ffmpeg.sh fetch                downloads the sources and stops
 #   packaging/ffmpeg.sh sources FILE.tar     packs the downloaded sources with
-#                                            this script and FFMPEG.txt, as a
-#                                            release carries them
+#                                            this script, FFMPEG.txt and what
+#                                            APPIMAGE.txt names, as a release
+#                                            carries them
 #
 # OUT defaults to target/ffmpeg/<os>, relative to desktop/. Sources download
 # to $FFMPEG_WORK/downloads (default target/ffmpeg-work) and must match the
@@ -71,6 +72,19 @@ LIBXCB=(libxcb-1.17.0.tar.xz
     "$FEDORA/libxcb/libxcb-1.17.0.tar.xz/sha512/945b1f28e8b407a4d0ebf88c99ef3cbef763fd75e6eaa8e971946e44ce8dbe9b478c56ae85aaaadab7fdb25987e88570d9d4fb9ad2febd6d6bf21d644a0e10d0/libxcb-1.17.0.tar.xz"
     "$PKGSRC/libxcb-1.17.0.tar.xz")
 PINS=(FFMPEG LIBVPX NASM XORGPROTO LIBXAU XCBPROTO LIBXCB)
+# The runtime appimage.sh puts before the AppImage comes built, with libfuse,
+# which is under the LGPL, linked in: libfuse's source, and the runtime's with
+# its patch for libfuse. GitHub alone serves the runtime's, from two hosts.
+LIBFUSE=(fuse-3.15.0.tar.xz
+    70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0
+    https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz
+    https://ftp.osuosl.org/pub/blfs/conglomeration/fuse/fuse-3.15.0.tar.xz
+    https://ftp.lfs-matrix.net/pub/blfs/conglomeration/fuse/fuse-3.15.0.tar.xz)
+RUNTIME=(type2-runtime-20251108.tar.gz
+    4c4f6df4647c9f01f871d7edd3716d8aeeffda9d22ffbebe3fccd95a6ab52c95
+    https://github.com/AppImage/type2-runtime/archive/refs/tags/20251108.tar.gz
+    https://codeload.github.com/AppImage/type2-runtime/tar.gz/refs/tags/20251108)
+APPIMAGE_PINS=(LIBFUSE RUNTIME)
 
 # What the client asks of ffmpeg and nothing more. Names are configure's.
 #
@@ -201,19 +215,21 @@ fetch() {
 }
 fetch_all() {
     local pin list
-    for pin in "${PINS[@]}"; do
+    for pin; do
         list="$pin[@]"
         fetch "${!list}"
     done
 }
-# Packs the downloaded tarballs, this script and FFMPEG.txt under one folder
-# named like the archive. It downloads nothing, so the archive holds what the
-# build here used. NASM ships nothing and goes in all the same: with it the
-# unpacked folder, given as FFMPEG_WORK, builds without the network.
+# Packs the tarballs, this script, FFMPEG.txt and APPIMAGE.txt under one folder
+# named like the archive. FFmpeg's sources it does not download, so the archive
+# holds what the build here used; the AppImage runtime's it does, since nothing
+# here builds from them. NASM ships nothing and goes in all the same: with it
+# the unpacked folder, given as FFMPEG_WORK, builds without the network.
 sources() {
     local out=$1 top=${1##*/} pin list files=()
     top=${top%.tar}
-    for pin in "${PINS[@]}"; do
+    fetch_all "${APPIMAGE_PINS[@]}"
+    for pin in "${PINS[@]}" "${APPIMAGE_PINS[@]}"; do
         list="$pin[@]"
         set -- "${!list}"
         [[ -f $work/downloads/$1 ]] || die "$work/downloads has no $1; build or fetch first"
@@ -224,7 +240,7 @@ sources() {
     local epoch=${SOURCE_DATE_EPOCH:-$(git -C "$here" log -1 --format=%ct 2>/dev/null || true)}
     [[ -n $epoch ]] || die 'set SOURCE_DATE_EPOCH outside a git checkout'
     tar --format=ustar --owner=0 --group=0 --numeric-owner --mode=go=u,go-w --mtime="@$epoch" \
-        --transform="s,^,$top/," -cf "$out" -C "$here" ffmpeg.sh FFMPEG.txt -C "$work" "${files[@]}"
+        --transform="s,^,$top/," -cf "$out" -C "$here" ffmpeg.sh FFMPEG.txt APPIMAGE.txt -C "$work" "${files[@]}"
     tar -tvf "$out"
 }
 unpack() {
@@ -238,7 +254,7 @@ build() {
     local os=$1 out=$2
     local jobs=${JOBS:-$(nproc)}
     local src="$work/src-$os" prefix="$work/prefix-$os" tools="$work/tools"
-    fetch_all
+    fetch_all "${PINS[@]}"
     [[ $(gzip -dc "$work/downloads/${LIBVPX[0]}" | git get-tar-commit-id) == "$LIBVPX_COMMIT" ]] ||
         die "the libvpx archive is not commit $LIBVPX_COMMIT"
     rm -rf "$src" "$prefix"
@@ -457,7 +473,7 @@ check)
 line) line "${2:-}" ;;
 fetch)
     enter_work
-    fetch_all
+    fetch_all "${PINS[@]}"
     ;;
 sources)
     [[ ${2:-} == *.tar ]] || die 'usage: ffmpeg.sh sources FILE.tar'

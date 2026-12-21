@@ -29,9 +29,9 @@ it from these unmodified upstream sources, each pinned by its SHA-256:
     f9bfe4a9ed8c8ab9d2a3b0d49797f046052dadd06b7a8b45dbffaffb137e8290
 
 Each release at https://github.com/Arkazzae/Stellarr/releases carries these
-files as stellarr-desktop-<version>-ffmpeg-sources.tar, with the script,
-this text and NASM 3.02, the assembler the build runs and does not ship. In
-the unpacked folder, this builds from them without the network:
+files in stellarr-desktop-<version>-ffmpeg-libfuse-sources.tar, with the
+script, this text and NASM 3.02, the assembler the build runs and does not
+ship. In the unpacked folder, this builds from them without the network:
 
   FFMPEG_WORK="$PWD" bash ffmpeg.sh build linux "$PWD/out"
 

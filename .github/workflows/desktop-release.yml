@@ -3,9 +3,9 @@ name: Desktop release
 # A desktop-vX.Y.Z tag builds the packages from the tagged commit, without the
 # shared Rust cache, and opens a draft release with the AppImage, the deb and
 # rpm, the Windows installer and portable ZIP, the sources of the FFmpeg they
-# carry, which is under the LGPL, and SHA256SUMS. With the
-# signing key in the repository's secrets, the rpm and SHA256SUMS are signed
-# and the public key goes with them. The draft stays unpublished
+# carry and of the AppImage's libfuse, both under the LGPL, and SHA256SUMS.
+# With the signing key in the repository's secrets, the rpm and SHA256SUMS are
+# signed and the public key goes with them. The draft stays unpublished
 # until the owner reads it and publishes it by hand. Every crate in desktop/
 # must carry version X.Y.Z, and desktop/releases/X.Y.Z.md holds the notes.
 # A tag that already has a release, a draft included, fails instead of
@@ -90,9 +90,9 @@ jobs:
           path: built
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: FFmpeg-Sources
-          path: built/FFmpeg-Sources
-      - name: Collect the five packages and FFmpeg's sources
+          name: FFmpeg-Libfuse-Sources
+          path: built/FFmpeg-Libfuse-Sources
+      - name: Collect the five packages and the sources
         run: |
           version=${TAG#desktop-v}
           mkdir release
@@ -101,7 +101,7 @@ jobs:
             "built/Stellarr-Linux-x64/stellarr-desktop-${version}-1.x86_64.rpm" \
             built/Stellarr-Windows-x64/Stellarr-Setup-x64.exe \
             built/Stellarr-Windows-x64/Stellarr-Portable-x64.zip \
-            "built/FFmpeg-Sources/stellarr-desktop-${version}-ffmpeg-sources.tar" release/
+            "built/FFmpeg-Libfuse-Sources/stellarr-desktop-${version}-ffmpeg-libfuse-sources.tar" release/
       - name: Install the rpm signing tools
         if: env.SIGNING == 'yes'
         timeout-minutes: 15
@@ -144,7 +144,7 @@ jobs:
           fi
           sha256sum Stellarr-x86_64.AppImage Stellarr-Setup-x64.exe Stellarr-Portable-x64.zip \
             stellarr-desktop_*_amd64.deb stellarr-desktop-*.x86_64.rpm \
-            stellarr-desktop-*-ffmpeg-sources.tar > SHA256SUMS
+            stellarr-desktop-*-ffmpeg-libfuse-sources.tar > SHA256SUMS
           sha256sum --check SHA256SUMS
           cat SHA256SUMS
           if [[ $SIGNING == yes ]]; then
