@@ -32,6 +32,8 @@ pub(crate) struct Tones {
     pub surface_hover: Color,
     /// `--surface-active`: under what is held down or chosen.
     pub surface_active: Color,
+    /// `--accent-soft`: under what is chosen, over whatever it lies on.
+    pub accent_soft: Color,
     /// `--accent-quiet`: focus rings, marks and quiet edges.
     pub accent_quiet: Color,
     /// `--accent-hover`: an accent button under the pointer.
@@ -138,6 +140,7 @@ impl Tones {
             surface_stage,
             surface_hover,
             surface_active,
+            accent_soft: rgba(accent << 8 | if light { 31 } else { 36 }),
             accent_quiet: color(quiet),
             accent_hover: color(stronger),
             scrim: cast(128, 82),

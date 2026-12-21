@@ -177,11 +177,39 @@ fn hovering_a_server_shows_its_name_beside_the_column() {
     assert!(shot(&s, 1700) != before, "right of the tile once it rests");
 }
 
+/// What Chrome paints of the column in the default theme: the canvas, the
+/// open server's face and edge, and another server's.
 #[test]
-fn server_tiles_follow_the_palette_edges() {
-    let mut s = scene();
-    let dark = (s.accent_edge(), s.rail_edge());
-    s.appearance.colors[7] = Color::rgb(200, 40, 40);
-    assert_ne!(s.accent_edge(), dark.0);
-    assert_eq!(s.rail_edge(), dark.1);
+fn server_tiles_have_the_webs_faces_and_edges() {
+    let dark = [
+        (9, 9, 11),
+        (23, 21, 39),
+        (52, 47, 104),
+        (24, 24, 27),
+        (32, 32, 34),
+    ];
+    let light = [
+        (246, 247, 249),
+        (229, 229, 243),
+        (33, 29, 70),
+        (242, 243, 247),
+        (217, 219, 225),
+    ];
+    for (light, want) in [(false, dark), (true, light)] {
+        let mut s = scene();
+        s.receive_theme(Some(stellarr_client::chat_ops::appearance::Theme {
+            system: false,
+            light,
+            ..Default::default()
+        }));
+        let mut surface = Surface::new(1280, 800);
+        s.draw(&mut surface);
+        let places = [(5, 400), (20, 95), (34, 126), (20, 150), (34, 182)];
+        for ((x, y), (r, g, b)) in places.into_iter().zip(want) {
+            let at = (y * 1280 + x) * 4;
+            let got = &surface.pixels()[at..at + 3];
+            let near = got.iter().zip([r, g, b]).all(|(a, b)| a.abs_diff(b) <= 1);
+            assert!(near, "{x},{y} light {light}: {got:?}, not {:?}", (r, g, b));
+        }
+    }
 }

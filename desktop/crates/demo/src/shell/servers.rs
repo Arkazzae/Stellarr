@@ -3,6 +3,7 @@
 //! tiles rise from the foot of the column. Names show as tooltips on hover.
 use super::motion::{fade, mix};
 use super::*;
+use crate::appearance::blend;
 use stellarr_ui::animation::standard;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Curve, Keyframes};
@@ -34,22 +35,21 @@ fn launcher_control(c: Option<Control>) -> bool {
 }
 
 impl ChatScene {
-    /// `--accent-edge`: the accent 40% toward black in oklab, about half its
-    /// sRGB value.
-    pub(in crate::shell) fn accent_edge(&self) -> Color {
-        mix(self.rail_tone(BRAND), Color::rgb(0, 0, 0), 133)
-    }
-    /// `--accent-soft` over the column: the accent at 14% on the canvas.
+    /// `--accent-soft` over the column. The tile's edge lies under it, so it
+    /// is mixed here instead of painted see-through.
     fn accent_soft(&self) -> Color {
-        mix(self.rail_tone(CANVAS), self.rail_tone(BRAND), 36)
+        let soft = self.appearance.tones.accent_soft;
+        let full = Color::rgb(soft.r, soft.g, soft.b);
+        mix(self.rail_tone(CANVAS), full, soft.a)
     }
-    /// `--line-strong`: the line 10% toward the ink.
-    fn rail_line_strong(&self) -> Color {
-        mix(self.rail_tone(LINE), self.rail_tone(INK), 26)
-    }
-    /// `--rail-edge`: the raised surface mixed 30% toward a strong line.
+    /// `--rail-edge`: the raised surface mixed 30% toward a strong line,
+    /// which is see-through on the dark scheme and makes the edge a little
+    /// so too.
     pub(in crate::shell) fn rail_edge(&self) -> Color {
-        mix(self.rail_tone(PANEL), self.rail_line_strong(), 77)
+        let line = self.appearance.tones.line_strong;
+        let solid = 0.7 + 0.3 * f32::from(line.a) / 255.;
+        let c = blend(self.rail_tone(PANEL), (70. / solid).round() as u8, line);
+        Color::rgba(c.r, c.g, c.b, (solid * 255.).round() as u8)
     }
     pub(crate) fn launcher_open(&self) -> bool {
         self.live.is_some()
@@ -174,7 +174,7 @@ impl ChatScene {
         let radius = 16 - (u32::from(hot) * 2 + 127) / 255;
         if sink < 3 {
             let edge = if on {
-                self.accent_edge()
+                self.appearance.tones.accent_edge
             } else {
                 self.rail_edge()
             };
