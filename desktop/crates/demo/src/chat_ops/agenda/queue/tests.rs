@@ -34,6 +34,7 @@ fn row(id: &str, send_at: &str) -> Scheduled {
             channel_id: Some("c1".into()),
             server_id: Some("s1".into()),
             elsewhere: false,
+            channel_index: Some(0),
         },
     }
 }
@@ -341,6 +342,54 @@ fn a_narrow_list_is_a_sheet_with_buttons_under_the_words() {
     c.draw(&mut Surface::new(420, 700));
 }
 #[test]
+fn the_authors_list_is_read_once_then_after_each_change() {
+    let mut c = sized(1280, 800);
+    let channels = ["c0".to_string()];
+    let account = |c: &ChatScene, busy| {
+        c.reads("me", "S", &channels, busy)
+            .into_iter()
+            .find(|r| r.target == Target::AccountQueue && r.nonce.is_empty())
+    };
+    // The session asks for it at connect, with no list open.
+    c.invalidate(Changes {
+        inbox: true,
+        account_queue: true,
+        ..Default::default()
+    });
+    let read = account(&c, false).expect("the first read");
+    c.refreshed(
+        &channels,
+        read,
+        Ok(Read::Agenda(View::AccountQueue(vec![row("a", TOMORROW)]))),
+    );
+    assert_eq!(c.scheduled.as_ref().map(Vec::len), Some(1));
+    c.pending_changes = Changes::default();
+    assert!(account(&c, false).is_none(), "no timer reads it again");
+    // The hub reports a change while a dialog waits for its answer, and the
+    // reader has gone to another channel by the time the list comes back.
+    c.tools.busy = true;
+    c.invalidate(Changes {
+        account_queue: true,
+        ..Default::default()
+    });
+    let read = account(&c, true).expect("a read despite the busy dialog");
+    c.refreshed(
+        &["c1".to_string()],
+        read,
+        Ok(Read::Agenda(View::AccountQueue(vec![]))),
+    );
+    assert_eq!(c.scheduled.as_ref().map(Vec::len), Some(0));
+    // A change of the reader's own asks for it again at once.
+    c.pending_changes = Changes::default();
+    c.tools.busy = false;
+    opened(&mut c, vec![row("a", TOMORROW)]);
+    press(&mut c, Spot::Delete(0));
+    press(&mut c, Spot::Confirm);
+    managed(&mut c);
+    changed(&mut c);
+    assert!(c.pending_changes.account_queue);
+}
+#[test]
 fn the_inbox_counts_and_lists_what_waits() {
     let mut c = sized(1280, 800);
     let channels = ["general".to_string()];
@@ -506,7 +555,7 @@ fn preview_scheduled() {
             next_before_sequence: None,
         })),
     );
-    c.count_scheduled(rows());
+    c.take_scheduled(rows());
     save(&c, "inbox-tabs");
     for _ in 0..3 {
         c.event(Event::Tab { reverse: false }, 0);

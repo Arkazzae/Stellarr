@@ -87,9 +87,17 @@ impl ChatScene {
         if !self.tools.busy && (busy || !matches!(self.tools.watch, Some(Target::Inbox(_)))) {
             add(Target::Inbox(None), "");
         }
-        // Nor has the count on the inbox's second tab.
-        if !self.tools.busy && self.counts_scheduled() {
-            add(Target::AccountQueue, "");
+        // The author's scheduled messages, everywhere, feed the bars over
+        // the fields and the inbox's tab. The hub reports each change, so
+        // they are read at connect and then only after one; never on a timer.
+        if self.pending_changes.account_queue {
+            reads.push(Read {
+                target: Target::AccountQueue,
+                nonce: String::new(),
+                user: user.into(),
+                server: server.into(),
+                channel: channels.get(self.active).cloned().unwrap_or_default(),
+            });
         }
         reads
     }
@@ -102,6 +110,13 @@ impl ChatScene {
     ) {
         if let Ok(Page::Agenda(View::Inbox(page))) = &result {
             self.inbox_unread = page.unread_count;
+        }
+        // The author's own list holds for every channel and conversation.
+        if read.target == Target::AccountQueue && read.nonce.is_empty() {
+            if let Ok(Page::Agenda(View::AccountQueue(rows))) = result {
+                self.take_scheduled(rows);
+            }
+            return;
         }
         if channels
             .get(self.active)
@@ -125,11 +140,6 @@ impl ChatScene {
         match (&read.target, result) {
             (Target::Suggestions(token), Ok(Page::Admin(Panel::Commands(list)))) => {
                 self.receive_commands(*token, list)
-            }
-            (Target::AccountQueue, Ok(Page::Agenda(View::AccountQueue(rows))))
-                if read.nonce.is_empty() =>
-            {
-                self.count_scheduled(rows)
             }
             (Target::Inbox(None), Ok(Page::Agenda(View::Inbox(page)))) if read.nonce.is_empty() => {
                 self.inbox_behind(page)

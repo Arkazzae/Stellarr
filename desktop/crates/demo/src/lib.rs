@@ -141,6 +141,9 @@ struct Room {
 pub struct ChatScene {
     pending_changes: stellarr_client::live::Changes,
     inbox_unread: u64,
+    /// The author's scheduled messages, read once and again whenever the
+    /// hub reports a change, for the bars over the fields and the inbox.
+    scheduled: Option<Vec<stellarr_client::chat_ops::agenda::Scheduled>>,
     locale_choice: Option<language::Locale>,
     appearance: Appearance,
     account: settings_security::Pane,
@@ -191,6 +194,7 @@ impl ChatScene {
         let mut scene = Self {
             pending_changes: Default::default(),
             inbox_unread: 0,
+            scheduled: None,
             locale_choice: None,
             appearance: Appearance::initial(),
             account: Default::default(),

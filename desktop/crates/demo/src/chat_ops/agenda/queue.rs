@@ -1446,42 +1446,48 @@ impl ChatScene {
                 source
             }
         };
+        // The author's list hears of it from the hub too; this is sooner.
+        self.pending_changes.account_queue = true;
         self.queue_run(source.request(), None);
         None
     }
     /// The inbox's second tab shows how many wait as soon as the inbox
-    /// opens, from a read that never holds the inbox busy.
+    /// opens, from the author's list the scene keeps.
     pub(in crate::chat_ops) fn want_scheduled_count(&mut self) {
-        let inbox = self
-            .tools
-            .agenda
-            .as_deref()
-            .and_then(|s| s.inbox.as_deref());
-        if inbox.is_some_and(|i| i.queue.is_none() && !i.loading) {
-            self.pending_changes.account_queue = true
-        }
-    }
-    /// Whether the inbox wants the count read in the background: its tab is
-    /// not open, where the list's own read keeps it current.
-    pub(in crate::chat_ops) fn counts_scheduled(&self) -> bool {
-        self.tools
-            .agenda
-            .as_deref()
-            .and_then(|s| s.inbox.as_deref())
-            .is_some_and(|i| !i.scheduled && !i.loading)
-    }
-    pub(in crate::chat_ops) fn count_scheduled(&mut self, rows: Vec<Scheduled>) {
+        let rows = self.scheduled.clone();
         let inbox = self
             .tools
             .agenda
             .as_deref_mut()
-            .and_then(|s| s.inbox.as_deref_mut());
+            .and_then(|s| s.inbox.as_deref_mut())
+            .filter(|i| i.queue.is_none() && !i.loading);
+        match (inbox, rows) {
+            (Some(inbox), Some(rows)) => {
+                let mut queue = Queue::new(Source::Account, true);
+                queue.take(rows);
+                inbox.queue = Some(Box::new(queue));
+            }
+            (Some(_), None) => self.pending_changes.account_queue = true,
+            _ => {}
+        }
+    }
+    /// The author's list as the hub's last change left it. An open inbox
+    /// takes it for its tab unless a change of its own is on the way.
+    pub(in crate::chat_ops) fn take_scheduled(&mut self, rows: Vec<Scheduled>) {
+        let busy = self.tools.busy;
+        let inbox = self
+            .tools
+            .agenda
+            .as_deref_mut()
+            .and_then(|s| s.inbox.as_deref_mut())
+            .filter(|i| !i.loading && !busy);
         if let Some(inbox) = inbox {
             inbox
                 .queue
                 .get_or_insert_with(|| Box::new(Queue::new(Source::Account, true)))
-                .take(rows)
+                .take(rows.clone())
         }
+        self.scheduled = Some(rows);
     }
     /// Opens the channel's scheduled messages, as the bar over the web's
     /// field does.

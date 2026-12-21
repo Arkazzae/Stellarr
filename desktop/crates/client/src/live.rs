@@ -179,6 +179,41 @@ pub enum Page {
 }
 
 #[test]
+fn every_scheduled_change_reaches_the_account_list() {
+    use serde_json::json;
+    let s = Scope {
+        origin: "http://localhost".into(),
+        user_id: "me".into(),
+        server_id: "here".into(),
+        channel_id: "room".into(),
+    };
+    let row = |state: &str, channel: &str| json!({"id":"m","state":state,"target":{"kind":"channel","channelId":channel,"serverId":"here"}});
+    // Created or edited elsewhere, failed here, deleted, and sent: the
+    // author's list hears each one; a channel's own list only its own.
+    for (name, data, here) in [
+        ("ScheduledMessageChanged", row("pending", "other"), false),
+        ("ScheduledMessageChanged", row("failed", "room"), true),
+        (
+            "ScheduledMessageRemoved",
+            json!({"id":"m","sent":false}),
+            true,
+        ),
+        (
+            "ScheduledMessageRemoved",
+            json!({"id":"m","sent":true}),
+            true,
+        ),
+    ] {
+        let mut c = Changes::default();
+        assert!(c.record(&s, name, &data));
+        assert!(c.account_queue, "{name} {data}");
+        assert_eq!(c.queue, here, "{name} {data}");
+    }
+    let mut c = Changes::default();
+    assert!(!c.record(&s, "ScheduledMessageChanged", &json!({"id":""})));
+    assert_eq!(c, Changes::default());
+}
+#[test]
 fn burst_coalesces_and_invites_cross_servers_without_retargeting_reads() {
     use serde_json::json;
     let s = Scope {

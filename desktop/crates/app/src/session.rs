@@ -71,7 +71,7 @@ fn save_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 }
 /// Says where each notice's channel and server stand in the reader's lists,
 /// so a row can open them, and which scheduled messages go to another
-/// server than `here`, the one on screen.
+/// server than `here`, the one on screen, or to which of its channels.
 fn place_rows(
     view: &mut stellarr_client::chat_ops::agenda::View,
     ids: &[String],
@@ -83,6 +83,9 @@ fn place_rows(
         for row in rows {
             let t = &mut row.target;
             t.elsewhere = t.server_id.is_some() && t.server_id.as_ref() != here;
+            t.channel_index = (t.channel_id.as_ref())
+                .filter(|_| !t.elsewhere)
+                .and_then(|id| ids.iter().position(|k| k == id));
         }
         return;
     }
@@ -1068,6 +1071,7 @@ impl Session {
                 chat.unread(shown(&self.unread, self.open));
                 chat.invalidate(stellarr_client::live::Changes {
                     inbox: true,
+                    account_queue: true,
                     ..Default::default()
                 });
                 if let Some((_, event)) = self.open_after.take().filter(|(id, _)| *id == server.id)
@@ -1487,15 +1491,20 @@ mod tests {
                 channel_id: Some("c1".into()),
                 server_id: server.map(Into::into),
                 elsewhere: false,
+                channel_index: None,
             },
         };
         let here = "s1".to_string();
         let mut view = View::AccountQueue(vec![row(Some("s1")), row(Some("s2")), row(None)]);
-        place_rows(&mut view, &[], &[], Some(&here));
+        let ids = ["c0".to_string(), "c1".to_string()];
+        place_rows(&mut view, &ids, &[], Some(&here));
         let View::AccountQueue(rows) = &view else {
             unreachable!()
         };
         let away: Vec<bool> = rows.iter().map(|r| r.target.elsewhere).collect();
         assert_eq!(away, [false, true, false]);
+        // Only a channel on the server on screen has a place in its list.
+        let index: Vec<_> = rows.iter().map(|r| r.target.channel_index).collect();
+        assert_eq!(index, [Some(1), None, Some(1)]);
     }
 }

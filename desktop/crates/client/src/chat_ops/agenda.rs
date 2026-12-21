@@ -127,6 +127,10 @@ pub struct Destination {
     /// screen, so a list names that server beside it.
     #[serde(skip)]
     pub elsewhere: bool,
+    /// Set by the app: where the channel stands in the reader's list when it
+    /// is on the server on screen, so a field can tell what waits for it.
+    #[serde(skip)]
+    pub channel_index: Option<usize>,
 }
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
