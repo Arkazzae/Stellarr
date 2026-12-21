@@ -7,6 +7,44 @@ pub(super) struct Memo {
     playback: Option<Playback>,
     clip: Option<Clip>,
     target: Option<usize>,
+    /// When the scene next looks at the recording or the playback, in
+    /// scene time: zero until the scene next moves on.
+    next: u64,
+    /// The recording's clock as last shown, and when it turned to that.
+    shown: (u32, u64),
+    /// Stop was pressed and the recording is closing.
+    stopping: bool,
+    /// When the playback should be over, in scene time.
+    ends: Option<u64>,
+}
+
+/// While a job closes, or its time is up, the scene looks this often.
+const CLOSE_MS: u64 = 20;
+
+/// When to look at a recording next: as its clock turns over, a second
+/// after it last did, then closely until it does, so the clock moves on
+/// time and an idle window wakes once a second. `shown` is the clock as
+/// last shown and when it turned to that.
+fn recording_due(now: u64, shown: &mut (u32, u64), seconds: u32, stopping: bool) -> u64 {
+    if seconds != shown.0 {
+        *shown = (seconds, now);
+    }
+    let turn = shown.1 + 1000;
+    if stopping || turn <= now {
+        now + CLOSE_MS
+    } else {
+        turn
+    }
+}
+
+/// When to look at a playback next: once a second, for a player that
+/// stopped early on a device's error, and closely once it should be over.
+fn playback_due(now: u64, ends: u64) -> u64 {
+    if now >= ends {
+        now + CLOSE_MS
+    } else {
+        ends.min(now + 1000)
+    }
 }
 #[derive(Clone, Copy)]
 pub(super) enum Step {
@@ -82,13 +120,20 @@ impl ChatScene {
                                 Pick::Memo(Step::Stop),
                             )],
                         );
-                        self.tools.memo.target = Some(self.active);
-                        self.tools.memo.recording = Some(recording);
+                        let memo = &mut self.tools.memo;
+                        memo.target = Some(self.active);
+                        memo.recording = Some(recording);
+                        // The first look shows second zero and starts its clock.
+                        (memo.next, memo.shown, memo.stopping) = (0, (u32::MAX, 0), false);
                     }
                     Err(e) => self.tools.error = language::worker_message(e).into(),
                 }
             }
-            Step::Stop => self.tools.memo.recording.as_ref()?.stop(),
+            Step::Stop => {
+                self.tools.memo.recording.as_ref()?.stop();
+                self.tools.memo.stopping = true;
+                self.tools.memo.next = 0;
+            }
             Step::Preview => self.memo_play(),
             Step::Pause => {
                 self.tools.memo.playback = None;
@@ -158,6 +203,7 @@ impl ChatScene {
             Ok(playback) => {
                 let mut memo = std::mem::take(&mut self.tools.memo);
                 memo.playback = Some(playback);
+                (memo.next, memo.ends) = (0, None);
                 self.tools.show(
                     web!("srv.sounds.playback"),
                     "",
@@ -178,19 +224,23 @@ impl ChatScene {
         };
         self.memo_play()
     }
-    pub(crate) fn memo_tick(&mut self) -> bool {
+    /// Moves the recording's clock on and ends a recording or a playback
+    /// that finished, then says when to look again, see
+    /// [Self::memo_deadline].
+    pub(crate) fn memo_tick(&mut self, now: u64) {
         let m = &mut self.tools.memo;
         if m.recording.is_none() && m.playback.is_none() {
-            return false;
+            return;
         }
         if self.voice.as_ref().is_none_or(|v| v.current.is_some())
             || m.target.is_some_and(|i| i != self.active)
         {
             self.tools = Tools::default();
-            return false;
+            return;
         }
         if let Some(recording) = &mut m.recording {
             let time = recording.elapsed();
+            m.next = recording_due(now, &mut m.shown, time, m.stopping);
             self.tools.title = tr_fmt!(
                 "● Nagrywanie  {:02}:{:02}",
                 "● Recording  {:02}:{:02}",
@@ -215,26 +265,56 @@ impl ChatScene {
                         vec![],
                     ),
                 }
-                return false;
+                return;
             }
         }
-        if let Some(play) = &mut m.playback
-            && let Some(result) = play.poll()
-        {
-            m.playback = None;
-            self.memo_review();
-            if let Err(e) = result {
-                self.tools.error = language::worker_message(e).into();
+        if let Some(play) = &mut m.playback {
+            if let Some(result) = play.poll() {
+                m.playback = None;
+                self.memo_review();
+                if let Err(e) = result {
+                    self.tools.error = language::worker_message(e).into();
+                }
+                return;
             }
-            return false;
+            let length = m.clip.as_ref().map_or(0., Clip::seconds);
+            let ends = *m.ends.get_or_insert(now + (length * 1000.).ceil() as u64);
+            m.next = playback_due(now, ends);
         }
-        true
+    }
+    /// When the recording's clock next turns or a job is next looked at,
+    /// so an idle window wakes for those frames alone.
+    pub(crate) fn memo_deadline(&self) -> Option<u64> {
+        let m = &self.tools.memo;
+        (m.recording.is_some() || m.playback.is_some()).then_some(m.next)
     }
     pub(crate) fn blur_memo(&mut self) {
         if self.tools.memo.recording.is_some() || self.tools.memo.playback.is_some() {
             self.tools = Tools::default();
         }
     }
+}
+
+#[test]
+fn a_recording_wakes_the_window_as_its_clock_turns() {
+    // First look: second zero, shown from now, next look a second on.
+    let mut shown = (u32::MAX, 0);
+    assert_eq!(recording_due(5_000, &mut shown, 0, false), 6_000);
+    assert_eq!(shown, (0, 5_000));
+    // The clock has not turned yet: look again shortly, not every frame.
+    assert_eq!(recording_due(6_000, &mut shown, 0, false), 6_020);
+    // It turned: the next turn is a second after this one.
+    assert_eq!(recording_due(6_020, &mut shown, 1, false), 7_020);
+    assert_eq!(recording_due(6_500, &mut shown, 1, false), 7_020);
+    // Stopped, the recording closes within moments.
+    assert_eq!(recording_due(6_600, &mut shown, 1, true), 6_620);
+}
+
+#[test]
+fn a_playback_wakes_the_window_each_second_and_at_its_end() {
+    assert_eq!(playback_due(1_000, 3_500), 2_000);
+    assert_eq!(playback_due(3_000, 3_500), 3_500);
+    assert_eq!(playback_due(3_500, 3_500), 3_520);
 }
 
 #[test]

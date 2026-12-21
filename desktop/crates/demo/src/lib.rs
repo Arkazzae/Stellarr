@@ -765,11 +765,11 @@ impl ChatScene {
         let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
         self.sound_tick(now_ms);
         self.invite_tick(now_ms);
+        self.memo_tick(now_ms);
         self.rail_tick(now_ms)
             | self.sheet_tick(now_ms)
             | self.board_tick(now_ms)
             | self.call_tick(now_ms)
-            | self.memo_tick()
             | self.tick_reading(now_ms)
             | self.fade.tick(now_ms)
             | self.settings_tick(now_ms)
