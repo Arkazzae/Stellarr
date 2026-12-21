@@ -12,15 +12,23 @@ pub(super) struct Bridge {
     active: bool,
     serial: u64,
     last: Option<Published>,
+    /// The window's name, when it is not the app's.
+    label: Option<String>,
 }
 
 struct Published {
     snapshot: Snapshot,
     ids: Vec<NodeId>,
     language: &'static str,
+    label: Option<String>,
 }
 
 impl Bridge {
+    /// Names the window to readers, as its title does.
+    pub fn label(&mut self, label: Option<String>) {
+        self.label = label;
+    }
+
     pub fn event(&mut self, event: WindowEvent) -> Option<ActionRequest> {
         match event {
             WindowEvent::InitialTreeRequested => self.active = true,
@@ -53,7 +61,9 @@ impl Bridge {
         let snapshot = build();
         let language = language::current().code();
         let old = self.last.as_ref();
-        if old.is_some_and(|p| p.snapshot == snapshot && p.language == language) {
+        if old.is_some_and(|p| {
+            p.snapshot == snapshot && p.language == language && p.label == self.label
+        }) {
             return None;
         }
         let mut focus = ROOT;
@@ -89,9 +99,9 @@ impl Bridge {
             }
             ids.push(id);
         }
-        if old.is_none_or(|p| p.ids != ids || p.language != language) {
+        if old.is_none_or(|p| p.ids != ids || p.language != language || p.label != self.label) {
             let mut root = Node::new(Role::Window);
-            root.set_label("Stellarr");
+            root.set_label(self.label.as_deref().unwrap_or("Stellarr"));
             root.set_language(language);
             root.set_children(ids.clone());
             nodes.push((ROOT, root));
@@ -101,6 +111,7 @@ impl Bridge {
             snapshot,
             ids,
             language,
+            label: self.label.clone(),
         });
         Some(TreeUpdate {
             nodes,
@@ -156,6 +167,28 @@ mod tests {
         assert!(bridge.update(|| panic!("deactivated")).is_none());
         bridge.event(WindowEvent::InitialTreeRequested);
         assert!(bridge.update(|| snapshot(&login)).unwrap().tree.is_some());
+    }
+
+    #[test]
+    fn a_window_names_itself_and_says_so_when_renamed() {
+        let mut bridge = Bridge::default();
+        bridge.event(WindowEvent::InitialTreeRequested);
+        let empty = || Snapshot::new(1., None, None);
+        let root = |u: &TreeUpdate| {
+            u.nodes
+                .iter()
+                .find(|(id, _)| *id == ROOT)
+                .and_then(|(_, n)| n.label().map(str::to_owned))
+        };
+        assert_eq!(
+            root(&bridge.update(empty).unwrap()).as_deref(),
+            Some("Stellarr")
+        );
+        assert!(bridge.update(empty).is_none());
+        bridge.label(Some("Obraz w obrazie · Mira".into()));
+        let renamed = bridge.update(empty).unwrap();
+        assert_eq!(root(&renamed).as_deref(), Some("Obraz w obrazie · Mira"));
+        assert!(bridge.update(empty).is_none());
     }
 
     #[test]

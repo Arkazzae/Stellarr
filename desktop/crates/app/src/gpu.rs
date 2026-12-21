@@ -5,14 +5,16 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::Result;
 
-/// The adapter and device a window draws with.
+/// The adapter and device every window draws with.
+#[derive(Clone)]
 struct Shared {
+    instance: w::Instance,
     adapter: w::Adapter,
     device: w::Device,
     queue: w::Queue,
 }
 
-/// A window's surface and canvas on the device.
+/// One window's surface and canvas on the shared device.
 pub struct Gpu {
     shared: Shared,
     surface: w::Surface<'static>,
@@ -51,12 +53,23 @@ impl Gpu {
             .await?;
         Self::with(
             Shared {
+                instance,
                 adapter,
                 device,
                 queue,
             },
             surface,
         )
+    }
+
+    /// Another window on the same device: its own surface, canvas and
+    /// atlases, sharing the adapter, device and queue.
+    pub fn another(&self, window: Arc<Window>) -> Result<Self> {
+        let surface = self.shared.instance.create_surface(window)?;
+        if !self.shared.adapter.is_surface_supported(&surface) {
+            return Err("The GPU cannot draw into another window".into());
+        }
+        Self::with(self.shared.clone(), surface)
     }
 
     fn with(shared: Shared, surface: w::Surface<'static>) -> Result<Self> {

@@ -5,7 +5,7 @@ use stellarr_client::{
 };
 use stellarr_demo::accessibility::{Item, Snapshot};
 use stellarr_demo::language::worker_message;
-use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction};
+use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction, Windows};
 use stellarr_ui::paint::Surface;
 use winit::event_loop::EventLoopProxy;
 
@@ -153,6 +153,8 @@ pub struct Session {
     // The channel on screen, which is marked read when it is left.
     open: usize,
     clipboard: Option<arboard::Clipboard>,
+    /// The last update received changed only the stage's pictures.
+    stage_only: bool,
 }
 
 impl Session {
@@ -172,6 +174,42 @@ impl Session {
             return None;
         }
         self.chat.as_mut()
+    }
+
+    /// The windows the call wants besides the main one: none while the
+    /// account screens show.
+    pub fn windows(&mut self) -> Windows {
+        self.shortcut_scene()
+            .map(ChatScene::windows)
+            .unwrap_or_default()
+    }
+    /// What readers find in the stage's window.
+    pub fn popout_snapshot(&mut self, scale: f64, visible: bool) -> Snapshot {
+        match self.shortcut_scene() {
+            Some(chat) if visible => chat.popout_snapshot(scale),
+            _ => Snapshot::new(scale, None, None),
+        }
+    }
+    pub fn popout_focus_item(&mut self, item: &Item) -> bool {
+        self.shortcut_scene()
+            .is_some_and(|chat| chat.popout_focus_item(item))
+    }
+    /// An input in the stage's window. Its member menu can ask for the same
+    /// requests the main window's do.
+    pub fn popout_event(&mut self, event: Event, now: u64) -> bool {
+        if self.signing_out || self.switching {
+            return false;
+        }
+        let Some(chat) = self.shortcut_scene() else {
+            return false;
+        };
+        let redraw = chat.popout_event(event, now);
+        self.perform(now, redraw)
+    }
+    /// Whether the last update received changed only the stage's pictures,
+    /// so only the windows showing them need drawing.
+    pub fn take_stage_only(&mut self) -> bool {
+        std::mem::take(&mut self.stage_only)
     }
 
     pub fn new(wake: EventLoopProxy<crate::Wake>, demo: bool, smoke: bool) -> Self {
@@ -211,6 +249,7 @@ impl Session {
             read: vec![],
             open: 0,
             clipboard: None,
+            stage_only: false,
         };
         session.start_form();
         session
@@ -914,6 +953,7 @@ impl Session {
         login.error(worker_message(reason));
     }
     pub fn receive(&mut self, now: u64) -> bool {
+        self.stage_only = false;
         let theme = self
             .chat
             .as_mut()
@@ -1027,6 +1067,12 @@ impl Session {
             }
             _ if self.signing_out => {}
             Update::Voice(update) => {
+                use stellarr_client::voice::Update as Call;
+                self.stage_only = !theme
+                    && matches!(
+                        update,
+                        Call::Picture(..) | Call::Preview(..) | Call::SharePreview(..)
+                    );
                 if let Some(chat) = &mut self.chat {
                     chat.voice_update(update)
                 }
