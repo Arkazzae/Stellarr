@@ -36,17 +36,50 @@ pub struct Rule {
     pub allow: Vec<String>,
     pub deny: Vec<String>,
 }
-#[derive(Debug, Deserialize)]
+/// A line of the audit log. An older one has only its sentence, in the
+/// server's language; a newer one also has the parts a client says it with.
+#[derive(Clone, Debug, Deserialize)]
 pub struct Entry {
+    pub id: String,
     pub at: String,
     pub summary: String,
     #[serde(default)]
     pub actor: Option<Actor>,
+    /// What was done, such as `role.update` or `member.ban`.
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub target: Option<Audited>,
+    #[serde(default)]
+    pub changes: Option<Vec<Change>>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Actor {
+    pub id: String,
     #[serde(rename = "displayName")]
     pub display_name: String,
+}
+/// What an audited action was done to, by the name it had then.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Audited {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+/// One field an audited action changed. Values are names as they were, or
+/// fixed tokens such as `public`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Change {
+    pub field: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// Permission names, for the fields that hold permissions.
+    pub added: Option<Vec<String>>,
+    pub removed: Option<Vec<String>>,
+    pub from_color: Option<String>,
+    pub to_color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
