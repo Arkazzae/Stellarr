@@ -376,6 +376,8 @@ pub(super) struct Mixer {
     /// dropped since.
     clock: Option<(u64, Instant)>,
     dropped: u64,
+    /// The link's loss, as the encoder's in-band FEC plans for it.
+    loss: f32,
     epoch: u64,
     encoder: opus::Encoder,
     peers: HashMap<String, TrackAudio>,
@@ -395,9 +397,17 @@ impl Mixer {
             heard: None,
             clock: None,
             dropped: 0,
+            loss: 0.,
             epoch: u64::MAX,
-            encoder: opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip)
-                .map_err(|_| DEVICE)?,
+            encoder: {
+                let mut encoder =
+                    opus::Encoder::new(48000, opus::Channels::Mono, opus::Application::Voip)
+                        .map_err(|_| DEVICE)?;
+                // Each packet carries a coarser copy of the one before, for a
+                // receiver that lost it, as the web's useinbandfec=1.
+                encoder.set_inband_fec(true).map_err(|_| DEVICE)?;
+                encoder
+            },
             peers: HashMap::new(),
             due: None,
         })
@@ -652,6 +662,17 @@ impl Mixer {
         };
         (self.clock, self.dropped) = (Some((time, at)), 0);
         time
+    }
+    /// The link's loss towards the media server, as a fraction, from its
+    /// latest reading: the encoder spends more on FEC while packets go
+    /// missing. Loss counts at once; it is forgotten slowly.
+    pub fn link_loss(&mut self, fraction: f32) {
+        let before = (self.loss * 100.).round();
+        self.loss = fraction.clamp(0., 1.).max(self.loss * 0.8);
+        let now = (self.loss * 100.).round();
+        if now != before {
+            let _ = self.encoder.set_packet_loss_perc(now.min(25.) as i32);
+        }
     }
     /// Cleans one frame of the microphone, recorded `at`, and encodes it
     /// when the gate lets it out; `held` is push to talk's hold on the gate.
@@ -909,6 +930,21 @@ fn the_microphone_is_read_whole_and_timed_by_its_samples() {
     mic.write(&[0.; N]);
     let spoken = mix.encode(&mut frames, None, start + Duration::from_secs(3));
     assert_eq!(times(&spoken), [49_920 + 96_000]);
+}
+
+#[test]
+fn the_encoder_plans_for_the_loss_it_is_told_of() {
+    let mut mix = Mixer::ungated();
+    assert!(mix.encoder.get_inband_fec().unwrap());
+    mix.link_loss(0.12);
+    assert_eq!(mix.encoder.get_packet_loss_perc().unwrap(), 12);
+    // Forgotten slowly, a reading at a time.
+    mix.link_loss(0.);
+    assert_eq!(mix.encoder.get_packet_loss_perc().unwrap(), 10);
+    for _ in 0..30 {
+        mix.link_loss(0.);
+    }
+    assert_eq!(mix.encoder.get_packet_loss_perc().unwrap(), 0);
 }
 
 #[test]

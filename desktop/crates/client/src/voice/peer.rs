@@ -439,6 +439,8 @@ pub(super) async fn run(
                     if let Some(pair) = stats.selected_candidate_pair {
                         relay.selected(pair.local.addr)
                     }
+                    peer.mixer
+                        .link_loss(stats.egress_loss_fraction.unwrap_or(0.));
                     let loss = stats
                         .egress_loss_fraction
                         .unwrap_or(0.)
