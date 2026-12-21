@@ -824,26 +824,73 @@ impl Vault {
             let Ok(Some(account)) = self.locker.account(own).await else {
                 return false;
             };
-            let previous = self.locker.trust.known(&peer).to_vec();
             let codes = self.locker.trust.readable(&peer);
-            return match setup::historical(&account, &known, epoch, &previous, codes.as_deref()) {
-                Ok(epoch) => {
-                    self.older.insert(epoch.id.clone(), epoch);
-                    true
+            let mut keys = known;
+            for again in [false, true] {
+                if again {
+                    // Made for a new key of someone whose code was never
+                    // compared here: their keys are read again and
+                    // followed, as on the web.
+                    if self.verified(&peer) {
+                        return false;
+                    }
+                    let Some(read) = self.reread(api, id, &me, &peer, &keys).await else {
+                        return false;
+                    };
+                    keys = read;
                 }
-                Err(_) => false,
-            };
+                let previous = self.locker.trust.known(&peer).to_vec();
+                if let Ok(epoch) =
+                    setup::historical(&account, &keys, epoch, &previous, codes.as_deref())
+                {
+                    self.older.insert(epoch.id.clone(), epoch);
+                    return true;
+                }
+            }
+            return false;
         }
+        self.reread(api, id, &me, &peer, &known).await.is_some()
+    }
+    // The keys read again after a key event, while they still belong to the
+    // conversation open under `known`: the same people and own key, and the
+    // person's safety code unchanged, or followed when it was never compared
+    // here, as on the web (client.ts 483–485).
+    async fn reread(
+        &mut self,
+        api: &Api,
+        id: &str,
+        me: &str,
+        peer: &str,
+        known: &Value,
+    ) -> Option<Value> {
         // Bounded like the account check: the socket waits meanwhile.
         let read = tokio::time::timeout(std::time::Duration::from_secs(3), directory(api, id));
         let Ok(Ok(keys)) = read.await else {
-            return false;
+            return None;
         };
-        keys["conversationId"] == id
-            && keys["self"]["userId"] == me.as_str()
-            && keys["peer"]["userId"] == peer.as_str()
-            && keys["self"]["accountKey"] == known["self"]["accountKey"]
-            && setup::safety(&keys).ok().as_ref() == self.pins.get(&peer)
+        if keys["conversationId"] != id
+            || keys["self"]["userId"] != me
+            || keys["peer"]["userId"] != peer
+            || keys["self"]["accountKey"] != known["self"]["accountKey"]
+        {
+            return None;
+        }
+        let pin = setup::safety(&keys).ok()?;
+        if self.pins.get(peer) != Some(&pin) {
+            if self.verified(peer) {
+                return None;
+            }
+            self.remember(peer, pin, &keys);
+            if let Some(open) = self.unlocked.as_mut().filter(|o| o.conversation == id) {
+                open.directory = keys.clone();
+            }
+        }
+        Some(keys)
+    }
+    // Whether this person's safety code was compared here: confirmed, or
+    // said to differ. Only then does a changed key wait for a review.
+    fn verified(&self, peer: &str) -> bool {
+        self.locker.trust.verification(peer).is_some()
     }
     pub fn plain(&self, id: &str) -> bool {
         self.reading.as_deref() != Some(id) && !self.protected.contains(id)
@@ -1012,8 +1059,9 @@ impl Vault {
             return Err(LOCKED);
         }
         let pin = setup::safety(&keys)?;
-        // A code that changed during this session is compared again first.
-        if self.pins.get(peer).is_some_and(|known| known != &pin) {
+        // A code compared here that changed during this session is compared
+        // again first. One never compared is followed, as on the web.
+        if self.verified(peer) && self.pins.get(peer).is_some_and(|known| known != &pin) {
             return Err(CHANGED);
         }
         // As the web: sending, a new epoch and calls need the confirmed
@@ -1184,7 +1232,13 @@ impl Vault {
                 return Err(LOCKED);
             }
             let pin = setup::safety(&keys)?;
-            if self.pins.get(peer) != Some(&pin) || self.code_changed(peer, Some(&pin)) {
+            if !self.verified(peer) {
+                // As the web (client.ts 483–485): with no code compared
+                // here, the person's new key is sent to as it is.
+                if self.pins.get(peer) != Some(&pin) {
+                    self.remember(peer, pin, &keys);
+                }
+            } else if self.pins.get(peer) != Some(&pin) || self.code_changed(peer, Some(&pin)) {
                 return Err(CHANGED);
             }
             if let Some(active) = self.active.as_ref().filter(|a| a.directory == keys) {

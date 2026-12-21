@@ -417,6 +417,26 @@ impl Chat {
     fn before_messages(&self, events: &[Before]) {
         self.stand.lock().unwrap().before_messages.extend(events);
     }
+    // The person makes new account keys; the server lists the new one.
+    fn renew_peer(&self) -> Value {
+        let (public, _) = setup::fresh_identity(None).unwrap();
+        let renewed =
+            json!({"keyId":crate::new_message_id(),"algorithm":"x25519","publicKey":public});
+        let mut stand = self.stand.lock().unwrap();
+        stand.keys["peer"]["accountKey"] = renewed.clone();
+        for r in stand.keys["recipients"].as_array_mut().unwrap() {
+            if r["kind"] == "account" && r["userId"] == self.peer.as_str() {
+                r["keyId"] = renewed["keyId"].clone();
+            }
+        }
+        renewed
+    }
+    // The safety code is confirmed here, as it stands on the server now.
+    fn verify(&mut self) -> String {
+        let pin = setup::safety(&self.stand.lock().unwrap().keys).unwrap();
+        self.vault.locker.trust.verify(&self.peer, &pin);
+        pin
+    }
     // Who made the epoch the server now sends under.
     fn current_by(&self) -> String {
         let stand = self.stand.lock().unwrap();
@@ -641,21 +661,12 @@ async fn encryption_switched_off_meanwhile_is_said_as_on_the_web() {
 async fn a_new_account_key_confirmed_again_sends_under_a_new_epoch() {
     let mut chat = Chat::new(false).await;
     let before = chat.current();
+    chat.verify();
     assert_eq!(chat.unlock("").await, Ok(true));
     let calls = chat.vault.calls.subscribe();
     // The person made new account keys while this conversation was open.
-    let (public, _) = setup::fresh_identity(None).unwrap();
-    let renewed = json!({"keyId":crate::new_message_id(),"algorithm":"x25519","publicKey":public});
-    {
-        let mut stand = chat.stand.lock().unwrap();
-        stand.keys["peer"]["accountKey"] = renewed.clone();
-        for r in stand.keys["recipients"].as_array_mut().unwrap() {
-            if r["kind"] == "account" && r["userId"] == chat.peer.as_str() {
-                r["keyId"] = renewed["keyId"].clone();
-            }
-        }
-    }
-    // Sending waits for the new code to be compared.
+    let renewed = chat.renew_peer();
+    // The code was compared here: sending waits for the new one to be.
     assert_eq!(chat.send("refused").await.unwrap_err(), CHANGED);
     let pin = setup::safety(&chat.stand.lock().unwrap().keys).unwrap();
     let (api, me, id, peer) = (&chat.api, &chat.me, &chat.id, &chat.peer);
@@ -676,8 +687,60 @@ async fn a_new_account_key_confirmed_again_sends_under_a_new_epoch() {
             .iter()
             .any(|e| e["recipientKeyId"] == renewed["keyId"])
     );
-    // The old epoch's messages still read.
+    // The old epoch's messages still read: their code was confirmed before.
     assert!(chat.vault.reader(&chat.id, &fixture()["message"]).is_ok());
+}
+
+#[tokio::test]
+async fn a_new_account_key_of_someone_never_compared_is_followed() {
+    // As the web (client.ts 483–485): no lock, no reopen, no review.
+    let mut chat = Chat::new(false).await;
+    let before = chat.current();
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let renewed = chat.renew_peer();
+    let event = json!({"conversationId":chat.id,"userId":chat.peer});
+    let changed = chat
+        .vault
+        .changed(&chat.api, "DirectEncryptionKeysChanged", &event);
+    assert!(changed.await.is_none());
+    let pin = setup::safety(&chat.stand.lock().unwrap().keys).unwrap();
+    assert_eq!(chat.vault.safety(&chat.id), Ok(pin));
+    let message = sent(chat.send("new key").await, "new key");
+    let made = chat.epochs();
+    assert_eq!(made.len(), 1);
+    assert_ne!(chat.current(), before);
+    assert_eq!(message.encrypted.unwrap()["epochId"], chat.current());
+    let envelopes = made[0]["envelopes"].as_array().unwrap();
+    assert!(
+        envelopes
+            .iter()
+            .any(|e| e["recipientKeyId"] == renewed["keyId"])
+    );
+    assert!(chat.vault.reader(&chat.id, &fixture()["message"]).is_ok());
+
+    // Without the notice, the send follows the key all the same.
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    chat.renew_peer();
+    sent(chat.send("unannounced").await, "unannounced");
+    assert_eq!(chat.epochs().len(), 1);
+
+    // Their epoch for the new key opens as it arrives.
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let epoch = {
+        chat.renew_peer();
+        chat.stand.lock().unwrap().theirs()
+    };
+    let event = json!({"conversationId":chat.id,"epoch":epoch});
+    let changed = chat
+        .vault
+        .changed(&chat.api, "DirectEncryptionEpochCreated", &event);
+    assert!(changed.await.is_none());
+    assert!(chat.vault.older.contains_key(epoch["id"].as_str().unwrap()));
+    let message = sent(chat.send("under theirs").await, "under theirs");
+    assert_eq!(message.encrypted.unwrap()["epochId"], epoch["id"]);
+    assert!(chat.epochs().is_empty());
 }
 
 #[tokio::test]
@@ -783,11 +846,11 @@ async fn an_epoch_that_does_not_open_here_locks() {
 
 #[tokio::test]
 async fn a_changed_safety_code_still_locks_on_the_key_event() {
+    // Only for someone whose code was compared here.
     let mut chat = Chat::new(false).await;
+    chat.verify();
     assert_eq!(chat.unlock("").await, Ok(true));
-    let (public, _) = setup::fresh_identity(None).unwrap();
-    chat.stand.lock().unwrap().keys["peer"]["accountKey"] =
-        json!({"keyId":crate::new_message_id(),"algorithm":"x25519","publicKey":public});
+    chat.renew_peer();
     let event = json!({"conversationId":chat.id,"userId":chat.peer});
     let changed = chat
         .vault
