@@ -171,10 +171,20 @@ async fn composer_chips_upload_and_send() {
         "a reply with a file".into(),
         utc_after(95),
     );
+    // Under a number, as the composer sends it, the answer comes back
+    // under the same number; anything but a message for later is refused
+    // there.
+    let reply = Op::ThreadPost(root.clone(), Box::new(Op::Agenda(files)));
+    reader
+        .operation(Op::Tagged(3, Box::new(reply)), |r| {
+            matches!(r, ResultView::Tagged(3, view)
+                if matches!(**view, ResultView::Agenda(View::Changed(..))))
+        })
+        .await;
     reader
         .operation(
-            Op::ThreadPost(root.clone(), Box::new(Op::Agenda(files))),
-            |r| matches!(r, ResultView::Agenda(View::Changed(..))),
+            Op::Tagged(4, Box::new(Op::Pins)),
+            |r| matches!(r, ResultView::Tagged(4, view) if matches!(**view, ResultView::Error(_))),
         )
         .await;
     // A removed chip's upload ends with nothing reported for it, and the

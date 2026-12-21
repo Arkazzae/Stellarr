@@ -690,6 +690,10 @@ impl ChatScene {
         self.action = Some(Action::Chat(self.active, Op::Admin(req)));
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
+        // A message for later is settled by its own answer and no other.
+        if let ResultView::Tagged(tag, view) = result {
+            return self.channel_later_answer(tag, *view);
+        }
         if self.chip_result(&result) {
             return;
         }
@@ -795,6 +799,7 @@ impl ChatScene {
         }
         match result {
             ResultView::Suggested(..)
+            | ResultView::Tagged(..)
             | ResultView::Posting
             | ResultView::Theme(_)
             | ResultView::ChipProgress { .. }

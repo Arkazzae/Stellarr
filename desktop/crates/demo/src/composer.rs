@@ -551,7 +551,7 @@ impl ChatScene {
             .is_some_and(|l| l.pending[self.active].is_some());
         // A draft with a time: the accent edge, its chip and Zaplanuj.
         let timed = self.channel_later_at().is_some();
-        let scheduling = self.chips.scheduling_in(self.active);
+        let scheduling = self.channel_sending_later(self.active);
         self.paint_channel_time(
             s,
             control(Send),

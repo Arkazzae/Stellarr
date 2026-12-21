@@ -125,6 +125,10 @@ pub enum Op {
     Attach(u64, uploads::Source),
     /// Stops a chip's upload, when the chip is removed.
     Detach(u64),
+    /// A message for later under the scene's number. Its answer, a refusal
+    /// included, comes back under the same number, as a post's answer
+    /// carries its message id, so no other answer can settle its draft.
+    Tagged(u64, Box<Op>),
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,6 +143,8 @@ pub struct Thread {
 
 #[derive(Debug)]
 pub enum ResultView {
+    /// The answer to a tagged operation, under its number.
+    Tagged(u64, Box<ResultView>),
     Integration(Box<integration::Card>),
     Board(Box<crate::voice::board::View>),
     Waveform(Box<crate::voice::board::Waveform>),
@@ -306,6 +312,19 @@ pub(crate) enum Finished {
 pub(crate) type Transfer =
     std::pin::Pin<Box<dyn std::future::Future<Output = ResultWire<Finished>> + Send>>;
 impl Op {
+    /// A message saved for later, in a channel or one of its threads: the
+    /// one kind a scene tags, as its answer comes straight back.
+    pub fn for_later(&self) -> bool {
+        let op = if let Self::ThreadPost(_, inner) = self {
+            inner.as_ref()
+        } else {
+            self
+        };
+        matches!(
+            op,
+            Self::Agenda(agenda::Request::Save(..) | agenda::Request::Attached(..))
+        )
+    }
     pub fn transferring(&self) -> bool {
         let op = if let Self::ThreadPost(_, inner) = self {
             inner.as_ref()
@@ -769,6 +788,7 @@ pub(crate) async fn run(
         | Op::Download(..)
         | Op::Attach(..)
         | Op::Detach(_)
+        | Op::Tagged(..)
         | Op::CancelTransfer => {
             return Err(INVALID);
         }

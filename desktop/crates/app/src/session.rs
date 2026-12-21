@@ -858,11 +858,24 @@ impl Session {
                     );
                     return true;
                 }
+                // A tagged message for later hears its refusal under its number.
+                let tag = match &op {
+                    stellarr_client::chat_ops::Op::Tagged(tag, _) => Some(*tag),
+                    _ => None,
+                };
                 if !client.command(Command::Chat(
                     self.ids.get(i).cloned().unwrap_or_default(),
                     op,
                 )) {
-                    chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(busy()))
+                    use stellarr_client::chat_ops::ResultView;
+                    let refused = ResultView::Error(busy());
+                    chat.chat_result(
+                        i,
+                        match tag {
+                            Some(tag) => ResultView::Tagged(tag, Box::new(refused)),
+                            None => refused,
+                        },
+                    )
                 }
             }
             Action::Server(i) => {

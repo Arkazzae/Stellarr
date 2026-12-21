@@ -545,8 +545,9 @@ impl ChatScene {
 
     pub(super) fn activate_live(&mut self) {
         // A draft with a time goes out later, as the web's composer sends it.
+        // Nothing more goes while one waits for its answer.
         if matches!(self.focus.focused, Some(Control::Input | Control::Send))
-            && self.channel_later_at().is_some()
+            && (self.channel_later_at().is_some() || self.channel_sending_later(self.active))
         {
             return self.schedule_channel_draft();
         }

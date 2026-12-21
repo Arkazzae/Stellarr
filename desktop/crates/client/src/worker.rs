@@ -1399,6 +1399,18 @@ impl Chat<'_> {
                     self.out.emit(Event::Lookup(id, token, view)).await;
                 }
                 Some(Command::Chat(id, op)) => {
+                    // A message for later answers under the scene's number,
+                    // a refusal included, as a post answers under its id.
+                    let (tag, op) = match op {
+                        Op::Tagged(tag, op) if op.for_later() => (Some(tag), *op),
+                        Op::Tagged(tag, _) => {
+                            let refused = Box::new(ResultView::Error(INVALID));
+                            let view = ResultView::Tagged(tag, refused);
+                            self.out.emit(Event::Chat(id, view)).await;
+                            continue;
+                        }
+                        op => (None, op),
+                    };
                     // An upload is the server's, not the channel's: it needs
                     // no read of the room and keeps going after a switch.
                     if let Op::Attach(chip, source) = op {
@@ -1491,6 +1503,10 @@ impl Chat<'_> {
                         }
                         Err(ACCESS) => ResultView::Error("Brak dostępu lub usunięto wiadomość."),
                         Err(error) => ResultView::Error(error),
+                    };
+                    let view = match tag {
+                        Some(tag) => ResultView::Tagged(tag, Box::new(view)),
+                        None => view,
                     };
                     if matches!(view, ResultView::Done) {
                         self.changed().await;

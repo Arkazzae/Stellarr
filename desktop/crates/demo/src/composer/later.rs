@@ -11,15 +11,35 @@ use crate::chat_ops::agenda::picker;
 use crate::chat_ops::agenda::send_menu::{self, Item, SendMenu};
 use crate::chat_ops::agenda::when::{self, Card, Outcome, Spot, When};
 use accesskit::{Node, Role};
-use stellarr_client::chat_ops::Op;
-use stellarr_client::chat_ops::agenda::Request;
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
+use stellarr_client::chat_ops::agenda::{Request, View};
+use stellarr_client::chat_ops::{Op, ResultView};
 
-/// The channel composer's popover and menu; the time itself is the room's.
+/// The channel composer's popover and menu, and the message on its way;
+/// the time itself is the room's.
 #[derive(Default)]
 pub(crate) struct Timing {
     when: Option<Box<When>>,
     menu: Option<Box<SendMenu>>,
+    /// The message sent for later and waiting for its answer.
+    out: Option<Out>,
+    /// The number the last one went under.
+    tag: u64,
+}
+impl Timing {
+    fn close(&mut self) {
+        self.when = None;
+        self.menu = None;
+    }
+}
+
+/// What a message sent for later took from its field, under the number
+/// its answer comes back with.
+struct Out {
+    tag: u64,
+    room: usize,
+    chips: Vec<u64>,
+    words: String,
 }
 
 impl ChatScene {
@@ -108,10 +128,8 @@ impl ChatScene {
             return;
         }
         let at = self.room().send_at;
-        self.timing = Timing {
-            when: Some(Box::new(When::new(at))),
-            menu: None,
-        };
+        self.timing.when = Some(Box::new(When::new(at)));
+        self.timing.menu = None;
         self.focus.hovered = None;
         self.focus.pressed = None;
     }
@@ -150,11 +168,16 @@ impl ChatScene {
                 .live
                 .as_ref()
                 .is_some_and(|l| l.pending[room].is_none())
-            && !self.chips.scheduling()
+            && !self.channel_sending_later(room)
             && !self.tools.is_open()
     }
+    /// Whether a message `room`'s field sent for later waits for its
+    /// answer: the field sends nothing more until it comes.
+    pub(crate) fn channel_sending_later(&self, room: usize) -> bool {
+        self.timing.out.as_ref().is_some_and(|o| o.room == room) || self.chips.scheduling_in(room)
+    }
     fn close_channel_timing(&mut self) {
-        self.timing = Timing::default();
+        self.timing.close();
         self.focus.hovered = None;
         self.focus.pressed = None;
         self.focus.focused = Some(Control::Input);
@@ -172,7 +195,7 @@ impl ChatScene {
     pub(crate) fn channel_timing_event(&mut self, e: &Event) -> bool {
         if self.timing.when.is_some() {
             let Some(card) = self.channel_when_card() else {
-                self.timing = Timing::default();
+                self.timing.close();
                 return false;
             };
             if let Event::Move(x, y) = e {
@@ -191,7 +214,7 @@ impl ChatScene {
         }
         if self.timing.menu.is_some() {
             let Some(layout) = self.later_menu_layout() else {
-                self.timing = Timing::default();
+                self.timing.close();
                 return false;
             };
             if let Event::Move(x, y) = e {
@@ -236,7 +259,8 @@ impl ChatScene {
         };
         let room = self.active;
         if self.live.as_ref().is_none_or(|l| l.pending[room].is_some())
-            || self.chips.scheduling()
+            || self.timing.out.is_some()
+            || self.chips.scheduling_in(room)
             || !self.preedit.is_empty()
         {
             return;
@@ -283,10 +307,42 @@ impl ChatScene {
             Some(Mode::Reply(id, _)) => Op::ThreadPost(id.clone(), Box::new(Op::Agenda(request))),
             _ => Op::Agenda(request),
         };
-        self.chips.schedule(room.into(), chips, words);
+        self.timing.tag += 1;
+        let tag = self.timing.tag;
+        self.timing.out = Some(Out {
+            tag,
+            room,
+            chips,
+            words,
+        });
         self.notice("");
-        self.action = Some(Action::Chat(room, op));
+        self.action = Some(Action::Chat(room, Op::Tagged(tag, Box::new(op))));
         self.focus.focused = Some(Control::Input);
+    }
+    /// The answer to a message sent for later, known by its number: saved,
+    /// its words, files, reply and time leave the field; refused, they all
+    /// stay and the notice says why. An answer under another number is
+    /// one the scene stopped waiting for.
+    pub(crate) fn channel_later_answer(&mut self, tag: u64, view: ResultView) {
+        let Some(out) = self.timing.out.take_if(|o| o.tag == tag) else {
+            return;
+        };
+        let ResultView::Agenda(View::Changed(..)) = view else {
+            if let ResultView::Error(e) = view {
+                self.notice(language::worker_message(e));
+            }
+            return;
+        };
+        let r = &mut self.rooms[out.room];
+        r.draft.consume(&out.words);
+        r.send_at = None;
+        r.cancel();
+        let used = |c: &crate::composer::chips::Chip| out.chips.contains(&c.id);
+        while let Some(n) = self.chips.list(out.room).iter().position(used) {
+            self.chips.remove(out.room, n);
+        }
+        self.notice("");
+        self.chips_moved();
     }
     /// An assistive tool's focus on a control of the popover or the menu.
     pub(crate) fn channel_timing_focus(&mut self, c: Control) -> bool {
@@ -374,8 +430,6 @@ impl ChatScene {
 mod tests {
     use super::*;
     use crate::chat_ops::agenda::send_menu::presets;
-    use stellarr_client::chat_ops::ResultView;
-    use stellarr_client::chat_ops::agenda::View;
 
     /// A channel with "Lunch" in its field.
     fn scene(w: u32) -> ChatScene {
@@ -407,9 +461,20 @@ mod tests {
             .find(|i| *i.target() == Target::Shell(c))?;
         item.node.label().map(str::to_owned)
     }
-    fn saved(scene: &mut ChatScene) {
+    /// The message the field sent for later, and the number its answer
+    /// comes back under.
+    fn later(scene: &mut ChatScene) -> (u64, Op) {
+        match scene.take_action() {
+            Some(Action::Chat(0, Op::Tagged(tag, op))) => (tag, *op),
+            other => panic!("{other:?}"),
+        }
+    }
+    fn answer(scene: &mut ChatScene, tag: u64, view: ResultView) {
+        scene.chat_result(0, ResultView::Tagged(tag, Box::new(view)));
+    }
+    fn saved(scene: &mut ChatScene, tag: u64) {
         let view = View::Changed("Zapisano wiadomość", Request::AccountQueue);
-        scene.chat_result(0, ResultView::Agenda(view));
+        answer(scene, tag, ResultView::Agenda(view));
     }
     fn notice(scene: &ChatScene) -> &str {
         &scene.live.as_ref().unwrap().notice
@@ -488,15 +553,15 @@ mod tests {
             // takes the words and the time from the field.
             key(&mut scene, Key::Enter);
             let minute = clock::utc_minute(tomorrow_at_nine());
+            let (tag, op) = later(&mut scene);
             assert!(matches!(
-                scene.take_action(),
-                Some(Action::Chat(0, Op::Agenda(Request::Save(text, at))))
-                    if text == "Lunch" && at == minute
+                op,
+                Op::Agenda(Request::Save(text, at)) if text == "Lunch" && at == minute
             ));
             key(&mut scene, Key::Enter);
             assert!(scene.take_action().is_none(), "one at a time");
             assert_eq!(scene.room().draft.body, "Lunch");
-            saved(&mut scene);
+            saved(&mut scene, tag);
             assert!(scene.room().draft.body.is_empty());
             assert_eq!(scene.room().send_at, None);
             assert_eq!(notice(&scene), "");
@@ -521,23 +586,23 @@ mod tests {
         scene.rooms[0].mode = Some(Mode::Reply("m1".into(), "Ola · hej".into()));
         scene.relayout();
         key(&mut scene, Key::Enter);
-        let sent = scene.take_action();
+        let (tag, op) = later(&mut scene);
         assert!(
-            matches!(&sent, Some(Action::Chat(0, Op::ThreadPost(root, op)))
+            matches!(&op, Op::ThreadPost(root, op)
                 if root == "m1"
                     && matches!(&**op, Op::Agenda(Request::Save(text, _)) if text == "Lunch")),
-            "{sent:?}"
+            "{op:?}"
         );
         // Refused: everything stays, and the notice says why.
-        scene.chat_result(0, ResultView::Error("offline"));
+        answer(&mut scene, tag, ResultView::Error("offline"));
         assert_eq!(scene.room().draft.body, "Lunch");
         assert_eq!(scene.room().send_at, Some(at));
         assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
         assert_eq!(notice(&scene), crate::language::worker_message("offline"));
         // Saved: the reply is settled with the words and the time.
         key(&mut scene, Key::Enter);
-        assert!(scene.take_action().is_some());
-        saved(&mut scene);
+        let (tag, _) = later(&mut scene);
+        saved(&mut scene, tag);
         assert!(scene.room().mode.is_none());
         assert_eq!(scene.room().send_at, None);
         assert!(scene.room().draft.body.is_empty());
@@ -549,6 +614,42 @@ mod tests {
         assert_eq!(scene.room().send_at, None);
         key(&mut scene, Key::Enter);
         assert!(matches!(scene.take_action(), Some(Action::Send(0, text)) if text == "Teraz"));
+    }
+
+    #[test]
+    fn only_its_own_answer_settles_a_message_sent_for_later() {
+        let mut scene = scene(1280);
+        let at = tomorrow_at_nine();
+        scene.rooms[0].send_at = Some(at);
+        scene.rooms[0].mode = Some(Mode::Reply("m1".into(), "Ola · hej".into()));
+        scene.relayout();
+        key(&mut scene, Key::Enter);
+        let (tag, _) = later(&mut scene);
+        // Another request of the room is answered while it waits: the
+        // words, the time and the reply stay, and it still waits.
+        scene.chat_result(0, ResultView::Error("offline"));
+        let other = View::Changed("Zaplanowano", Request::AccountQueue);
+        scene.chat_result(0, ResultView::Agenda(other));
+        assert_eq!(scene.room().draft.body, "Lunch");
+        assert_eq!(scene.room().send_at, Some(at));
+        assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
+        assert!(scene.channel_sending_later(0));
+        // Nothing more goes meanwhile, not even at once without the time.
+        key(&mut scene, Key::Enter);
+        assert!(scene.take_action().is_none());
+        scene.activate(Control::DropTime);
+        key(&mut scene, Key::Enter);
+        assert!(scene.take_action().is_none());
+        // An answer under another number settles nothing either.
+        answer(&mut scene, tag + 1, ResultView::Error("offline"));
+        assert!(scene.channel_sending_later(0));
+        assert_eq!(scene.room().draft.body, "Lunch");
+        // Its own does, even after the channel changed.
+        scene.active = 1;
+        saved(&mut scene, tag);
+        assert!(!scene.channel_sending_later(0));
+        assert!(scene.rooms[0].draft.body.is_empty());
+        assert!(scene.rooms[0].mode.is_none());
     }
 
     #[test]
@@ -685,23 +786,23 @@ mod tests {
         scene.chat_result(0, uploaded(chip, "f1"));
         key(&mut scene, Key::Enter);
         let minute = clock::utc_minute(at);
-        let sent = scene.take_action();
+        let (tag, op) = later(&mut scene);
         assert!(
-            matches!(&sent, Some(Action::Chat(0, Op::ThreadPost(root, op)))
+            matches!(&op, Op::ThreadPost(root, op)
                 if root == "m1" && matches!(&**op,
                     Op::Agenda(Request::Attached(ids, text, when))
                         if ids == &["f1"] && text == "Lunch" && when == &minute)),
-            "{sent:?}"
+            "{op:?}"
         );
         // Refused: the file stays with the rest.
-        scene.chat_result(0, ResultView::Error("offline"));
+        answer(&mut scene, tag, ResultView::Error("offline"));
         assert!(scene.chips.any(0));
         assert_eq!(scene.room().send_at, Some(at));
         assert!(matches!(scene.room().mode, Some(Mode::Reply(..))));
         // Saved: the file, the words, the reply and the time leave.
         key(&mut scene, Key::Enter);
-        assert!(scene.take_action().is_some());
-        saved(&mut scene);
+        let (tag, _) = later(&mut scene);
+        saved(&mut scene, tag);
         assert!(!scene.chips.any(0));
         assert!(scene.room().draft.body.is_empty());
         assert!(scene.room().mode.is_none());
