@@ -1320,6 +1320,7 @@ macro_rules! web {
     ("voiceBar.channelSettings") => { tr!("Ustawienia kanału", "Channel settings", "Kanaleinstellungen") };
     ("voiceBar.cinema") => { tr!("Tryb kinowy", "Cinema mode", "Kinomodus") };
     ("voiceBar.cinemaExit") => { tr!("Wyjdź z trybu kinowego (Esc)", "Exit cinema mode (Esc)", "Kinomodus (Esc)") };
+    ("voiceBar.cinemaOff") => { tr!("Wyłącz kino", "Turn cinema off", "Kinomodus beenden") };
     ("voiceBar.disconnect") => { tr!("Rozłącz", "Disconnect", "Verbindung trennen") };
     ("voiceBar.fullscreen") => { tr!("Pełny ekran", "Fullscreen", "Vollbild") };
     ("voiceBar.fullscreenExit") => { tr!("Wyjdź z pełnego ekranu (Esc)", "Exit fullscreen (Esc)", "Vollbild beenden (Esc)") };

@@ -1,8 +1,10 @@
 //! The call's bar under the stage, as the web's `VoiceControlBar`: the
 //! microphone, sound and camera share the first group, the screen and
 //! activities the second, then the soundboard and hang up. Each caret opens
-//! its quality panel. At 920 px and below the carets and the soundboard give
-//! way to More, as the web's compact bar.
+//! its quality panel. The view's own controls stand at the right end, as
+//! the web's `vc-side`: cinema, full screen and the call's own window. At
+//! 920 px and below the carets, the soundboard, cinema and full screen give
+//! way to More, as the web's compact bar, and the own window is not offered.
 use super::*;
 use stellarr_client::voice::Controller;
 use stellarr_ui::icons::draw as icon;
@@ -30,6 +32,83 @@ pub(super) fn bar_control(c: Control) -> bool {
 }
 
 impl ChatScene {
+    /// The view's own controls at the bar's right end, ending at `end`, as
+    /// the web's `vc-side`: cinema while an activity has the stage, full
+    /// screen, and the call's own window where the call can have one.
+    /// None at 920 px and below, where the web keeps them in More.
+    pub(super) fn bar_side(&self, r: Rect, cinema: bool, end: i32) -> Vec<Button> {
+        if r.width <= COMPACT {
+            return vec![];
+        }
+        let mut side = vec![];
+        if cinema {
+            let on = self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema);
+            side.push((
+                Cinema,
+                if on {
+                    web!("voiceBar.cinemaExit")
+                } else {
+                    web!("voiceBar.cinema")
+                },
+            ));
+        }
+        side.push((
+            FullStage,
+            if self.shell.stage_full {
+                web!("voiceBar.fullscreenExit")
+            } else {
+                web!("voiceBar.fullscreen")
+            },
+        ));
+        if self.can_pop_out() {
+            side.push((PopOut, web!("voiceBar.popOut")));
+        }
+        let size = if self.shell.coarse { 44 } else { 40 };
+        let bar = self.call_bar_height(r);
+        let y = r.y + r.height as i32 - 10 - bar as i32 + (bar as i32 - size as i32) / 2;
+        let mut x = end - (side.len() as i32 * (size as i32 + 4) - 4);
+        side.into_iter()
+            .map(|(c, title)| {
+                let b = (c, Rect::new(x, y, size, size), title);
+                x += size as i32 + 4;
+                b
+            })
+            .collect()
+    }
+    /// Paints a view control as the web's plain bar button: no fill until
+    /// the pointer is over it, lit while it is on.
+    pub(super) fn paint_side(&self, s: &mut Surface, c: Control, b: Rect, hot: bool) {
+        let on = match c {
+            Cinema => self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema),
+            FullStage => self.shell.stage_full,
+            _ => false,
+        };
+        let (glyph, size) = match c {
+            Cinema if on => ("cinemaOff", 21),
+            Cinema => ("cinema", 18),
+            FullStage if on => ("collapse", 18),
+            FullStage => ("expand", 18),
+            _ => ("popout", 18),
+        };
+        if on || hot {
+            s.rounded(b, 12, OVER);
+        }
+        let fg = if on {
+            LILAC
+        } else if hot {
+            INK
+        } else {
+            DIM
+        };
+        let (x, y) = (
+            b.x + (b.width as i32 - size) / 2,
+            b.y + (b.height as i32 - size) / 2,
+        );
+        icon(s, glyph, x, y, size as u32, fg);
+        if self.shell.media_focus == Some(c) {
+            s.border(b, 12, 1, LILAC);
+        }
+    }
     fn bar_groups(&self, v: &Controller, compact: bool) -> Vec<Vec<(Control, &'static str)>> {
         let caret = |m: Menu| (Control::Call(Call::Menu(m)), m.label());
         let mut say = vec![(
@@ -412,6 +491,59 @@ mod tests {
         click(&mut scene, MIC);
         click(&mut scene, Control::Call(Call::Footer));
         assert!(scene.shell.devices_open && scene.shell.sound_page.is_none());
+    }
+    #[test]
+    fn voice_view_controls_end_the_bar_and_wait_in_more_when_narrow() {
+        // Full screen and the call's own window at the bar's right end,
+        // after hanging up, in the web's order and with its names. The
+        // stage's close stays in its header.
+        let mut scene = stage(1440, 900);
+        let r = scene.stage_rect();
+        let (hang, full, out) = (
+            find(&scene, Hangup),
+            find(&scene, FullStage),
+            find(&scene, PopOut),
+        );
+        assert!(hang.x + hang.width as i32 <= full.x && full.x < out.x);
+        assert_eq!(out.x + out.width as i32, r.x + r.width as i32 - 16);
+        let mid = |b: Rect| b.y + b.height as i32 / 2;
+        assert_eq!(mid(full), mid(hang));
+        assert_eq!((full.width, full.height), (40, 40));
+        assert!(find(&scene, Media).y < r.y + 44);
+        let order: Vec<Control> = scene.media_buttons().into_iter().map(|b| b.0).collect();
+        let at = |c| order.iter().position(|&k| k == c).unwrap();
+        assert!(at(Hangup) < at(FullStage) && at(FullStage) < at(PopOut));
+        let title = |s: &ChatScene, c| {
+            s.media_buttons()
+                .into_iter()
+                .find(|b| b.0 == c)
+                .map(|b| b.2)
+        };
+        assert_eq!(title(&scene, FullStage), Some(web!("voiceBar.fullscreen")));
+        assert_eq!(title(&scene, PopOut), Some(web!("voiceBar.popOut")));
+        click(&mut scene, FullStage);
+        assert!(scene.stage_fullscreen());
+        assert_eq!(
+            title(&scene, FullStage),
+            Some(web!("voiceBar.fullscreenExit"))
+        );
+        // A finger gets 44 px.
+        let mut scene = stage(1440, 900);
+        scene.shell.coarse = true;
+        let full = find(&scene, FullStage);
+        assert_eq!((full.width, full.height), (44, 44));
+        // At 920 px and below full screen waits in More and the call keeps
+        // to this window, as the web's compact bar.
+        let mut scene = stage(860, 800);
+        let present: Vec<Control> = scene.media_buttons().into_iter().map(|b| b.0).collect();
+        assert!(
+            !present
+                .iter()
+                .any(|c| matches!(c, FullStage | PopOut | Cinema))
+        );
+        click(&mut scene, Control::Call(Call::Menu(Menu::More)));
+        click(&mut scene, Control::Call(Call::More(1)));
+        assert!(scene.stage_fullscreen());
     }
     #[test]
     fn voice_more_and_dock_menus_open_in_place() {

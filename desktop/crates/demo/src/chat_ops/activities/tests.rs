@@ -1720,6 +1720,20 @@ fn a_call_activity_takes_the_stage_with_its_controls_in_the_bar() {
         if let Some(id) = parts.identity {
             assert!(own.iter().all(|(_, r)| r.intersection(id).is_none()), "{w}");
         }
+        // Cinema and full screen end the bar between the call's controls
+        // and the way out, or wait in More at 920 px and below.
+        let side: Vec<_> = buttons
+            .iter()
+            .filter(|b| matches!(b.0, Control::Cinema | Control::FullStage))
+            .collect();
+        assert_eq!(side.len(), if bar.call.is_some() { 2 } else { 0 }, "{w}");
+        for b in side {
+            assert!(
+                own.iter().all(|(_, r)| r.intersection(b.1).is_none()),
+                "{w}"
+            );
+            assert!(bar.call.is_some_and(|(_, e)| b.1.x >= e), "{w}");
+        }
         shot(&c, &format!("stage-{w}"));
     }
 }
@@ -1869,6 +1883,19 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
     let log = install(&mut c, 1, true);
     let before = slot_rect(&c);
+    // Cinema and full screen end the call's bar, before the activity's way
+    // out, as the web's.
+    let buttons = c.media_buttons();
+    let at = |k: Control| buttons.iter().find(|b| b.0 == k).unwrap().1;
+    let (hang, cinema, full) = (
+        at(Control::Hangup),
+        at(Control::Cinema),
+        at(Control::FullStage),
+    );
+    let leave = session_target(&c, window::Target::Leave).unwrap();
+    assert!(hang.x < cinema.x && cinema.x < full.x);
+    assert!(full.x + full.width as i32 <= leave.x);
+    assert!(full.y < leave.y + leave.height as i32 && leave.y < full.y + full.height as i32);
     // Cinema: the activity alone on the stage, nobody under it. Escape
     // leaves cinema before the stage.
     assert!(named(&c, "Tryb kinowy"));
@@ -1915,6 +1942,27 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     click(&mut c, exit);
     assert_eq!(c.activity_mode(), Some(Mode::Stage));
     assert!(!c.stage_fullscreen());
+}
+
+#[test]
+fn a_narrow_stage_keeps_cinema_in_more() {
+    let mut c = in_call(860);
+    c.voice.as_mut().unwrap().fixture_crowd(3, 0);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
+    // At 920 px and below the bar has no cinema of its own; More has it,
+    // with full screen, as the web's compact bar.
+    let buttons = c.media_buttons();
+    assert!(
+        !buttons
+            .iter()
+            .any(|b| matches!(b.0, Control::Cinema | Control::FullStage))
+    );
+    press(&mut c, "Więcej opcji rozmowy");
+    press(&mut c, "Tryb kinowy");
+    assert!(c.activity_slot().unwrap().cinema);
+    press(&mut c, "Więcej opcji rozmowy");
+    assert!(named(&c, "Wyłącz kino"));
 }
 
 #[test]

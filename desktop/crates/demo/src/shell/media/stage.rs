@@ -106,7 +106,19 @@ impl ChatScene {
         let (first, last) = self.activity_stops();
         buttons.extend(first);
         buttons.extend(bar);
+        // The view's controls at the bar's right end, before the
+        // activity's way out there, in the web's order.
+        let mid = r.y + r.height as i32 - 10 - self.call_bar_height(r) as i32 / 2;
+        let end = last
+            .iter()
+            .filter(|b| b.1.y <= mid && mid < b.1.y + b.1.height as i32)
+            .map(|b| b.1.x - 4)
+            .min()
+            .unwrap_or(r.x + r.width as i32 - 16);
+        buttons.extend(self.bar_side(r, layout.activity.is_some(), end));
         buttons.extend(last);
+        // The stage is a panel of its own here, closed from its header; the
+        // web's is the room's view.
         let mut end = r.x + r.width as i32 - 8;
         let mut header = |c, title, w: u32| {
             end -= w as i32;
@@ -114,28 +126,6 @@ impl ChatScene {
             end -= 5;
         };
         header(Media, web!("e2ee.safety.close"), 30);
-        // As on the web, the call's own window opens right of full screen.
-        if self.can_pop_out() {
-            header(PopOut, web!("voiceBar.popOut"), 30);
-        }
-        header(
-            FullStage,
-            if self.shell.stage_full {
-                web!("common.reset")
-            } else {
-                web!("voiceBar.fullscreen")
-            },
-            30,
-        );
-        if layout.activity.is_some() {
-            let cinema = self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema);
-            let title = if cinema {
-                web!("voiceBar.cinemaExit")
-            } else {
-                web!("voiceBar.cinema")
-            };
-            header(Cinema, title, 30);
-        }
         if let Some(t) = self.stage_focus(v)
             && t.user != self.shell.me_id
             && let Some(i) = v.participants().iter().position(|m| m.user_id == t.user)
@@ -227,15 +217,12 @@ impl ChatScene {
             if bar::bar_control(c) || matches!(c, Act(_)) {
                 continue;
             }
+            if matches!(c, Cinema | FullStage | PopOut) {
+                self.paint_side(s, c, b, hot);
+                continue;
+            }
             let glyph = match c {
                 Media => "x",
-                Cinema if self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema) => {
-                    "cinemaOff"
-                }
-                Cinema => "cinema",
-                FullStage if self.shell.stage_full => "collapse",
-                FullStage => "expand",
-                PopOut => "popout",
                 MicToggle if v.muted => "micSlash",
                 MicToggle => "mic",
                 SoundToggle if v.deaf => "headphonesSlash",
@@ -358,8 +345,15 @@ mod tests {
                             || r.intersection(*rect).is_none()
                     }));
                 }
-                assert!(buttons.iter().any(|b| b.0 == c));
-                scene.media_action(c);
+                // At 920 px and below full screen waits in More, as on the web.
+                if c == FullStage && scene.stage_rect().width <= 920 {
+                    assert!(buttons.iter().all(|b| b.0 != c));
+                    scene.media_action(Control::Call(Call::Menu(Menu::More)));
+                    scene.media_action(Control::Call(Call::More(1)));
+                } else {
+                    assert!(buttons.iter().any(|b| b.0 == c));
+                    scene.media_action(c);
+                }
                 let v = scene.voice.as_ref().unwrap();
                 match c {
                     ShareVolume => assert!(v.listening()),

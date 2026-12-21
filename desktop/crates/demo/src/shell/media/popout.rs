@@ -566,11 +566,10 @@ mod tests {
     #[test]
     fn voice_popout_holds_the_stage_and_gives_it_back() {
         let mut scene = call(4);
-        // Right of full screen, left of close, as the web's bar has it.
+        // At the bar's right end after full screen, as the web's bar has it.
         let full = has(&scene, FullStage).unwrap();
         let out = has(&scene, PopOut).unwrap();
-        let close = has(&scene, Media).unwrap();
-        assert!(full.x < out.x && out.x < close.x && out.y == full.y);
+        assert!(full.x < out.x && out.y == full.y);
         scene.media_action(PopOut);
         let wanted = scene.windows();
         assert!(wanted.popout && wanted.raise && wanted.pip.is_none());
@@ -785,8 +784,9 @@ mod tests {
         assert!(scene.windows().pip.is_none() && !scene.windows().popout);
     }
 
-    /// Writes what the two windows show as PPM files into the directory
-    /// named by `STELLARR_SHOTS`, from synthetic pictures.
+    /// Writes what the two windows show, and the stage on narrow windows,
+    /// as PPM files into the directory named by `STELLARR_SHOTS`, from
+    /// synthetic pictures.
     #[test]
     #[ignore = "writes window pictures for review"]
     fn voice_popout_and_pip_pictures() {
@@ -826,5 +826,19 @@ mod tests {
         let mut pip = Surface::new(w, h);
         scene.draw_pip(&mut pip);
         save("pip", &pip);
+        // Narrow windows: the bar ends with hanging up, and More holds
+        // full screen.
+        for (w, h) in [(860, 760), (380, 700)] {
+            let mut scene = call(4);
+            scene.resize(w, h);
+            feed(&mut scene);
+            let mut s = Surface::new(w, h);
+            scene.draw(&mut s);
+            save(&format!("stage-{w}"), &s);
+            scene.media_action(Call(super::Call::Menu(super::Menu::More)));
+            let mut s = Surface::new(w, h);
+            scene.draw(&mut s);
+            save(&format!("stage-{w}-more"), &s);
+        }
     }
 }

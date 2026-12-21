@@ -31,7 +31,8 @@
 //!   the stage's full screen, which the window follows. While the activity
 //!   has the stage, full screen shows the activity alone with its dock, as
 //!   the web's call bar asks it of the activity's panel. Cinema is
-//!   `StageActivity::cinema`, toggled from the stage's header.
+//!   `StageActivity::cinema`, toggled from the call bar's right end, or
+//!   from More at 920 px and below.
 //!
 //! The activities view draws the session's body into the slot and takes the
 //! input given to it (`chat_ops::activities::stage`). Without a session, as

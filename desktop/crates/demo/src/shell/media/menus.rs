@@ -148,6 +148,7 @@ pub(crate) fn action_label(id: u8) -> &'static str {
         0 => web!("voice.soundboard"),
         1 => web!("voiceBar.fullscreen"),
         2 => web!("voice.microphone"),
+        4 => web!("voiceBar.cinema"),
         _ => web!("voice.camera"),
     }
 }
@@ -275,6 +276,21 @@ impl ChatScene {
                 ));
                 if v.direct().is_none() && self.live.is_some() && !self.social.open {
                     rows.push(Row::Action(0, "board", action_label(0), false));
+                }
+                // Cinema while an activity has the stage; the web offers it
+                // always, as it also hides the room's header and members.
+                if self.activity_rect().is_some() {
+                    let on = self.shell.stage.activity.as_ref().is_some_and(|a| a.cinema);
+                    rows.push(Row::Action(
+                        4,
+                        if on { "cinemaOff" } else { "cinema" },
+                        if on {
+                            web!("voiceBar.cinemaOff")
+                        } else {
+                            web!("voiceBar.cinema")
+                        },
+                        on,
+                    ));
                 }
                 let full = self.shell.stage_full;
                 rows.push(Row::Action(
@@ -441,6 +457,7 @@ impl ChatScene {
             Call::More(0) => self.sound_menu(false),
             Call::More(1) => self.shell.stage_full = !self.shell.stage_full,
             Call::More(2) => self.more_settings(0),
+            Call::More(4) => self.media_action(Cinema),
             Call::More(_) => self.more_settings(2),
             _ => {}
         }
