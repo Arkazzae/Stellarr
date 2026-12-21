@@ -1,0 +1,471 @@
+//! The real engine behind a page, through the app's own session code:
+//! Orbita in the room column and in full screen, a reload, and what the
+//! picture path costs. Needs the helper built in the target folder (or
+//! `STELLARR_ENGINE_HELPER`), the engine pack in `STELLARR_ENGINE_DIR`,
+//! `STELLARR_API_BIN` and `sqlite3`; Linux only, since it reads `/proc`.
+//! Shots go to `STELLARR_ACTIVITY_PPM`; numbers go to stderr as `REPORT`.
+#[path = "../../../../../engine-helper/tests/support/instance.rs"]
+mod instance;
+
+use super::tests::{
+    click, content, deliver, folder, playing, scene, session, setup, shared, shot, target,
+    until_for,
+};
+use super::*;
+use instance::{Instance, Launch, ORIGIN};
+use std::path::{Path, PathBuf};
+use stellarr_client::chat_ops::activities::{Calls, View};
+
+const VOICE: &str = "6d7c1c38-5a4e-4b8a-9d0e-0c1f2a3b4c5d";
+/// The colour of Orbita's answer buttons.
+const OPTION: [u8; 3] = [0x39, 0x31, 0x5b];
+const START: Duration = Duration::from_secs(45);
+
+/// A setup for the helper in the target folder and the engine pack, with
+/// the engine switches for a machine without a display and for the
+/// instance's front.
+fn engine(dir: &Path, instance: &Instance) -> Setup {
+    let helper = std::env::var_os("STELLARR_ENGINE_HELPER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            // The helper sits in the profile's folder, above the test.
+            let exe = std::env::current_exe().unwrap();
+            let mut found = exe.ancestors().map(|d| d.join("stellarr-engine-helper"));
+            found.find(|p| p.is_file()).expect("the helper, built")
+        });
+    let pack = std::env::var_os("STELLARR_ENGINE_DIR").expect("STELLARR_ENGINE_DIR");
+    let mut setup = Setup::testing(helper, pack.into(), dir, Duration::from_secs(30));
+    let mut switches = vec!["ozone-platform=headless".to_owned()];
+    switches.extend(instance.switches());
+    setup.switches(switches);
+    setup.log = Some(dir.join("helper.log"));
+    setup
+}
+
+/// The profiles of the helpers that run in `dir`.
+fn profiles(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir.join("runtime")) else {
+        return 0;
+    };
+    let profile = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().starts_with("profile-");
+    entries.flatten().filter(profile).count()
+}
+
+fn examples() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/activities")
+}
+
+/// A copy of a package whose description declares no native kind, so it
+/// is an HTML package that runs as a page.
+fn as_page(from: &Path, dir: &Path) -> PathBuf {
+    let to = dir.join(from.file_name().unwrap());
+    std::fs::create_dir_all(&to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap();
+        if name == "stellarr.json" {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let rest = text.split_once("[native:").map(|(head, tail)| {
+                let (_, after) = tail.split_once("] ").unwrap();
+                format!("{head}{after}")
+            });
+            std::fs::write(to.join(name), rest.unwrap_or(text)).unwrap();
+        } else {
+            std::fs::copy(&path, to.join(name)).unwrap();
+        }
+    }
+    to
+}
+
+fn page_of(launch: &Launch, load: u32) -> Page {
+    Page {
+        src: launch.src.clone(),
+        origin: ORIGIN.into(),
+        permissions: launch.permissions.clone(),
+        embed_hosts: vec![],
+        load,
+        files: false,
+        gifs: false,
+        giphy: false,
+    }
+}
+
+/// Answers the page's calls as the room task would.
+fn answer(instance: &Instance, launch: &Launch, calls: &mut Calls) {
+    while let Some((body, reply)) = calls.try_next() {
+        let (ok, body) = instance.relay(launch, &body);
+        reply(ok, body)
+    }
+}
+
+/// Where a colour is in the page's picture.
+fn find(c: &ChatScene, rgb: [u8; 3]) -> Option<(u32, u32)> {
+    let shared = shared(c);
+    let p = shared.picture.lock().unwrap();
+    let at = p
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .position(|px| px[..3] == rgb)? as u32;
+    Some((at % p.width.max(1), at / p.width.max(1)))
+}
+
+/// Whether a drawn surface shows a colour inside `r`.
+fn shows(s: &Surface, r: Rect, rgb: [u8; 3]) -> bool {
+    let w = s.width() as usize;
+    (r.y..r.y + r.height as i32).any(|y| {
+        (r.x..r.x + r.width as i32).any(|x| {
+            let i = 4 * (y as usize * w + x as usize);
+            s.pixels()[i..i + 3] == rgb
+        })
+    })
+}
+
+/// The end of the helper's own output.
+fn helper_log(dir: &Path) -> String {
+    let text = std::fs::read_to_string(dir.join("helper.log")).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(40)..].join("\n")
+}
+
+#[test]
+#[ignore = "needs the helper, the engine pack, STELLARR_API_BIN and sqlite3"]
+fn orbita_runs_as_a_page_in_the_room_and_in_full_screen() {
+    let instance = Instance::start();
+    let dir = folder("orbita");
+    let install = instance.install(&as_page(&examples().join("orbita"), &dir), "orbita");
+    let launch = instance.launch(&install);
+    let (mut c, _) = scene(1280, 760, Some(engine(&dir, &instance)));
+    let (handle, mut rx, mut calls) = Handle::page_fixture("room-1", &install, "Orbita");
+    let created = Instant::now();
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page_of(&launch, 0))),
+    );
+    let watch = setup(&c).watch.clone();
+    until_for(&mut c, "Orbita's answers", START, |c| {
+        answer(&instance, &launch, &mut calls);
+        assert!(session(c).body.trouble().is_none(), "{}", helper_log(&dir));
+        session(c).state(0).is_none() && find(c, OPTION).is_some()
+    });
+    let first = watch.first.lock().unwrap().unwrap() - created;
+    eprintln!(
+        "REPORT orbita first picture {} ms, answers drawn {} ms after the body was made",
+        first.as_millis(),
+        created.elapsed().as_millis()
+    );
+    let area = content(&c);
+    until_for(&mut c, "a picture of the room column", START, |c| {
+        answer(&instance, &launch, &mut calls);
+        *watch.size.lock().unwrap() == (area.width, area.height) && find(c, OPTION).is_some()
+    });
+    let s = shot(&c, "orbita-room");
+    assert!(shows(&s, area, OPTION), "the room shows no answers");
+
+    // Full screen: the whole window, the dock up a moment.
+    let full = target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    assert_eq!(c.activity_mode(), Some(Mode::Full));
+    until_for(&mut c, "a picture of the window", START, |c| {
+        answer(&instance, &launch, &mut calls);
+        *watch.size.lock().unwrap() == (1280, 760) && find(c, OPTION).is_some()
+    });
+    let s = shot(&c, "orbita-full");
+    assert!(
+        shows(&s, Rect::new(0, 0, 1280, 760), OPTION),
+        "full screen shows no answers"
+    );
+    c.event(Event::Key(Key::Escape), 0);
+
+    // A reload starts the helper again with the room's next load.
+    let settings = target(&c, window::Target::Settings).unwrap();
+    click(&mut c, settings);
+    let reload = target(&c, window::Target::Reload).unwrap();
+    let asked = Instant::now();
+    click(&mut c, reload);
+    assert!(matches!(rx.try_recv(), Ok(Input::Reload)));
+    deliver(
+        &mut c,
+        View::Update("room-1".into(), playing(page_of(&launch, 1))),
+    );
+    until_for(&mut c, "the reloaded page", START, |c| {
+        answer(&instance, &launch, &mut calls);
+        session(c).state(0).is_none()
+    });
+    let loaded = asked.elapsed();
+    let drawn = {
+        let mut drawn = None;
+        let end = Instant::now() + START;
+        while Instant::now() < end {
+            c.receive_activity(0);
+            answer(&instance, &launch, &mut calls);
+            if find(&c, OPTION).is_some() {
+                drawn = Some(asked.elapsed());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drawn
+    };
+    eprintln!(
+        "REPORT orbita reload: page loaded {} ms, answers drawn {} after the reload was asked",
+        loaded.as_millis(),
+        drawn.map_or("never".into(), |d| format!("{} ms", d.as_millis()))
+    );
+    assert_eq!(watch.starts.load(Ordering::SeqCst), 2);
+    shot(&c, "orbita-reloaded");
+    drop(c);
+    let end = Instant::now() + Duration::from_secs(10);
+    while profiles(&dir) > 0 {
+        assert!(Instant::now() < end, "profiles left behind");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// User plus system CPU time of a process, in clock ticks.
+fn ticks(pid: &str) -> u64 {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let Some(close) = text.rfind(')') else {
+        return 0;
+    };
+    let fields: Vec<&str> = text[close + 2..].split(' ').collect();
+    let field = |i: usize| {
+        fields
+            .get(i)
+            .and_then(|f| f.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    field(11) + field(12)
+}
+
+/// A process and everything below it.
+fn family(root: u32) -> Vec<u32> {
+    let parents: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let pid = e.file_name().to_string_lossy().parse::<u32>().ok()?;
+            let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            let rest = &text[text.rfind(')')? + 2..];
+            Some((pid, rest.split(' ').nth(1)?.parse().ok()?))
+        })
+        .collect();
+    let mut members = vec![root];
+    let mut i = 0;
+    while i < members.len() {
+        let parent = members[i];
+        members.extend(
+            parents
+                .iter()
+                .filter(|(_, p)| *p == parent)
+                .map(|(c, _)| *c),
+        );
+        i += 1;
+    }
+    members
+}
+
+/// Proportional memory of a process, in kB.
+fn pss(pid: u32) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("Pss:")?
+                .trim()
+                .strip_suffix("kB")?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .unwrap_or(0)
+}
+
+fn spread(mut values: Vec<f64>) -> (f64, f64) {
+    if values.is_empty() {
+        return (0.0, 0.0);
+    }
+    values.sort_unstable_by(f64::total_cmp);
+    let average = values.iter().sum::<f64>() / values.len() as f64;
+    let p95 = values[(values.len() * 95).div_ceil(100) - 1];
+    (average, p95)
+}
+
+#[test]
+#[ignore = "a measurement; needs the helper, the engine pack, STELLARR_API_BIN and sqlite3"]
+fn a_page_that_repaints_every_frame_costs_this_much() {
+    let instance = Instance::start();
+    let dir = folder("motion");
+    let motion = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine-helper/tests/motion");
+    let install = instance.install(&motion, "motion");
+    let launch = instance.launch(&install);
+    let (w, h) = (1280, 720);
+    let (mut c, _) = scene(w, h, Some(engine(&dir, &instance)));
+    let (handle, _rx, mut calls) = Handle::page_fixture("room-1", &install, "Motion");
+    let created = Instant::now();
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page_of(&launch, 0))),
+    );
+    let full = target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    let watch = setup(&c).watch.clone();
+    until_for(&mut c, "the motion page", START, |c| {
+        answer(&instance, &launch, &mut calls);
+        let drawn = watch.frames.load(Ordering::SeqCst) > 0;
+        session(c).state(0).is_none() && watch.said(1, "motion ready") && drawn
+    });
+    let first = watch.first.lock().unwrap().unwrap() - created;
+    until_for(&mut c, "a picture of the window", START, |_| {
+        *watch.size.lock().unwrap() == (w, h)
+    });
+    // A press in the left third repaints the whole page every frame.
+    for _ in 0..5 {
+        click(&mut c, Rect::new(w as i32 / 6, h as i32 / 2, 1, 1));
+        let end = Instant::now() + Duration::from_secs(2);
+        while !watch.said(1, "motion full") && Instant::now() < end {
+            c.receive_activity(0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if watch.said(1, "motion full") {
+            break;
+        }
+    }
+    assert!(
+        watch.said(1, "motion full"),
+        "the page did not start moving"
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    // Every picture taken, and the scene recorded once for each, for ten
+    // seconds, as the app's loop would.
+    let mut recorder = Surface::recorder(w, h);
+    let frames = watch.frames.load(Ordering::SeqCst);
+    let takes = watch.takes.lock().unwrap().len();
+    let cpu = ticks("self");
+    let start = Instant::now();
+    let mut paints = vec![];
+    let mut drawn = frames;
+    while start.elapsed() < Duration::from_secs(10) {
+        let now = watch.frames.load(Ordering::SeqCst);
+        if now == drawn {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        drawn = now;
+        let painted = Instant::now();
+        c.receive_activity(0);
+        recorder.reset();
+        c.draw(&mut recorder);
+        paints.push(painted.elapsed().as_secs_f64() * 1000.0);
+    }
+    let seconds = start.elapsed().as_secs_f64();
+    // Clock ticks are hundredths of a second: ticks a second are percent.
+    let cpu = (ticks("self") - cpu) as f64 / seconds;
+    let received = watch.frames.load(Ordering::SeqCst) - frames;
+    let took: Vec<f64> = watch.takes.lock().unwrap()[takes..]
+        .iter()
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .collect();
+    let (take, take_95) = spread(took);
+    let (paint, paint_95) = spread(paints.clone());
+    let root = *watch.pid.lock().unwrap();
+    let helper: u64 = family(root.expect("a helper process"))
+        .into_iter()
+        .map(pss)
+        .sum();
+    eprintln!(
+        "REPORT motion {w}x{h} full repaint: {:.1} frames/s received, {} scenes recorded in {seconds:.1} s",
+        received as f64 / seconds,
+        paints.len()
+    );
+    eprintln!("REPORT motion app CPU {cpu:.1}% of one core (this process, helper excluded)");
+    eprintln!(
+        "REPORT motion per frame: take avg {take:.2} ms p95 {take_95:.2} ms (pump thread); scene record avg {paint:.2} ms p95 {paint_95:.2} ms (UI thread); together avg {:.2} ms",
+        take + paint
+    );
+    eprintln!(
+        "REPORT motion helper PSS {} MB over its processes",
+        helper / 1024
+    );
+    eprintln!(
+        "REPORT motion first picture {} ms after the body was made",
+        first.as_millis()
+    );
+    assert!(received > 0 && helper > 0);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn the_picture_path_per_frame() {
+    use stellarr_engine::fake::Mode as Fake;
+    use stellarr_engine::{Engine, FromHelper};
+    let dir = folder("path");
+    for (bw, bh) in [(1920u32, 1080u32), (3840, 2160)] {
+        let (pw, ph, k) = picture_size(bw, bh);
+        let config = stellarr_engine::Config {
+            helper: dir.join("none"),
+            engine: dir.join("none"),
+            profile: dir.join("profile"),
+            runtime: dir.clone(),
+            max_width: setup::MOST,
+            max_height: setup::MOST,
+            sandbox: false,
+            switches: vec![],
+            log: None,
+            patience: Duration::from_secs(5),
+        };
+        let (engine, events) = Engine::spawn_fake(&config, Fake::Normal, None).unwrap();
+        let mut picture = stellarr_engine::Picture::default();
+        let mut recorder = Surface::recorder(bw, bh);
+        let (mut takes, mut records) = (vec![], vec![]);
+        for i in 0..40u32 {
+            // Each new size repaints the whole picture.
+            let height = ph - i % 2;
+            engine
+                .send(&stellarr_engine::ToHelper::Resize {
+                    width: pw,
+                    height,
+                    scale: k,
+                })
+                .unwrap();
+            let (slot, width, height, dirty) = loop {
+                match events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                    FromHelper::Frame {
+                        slot,
+                        width,
+                        height,
+                        dirty,
+                    } => break (slot, width, height, dirty),
+                    _ => continue,
+                }
+            };
+            let start = Instant::now();
+            picture.take(&engine, slot, width, height, dirty).unwrap();
+            takes.push(start.elapsed().as_secs_f64() * 1000.0);
+            let start = Instant::now();
+            recorder.reset();
+            let drawn = recorder.bitmap(
+                Rect::new(0, 0, bw, bh),
+                picture.width,
+                picture.height,
+                &picture.rgba,
+                false,
+            );
+            records.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert!(drawn, "the picture fits the frame's budget");
+        }
+        let (take, take_95) = spread(takes);
+        let (record, record_95) = spread(records);
+        eprintln!(
+            "REPORT path box {bw}x{bh} -> picture {pw}x{ph} at scale {k:.3}: take avg {take:.2} ms p95 {take_95:.2} ms, bitmap record avg {record:.2} ms p95 {record_95:.2} ms, {:.1} MB a frame",
+            f64::from(pw * ph * 4) / 1e6
+        );
+        engine.close(Duration::from_secs(2));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

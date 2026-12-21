@@ -16,6 +16,8 @@ use stellarr_engine::{Open, ToHelper};
 
 mod keys;
 mod pump;
+#[cfg(all(test, target_os = "linux"))]
+mod real;
 mod scene;
 mod setup;
 #[cfg(test)]
