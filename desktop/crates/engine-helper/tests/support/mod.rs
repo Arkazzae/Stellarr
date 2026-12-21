@@ -4,9 +4,12 @@
 //! by `;`; screenshots go to `STELLARR_ENGINE_SHOTS` when it is set.
 #![allow(dead_code)]
 
+pub mod instance;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
+use stellarr_engine::wire::{Button, Pointer};
 use stellarr_engine::{Config, Engine, FromHelper, Open, Picture, ToHelper};
 
 pub fn engine_dir() -> PathBuf {
@@ -40,8 +43,11 @@ pub fn open(origin: &str, src: &str, permissions: &[&str]) -> ToHelper {
     })
 }
 
+/// Performs a bridge call for the host page: `(ok, body)`.
+pub type Relay<'a> = Box<dyn FnMut(&str) -> (bool, String) + 'a>;
+
 /// A running helper with the app's copy of its picture and what it said.
-pub struct Run {
+pub struct Run<'a> {
     pub engine: Engine,
     pub events: Receiver<FromHelper>,
     pub picture: Picture,
@@ -50,10 +56,12 @@ pub struct Run {
     pub frames: usize,
     pub dir: PathBuf,
     pub log: PathBuf,
+    /// Answers the page's bridge calls; unanswered calls time out.
+    pub relay: Option<Relay<'a>>,
 }
 
-impl Run {
-    pub fn start(name: &str, sandbox: bool, switches: &[String]) -> std::io::Result<Run> {
+impl<'a> Run<'a> {
+    pub fn start(name: &str, sandbox: bool, switches: &[String]) -> std::io::Result<Run<'a>> {
         let dir = workdir(name);
         let log = dir.join("helper.log");
         let mut all: Vec<String> = std::env::var("STELLARR_ENGINE_SWITCHES")
@@ -83,6 +91,7 @@ impl Run {
             frames: 0,
             dir,
             log,
+            relay: None,
         })
     }
 
@@ -115,6 +124,12 @@ impl Run {
                 if let FromHelper::Console { text, source, .. } = &event {
                     eprintln!("[console {source}] {text}");
                 }
+                if let FromHelper::Bridge { id, body } = &event
+                    && let Some(relay) = &mut self.relay
+                {
+                    let (ok, body) = relay(body);
+                    self.send(ToHelper::Reply { id: *id, ok, body });
+                }
                 self.said.push(event.clone());
             }
             if wanted(&event) {
@@ -129,6 +144,41 @@ impl Run {
     /// Takes whatever arrives for `time`.
     pub fn idle(&mut self, time: Duration) {
         let _ = self.wait(time, |_| false);
+    }
+
+    /// A left click at a point of the picture, in physical pixels.
+    pub fn click(&self, x: i32, y: i32) {
+        for event in [
+            Pointer::Move,
+            Pointer::Down(Button::Left, 1),
+            Pointer::Up(Button::Left, 1),
+        ] {
+            self.send(ToHelper::Pointer {
+                x,
+                y,
+                event,
+                modifiers: 0,
+            });
+        }
+    }
+
+    /// The first pixel of exactly this colour, scanning rows from the top.
+    pub fn find(&self, rgb: [u8; 3]) -> Option<(u32, u32)> {
+        let p = &self.picture;
+        p.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|px| px[..3] == rgb)
+            .map(|i| (i as u32 % p.width, i as u32 / p.width))
+    }
+
+    /// Bridge calls the page made so far whose body contains `needle`.
+    pub fn calls(&self, needle: &str) -> usize {
+        self.said
+            .iter()
+            .filter(|e| matches!(e, FromHelper::Bridge { body, .. } if body.contains(needle)))
+            .count()
     }
 
     pub fn helper_log(&self) -> String {

@@ -4520,9 +4520,18 @@ dependencies = [
 name = "stellarr-engine-helper"
 version = "0.3.0"
 dependencies = [
+ "data-encoding",
+ "futures-util",
  "libloading",
+ "rcgen",
+ "reqwest",
+ "ring",
  "serde_json",
  "stellarr-engine",
+ "stellarr-ui",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "windows-sys 0.61.2",
 ]
 

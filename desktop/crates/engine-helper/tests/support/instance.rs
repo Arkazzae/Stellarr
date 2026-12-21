@@ -1,0 +1,535 @@
+//! A disposable instance for the real engine: the API binary from
+//! `STELLARR_API_BIN` on loopback, behind a TLS front for `chat.test` that
+//! adds the forwarding headers a reverse proxy adds and passes every
+//! response through unchanged. Two accounts sit in one voice channel; the
+//! owner's client performs the frame's calls, the guest reads the room.
+#![allow(dead_code)]
+
+use futures_util::{SinkExt, StreamExt};
+use reqwest::header::{HeaderMap, HeaderValue};
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Runtime;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls;
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+
+pub const HOST: &str = "chat.test";
+pub const ORIGIN: &str = "https://chat.test";
+
+pub fn random() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    format!(
+        "{:016x}{:016x}",
+        RandomState::new().hash_one(1),
+        RandomState::new().hash_one(2)
+    )
+}
+
+/// A random id in the form the API takes for frames.
+pub fn uuid() -> String {
+    let r = random();
+    format!(
+        "{}-{}-4{}-a{}-{}",
+        &r[0..8],
+        &r[8..12],
+        &r[13..16],
+        &r[17..20],
+        &r[20..32]
+    )
+}
+
+struct Api {
+    child: Child,
+    dir: PathBuf,
+}
+
+impl Drop for Api {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn start_api() -> (Api, String, String) {
+    let dir = std::env::temp_dir().join(format!("stellarr-engine-api-{}", random()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = std::env::var_os("STELLARR_API_BIN").expect("set STELLARR_API_BIN to the API");
+    let mut child = Command::new(bin)
+        .env_clear()
+        .env("STELLARR_ENVIRONMENT", "Testing")
+        .env("STELLARR_API_LISTEN", "127.0.0.1:0")
+        .env("STELLARR_DATA_ROOT", &dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if line.contains("Setup code: ") || line.contains("Now listening on: http://") {
+                let _ = tx.send(line);
+            }
+        }
+    });
+    let (mut origin, mut code) = (String::new(), String::new());
+    while origin.is_empty() || code.is_empty() {
+        let line = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the API did not start");
+        if let Some((_, addr)) = line.split_once("Now listening on: http://") {
+            origin = format!("http://{}", addr.trim());
+        }
+        if let Some((_, value)) = line.split_once("Setup code: ") {
+            code = value.split('.').next().unwrap().into();
+        }
+    }
+    (Api { child, dir }, origin, code)
+}
+
+/// The TLS front: its address and the base64 SHA-256 of its key's SPKI,
+/// which the engine is told to accept (`ignore-certificate-errors-spki-list`).
+/// It listens on loopback, or on `STELLARR_ENGINE_FRONT_IP` to stand for an
+/// instance at another address (a private network, say).
+pub struct Front {
+    pub ip: String,
+    pub port: u16,
+    pub spki: String,
+}
+
+async fn front(backend: SocketAddr, hosts: Vec<String>) -> Front {
+    use rcgen::PublicKeyData;
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(hosts)
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    let digest = ring::digest::digest(&ring::digest::SHA256, &key.subject_public_key_info());
+    let spki = data_encoding::BASE64.encode(digest.as_ref());
+    // A test certificate on loopback: ring's provider is enough, and is what
+    // the workspace's rustls already builds.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into()),
+        )
+        .unwrap();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let ip = std::env::var("STELLARR_ENGINE_FRONT_IP").unwrap_or_else(|_| "127.0.0.1".into());
+    let listener = TcpListener::bind((ip.as_str(), 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                if let Ok(tls) = acceptor.accept(tcp).await {
+                    let _ = forward(tls, backend).await;
+                }
+            });
+        }
+    });
+    Front { ip, port, spki }
+}
+
+/// One request per connection: the head gains the forwarding headers, the
+/// body and the whole response pass through as they are.
+async fn forward(
+    mut client: tokio_rustls::server::TlsStream<TcpStream>,
+    backend: SocketAddr,
+) -> std::io::Result<()> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let end = loop {
+        let n = client.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        buffer.extend_from_slice(&chunk[..n]);
+        if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            break at + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..end]).into_owned();
+    let mut lines = head.split("\r\n").filter(|l| !l.is_empty());
+    let mut out = format!("{}\r\n", lines.next().unwrap_or_default());
+    let mut length = 0usize;
+    let mut host = String::new();
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let lower = name.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            "content-length" => length = value.trim().parse().unwrap_or(0),
+            "host" => host = value.trim().to_owned(),
+            "connection" | "keep-alive" | "x-forwarded-for" | "x-forwarded-host"
+            | "x-forwarded-proto" => continue,
+            _ => {}
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str(&format!(
+        "X-Forwarded-For: 127.0.0.1\r\nX-Forwarded-Host: {host}\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n\r\n"
+    ));
+    let mut body = buffer[end..].to_vec();
+    while body.len() < length {
+        let n = client.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    let mut server = TcpStream::connect(backend).await?;
+    server.write_all(out.as_bytes()).await?;
+    server.write_all(&body).await?;
+    tokio::io::copy(&mut server, &mut client).await?;
+    client.shutdown().await
+}
+
+pub struct Account {
+    pub cookie: HeaderValue,
+    /// Calls as the browser's page would make them on `https://chat.test`.
+    pub https: reqwest::Client,
+    pub id: String,
+}
+
+pub struct Instance {
+    _api: Api,
+    pub rt: Runtime,
+    pub direct: String,
+    pub db: PathBuf,
+    pub front: Front,
+    pub owner: Account,
+    pub guest: Account,
+    pub channel: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Launch {
+    pub install: String,
+    pub access: String,
+    pub src: String,
+    pub permissions: Vec<String>,
+}
+
+fn session(response: &reqwest::Response) -> HeaderValue {
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|line| line.to_str().ok()?.split(';').next())
+        .find(|pair| {
+            pair.starts_with("stellarr-session=") || pair.starts_with("stellarr-dev-session=")
+        })
+        .expect("session cookie")
+        .parse()
+        .unwrap()
+}
+
+fn plain(origin: &str, cookie: Option<&HeaderValue>) -> reqwest::Client {
+    let mut headers = HeaderMap::new();
+    headers.insert("origin", origin.parse().unwrap());
+    headers.insert("x-stellarr-client", "desktop-linux".parse().unwrap());
+    headers.insert("x-stellarr-client-version", "0.3.0".parse().unwrap());
+    if let Some(cookie) = cookie {
+        headers.insert("cookie", cookie.clone());
+    }
+    reqwest::Client::builder()
+        .no_proxy()
+        .default_headers(headers)
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap()
+}
+
+fn https(cookie: &HeaderValue) -> reqwest::Client {
+    let mut headers = HeaderMap::new();
+    for (key, value) in [
+        ("x-stellarr-client", "desktop-linux"),
+        ("x-stellarr-client-version", "0.3.0"),
+        ("host", HOST),
+        ("origin", ORIGIN),
+        ("x-forwarded-host", HOST),
+        ("x-forwarded-proto", "https"),
+    ] {
+        headers.insert(key, value.parse().unwrap());
+    }
+    headers.insert("cookie", cookie.clone());
+    reqwest::Client::builder()
+        .no_proxy()
+        .default_headers(headers)
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap()
+}
+
+async fn ok(request: reqwest::RequestBuilder) -> Value {
+    let response = request.send().await.unwrap();
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or_default();
+    assert!(status.is_success(), "{status}: {body}");
+    body
+}
+
+/// Joins the voice channel through the hub and keeps the seat while the
+/// runtime lives.
+async fn join_voice(direct: &str, cookie: &HeaderValue, server: &str, channel: &str) {
+    let url = format!(
+        "{}/hubs/app?serverId={server}",
+        direct.replace("http://", "ws://")
+    );
+    let mut request = url.into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("cookie", cookie.clone());
+    headers.insert("origin", direct.parse().unwrap());
+    headers.insert("sec-websocket-protocol", "stellarr.v1".parse().unwrap());
+    headers.insert("x-stellarr-client", "desktop-linux".parse().unwrap());
+    headers.insert("x-stellarr-client-version", "0.3.0".parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    while let Some(Ok(message)) = socket.next().await {
+        let Message::Text(data) = message else {
+            continue;
+        };
+        let frame: Value = serde_json::from_str(&data).unwrap();
+        match frame["type"].as_str() {
+            Some("ready") => socket
+                .send(Message::text(
+                    json!({"type":"call","id":1,"method":"JoinVoice","args":[channel]}).to_string(),
+                ))
+                .await
+                .unwrap(),
+            Some("error") => panic!("could not join voice: {frame}"),
+            Some("result") => break,
+            _ => {}
+        }
+    }
+    tokio::spawn(async move { while let Some(Ok(_)) = socket.next().await {} });
+}
+
+impl Instance {
+    pub fn start() -> Instance {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (api, direct, code) = start_api();
+        let db = api.dir.join("db/stellarr.db");
+        let backend: SocketAddr = direct.trim_start_matches("http://").parse().unwrap();
+        let front = rt.block_on(front(backend, vec![HOST.into(), "other.test".into()]));
+        let (owner, guest, channel) = rt.block_on(async {
+            let password = format!("Qa7!{}", random());
+            let registered = plain(&direct, None)
+                .post(format!("{direct}/api/auth/register"))
+                .json(&json!({"username":"owner","displayName":"Owner","email":"owner@example.test","password":password,"setupCode":code}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let owner_cookie = session(&registered);
+            let owner = plain(&direct, Some(&owner_cookie));
+            let invite = ok(owner.post(format!("{direct}/api/admin/invites")).json(&json!({}))).await;
+            let code = invite["url"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+            let registered = plain(&direct, None)
+                .post(format!("{direct}/api/auth/register"))
+                .json(&json!({"username":"guest","displayName":"Guest","email":"guest@example.test","password":password,"inviteCode":code}))
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap();
+            let guest_cookie = session(&registered);
+            let room = ok(owner
+                .post(format!("{direct}/api/admin/channels"))
+                .json(&json!({"name":"gra","kind":"voice"})))
+            .await;
+            let channel = room["id"].as_str().expect("channel id").to_owned();
+            let boot = ok(owner.get(format!("{direct}/api/bootstrap"))).await;
+            let server = boot["server"]["id"].as_str().unwrap().to_owned();
+            let owner_id = boot["user"]["id"].as_str().unwrap().to_owned();
+            let guest_boot = ok(plain(&direct, Some(&guest_cookie)).get(format!("{direct}/api/bootstrap"))).await;
+            let guest_id = guest_boot["user"]["id"].as_str().unwrap().to_owned();
+            join_voice(&direct, &owner_cookie, &server, &channel).await;
+            join_voice(&direct, &guest_cookie, &server, &channel).await;
+            (
+                Account { https: https(&owner_cookie), cookie: owner_cookie, id: owner_id },
+                Account { https: https(&guest_cookie), cookie: guest_cookie, id: guest_id },
+                channel,
+            )
+        });
+        Instance {
+            _api: api,
+            rt,
+            direct,
+            db,
+            front,
+            owner,
+            guest,
+            channel,
+        }
+    }
+
+    /// Installs a package folder as the instance would, straight into the
+    /// database. Returns the install id.
+    pub fn install(&self, package: &Path, activity: &str) -> String {
+        let id = uuid().to_uppercase();
+        let digest = random() + &random();
+        let manifest = std::fs::read_to_string(package.join("stellarr.json"))
+            .unwrap()
+            .replace('\'', "''");
+        let mut files = String::new();
+        let mut bytes = 0u64;
+        for entry in std::fs::read_dir(package).unwrap() {
+            let path = entry.unwrap().path();
+            bytes += std::fs::metadata(&path).unwrap().len();
+            files.push_str(&format!(
+                "INSERT INTO ActivityFiles(Install,Digest,Path,Content) VALUES('{id}','{digest}','{}',readfile('{}'));\n",
+                path.file_name().unwrap().to_string_lossy(),
+                path.display()
+            ));
+        }
+        let sql = format!(
+            "INSERT INTO ActivityInstalls(Id,Source,Activity,Digest,Enabled) VALUES('{id}','https://github.com/test/{activity}','{activity}','{digest}',1);
+INSERT INTO ActivityVersions(Install,Digest,Revision,Release,Manifest,Bytes) VALUES('{id}','{digest}','commit','release','{manifest}',{bytes});
+{files}"
+        );
+        let status = Command::new("sqlite3")
+            .arg(&self.db)
+            .arg(sql)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        id
+    }
+
+    fn launch_as(&self, account: &Account, install: &str) -> Launch {
+        let base = format!("{}/api/activities/{}", self.direct, self.channel);
+        let reply = self.rt.block_on(ok(account
+            .https
+            .post(format!("{base}/launch"))
+            .json(&json!({"install":install,"device":"desktop"}))));
+        Launch {
+            install: reply["install"].as_str().unwrap().into(),
+            access: reply["access"].as_str().unwrap().into(),
+            src: reply["src"].as_str().unwrap().into(),
+            permissions: serde_json::from_value(reply["permissions"].clone()).unwrap_or_default(),
+        }
+    }
+
+    pub fn launch(&self, install: &str) -> Launch {
+        self.launch_as(&self.owner, install)
+    }
+
+    pub fn guest_launch(&self, install: &str) -> Launch {
+        self.launch_as(&self.guest, install)
+    }
+
+    fn room_as(
+        &self,
+        account: &Account,
+        launch: &Launch,
+        action: Value,
+    ) -> Result<Value, (u16, Value)> {
+        let base = format!("{}/api/activities/{}", self.direct, self.channel);
+        self.rt.block_on(async {
+            let response = account
+                .https
+                .post(format!("{base}/room"))
+                .json(&json!({"install":launch.install,"access":launch.access,"action":action}))
+                .send()
+                .await
+                .map_err(|e| (0, json!({"error": e.to_string()})))?;
+            let status = response.status().as_u16();
+            let body: Value = response.json().await.unwrap_or_default();
+            if (200..300).contains(&status) {
+                Ok(body)
+            } else {
+                Err((status, body))
+            }
+        })
+    }
+
+    /// The owner's client performing one call of the frame, as the bridge
+    /// hands it over: `(ok, body for the host page)`.
+    pub fn relay(&self, launch: &Launch, body: &str) -> (bool, String) {
+        let message: Value = serde_json::from_str(body).unwrap_or_default();
+        if message["kind"] != "call" || !message["input"].is_object() {
+            return (
+                false,
+                json!({"error":"Unknown call.","status":400}).to_string(),
+            );
+        }
+        match self.room_as(&self.owner, launch, message["input"].clone()) {
+            Ok(value) => (true, value.to_string()),
+            Err((status, problem)) => {
+                let mut error = json!({
+                    "error": problem["title"].as_str().or(problem["error"].as_str()).unwrap_or("Activity request failed."),
+                    "status": status,
+                });
+                if let Some(code) = problem["code"].as_str() {
+                    error["code"] = json!(code);
+                }
+                (false, error.to_string())
+            }
+        }
+    }
+
+    pub fn guest_room(&self, launch: &Launch, action: Value) -> Result<Value, (u16, Value)> {
+        self.room_as(&self.guest, launch, action)
+    }
+
+    /// The engine switches that send `chat.test` and `other.test` to the
+    /// front and accept its certificate.
+    pub fn switches(&self) -> Vec<String> {
+        vec![
+            format!(
+                "host-resolver-rules=MAP chat.test {ip}:{port},MAP other.test {ip}:{port},MAP * ~NOTFOUND",
+                ip = self.front.ip,
+                port = self.front.port
+            ),
+            format!("ignore-certificate-errors-spki-list={}", self.front.spki),
+        ]
+    }
+
+    /// A file as the instance serves it to a frame, straight from the API.
+    pub fn fetch_headers(&self, url: &str) -> Vec<(String, String)> {
+        let path = url.strip_prefix(ORIGIN).unwrap().split('#').next().unwrap();
+        self.rt.block_on(async {
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .get(format!("{}{path}", self.direct))
+                .header("host", HOST)
+                .header("x-forwarded-host", HOST)
+                .header("x-forwarded-proto", "https")
+                .header("sec-fetch-dest", "iframe")
+                .send()
+                .await
+                .unwrap();
+            response
+                .headers()
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or_default().to_owned()))
+                .collect()
+        })
+    }
+}
