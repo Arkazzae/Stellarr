@@ -168,6 +168,7 @@ mod tests {
                     current_epoch_id: None,
                     requested_by_id: None,
                 }),
+                last_message: None,
             }],
             ..Default::default()
         }

@@ -1,9 +1,11 @@
 //! Account-scoped social data never enters the channel cache.
+mod ago;
 pub(crate) mod plan;
 use crate::{
     INVALID, ResultWire,
     http::{Api, checked, read, valid_id},
 };
+pub use ago::short_ago;
 pub use plan::Plan;
 pub const MAX_ATTACHMENTS: usize = 10;
 use serde::Deserialize;
@@ -58,11 +60,16 @@ pub enum Invite {
     Blocked,
 }
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: String,
     pub peer: User,
     pub unread: u64,
     pub encryption: Option<Encryption>,
+    /// The newest message for the rail's second line, absent on an empty
+    /// conversation. It stays sealed when the conversation is encrypted.
+    #[serde(default)]
+    pub last_message: Option<Message>,
 }
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

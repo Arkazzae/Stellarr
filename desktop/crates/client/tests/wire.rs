@@ -1378,3 +1378,51 @@ fn profile_save_omits_an_unshown_status_and_loads_the_banner() {
     assert!(client.command(Command::Logout));
     server.reply(server.accept(), "POST /api/auth/logout", json!({}));
 }
+
+#[test]
+fn social_list_keeps_the_last_message_for_the_messages_rail() {
+    let user = |id: &str| {
+        json!({
+            "id": id, "username": id, "displayName": id, "avatarColor": "#888",
+            "presence": "online", "avatarUrl": null, "bannerUrl": null,
+            "customStatus": null, "bio": null, "pronouns": null, "origin": null
+        })
+    };
+    // The shape the API writes for `GET /api/social`.
+    let list: stellarr_client::social::State = serde_json::from_value(json!({
+        "friends": [], "requests": [], "blocked": [],
+        "conversations": [
+            {
+                "id": "dm1", "peer": user("maja"), "unread": 2,
+                "updatedAt": "2026-12-21T10:00:00Z",
+                "encryption": {"state": "off", "requestedById": null,
+                    "enabledAt": null, "currentEpochId": null},
+                "lastMessage": {
+                    "id": "m1", "channelId": "dm1", "author": user("maja"),
+                    "content": "do zobaczenia", "createdAt": "2026-12-21T10:00:00Z",
+                    "attachments": [], "embeds": [], "editedAt": null, "pinnedAt": null,
+                    "replyTo": null, "reactions": null, "poll": null,
+                    "encrypted": null, "system": null
+                }
+            },
+            {
+                "id": "dm2", "peer": user("leon"), "unread": 0,
+                "updatedAt": "2026-12-20T10:00:00Z",
+                "encryption": {"state": "off", "requestedById": null,
+                    "enabledAt": null, "currentEpochId": null},
+                "lastMessage": null
+            }
+        ]
+    }))
+    .unwrap();
+    let last = list.conversations[0].last_message.as_ref().unwrap();
+    assert_eq!(
+        (
+            last.content.as_str(),
+            last.created_at.as_str(),
+            last.author.id.as_str()
+        ),
+        ("do zobaczenia", "2026-12-21T10:00:00Z", "maja")
+    );
+    assert!(list.conversations[1].last_message.is_none());
+}

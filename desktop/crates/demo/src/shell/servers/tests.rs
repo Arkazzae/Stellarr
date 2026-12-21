@@ -144,6 +144,7 @@ fn conversations_badge_sums_unread_messages() {
             peer: User::default(),
             unread,
             encryption: None,
+            last_message: None,
         });
     }
     assert_eq!(s.direct_unread(), 7);

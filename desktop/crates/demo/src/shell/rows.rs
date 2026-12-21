@@ -92,7 +92,7 @@ impl ChatScene {
         }
     }
     /// Uppercase 11 px at 600 with the web's 0.08 em letter spacing.
-    fn spaced(s: &mut Surface, x: i32, y: i32, end: i32, value: &str, color: Color) {
+    pub(crate) fn spaced(s: &mut Surface, x: i32, y: i32, end: i32, value: &str, color: Color) {
         let mut pen = x * 100;
         s.with_clip(Rect::new(x, y, (end - x).max(0) as u32, 19), |s| {
             let mut buf = [0; 4];

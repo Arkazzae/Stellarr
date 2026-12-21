@@ -421,13 +421,16 @@ macro_rules! web {
     ("confirm.removeFriendTitle") => { tr!("Usunąć tę osobę ze znajomych?", "Remove this person from your friends?", "Diese Person aus Ihrer Freundesliste entfernen?") };
     ("dm.attachment") => { tr!("Załącznik", "Attachment", "Anhang") };
     ("dm.callEncrypted") => { tr!("Szyfrowane end-to-end", "End-to-end encrypted", "Ende-zu-Ende verschlüsselt") };
+    ("dm.callPreview") => { tr!("Trwa rozmowa. Kliknij, aby dołączyć", "Call in progress. Click to join", "Call in progress. Klicken Sie, um beizutreten") };
     ("dm.calling") => { tr!("Dzwonię…", "Calling…", "Anruf läuft…") };
     ("dm.callingYou") => { tr!("Dzwoni do Ciebie", "Calling you", "Ruft Sie an") };
     ("dm.decline") => { tr!("Odrzuć", "Decline", "Ablehnen") };
+    ("dm.firstMessage") => { tr!("Napisz pierwszą wiadomość", "Write the first message", "Schreibe die erste Nachricht") };
     ("dm.friendsSince") => { tr!("Znajomi od", "Friends since", "Freunde seit") };
     ("dm.fullProfile") => { tr!("Pełny profil", "Full profile", "Vollständiges Profil") };
     ("dm.intro") => { tr!("To początek Waszej rozmowy. Wiadomości są zapisane na serwerze bez szyfrowania, więc ma do nich dostęp jego administrator.", "This is the start of your conversation. Messages are stored on the server without encryption, so its administrator can read them.", "Das ist der Beginn Ihres Gesprächs. Nachrichten werden auf dem Server ohne Verschlüsselung gespeichert, so dass der Administrator sie lesen kann.") };
     ("dm.messages") => { tr!("Wiadomości", "Messages", "Nachrichten") };
+    ("dm.newConversation") => { tr!("Nowa rozmowa", "New conversation", "Neue Unterhaltung") };
     ("dm.showConversations") => { tr!("Pokaż rozmowy", "Show conversations", "Gespräche anzeigen") };
     ("dm.toolbar") => { tr!("Rozmowa", "Conversation", "Gespräch") };
     ("dm.you") => { tr!("Ty", "You", "Sie") };
@@ -461,6 +464,7 @@ macro_rules! web {
     ("e2ee.migrate.unlock") => { tr!("Wpisz dotychczasowy sześciocyfrowy PIN, żeby przenieść historię do kopii chronionej kodem odzyskiwania.", "Enter your old six-digit PIN once to move your history to a recovery code.", "Geben Sie Ihre bisherige sechsstellige PIN ein, um Ihren Verlauf auf einen Wiederherstellungscode umzustellen.") };
     ("e2ee.password.label") => { tr!("Obecne hasło", "Current password", "Aktuelles Passwort") };
     ("e2ee.pin.label") => { tr!("PIN, 6 cyfr", "PIN, 6 digits", "PIN, 6 Ziffern") };
+    ("e2ee.preview.sealed") => { tr!("Zaszyfrowana wiadomość", "Encrypted message", "Verschlüsselte Nachricht") };
     ("e2ee.recovery.label") => { tr!("Kod odzyskiwania", "Recovery code", "Wiederherstellungscode") };
     ("e2ee.recovery.saved") => { tr!("Mam kopię tego kodu poza Stellarr", "I saved this code outside Stellarr", "Ich habe diesen Code außerhalb von Stellarr gesichert") };
     ("e2ee.reset.title") => { tr!("Nowe klucze konta i kod odzyskiwania", "New account keys and recovery code", "Neue Kontoschlüssel und neuer Wiederherstellungscode") };
@@ -844,6 +848,8 @@ macro_rules! web {
     ("shell.micOff") => { tr!("Mikrofon wyłączony", "Microphone off", "Mikrofon aus") };
     ("shell.muteSound") => { tr!("Wycisz dźwięk", "Mute sound", "Ton stummschalten") };
     ("shell.newSpace") => { tr!("Nowa przestrzeń, tylko Twoja", "A new space, just for you", "Ein neuer Bereich nur für Sie") };
+    ("shell.noConversations") => { tr!("Nie masz jeszcze żadnej rozmowy.", "You do not have any conversations yet.", "Sie führen noch keine Gespräche.") };
+    ("shell.privateMessages") => { tr!("Wiadomości prywatne", "Direct messages", "Direktnachrichten") };
     ("shell.publicServers") => { tr!("Publiczne serwery", "Public servers", "Öffentliche Server") };
     ("shell.returnToChannel") => { tr!("Wróć do kanału", "Return to channel", "Zurück zum Kanal") };
     ("shell.searchServersPlaceholder") => { tr!("Nazwa serwera", "Server name", "Servername") };

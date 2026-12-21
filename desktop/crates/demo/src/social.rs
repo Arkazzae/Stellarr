@@ -86,6 +86,7 @@ enum Button {
     FullProfile,
     Exit,
     ExitRail,
+    NewChat,
     Friends,
     History,
     Disable,
@@ -1478,7 +1479,7 @@ impl ChatScene {
                 self.focus.focused = Some(Control::Input);
                 return;
             }
-            Button::Back => Op::Refresh,
+            Button::Back | Button::Exit | Button::NewChat => Op::Refresh,
             Button::Refresh => p
                 .current()
                 .map_or(Op::Refresh, |c| Op::Read(c.id.clone(), None)),
@@ -1961,6 +1962,7 @@ mod tests {
                     enabled_at: Some("2026".into()),
                     current_epoch_id: Some("epoch".into()),
                 }),
+                last_message: None,
             }],
             ..Default::default()
         }
@@ -2755,6 +2757,7 @@ mod tests {
                     peer: u.clone(),
                     unread: if i == 2 { 3 } else { 0 },
                     encryption: None,
+                    last_message: None,
                 });
             }
             list.friends.push(Friend {

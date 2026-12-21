@@ -170,12 +170,18 @@ impl ChatScene {
     fn tile(&self, s: &mut Surface, c: Control, r: Rect, on: bool, open: bool) {
         let hover = self.focus.hovered == Some(c);
         let pressed = hover && self.focus.pressed == Some(c);
+        self.column_tile(s, r, on, hover || open, pressed);
+    }
+    /// One column tile in a given state, for both sides of the app: the
+    /// accent edge and pill when `on`, the overlay when `hot`, and a press
+    /// that sinks the face onto its edge.
+    pub(crate) fn column_tile(&self, s: &mut Surface, r: Rect, on: bool, hot: bool, pressed: bool) {
         let r = if pressed {
             Rect::new(r.x, r.y + 3, r.width, r.height)
         } else {
             r
         };
-        let radius = if hover || open { 14 } else { 16 };
+        let radius = if hot { 14 } else { 16 };
         if !pressed {
             let edge = if on {
                 self.accent_edge()
@@ -186,7 +192,7 @@ impl ChatScene {
         }
         let fill = if on {
             self.accent_soft()
-        } else if hover || open {
+        } else if hot {
             OVER
         } else {
             PANEL
@@ -198,7 +204,7 @@ impl ChatScene {
     }
     /// `.srv-badge`: a 20 px content box with 5 px padding and a 2 px canvas
     /// ring, two pixels past the tile's lower right corner.
-    fn badge(s: &mut Surface, r: Rect, value: &str) {
+    pub(crate) fn column_badge(s: &mut Surface, r: Rect, value: &str) {
         let w = heavy_width(value, 11).max(20) + 10;
         let x = r.x + 46 - w as i32;
         let y = r.y + 26;
@@ -217,32 +223,37 @@ impl ChatScene {
         s.with_clip(self.server_clip(), |s| {
             let on = i == self.shell.server;
             let hover = self.focus.hovered == Some(c);
+            let pressed = hover && self.focus.pressed == Some(c);
             self.tile(s, c, r, on, false);
-            let r = if hover && self.focus.pressed == Some(c) {
-                Rect::new(r.x, r.y + 3, 46, 46)
-            } else {
-                r
-            };
-            if let Some(path) = self.shell.server_icons.get(&i)
-                && self.draw_server_icon(s, path, r)
-            {
-                return;
-            }
-            let mark = self.shell.servers[i]
-                .split_whitespace()
-                .filter_map(|s| s.chars().next())
-                .take(2)
-                .collect::<String>()
-                .to_uppercase();
-            draw_heavy(
-                s,
-                r.x + (46 - heavy_width(&mark, 14) as i32) / 2,
-                r.y + 14,
-                &mark,
-                14,
-                if on || hover { INK } else { BODY },
-            );
+            self.server_face(s, r, i, on || hover, pressed);
         })
+    }
+    /// A server's icon, or its initials when it has none.
+    pub(crate) fn server_face(&self, s: &mut Surface, r: Rect, i: usize, lit: bool, pressed: bool) {
+        let r = if pressed {
+            Rect::new(r.x, r.y + 3, 46, 46)
+        } else {
+            r
+        };
+        if let Some(path) = self.shell.server_icons.get(&i)
+            && self.draw_server_icon(s, path, r)
+        {
+            return;
+        }
+        let mark = self.shell.servers[i]
+            .split_whitespace()
+            .filter_map(|s| s.chars().next())
+            .take(2)
+            .collect::<String>()
+            .to_uppercase();
+        draw_heavy(
+            s,
+            r.x + (46 - heavy_width(&mark, 14) as i32) / 2,
+            r.y + 14,
+            &mark,
+            14,
+            if lit { INK } else { BODY },
+        );
     }
     /// The conversations tile, the launcher tile and the launcher's items.
     pub(crate) fn paint_column_tile(&self, s: &mut Surface, c: Control, r: Rect) {
@@ -259,7 +270,7 @@ impl ChatScene {
                 icon(s, "thread", r.x + 13, r.y + 13 + shift, 20, ink);
                 let count = self.direct_unread();
                 if count > 0 {
-                    Self::badge(s, r, &count.to_string());
+                    Self::column_badge(s, r, &count.to_string());
                 } else if self.social.unread {
                     s.rounded(Rect::new(r.x + 34, r.y + 34, 14, 14), 7, CANVAS);
                     s.rounded(Rect::new(r.x + 36, r.y + 36, 10, 10), 5, BRAND);

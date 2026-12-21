@@ -202,6 +202,7 @@ mod tests {
                     enabled_at: None,
                     current_epoch_id: None,
                 }),
+                last_message: None,
             }],
             ..Default::default()
         }));

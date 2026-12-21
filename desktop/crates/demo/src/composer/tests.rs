@@ -95,6 +95,7 @@ fn direct(w: u32, h: u32) -> ChatScene {
                 enabled_at: None,
                 current_epoch_id: None,
             }),
+            last_message: None,
         }],
         ..Default::default()
     };

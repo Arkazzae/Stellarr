@@ -1,6 +1,7 @@
 use super::*;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
+mod rail;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -191,49 +192,6 @@ impl ChatScene {
         label(s, r.x + 49, r.y + 3, right, &u.display_name, 14, INK);
         label(s, r.x + 49, r.y + 23, right, detail, 12, DIM);
     }
-    fn rail_controls(&self, out: &mut Controls) {
-        let p = &self.social;
-        let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
-        out.push((Button::Exit, Rect::new(10, 10, 46, 46), "home"));
-        for i in 0..self.shell.servers.len() {
-            let y = 72 + 56 * i as i32 - self.shell.server_y;
-            if y >= 66 && y + 46 < h {
-                out.push((Button::Server(i), Rect::new(10, y, 46, 46), ""))
-            }
-        }
-        out.push((
-            if p.conversation.is_some() {
-                Button::Run(Op::Refresh)
-            } else {
-                Button::Friends
-            },
-            Rect::new(78, 10, 228, 38),
-            "users",
-        ));
-        out.push((Button::Find, Rect::new(78, 64, 228, 32), ""));
-        for (i, c) in p.recent().iter().enumerate() {
-            let y = 132 + 46 * i as i32 - p.home.rail_scroll;
-            if y >= 130 && y + 44 <= h - 54 {
-                out.push((
-                    Button::Run(Op::Read(c.id.clone(), None)),
-                    Rect::new(78, y, 228, 44),
-                    "",
-                ))
-            }
-        }
-        if p.conversation.is_none() {
-            out.push((
-                Button::Renew,
-                Rect::new(78, h - 45, 135, 34),
-                tr!("Kopia E2EE", "E2EE backup", "E2EE-Sicherung"),
-            ))
-        }
-        out.push((
-            Button::ExitRail,
-            Rect::new(268, h - 45, 38, 34),
-            "arrowLeft",
-        ));
-    }
     pub(super) fn home_controls(&self, out: &mut Controls) -> bool {
         let p = &self.social;
         if self.rail_only() {
@@ -265,6 +223,9 @@ impl ChatScene {
         let p = &self.social;
         if p.security.is_some() {
             return false;
+        }
+        if let Some(done) = self.paint_rail_button(s, b, r) {
+            return done;
         }
         if matches!(b, Button::Avatar(..)) {
             if p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b) {
@@ -480,26 +441,7 @@ impl ChatScene {
         let h = self.geometry.h.saturating_sub(self.voice_inset());
         let right = self.geometry.w as i32;
         if self.side_width() > 0 || self.rail_only() {
-            s.fill(Rect::new(0, 0, 68, h), CANVAS);
-            s.fill(Rect::new(68, 0, 248, h), PANEL);
-            draw(
-                s,
-                84,
-                108,
-                tr!("OSTATNIE ROZMOWY", "RECENT CHATS", "LETZTE CHATS"),
-                11,
-                DIM,
-            );
-            if p.recent().is_empty() {
-                draw(
-                    s,
-                    84,
-                    144,
-                    tr!("Brak rozmów", "No chats", "Keine Chats"),
-                    13,
-                    DIM,
-                )
-            }
+            self.paint_dm_rail(s);
         }
         if !self.rail_only() {
             self.draw_column(s);
@@ -542,6 +484,7 @@ impl ChatScene {
         let drawer = self.rail_only();
         let floating = self.floating();
         let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
+        let most = self.rail_max_scroll();
         let p = &mut self.social;
         match event {
             Event::Move(x, _) => {
@@ -623,10 +566,8 @@ impl ChatScene {
                         56 * (self.shell.servers.len() as i32 - ((h - 72) / 56).max(1)).max(0),
                     )
                 } else {
-                    p.home.rail_scroll = (p.home.rail_scroll + d.signum() as i32 * 46).clamp(
-                        0,
-                        46 * (p.recent().len() as i32 - ((h - 186) / 46).max(1)).max(0),
-                    )
+                    p.home.rail_scroll =
+                        (p.home.rail_scroll + d.signum() as i32 * rail::ROW_STEP).clamp(0, most)
                 }
                 p.hover = None;
                 return None;
@@ -719,6 +660,7 @@ impl ChatScene {
             b,
             Button::Server(_)
                 | Button::Exit
+                | Button::NewChat
                 | Button::ExitRail
                 | Button::Run(Op::Read(_, None) | Op::Refresh | Op::Remove(_) | Op::Block(_))
         ) && p.conversation.is_some()
@@ -740,7 +682,24 @@ impl ChatScene {
                 p.scroll = 0;
             }
             Button::ExitRail if p.home.drawer => p.home.drawer = false,
-            Button::Exit | Button::ExitRail | Button::Server(_) => {
+            // The lit conversations tile and the header's new conversation
+            // both lead to Friends; the second opens everyone with the
+            // search ready for a name, as on the web.
+            Button::Exit | Button::NewChat => {
+                p.home.drawer = false;
+                p.home.profile = None;
+                p.scroll = 0;
+                if *b == Button::NewChat {
+                    p.home.tab = Tab::All;
+                    p.home.query = Draft::default();
+                } else {
+                    p.home.tab = Tab::Online;
+                }
+                if p.conversation.is_some() {
+                    return false;
+                }
+            }
+            Button::ExitRail | Button::Server(_) => {
                 let unread = p.unread;
                 *p = Panel {
                     unread,
