@@ -471,6 +471,10 @@ pub(super) struct Trust {
     // aside and starts a new one.
     #[serde(skip)]
     damaged: bool,
+    // While it is damaged: the consents to plaintext it still says, by
+    // person, and those given since in this session. Never written.
+    #[serde(skip)]
+    salvaged: BTreeMap<String, bool>,
     version: u8,
     verified: BTreeMap<String, Verified>,
     peers: BTreeMap<String, String>,
@@ -532,10 +536,27 @@ impl Trust {
         };
         let mut trust = read.unwrap_or_else(|| Self {
             damaged: true,
+            salvaged: Self::salvage(&path),
             ..Self::default()
         });
         trust.path = Some(path);
         trust
+    }
+    // The consents to plaintext a damaged file still says, read only to hold
+    // plaintext back: someone it lists without one has none, as on the web
+    // (client.ts 776–785). Read only when the file is JSON within the size
+    // it is read at; nothing in it counts for codes.
+    fn salvage(path: &Path) -> BTreeMap<String, bool> {
+        let file = read_limited(path, TRUST_LIMIT)
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let listed = file.as_ref().and_then(|f| f["verified"].as_object());
+        let Some(listed) = listed.filter(|l| l.len() <= PEOPLE) else {
+            return BTreeMap::new();
+        };
+        (listed.iter())
+            .filter(|(peer, v)| http::valid_id(peer) && v.is_object())
+            .map(|(peer, v)| (peer.clone(), v["plaintextAllowed"] == true))
+            .collect()
     }
     fn valid(&self) -> bool {
         self.version == 1
@@ -625,6 +646,7 @@ impl Trust {
             let path = self.path.as_ref().ok_or(TRUST)?;
             std::fs::rename(path, path.with_extension("trust.damaged")).map_err(|_| TRUST)?;
             self.damaged = false;
+            self.salvaged.clear();
         }
         self.record(peer, Some(code))
     }
@@ -699,8 +721,9 @@ impl Trust {
     /// As the web's plaintextAllowed (client.ts 776–785): plaintext with
     /// someone whose code was compared here needs this device's consent,
     /// which outlives a restart. A conversation bound to someone else never
-    /// has it. While the file is damaged only the consent given in this
-    /// session counts.
+    /// has it. While the file is damaged, a consent it still says, or one
+    /// given since in this session, counts for those it lists, and the
+    /// consent given in this session alone for anyone else.
     pub(super) fn plain_allowed(&self, conversation: &str, peer: &str) -> bool {
         if self
             .peers
@@ -709,12 +732,22 @@ impl Trust {
         {
             return false;
         }
-        self.damaged || self.verified.get(peer).is_none_or(|v| v.plain)
+        if self.damaged {
+            return self.salvaged.get(peer).is_none_or(|plain| *plain);
+        }
+        self.verified.get(peer).is_none_or(|v| v.plain)
     }
 
     /// As the web's setPlaintextAllowed: kept on the person's record, and
     /// nothing for someone never compared here.
     pub(super) fn allow_plain(&mut self, peer: &str, allowed: bool) -> ResultWire<()> {
+        // A damaged file is never written: the consent holds this session.
+        if self.damaged {
+            if let Some(plain) = self.salvaged.get_mut(peer) {
+                *plain = allowed;
+            }
+            return Ok(());
+        }
         let Some(v) = self.verified.get_mut(peer).filter(|v| v.plain != allowed) else {
             return Ok(());
         };

@@ -355,8 +355,11 @@ async fn a_damaged_trust_file_is_kept_and_counts_everyone_as_differing() {
         assert!(trust.damaged());
         assert_eq!(trust.verification("peer-1").unwrap().code, None);
         assert!(trust.changed("peer-1", &code('1')) && !trust.may_read("peer-1", &code('1')));
-        // Plaintext falls back to the consent given in this session.
-        assert!(trust.plain_allowed("conversation-1", "peer-1"));
+        // A person it still lists has no consent to plaintext; with anyone
+        // else plaintext falls back to the consent given in this session.
+        let listed = body.contains("\"verified\":{\"peer-1\"");
+        assert_eq!(trust.plain_allowed("conversation-1", "peer-1"), !listed);
+        assert!(trust.plain_allowed("conversation-1", "peer-2"));
         // Nothing is written over it.
         assert_eq!(trust.bind("conversation-1", "peer-1"), Ok(true));
         assert_eq!(trust.differ("peer-1"), Err(TRUST));
@@ -375,6 +378,37 @@ async fn a_damaged_trust_file_is_kept_and_counts_everyone_as_differing() {
         assert!(!second.trust.changed("peer-1", &code('1')));
         assert!(second.trust.verification("peer-2").is_none());
     }
+}
+
+#[tokio::test]
+async fn consents_a_damaged_file_still_says_hold_plaintext_back() {
+    // As the web reads plaintextAllowed (client.ts 776–785), from what of
+    // the file still reads; nothing of it is written or counts for codes.
+    let dir = Dir::new();
+    let store = Arc::new(Memory::default());
+    let path = dir.0.join(format!("{}.trust", item(ORIGIN, USER)));
+    let record =
+        |plain: bool| json!({"code":"12345","previous":[],"at":"now","plaintextAllowed":plain});
+    let body =
+        json!({"version":1,"verified":{"peer-1":record(false),"peer-2":record(true)}}).to_string();
+    store_file(&path, body.as_bytes()).unwrap();
+    let mut vault = Vault::new(locker(&store, &dir).await);
+    let trust = &vault.locker.trust;
+    assert!(trust.damaged() && trust.changed("peer-2", &code('1')));
+    assert!(!vault.plain_for("conversation-1", "peer-1"));
+    assert!(vault.plain_for("conversation-2", "peer-2"));
+    assert!(vault.plain_for("conversation-3", "peer-3"));
+    // Consent given here holds for this session only.
+    vault.allow_plain("conversation-1", "peer-1", true).unwrap();
+    assert!(vault.plain_for("conversation-1", "peer-1"));
+    // Keys read with encryption on take it back, as for a kept consent.
+    let on = json!({"encryption":{"state":"on"}});
+    vault.keys_read("peer-2", &on).unwrap();
+    assert!(!vault.plain_for("conversation-2", "peer-2"));
+    assert_eq!(std::fs::read(&path).unwrap(), body.as_bytes());
+    let vault = Vault::new(locker(&store, &dir).await);
+    assert!(!vault.plain_for("conversation-1", "peer-1"));
+    assert!(vault.plain_for("conversation-2", "peer-2"));
 }
 
 #[tokio::test]
