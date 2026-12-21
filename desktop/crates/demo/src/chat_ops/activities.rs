@@ -3,7 +3,7 @@
 //! declared native kinds run here; every other package says why not.
 use super::*;
 use stellarr_client::chat_ops::activities::{
-    Content, Entry, Handle, Input, Library, Presence, Request, State, Support, View,
+    Content, Entry, Handle, Input, Library, Move, Presence, Request, State, Support, View,
 };
 use stellarr_client::live::Target;
 use stellarr_ui::icons::draw as icon;

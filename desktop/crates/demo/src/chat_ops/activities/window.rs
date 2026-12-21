@@ -758,9 +758,9 @@ impl ChatScene {
                     if i > 0 {
                         return;
                     }
-                    Input::Restart(b.revision)
+                    Input::Quiz(Move::Restart(b.revision))
                 } else if i < b.choices.len() {
-                    Input::Answer(b.revision, i)
+                    Input::Quiz(Move::Answer(b.revision, i))
                 } else {
                     return;
                 };

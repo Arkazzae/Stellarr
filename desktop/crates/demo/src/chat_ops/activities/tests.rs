@@ -1,6 +1,6 @@
 use super::*;
 use stellarr_client::chat_ops::activities::{
-    Author, Board, FINISHED, LEFT, Live, Owner, STOPPED, TAKEN,
+    Author, Board, FINISHED, LEFT, Live, Owner, Phase, STOPPED, TAKEN,
 };
 use stellarr_client::live::{Changes, Page, Read};
 
@@ -99,6 +99,7 @@ fn state(presence: Presence, board: Board) -> Box<State> {
     Box::new(State {
         presence,
         content: Content::Quiz(board),
+        phase: Phase::Ready,
     })
 }
 fn playing() -> Box<State> {
@@ -372,7 +373,7 @@ fn your_own_activity_moves_between_window_room_full_screen_and_background() {
     assert_eq!((frame.x, frame.y), (8, 8));
     let choice = session_target(&c, window::Target::Choice(2)).unwrap();
     click(&mut c, choice);
-    assert!(matches!(rx.try_recv(), Ok(Input::Answer(3, 2))));
+    assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 2)))));
     // Until the room answers, another press does nothing.
     click(&mut c, choice);
     assert!(rx.try_recv().is_err());
@@ -529,7 +530,7 @@ fn the_quiz_restarts_and_answers_from_the_keyboard() {
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     c.event(Event::Text("2".into()), 0);
-    assert!(matches!(rx.try_recv(), Ok(Input::Answer(3, 1))));
+    assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
     let done = state(
         people(),
         Board {
@@ -547,7 +548,7 @@ fn the_quiz_restarts_and_answers_from_the_keyboard() {
     shot(&c, "room-finished-680");
     c.event(Event::Tab { reverse: false }, 0);
     c.event(Event::Key(Key::Enter), 0);
-    assert!(matches!(rx.try_recv(), Ok(Input::Restart(9))));
+    assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Restart(9)))));
 }
 
 #[test]
@@ -576,7 +577,7 @@ fn surfaces_over_the_activity_take_the_input_first() {
     assert!(rx.try_recv().is_err());
     c.shell.media_open = false;
     c.event(Event::Text("2".into()), 0);
-    assert!(matches!(rx.try_recv(), Ok(Input::Answer(3, 1))));
+    assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
     // The social screen replaces even a full-screen activity, which then
     // neither shows nor takes keys until it closes.
     c.activity.session.as_mut().unwrap().mode = Mode::Full;

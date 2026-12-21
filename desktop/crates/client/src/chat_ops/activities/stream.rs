@@ -90,6 +90,7 @@ async fn activity_room_subscription_wakes_only_its_own_reader() {
             me: "local".into(),
         },
         lease: json!({"access":"fixture","install":"quiz"}),
+        launch: Value::Null,
         frame: "frame-1".into(),
         personal: true,
         push: true,

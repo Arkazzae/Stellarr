@@ -4,10 +4,11 @@ use super::*;
 use crate::Event;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+#[cfg(test)]
+mod probe;
 mod quiz;
 mod stream;
-pub use quiz::Board;
-use quiz::Quiz;
+pub use quiz::{Board, Move};
 
 const UNSUPPORTED: &str = "Ta wersja aktywności nie obsługuje natywnego quizu.";
 const ENDED: &str = "Sesja wygasła lub utracono dostęp do aktywności.";
@@ -24,8 +25,9 @@ const UNCONFIRMED: &str = "Nie potwierdzono wyjścia. Sesja wygaśnie.";
 /// A lost connection keeps the seat this long, under the server's 60 s lease.
 /// Tests wait a few seconds instead.
 const GRACE: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 45 });
-/// Kinds this client renders without a browser. See desktop/docs/activities.md.
-const KINDS: [&str; 1] = ["quiz-v1"];
+/// How often the channel list renews the lease, as the web client does. The
+/// server drops a seat after 60 s without one.
+const RENEW: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -95,15 +97,13 @@ impl Entry {
         let Some(kind) = self.kind() else {
             return Support::Invalid;
         };
-        if !KINDS.contains(&kind) {
+        let Some(fits) = Kind::rules(kind) else {
             return Support::Unknown;
-        }
+        };
+        // A native kind runs no page, so it asks for no device or host.
         if !self.permissions.is_empty()
-            || !self
-                .categories
-                .as_ref()
-                .is_some_and(|c| c.iter().any(|k| k == "quiz"))
             || uuid::Uuid::parse_str(&self.install).is_err()
+            || !fits(self)
         {
             return Support::Invalid;
         }
@@ -240,21 +240,38 @@ impl Presence {
         }
     }
 }
-/// What one kind of activity shows. A rendered package frame would be
-/// another kind beside the quiz, under the same presence and bar.
+/// What one kind of activity shows. A package page rendered by the engine
+/// is meant to be another kind beside the quiz, under the same presence,
+/// phase and bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
     Quiz(Board),
+    /// The room task's stand-in kind in tests: a counter.
+    #[cfg(test)]
+    Probe(u64),
+}
+/// Whether the content can be used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Ready,
+    /// Loading again after a reload; the seat stays.
+    Loading,
+    /// The content could not load. The seat stays until a reload or a leave.
+    Failed(&'static str),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
     pub presence: Presence,
     pub content: Content,
+    pub phase: Phase,
 }
 impl State {
     pub fn quiz(&self) -> Option<&Board> {
         match &self.content {
             Content::Quiz(b) => Some(b),
+            #[cfg(test)]
+            Content::Probe(_) => None,
         }
     }
 }
@@ -269,8 +286,12 @@ pub enum View {
 }
 #[derive(Debug)]
 pub enum Input {
-    Answer(u64, usize),
-    Restart(u64),
+    /// A move in the quiz; other kinds take their own.
+    Quiz(Move),
+    #[cfg(test)]
+    Probe(u64),
+    /// Load the content again from the start, keeping the seat.
+    Reload,
     Leave,
     End,
     /// Ask the server now who hosts, after a hub hint.
@@ -427,11 +448,12 @@ async fn launch(
         place: place.clone(),
         host,
         lease,
+        launch: Value::Null,
         frame: crate::new_message_id(),
         personal: place == "personal",
         live: None,
     };
-    let (game, state) = match room.open(entry, &launch).await {
+    let (kind, state) = match room.open(entry, launch).await {
         Ok(pair) => pair,
         Err(error) => {
             let _ = room.leave().await;
@@ -449,8 +471,8 @@ async fn launch(
     tokio::spawn(room.run(
         id,
         scope.channel_id.clone(),
-        game,
-        state.clone(),
+        kind,
+        state.presence.clone(),
         receiver,
         updates,
     ));
@@ -462,27 +484,120 @@ struct Room {
     place: String,
     host: Host,
     lease: Value,
+    /// The launch answer: where the package's files are, under the lease.
+    launch: Value,
     frame: String,
     personal: bool,
     /// What the channel list last said runs there.
     live: Option<Live>,
 }
-/// The room task's own copy of the round and what it still owes the server.
+
+/// One kind of content the room runs. The room task keeps the lease, the
+/// host check and who is inside for every kind; a kind loads what it needs,
+/// gives the room its first state, and turns reads into what it shows and
+/// moves into writes. It never sees the lease and never leaves or ends.
+enum Kind {
+    Quiz(quiz::Run),
+    #[cfg(test)]
+    Probe(probe::Probe),
+}
+impl Kind {
+    /// The rule a declared kind adds to the generic ones; None for a kind
+    /// this version does not know. See desktop/docs/activities.md.
+    fn rules(kind: &str) -> Option<fn(&Entry) -> bool> {
+        match kind {
+            "quiz-v1" => Some(quiz::fits),
+            #[cfg(test)]
+            "probe-v1" => Some(probe::fits),
+            _ => None,
+        }
+    }
+    async fn load(room: &Room, kind: &str) -> ResultWire<Self> {
+        match kind {
+            "quiz-v1" => Ok(Self::Quiz(quiz::Run::load(room).await?)),
+            #[cfg(test)]
+            "probe-v1" => Ok(Self::Probe(probe::Probe::default())),
+            _ => Err(UNSUPPORTED),
+        }
+    }
+    /// The state a room starts from when nobody opened it yet.
+    fn initial(&self) -> Value {
+        match self {
+            Self::Quiz(_) => quiz::Run::initial(),
+            #[cfg(test)]
+            Self::Probe(_) => probe::Probe::initial(),
+        }
+    }
+    /// The room opened: what the kind shows first.
+    async fn opened(&mut self, room: &Room, opened: &Value) -> ResultWire<()> {
+        match self {
+            Self::Quiz(q) => q.opened(room, opened).await,
+            #[cfg(test)]
+            Self::Probe(p) => p.read(opened).map(|_| ()),
+        }
+    }
+    fn content(&self) -> Content {
+        match self {
+            Self::Quiz(q) => Content::Quiz(q.board.clone()),
+            #[cfg(test)]
+            Self::Probe(p) => Content::Probe(p.count),
+        }
+    }
+    /// A move made in the content; a warning when it no longer applies.
+    /// Input for another kind is ignored.
+    fn play(&mut self, input: Input) -> Option<&'static str> {
+        match (self, input) {
+            (Self::Quiz(q), Input::Quiz(m)) => q.play(m),
+            #[cfg(test)]
+            (Self::Probe(p), Input::Probe(n)) => p.play(n),
+            _ => None,
+        }
+    }
+    /// Sends what the kind still owes the room; a warning when it lost.
+    async fn flush(&mut self, room: &Room) -> ResultWire<Option<&'static str>> {
+        match self {
+            Self::Quiz(q) => q.flush(room).await,
+            #[cfg(test)]
+            Self::Probe(p) => p.flush(room).await,
+        }
+    }
+    /// A read of the room: whether what it shows changed, and a warning.
+    async fn read(
+        &mut self,
+        room: &Room,
+        read: &Value,
+    ) -> ResultWire<(bool, Option<&'static str>)> {
+        match self {
+            Self::Quiz(q) => q.read(room, read).await,
+            #[cfg(test)]
+            Self::Probe(p) => p.read(read).map(|changed| (changed, None)),
+        }
+    }
+    /// Loads the kind again from the start; the room and its state stay.
+    async fn reload(&mut self, room: &Room) -> ResultWire<()> {
+        match self {
+            Self::Quiz(q) => q.reload(room).await,
+            #[cfg(test)]
+            Self::Probe(_) => Ok(()),
+        }
+    }
+}
+
+/// The room task's own view of the seat, the same for every kind.
 struct Round {
-    board: Board,
     presence: Presence,
-    sequence: u64,
-    checks: u32,
-    /// A write whose answer was lost; sent again with the same sequence.
-    pending: Option<Value>,
+    phase: Phase,
+    /// When the channel list last renewed the lease.
+    renewed: Instant,
     /// What the channel list last said runs there.
     live: Option<Live>,
 }
 impl Round {
-    fn state(&self) -> State {
+    fn state(&self, kind: &Kind) -> State {
         State {
             presence: self.presence.clone(),
-            content: Content::Quiz(self.board.clone()),
+            content: kind.content(),
+            phase: self.phase,
         }
     }
 }
@@ -503,55 +618,48 @@ impl Room {
             .await
             .map(|_| ())
     }
-    async fn open(&mut self, entry: &Entry, launch: &Value) -> ResultWire<(Quiz, State)> {
+    async fn open(&mut self, entry: &Entry, launch: Value) -> ResultWire<(Kind, State)> {
         if launch["install"] != entry.install
             || launch["permissions"] != json!([])
             || launch["embedHosts"] != json!([])
         {
             return Err(UNSUPPORTED);
         }
+        self.launch = launch;
         let listed = self.host.list(Some(&self.lease)).await?;
         if !listed.activities.iter().any(|e| e.running && e.same(entry)) {
             return Err(CHANGED);
         }
         self.live = listed.live;
-        let quiz = Quiz::load(self, launch, &entry.install).await?;
+        let mut kind = Kind::load(self, entry.kind().unwrap_or_default()).await?;
         let opened = self
-            .act(json!({"op":"open","initialState":{"answers":[]}}))
+            .act(json!({"op":"open","initialState":kind.initial()}))
             .await?;
-        if opened["authority"] != "shared" || opened["me"]["id"] != self.host.me {
+        if opened["me"]["id"] != self.host.me {
             return Err(UNSUPPORTED);
         }
         self.push = opened["roomHub"] == true;
-        let board = quiz.board(&opened, self.best().await?)?;
+        kind.opened(self, &opened).await?;
         let mut presence = Presence::from_room(&opened)?;
         presence.summarize(self.live.as_ref(), &self.host.me, self.personal);
         if self.live.is_none() && !self.personal {
-            presence.host = launch["host"] == self.host.me;
+            presence.host = self.launch["host"] == self.host.me;
         }
-        let content = Content::Quiz(board);
-        Ok((quiz, State { presence, content }))
+        let content = kind.content();
+        let phase = Phase::Ready;
+        Ok((
+            kind,
+            State {
+                presence,
+                content,
+                phase,
+            },
+        ))
     }
-    async fn best(&self) -> ResultWire<usize> {
-        let save = self.act(json!({"op":"loadProgress"})).await?;
-        best_score(&save)
-    }
-    async fn save(&self, score: usize) -> ResultWire<usize> {
-        let save = self.act(json!({"op":"loadProgress"})).await?;
-        let best = best_score(&save)?;
-        if score <= best {
-            return Ok(best);
-        }
-        self.act(
-            json!({"op":"saveProgress","expected":save["revision"],"data":{"quizBest":score}}),
-        )
-        .await?;
-        Ok(score)
-    }
-    /// One pass: a command, a host check now and then, and a read.
+    /// One pass: a command, the lease now and then, and a read.
     async fn cycle(
         &self,
-        quiz: &Quiz,
+        kind: &mut Kind,
         round: &mut Round,
         cmd: Option<Input>,
         warning: &mut Option<&'static str>,
@@ -571,47 +679,32 @@ impl Room {
                     Err(e) => return Err(e),
                 }
             }
-            Some(command @ (Input::Answer(..) | Input::Restart(_))) if round.pending.is_none() => {
-                round.sequence += 1;
-                match round.board.apply(command) {
-                    Some(answers) => {
-                        round.pending = Some(json!({
-                            "op": "write", "sequence": round.sequence,
-                            "expected": round.board.revision, "patch": {"answers": answers}
-                        }))
-                    }
-                    None => *warning = Some("Pytanie już się zmieniło."),
-                }
-            }
-            _ => {}
+            Some(other) => *warning = kind.play(other),
+            None => {}
         }
-        if let Some(action) = round.pending.clone() {
-            let written = self.act(action).await?;
-            round.pending = None;
-            if written["conflict"] == true {
-                *warning = Some("Ktoś odpowiedział wcześniej.");
-            }
+        if let Some(lost) = kind.flush(self).await? {
+            *warning = Some(lost);
         }
-        round.checks += 1;
-        if !self.personal && (round.checks >= 4 || check) {
-            round.checks = 0;
-            round.live = self.host.list(Some(&self.lease)).await?.live;
+        // The list renews the lease for any kind, the way the web client
+        // keeps a page alive that never reads its room.
+        if check || round.renewed.elapsed() >= RENEW {
+            round.renewed = Instant::now();
+            let live = self.host.list(Some(&self.lease)).await?.live;
+            if !self.personal {
+                round.live = live;
+            }
         }
         let read = self.act(json!({"op":"read"})).await?;
-        let mut next = quiz.board(&read, round.board.best)?;
+        let (shown, note) = kind.read(self, &read).await?;
+        if note.is_some() {
+            *warning = note;
+        }
         let mut presence = Presence::from_room(&read)?;
         presence.summarize(round.live.as_ref(), &self.host.me, self.personal);
         if round.live.is_none() && !self.personal {
             presence.host = round.presence.host;
         }
-        if next.finished() && next.revision != round.board.revision {
-            match self.save(next.score).await {
-                Ok(best) => next.best = best,
-                Err(_) => *warning = Some("Nie zapisano rekordu."),
-            }
-        }
-        let changed = round.board != next || round.presence != presence;
-        round.board = next;
+        let changed = shown || round.presence != presence;
         round.presence = presence;
         Ok(Pass::Read(changed))
     }
@@ -648,8 +741,8 @@ impl Room {
         mut self,
         id: String,
         channel: String,
-        quiz: Quiz,
-        state: State,
+        mut kind: Kind,
+        presence: Presence,
         mut input: mpsc::Receiver<Input>,
         updates: mpsc::Sender<Event>,
     ) {
@@ -659,13 +752,10 @@ impl Room {
                 ResultView::Activity(Box::new(view)),
             ))
         };
-        let Content::Quiz(board) = state.content;
         let mut round = Round {
-            board,
-            presence: state.presence,
-            sequence: 0,
-            checks: 0,
-            pending: None,
+            presence,
+            phase: Phase::Ready,
+            renewed: Instant::now(),
             live: self.live.take(),
         };
         let mut lost: Option<Instant> = None;
@@ -673,7 +763,7 @@ impl Room {
         let subscription = self.watch(wake);
         tokio::pin!(subscription);
         let (reason, leave) = loop {
-            let cmd = tokio::select! {
+            let mut cmd = tokio::select! {
                 _ = updates.closed() => break (ENDED, true),
                 _ = &mut subscription => break (ENDED, true),
                 Some(()) = updates_ready.recv() => None,
@@ -683,16 +773,33 @@ impl Room {
                 },
                 _ = tokio::time::sleep(Duration::from_secs(2)) => None,
             };
+            let mut reloaded = false;
+            if matches!(cmd, Some(Input::Reload)) {
+                cmd = None;
+                reloaded = true;
+                round.phase = Phase::Loading;
+                if send(View::Update(id.clone(), Box::new(round.state(&kind))))
+                    .await
+                    .is_err()
+                {
+                    break (ENDED, true);
+                }
+                // A content that cannot load says why; the seat stays.
+                round.phase = match kind.reload(&self).await {
+                    Ok(()) => Phase::Ready,
+                    Err(e) => Phase::Failed(e),
+                };
+            }
             let mut warning = None;
-            match self.cycle(&quiz, &mut round, cmd, &mut warning).await {
+            match self.cycle(&mut kind, &mut round, cmd, &mut warning).await {
                 Ok(Pass::Ended) => {
                     let _ = send(View::Closed(id, FINISHED)).await;
                     return;
                 }
                 Ok(Pass::Read(changed)) => {
                     let resumed = lost.take().is_some();
-                    if changed || resumed || warning.is_some() {
-                        let mut shown = round.state();
+                    if changed || resumed || reloaded || warning.is_some() {
+                        let mut shown = round.state(&kind);
                         shown.presence.warning = warning;
                         if send(View::Update(id.clone(), Box::new(shown)))
                             .await
@@ -708,9 +815,9 @@ impl Room {
                     if since.elapsed() >= GRACE {
                         break (LOST, false);
                     }
-                    if !round.presence.offline {
+                    if reloaded || !round.presence.offline {
                         round.presence.offline = true;
-                        if send(View::Update(id.clone(), Box::new(round.state())))
+                        if send(View::Update(id.clone(), Box::new(round.state(&kind))))
                             .await
                             .is_err()
                         {
@@ -736,22 +843,6 @@ impl Room {
 /// Failures that a working connection may undo within the lease.
 fn transient(error: &str) -> bool {
     error == NETWORK || error == "Zbyt wiele żądań. Spróbuj ponownie później."
-}
-fn best_score(save: &Value) -> ResultWire<usize> {
-    if save["revision"].as_u64().is_none() {
-        return Err(INVALID);
-    }
-    if save["data"].is_null() {
-        return Ok(0);
-    }
-    if save["data"].as_object().is_none_or(|o| o.len() != 1) {
-        return Err(UNSUPPORTED);
-    }
-    save["data"]["quizBest"]
-        .as_u64()
-        .filter(|v| *v <= 64)
-        .map(|v| v as usize)
-        .ok_or(UNSUPPORTED)
 }
 
 #[cfg(test)]

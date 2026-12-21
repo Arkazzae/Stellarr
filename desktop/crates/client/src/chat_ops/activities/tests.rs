@@ -146,7 +146,7 @@ async fn real_activity() {
     assert_eq!(state.presence.players, ["Owner"]);
     let mut board = quiz(&state);
     for answer in [1, 0, 2, 1, 0] {
-        assert!(handle.submit(Input::Answer(board.revision, answer)));
+        assert!(handle.submit(Input::Quiz(Move::Answer(board.revision, answer))));
         let next = quiz(&state_of(event(&mut rx).await));
         assert_eq!(next.revision, board.revision + 1);
         board = next;
@@ -170,7 +170,7 @@ async fn real_activity() {
     let board = quiz(&state);
     let closed = until(&mut rx, |v| matches!(v, View::Closed(..))).await;
     assert!(matches!(closed, View::Closed(ref id, TAKEN) if *id == first.id));
-    assert!(second.submit(Input::Answer(board.revision, 1)));
+    assert!(second.submit(Input::Quiz(Move::Answer(board.revision, 1))));
     let next = quiz(&state_of(
         until(
             &mut rx,
@@ -221,8 +221,9 @@ async fn real_activity() {
     assert!(library.activities.iter().all(|e| !e.running));
 }
 
-/// A room server in miniature: one quiz, a channel list whose host the test
-/// changes, and a switch that drops every request as a lost connection would.
+/// A room server in miniature: one activity of the declared kind, a channel
+/// list whose host the test changes, and a switch that drops every request
+/// as a lost connection would.
 mod scripted {
     use super::*;
     use std::sync::{Arc, Mutex};
@@ -230,16 +231,26 @@ mod scripted {
     #[derive(Default)]
     pub(super) struct Script {
         pub(super) paths: Vec<String>,
+        /// Room operations in the order they came.
+        pub(super) ops: Vec<String>,
+        /// Lists that carried a lease, which renews it.
+        pub(super) renewals: usize,
         pub(super) host: String,
         pub(super) inside: Vec<String>,
-        pub(super) answers: Vec<usize>,
+        /// The shared state; null until somebody opens the room.
+        pub(super) state: Value,
         pub(super) revision: u64,
         pub(super) down: bool,
-        pub(super) declared: bool,
+        /// The listed description, with its declaration.
+        pub(super) description: String,
         /// The room no longer takes this seat's lease.
         pub(super) gone: bool,
+        /// The quiz file no longer loads.
+        pub(super) broken: bool,
     }
     pub(super) const INSTALL: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
+    pub(super) const QUIZ: &str = "[native:quiz-v1] Quiz.";
+    pub(super) const PROBE: &str = "[native:probe-v1] Licznik.";
     pub(super) fn entry(description: &str) -> Value {
         json!({"install":INSTALL,"name":"Orbita","version":"1.0.0","description":description,
             "running":false,"supported":true,"devices":null,"seats":8,"minPlayers":1,
@@ -258,13 +269,10 @@ mod scripted {
                     .collect::<Vec<_>>()
             )
         };
-        let room = |s: &Script| json!({"changes":[{"revision":s.revision,"state":{"answers":s.answers}}],"participants":people()});
+        let room = |s: &Script| json!({"changes":[{"revision":s.revision,"state":s.state}],"participants":people()});
         if path.ends_with("/list") {
-            let mut e = entry(if script.declared {
-                "[native:quiz-v1] Quiz."
-            } else {
-                "Quiz."
-            });
+            script.renewals += usize::from(!body["lease"].is_null());
+            let mut e = entry(&script.description);
             e["running"] = json!(!script.inside.is_empty());
             let live = (!script.inside.is_empty()).then(|| json!({"install":INSTALL,"name":"Orbita","host":script.host,"participants":script.inside,"seats":8}));
             return (
@@ -287,18 +295,34 @@ mod scripted {
             );
         }
         if path.ends_with("/quiz.json") {
-            return (200, quiz.to_string());
+            return if script.broken {
+                (404, "{}".into())
+            } else {
+                (200, quiz.to_string())
+            };
         }
         if path.ends_with("/leave") {
             script.inside.retain(|id| id != "me");
+            return (200, json!({"ok":true}).to_string());
+        }
+        if path.ends_with("/end") {
+            if script.host != "me" {
+                return (403, json!({"code":"not-host"}).to_string());
+            }
+            script.inside.clear();
             return (200, json!({"ok":true}).to_string());
         }
         if script.gone {
             return (410, "{}".into());
         }
         let action = &body["action"];
-        let value = match action["op"].as_str().unwrap_or_default() {
+        let op = action["op"].as_str().unwrap_or_default();
+        script.ops.push(op.into());
+        let value = match op {
             "open" => {
+                if script.state.is_null() {
+                    script.state = action["initialState"].clone();
+                }
                 let mut v = room(script);
                 v["authority"] = json!("shared");
                 v["me"] = json!({"id":"me"});
@@ -307,8 +331,9 @@ mod scripted {
             }
             "loadProgress" => json!({"revision":0,"data":null}),
             "write" if action["expected"] == script.revision => {
-                script.answers =
-                    serde_json::from_value(action["patch"]["answers"].clone()).unwrap();
+                for (k, v) in action["patch"].as_object().unwrap() {
+                    script.state[k] = v.clone();
+                }
                 script.revision += 1;
                 json!({"conflict":false})
             }
@@ -454,30 +479,51 @@ async fn undeclared_packages_are_refused_before_any_request() {
     );
 }
 
-#[tokio::test]
-async fn host_leaving_mid_round_and_a_dropped_connection_keep_the_seat() {
-    use std::sync::{Arc, Mutex};
-    let script = Arc::new(Mutex::new(scripted::Script {
-        host: "host".into(),
-        inside: vec!["host".into(), "next".into()],
-        declared: true,
-        ..Default::default()
-    }));
+/// Launches the scripted activity at a place, declared as `description`.
+async fn play(
+    script: &std::sync::Arc<std::sync::Mutex<scripted::Script>>,
+    place: &str,
+    description: &str,
+) -> (Handle, State, mpsc::Receiver<Event>) {
+    script.lock().unwrap().description = description.into();
     let (api, scope) = scripted::api(scripted::start(script.clone()).await);
-    let place = "7d0e8c6a-2b1f-4e3d-9c5b-6a7f8e9d0c1b".to_string();
-    let (tx, mut rx) = mpsc::channel(4);
-    let entry: Entry = serde_json::from_value(scripted::entry("[native:quiz-v1] Quiz.")).unwrap();
-    let launch = Request::Launch(place.clone(), Box::new(entry));
+    let (tx, rx) = mpsc::channel(4);
+    let entry: Entry = serde_json::from_value(scripted::entry(description)).unwrap();
+    let launch = Request::Launch(place.into(), Box::new(entry));
     let View::Playing(_, handle, state) = execute(&api, &scope, launch, tx).await.unwrap() else {
         panic!("not playing")
     };
+    (handle, *state, rx)
+}
+fn shared(script: scripted::Script) -> std::sync::Arc<std::sync::Mutex<scripted::Script>> {
+    std::sync::Arc::new(std::sync::Mutex::new(script))
+}
+const PLACE: &str = "7d0e8c6a-2b1f-4e3d-9c5b-6a7f8e9d0c1b";
+fn count(state: &State) -> u64 {
+    match state.content {
+        Content::Probe(n) => n,
+        _ => panic!("not the probe"),
+    }
+}
+fn update(wanted: fn(&State) -> bool) -> impl Fn(&View) -> bool {
+    move |v: &View| matches!(v, View::Update(_, s) if wanted(s))
+}
+
+/// The host rule, a dropped connection and the room's moves, run against
+/// the stand-in kind: the room task needs no quiz file and no progress.
+#[tokio::test]
+async fn host_leaving_mid_round_and_a_dropped_connection_keep_the_seat() {
+    let script = shared(scripted::Script {
+        host: "host".into(),
+        inside: vec!["host".into(), "next".into()],
+        ..Default::default()
+    });
+    let (handle, state, mut rx) = play(&script, PLACE, scripted::PROBE).await;
     let seen = &state.presence;
     assert!(!seen.host);
     assert_eq!((seen.host_name.as_str(), seen.inside), ("Osoba host", 3));
-    assert!(handle.submit(Input::Answer(quiz(&state).revision, 1)));
-    let update =
-        |wanted: fn(&State) -> bool| move |v: &View| matches!(v, View::Update(_, s) if wanted(s));
-    let state = state_of(until(&mut rx, update(|s| quiz(s).answers == [1])).await);
+    assert!(handle.submit(Input::Probe(1)));
+    let state = state_of(until(&mut rx, update(|s| count(s) == 1)).await);
     assert_eq!(state.presence.inside, 3);
     // The host leaves mid-round: the one inside longest after them hosts.
     {
@@ -488,6 +534,10 @@ async fn host_leaving_mid_round_and_a_dropped_connection_keep_the_seat() {
     assert!(handle.submit(Input::Check));
     let seen = state_of(until(&mut rx, update(|s| s.presence.inside == 2)).await).presence;
     assert_eq!((seen.host, seen.host_name.as_str()), (false, "Osoba next"));
+    // Ending is the host's: the server says so and nothing ends.
+    assert!(handle.submit(Input::End));
+    let seen = state_of(until(&mut rx, update(|s| s.presence.warning.is_some())).await);
+    assert_eq!(seen.presence.warning, Some(NOT_HOST));
     {
         let mut s = script.lock().unwrap();
         s.inside.retain(|id| id != "next");
@@ -497,42 +547,42 @@ async fn host_leaving_mid_round_and_a_dropped_connection_keep_the_seat() {
     let state = state_of(until(&mut rx, update(|s| s.presence.host)).await);
     let seen = &state.presence;
     assert!(!seen.others && seen.successor.is_empty() && seen.host_name.is_empty());
-    assert_eq!((quiz(&state).answers, seen.inside), (vec![1], 1));
+    assert_eq!((count(&state), seen.inside), (1, 1));
     // A dropped connection: the seat waits, then the round goes on.
     script.lock().unwrap().down = true;
     state_of(until(&mut rx, update(|s| s.presence.offline)).await);
     script.lock().unwrap().down = false;
-    let state = state_of(until(&mut rx, update(|s| !s.presence.offline)).await);
-    assert!(handle.submit(Input::Answer(quiz(&state).revision, 0)));
-    state_of(until(&mut rx, update(|s| quiz(s).answers == [1, 0])).await);
-    drop(handle);
+    state_of(until(&mut rx, update(|s| !s.presence.offline)).await);
+    assert!(handle.submit(Input::Probe(2)));
+    state_of(until(&mut rx, update(|s| count(s) == 2)).await);
+    {
+        let s = script.lock().unwrap();
+        assert!(
+            !s.paths
+                .iter()
+                .any(|p| p.contains("/files/") || p.ends_with(".json"))
+        );
+        assert!(!s.ops.iter().any(|op| op.contains("Progress")));
+    }
+    // The host ends it for everyone.
+    assert!(handle.submit(Input::End));
     assert!(matches!(
         until(&mut rx, |v| matches!(v, View::Closed(..))).await,
-        View::Closed(_, LEFT)
+        View::Closed(_, FINISHED)
     ));
-    assert!(!script.lock().unwrap().inside.contains(&"me".to_string()));
 }
 
 #[tokio::test]
 async fn a_closed_room_says_why_and_a_long_outage_gives_up_the_seat() {
-    use std::sync::{Arc, Mutex};
-    let script = Arc::new(Mutex::new(scripted::Script {
+    let script = shared(scripted::Script {
         host: "host".into(),
         inside: vec!["host".into()],
-        declared: true,
         ..Default::default()
-    }));
-    let (api, scope) = scripted::api(scripted::start(script.clone()).await);
-    let place = "7d0e8c6a-2b1f-4e3d-9c5b-6a7f8e9d0c1b".to_string();
-    let entry: Entry = serde_json::from_value(scripted::entry("[native:quiz-v1] Quiz.")).unwrap();
-    let launch = || Request::Launch(place.clone(), Box::new(entry.clone()));
+    });
     let closed = |v: &View| matches!(v, View::Closed(..));
     // The room refuses the lease while the channel still lists you inside:
     // another device holds the seat, and this one must not leave it.
-    let (tx, mut rx) = mpsc::channel(4);
-    let View::Playing(_, handle, _) = execute(&api, &scope, launch(), tx).await.unwrap() else {
-        panic!("not playing")
-    };
+    let (handle, _, mut rx) = play(&script, PLACE, scripted::PROBE).await;
     script.lock().unwrap().gone = true;
     assert!(handle.submit(Input::Check));
     assert!(matches!(
@@ -550,10 +600,7 @@ async fn a_closed_room_says_why_and_a_long_outage_gives_up_the_seat() {
     drop(handle);
     // Nobody inside any more: the activity was ended.
     script.lock().unwrap().gone = false;
-    let (tx, mut rx) = mpsc::channel(4);
-    let View::Playing(_, handle, _) = execute(&api, &scope, launch(), tx).await.unwrap() else {
-        panic!("not playing")
-    };
+    let (handle, _, mut rx) = play(&script, PLACE, scripted::PROBE).await;
     {
         let mut s = script.lock().unwrap();
         s.gone = true;
@@ -571,10 +618,7 @@ async fn a_closed_room_says_why_and_a_long_outage_gives_up_the_seat() {
         s.gone = false;
         s.inside = vec!["host".into()];
     }
-    let (tx, mut rx) = mpsc::channel(4);
-    let View::Playing(_, handle, _) = execute(&api, &scope, launch(), tx).await.unwrap() else {
-        panic!("not playing")
-    };
+    let (handle, _, mut rx) = play(&script, PLACE, scripted::PROBE).await;
     script.lock().unwrap().down = true;
     let started = Instant::now();
     assert!(matches!(
@@ -583,4 +627,54 @@ async fn a_closed_room_says_why_and_a_long_outage_gives_up_the_seat() {
     ));
     assert!(started.elapsed() >= GRACE);
     drop(handle);
+}
+
+/// Your own activity keeps its seat through the list, as a voice one does.
+#[tokio::test]
+async fn the_list_renews_the_lease_of_your_own_activity_too() {
+    let script = shared(scripted::Script::default());
+    let (handle, _, _rx) = play(&script, "personal", scripted::PROBE).await;
+    let opened = script.lock().unwrap().renewals;
+    tokio::time::sleep(RENEW * 3 + Duration::from_secs(1)).await;
+    assert!(script.lock().unwrap().renewals >= opened + 2);
+    drop(handle);
+}
+
+/// A reload loads the quiz file again. When it cannot, the content says why
+/// and the seat stays until the next reload works.
+#[tokio::test]
+async fn a_reload_that_fails_keeps_the_seat() {
+    let script = shared(scripted::Script::default());
+    let (handle, state, mut rx) = play(&script, "personal", scripted::QUIZ).await;
+    let board = quiz(&state);
+    assert!(handle.submit(Input::Quiz(Move::Answer(board.revision, 1))));
+    state_of(
+        until(
+            &mut rx,
+            update(|s| s.quiz().is_some_and(|b| b.answers == [1])),
+        )
+        .await,
+    );
+    script.lock().unwrap().broken = true;
+    assert!(handle.submit(Input::Reload));
+    state_of(until(&mut rx, update(|s| s.phase == Phase::Loading)).await);
+    let failed = state_of(until(&mut rx, update(|s| matches!(s.phase, Phase::Failed(_)))).await);
+    assert_eq!(quiz(&failed).answers, [1]);
+    assert!(
+        !script
+            .lock()
+            .unwrap()
+            .paths
+            .iter()
+            .any(|p| p.ends_with("/leave"))
+    );
+    script.lock().unwrap().broken = false;
+    assert!(handle.submit(Input::Reload));
+    let ready = state_of(until(&mut rx, update(|s| s.phase == Phase::Ready)).await);
+    assert_eq!(quiz(&ready).answers, [1]);
+    drop(handle);
+    assert!(matches!(
+        until(&mut rx, |v| matches!(v, View::Closed(..))).await,
+        View::Closed(_, LEFT)
+    ));
 }

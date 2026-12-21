@@ -26,7 +26,7 @@ Prowadzi osoba, która uruchomiła aktywność na kanale. Tylko ona widzi przy *
 
 Quiz wygląda jak przykład Orbita w kliencie WWW: nazwa i wynik, pytanie, przycisk na każdą odpowiedź i lista grających. Odpowiadasz kliknięciem, klawiszem z numerem odpowiedzi albo Tabem i Enterem. Drużyna odpowiada wspólnie. Serwer przyjmuje pierwszą odpowiedź na aktualne pytanie. Po ostatnim pytaniu **Zagraj ponownie** zaczyna rundę od nowa. Po zakończeniu rundy klient próbuje zapisać najlepszy wynik na Twoim koncie. Wynik należy do aktywności i jest wspólny dla obu trybów.
 
-Klient odświeża pokój po zdarzeniu `ActivityRoomUpdate` z bieżącej sesji i co dwie sekundy bez zmian. Zdarzenie `VoiceActivityChanged` sprawdza, kto prowadzi, bez automatycznego dołączania do gry.
+Klient odświeża pokój po zdarzeniu `ActivityRoomUpdate` z bieżącej sesji i co dwie sekundy bez zmian. Co 10 sekund, jak klient WWW, odnawia miejsce listą aktywności, także w trybie dla mnie. Serwer zwalnia miejsce po minucie bez odnowienia. Zdarzenie `VoiceActivityChanged` sprawdza, kto prowadzi, bez automatycznego dołączania do gry.
 
 ## Utrata połączenia i inne urządzenia
 
