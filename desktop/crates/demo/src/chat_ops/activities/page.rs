@@ -18,6 +18,8 @@ mod keys;
 mod pump;
 mod scene;
 mod setup;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use setup::Setup;
 

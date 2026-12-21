@@ -1,0 +1,679 @@
+//! Pages through the app's own session code, with the stand-in helper of
+//! `stellarr_engine::fake` on a thread instead of the engine.
+use super::pump::Shared;
+use super::*;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
+use stellarr_client::chat_ops::activities::{Board, Phase, State, View};
+use stellarr_engine::fake::Mode as Fake;
+
+const VOICE: &str = "6d7c1c38-5a4e-4b8a-9d0e-0c1f2a3b4c5d";
+const PAGE: &str = "7e6d5c4b-3a29-4817-a6b5-c4d3e2f1a0b9";
+const QUIZ: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
+/// How long a test waits for the stand-in, which answers in milliseconds.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A fresh folder for one test, under the temporary folder.
+pub(super) fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("stellarr-page-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A scene whose pages run with `setup`, counting how often a page wakes it.
+pub(super) fn scene(w: u32, h: u32, setup: Option<Setup>) -> (ChatScene, Arc<AtomicUsize>) {
+    let mut c = ChatScene::connected(w, h, "Serwer".into(), "Ja".into(), vec!["ogólny".into()]);
+    c.me_id("me".into());
+    let woken = Arc::new(AtomicUsize::new(0));
+    let count = woken.clone();
+    c.activity.pages = Pages {
+        setup: setup.map(Arc::new),
+        wake: Some(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        })),
+    };
+    (c, woken)
+}
+
+pub(super) fn page(load: u32) -> Page {
+    Page {
+        src: "https://chat.test/_stellarr/activities/launch/key/index.html".into(),
+        origin: "https://chat.test".into(),
+        permissions: vec![],
+        embed_hosts: vec![],
+        load,
+        files: false,
+        gifs: true,
+        giphy: false,
+    }
+}
+
+pub(super) fn playing(page: Page) -> Box<State> {
+    Box::new(State {
+        presence: Presence::default(),
+        content: Content::Page(page),
+        phase: Phase::Ready,
+    })
+}
+
+pub(super) fn deliver(c: &mut ChatScene, view: View) {
+    c.chat_result(7, ResultView::Activity(Box::new(view)))
+}
+
+pub(super) fn target(c: &ChatScene, t: window::Target) -> Option<Rect> {
+    let parts = c.session_parts()?;
+    parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r)
+}
+
+pub(super) fn click(c: &mut ChatScene, r: Rect) {
+    c.event(
+        Event::Move(r.x + r.width as i32 / 2, r.y + r.height as i32 / 2),
+        0,
+    );
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+}
+
+pub(super) fn content(c: &ChatScene) -> Rect {
+    c.session_parts().unwrap().content
+}
+
+pub(super) fn session(c: &ChatScene) -> &Session {
+    c.activity.session.as_ref().unwrap()
+}
+
+/// Draws the scene, and with `STELLARR_ACTIVITY_PPM` set keeps it there.
+pub(super) fn shot(c: &ChatScene, name: &str) -> Surface {
+    let (w, h) = (c.geometry.w, c.geometry.h);
+    let mut s = Surface::new(w, h);
+    c.draw(&mut s);
+    if let Some(dir) = std::env::var_os("STELLARR_ACTIVITY_PPM") {
+        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+        for px in s.pixels().as_chunks::<4>().0 {
+            out.extend_from_slice(&px[..3])
+        }
+        std::fs::write(Path::new(&dir).join(format!("{name}.ppm")), out).unwrap();
+    }
+    s
+}
+
+pub(super) fn pixel(s: &Surface, w: u32, (x, y): (i32, i32)) -> [u8; 3] {
+    let i = 4 * (y as usize * w as usize + x as usize);
+    let p = &s.pixels()[i..i + 3];
+    [p[0], p[1], p[2]]
+}
+
+/// Takes in what the page raised, as the app does when woken, until `done`.
+pub(super) fn until(c: &mut ChatScene, what: &str, done: impl FnMut(&mut ChatScene) -> bool) {
+    until_for(c, what, WAIT, done)
+}
+
+pub(super) fn until_for(
+    c: &mut ChatScene,
+    what: &str,
+    wait: Duration,
+    mut done: impl FnMut(&mut ChatScene) -> bool,
+) {
+    let start = Instant::now();
+    loop {
+        let now = c.activity.clock;
+        c.receive_activity(now);
+        if done(c) {
+            return;
+        }
+        assert!(start.elapsed() < wait, "waited for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+pub(super) fn setup(c: &ChatScene) -> Arc<Setup> {
+    c.activity.pages.setup.clone().unwrap()
+}
+
+/// What the latest start shares with its body.
+pub(super) fn shared(c: &ChatScene) -> Arc<Shared> {
+    setup(c).watch.runs.lock().unwrap().last().unwrap().clone()
+}
+
+/// The picture's colour at a point of it.
+fn picture(c: &ChatScene, (x, y): (u32, u32)) -> [u8; 3] {
+    let shared = shared(c);
+    let p = shared.picture.lock().unwrap();
+    let i = 4 * (y * p.width + x) as usize;
+    [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2]]
+}
+
+/// The stand-in's test pattern at a point: diagonal bands of blue, green
+/// and red, 16 pixels wide.
+fn band((x, y): (u32, u32)) -> [u8; 3] {
+    let mut px = [0, 0, 0];
+    px[2 - ((x + y) / 16 % 3) as usize] = 200;
+    px
+}
+
+const WHITE: [u8; 3] = [255, 255, 255];
+
+/// The page of start `start` was pushed a message with all of `parts`.
+pub(super) fn pushed(watch: &setup::Watch, start: usize, parts: &[&str]) -> bool {
+    let lines = watch.lines(start);
+    lines
+        .iter()
+        .any(|l| l.starts_with("push {") && parts.iter().all(|p| l.contains(p)))
+}
+
+pub(super) fn loaded(c: &mut ChatScene) {
+    until(c, "the page to load", |c| {
+        session(c).state(c.activity.clock).is_none()
+            && setup(c).watch.frames.load(Ordering::SeqCst) > 0
+    });
+}
+
+#[test]
+fn a_box_past_the_budget_gets_a_smaller_picture_at_the_same_page_size() {
+    assert_eq!(picture_size(1280, 720), (1280, 720, 1.0));
+    assert_eq!(picture_size(1920, 1080), (1920, 1080, 1.0));
+    assert_eq!(picture_size(0, 0), (1, 1, 1.0));
+    let (w, h, k) = picture_size(3840, 2160);
+    assert_eq!((w, h), (1920, 1080));
+    assert!((k - 0.5).abs() < 1e-6);
+    for (bw, bh) in [(2560, 1440), (5000, 400), (300, 4000), (2049, 2049)] {
+        let (w, h, k) = picture_size(bw, bh);
+        assert!(w <= setup::MOST && h <= setup::MOST, "{bw}x{bh}");
+        assert!(f64::from(w) * f64::from(h) <= AREA, "{bw}x{bh}");
+        // The page's own box stays what the app gave it.
+        assert!((w as f32 / k - bw as f32).abs() < 1.0, "{bw}x{bh}");
+        assert!((h as f32 / k - bh as f32).abs() <= 1.0 / k, "{bw}x{bh}");
+    }
+}
+
+#[test]
+fn the_engine_is_found_beside_the_app_with_its_pack() {
+    let dir = folder("find");
+    let exe = dir.join("app");
+    std::fs::create_dir_all(exe.join("engine")).unwrap();
+    let lookup = || setup::Lookup {
+        exe: Some(exe.clone()),
+        home: Some(dir.join("home")),
+        ..Default::default()
+    };
+    assert!(Setup::at(lookup()).is_none());
+    let helper = if cfg!(windows) {
+        "stellarr-engine-helper.exe"
+    } else {
+        "stellarr-engine-helper"
+    };
+    std::fs::write(exe.join(helper), b"").unwrap();
+    assert!(Setup::at(lookup()).is_none(), "a pack without its library");
+    let library = if cfg!(windows) {
+        "libcef.dll"
+    } else {
+        "libcef.so"
+    };
+    std::fs::write(exe.join("engine").join(library), b"").unwrap();
+    let found = Setup::at(lookup()).unwrap();
+    // Finding it made nothing; the downloads folder comes with its first use.
+    let downloads = dir.join("home").join("Downloads");
+    assert!(!downloads.exists());
+    assert_eq!(found.downloads(), Some(downloads.as_path()));
+    assert!(downloads.is_dir());
+    // A named pack wins over the one beside the app.
+    let named = setup::Lookup {
+        engine: Some(dir.join("other")),
+        ..lookup()
+    };
+    assert!(Setup::at(named).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_downloads_folder_is_the_one_the_user_named() {
+    let dir = folder("dirs");
+    let home = dir.join("home");
+    let file = dir.join("user-dirs.dirs");
+    let say = |text: &str| std::fs::write(&file, text).unwrap();
+    say(
+        "# made by xdg-user-dirs\nXDG_DESKTOP_DIR=\"$HOME/Pulpit\"\nXDG_DOWNLOAD_DIR=\"$HOME/Pobrane\"\n",
+    );
+    assert_eq!(setup::user_dirs(&file, &home), Some(home.join("Pobrane")));
+    say("XDG_DOWNLOAD_DIR=\"/data/in\"\n");
+    assert_eq!(
+        setup::user_dirs(&file, &home),
+        Some(PathBuf::from("/data/in"))
+    );
+    // The home folder itself, a relative path or no line at all mean none.
+    for text in [
+        "XDG_DOWNLOAD_DIR=\"$HOME/\"\n",
+        "XDG_DOWNLOAD_DIR=\"in\"\n",
+        "XDG_MUSIC_DIR=\"$HOME/Muzyka\"\n",
+    ] {
+        say(text);
+        assert_eq!(setup::user_dirs(&file, &home), None, "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_page_paints_answers_its_room_and_hears_the_app() {
+    let dir = folder("normal");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    let (handle, _rx, mut calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page(0))),
+    );
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    loaded(&mut c);
+    let watch = setup(&c).watch.clone();
+    let area = content(&c);
+    // The picture is the box itself, at scale 1.
+    until(&mut c, "a picture of the box", |_| {
+        *watch.size.lock().unwrap() == (area.width, area.height)
+    });
+    let s = shot(&c, "page-room");
+    for at in [(2, 2), (20, 0), (40, 0), (300, 200)] {
+        let screen = (area.x + at.0 as i32, area.y + at.1 as i32);
+        assert_eq!(pixel(&s, 1280, screen), band(at), "{at:?}");
+    }
+    // The page's first question reaches the room; the answer goes back.
+    let mut call = None;
+    until(&mut c, "the page's call", |_| {
+        call = call.take().or_else(|| calls.try_next());
+        call.is_some()
+    });
+    let (body, reply) = call.unwrap();
+    assert!(body.contains(r#""op":"open""#), "{body}");
+    reply(true, r#"{"ok":1}"#.into());
+    until(&mut c, "the answer", |_| {
+        watch.said(1, r#"reply true {"ok":1}"#)
+    });
+    // Once loaded the page hears its volume again, and every change.
+    until(&mut c, "the volume", |_| {
+        pushed(&watch, 1, &[r#""volume":1.0"#])
+    });
+    let sound = target(&c, window::Target::Sound).unwrap();
+    click(&mut c, sound);
+    until(&mut c, "the mute", |_| {
+        pushed(&watch, 1, &[r#""volume":0.0"#])
+    });
+    // Full screen: the dock shows a moment, and the page is told.
+    let full = target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    assert_eq!(c.activity_mode(), Some(Mode::Full));
+    let dock = |held: bool, visible: bool| {
+        let height = if visible { 64 } else { 0 };
+        let parts = [
+            r#""fullscreen":true"#.to_string(),
+            format!(r#""held":{held}"#),
+            format!(r#""visible":{visible}"#),
+            format!(r#""height":{height}"#),
+        ];
+        pushed(&watch, 1, &parts.each_ref().map(String::as_str))
+    };
+    until(&mut c, "the dock", |_| dock(false, true));
+    // The page keeps the edge: the dock drops at once, and the page hears it.
+    {
+        let shared = shared(&c);
+        let mut status = shared.status();
+        status.held = true;
+        status.changed = true;
+    }
+    assert!(c.receive_activity(c.activity.clock));
+    assert!(!session(&c).dock);
+    assert!(session(&c).body.holds_edge());
+    until(&mut c, "the hold", |_| dock(true, false));
+    // It asks to see the dock: the dock shows a moment, the hold set aside.
+    shared(&c).note(Note::Peek);
+    assert!(c.receive_activity(c.activity.clock));
+    assert!(session(&c).dock && !session(&c).body.holds_edge());
+    until(&mut c, "the peek", |_| dock(true, true));
+    // Asked again at once, it waits its turn.
+    let clock = c.activity.clock;
+    c.activity_tick(clock + 3000);
+    assert!(!session(&c).dock);
+    shared(&c).note(Note::Peek);
+    c.receive_activity(c.activity.clock);
+    assert!(!session(&c).dock);
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    // A saved download is the app's notice; nothing is opened.
+    shared(&c).note(Note::Saved("wynik.png".into()));
+    until(&mut c, "the notice", |c| c.activity.notice.is_some());
+    assert!(
+        c.activity
+            .notice
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("wynik.png")
+    );
+    // The tone the stand-in plays reaches the app, counted for now.
+    until(&mut c, "the sound", |_| {
+        watch.audio.load(Ordering::SeqCst) == 100
+    });
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_page_follows_the_pointer_in_the_room_and_in_full_screen() {
+    let dir = folder("pointer");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page(0))),
+    );
+    loaded(&mut c);
+    let area = content(&c);
+    let watch = setup(&c).watch.clone();
+    until(&mut c, "a picture of the box", |_| {
+        *watch.size.lock().unwrap() == (area.width, area.height)
+    });
+    // The stand-in marks where it was told the pointer is, in its picture.
+    c.event(Event::Move(area.x + 30, area.y + 40), 0);
+    until(&mut c, "the mark", |c| picture(c, (30, 40)) == WHITE);
+    let s = shot(&c, "page-room-pointer");
+    assert_eq!(pixel(&s, 1280, (area.x + 30, area.y + 40)), WHITE);
+    // Its right half shows a hand.
+    let right = (area.x + area.width as i32 - 40, area.y + 40);
+    c.event(Event::Move(right.0, right.1), 0);
+    until(&mut c, "the hand", |c| {
+        c.activity_cursor() == Some(Cursor::Pointer)
+    });
+    // Full screen gives the page the whole window.
+    let full = target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    let whole = content(&c);
+    assert_eq!(whole, Rect::new(0, 0, 1280, 760));
+    until(&mut c, "a picture of the window", |_| {
+        *watch.size.lock().unwrap() == (1280, 760)
+    });
+    c.event(Event::Move(300, 200), 0);
+    until(&mut c, "the mark", |c| picture(c, (300, 200)) == WHITE);
+    let s = shot(&c, "page-full-pointer");
+    assert_eq!(pixel(&s, 1280, (300, 200)), WHITE);
+    // A wheel step down scrolls the page down: CEF counts up.
+    c.event(Event::Scroll(42), 0);
+    until(&mut c, "the wheel", |_| {
+        watch.said(1, "wheel 300 200 0 -42")
+    });
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keys_reach_a_page_only_while_it_has_the_focus() {
+    let dir = folder("keys");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page(0))),
+    );
+    loaded(&mut c);
+    let watch = setup(&c).watch.clone();
+    let typed = |w: &setup::Watch| w.lines(1).iter().filter(|l| l.starts_with("key ")).count();
+    // The activity has the keyboard, the page not yet.
+    c.event(Event::Text("a".into()), 0);
+    let area = content(&c);
+    click(&mut c, Rect::new(area.x + 50, area.y + 50, 1, 1));
+    until(&mut c, "the focus", |_| watch.said(1, "focus true"));
+    assert_eq!(typed(&watch), 0);
+    assert_eq!(session(&c).focus, Some(window::Target::Body));
+    c.event(Event::Text("a".into()), 0);
+    until(&mut c, "the key", |_| watch.said(1, "key Up 65 97 0"));
+    let lines = watch.lines(1);
+    let a: Vec<_> = lines.iter().filter(|l| l.starts_with("key ")).collect();
+    assert_eq!(
+        a,
+        ["key Down 65 97 0", "key Char 97 97 0", "key Up 65 97 0"]
+    );
+    c.event(Event::Key(Key::Backspace), 0);
+    until(&mut c, "Backspace", |_| watch.said(1, "key Up 8 0 0"));
+    // Esc is the app's: the page loses the focus and hears no key.
+    c.event(Event::Key(Key::Escape), 0);
+    until(&mut c, "the blur", |_| watch.said(1, "focus false"));
+    let before = typed(&watch);
+    c.event(Event::Text("b".into()), 0);
+    c.event(Event::Key(Key::Enter), 0);
+    std::thread::sleep(Duration::from_millis(100));
+    c.receive_activity(0);
+    assert_eq!(typed(&watch), before);
+    // Tab enters the page and moves its focus; where it goes comes later.
+    click(&mut c, Rect::new(area.x + 50, area.y + 50, 1, 1));
+    c.event(Event::Tab { reverse: false }, 0);
+    assert_eq!(session(&c).focus, Some(window::Target::Body));
+    assert!(session(&c).body.focused());
+    until(&mut c, "the Tab", |_| watch.said(1, "key Up 9 0 0"));
+    c.event(Event::Tab { reverse: true }, 0);
+    until(&mut c, "Shift+Tab", |_| watch.said(1, "key Up 9 0 2"));
+    // The page's focus went past its last stop: the bar takes it, the page
+    // is not entered again.
+    shared(&c).note(Note::Left(true));
+    assert!(c.receive_activity(0));
+    assert_eq!(session(&c).focus, Some(window::Target::Leave));
+    assert!(!session(&c).body.focused());
+    // Back from the bar, Tab enters the page again.
+    c.event(Event::Tab { reverse: true }, 0);
+    assert_eq!(session(&c).focus, Some(window::Target::Body));
+    assert!(session(&c).body.focused());
+    // In full screen the dock comes up for it.
+    let full = target(&c, window::Target::Full).unwrap();
+    click(&mut c, full);
+    let clock = c.activity.clock;
+    c.activity_tick(clock + 3000);
+    assert!(!session(&c).dock);
+    click(&mut c, Rect::new(400, 300, 1, 1));
+    assert!(session(&c).body.focused());
+    shared(&c).note(Note::Left(false));
+    assert!(c.receive_activity(0));
+    assert!(session(&c).dock);
+    assert_eq!(session(&c).focus, Some(window::Target::Leave));
+    // An input method composes in the page and commits there.
+    click(&mut c, Rect::new(400, 300, 1, 1));
+    c.event(Event::Preedit("ni".into()), 0);
+    c.event(Event::Preedit(String::new()), 0);
+    c.event(Event::Text("你好".into()), 0);
+    until(&mut c, "the commit", |_| watch.said(1, "commit 你好"));
+    assert!(watch.said(1, "compose ni 2") && watch.said(1, "cancel"));
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_hidden_page_keeps_its_picture_without_waking_the_app() {
+    let dir = folder("hidden");
+    let (mut c, woken) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    // Behind another screen from the start, it runs all the same.
+    c.social.open = true;
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page(0))),
+    );
+    assert_eq!(c.activity_mode(), None);
+    let watch = setup(&c).watch.clone();
+    let start = Instant::now();
+    let ready = |c: &ChatScene| {
+        let runs = setup(c).watch.runs.lock().unwrap().len();
+        runs > 0 && shared(c).status().ready
+    };
+    while watch.frames.load(Ordering::SeqCst) < 2 || !ready(&c) {
+        assert!(start.elapsed() < WAIT, "waited for the hidden page");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Every frame was taken, and the app was not woken for any.
+    assert_eq!(woken.load(Ordering::SeqCst), 0);
+    assert!(!c.receive_activity(0));
+    let first = picture_size(FIRST.0, FIRST.1);
+    assert_eq!(*watch.size.lock().unwrap(), (first.0, first.1));
+    // Shown again, it draws the picture it has at once.
+    c.social.open = false;
+    c.sync_body();
+    assert!(c.receive_activity(0));
+    let area = content(&c);
+    let s = shot(&c, "page-shown-again");
+    assert_eq!(pixel(&s, 1280, (area.x + 1, area.y + 1)), band((1, 1)));
+    // Hidden in the background, it stops asking to be drawn.
+    loaded(&mut c);
+    let hide = target(&c, window::Target::Hide).unwrap();
+    click(&mut c, hide);
+    assert_eq!(c.activity_mode(), Some(Mode::Hidden));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!c.receive_activity(0));
+    shot(&c, "page-hidden");
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_crashed_page_offers_a_reload_that_brings_it_back() {
+    let dir = folder("crash");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Crash, &dir, WAIT)));
+    let (handle, mut rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page(0))),
+    );
+    until(&mut c, "the failure", |c| {
+        matches!(session(c).state(c.activity.clock), Some(Err(_)))
+    });
+    let retry = target(&c, window::Target::Retry).expect("a reload");
+    shot(&c, "page-crashed");
+    *setup(&c).fake.as_ref().unwrap().lock().unwrap() = Fake::Normal;
+    click(&mut c, retry);
+    assert!(matches!(rx.try_recv(), Ok(Input::Reload)));
+    assert_eq!(session(&c).state(c.activity.clock), Some(Ok(())));
+    // The room loads it again under a new number.
+    deliver(&mut c, View::Update("room-1".into(), playing(page(1))));
+    loaded(&mut c);
+    assert_eq!(setup(&c).watch.starts.load(Ordering::SeqCst), 2);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_helper_that_never_says_hello_fails_within_its_patience() {
+    let dir = folder("silent");
+    let patience = Duration::from_millis(300);
+    let (mut c, woken) = scene(1280, 760, Some(Setup::fake(Fake::Silent, &dir, patience)));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    let start = Instant::now();
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page(0))),
+    );
+    until(&mut c, "the failure", |c| {
+        session(c).body.trouble().is_some()
+    });
+    assert!(start.elapsed() < patience * 5, "{:?}", start.elapsed());
+    assert!(woken.load(Ordering::SeqCst) > 0);
+    assert!(matches!(session(&c).state(0), Some(Err(_))));
+    assert!(target(&c, window::Target::Retry).is_some());
+    let area = content(&c);
+    let s = c.activity.session.as_mut().unwrap();
+    assert_eq!(s.body.tab(area, false), Tab::Left);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn without_the_engine_a_page_says_so_and_the_quiz_still_runs() {
+    let (mut c, woken) = scene(1280, 760, None);
+    let card = Entry {
+        install: PAGE.into(),
+        name: "Tablica".into(),
+        version: "1.0.0".into(),
+        description: "Rysujcie razem.".into(),
+        running: false,
+        supported: true,
+        devices: None,
+        seats: Some(8),
+        min_players: Some(1),
+        categories: None,
+        author: None,
+        permissions: vec![],
+        solo: true,
+        artwork: Default::default(),
+    };
+    let reason = language::worker_message(Support::Page.reason());
+    assert_eq!(c.unsupported(&card), Some(reason));
+    let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page(0))),
+    );
+    // A plain line, with no reload to offer.
+    assert_eq!(session(&c).state(0), None);
+    assert!(target(&c, window::Target::Retry).is_none());
+    let area = content(&c);
+    assert_eq!(
+        session(&c).body.reading(area),
+        vec![(area, reason.to_string())]
+    );
+    assert!(session(&c).body.stops(area).is_empty());
+    shot(&c, "page-not-installed");
+    assert_eq!(woken.load(Ordering::SeqCst), 0);
+    // The quiz runs as before.
+    let (quiz, _quiz_rx) = Handle::fixture("room-2", QUIZ, "Orbita");
+    let board = Board {
+        prompt: "Ile planet ma Układ Słoneczny?".into(),
+        choices: vec!["7".into(), "8".into(), "9".into()],
+        total: 5,
+        ..Board::default()
+    };
+    let state = Box::new(State {
+        presence: Presence::default(),
+        content: Content::Quiz(board),
+        phase: Phase::Ready,
+    });
+    deliver(&mut c, View::Playing(VOICE.into(), quiz, state));
+    assert_eq!(session(&c).body.stops(content(&c)).len(), 3);
+    // With the engine found, a page card runs.
+    let dir = folder("installed");
+    c.activity.pages.setup = Some(Arc::new(Setup::fake(Fake::Normal, &dir, WAIT)));
+    assert_eq!(c.unsupported(&card), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_reload_starts_the_page_again() {
+    let dir = folder("reload");
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+    let (handle, mut rx, mut calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    deliver(
+        &mut c,
+        View::Playing(VOICE.into(), handle, playing(page(0))),
+    );
+    loaded(&mut c);
+    let watch = setup(&c).watch.clone();
+    let mut first = None;
+    until(&mut c, "the first call", |_| {
+        first = calls.try_next();
+        first.is_some()
+    });
+    let (_, stale) = first.unwrap();
+    // The reload from the activity's settings.
+    let settings = target(&c, window::Target::Settings).unwrap();
+    click(&mut c, settings);
+    let reload = target(&c, window::Target::Reload).unwrap();
+    click(&mut c, reload);
+    assert!(matches!(rx.try_recv(), Ok(Input::Reload)));
+    assert_eq!(session(&c).state(c.activity.clock), Some(Ok(())));
+    // The room answers with its next load; the page starts again with it.
+    let started = Instant::now();
+    deliver(&mut c, View::Update("room-1".into(), playing(page(1))));
+    loaded(&mut c);
+    let took = started.elapsed();
+    assert_eq!(watch.starts.load(Ordering::SeqCst), 2);
+    until(&mut c, "the second call", |_| calls.try_next().is_some());
+    // An answer the old page never got does not reach the new one.
+    stale(true, r#"{"late":1}"#.into());
+    std::thread::sleep(Duration::from_millis(100));
+    c.receive_activity(0);
+    assert!(!watch.said(2, r#"reply true {"late":1}"#));
+    eprintln!("REPORT stand-in reload {} ms", took.as_millis());
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
