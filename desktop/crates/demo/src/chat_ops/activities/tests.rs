@@ -650,6 +650,52 @@ fn a_call_offers_its_live_activity_in_one_press() {
 }
 
 #[test]
+fn a_channel_activity_is_joined_through_its_call() {
+    // The call's `run`-th change of channel connects.
+    let connected = |c: &mut ChatScene, run: u64| {
+        c.voice_update(stellarr_client::voice::Update::Connected(run));
+        c.sync_body();
+    };
+    let outside = || {
+        let mut c = scene(1280);
+        c.voice = Some(stellarr_client::voice::fixture());
+        c
+    };
+    // The call first; the activity follows once it connects and is known.
+    let mut c = outside();
+    c.join_channel_activity(VOICE);
+    assert_eq!(c.voice.as_ref().unwrap().current, Some(0));
+    assert!(launched(&mut c).is_none());
+    connected(&mut c, 1);
+    assert!(launched(&mut c).is_none());
+    bar_reads(&mut c, Some(live(QUIZ, &["a", "b"], "a")));
+    assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())));
+    // Already in the call it goes at once, once however often it is pressed.
+    let mut c = in_call(1280);
+    bar_reads(&mut c, Some(live(QUIZ, &["a", "b"], "a")));
+    c.join_channel_activity(VOICE);
+    assert_eq!(launched(&mut c), Some((VOICE.into(), QUIZ.into())));
+    c.join_channel_activity(VOICE);
+    assert!(launched(&mut c).is_none());
+    // Leaving the call on the way gives the activity up too.
+    let mut c = outside();
+    c.join_channel_activity(VOICE);
+    c.voice.as_mut().unwrap().select(None);
+    c.sync_body();
+    c.activate(Control::Voice(0));
+    connected(&mut c, 3);
+    bar_reads(&mut c, Some(live(QUIZ, &["a", "b"], "a")));
+    assert!(launched(&mut c).is_none() && c.live_activity_error().is_none());
+    // It stopped meanwhile: the call's bar says so.
+    let mut c = outside();
+    c.join_channel_activity(VOICE);
+    connected(&mut c, 1);
+    bar_reads(&mut c, None);
+    assert!(launched(&mut c).is_none());
+    assert_eq!(c.live_activity_error(), Some(web!("activities.error.seat")));
+}
+
+#[test]
 fn a_page_keeps_its_shape_in_any_box() {
     let page = |w, h| {
         let r = page_rect(Rect::new(10, 20, w, h));
@@ -984,7 +1030,7 @@ fn the_title_bar_carries_the_window_and_two_presses_enlarge_it() {
     assert_eq!(space.y + space.height as i32, f.y + f.height as i32);
     let grab = session_target(&c, T::Grab).unwrap();
     let (x, y) = (grab.x + 60, grab.y + 10);
-    let mut press = |c: &mut ChatScene, x: i32, now: u64| {
+    let press = |c: &mut ChatScene, x: i32, now: u64| {
         c.event(Event::Move(x, y), now);
         assert_eq!(c.activity_cursor(), Some(Cursor::Grab));
         c.event(Event::Down, now);

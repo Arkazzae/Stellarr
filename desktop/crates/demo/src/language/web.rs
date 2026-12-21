@@ -106,6 +106,7 @@ macro_rules! web {
     ("activities.end") => { tr!("Zakończ", "End", "Ende") };
     ("activities.endForAll") => { tr!("Zakończ dla wszystkich", "End for everyone", "Für alle beenden") };
     ("activities.ending") => { tr!("Kończenie…", "Ending…", "Wird beendet…") };
+    ("activities.error.seat") => { tr!("Najpierw wejdź na kanał głosowy.", "Join the voice channel first.", "Treten Sie zuerst dem Sprachkanal bei.") };
     ("activities.full") => { tr!("Komplet", "Full", "Voll") };
     ("activities.fullscreen") => { tr!("Aktywność na pełnym ekranie", "Activity full screen", "Aktivität im Vollbild") };
     ("activities.gameAudio") => { tr!("Dźwięk gry", "Game audio", "Spielton") };

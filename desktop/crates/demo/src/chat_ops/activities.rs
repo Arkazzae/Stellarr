@@ -56,6 +56,8 @@ pub(crate) struct Activities {
     /// What runs on the channel of the call you are in, and what became of
     /// the activity there.
     call: call::Call,
+    /// The channel whose activity you are on your way into.
+    toward: Option<call::Toward>,
     /// Where the personal window stood last, and the file that keeps it.
     frame: Option<Rect>,
     frame_file: Option<std::path::PathBuf>,
@@ -475,6 +477,7 @@ impl ChatScene {
             View::Catalogue(place, library) => {
                 self.activity.remember_icons(&library);
                 self.activity.call.listed(&place, &library);
+                self.follow_toward();
                 if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
                     p.listed(library)
                 }
@@ -642,6 +645,7 @@ impl ChatScene {
         if let Ok(library) = &result {
             self.activity.remember_icons(library);
             self.activity.call.listed(place, library);
+            self.follow_toward();
         }
         if let Some(p) = self.activity.picker.as_mut().filter(|p| p.place == place) {
             match result {
@@ -679,6 +683,7 @@ impl ChatScene {
             // The retry countdown counts whole seconds.
             .chain(counting.then(|| a.clock + 1000 - a.clock % 1000))
             .chain(a.notices().map(|n| n.until.unwrap_or(a.clock)))
+            .chain(a.toward.as_ref().map(|t| t.until))
             .chain(
                 a.session
                     .as_ref()
@@ -762,6 +767,7 @@ impl ChatScene {
         self.sync_devices();
         self.follow_room();
         self.follow_call();
+        self.follow_toward();
         self.follow_stage_keys();
         self.follow_rail_row();
         if self.activity.session.is_none() {

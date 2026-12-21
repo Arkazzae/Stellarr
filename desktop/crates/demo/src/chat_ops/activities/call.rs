@@ -20,6 +20,15 @@ pub(crate) struct LiveActivity<'a> {
     pub joining: bool,
 }
 
+/// A channel's activity you asked for from outside its call: the call comes
+/// first, and the activity once the call connects.
+pub(super) struct Toward {
+    channel: String,
+    pub(super) until: u64,
+}
+/// `JOIN_WAIT_MS`: how long the call may take.
+const JOIN_WAIT: u64 = 20_000;
+
 #[derive(Default)]
 pub(super) struct Call {
     /// The call's channel, once connected.
@@ -103,6 +112,63 @@ impl ChatScene {
             c.asked = Some(self.active);
             self.pending_changes.activity = true;
         }
+    }
+    /// Into the activity on this voice channel of the open server, from
+    /// wherever you are, as the web's `join`: back to it when you are inside,
+    /// at once when you are in its call, and otherwise into the call first.
+    #[allow(dead_code)] // The rail's rows press it.
+    pub(crate) fn join_channel_activity(&mut self, channel: &str) {
+        let a = &self.activity;
+        if a.launching.is_some() || a.toward.is_some() {
+            return;
+        }
+        let inside = |s: &Session| s.voice() && s.place == channel;
+        if a.session.as_ref().is_some_and(|s| inside(s)) {
+            return self.open_call_view();
+        }
+        if self.voice_channel().is_some_and(|r| r.id == channel) {
+            self.open_call_view();
+        } else {
+            let rooms = self.voice.iter().flat_map(|v| &v.rooms);
+            let Some(room) = rooms.map(|r| &r.id).position(|id| id == channel) else {
+                return;
+            };
+            self.activate(Control::Voice(room));
+        }
+        self.activity.call.error = None;
+        self.activity.toward = Some(Toward {
+            channel: channel.into(),
+            until: self.activity.clock + JOIN_WAIT,
+        });
+        self.sync_body();
+    }
+    /// The way into a channel's activity: on once its call is connected and
+    /// its list read, given up when the call fails, goes elsewhere or takes
+    /// too long.
+    pub(super) fn follow_toward(&mut self) {
+        let Some(t) = &self.activity.toward else {
+            return;
+        };
+        let call = self.voice.as_ref().filter(|v| v.direct().is_none());
+        let room = call.and_then(|v| v.rooms.get(v.current?));
+        let failed = call.is_none_or(|v| v.problem.is_some() && !v.connected);
+        if failed || room.is_none_or(|r| r.id != t.channel) {
+            // The call's own dock says why.
+            self.activity.toward = None;
+            return;
+        }
+        let late = self.activity.clock >= t.until;
+        let c = &self.activity.call;
+        if c.known && c.watched() == Some(&*t.channel) {
+            self.activity.toward = None;
+            if self.live_activity().is_some() {
+                return self.join_live_activity();
+            }
+        } else if !late {
+            return;
+        }
+        self.activity.toward = None;
+        self.activity.call.refused(web!("activities.error.seat"))
     }
     /// What runs on the call's channel while you are not inside it. None
     /// while nothing does, and until its list was read.
