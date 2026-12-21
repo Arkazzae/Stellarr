@@ -269,6 +269,9 @@ impl ChatScene {
         });
         a.profile.open(&self.shell.me_id);
         a.switches.open();
+        // The sheet covers the composer, so its grid does not wait underneath.
+        self.emoji.close();
+        let a = &mut self.appearance;
         a.nav_scroll = 0;
         a.scroll = 0;
         a.focus = None;
@@ -290,6 +293,7 @@ impl ChatScene {
     }
     /// Closing cancels an unsaved appearance preview, as Escape always has.
     pub(super) fn close_settings(&mut self) {
+        self.close_bio_emoji();
         self.appearance.board.cancel();
         self.appearance.profile.close();
         self.appearance.open = false;
@@ -534,7 +538,8 @@ impl ChatScene {
         if matches!(e, Event::Move(..)) {
             self.settings_follow_up();
         }
-        if self.board_key(&e)
+        if self.bio_emoji_event(&e)
+            || self.board_key(&e)
             || self.profile_key(&e)
             || self.security_key(&e)
             || self.encryption_key(&e)
@@ -1167,6 +1172,12 @@ mod tests {
                     shots.push(("account-edit".into(), c.picture(w, h)));
                     c.event(Event::Key(Key::Escape), 0);
                     shots.push(("account-blocked".into(), c.picture(w, h)));
+                    c.activate_setting(Target::Format(3));
+                    shots.push(("account-emoji".into(), c.picture(w, h)));
+                    c.event(Event::Key(Key::Escape), 0);
+                    c.activate_setting(Target::Format(1));
+                    c.activate_setting(Target::Format(4));
+                    shots.push(("account-preview".into(), c.picture(w, h)));
                 }
                 for (name, s) in shots {
                     let path = dir.join(format!("settings-{name}-{w}.ppm").to_lowercase());

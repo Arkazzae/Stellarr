@@ -98,6 +98,10 @@ pub(super) enum Decor {
     Glyph(Rect, &'static str),
     /// The default avatar of an example person.
     Face(Rect, &'static str),
+    /// The bio editor's box showing the bio as the card will.
+    Bio(Rect),
+    /// The bio on the profile card, with its formatting and emoji.
+    Card(Rect),
 }
 /// Stacks a pane's sections down the scrolling column, the way the web
 /// stacks `.sc` sections: a heading on the sheet, then a box of rows.
@@ -904,6 +908,7 @@ impl ChatScene {
             s.rounded(err, 6, PANEL);
             center(s, err, error, 13, RED)
         }
+        self.draw_bio_emoji(s);
     }
     fn paint_decor(&self, s: &mut Surface, l: &Layout) {
         let dy = l.offset;
@@ -946,6 +951,12 @@ impl ChatScene {
                     icon(s, name, x, y, side, DIM)
                 }
                 Decor::Face(r, id) => view::avatar(self, s, r.x, r.y - dy, r.width, id, None),
+                Decor::Bio(r) => {
+                    self.paint_bio_preview(s, Rect::new(r.x, r.y - dy, r.width, r.height))
+                }
+                Decor::Card(r) => {
+                    self.paint_card_bio(s, Rect::new(r.x, r.y - dy, r.width, r.height))
+                }
             }
         }
     }

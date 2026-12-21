@@ -32,6 +32,10 @@ pub(super) struct Profile {
     pub error: Option<&'static str>,
     /// The picture the file dialog was opened for.
     pub browsing: Option<Picture>,
+    /// The bio shows as the card will, instead of its editor.
+    pub preview: bool,
+    /// The emoji grid is open for the bio.
+    pub emoji: bool,
     /// The account's default scene, and its pixels at the size last shown.
     scene: Option<stellarr_client::images::Scene>,
     banner: std::cell::RefCell<Option<(u32, u32, Vec<u8>)>>,
@@ -67,6 +71,8 @@ impl Profile {
         self.saved = false;
         self.saved_until = None;
         self.browsing = None;
+        self.preview = false;
+        self.emoji = false;
         if self.scene.is_none() {
             self.scene = stellarr_client::images::default_scene(me);
         }
@@ -341,10 +347,16 @@ impl ChatScene {
         ));
     }
     /// Bold, italic and link wrap the selection, or a placeholder that
-    /// stays selected for typing over, as the web's toolbar does.
+    /// stays selected for typing over, as the web's toolbar does. The last
+    /// two open the emoji grid and switch the preview.
     fn format_bio(&mut self, kind: u8) {
+        match kind {
+            3 => return self.open_bio_emoji(),
+            4 => return self.switch_bio_preview(),
+            _ => {}
+        }
         let p = &mut self.appearance.profile;
-        if p.account.is_none() {
+        if p.account.is_none() || p.preview {
             return;
         }
         let d = &mut p.fields[2];
@@ -390,12 +402,132 @@ impl ChatScene {
         p.edited();
         self.appearance.focus = Some(Target::Field(2));
     }
+    /// The searchable grid the composers use, opened under the bio toolbar.
+    fn open_bio_emoji(&mut self) {
+        let p = &mut self.appearance.profile;
+        if p.account.is_none() || p.preview {
+            return;
+        }
+        self.emoji.open();
+        p.emoji = true;
+        self.appearance.focus = Some(Target::Format(3));
+    }
+    fn switch_bio_preview(&mut self) {
+        let p = &mut self.appearance.profile;
+        if p.account.is_none() {
+            return;
+        }
+        p.preview = !p.preview;
+        if p.emoji {
+            p.emoji = false;
+            self.emoji.close();
+        }
+        self.appearance.focus = Some(Target::Format(4));
+    }
+    /// Closes the bio's emoji grid, as leaving the pane or the sheet does.
+    pub(super) fn close_bio_emoji(&mut self) {
+        if std::mem::take(&mut self.appearance.profile.emoji) {
+            self.emoji.close()
+        }
+    }
+    /// Where the grid sits: under the toolbar, or above it when the sheet has
+    /// more room there. The area is the one the grid places itself in, with
+    /// its desktop margins (20 to the right, 66 below) around it.
+    fn bio_picker_area(&self) -> Option<Rect> {
+        let l = self.settings_layout();
+        let at = |k| l.items.iter().find(|i| i.target == Target::Format(k));
+        let (first, tool) = (at(0)?.rect, at(3)?.rect);
+        let d = l.dialog;
+        let (w, side) = (392, 12);
+        if d.width < w + 2 * side {
+            // A phone's grid fills the foot of the sheet.
+            return Some(d);
+        }
+        let x = first.x.min(d.x + d.width as i32 - w as i32 - side as i32);
+        let below = d.y + d.height as i32 - side as i32 - (tool.y + tool.height as i32 + 6);
+        let above = tool.y - 6 - (d.y + side as i32);
+        let (y, h) = if below >= 300.min(above) {
+            let h = below.clamp(0, 438);
+            (tool.y + tool.height as i32 + 6, h)
+        } else {
+            let h = above.clamp(0, 438);
+            (tool.y - 6 - h, h)
+        };
+        // A toolbar scrolled away still leaves the grid inside the sheet.
+        let h = h.min(d.height as i32 - 2 * side as i32).max(0);
+        let y = y.clamp(d.y + side as i32, d.y + d.height as i32 - side as i32 - h);
+        Some(Rect::new(x - 188, y - 14, 600, h as u32 + 80))
+    }
+    /// While the bio's grid is open it takes every event: Escape or a press
+    /// outside closes only the grid, and a pick goes into the bio.
+    pub(super) fn bio_emoji_event(&mut self, e: &Event) -> bool {
+        if !self.appearance.profile.emoji {
+            return false;
+        }
+        let Some(area) = self.bio_picker_area().filter(|_| self.emoji.is_open()) else {
+            self.close_bio_emoji();
+            return false;
+        };
+        if let Some(value) = self.emoji.event(e, area) {
+            self.insert_bio(&value)
+        }
+        if let Some(source) = self.emoji.take_preview() {
+            self.emoji_gallery(source)
+        }
+        if !self.emoji.is_open() {
+            self.appearance.profile.emoji = false;
+        }
+        true
+    }
+    /// Puts an emoji at the bio's caret, whole or not at all: half a
+    /// sequence would be another emoji.
+    fn insert_bio(&mut self, value: &str) {
+        let p = &mut self.appearance.profile;
+        let d = &mut p.fields[2];
+        let sel = d.selection();
+        if units(&d.body) - units(&d.body[sel]) + units(value) > LIMITS[2] {
+            return;
+        }
+        d.insert(value);
+        p.edited();
+        self.appearance.focus = Some(Target::Field(2));
+    }
+    pub(super) fn draw_bio_emoji(&self, s: &mut Surface) {
+        if self.appearance.profile.emoji
+            && let Some(area) = self.bio_picker_area()
+        {
+            self.emoji.draw(s, area, &self.images.emoji)
+        }
+    }
+    /// The bio being written, laid out as profile cards lay it out.
+    fn card_bio(&self, width: u32) -> inline::profile::Profile {
+        let bio = self.appearance.profile.fields[2].body.trim();
+        inline::profile::Profile::new(width, &self.images.emoji, None, Some(bio), None)
+    }
+    pub(super) fn paint_card_bio(&self, s: &mut Surface, r: Rect) {
+        self.card_bio(r.width).layout(r.x, r.y, Some(s), None);
+    }
+    /// The bio as the card will show it, in place of its editor.
+    pub(super) fn paint_bio_preview(&self, s: &mut Surface, boxed: Rect) {
+        s.border(boxed, 8, 1, LINE);
+        let area = Rect::new(boxed.x, boxed.y + TOOLS as i32 + 1, boxed.width, AREA - 1);
+        let text = text_rect(Target::Field(2), area);
+        let bio = self.appearance.profile.fields[2].body.trim();
+        if bio.is_empty() {
+            draw(s, text.x, text.y, web!("account.emptyBio"), 14, DIM);
+            return;
+        }
+        let lines = self.card_bio(text.width);
+        s.with_clip(area, |s| {
+            lines.layout(text.x, text.y - 4, Some(s), None);
+        });
+    }
     /// Typing in a field. Handled before focus moves, so arrows move the caret.
     pub(super) fn profile_key(&mut self, e: &Event) -> bool {
         let Some(Target::Field(i)) = self.appearance.focus else {
             return false;
         };
-        if self.appearance.profile.account.is_none() {
+        if self.appearance.profile.account.is_none() || i == 2 && self.appearance.profile.preview {
             return false;
         }
         let i = i as usize;
@@ -647,16 +779,12 @@ impl ChatScene {
         let bio = pr.fields[2].body.trim();
         p.y = top + 186;
         if !bio.is_empty() {
+            // As the member card shows it: bold, italic, links and emoji.
             let bw = w.saturating_sub(32);
-            let lines = wrap(bio, 14, bw).count().max(1) as u32;
-            p.decor.push(Decor::Wrap(
-                Rect::new(x + 16, top + 180, bw, lines * 21),
-                bio.to_owned().into(),
-                14,
-                21,
-                BODY,
-            ));
-            p.y = top + 194 + (lines * 21) as i32;
+            let h = self.card_bio(bw).height();
+            p.decor
+                .push(Decor::Card(Rect::new(x + 16, top + 174, bw, h)));
+            p.y = top + 186 + h as i32;
         }
         p.close();
         p.y -= 20;
@@ -766,6 +894,7 @@ impl ChatScene {
             web!("account.bold"),
             web!("account.italic"),
             web!("account.addLink"),
+            web!("account.addEmoji"),
         ]
         .into_iter()
         .enumerate()
@@ -776,11 +905,30 @@ impl ChatScene {
                 label,
             );
         }
+        // The preview sits at the toolbar's other end, as on the web.
         p.item(
-            Rect::new(r.x, r.y + TOOLS as i32 + 1, r.width, AREA - 1),
-            Target::Field(2),
-            "",
+            Rect::new(r.x + r.width as i32 - 35, r.y + 5, 30, 30),
+            Target::Format(4),
+            if pr.preview {
+                web!("account.backToEditing")
+            } else {
+                web!("account.showPreview")
+            },
         );
+        if pr.preview {
+            p.decor.push(Decor::Bio(Rect::new(
+                r.x,
+                r.y,
+                r.width,
+                TOOLS + AREA + FOOT,
+            )));
+        } else {
+            p.item(
+                Rect::new(r.x, r.y + TOOLS as i32 + 1, r.width, AREA - 1),
+                Target::Field(2),
+                "",
+            );
+        }
         let foot = r.y + (TOOLS + AREA) as i32 + 5;
         let count = format!("{}/{}", units(&pr.fields[2].body), LIMITS[2]);
         let cx = r.x + r.width as i32 - 10 - width(&count, 12) as i32;
@@ -865,16 +1013,29 @@ impl ChatScene {
                 return true;
             }
             Format(k) => {
-                if hot || focus {
+                // Formatting waits while the bio shows as the card will.
+                let off = p.preview && k < 4;
+                let on = k == 3 && p.emoji || k == 4 && p.preview;
+                if on {
+                    s.rounded(r, 6, SOFT);
+                } else if (hot || focus) && !off {
                     s.rounded(r, 6, OVER);
                 }
                 icon(
                     s,
-                    ["bold", "italic", "link"][k as usize],
+                    ["bold", "italic", "link", "smiley", "eye"][k as usize],
                     r.x + 6,
                     r.y + 6,
                     18,
-                    if hot || focus { INK } else { DIM },
+                    if off {
+                        LINE
+                    } else if on {
+                        LILAC
+                    } else if hot || focus {
+                        INK
+                    } else {
+                        DIM
+                    },
                 );
             }
             Target::Picture(kind) if kind != Picture::Wallpaper => {
@@ -1125,6 +1286,91 @@ mod tests {
         c.event(Event::Key(Key::Down), 0);
         assert_eq!(c.appearance.profile.fields[2].caret, 5);
         assert_eq!(c.appearance.focus, Some(Target::Field(2)));
+    }
+    #[test]
+    fn the_bio_takes_emoji_from_the_composers_grid() {
+        let mut c = sheet(1280, 800);
+        click(&mut c, Target::Field(2));
+        c.event(Event::Key(Key::End), 0);
+        click(&mut c, Target::Format(3));
+        assert!(c.emoji.is_open() && c.appearance.profile.emoji);
+        // It opens next to the toolbar and inside the sheet.
+        let l = c.settings_layout();
+        let area = c.bio_picker_area().unwrap();
+        let grid = Rect::new(area.x + 188, area.y + 14, 392, area.height - 80);
+        assert_eq!(grid.intersection(l.dialog), Some(grid));
+        let tool = rect(&c, Target::Format(0));
+        assert!(grid.x == tool.x && (grid.y > tool.y || grid.y + 438 < tool.y));
+        c.draw(&mut Surface::recorder(1280, 800));
+        c.event(Event::Text("uśmiech".into()), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert_eq!(body(&c, 2), format!("{BIO}😀"));
+        assert!(!c.emoji.is_open() && !c.appearance.profile.emoji);
+        assert_eq!(c.appearance.focus, Some(Target::Field(2)));
+        assert!(c.appearance.profile.dirty());
+        // Escape, or a press outside, closes only the grid.
+        click(&mut c, Target::Format(3));
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.emoji.is_open() && c.appearance.open);
+        click(&mut c, Target::Format(3));
+        click(&mut c, Target::Picture(Picture::Banner));
+        assert!(!c.emoji.is_open() && c.appearance.profile.browsing.is_none());
+        assert!(c.take_action().is_none());
+        // Near the limit an emoji goes in whole or not at all.
+        for (room, expected) in [(1, LIMITS[2] - 1), (2, LIMITS[2])] {
+            let d = &mut c.appearance.profile.fields[2];
+            *d = Draft::default();
+            d.insert(&"a".repeat(LIMITS[2] - room));
+            c.activate_setting(Target::Format(3));
+            c.event(Event::Text("uśmiech".into()), 0);
+            c.event(Event::Key(Key::Enter), 0);
+            assert_eq!(units(body(&c, 2)), expected);
+        }
+        // Closing the sheet closes the grid with it.
+        c.activate_setting(Target::Format(3));
+        c.close_settings();
+        assert!(!c.emoji.is_open());
+        // A phone's grid fills the foot of the sheet.
+        let mut c = sheet(320, 700);
+        click(&mut c, Target::Format(3));
+        assert_eq!(c.bio_picker_area(), Some(c.settings_layout().dialog));
+    }
+    #[test]
+    fn the_bio_preview_shows_the_card_text_and_holds_the_editor() {
+        let mut c = sheet(1280, 800);
+        click(&mut c, Target::Format(4));
+        assert!(c.appearance.profile.preview);
+        assert_eq!(c.appearance.focus, Some(Target::Format(4)));
+        let l = c.settings_layout();
+        assert!(l.items.iter().all(|i| i.target != Target::Field(2)));
+        assert!(l.decor.iter().any(|d| matches!(d, Decor::Bio(_))));
+        // The card above lays the bio out as other people's cards do.
+        assert!(l.decor.iter().any(|d| matches!(d, Decor::Card(_))));
+        // Typing, formatting and the grid wait until editing again.
+        c.event(Event::Text("x".into()), 0);
+        click(&mut c, Target::Format(0));
+        click(&mut c, Target::Format(3));
+        assert_eq!(body(&c, 2), BIO);
+        assert!(!c.emoji.is_open());
+        c.draw(&mut Surface::recorder(1280, 800));
+        let label = |c: &ChatScene| {
+            c.settings_layout()
+                .items
+                .iter()
+                .find(|i| i.target == Target::Format(4))
+                .unwrap()
+                .label
+        };
+        assert_eq!(label(&c), web!("account.backToEditing"));
+        click(&mut c, Target::Format(4));
+        assert!(!c.appearance.profile.preview);
+        assert_eq!(label(&c), web!("account.showPreview"));
+        assert!(
+            c.settings_layout()
+                .items
+                .iter()
+                .any(|i| i.target == Target::Field(2))
+        );
     }
     #[test]
     fn unsaved_profile_holds_the_sheet_until_saved_or_put_back() {

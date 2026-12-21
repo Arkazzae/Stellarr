@@ -587,6 +587,11 @@ impl EmojiPicker {
     pub fn is_open(&self) -> bool {
         self.panel.extra.open()
     }
+    /// Closes the grid as its back button does.
+    pub fn close(&mut self) {
+        self.preview = None;
+        self.panel.extra = Composer::default();
+    }
     pub fn server(&mut self, names: Vec<String>) {
         self.server = names;
         if self.is_open() {

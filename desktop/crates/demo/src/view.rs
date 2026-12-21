@@ -891,7 +891,10 @@ impl ChatScene {
         self.paint_channel_panel(s);
         self.paint_suggestions(s);
         self.paint_card(s);
-        self.emoji.draw(s, self.picker_area(), &self.images.emoji);
+        // The settings draw the grid themselves when the bio opened it.
+        if !self.appearance.open {
+            self.emoji.draw(s, self.picker_area(), &self.images.emoji);
+        }
         self.draw_gifs(s);
         self.paint_activity_overlay(s);
         self.draw_server_sheet(s);

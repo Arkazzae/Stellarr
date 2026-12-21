@@ -1,6 +1,6 @@
 # Server emoji
 
-Use the smiley button in a channel, thread or DM. Search by shortcode or the terms in the [baked web table](../tools/bake-emoji.mjs), choose a category in the left rail or scroll through the grid. Down enters the grid, arrows move by cell or row, Home and End jump to the ends, and Enter inserts at the caret and closes the picker. Escape or clicking outside dismisses it. Point at a picture to read its name in the footer. The server emoji footer opens the existing full-size preview.
+Use the smiley button in a channel, thread or DM, or in the bio toolbar under **Profil** in the user settings. Search by shortcode or the terms in the [baked web table](../tools/bake-emoji.mjs), choose a category in the left rail or scroll through the grid. Down enters the grid, arrows move by cell or row, Home and End jump to the ends, and Enter inserts at the caret and closes the picker. Escape or clicking outside dismisses it. Point at a picture to read its name in the footer. The server emoji footer opens the existing full-size preview.
 
 Channel and thread messages store and copy the original text. Known `:name:` tokens in prose and reactions show pictures. Links and code retain their literal labels. Spoiler masks and pointer targets use the same visual runs as the text. The member card displays emoji in status and bio. The bio also recognizes bold, emphasis, labelled and bare HTTP(S) links. Click a link to inspect its destination before opening it. Bio markup is single level. Status links remain text.
 

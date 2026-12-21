@@ -3,7 +3,9 @@ macro_rules! web {
     ("account.aboutMe") => { tr!("O mnie", "About me", "Über mich") };
     ("account.addAvatar") => { tr!("Dodaj awatar", "Add avatar", "Avatar hinzufügen") };
     ("account.addBackground") => { tr!("Dodaj tło", "Add background", "Hintergrund hinzufügen") };
+    ("account.addEmoji") => { tr!("Dodaj emoji", "Add emoji", "Emoji hinzufügen") };
     ("account.addLink") => { tr!("Dodaj link", "Add link", "Link hinzufügen") };
+    ("account.backToEditing") => { tr!("Wróć do edycji", "Back to editing", "Zurück zur Bearbeitung") };
     ("account.bioDetail") => { tr!("Kilka zdań na Twojej karcie profilu. Obsługuje pogrubienie, kursywę i linki.", "A few sentences on your profile card. Supports bold, italic and links.", "Ein paar Sätze für Ihre Profilkarte. Fettdruck, Kursivschrift und Links sind möglich.") };
     ("account.bioFormattingHint") => { tr!("Pogrubienie, kursywa i linki", "Bold, italic and links", "Kühn, kurios und links") };
     ("account.bioQuestion") => { tr!("Co ludzie powinni o Tobie wiedzieć?", "What should people know about you?", "Was möchten Sie anderen über sich erzählen?") };
@@ -13,6 +15,7 @@ macro_rules! web {
     ("account.changePassword") => { tr!("Zmień hasło", "Change password", "Passwort ändern") };
     ("account.displayName") => { tr!("Nazwa wyświetlana", "Display name", "Anzeigename") };
     ("account.displayNameDetail") => { tr!("Widoczna na każdej liście i przy każdej wiadomości.", "Shown in every list and next to every message.", "Gezeigt in jeder Liste und neben jeder Nachricht.") };
+    ("account.emptyBio") => { tr!("Twój opis jest pusty.", "Your bio is empty.", "Ihre Profilbeschreibung ist noch leer.") };
     ("account.italic") => { tr!("Kursywa", "Italic", "Kursiv") };
     ("account.linkDescription") => { tr!("opis linku", "link description", "Linkbeschreibung") };
     ("account.newPassword") => { tr!("Nowe hasło", "New password", "Neues Passwort") };
@@ -26,6 +29,7 @@ macro_rules! web {
     ("account.removeBackground") => { tr!("Usuń tło", "Remove background", "Hintergrund entfernen") };
     ("account.sendEmailLink") => { tr!("Wyślij link", "Send link", "Link senden") };
     ("account.setPassword") => { tr!("Ustaw hasło", "Set a password", "Passwort festlegen") };
+    ("account.showPreview") => { tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen") };
     ("activities.back") => { tr!("Wróć", "Back", "Zurück") };
     ("activities.categories") => { tr!("Kategorie", "Categories", "Kategorien") };
     ("activities.category.all") => { tr!("Wszystkie", "All", "Alle") };
