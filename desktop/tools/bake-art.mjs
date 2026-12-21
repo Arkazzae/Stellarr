@@ -6,6 +6,14 @@ import { ICON_GLYPHS, iconPaths } from "../../packages/stellarr-icons/src/paths.
 
 const source = path => readFile(new URL("../../" + path, import.meta.url), "base64");
 const save = (path, data) => writeFile(new URL("../crates/ui/src/art/" + path, import.meta.url), data);
+const paths = Object.keys(ICON_GLYPHS).map(name => iconPaths(name, "broken"));
+// The outlines themselves, one icon a line in names.txt order, for drawing
+// at a display's own size. `--paths` writes only these, without Chrome.
+const outlines = [...paths.map(glyph => glyph.join("|")), "", ""].join("\n");
+if (process.argv.includes("--paths")) {
+  await save("paths.txt", outlines);
+  process.exit(0);
+}
 const [brand, scene, welcome] = await Promise.all([
   source("website/src/images/logo/small.svg"),
   source("web/public/mascot/69-late-night-chat-400.webp"),
@@ -14,7 +22,6 @@ const [brand, scene, welcome] = await Promise.all([
 const folder = "web/public/identity/avatars/";
 const files = await readdir(new URL("../../"+folder, import.meta.url));
 const avatars = await Promise.all(files.filter(f=>f.endsWith(".webp")).sort().slice(0,20).map(f=>source(folder+f)));
-const paths = Object.keys(ICON_GLYPHS).map(name => iconPaths(name, "broken"));
 const sizes = [12, 14, 16, 18, 20, 22, 24, 32];
 async function bake(paths, sizes, brand, scene, welcome, avatars) {
   const canvas = document.createElement("canvas");
@@ -76,6 +83,7 @@ try {
   await save("mascot.rgba", Buffer.from(pictures,"base64"));
   await save("icons.bin", Buffer.from(masks,"base64"));
   await save("names.txt", [...Object.keys(ICON_GLYPHS),"brand","bars"].join("\n"));
+  await save("paths.txt", outlines);
 } finally {
   await browser.close();
 }

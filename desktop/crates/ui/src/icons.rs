@@ -3,6 +3,11 @@ use crate::paint::{Color, ICON_SOURCE, PER_SOURCE, Rect, Surface};
 use std::sync::OnceLock;
 const SIZES: [u32; 8] = [12, 14, 16, 18, 20, 22, 24, 32];
 const MASKS: &[u8] = include_bytes!("art/icons.bin");
+/// Each icon's strokes, one icon a line in names.txt order, paths split by
+/// `|`; the brand's pictures have none. From tools/bake-art.mjs.
+const PATHS: &str = include_str!("art/paths.txt");
+/// Keeps these masks apart from other makers' in the atlas.
+const TAG: u64 = 0x4963_6f6e << 32;
 
 /// @stellarr/icons names in the web client's default broken style. The brand
 /// mark from website/src/images/logo/small.svg keeps its original two colours.
@@ -16,6 +21,21 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
             .collect()
     });
     let Some(&id) = names.get(name) else { return };
+    // Off scale 1 an icon is stroked at the device size, as the browser
+    // draws an SVG; the brand's pictures stretch their nearest bake.
+    if s.scale() != 1.
+        && let Some(outline) = outline(id)
+    {
+        let rect = s.device(Rect::new(x, y, size, size));
+        let side = rect.width.min(rect.height);
+        if side > 0 {
+            let rect = Rect::new(rect.x, rect.y, side, side);
+            let key = (TAG, id as u64 | u64::from(side) << 16);
+            let color = s.resolve(color);
+            s.device_mask(rect, key, color, || stroke(outline, side));
+        }
+        return;
+    }
     let (rank, &side) = SIZES
         .iter()
         .enumerate()
@@ -41,6 +61,36 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
     } else {
         stamp(id, color)
     }
+}
+
+/// An icon's strokes, None for the brand's pictures.
+fn outline(id: usize) -> Option<&'static str> {
+    static LINES: OnceLock<Vec<&str>> = OnceLock::new();
+    let lines = LINES.get_or_init(|| PATHS.split('\n').collect());
+    lines.get(id).copied().filter(|line| !line.is_empty())
+}
+
+/// Strokes an icon into a coverage mask `side` pixels square as
+/// tools/bake-art.mjs does in Chrome: 1.5 units wide in a 24-unit box,
+/// round caps and joins, each path drawn over the ones before.
+fn stroke(outline: &str, side: u32) -> Vec<u8> {
+    use swash::zeno::{Cap, Join, Mask, Stroke, Transform};
+    let mut out = vec![0u8; side as usize * side as usize];
+    let k = side as f32 / 24.;
+    for path in outline.split('|') {
+        let mut style = Stroke::new(1.5);
+        style.cap(Cap::Round).join(Join::Round);
+        let (coverage, _) = Mask::new(path)
+            .style(style)
+            .transform(Some(Transform::scale(k, k)))
+            .size(side, side)
+            .render();
+        for (o, c) in out.iter_mut().zip(coverage) {
+            let (a, b) = (u32::from(*o), u32::from(c));
+            *o = (a + (b * (255 - a) + 127) / 255) as u8;
+        }
+    }
+    out
 }
 
 /// Size and bytes of every icon mask at every baked size.
@@ -106,6 +156,56 @@ mod tests {
         assert_eq!(first.0 as u64, first.1);
         assert_eq!(pass(), first);
     }
+    #[test]
+    fn strokes_at_baked_sizes_match_the_bakes() {
+        let names: Vec<_> = include_str!("art/names.txt").lines().collect();
+        assert_eq!(
+            PATHS.split('\n').count(),
+            names.len(),
+            "paths.txt is out of date"
+        );
+        let count = names.len();
+        let ink = |m: &[u8]| m.iter().map(|&v| f64::from(v)).sum::<f64>();
+        // The worst icon at each baked size: its difference from the bake
+        // as a share of the bake's ink, its name and its ink to the bake's.
+        let mut worst = Vec::new();
+        for (rank, &side) in SIZES.iter().enumerate() {
+            let base = SIZES[..rank]
+                .iter()
+                .map(|v| (v * v) as usize)
+                .sum::<usize>()
+                * count;
+            let area = (side * side) as usize;
+            let mut size = (side, 0., "", 0.);
+            for (id, name) in names.iter().enumerate() {
+                let Some(outline) = outline(id) else {
+                    assert!(matches!(*name, "brand" | "bars"));
+                    continue;
+                };
+                let baked = &MASKS[base + id * area..base + (id + 1) * area];
+                let made = stroke(outline, side);
+                let differ = baked
+                    .iter()
+                    .zip(&made)
+                    .map(|(&a, &b)| f64::from(a.abs_diff(b)))
+                    .sum::<f64>()
+                    / ink(baked).max(1.);
+                if differ > size.1 {
+                    size = (side, differ, name, ink(&made) / ink(baked).max(1.));
+                }
+            }
+            worst.push(size);
+        }
+        // The same strokes, rasterized by another engine. Up to 16 px a
+        // stroke is a pixel wide or less, and Chrome draws it as a faded
+        // hairline with about 30% less ink, so those sizes are left out;
+        // off scale 1 only 12 px icons at 125% stroke that thin.
+        assert!(
+            worst.iter().filter(|w| w.0 > 16).all(|w| w.1 < 0.25),
+            "worst by size: {worst:.3?}"
+        );
+    }
+
     #[test]
     fn avatars_are_visible_and_clipped() {
         for i in 0..20 {
