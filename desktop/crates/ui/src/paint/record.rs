@@ -15,17 +15,21 @@ pub struct Command {
     pub mask: Option<(u32, u32)>,
 }
 
-/// Room for every baked glyph phase and icon at once, see
-/// `every_baked_mask_fits_the_atlas_at_once`, with the rest left to masks
-/// a frame packs for itself.
+/// The atlas's width, and its rows' length in bytes.
 pub(crate) const SIDE: u32 = 2048;
+/// Atlas rows at scale 1: room for every baked glyph phase and icon at
+/// once, see `every_baked_mask_fits_the_atlas_at_once`, with the rest left
+/// to masks a frame packs for itself.
+pub(crate) const ROWS_1X: u32 = 2 * SIDE;
 
 /// Atlas rows for a scale: masks drawn at the device size take the square
 /// of the scale's room, which the baked ones, unused off scale 1, leave.
 /// The atlas stays within `largest`, the GPU's largest texture side.
 fn atlas_rows(scale: f32, largest: u32) -> u32 {
     let share = (f64::from(scale) * f64::from(scale) / 2.).ceil();
-    (SIDE * share.clamp(1., 4.) as u32).min(largest).max(SIDE)
+    (ROWS_1X * share.clamp(1., 4.) as u32)
+        .min(largest)
+        .max(SIDE)
 }
 
 /// A mask made while drawing, by whatever made it: its maker's tag and the
@@ -201,7 +205,7 @@ impl Surface {
     /// masks use frame-local space; a frame whose masks exceed the atlas
     /// says so, see [Surface::atlas_overflowed].
     pub fn recorder(width: u32, height: u32) -> Self {
-        Self::scaled_recorder(width, height, 1., SIDE)
+        Self::scaled_recorder(width, height, 1., ROWS_1X)
     }
 
     /// A recorder for a view laid out at `width` × `height` logical pixels

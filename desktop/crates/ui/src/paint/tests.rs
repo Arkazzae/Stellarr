@@ -253,7 +253,8 @@ fn every_baked_mask_fits_the_atlas_at_once() {
     let tallest = u64::from(masks.iter().map(|m| m.1).max().unwrap());
     let columns: u64 = masks.iter().map(|m| u64::from(m.0)).sum();
     let rows = (columns / (side - widest) + 1) * tallest;
-    assert!(rows <= side, "{rows} rows for {} masks", masks.len());
+    let room = u64::from(super::record::ROWS_1X);
+    assert!(rows <= room, "{rows} rows for {} masks", masks.len());
     let mut s = Surface::recorder(64, 64);
     for (i, &(w, h, alpha)) in masks.iter().enumerate() {
         s.glyph(Rect::new(0, 0, w, h), i as u32, alpha, WHITE);
