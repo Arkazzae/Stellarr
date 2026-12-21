@@ -299,6 +299,9 @@ async fn report(devices: &mut audio::Devices, out: &outbox::Outbox, generation: 
 // How long senders wait before they move to an epoch the call was just
 // given, by which the other side has it too (callCrypto.ts 49–50).
 const SWITCH_GRACE: Duration = Duration::from_millis(1_500);
+// How long a disconnected path has to come back, as the web's recovery
+// grace (webrtcSfu.ts DEFAULT_RECOVERY_GRACE_MS).
+const ICE_GRACE: Duration = Duration::from_secs(10);
 
 pub(super) async fn run(
     link: &mut Link,
@@ -353,6 +356,7 @@ pub(super) async fn run(
     // plays from stays shallow.
     let mut play = interval(Duration::from_millis(10));
     play.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut ice_lost: Option<Instant> = None;
     let mut buf = [0; 4096];
     let mut active = false;
     let mut muted = true;
@@ -441,9 +445,15 @@ pub(super) async fn run(
                     out.emit(Event::Voice(Update::Connected(target.generation)))
                         .await;
                 }
-                RtcOutput::Event(RtcEvent::IceConnectionStateChange(
-                    IceConnectionState::Disconnected,
-                )) => return Err(LOST),
+                RtcOutput::Event(RtcEvent::IceConnectionStateChange(state)) => match state {
+                    IceConnectionState::Disconnected => {
+                        ice_lost.get_or_insert_with(Instant::now);
+                    }
+                    IceConnectionState::Connected | IceConnectionState::Completed => {
+                        ice_lost = None
+                    }
+                    _ => {}
+                },
                 RtcOutput::Event(RtcEvent::MediaData(data))
                     if (!target.direct || link.directory.ready())
                         && !deaf
@@ -666,6 +676,7 @@ pub(super) async fn run(
                     out.emit(Event::Voice(Update::Devices(target.generation,list))).await;
                 }
                 if last_message.elapsed()>Duration::from_secs(45){return Err(LOST)}
+                if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){return Err(LOST)}
                 if !active && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
                 if target.direct && !link.directory.ready() {
                     if start.elapsed()>Duration::from_secs(60) { return Err(LOST) }
