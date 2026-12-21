@@ -146,11 +146,14 @@ pub struct Account {
     pub arrivals: bool,
 }
 impl Account {
-    pub(super) async fn load(api: &Api) -> Self {
+    /// The account's id and its settings for the voice, with the defaults
+    /// for what could not be read, and whether all of it was.
+    pub(super) async fn load(api: &Api) -> (Self, bool) {
         let (me, settings) = tokio::join!(get(api, "/api/me"), get(api, "/api/me/settings"));
+        let whole = me.is_ok() && settings.is_ok();
         let settings = settings.unwrap_or_default();
         let me = me.unwrap_or_default();
-        Self {
+        let account = Self {
             me: me["id"]
                 .as_str()
                 .filter(|id| valid_id(id))
@@ -164,7 +167,8 @@ impl Account {
             arrivals: me["preferences"]["joinLeaveSound"]
                 .as_bool()
                 .unwrap_or(false),
-        }
+        };
+        (account, whole)
     }
 }
 async fn get(api: &Api, path: &str) -> ResultWire<Value> {

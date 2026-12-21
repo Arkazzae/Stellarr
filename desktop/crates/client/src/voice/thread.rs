@@ -7,7 +7,15 @@
 use super::{
     Api, Ends, Event, KeyRequests, LOST, Output, Receiver, Update, board, outbox::Outbox, run_calls,
 };
-use std::{future::Future, panic::AssertUnwindSafe, pin::Pin, sync::Arc};
+use std::{
+    future::Future,
+    panic::AssertUnwindSafe,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tokio::sync::oneshot;
 
 type Job = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
@@ -78,30 +86,40 @@ impl VoiceThread {
         let mail = Outbox::default();
         // The call a fault ended, which the next voice must not join again.
         let mut ended = None;
-        let mut first = true;
+        // Whether the account's settings have reached the window yet: a
+        // voice that ends before they do leaves them to the next.
+        let read = Arc::new(AtomicBool::new(false));
         loop {
             let job = {
-                let (api, mut rx, keys, requests, mail) = (
+                let (api, mut rx, keys, requests, mail, read) = (
                     api.clone(),
                     rx.clone(),
                     keys.clone(),
                     requests.clone(),
                     mail.clone(),
+                    read.clone(),
                 );
                 move || async move {
-                    if first {
-                        let account = board::Account::load(&api).await;
-                        mail.emit(Event::Voice(Update::Account(Box::new(account))))
-                            .await;
-                    }
-                    if let Some(generation) = ended {
-                        let _ = rx
-                            .wait_for(|next| {
-                                next.as_ref().is_none_or(|t| t.generation != generation)
-                            })
-                            .await;
-                    }
-                    run_calls(api, rx, &mail, keys, requests).await
+                    let settings = {
+                        let (api, mail) = (api.clone(), mail.clone());
+                        async move {
+                            if !read.load(Ordering::Relaxed) {
+                                account(&api, &mail).await;
+                                read.store(true, Ordering::Relaxed);
+                            }
+                        }
+                    };
+                    let calls = async move {
+                        if let Some(generation) = ended {
+                            let _ = rx
+                                .wait_for(|next| {
+                                    next.as_ref().is_none_or(|t| t.generation != generation)
+                                })
+                                .await;
+                        }
+                        run_calls(api, rx, &mail, keys, requests).await
+                    };
+                    voice(settings, calls).await
                 }
             };
             match self.begin(job) {
@@ -121,7 +139,6 @@ impl VoiceThread {
             // Only a fault ends a voice: the call it had fails as a lost one,
             // and the next voice starts after a pause, so a fault that comes
             // back at once does not spin.
-            first = false;
             ended = rx.borrow().as_ref().map(|t| t.generation);
             if let Some(generation) = ended {
                 out.emit(Event::Voice(Update::Failed(generation, LOST)))
@@ -130,6 +147,42 @@ impl VoiceThread {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
+}
+
+/// One sign-in's voice: its calls, with the account's settings read
+/// beside them, however long those take. The calls decide when it ends:
+/// settings still being read then are dropped with them.
+async fn voice(settings: impl Future<Output = ()>, calls: impl Future<Output = ()>) {
+    tokio::pin!(settings, calls);
+    tokio::select! {
+        () = &mut calls => {}
+        () = &mut settings => calls.await,
+    }
+}
+
+/// How often the account's settings are read before the voice goes on
+/// with what it has.
+const ACCOUNT_TRIES: u32 = 5;
+
+/// The account's settings for the voice. Ones that cannot be read are not
+/// taken at their defaults, as the web keeps what the device has when its
+/// read fails (ClientSettingsSync.tsx): a server that has not answered yet
+/// says nothing of the account's volume or keys. They are read again a
+/// while later, and only the last try goes on with what it could read, the
+/// rest at the defaults the voice starts with anyway.
+async fn account(api: &Api, mail: &Outbox) {
+    let mut pause = std::time::Duration::from_secs(1);
+    let mut tries = 1;
+    let account = loop {
+        let (account, whole) = board::Account::load(api).await;
+        if whole || tries == ACCOUNT_TRIES {
+            break account;
+        }
+        tokio::time::sleep(pause).await;
+        (pause, tries) = (pause * 2, tries + 1);
+    };
+    mail.emit(Event::Voice(Update::Account(Box::new(account))))
+        .await;
 }
 
 #[cfg(test)]
@@ -178,6 +231,112 @@ mod tests {
         };
         second.closed().await;
         assert_eq!(*log.lock().unwrap(), ["opened", "closed", "opened"]);
+    }
+
+    // A server whose first `failing` reads of the settings are refused.
+    async fn settings_server(failing: u32) -> (Api, impl Future<Output = ()>) {
+        use serde_json::json;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api {
+            origin: format!("http://{}", socket.local_addr().unwrap()),
+            cookie: "mock=only".parse().unwrap(),
+            server: "srv".into(),
+            client: Default::default(),
+        };
+        let server = async move {
+            let mut settings = 0;
+            loop {
+                let (mut tcp, _) = socket.accept().await.unwrap();
+                let (mut request, mut chunk) = (Vec::new(), [0; 1024]);
+                while !request.ends_with(b"\r\n\r\n") {
+                    let n = tcp.read(&mut chunk).await.unwrap();
+                    assert!(n > 0);
+                    request.extend_from_slice(&chunk[..n]);
+                }
+                let request = String::from_utf8(request).unwrap();
+                let (status, body) = if request.starts_with("GET /api/me/settings ") {
+                    settings += 1;
+                    if settings <= failing {
+                        ("503 Service Unavailable", json!({}))
+                    } else {
+                        ("200 OK", json!({"voice":{"soundboardVolume":72}}))
+                    }
+                } else {
+                    assert!(request.starts_with("GET /api/me "), "{request}");
+                    (
+                        "200 OK",
+                        json!({"id":"me","preferences":{"joinLeaveSound":true}}),
+                    )
+                };
+                let body = body.to_string();
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                tcp.write_all(reply.as_bytes()).await.unwrap();
+            }
+        };
+        (api, server)
+    }
+
+    // What the outbox holds for the window.
+    async fn delivered(mail: &Outbox) -> Vec<Event> {
+        let (events, mut updates) = tokio::sync::mpsc::channel(4);
+        let out = Output {
+            events,
+            wake: Box::new(|| {}),
+        };
+        tokio::select! {
+            _ = mail.forward(&out) => unreachable!(),
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+        }
+        let mut all = vec![];
+        while let Ok(event) = updates.try_recv() {
+            all.push(event)
+        }
+        all
+    }
+
+    // Settings the server could not give at first are read again, and the
+    // voice hears of them once, as they are, never of their defaults.
+    #[tokio::test]
+    async fn account_settings_that_fail_are_read_again_rather_than_defaulted() {
+        let (api, server) = settings_server(1).await;
+        let mail = Outbox::default();
+        let started = Instant::now();
+        tokio::select! {
+            _ = server => unreachable!(),
+            _ = account(&api, &mail) => {}
+        }
+        assert!(started.elapsed() >= Duration::from_millis(900));
+        let delivered = delivered(&mail).await;
+        let [Event::Voice(Update::Account(account))] = &delivered[..] else {
+            panic!("not one account")
+        };
+        assert!(account.volume == 72 && account.arrivals);
+    }
+
+    // The calls decide when a voice ends: settings the server keeps
+    // refusing do not hold it after its calls have ended, and settings read
+    // at once do not end it while its calls go on.
+    #[tokio::test]
+    async fn a_voice_ends_with_its_calls_whatever_its_settings_do() {
+        let (api, server) = settings_server(u32::MAX).await;
+        let mail = Outbox::default();
+        let started = Instant::now();
+        tokio::select! {
+            _ = server => unreachable!(),
+            _ = voice(
+                account(&api, &mail),
+                tokio::time::sleep(Duration::from_millis(50)),
+            ) => {}
+        }
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(delivered(&mail).await.is_empty());
+        let started = Instant::now();
+        voice(async {}, tokio::time::sleep(Duration::from_millis(200))).await;
+        assert!(started.elapsed() >= Duration::from_millis(200));
     }
 
     // A fault in one voice leaves the thread for the next.
