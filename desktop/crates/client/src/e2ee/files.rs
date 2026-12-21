@@ -162,17 +162,18 @@ enum Opened {
 }
 
 impl Vault {
+    /// File `id` of the message `[conversation, author, message]` carries,
+    /// whose key is in the encrypted `payload`.
     pub fn download(
         &self,
         api: std::sync::Arc<Api>,
-        conversation: &str,
-        author: &str,
+        [conversation, author, message]: [&str; 3],
         payload: &Value,
         id: &str,
         preview: bool,
     ) -> ResultWire<impl Future<Output = ResultWire<Option<Picture>>> + Send + use<>> {
         let epoch = self.reader(conversation, payload)?;
-        let body = epoch.decrypt(author, payload)?;
+        let body = epoch.decrypt(author, message, payload)?;
         let file = body
             .attachments
             .into_iter()

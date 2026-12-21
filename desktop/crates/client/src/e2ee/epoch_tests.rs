@@ -887,7 +887,10 @@ async fn another_persons_new_epoch_reads_without_locking() {
     let payload = message.encrypted.unwrap();
     let opened = first.vault.reader(&first.id, &payload).unwrap();
     assert_eq!(
-        opened.decrypt(&first.me, &payload).unwrap().text,
+        opened
+            .decrypt(&first.me, &message.id, &payload)
+            .unwrap()
+            .text,
         "elsewhere"
     );
     // The first device sends under it without making another.

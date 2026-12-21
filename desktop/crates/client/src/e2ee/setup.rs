@@ -630,8 +630,12 @@ mod tests {
             None,
         )
         .unwrap();
+        let message = field(&f, "messageId").unwrap();
         assert_eq!(
-            historical_epoch.decrypt(peer, &f["message"]).unwrap().text,
+            historical_epoch
+                .decrypt(peer, message, &f["message"])
+                .unwrap()
+                .text,
             "Zażółć 🌌"
         );
         // As the web: once a code is kept, an epoch opens under a confirmed

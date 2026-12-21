@@ -258,7 +258,29 @@ async fn exercise(encrypted: bool) {
             .error_for_status()
             .unwrap();
         let url = format!("{base}/messages");
-        owner.post(&url).json(&json!({"encrypted":wire["message"],"attachmentIds":[],"clientMessageId":new_message_id()})).send().await.unwrap().error_for_status().unwrap();
+        // The web sealed it under the id it is posted with.
+        let post = |body: Value| owner.post(&url).json(&body).send();
+        let posted = post(json!({"encrypted":wire["message"],"attachmentIds":[],"clientMessageId":wire["messageId"]})).await.unwrap();
+        assert_eq!(posted.status(), 201);
+        // The same bytes again under a new id: the server takes them, and
+        // nobody reads them.
+        let replay = new_message_id();
+        post(json!({"encrypted":wire["message"],"attachmentIds":[],"clientMessageId":replay}))
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        // The first id again with other bytes: the server answers with what
+        // it kept.
+        let mut other = wire["message"].clone();
+        other["iv"] = json!(data_encoding::BASE64.encode(&[1; 12]));
+        let retried =
+            post(json!({"encrypted":other,"attachmentIds":[],"clientMessageId":wire["messageId"]}))
+                .await
+                .unwrap();
+        assert_eq!(retried.status(), 200);
+        let retried: Value = retried.json().await.unwrap();
+        assert_eq!(retried["encrypted"], wire["message"]);
         assert!(matches!(submit(send(peer.clone())).await, View::Error(_)));
         let fixture: Value = serde_json::from_str(include_str!("web-epoch.json")).unwrap();
         let code = Secret::new(fixture["code"].as_str().unwrap().to_string());
@@ -270,8 +292,10 @@ async fn exercise(encrypted: bool) {
         assert!(
             page.messages
                 .iter()
-                .any(|m| m.decrypted && m.content == "Zażółć 🌌")
+                .any(|m| m.decrypted && m.content == "Zażółć 🌌" && m.id == wire["messageId"])
         );
+        let copy = page.messages.iter().find(|m| m.id == replay).unwrap();
+        assert!(!copy.decrypted && copy.content.is_empty());
         let key = new_message_id();
         let sealed = || Op::Sealed {
             paths: vec![],
@@ -298,7 +322,12 @@ async fn exercise(encrypted: bool) {
             .find(|m| m["id"] == key)
             .unwrap();
         assert_eq!(message["content"], "");
-        writeln!(input, "{}", message["encrypted"]).unwrap();
+        writeln!(
+            input,
+            "{}",
+            json!({"id":message["id"],"encrypted":message["encrypted"]})
+        )
+        .unwrap();
         let View::Safety(safety) = submit(Op::Safety(id.clone())).await else {
             panic!("safety")
         };
@@ -386,7 +415,7 @@ async fn exercise(encrypted: bool) {
         writeln!(
             input,
             "{}",
-            json!({"epoch":keys["currentEpoch"],"safety":safety,"reply":reply.encrypted,"file":data_encoding::BASE64.encode(&bytes)})
+            json!({"epoch":keys["currentEpoch"],"safety":safety,"reply":{"id":reply.id,"encrypted":reply.encrypted},"file":data_encoding::BASE64.encode(&bytes)})
         )
         .unwrap();
         drop(input);

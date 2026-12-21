@@ -142,8 +142,10 @@ pub enum Op {
         paths: Vec<std::path::PathBuf>,
     },
     SaveFile(Box<stellarr_cache::Attachment>),
-    Download(String, String, Value, String),
-    Preview(String, String, Value, String),
+    /// A file of an encrypted message: the conversation, the author, the
+    /// message id, its encrypted payload and the file id.
+    Download(String, String, String, Value, String),
+    Preview(String, String, String, Value, String),
     Decline(String),
     Prepare,
     RenewBackup(Secret),
@@ -486,8 +488,9 @@ pub(crate) fn transfer(
                 }))
             })))
         }
-        Op::Download(id, author, data, file) | Op::Preview(id, author, data, file) => {
-            let download = vault.download(api, &id, &author, &data, &file, preview)?;
+        Op::Download(id, author, message, data, file)
+        | Op::Preview(id, author, message, data, file) => {
+            let download = vault.download(api, [&id, &author, &message], &data, &file, preview)?;
             Ok(Box::pin(vault.guarded(async move {
                 Ok(download
                     .await?
@@ -878,6 +881,7 @@ impl Message {
                 Op::Preview(
                     self.channel_id.clone(),
                     self.author.id.clone(),
+                    self.id.clone(),
                     self.encrypted.clone()?,
                     file["id"].as_str()?.into(),
                 ),
@@ -895,6 +899,7 @@ impl Message {
                 Op::Download(
                     self.channel_id.clone(),
                     self.author.id.clone(),
+                    self.id.clone(),
                     self.encrypted.clone()?,
                     file["id"].as_str()?.into(),
                 ),

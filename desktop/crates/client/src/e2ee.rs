@@ -17,7 +17,7 @@ use data_encoding::BASE64;
 pub(crate) use locker::Locker;
 pub use locker::keep_on_device;
 use ring::{
-    aead, hkdf, pbkdf2,
+    aead, digest, hkdf, pbkdf2,
     rand::{SecureRandom, SystemRandom},
 };
 use serde::Deserialize;
@@ -413,11 +413,16 @@ impl Epoch {
             directory: Value::Null,
         }
     }
-    fn decrypt(&self, author: &str, payload: &Value) -> ResultWire<Body> {
+    /// The associated data of a message: `conversation|epoch|author|message`.
+    /// Each is an id in the lowercase hyphenated form, which holds no `|`.
+    fn message_data(&self, author: &str, message: &str) -> String {
+        format!("{}|{}|{author}|{message}", self.conversation, self.id)
+    }
+    fn decrypt(&self, author: &str, message: &str, payload: &Value) -> ResultWire<Body> {
         if (author != self.peer && author != self.me) || payload["epochId"] != self.id {
             return Err(LOCKED);
         }
-        let aad = format!("{}|{}|{author}", self.conversation, self.id);
+        let aad = self.message_data(author, message);
         let plain = open(&self.key, payload, aad.as_bytes())?;
         let mut body: Body = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
         if body.v != 1 || body.attachments.len() > 64 {
@@ -430,8 +435,8 @@ impl Epoch {
             .collect();
         Ok(body)
     }
-    fn encrypt(&self, text: &str, attachments: &[files::File]) -> ResultWire<Value> {
-        let aad = format!("{}|{}|{}", self.conversation, self.id, self.me);
+    fn encrypt(&self, message: &str, text: &str, attachments: &[files::File]) -> ResultWire<Value> {
+        let aad = self.message_data(&self.me, message);
         #[derive(serde::Serialize)]
         struct Payload<'a> {
             v: u8,
@@ -503,14 +508,15 @@ async fn coded<T: serde::de::DeserializeOwned>(
 }
 
 /// What an encrypted message carries besides its text: the files, uploaded
-/// under keys of their own, and the payload last posted. The epoch that
-/// carries the file keys is decided when the message is posted. A retry
-/// after a lost answer posts the same payload while that epoch is still the
-/// one to send with, and encrypts again for a newer one, as the web does.
+/// under keys of their own, and the payload last posted with the message id
+/// it is bound to. The epoch that carries the file keys is decided when the
+/// message is posted. A retry after a lost answer posts the same payload
+/// while that epoch is still the one to send with, and encrypts again for a
+/// newer one, as the web does.
 #[derive(Clone, Default)]
 pub(crate) struct Outgoing {
     files: std::sync::Arc<Vec<files::File>>,
-    sealed: Option<Value>,
+    sealed: Option<(String, Value)>,
 }
 impl Outgoing {
     pub(crate) async fn upload(api: &Api, paths: Vec<std::path::PathBuf>) -> ResultWire<Self> {
@@ -529,12 +535,16 @@ impl Outgoing {
     pub(crate) fn ids(&self) -> Vec<String> {
         self.files.iter().map(|f| f.id().to_owned()).collect()
     }
-    fn seal(&mut self, epoch: &Epoch, text: &str) -> ResultWire<Value> {
-        if let Some(sealed) = self.sealed.as_ref().filter(|s| s["epochId"] == epoch.id) {
+    fn seal(&mut self, epoch: &Epoch, key: &str, text: &str) -> ResultWire<Value> {
+        if let Some((_, sealed)) = self
+            .sealed
+            .as_ref()
+            .filter(|(sealed_key, s)| sealed_key == key && s["epochId"] == epoch.id)
+        {
             return Ok(sealed.clone());
         }
-        let sealed = epoch.encrypt(text, &self.files)?;
-        self.sealed = Some(sealed.clone());
+        let sealed = epoch.encrypt(key, text, &self.files)?;
+        self.sealed = Some((key.into(), sealed.clone()));
         Ok(sealed)
     }
 }
@@ -623,6 +633,9 @@ pub(crate) struct Vault {
     // itself; switching encryption off ends it on its own socket.
     pub(crate) ends: tokio::sync::watch::Sender<()>,
     older: HashMap<String, Epoch>,
+    // The copy of each encrypted message first read in this session, by
+    // message id, as a digest: one id stands for one message.
+    delivered: HashMap<String, Vec<u8>>,
     pins: HashMap<String, String>,
     // The conversation the last send or call start locked, and the state
     // its keys were read in.
@@ -645,6 +658,7 @@ impl Vault {
         self.lock();
         self.device = None;
         self.account = None;
+        self.delivered.clear();
         self.locker.forget().await;
     }
 
@@ -1314,16 +1328,34 @@ impl Vault {
             .filter(|e| e.conversation == conversation && e.id == id)
             .ok_or(LOCKED)
     }
-    /// Decrypts a message for showing. As the web (client.ts 1116–1119),
-    /// one whose plaintext names a file the message does not list stays
-    /// sealed.
-    pub fn present(&self, message: &mut Message) {
+    /// Decrypts `message` under the id it carries. As the web (client.ts
+    /// 1116–1119), one whose plaintext names a file the message does not
+    /// list stays sealed. Another copy under an id already read here, at
+    /// another time, from another author or with other bytes, is that
+    /// message delivered again and stays unread, as one that does not open.
+    pub fn present(&mut self, message: &mut Message) {
+        let Some(data) = &message.encrypted else {
+            return;
+        };
+        let copy = json!([
+            message.channel_id,
+            message.author.id,
+            message.created_at,
+            data
+        ]);
+        let copy = digest::digest(&digest::SHA256, copy.to_string().as_bytes());
+        if self
+            .delivered
+            .get(&message.id)
+            .is_some_and(|first| first.as_slice() != copy.as_ref())
+        {
+            return;
+        }
         let listed: HashSet<&str> = (message.attachments.iter())
             .filter_map(|a| a["id"].as_str())
             .collect();
-        if let Some(data) = &message.encrypted
-            && let Ok(epoch) = self.reader(&message.channel_id, data)
-            && let Ok(body) = epoch.decrypt(&message.author.id, data)
+        if let Ok(epoch) = self.reader(&message.channel_id, data)
+            && let Ok(body) = epoch.decrypt(&message.author.id, &message.id, data)
             && (body.attachments.iter())
                 .flat_map(files::File::ids)
                 .all(|id| listed.contains(id))
@@ -1331,6 +1363,8 @@ impl Vault {
             message.content = body.text;
             message.attachments = body.attachments.iter().map(files::File::metadata).collect();
             message.decrypted = true;
+            self.delivered
+                .insert(message.id.clone(), copy.as_ref().to_vec());
         }
     }
     // As the web's send path: a kept verification must still match `pin`.
@@ -1455,7 +1489,7 @@ impl Vault {
                 Err(OFF) => return Err(SEND_FAILED),
                 other => other?,
             };
-            let payload = outgoing.seal(&epoch, text)?;
+            let payload = outgoing.seal(&epoch, key, text)?;
             let request = api.session(api.client.post(&url)).json(&json!({
                 "encrypted": payload,
                 "clientMessageId": key,
@@ -1617,7 +1651,7 @@ mod tests {
             files::File::sample("file-1", "../up\\name.txt", Some("poster-1")),
             files::File::sample("file-2", &"a".repeat(300), None),
         ];
-        let payload = epoch.encrypt("hi", &files).unwrap();
+        let payload = epoch.encrypt("m", "hi", &files).unwrap();
         let mut vault = Vault::default();
         vault.open_with(epoch);
         let message = |listed: &[&str]| -> Message {
@@ -1638,9 +1672,10 @@ mod tests {
         // A payload without a list carries no files, as on the web.
         let plain = br#"{"v":1,"text":"bare"}"#;
         let key = Zeroizing::new(vec![7; 32]);
-        let mut bare = seal(&key, plain, b"dm|now|me").unwrap();
+        let mut bare = seal(&key, plain, b"dm|now|me|bare").unwrap();
         bare["epochId"] = json!("now");
         let mut bare_message = message(&[]);
+        bare_message.id = "bare".into();
         bare_message.encrypted = Some(bare);
         vault.present(&mut bare_message);
         assert!(bare_message.decrypted && bare_message.content == "bare");
@@ -1657,28 +1692,178 @@ mod tests {
         let id = field(keys, "conversationId").unwrap();
         let load = |directory| Epoch::load(&private.active, directory, me, peer, id);
         let epoch = load(keys.clone()).unwrap();
+        let message = field(&f, "messageId").unwrap();
         assert_eq!(
-            epoch.decrypt(peer, &f["message"]).unwrap().text,
+            epoch.decrypt(peer, message, &f["message"]).unwrap().text,
             "Zażółć 🌌"
         );
-        assert!(epoch.decrypt(me, &f["message"]).is_err());
+        assert!(epoch.decrypt(me, message, &f["message"]).is_err());
+        // Under any other id the same bytes are no message.
+        let other = crate::new_message_id();
+        assert!(epoch.decrypt(peer, &other, &f["message"]).is_err());
+        assert!(
+            epoch
+                .decrypt(peer, &message.to_uppercase(), &f["message"])
+                .is_err()
+        );
         let mut tampered = f["message"].clone();
         tampered["epochId"] = json!(crate::new_message_id());
-        assert!(epoch.decrypt(peer, &tampered).is_err());
+        assert!(epoch.decrypt(peer, message, &tampered).is_err());
         let mut ciphertext = decode(field(&f["message"], "ciphertext").unwrap()).unwrap();
         *ciphertext.last_mut().unwrap() ^= 1;
         tampered = f["message"].clone();
         tampered["ciphertext"] = json!(BASE64.encode(&ciphertext));
-        assert!(epoch.decrypt(peer, &tampered).is_err());
+        assert!(epoch.decrypt(peer, message, &tampered).is_err());
         let mut changed = keys.clone();
         changed["peer"]["accountKey"]["publicKey"] = json!(BASE64.encode(&[9; 32]));
         assert!(load(changed).is_err());
         let mut changed = keys.clone();
         changed["recipients"][0]["keyId"] = json!(crate::new_message_id());
         assert!(load(changed).is_err());
-        let outbound = epoch.encrypt("próba", &[]).unwrap();
-        assert_eq!(epoch.decrypt(me, &outbound).unwrap().text, "próba");
-        assert!(epoch.decrypt(peer, &outbound).is_err());
+        let outbound = epoch.encrypt(&other, "próba", &[]).unwrap();
+        assert_eq!(epoch.decrypt(me, &other, &outbound).unwrap().text, "próba");
+        assert!(epoch.decrypt(peer, &other, &outbound).is_err());
+        assert!(epoch.decrypt(me, message, &outbound).is_err());
+    }
+
+    fn sample() -> Epoch {
+        Epoch {
+            conversation: "0b5c1c1e-7a6f-4b0e-9f3a-1d2c3b4a5f60".into(),
+            me: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d".into(),
+            peer: "6f5e4d3c-2b1a-4f9e-8d7c-6b5a4f3e2d1c".into(),
+            id: "4f2a8c7e-1b3d-4e5f-8a9b-0c1d2e3f4a5b".into(),
+            sequence: Some(1),
+            codes: vec![],
+            key: Zeroizing::new(vec![7; 32]),
+            directory: Value::Null,
+        }
+    }
+
+    #[test]
+    fn a_message_is_bound_to_conversation_epoch_author_and_its_id() {
+        let epoch = sample();
+        let message = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+        let sealed = epoch.encrypt(message, "przelew", &[]).unwrap();
+        // The associated data, spelled out: the four ids joined by `|`.
+        let aad = format!("{}|{}|{}|{message}", epoch.conversation, epoch.id, epoch.me);
+        let plain = open(&epoch.key, &sealed, aad.as_bytes()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&plain).unwrap(),
+            json!({"v":1,"text":"przelew","attachments":[]})
+        );
+        let before = format!("{}|{}|{}", epoch.conversation, epoch.id, epoch.me);
+        assert!(open(&epoch.key, &sealed, before.as_bytes()).is_err());
+    }
+
+    fn arrived(epoch: &Epoch, id: &str, at: &str, encrypted: &Value) -> Message {
+        serde_json::from_value(json!({
+            "id": id,
+            "channelId": epoch.conversation,
+            "author": {"id": epoch.peer, "username": "ola", "displayName": "Ola"},
+            "content": "",
+            "createdAt": at,
+            "encrypted": encrypted,
+            "attachments": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn one_id_stands_for_one_message_and_a_copy_elsewhere_stays_unread() {
+        let mut theirs = sample();
+        std::mem::swap(&mut theirs.me, &mut theirs.peer);
+        let mut vault = Vault::default();
+        vault.open_with(sample());
+        let epoch = vault.active.clone().unwrap();
+        let id = crate::new_message_id();
+        let sealed = theirs.encrypt(&id, "jeden", &[]).unwrap();
+        let at = "2026-12-21T10:00:00.000Z";
+        let read = |vault: &mut Vault, mut message: Message| {
+            vault.present(&mut message);
+            message.decrypted.then_some(message.content)
+        };
+        let first = || arrived(&epoch, &id, at, &sealed);
+
+        // The same bytes as a new message do not open.
+        let replayed = arrived(&epoch, &crate::new_message_id(), at, &sealed);
+        assert_eq!(read(&mut vault, replayed), None);
+        assert_eq!(read(&mut vault, first()), Some("jeden".into()));
+        // Read again as it was, it still reads.
+        assert_eq!(read(&mut vault, first()), Some("jeden".into()));
+        // Under the same id: moved in time, from another author, or another
+        // ciphertext of the same text, which opens on its own.
+        let moved = arrived(&epoch, &id, "2026-12-21T11:00:00.000Z", &sealed);
+        assert_eq!(read(&mut vault, moved), None);
+        let mut mine = first();
+        mine.author.id = epoch.me.clone();
+        assert_eq!(read(&mut vault, mine), None);
+        let other = theirs.encrypt(&id, "jeden", &[]).unwrap();
+        let mut fresh = Vault::default();
+        fresh.open_with(sample());
+        let again = || arrived(&epoch, &id, at, &other);
+        assert_eq!(read(&mut fresh, again()), Some("jeden".into()));
+        assert_eq!(read(&mut vault, again()), None);
+        assert_eq!(read(&mut vault, first()), Some("jeden".into()));
+        // A lock keeps what was read.
+        vault.lock();
+        assert!(vault.delivered.contains_key(&id));
+    }
+
+    #[test]
+    #[ignore = "requires Node 24+ and the browser TypeScript sources"]
+    fn web_message_interop() {
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+        let epoch = sample();
+        let message = crate::new_message_id();
+        let sealed = epoch.encrypt(&message, "Rust → web", &[]).unwrap();
+        let mut web = Command::new("node")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tools/e2ee-fixture.mjs"
+            ))
+            .arg("--messages")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("Node 24+");
+        let case = json!({
+            "key": BASE64.encode(&epoch.key),
+            "conversationId": epoch.conversation,
+            "epochId": epoch.id,
+            "authorId": epoch.me,
+            "peerId": epoch.peer,
+            "messageId": message,
+            "sealed": sealed,
+        });
+        web.stdin
+            .take()
+            .unwrap()
+            .write_all(case.to_string().as_bytes())
+            .unwrap();
+        let output = web.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        // The web reads it under its id and under no other.
+        assert_eq!(answer["opened"], "Rust → web");
+        assert_eq!(answer["elsewhere"], json!([null, null, null]));
+        // And what the web sealed as the other person reads here the same way.
+        let reply = &answer["reply"];
+        let id = field(reply, "messageId").unwrap();
+        assert_eq!(
+            epoch
+                .decrypt(&epoch.peer, id, &reply["encrypted"])
+                .unwrap()
+                .text,
+            "web → Rust"
+        );
+        assert!(
+            epoch
+                .decrypt(&epoch.peer, &message, &reply["encrypted"])
+                .is_err()
+        );
     }
 }
 

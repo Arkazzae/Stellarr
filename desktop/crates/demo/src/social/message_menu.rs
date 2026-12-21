@@ -93,11 +93,12 @@ fn file_at(page: &Page, lines: &[OwnedLine<'_>], k: usize) -> Option<Op> {
         .map(|(_, op)| op)?;
     match op {
         // A sealed picture's preview: its download, found by the file.
-        Op::Preview(conversation, author, sealed, file) => {
+        Op::Preview(conversation, author, message, sealed, file) => {
             let m = page.messages.get(owner?)?;
             m.downloads().map(|(_, op)| op).find(|op| {
-                matches!(op, Op::Download(c, a, s, f)
-                    if *c == conversation && *a == author && *s == sealed && *f == file)
+                matches!(op, Op::Download(c, a, id, s, f)
+                    if *c == conversation && *a == author && *id == message
+                        && *s == sealed && *f == file)
             })
         }
         op @ (Op::Download(..) | Op::SaveFile(_)) => Some(op),

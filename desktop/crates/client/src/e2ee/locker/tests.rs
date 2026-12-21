@@ -649,8 +649,9 @@ async fn opening_makes_no_epoch_even_when_the_current_one_is_for_other_keys() {
     assert!(!made(&seen) && vault.active.is_none());
     assert!(vault.ready(&id, &peer).is_ok() && vault.safety(&id).is_ok());
     let epoch = vault.reader(&id, &f["message"]).unwrap();
+    let message = f["messageId"].as_str().unwrap();
     assert_eq!(
-        epoch.decrypt(&peer, &f["message"]).unwrap().text,
+        epoch.decrypt(&peer, message, &f["message"]).unwrap().text,
         "Zażółć 🌌"
     );
 }
@@ -875,8 +876,9 @@ async fn past_messages_stay_readable_after_the_codes_differ_and_a_restart() {
         // confirmed before; sending and calls wait.
         assert_eq!(opened, Ok(false));
         let epoch = vault.reader(&id, &f["message"]).unwrap();
+        let message = f["messageId"].as_str().unwrap();
         assert_eq!(
-            epoch.decrypt(&peer, &f["message"]).unwrap().text,
+            epoch.decrypt(&peer, message, &f["message"]).unwrap().text,
             "Zażółć 🌌"
         );
         assert!(vault.ready(&id, &peer).is_err() && vault.active.is_none());
