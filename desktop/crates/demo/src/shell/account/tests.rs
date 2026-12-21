@@ -12,7 +12,6 @@ fn me(presence: &str, status: &str) -> Member {
 }
 fn scene(w: u32, h: u32) -> ChatScene {
     let mut c = ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
-    c.status("Połączono");
     c.shell.me_id = "ja".into();
     c.roster_members(&[me("online", "")]);
     c
@@ -83,8 +82,6 @@ fn the_row_says_who_you_are_and_how_others_see_you() {
     assert_eq!(c.account_state(), (web!("shell.micOff"), true));
     c.voice.as_mut().unwrap().muted = false;
     assert_eq!(c.account_state(), ("W pracy", false));
-    c.status("Reconnecting");
-    assert_eq!(c.account_words().1, language::connection("Reconnecting"));
 }
 
 #[test]

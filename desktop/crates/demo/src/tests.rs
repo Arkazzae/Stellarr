@@ -634,7 +634,6 @@ fn voice_pointer_controls_and_compact_drawer() {
 fn welcome_card_opens_server_settings_only_for_managers() {
     use stellarr_client::chat_ops::{Op, admin::Request};
     let mut c = ChatScene::connected(1280, 800, "Klub".into(), "Ja".into(), vec![]);
-    c.status("Połączono");
     // A member with nothing to manage is offered friends alone.
     assert!(
         !c.controls()
@@ -656,7 +655,6 @@ fn voice_only_server_has_no_transcript_composer_or_unread_receipts() {
     for (w, h) in [(320, 300), (1280, 800)] {
         let mut c = ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec![]);
         c.voice = Some(stellarr_client::voice::fixture());
-        c.status("Połączono");
         for event in [
             Event::Text("hidden".into()),
             Event::Key(Key::Enter),
@@ -770,8 +768,8 @@ fn updates_only_the_rooms_show_leave_the_stage_window_as_it_was() {
         server: "Klub".into(),
         me: "Ja".into(),
         names: (0..rooms).map(|i| format!("kanał-{i}")).collect(),
-        status: "Połączono".into(),
         notice: String::new(),
+        reconnecting: false,
         older: false,
         pending: vec![None; rooms],
         edits: vec![false; rooms],

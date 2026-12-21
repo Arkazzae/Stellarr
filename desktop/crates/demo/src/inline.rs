@@ -871,7 +871,6 @@ mod tests {
             "Stefan Król",
             "Emil Polak",
         ];
-        scene.status("Połączono");
         scene.snapshot(
             0,
             rows.iter().enumerate().map(|(i, content)| Message {

@@ -46,7 +46,6 @@ pub(super) fn scene(w: u32, h: u32) -> ChatScene {
         .collect::<Vec<_>>();
     c.me_id(users[0].id.clone());
     c.roster_members(&users);
-    c.status("Połączono");
     let mut v = stellarr_client::voice::fixture();
     v.members.clear();
     use stellarr_client::chat_ops::admin::{Room, access::Section, order::Layout};

@@ -68,16 +68,6 @@ pub(super) fn filled(form: &str, values: &[(&str, &str)]) -> String {
         .collect()
 }
 
-pub(super) fn connection(value: &str) -> &str {
-    match value {
-        "Połączono" => tr!("Połączono", "Connected", "Verbunden"),
-        "Łączenie…" => tr!("Łączenie…", "Connecting…", "Verbinde…"),
-        "Ponowne łączenie…" => tr!("Ponowne łączenie…", "Reconnecting…", "Verbinde erneut…"),
-        "Synchronizacja…" => tr!("Synchronizacja…", "Syncing…", "Synchronisiere…"),
-        _ => value,
-    }
-}
-
 impl ChatScene {
     fn apply_locale(&mut self, locale: Locale) {
         if activate(locale) == locale {

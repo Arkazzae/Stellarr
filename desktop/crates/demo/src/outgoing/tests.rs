@@ -12,7 +12,6 @@ fn scene_of(width: u32) -> ChatScene {
         vec!["ogólny".into(), "wypady".into()],
     );
     c.me_id("ada".into());
-    c.status("Połączono");
     c
 }
 pub(crate) fn scene() -> ChatScene {

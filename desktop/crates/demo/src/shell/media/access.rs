@@ -261,8 +261,10 @@ impl ChatScene {
     /// place of the clock.
     pub(crate) fn call_words(&self) -> Option<String> {
         let v = self.kept_call()?;
-        let state = super::dock::headline(v)
-            .map_or_else(|| language::connection("Połączono"), |(words, _)| words);
+        let state = super::dock::headline(v).map_or_else(
+            || tr!("Połączono", "Connected", "Verbunden"),
+            |(words, _)| words,
+        );
         Some(format!("{}, {state}", super::dock::call_name(v)))
     }
     /// The dock's line while it is no button, before the one beside it that

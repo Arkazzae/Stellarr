@@ -9,7 +9,6 @@ fn scene() -> ChatScene {
         "Ja".into(),
         vec!["ogólny".into(), "wypady".into()],
     );
-    c.status("Połączono");
     c
 }
 

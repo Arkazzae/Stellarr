@@ -54,7 +54,6 @@ fn fixture(w: u32, h: u32, relation: &str) -> ChatScene {
     }
     scene.me_id(members[0].id.clone());
     scene.roster_members(&members);
-    scene.status("Połączono");
     let rows: Vec<_> = [
         "Kto idzie dziś na nocny spacer?",
         "Ja! Spotkajmy się o 20:30.",

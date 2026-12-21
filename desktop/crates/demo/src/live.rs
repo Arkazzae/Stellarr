@@ -257,9 +257,9 @@ pub(super) struct Session {
     pub server: String,
     pub me: String,
     pub names: Vec<String>,
-    pub status: String,
     pub notice: String,
-
+    /// The connection is lost and being opened again.
+    pub reconnecting: bool,
     pub older: bool,
     pub pending: Vec<Option<String>>,
     /// Whether the words pending in a channel are an edit, so its answer
@@ -293,8 +293,8 @@ impl ChatScene {
             names,
 
             older: false,
-            status: "Łączenie…".into(),
             notice: String::new(),
+            reconnecting: false,
             pending: vec![None; count],
             edits: vec![false; count],
             reading: Default::default(),
@@ -397,9 +397,11 @@ impl ChatScene {
         }
         action
     }
-    pub fn status(&mut self, status: &str) {
+    /// Whether the connection is lost and being opened again. The app's frame
+    /// does not say it; what cannot work meanwhile does.
+    pub fn reconnecting(&mut self, lost: bool) {
         if let Some(l) = &mut self.live {
-            l.status = status.into()
+            l.reconnecting = lost
         }
     }
     pub fn notice(&mut self, msg: &str) {
@@ -698,7 +700,6 @@ impl ChatScene {
                 self.active = i;
                 l.older = false;
                 l.notice.clear();
-                l.status = "Synchronizacja…".into();
                 self.action = Some(Action::Select(i));
                 self.focus.focused = Some(Control::Input);
             }

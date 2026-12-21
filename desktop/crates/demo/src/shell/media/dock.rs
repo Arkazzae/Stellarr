@@ -1145,7 +1145,7 @@ pub(super) mod tests {
                 ..Default::default()
             }],
         }));
-        assert_eq!(line(&scene), named(language::connection("Połączono")));
+        assert_eq!(line(&scene), named("Połączono"));
         scene.voice_update(Update::Speakers(2, vec!["maja".into()]));
         assert_eq!(others(scene.kept_call().unwrap(), ""), [("maja", true)]);
         scene.voice_update(Update::Failed(2, LOST));

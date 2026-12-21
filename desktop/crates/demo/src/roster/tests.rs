@@ -68,7 +68,6 @@ pub(crate) fn people(w: u32, h: u32) -> ChatScene {
     scene.me_id(members[0].id.clone());
     scene.roster_members(&members);
     scene.voice = Some(stellarr_client::voice::fixture());
-    scene.status("Połączono");
     if w < 1440 {
         scene.activate(Control::Roster);
     }

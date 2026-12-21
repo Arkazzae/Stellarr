@@ -146,7 +146,6 @@ mod tests {
     fn scene(w: u32) -> ChatScene {
         let names = ["ogólny", "wypady"].map(str::to_owned);
         let mut c = ChatScene::connected(w, 800, "Klub".into(), "Ja".into(), names.to_vec());
-        c.status("Połączono");
         c.servers(vec!["Klub".into(), "Nocny".into()], 0);
         c.voice = Some(stellarr_client::voice::fixture());
         c.me_id("ja".into());

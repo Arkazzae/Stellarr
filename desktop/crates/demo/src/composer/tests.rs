@@ -21,7 +21,6 @@ pub(super) fn channel(w: u32, h: u32) -> ChatScene {
             .map(String::from)
             .to_vec(),
     );
-    c.status("Połączono");
     c.voice = Some(stellarr_client::voice::fixture());
     c.gif_update(stellarr_client::gifs::offline_ready());
     let rows = [

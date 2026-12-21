@@ -1248,7 +1248,6 @@ impl Session {
                     if client.command(Command::Server(self.servers[i].clone())) {
                         chat.leave_voice();
                         self.switching = true;
-                        chat.status("Łączenie…");
                         return true;
                     }
                     chat.notice(busy())
@@ -2210,7 +2209,6 @@ impl Session {
                 self.follow_after = None;
                 self.created_after = None;
                 if let Some(chat) = &mut self.chat {
-                    chat.status("Połączono");
                     chat.notice(tr!(
                         "Nie można otworzyć serwera lub brak kanałów tekstowych.",
                         "Cannot open server or no text channels available.",
@@ -2328,6 +2326,7 @@ impl Session {
                 }
                 self.live = status == "Live";
                 if let Some(chat) = &mut self.chat {
+                    chat.reconnecting(status == "Reconnecting");
                     if self.live {
                         chat.invalidate_threads()
                     }
@@ -2335,13 +2334,6 @@ impl Session {
                         chat.clear_profile_input();
                         chat.clear_typing()
                     }
-                    chat.status(match status {
-                        "Connecting" => "Łączenie…",
-                        "Live" => "Połączono",
-                        "Reconnecting" => "Ponowne łączenie…",
-                        "Syncing" => "Synchronizacja…",
-                        s => s,
-                    })
                 }
             }
             Update::Sent(id) => self.finish(id, None),

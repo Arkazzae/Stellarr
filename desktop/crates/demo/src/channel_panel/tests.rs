@@ -815,7 +815,6 @@ fn preview_panel() {
     for (w, h) in [(320, 640), (680, 680), (1280, 800), (1440, 900)] {
         for tab in 0..4 {
             let mut c = scene(w, h);
-            c.status("Połączono");
             c.composer_permissions(vec!["manageMessages".into()]);
             c.rooms[0].messages = fixture::messages(1, 10);
             let heights = c.rooms[0]

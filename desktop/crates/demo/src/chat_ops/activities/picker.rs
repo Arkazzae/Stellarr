@@ -284,10 +284,9 @@ impl ChatScene {
             .and_then(|p| p.entries().get(i));
         entry.is_none_or(|e| self.unsupported(e).is_some())
     }
-    /// The connection to the server is down, as the rail's foot says it.
+    /// The connection to the server is down.
     pub(super) fn activity_offline(&self) -> bool {
-        let live = self.live.as_ref();
-        live.is_some_and(|l| l.status == "Ponowne łączenie…")
+        self.live.as_ref().is_some_and(|l| l.reconnecting)
     }
     /// The list is the last one that came, and the server no longer stands
     /// behind it.

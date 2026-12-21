@@ -1264,7 +1264,6 @@ fn preview_transcript_entries() {
     let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
     for (w, h) in [(1280, 800), (400, 800)] {
         let mut c = scene(w, h);
-        c.status("Połączono");
         c.composer_permissions(vec!["addReactions".into(), "sendMessages".into()]);
         let mut rgba = Vec::new();
         for y in 0..168_u32 {

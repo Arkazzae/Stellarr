@@ -314,19 +314,20 @@ impl ChatScene {
     }
     /// The second line of the row, and whether it says that nobody hears you.
     fn account_state(&self) -> (&str, bool) {
-        let Some(live) = &self.live else {
+        if self.live.is_none() {
             let demo = tr!(
                 "Demo · Esc: wróć",
                 "Demo · Esc to return",
                 "Demo · Esc zurück"
             );
             return (demo, false);
-        };
+        }
         if self.voice.as_ref().is_some_and(|v| v.connected && v.muted) {
             return (web!("shell.micOff"), true);
         }
-        let Some(me) = self.account_me().filter(|_| live.status == "Połączono") else {
-            return (language::connection(&live.status), false);
+        // The web says nothing here of the connection.
+        let Some(me) = self.account_me() else {
+            return ("", false);
         };
         let own = me.custom_status.as_deref().filter(|t| !t.trim().is_empty());
         (own.unwrap_or_else(|| roster::own_state(me)), false)

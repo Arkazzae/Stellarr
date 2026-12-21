@@ -48,7 +48,6 @@ pub(in crate::chat_ops) fn running(signed_up: u64) -> Meeting {
 }
 fn scene(w: u32) -> ChatScene {
     let mut c = ChatScene::connected(w, 900, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
-    c.status("Połączono");
     c.shell.me_id = "me".into();
     c
 }

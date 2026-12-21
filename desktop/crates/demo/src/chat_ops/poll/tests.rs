@@ -33,9 +33,7 @@ fn open() -> Poll {
     poll(&[("Czwartek", 0), ("Piątek", 2), ("Sobota", 1)], 3, &[])
 }
 fn scene(w: u32) -> ChatScene {
-    let mut c = ChatScene::connected(w, 900, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
-    c.status("Połączono");
-    c
+    ChatScene::connected(w, 900, "Klub".into(), "Ja".into(), vec!["ogólny".into()])
 }
 /// Puts `p` in the room as the only message and reads it an hour after it
 /// was posted.

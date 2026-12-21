@@ -269,7 +269,6 @@ impl ChatScene {
             l.reading.leave();
             l.older = false;
             l.notice.clear();
-            l.status = "Synchronizacja…".into();
         }
         self.move_sheet_off_lost_room(self.active, next);
         self.active = next;

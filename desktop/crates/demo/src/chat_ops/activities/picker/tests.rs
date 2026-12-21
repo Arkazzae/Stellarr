@@ -43,12 +43,12 @@ fn a_list_the_server_no_longer_stands_behind_is_only_read() {
     deliver(&mut c, View::Catalogue(PERSONAL.into(), library(None)));
     assert!(picker_target(&c, Target::Card(0)).is_some());
     // Without a connection nothing is asked, until it is back.
-    c.status("Ponowne łączenie…");
+    c.reconnecting(true);
     c.tick(2000);
     assert!(c.poll_activity(60_000).is_none());
     assert!(picker_target(&c, Target::Card(0)).is_none());
     assert!(picker_target(&c, Target::Retry).is_none());
-    c.status("Połączono");
+    c.reconnecting(false);
     assert!(c.poll_activity(60_001).is_some());
     assert!(c.poll_activity(60_002).is_none());
 }

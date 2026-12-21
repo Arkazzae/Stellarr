@@ -435,7 +435,6 @@ mod tests {
     fn preview_header() {
         for (w, h) in [(320, 700), (680, 680), (1280, 800), (1440, 900)] {
             let mut c = scene(w, h);
-            c.status("Połączono");
             c.rooms[0].messages = fixture::messages(1, 10);
             let heights = c.rooms[0]
                 .messages

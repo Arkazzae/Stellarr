@@ -1369,7 +1369,6 @@ mod tests {
             .collect::<Vec<_>>();
             c.me_id(users[0].id.clone());
             c.roster_members(&users);
-            c.status("Połączono");
             let mut v = stellarr_client::voice::fixture();
             v.members.clear();
             c.voice = Some(v);

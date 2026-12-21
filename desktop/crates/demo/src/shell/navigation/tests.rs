@@ -1510,7 +1510,6 @@ fn a_message_on_its_way_returns_with_its_room_and_goes_with_a_lost_one() {
     };
     let sending = || {
         let mut s = scene();
-        s.status("Połączono");
         read(&mut s, 0, &rows(false));
         assert!(matches!(send(&mut s, "Idę!"), Some(Action::Send(0, _))));
         assert_eq!(tail(&s, 3), ["Cześć", "Idę!"]);

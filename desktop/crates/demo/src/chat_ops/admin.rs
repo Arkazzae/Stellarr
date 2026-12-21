@@ -250,7 +250,6 @@ fn responsive_native_forms() {
         vec!["ogólny".into(), "spotkania".into(), "zdjęcia".into()],
     );
     c.channels(vec![(String::new(), "Zespół".into()); 3]);
-    c.status("Połączono");
     c.snapshot(
         0,
         [

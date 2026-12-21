@@ -565,7 +565,6 @@ impl ChatScene {
         let g = &self.geometry;
         let v = g.viewport;
         let end = g.end();
-        let compact = v.x == 0;
         if self.shell.search {
             s.fill(Rect::new(v.x, 52, v.width, 42), PANEL);
             self.paint_edit(
@@ -587,13 +586,8 @@ impl ChatScene {
         self.paint_latest(s, list.iter().find(|(c, _)| *c == Latest).map(|&(_, r)| r));
         self.draw_typing(s);
         if let Some(l) = &self.live
-            && (!l.notice.is_empty() || compact && l.status != "Połączono")
+            && !l.notice.is_empty()
         {
-            let text = if l.notice.is_empty() {
-                language::connection(&l.status)
-            } else {
-                &l.notice
-            };
             let y = g.viewport.y + 2;
             s.rounded(Rect::new(g.field.x, y, g.field.width, 26), 8, PANEL);
             label(
@@ -601,9 +595,9 @@ impl ChatScene {
                 g.field.x + 10,
                 y + centred(12, 26),
                 end - 22,
-                text,
+                &l.notice,
                 12,
-                if l.notice.is_empty() { DIM } else { RED },
+                RED,
             );
         }
         if self.no_text() {
