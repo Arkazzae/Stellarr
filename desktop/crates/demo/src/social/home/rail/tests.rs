@@ -124,6 +124,19 @@ fn rect(s: &ChatScene, b: &Button) -> Rect {
         .expect("the button is on the rail")
         .1
 }
+/// Who the server says is in a private call.
+fn roster(s: &mut ChatScene, id: &str, sequence: i64, people: &[&str]) {
+    use stellarr_client::voice::{Member, Roster, Update};
+    let participants = people.iter().map(|p| Member {
+        user_id: (*p).into(),
+        ..Default::default()
+    });
+    s.incoming_call(&Update::Roster(Roster {
+        channel_id: id.into(),
+        sequence,
+        participants: participants.collect(),
+    }));
+}
 fn click(s: &mut ChatScene, r: Rect) {
     for e in [Event::Move(r.x + 3, r.y + 4), Event::Down, Event::Up] {
         s.event(e, 0);
@@ -135,13 +148,13 @@ fn rail_lays_out_like_the_web_and_keeps_the_column_in_place() {
     let s = scene(1280, 800);
     assert_eq!(rect(&s, &Button::Exit), Rect::new(11, 12, 46, 46));
     assert_eq!(rect(&s, &Button::Server(0)), Rect::new(11, 79, 46, 46));
-    assert_eq!(rect(&s, &Button::NewChat), Rect::new(272, 10, 32, 32));
-    assert_eq!(rect(&s, &Button::Find), Rect::new(76, 60, 232, 32));
-    assert_eq!(rect(&s, &Button::Friends), Rect::new(76, 100, 232, 32));
+    assert_eq!(rect(&s, &Button::NewChat), Rect::new(271, 10, 32, 32));
+    assert_eq!(rect(&s, &Button::Find), Rect::new(76, 64, 231, 32));
+    assert_eq!(rect(&s, &Button::Friends), Rect::new(76, 104, 231, 32));
     for (i, id) in ["dm1", "dm2", "dm3"].into_iter().enumerate() {
         assert_eq!(
             rect(&s, &Button::Run(Op::Read(id.into(), None))),
-            Rect::new(76, ROWS_Y + ROW_STEP * i as i32, 232, 44)
+            Rect::new(76, 174 + 46 * i as i32, 231, 44)
         );
     }
 }
@@ -170,13 +183,31 @@ fn second_lines_say_what_the_web_says() {
     );
     assert_eq!(line(&s, 1), web!("e2ee.preview.sealed"));
     assert_eq!(line(&s, 2), "Ty: Do jutra");
-    s.social
-        .ringing
-        .insert("dm2".into(), (1, Some("leon".into())));
-    assert!(s.dm_in_call("dm2"));
+    // A call shows whoever is in it, two people and yourself alike.
+    roster(&mut s, "dm2", 1, &["leon", "ja"]);
+    roster(&mut s, "dm3", 1, &["ola"]);
     assert_eq!(line(&s, 1), web!("dm.callPreview"));
-    s.social.ringing.insert("dm2".into(), (2, None));
+    assert_eq!(line(&s, 2), format!("Ty: {}", web!("dm.callPreview")));
+    roster(&mut s, "dm2", 2, &[]);
     assert!(!s.dm_in_call("dm2"), "an empty call shows nothing");
+    roster(&mut s, "dm3", 2, &[]);
+    // A line about the encryption speaks for itself, about the reader.
+    let line_of = |kind: &str| Some([("kind", kind)].into_iter().collect());
+    let last = |s: &mut ChatScene, kind| {
+        let c = &mut s.social.list.conversations[2];
+        c.last_message.as_mut().unwrap().system = line_of(kind);
+    };
+    last(&mut s, "encryption_enabled");
+    assert_eq!(line(&s, 2), web!("e2ee.line.enabled"));
+    last(&mut s, "encryption_disabled");
+    assert_eq!(line(&s, 2), web!("e2ee.line.disabledSelf"));
+    s.social.list.conversations[2]
+        .last_message
+        .as_mut()
+        .unwrap()
+        .author = person("ola", "Ola Duda", "offline");
+    last(&mut s, "encryption_requested");
+    assert_eq!(line(&s, 2), "Ola Duda: prośba o szyfrowanie end-to-end");
     s.social.list.conversations[2].last_message = None;
     assert_eq!(line(&s, 2), web!("dm.firstMessage"));
     s.social.list.conversations[0]
@@ -195,7 +226,12 @@ fn new_conversation_opens_everyone_with_the_search_ready() {
     let r = rect(&s, &Button::NewChat);
     click(&mut s, r);
     assert!(s.social.open);
-    assert!(s.social.home.tab == Tab::All && s.social.home.query.body.is_empty());
+    assert!(s.social.home.tab == Tab::All && s.social.home.query.body == "x");
+    s.event(Event::Text("y".into()), 0);
+    assert_eq!(
+        s.social.home.query.body, "xy",
+        "the search has the keyboard"
+    );
     assert!(s.take_action().is_none());
     s.social_result(View::Conversation(
         list(),
@@ -208,8 +244,10 @@ fn new_conversation_opens_everyone_with_the_search_ready() {
     s.social.home.tab = Tab::Online;
     let r = rect(&s, &Button::NewChat);
     click(&mut s, r);
+    // Friends are there at once; their news come after.
+    assert!(s.social.conversation.is_none());
     assert_eq!(s.take_action(), Some(Action::Social(Op::Refresh)));
-    assert!(s.social.home.tab == Tab::All);
+    assert!(s.social.home.tab == Tab::All && s.social.home.query.body.is_empty());
 }
 
 #[test]
@@ -219,7 +257,7 @@ fn lit_tile_goes_to_friends_and_a_server_tile_leaves() {
     let r = rect(&s, &Button::Exit);
     click(&mut s, r);
     assert!(s.social.open, "the conversations tile stays on this side");
-    assert!(s.social.home.tab == Tab::Online);
+    assert!(s.social.home.tab == Tab::Blocked, "on the tab it showed");
     let r = rect(&s, &Button::Server(0));
     click(&mut s, r);
     assert!(!s.social.open, "a server tile goes back to that server");
@@ -228,22 +266,30 @@ fn lit_tile_goes_to_friends_and_a_server_tile_leaves() {
 #[test]
 fn everything_below_the_header_scrolls_until_the_last_row_shows() {
     let mut s = scene(1280, 354);
-    // Find, Friends and the caption scroll with the rows, as on the web.
-    assert_eq!(s.rail_max_scroll(), 44);
+    // Find, Friends and the caption scroll with the rows, as on the web,
+    // which leaves 12 px under the last of them.
+    assert_eq!(s.rail_max_scroll(), 46);
     s.event(Event::Move(150, 200), 0);
-    for _ in 0..5 {
-        s.event(Event::Scroll(1), 0);
-    }
-    assert_eq!(s.social.home.rail_scroll, 44);
+    // By the wheel's own distance, cut where the header ends.
+    s.event(Event::Scroll(15), 0);
+    assert_eq!(rect(&s, &Button::Friends).y, 104 - 15);
+    assert_eq!(rect(&s, &Button::Find), Rect::new(76, 52, 223, 29));
+    s.event(Event::Scroll(400), 0);
+    assert_eq!(s.social.home.rail_scroll, 46);
     let shown = |s: &ChatScene, b: &Button| s.social_buttons().iter().any(|(c, ..)| c == b);
     assert!(!shown(&s, &Button::Find), "the find field scrolled away");
-    assert_eq!(rect(&s, &Button::Friends).y, FRIENDS_Y - 44);
     let last = rect(&s, &Button::Run(Op::Read("dm3".into(), None)));
-    assert_eq!(last, Rect::new(76, ROWS_Y + 2 * ROW_STEP - 44, 232, 44));
+    assert_eq!(last, Rect::new(76, 174 + 2 * 46 - 46, 223, 44));
+    // The keyboard goes on past the edge and brings what it reaches.
+    s.event(Event::Key(Key::Escape), 0);
+    s.social.home.focus = Some(Button::NewChat);
+    s.event(Event::Tab { reverse: false }, 0);
+    assert!(s.social.home.focus == Some(Button::Find) && s.social.home.find);
+    assert_eq!(rect(&s, &Button::Find), Rect::new(76, 56, 223, 32));
     // A row half under the footer can still be reached by its visible part.
     let mut s = scene(1280, 274);
     let first = rect(&s, &Button::Run(Op::Read("dm1".into(), None)));
-    assert_eq!((first.y, first.height), (ROWS_Y, 20));
+    assert_eq!((first.y, first.height), (174, 22));
     click(&mut s, first);
     assert_eq!(
         s.take_action(),
@@ -254,9 +300,7 @@ fn everything_below_the_header_scrolls_until_the_last_row_shows() {
 #[test]
 fn rows_paint_unread_pill_lock_and_call() {
     let mut s = scene(1280, 800);
-    s.social
-        .ringing
-        .insert("dm3".into(), (1, Some("ola".into())));
+    roster(&mut s, "dm3", 1, &["ola"]);
     let mut surface = Surface::new(1280, 800);
     s.draw(&mut surface);
     let px = |x: i32, y: i32| {
@@ -265,11 +309,11 @@ fn rows_paint_unread_pill_lock_and_call() {
         (p[0], p[1], p[2])
     };
     let brand = (BRAND.r, BRAND.g, BRAND.b);
-    let row = |i: i32| ROWS_Y + ROW_STEP * i;
+    let row = |i: i32| 174 + 46 * i;
     // The unread pill ends 8 px inside the row on the second line.
-    assert_eq!(px(76 + 232 - 10, row(0) + 31), brand);
+    assert_eq!(px(76 + 231 - 10, row(0) + 31), brand);
     let green = |(r, g, b): (u8, u8, u8)| g > r.saturating_add(60) && g > b.saturating_add(30);
-    let phone = (76 + 232 - 22..76 + 232 - 8)
+    let phone = (76 + 231 - 22..76 + 231 - 8)
         .flat_map(|x| (row(2) + 25..row(2) + 39).map(move |y| (x, y)))
         .any(|(x, y)| green(px(x, y)));
     assert!(phone, "a call shows the phone in the live colour");
@@ -283,9 +327,7 @@ fn dm_rail_preview() {
     for (w, h) in [(320, 720), (680, 720), (770, 720), (1280, 800), (1440, 900)] {
         for name in ["home", "hover", "open", "empty"] {
             let mut s = scene(w, h);
-            s.social
-                .ringing
-                .insert("dm3".into(), (1, Some("ola".into())));
+            roster(&mut s, "dm3", 1, &["ola"]);
             if s.side_width() == 0 {
                 s.social.home.drawer = true;
             }
@@ -481,9 +523,7 @@ fn a_scrolled_list_comes_back_when_the_footer_goes() {
     let most = s.rail_max_scroll();
     assert!(most > 0, "the footer leaves the rows less room");
     s.event(Event::Move(150, 120), 0);
-    for _ in 0..6 {
-        s.event(Event::Scroll(1), 0);
-    }
+    s.event(Event::Scroll(1000), 0);
     assert_eq!(s.social.home.rail_scroll, most);
     press(&mut s, Control::Call(Call::Hang));
     press(&mut s, Control::RailActivityClose);
@@ -674,11 +714,6 @@ fn your_activity_row_leads_back_to_where_the_activity_shows() {
     );
     assert_eq!(words[1], ("Zamknij Orbita".into(), None));
     shot(&s, "dm-footer-activity-1280");
-    // While this side waits on the server, the row waits too.
-    s.social.pending = true;
-    click(&mut s, row);
-    assert!(s.social.open && s.activity_layer() == ActivityLayer::Off);
-    s.social.pending = false;
     // Its window was open: back on the server side it shows there, with
     // the keyboard on the server rail's row.
     click(&mut s, row);
@@ -705,6 +740,11 @@ fn your_activity_row_leads_back_to_where_the_activity_shows() {
     s.take_action();
     s.social_result(View::Conversation(list(), "dm1".into(), page()));
     s.social.field.insert("Szkic");
+    // While the conversation waits on the server, the row waits too.
+    s.social.pending = true;
+    press(&mut s, Control::RailActivity);
+    assert!(s.social.open);
+    s.social.pending = false;
     press(&mut s, Control::RailActivity);
     assert!(!s.social.open);
     s.open_social();
@@ -782,4 +822,30 @@ fn dm_footer_preview() {
         s.tick(300);
         shot(&s, &format!("dm-footer-activity-{w}"));
     }
+}
+
+#[test]
+fn the_drawer_slides_both_ways_and_then_rests() {
+    use stellarr_ui::motion::Reduce;
+    let mut s = scene(420, 700);
+    let mut surface = Surface::recorder(420, 700);
+    let mut frame = |s: &ChatScene, now| {
+        surface.frame(now, Reduce::Off);
+        surface.reset();
+        s.draw(&mut surface);
+        (surface.layers().len(), surface.next_frame() == Some(now))
+    };
+    // Until it is wanted there is nothing to draw but the page.
+    assert_eq!(frame(&s, 0), (0, false));
+    s.navigate(&Button::Drawer);
+    assert_eq!(frame(&s, 1000), (0, true));
+    // The servers and the rail travel apart, each its own way.
+    assert_eq!(frame(&s, 1070), (2, true));
+    assert_eq!(frame(&s, 1140), (0, false));
+    // Closed at once for the pointer and the keyboard, it leaves as it came.
+    s.dm_drawer(false);
+    assert!(!s.dm_rail_shown());
+    assert_eq!(frame(&s, 2000), (0, true));
+    assert_eq!(frame(&s, 2070), (2, true));
+    assert_eq!(frame(&s, 2140), (0, false));
 }

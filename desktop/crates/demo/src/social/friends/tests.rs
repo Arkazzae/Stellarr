@@ -103,6 +103,13 @@ fn rows_show_the_actions_web_offers_for_each_list() {
 fn search_narrows_lists_but_not_requests_and_offers_a_way_back() {
     let mut scene = home(960, 640);
     scene.event(Event::Text("zzz".into()), 0);
+    assert_eq!(
+        scene.social.people().len(),
+        7,
+        "the field waits for a press"
+    );
+    press(&mut scene, |b| *b == Button::Input);
+    scene.event(Event::Text("zzz".into()), 0);
     assert!(scene.social.people().is_empty());
     paint(&scene);
     press(&mut scene, |b| *b == Button::ClearSearch);
@@ -110,10 +117,19 @@ fn search_narrows_lists_but_not_requests_and_offers_a_way_back() {
     scene.event(Event::Key(Key::Enter), 0);
     assert!(scene.take_action().is_none(), "a bare Enter opens no one");
     press(&mut scene, |b| *b == Button::Tab(Tab::Pending));
+    press(&mut scene, |b| *b == Button::Input);
     scene.event(Event::Text("zzz".into()), 0);
     assert_eq!(scene.social.people().len(), 1);
     scene.event(Event::Key(Key::Enter), 0);
     assert!(scene.take_action().is_none());
+    // What was typed goes on to the next list, and Escape empties it.
+    press(&mut scene, |b| *b == Button::Tab(Tab::All));
+    assert!(scene.social.people().is_empty());
+    press(&mut scene, |b| *b == Button::Input);
+    for _ in 0..2 {
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.social.open && scene.social.people().len() == 7);
+    }
     let mut empty = home(960, 640);
     empty.social_result(View::List(State::default()));
     press(&mut empty, |b| *b == Button::Invite);
@@ -126,7 +142,7 @@ fn add_friend_keeps_the_form_and_explains_each_answer() {
     use stellarr_client::social::Invite;
     let mut scene = home(960, 640);
     press(&mut scene, |b| *b == Button::Tab(Tab::Add));
-    assert!(at(&scene, |b| *b == Button::Input).is_some());
+    press(&mut scene, |b| *b == Button::Input);
     scene.event(Event::Key(Key::Enter), 0);
     assert!(scene.take_action().is_none(), "an empty name sends nothing");
     scene.event(Event::Text("@nowy".into()), 0);
@@ -278,11 +294,11 @@ fn people_in_the_lists_open_their_card_beside_the_row() {
             .find(|(b, r, _)| *b == pick && r.x >= 1280 - panel::COLUMN)
             .map(|(_, r, _)| r)
     };
-    let active = column(Button::Profile("maja".into())).expect("maja is listed as active");
-    assert!(column(Button::Run(Op::Open("maja".into()))).is_some());
+    let active = column(Button::Near("maja".into())).expect("maja is listed as active");
+    assert!(column(Button::WriteNear("maja".into())).is_some());
     paint(&wide);
-    // The card hangs off the copy that was pressed: the one in the
-    // activity column opens to its left.
+    // The card hangs off the row that was pressed: the one in the activity
+    // column opens to its left.
     let mut scene = home(1280, 720);
     click(&mut scene, active);
     assert_eq!(
@@ -316,6 +332,272 @@ fn people_in_the_lists_open_their_card_beside_the_row() {
     assert!(scene.shell.card.is_some());
     // The card has no message field for someone blocked.
     assert!(scene.profile_ime().is_none());
+}
+
+/// Friends enough to scroll, all of them around.
+fn crowd(w: u32, h: u32, n: usize) -> ChatScene {
+    use stellarr_client::social::Friend;
+    let mut scene = home(w, h);
+    let friends = (0..n).map(|i| {
+        let mut user = person(&format!("p{i:02}"));
+        user.display_name = format!("Osoba {i:02}");
+        user.profile.presence = "online".into();
+        Friend { user, since: None }
+    });
+    let mut list = friends_only(friends.collect());
+    list.requests = crate::social::tests::friends().requests;
+    scene.social_result(View::Sync(list));
+    scene
+}
+fn friends_only(friends: Vec<stellarr_client::social::Friend>) -> State {
+    State {
+        friends,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_page_scrolls_by_the_wheels_own_distance_and_cuts_rows_at_its_edges() {
+    let mut scene = crowd(1280, 400, 30);
+    let row = |s: &ChatScene, i: usize| {
+        let id = format!("p{i:02}");
+        at(s, |b| *b == Button::Profile(id.clone()))
+    };
+    let top = row(&scene, 0).unwrap();
+    assert_eq!((top.y, top.height), (52 + 20 + 32 + 32 + 22, 44));
+    scene.event(Event::Move(600, 250), 0);
+    scene.event(Event::Scroll(7), 0);
+    assert_eq!(row(&scene, 0).unwrap().y, top.y - 7);
+    // The search goes with the rows; a row under the header keeps the part
+    // of it that shows, for the pointer and for a reader.
+    scene.event(Event::Scroll(153), 0);
+    assert!(at(&scene, |b| *b == Button::Input).is_none() && row(&scene, 0).is_none());
+    let cut = row(&scene, 1).unwrap();
+    assert_eq!((cut.y, cut.height), (52, 44 - 8));
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&scene));
+    let read = tree.items.iter();
+    let mut read = read.filter(|i| i.node.label() == Some("Osoba 01"));
+    let bounds = read.next().unwrap().node.bounds().unwrap();
+    assert_eq!((bounds.y0, bounds.y1), (52., 88.));
+    // The pointer lights what came under it.
+    assert!(scene.social.hover.is_some());
+    // The end leaves 32 px under the last row.
+    scene.event(Event::Scroll(50_000), 0);
+    assert_eq!(scene.social.home.page, scene.page_max());
+    let last = row(&scene, 29).unwrap();
+    assert_eq!(last.y + last.height as i32, 400 - 32);
+    paint(&scene);
+    // A shorter list stays within its reach.
+    let few = crowd(1280, 400, 2).social.list.friends;
+    scene.social_result(View::Sync(friends_only(few)));
+    assert_eq!(scene.social.home.page, 0);
+}
+
+#[test]
+fn each_list_scrolls_alone_and_the_last_person_around_can_be_reached() {
+    let mut scene = crowd(1280, 400, 30);
+    let near = |s: &ChatScene, id: &str| at(s, |b| *b == Button::Near(id.into()));
+    assert!(near(&scene, "p29").is_none());
+    scene.event(Event::Move(1200, 200), 0);
+    scene.event(Event::Scroll(30), 0);
+    assert_eq!(near(&scene, "p00").unwrap(), Rect::new(1033, 52, 195, 26));
+    scene.event(Event::Scroll(50_000), 0);
+    let last = near(&scene, "p29").unwrap();
+    assert_eq!(last.y + last.height as i32, 400 - 16);
+    assert_eq!((scene.social.home.page, scene.dm_rail_scroll()), (0, 0));
+    paint(&scene);
+    // Its row lights up and brings the way to write.
+    scene.event(Event::Move(last.x + 5, last.y + 5), 0);
+    press(&mut scene, |b| *b == Button::WriteNear("p29".into()));
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Social(Op::Open("p29".into())))
+    );
+}
+
+#[test]
+fn the_keyboard_walks_whole_lists_and_brings_each_row_into_view() {
+    let mut scene = crowd(1280, 400, 30);
+    let last = Button::Menu("p29".into());
+    scene.focus_on(Button::Profile("p20".into()));
+    for _ in 0..60 {
+        if scene.social.home.focus.as_ref() == Some(&last) {
+            break;
+        }
+        scene.event(Event::Tab { reverse: false }, 0);
+        let focus = scene.social.home.focus.clone().unwrap();
+        let shown = at(&scene, |b| *b == focus).expect("in view");
+        assert!(shown.height >= 32);
+    }
+    assert!(scene.social.home.focus.as_ref() == Some(&last));
+    // Enter opens the menu with the keyboard in it, where Tab stays, and
+    // Escape gives it back to the button.
+    scene.event(Event::Key(Key::Enter), 0);
+    let remove = Button::Ask(Op::Remove("p29".into()));
+    assert!(scene.social.home.focus.as_ref() == Some(&remove));
+    scene.event(Event::Tab { reverse: false }, 0);
+    scene.event(Event::Tab { reverse: false }, 0);
+    assert!(scene.social.home.focus.as_ref() == Some(&remove));
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(scene.social.friends.menu.is_none());
+    assert!(scene.social.home.focus.as_ref() == Some(&last));
+}
+
+#[test]
+fn from_768_px_the_header_is_one_row_and_its_tabs_scroll() {
+    let mut scene = home(768, 600);
+    let add = at(&scene, |b| *b == Button::Tab(Tab::Add)).unwrap();
+    let words = Face::new(13, 600).width(web!("friends.addFriend"));
+    assert_eq!((add.y, add.height, add.width), (10, 32, words + 51));
+    assert_eq!(add.x + add.width as i32, 768 - 20);
+    for tab in [Tab::Online, Tab::Blocked] {
+        scene.navigate(&Button::Tab(tab));
+        let r = at(&scene, |b| *b == Button::Tab(tab)).unwrap();
+        assert_eq!((r.y, r.width as i32), (10, scene.tab_width(tab)));
+        assert!(r.x + r.width as i32 <= add.x - 12);
+    }
+    // The wheel over them brings the first back.
+    let blocked = at(&scene, |b| *b == Button::Tab(Tab::Blocked)).unwrap();
+    assert!(scene.strip_max() > 0);
+    scene.event(Event::Move(blocked.x + 4, blocked.y + 4), 0);
+    scene.event(Event::Scroll(-500), 0);
+    assert_eq!(scene.strip_scroll(), 0);
+    paint(&scene);
+}
+
+#[test]
+fn a_row_menu_stands_beside_its_button_and_lets_presses_through() {
+    let open = |w: u32| {
+        let mut scene = home(w, 720);
+        press(&mut scene, |b| *b == Button::Menu("adam".into()));
+        let button = at(&scene, |b| *b == Button::Menu("adam".into())).unwrap();
+        (scene.menu_card().unwrap(), button, scene)
+    };
+    let (card, button, mut scene) = open(1280);
+    assert_eq!((card.x, card.y), (button.x + 32 + 8, button.y));
+    // It follows its button, and goes when that has scrolled away.
+    paint(&scene);
+    press(&mut scene, |b| *b == Button::Tab(Tab::All));
+    assert!(scene.social.friends.menu.is_none());
+    assert!(
+        scene.social.home.tab == Tab::All,
+        "the press went on to the tab"
+    );
+    // Its own button only closes it.
+    press(&mut scene, |b| *b == Button::Menu("adam".into()));
+    assert!(scene.menu_card().is_some());
+    press(&mut scene, |b| *b == Button::Menu("adam".into()));
+    assert!(scene.menu_card().is_none());
+    // Without room to the right it stands to the left.
+    let (card, button, _) = open(390);
+    assert_eq!((card.x + 200, card.y), (button.x - 8, button.y));
+    let mut scene = crowd(1280, 400, 30);
+    press(&mut scene, |b| *b == Button::Menu("p01".into()));
+    let before = scene.menu_card().unwrap();
+    scene.event(Event::Move(600, 300), 0);
+    scene.event(Event::Scroll(20), 0);
+    assert_eq!(scene.menu_card().unwrap().y, before.y - 20);
+    scene.event(Event::Scroll(400), 0);
+    assert!(scene.social.friends.menu.is_none());
+}
+
+#[test]
+fn the_lists_answer_to_the_pointer_while_they_wait_for_the_server() {
+    let mut scene = home(1280, 720);
+    let open = |id: &str| Button::Run(Op::Open(id.into()));
+    press(&mut scene, |b| *b == open("adam"));
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Social(Op::Open("adam".into())))
+    );
+    // The same press again waits with the first; another goes on.
+    press(&mut scene, |b| *b == open("adam"));
+    assert!(scene.take_action().is_none());
+    press(&mut scene, |b| *b == Button::Tab(Tab::Pending));
+    assert!(scene.social.home.tab == Tab::Pending);
+    press(&mut scene, |b| {
+        *b == Button::Run(Op::Accept("pending".into()))
+    });
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Social(Op::Accept("pending".into())))
+    );
+    press(&mut scene, |b| *b == Button::Tab(Tab::Online));
+    press(&mut scene, |b| *b == open("maja"));
+    scene.take_action();
+    // Of two conversations the one pressed last opens, and the answer about
+    // the request changes only the lists.
+    scene.social_result(View::Conversation(friends(), "dm2".into(), page(false)));
+    assert!(scene.social.conversation.is_none());
+    let list = || State {
+        requests: Vec::new(),
+        ..friends()
+    };
+    scene.social_result(View::List(list()));
+    assert_eq!(scene.social.badge(), 0);
+    scene.social_result(View::Conversation(list(), "dm".into(), page(false)));
+    assert_eq!(scene.social.conversation.as_ref().unwrap().0, "dm");
+    assert!(!scene.social.pending);
+}
+
+#[test]
+fn news_for_the_lists_leave_the_page_as_it_is() {
+    let mut scene = home(1280, 300);
+    press(&mut scene, |b| *b == Button::Tab(Tab::All));
+    press(&mut scene, |b| *b == Button::Input);
+    scene.event(Event::Text("a".into()), 0);
+    scene.event(Event::Move(600, 250), 0);
+    scene.event(Event::Scroll(40), 0);
+    let r = at(&scene, |b| matches!(b, Button::Run(Op::Open(_)))).unwrap();
+    click(&mut scene, r);
+    scene.take_action();
+    scene.social_result(View::Error("x"));
+    let said = scene.social.notice;
+    assert!(!said.is_empty());
+    scene.social_result(View::List(friends()));
+    assert!(scene.social.home.tab == Tab::All);
+    assert_eq!(scene.social.home.query.body, "a");
+    assert_eq!(scene.social.home.page, 40);
+}
+
+#[test]
+fn people_in_a_call_come_first_with_the_call_under_their_name() {
+    use stellarr_client::voice::{Member, Roster, Update};
+    let mut scene = home(1280, 720);
+    let names = |s: &ChatScene| {
+        let list = s.nearby().into_iter();
+        list.map(|u| u.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&scene)[0], "adam");
+    let call = |sequence, people: &[&str]| {
+        let participants = people.iter().map(|id| Member {
+            user_id: (*id).into(),
+            ..Default::default()
+        });
+        Update::Roster(Roster {
+            channel_id: "dm".into(),
+            sequence,
+            participants: participants.collect(),
+        })
+    };
+    scene.incoming_call(&call(1, &["maja", "me"]));
+    assert_eq!(names(&scene)[..2], ["maja", "adam"]);
+    let line = |s: &ChatScene| s.nearby_line(s.social.user("maja").unwrap());
+    assert_eq!(line(&scene), web!("profile.inCall"));
+    paint(&scene);
+    scene.incoming_call(&call(2, &[]));
+    assert_eq!(names(&scene)[0], "adam");
+    assert_eq!(line(&scene), "W górach");
+}
+
+#[test]
+fn a_long_name_and_its_handle_share_the_row() {
+    // Both fit: the handle keeps its width up to 45 % of the row, or 180 px.
+    assert_eq!(share(100, 60, 300), (100, 60));
+    assert_eq!(share(100, 400, 600), (100, 180));
+    // They do not: each gives way by its length, the handle within its bound.
+    assert_eq!(share(300, 100, 208), (150, 50));
+    assert_eq!(share(100, 300, 208), (100, 93));
 }
 
 #[test]
@@ -592,6 +874,7 @@ fn preview_friends() {
                 "blocked" => _ = tab(&mut scene, Tab::Blocked),
                 "add" | "answer" => {
                     tab(&mut scene, Tab::Add);
+                    scene.focus_on(Button::Input);
                     scene.event(Event::Text("nowy".into()), 0);
                     if name == "answer" {
                         scene.social_result(View::Invited(
@@ -602,7 +885,10 @@ fn preview_friends() {
                     }
                 }
                 "empty" => _ = scene.social_result(View::List(State::default())),
-                "search" => _ = scene.event(Event::Text("zzz".into()), 0),
+                "search" => {
+                    scene.focus_on(Button::Input);
+                    scene.event(Event::Text("zzz".into()), 0);
+                }
                 "menu" | "confirm" => {
                     let id = scene.social.people()[0].user.id.clone();
                     scene.friends_nav(&Button::Menu(id.clone()));

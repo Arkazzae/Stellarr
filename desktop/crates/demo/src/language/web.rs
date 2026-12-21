@@ -854,6 +854,7 @@ macro_rules! web {
     ("profile.cancelTitle") => { tr!("Anuluj zaproszenie", "Cancel invite", "Einladung zurückziehen") };
     ("profile.declineTitle") => { tr!("Odrzuć zaproszenie", "Decline invite", "Einladung ablehnen") };
     ("profile.editTitle") => { tr!("Edytuj profil", "Edit profile", "Profil bearbeiten") };
+    ("profile.inCall") => { tr!("W rozmowie", "In a call", "In einem Anruf") };
     ("profile.sendTitle") => { tr!("Wyślij", "Send", "Senden") };
     ("pwa.draftFailed") => { tr!("Nie udało się zapisać szkicu na tym urządzeniu.", "This device could not save the draft.", "Dieses Gerät konnte den Entwurf nicht speichern.") };
     ("pwa.prepare") => { tr!("Przygotuj plik", "Prepare file", "Datei vorbereiten") };

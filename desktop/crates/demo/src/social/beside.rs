@@ -219,7 +219,8 @@ impl ChatScene {
     pub(crate) fn social_typing(&self) -> bool {
         let p = &self.social;
         p.open
-            && (self.field_has_keys()
+            && (p.home.typing
+                || p.conversation.is_some() && self.field_has_keys()
                 || p.security.is_some()
                 || p.home.find
                 || p.extra.open()
@@ -406,7 +407,7 @@ impl ChatScene {
         let x = pill.x + pill.width as i32 + 6 - w as i32;
         let y = pill.y - 6;
         s.rounded(Rect::new(x - 2, y - 2, w + 4, 22), 11, ROOM);
-        friends::pill(s, x, y, n);
+        friends::pill(s, x, y, n, 160);
     }
     /// The button's name: the chat, and how much waits in it.
     pub(super) fn chat_name(&self) -> String {

@@ -27,16 +27,21 @@ impl ChatScene {
     ) {
         let tones = &self.appearance.tones;
         if presence.is_some_and(away) {
-            s.rounded(at, at.width / 2, tones.face_away);
-            if !self.draw_avatar(s, id, at) {
-                let mascot = stellarr_ui::icons::avatar_index(id);
-                stellarr_ui::icons::avatar(s, mascot, at.x, at.y, at.width);
-            }
+            self.drained_face(s, at, id);
         } else {
             view::avatar(self, s, at.x, at.y, at.width, id, None);
         }
         if let Some(presence) = presence {
             view::presence_dot(s, at.x, at.y, at.width, presence, ground, tones);
+        }
+    }
+    /// The face of somebody away, or of a blocked person, whose presence is
+    /// not ours to see: no colour behind it.
+    pub(crate) fn drained_face(&self, s: &mut Surface, at: Rect, id: &str) {
+        s.rounded(at, at.width / 2, self.appearance.tones.face_away);
+        if !self.draw_avatar(s, id, at) {
+            let mascot = stellarr_ui::icons::avatar_index(id);
+            stellarr_ui::icons::avatar(s, mascot, at.x, at.y, at.width);
         }
     }
     /// The accent ring round the face at `at` while its owner speaks, 2 px

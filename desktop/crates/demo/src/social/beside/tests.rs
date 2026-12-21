@@ -203,7 +203,8 @@ fn the_drawer_slides_and_a_column_does_not() {
     let paint = |scene: &ChatScene, s: &mut Surface, at: u64| {
         s.frame(at, Reduce::Off);
         scene.draw_social(s);
-        s.next_frame()
+        // The times in the rail go on by the minute.
+        s.next_frame().filter(|next| next - at < 60_000)
     };
     let mut scene = call(700, 800);
     let mut s = Surface::new(700, 800);

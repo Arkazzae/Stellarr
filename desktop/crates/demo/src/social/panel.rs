@@ -1,9 +1,10 @@
-//! The column beside the room: friends' activity, or a person's profile as
-//! `DmProfilePanel` draws it. Below its breakpoint the profile is a drawer.
-//! Row menus and confirmation cards sit above everything else.
+//! The column beside the room: a person's profile as `DmProfilePanel` draws
+//! it, or on Friends who is around (`friends/nearby.rs`). Below its
+//! breakpoint the profile is a drawer, as the rail is. Row menus and
+//! confirmation cards sit above everything else.
 use super::*;
 use beside::Side;
-use friends::{DANGER, button_face, custom, presence};
+use friends::{DANGER, button_face, custom};
 use home::Tab;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
@@ -64,6 +65,7 @@ impl ChatScene {
             && (p.friends.ask.is_some()
                 || p.friends.menu.is_some()
                 || self.floating()
+                || self.rail_only()
                 || self.chat_drawer())
     }
     fn side_rect(&self) -> Rect {
@@ -163,7 +165,7 @@ impl ChatScene {
         }
         let right = r.x + r.width as i32;
         let Some(u) = self.shown_person() else {
-            self.activity_controls(out, r);
+            self.nearby_controls(out, false);
             return;
         };
         out.push((Button::HideProfile, Rect::new(right - 40, 10, 32, 32), "x"));
@@ -189,41 +191,6 @@ impl ChatScene {
             y += h + 2;
         }
     }
-    fn activity(&self) -> Vec<&User> {
-        let p = &self.social;
-        let mut list: Vec<&User> = p
-            .list
-            .friends
-            .iter()
-            .map(|f| &f.user)
-            .filter(|u| {
-                home::online(u)
-                    && u.id != self.shell.me_id
-                    && !p.list.blocked.iter().any(|b| b.id == u.id)
-            })
-            .collect();
-        list.sort_by_cached_key(|u| u.display_name.to_lowercase());
-        list
-    }
-    fn activity_controls(&self, out: &mut Controls, r: Rect) {
-        let bottom = r.y + r.height as i32;
-        for (i, u) in self.activity().into_iter().enumerate() {
-            let y = 52 + 12 + 46 * i as i32;
-            if y + 44 > bottom {
-                break;
-            }
-            out.push((
-                Button::Profile(u.id.clone()),
-                Rect::new(r.x + 8, y, r.width - 56, 44),
-                "",
-            ));
-            out.push((
-                Button::Run(Op::Open(u.id.clone())),
-                Rect::new(r.x + r.width as i32 - 44, y + 6, 32, 32),
-                "thread",
-            ));
-        }
-    }
     /// Overlay controls in hit order, with the scrim last. None when nothing
     /// covers the room.
     pub(super) fn overlay_controls(&self) -> Option<Controls> {
@@ -246,29 +213,13 @@ impl ChatScene {
                     web!("common.remove")
                 },
             ));
-        } else if let Some(id) = &p.friends.menu {
-            let anchor = self
-                .social_layer()
-                .into_iter()
-                .find(|(b, ..)| matches!(b, Button::Menu(m) if m == id))?;
-            let items = self.menu_items(id);
-            let item = if self.phone() { 44 } else { 32 };
-            let height = 8 + item * items.len() as i32;
-            let r = anchor.1;
-            let below = r.y + r.height as i32 + 4;
-            let y = if below + height <= h as i32 - 8 {
-                below
-            } else {
-                (r.y - 4 - height).max(8)
-            };
-            let x = (r.x + r.width as i32 - 200).max(8);
-            for (i, (b, text)) in items.into_iter().enumerate() {
-                out.push((
-                    b,
-                    Rect::new(x + 4, y + 4 + item * i as i32, 192, item as u32),
-                    text,
-                ));
-            }
+        } else if p.friends.menu.is_some() {
+            // No scrim: a press beside the menu still lands on the page.
+            self.menu_controls(&mut out);
+            out.extend(self.social_layer());
+            return Some(out);
+        } else if self.rail_only() {
+            self.rail_controls(&mut out);
         } else if self.chat_drawer() {
             self.chat_controls(&mut out);
             if self.side_width() > 0 {
@@ -286,18 +237,6 @@ impl ChatScene {
         }
         out.push((Button::Scrim, Rect::new(0, 0, w, h), ""));
         Some(out)
-    }
-    fn menu_items(&self, id: &str) -> Vec<(Button, &'static str)> {
-        let mut items = Vec::new();
-        if self.phone() {
-            items.push((Button::CallPerson(id.into()), web!("common.call")));
-        }
-        items.push((
-            Button::Ask(Op::Remove(id.into())),
-            web!("common.removeFriend"),
-        ));
-        items.push((Button::Ask(Op::Block(id.into())), web!("common.block")));
-        items
     }
     fn ask_layout(&self) -> (Rect, Rect, Rect) {
         let w = self.geometry.w as i32;
@@ -333,7 +272,9 @@ impl ChatScene {
     }
     /// The column beside the room, never a drawer.
     pub(super) fn draw_column(&self, s: &mut Surface) {
-        if self.profile_width() > 0 {
+        if self.shown_person().is_none() {
+            self.draw_nearby(s)
+        } else if self.profile_width() > 0 {
             self.draw_panel(s, self.side_rect(), &self.social_layer());
         }
     }
@@ -342,21 +283,11 @@ impl ChatScene {
         s.fill(r, PANEL);
         s.fill(Rect::new(r.x, r.y, 1, r.height), LINE);
         s.fill(Rect::new(r.x, 51, r.width, 1), LINE);
-        let person = self.shown_person();
-        let (glyph, title) = if person.is_some() {
-            ("user", web!("common.profile"))
-        } else {
-            ("users", web!("friends.activeNow"))
-        };
-        let tx = if person.is_some() {
-            icon(s, glyph, r.x + 16, 17, 18, DIM);
-            r.x + 44
-        } else {
-            r.x + 16
-        };
+        icon(s, "user", r.x + 16, 17, 18, DIM);
+        let title = web!("common.profile");
         let y = LineBox::in_head(18, 2250, 0, 52);
-        label(s, tx, y, right - 48, title, 18, INK);
-        if let Some(u) = person {
+        label(s, r.x + 44, y, right - 48, title, 18, INK);
+        if let Some(u) = self.shown_person() {
             let status_top = if self.compact() {
                 self.social_avatar(s, r.x + 16, 64, 48, u);
                 label(s, r.x + 76, 66, right - 16, &u.display_name, 20, INK);
@@ -382,16 +313,6 @@ impl ChatScene {
                 label(s, r.x + 16, facts + 39, right - 16, &date, 13, INK);
             }
             s.fill(Rect::new(r.x + 16, rows - 8, r.width - 32, 1), LINE);
-        } else if self.activity().is_empty() {
-            for (i, line) in wrap(
-                web!("friends.activityEmpty"),
-                13,
-                r.width.saturating_sub(32),
-            )
-            .enumerate()
-            {
-                draw(s, r.x + 16, 69 + i as i32 * 20, line, 13, DIM);
-            }
         }
         for (b, cr, t) in controls {
             if cr.x >= r.x && cr.x < right {
@@ -414,54 +335,6 @@ impl ChatScene {
                 if hot {
                     s.border(r, 40, 2, LILAC)
                 }
-            }
-            Button::Profile(id) => {
-                let Some(u) = self.social.user(id) else {
-                    return;
-                };
-                let lit = hot
-                    || p.hover
-                        .as_ref()
-                        .is_some_and(|h| matches!(h, Button::Run(Op::Open(o)) if o == id));
-                let row = Rect::new(r.x, r.y, r.width + 48, 44);
-                if lit {
-                    s.rounded(row, 8, OVER)
-                }
-                if focus {
-                    s.border(row, 8, 1, LILAC)
-                }
-                self.social_avatar(s, r.x + 8, r.y + 6, 32, u);
-                view::label_face(
-                    s,
-                    r.x + 52,
-                    r.y + 4,
-                    r.x + r.width as i32,
-                    &u.display_name,
-                    Face::new(14, 500),
-                    INK,
-                );
-                label(
-                    s,
-                    r.x + 52,
-                    r.y + 24,
-                    r.x + r.width as i32,
-                    custom(u).unwrap_or(presence(u)),
-                    12,
-                    DIM,
-                );
-            }
-            Button::Run(Op::Open(_)) if t == "thread" => {
-                if hot {
-                    s.rounded(r, 8, LINE)
-                }
-                icon(
-                    s,
-                    "thread",
-                    r.x + 8,
-                    r.y + 8,
-                    16,
-                    if hot { INK } else { DIM },
-                );
             }
             _ => {
                 let row = self.shown_person().and_then(|u| {
@@ -526,6 +399,7 @@ impl ChatScene {
     }
     /// Scrim, drawer, menu and confirmation card, above the room.
     pub(super) fn draw_overlays(&self, s: &mut Surface) {
+        self.draw_rail_drawer(s);
         let p = &self.social;
         let Some(controls) = self.overlay_controls() else {
             return;
@@ -537,8 +411,12 @@ impl ChatScene {
         if p.friends.ask.is_some() || self.floating() {
             s.fill(Rect::new(0, 0, self.geometry.w, h), SCRIM);
         }
-        if p.friends.ask.is_none() && p.friends.menu.is_none() {
-            self.draw_panel(s, self.side_rect(), &controls);
+        if p.friends.ask.is_none() {
+            if p.friends.menu.is_some() {
+                self.draw_menu(s)
+            } else if !self.rail_only() {
+                self.draw_panel(s, self.side_rect(), &controls)
+            }
             return;
         }
         if let Some(op) = &p.friends.ask {
@@ -577,65 +455,23 @@ impl ChatScene {
                     DIM,
                 );
             }
-        } else if let Some((_, first, _)) = controls.first() {
-            let items = controls.len() as i32 - 1;
-            let item = first.height as i32;
-            let menu = Rect::new(first.x - 4, first.y - 4, 200, (8 + item * items) as u32);
-            s.rounded(menu, 10, OVER);
-            s.border(menu, 10, 1, LINE);
         }
         for (b, r, t) in &controls {
             let hot = p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b);
             match b {
-                Button::Scrim => {}
                 Button::Agree => button_face(s, *r, t, DANGER, hot, ask_button()),
                 Button::Dismiss => button_face(s, *r, t, OVER, hot, ask_button()),
-                _ => {
-                    let danger = matches!(b, Button::Ask(Op::Block(_)));
-                    if hot {
-                        s.rounded(
-                            *r,
-                            6,
-                            if danger {
-                                Color::rgba(229, 72, 77, 40)
-                            } else {
-                                LINE
-                            },
-                        )
-                    }
-                    let ink = if danger && hot {
-                        RED
-                    } else if hot {
-                        INK
-                    } else {
-                        BODY
-                    };
-                    let mut x = r.x + 8;
-                    if matches!(b, Button::CallPerson(_)) {
-                        icon(s, "phone", x, r.y + (r.height as i32 - 15) / 2, 15, ink);
-                        x += 23;
-                    }
-                    label(
-                        s,
-                        x,
-                        r.y + centred(13, r.height),
-                        r.x + r.width as i32 - 8,
-                        t,
-                        13,
-                        ink,
-                    );
-                }
+                _ => {}
             }
         }
     }
-    /// Actions of the Friends room, its column and overlays. True when handled.
     /// A row in the friends lists, or "Pełny profil" in a conversation's
     /// profile, opens the person's card beside it, as web's `MiniProfile`.
     /// Focus stays on the row for when the card closes.
     pub(super) fn open_person_card(&mut self, b: &Button) -> bool {
         let p = &self.social;
         let id = match b {
-            Button::Profile(id) if p.conversation.is_none() => id,
+            Button::Profile(id) | Button::Near(id) if p.conversation.is_none() => id,
             Button::FullProfile => match p.current() {
                 Some(c) => &c.peer.id,
                 None => return true,
@@ -654,44 +490,39 @@ impl ChatScene {
             pronouns: u.pronouns.clone(),
             bio: u.bio.clone(),
         };
-        // The same person can be listed twice, in a tab and in the activity
-        // column; the card hangs off the one that was pressed.
-        let matches: Vec<Rect> = self
-            .social_buttons()
-            .into_iter()
-            .filter(|(c, ..)| c == b)
-            .map(|(_, r, _)| r)
-            .collect();
-        let pointer = self.pointer;
-        let anchor = matches
-            .iter()
-            .find(|r| pointer.is_some_and(|(x, y)| r.contains(x, y)))
-            .or(matches.first())
-            .copied();
-        if let Some(anchor) = anchor {
+        let anchor = self.social_buttons().into_iter().find(|(c, ..)| c == b);
+        if let Some((_, anchor, _)) = anchor {
             self.social.hover = None;
             self.social.friends.menu = None;
             self.show_person(person, anchor);
         }
         true
     }
+    /// Actions of the Friends room and of what lies over it. True when
+    /// handled.
     pub(super) fn friends_nav(&mut self, b: &Button) -> bool {
         let w = self.geometry.w;
         let wide = self.profile_width() > 0;
         let in_dm = self.social.conversation.is_some();
-        let beside = self.call_has_room() && self.social.friends.ask.is_none();
+        // The conversations' drawer lies over what stands beside a call.
+        let ask = self.social.friends.ask.is_some();
+        let beside = self.call_has_room() && !ask && !self.rail_only();
         let p = &mut self.social;
         match b {
             Button::Menu(id) => {
-                p.friends.menu = if p.friends.menu.as_ref() == Some(id) {
-                    None
-                } else {
-                    Some(id.clone())
-                };
+                let keyed = p.home.focus.is_some();
+                let open = p.friends.menu.as_ref() != Some(id);
+                p.friends.menu = open.then(|| id.clone());
+                // Keys go on in the menu they opened.
+                let mut items = vec![];
+                self.menu_controls(&mut items);
+                let p = &mut self.social;
+                p.home.focus = items.into_iter().next().map(|i| i.0).filter(|_| keyed);
             }
             Button::Ask(op) => {
                 p.friends.menu = None;
                 p.friends.ask = Some(op.clone());
+                p.home.focus = None;
             }
             Button::Chat => {
                 p.home.drawer = false;
@@ -715,18 +546,14 @@ impl ChatScene {
                 return true;
             }
             Button::Dismiss | Button::Scrim => {
-                if p.friends.ask.take().is_none() && p.friends.menu.take().is_none() {
-                    p.home.profile = None;
+                if p.friends.ask.take().is_none() && p.home.profile.take().is_none() {
+                    p.home.drawer = false;
                 }
             }
-            Button::ClearSearch => {
-                p.home.query = Draft::default();
-                p.scroll = 0;
-            }
+            Button::ClearSearch => p.home.query = Draft::default(),
             Button::Invite => {
                 p.home.tab = Tab::Add;
-                p.home.profile = None;
-                p.scroll = 0;
+                p.home.strip = None;
             }
             Button::HideProfile if in_dm && wide => p.friends.wide = Some(false),
             Button::Profile(_) | Button::Who if in_dm && w >= 1024 => {
@@ -740,7 +567,7 @@ impl ChatScene {
             }
             _ => return false,
         }
-        p.hover = None;
+        self.settle();
         true
     }
     /// After a list refresh, drop menus, questions, profiles and focus whose
@@ -769,9 +596,10 @@ impl ChatScene {
             p.home.profile = None;
         }
         if let Some(focus) = self.social.home.focus.clone()
-            && !self.social_buttons().iter().any(|(b, ..)| *b == focus)
+            && !self.stops(&self.social_buttons()).contains(&focus)
         {
             self.social.home.focus = None;
         }
+        self.settle();
     }
 }

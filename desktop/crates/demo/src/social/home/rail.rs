@@ -6,36 +6,25 @@
 //! `RailVoiceDock`: your own activity's row and the call's dock.
 use super::*;
 use crate::shell::SideKey;
-use stellarr_ui::text::{LineBox, draw_weighted};
+use lines::{About, line_text};
+use stellarr_ui::text::{Face, LineBox};
 
 /// The rail's left edge and width, the same as the server side's.
 const X: i32 = 68;
 const W: i32 = 248;
-/// Where the rail ends, and the drawer with it.
-pub(super) const END: i32 = X + W;
-const FIND_Y: i32 = 60;
-const FRIENDS_Y: i32 = 100;
-const CAPTION_Y: i32 = 148;
+/// Under the header line and the 12 px over the scrolling part.
+const FIND_Y: i32 = 64;
 /// Conversation rows: 44 px apart by the web's 2 px gap.
-pub(super) const ROWS_Y: i32 = 176;
-pub(super) const ROW_STEP: i32 = 46;
-
-/// The web's unread pill: 18 px tall, 11 px heavy figures, 99+ at most.
-/// `line` is the line-height it inherits, in percent.
-fn pill(s: &mut Surface, end: i32, y: i32, n: u64, line: u32) -> i32 {
-    let t = if n > 99 { "99+".into() } else { n.to_string() };
-    let face = Face::new(11, 600).tabular();
-    let wide = face.width(&t);
-    let w = wide.max(8) + 10;
-    let x = end - w as i32;
-    s.rounded(Rect::new(x, y, w, 18), 9, BRAND);
-    let left = x + (w - wide) as i32 / 2;
-    let y = LineBox::centred_in(11, 11 * line, y, 18);
-    face.draw(s, left, y, &t, ON_BRAND);
-    x
-}
+const ROW: i32 = 44;
+const ROW_STEP: i32 = ROW + 2;
+/// The room under the last row.
+const FOOT: i32 = 12;
 
 impl ChatScene {
+    /// The width inside its edge line, which it has beside the room only.
+    fn rail_inside(&self) -> i32 {
+        W - i32::from(!self.phone())
+    }
     /// Whether the rail is on screen: beside the room, or as the drawer.
     pub(crate) fn dm_rail_shown(&self) -> bool {
         self.side_width() > 0 || self.rail_only()
@@ -106,49 +95,74 @@ impl ChatScene {
     /// gives the shared footer its room while that is there.
     pub(super) fn rail_view(&self) -> Rect {
         let bottom = self.dm_footer_bottom() - self.footer_height() as i32;
-        Rect::new(X, 52, W as u32, (bottom - 52).max(0) as u32)
+        let width = self.rail_inside() as u32;
+        Rect::new(X, 52, width, (bottom - 52).max(0) as u32)
     }
     /// How far the list is scrolled, within its reach as the footer comes
     /// and goes.
-    fn dm_rail_scroll(&self) -> i32 {
-        self.social.home.rail_scroll.min(self.rail_max_scroll())
+    pub(in crate::social) fn dm_rail_scroll(&self) -> i32 {
+        let home = &self.social.home;
+        home.rail_scroll.clamp(0, self.rail_max_scroll())
     }
-    /// How far the scrolling part can move: until its last row, and 6 px
-    /// below it, reach the footer.
-    pub(super) fn rail_max_scroll(&self) -> i32 {
+    fn find_height(&self) -> i32 {
+        if self.phone() { 44 } else { 32 }
+    }
+    /// The Friends row, 8 px under the search.
+    fn friends_y(&self) -> i32 {
+        FIND_Y + self.find_height() + 8
+    }
+    /// The first conversation, under the caption.
+    fn rows_y(&self) -> i32 {
+        self.friends_y() + 70
+    }
+    /// The words in place of the conversations when there are none to show,
+    /// in lines as wide as a rail without a scroll bar has them.
+    fn rail_empty(&self) -> Vec<String> {
         let p = &self.social;
-        let view = self.rail_view();
-        let n = p.recent().len() as i32;
-        let end = if n == 0 {
-            ROWS_Y + 48
+        if !p.recent().is_empty() || p.home.waiting {
+            return vec![];
+        }
+        let typed = p.home.recent.body.trim();
+        let words = if p.list.conversations.is_empty() {
+            web!("shell.noConversations").to_owned()
         } else {
-            ROWS_Y + ROW_STEP * n + 6
+            tr_fmt!(
+                "Żadna rozmowa nie pasuje do „{typed}”.",
+                "No conversation matches “{typed}”.",
+                "Keine Konversation stimmt mit „ {typed} überein."
+            )
         };
-        (end - view.y - view.height as i32).max(0)
+        wrap(&words, 13, self.rail_inside() as u32 - 32)
+            .map(str::to_owned)
+            .collect()
+    }
+    /// How far the scrolling part can move: until its last row and the
+    /// padding under it reach the footer.
+    pub(super) fn rail_max_scroll(&self) -> i32 {
+        let view = self.rail_view();
+        let end = match self.social.recent().len() as i32 {
+            0 => 12 + (self.rail_empty().len() as i32 * 39 + 1) / 2,
+            n => ROW_STEP * n - 2,
+        };
+        (self.rows_y() + end + FOOT - bottom(view)).max(0)
     }
     /// A scrolling item's full place; the control is the part in view.
-    fn rail_place(&self, b: &Button) -> Option<Rect> {
+    pub(super) fn rail_place(&self, b: &Button) -> Option<Rect> {
         let p = &self.social;
-        let y = match b {
-            Button::Find => FIND_Y,
-            Button::Friends | Button::Run(Op::Refresh) => FRIENDS_Y,
+        let (y, height) = match b {
+            Button::Find => (FIND_Y, self.find_height()),
+            Button::Friends => (self.friends_y(), 32),
             Button::Run(Op::Read(id, None)) => {
                 let i = p.recent().iter().position(|c| &c.id == id)?;
-                ROWS_Y + ROW_STEP * i as i32
+                (self.rows_y() + ROW_STEP * i as i32, ROW)
             }
             _ => return None,
         };
-        let height = if matches!(b, Button::Run(Op::Read(..))) {
-            44
-        } else {
-            32
-        };
-        Some(Rect::new(
-            X + 8,
-            y - self.dm_rail_scroll(),
-            W as u32 - 16,
-            height,
-        ))
+        // The scroll bar takes its room from the items, as a browser's.
+        let bar = if self.rail_max_scroll() > 0 { BAR } else { 0 };
+        let y = y - self.dm_rail_scroll();
+        let width = self.rail_inside() - 16 - bar;
+        Some(Rect::new(X + 8, y, width as u32, height as u32))
     }
     fn side_key(&self, b: &Button) -> Option<SideKey> {
         Some(match b {
@@ -156,7 +170,7 @@ impl ChatScene {
             Button::Server(i) => SideKey::Server(*i),
             Button::NewChat => SideKey::NewChat,
             Button::Find => SideKey::Find,
-            Button::Friends | Button::Run(Op::Refresh) => SideKey::Friends,
+            Button::Friends => SideKey::Friends,
             Button::Run(Op::Read(id, None)) => {
                 SideKey::Row(self.social.recent().iter().position(|c| &c.id == id)?)
             }
@@ -178,6 +192,11 @@ impl ChatScene {
         (hover, held)
     }
     pub(in crate::social) fn rail_controls(&self, out: &mut Controls) {
+        self.rail_list(out, false)
+    }
+    /// The rail's controls; with `whole` those scrolled out of view too, for
+    /// the keyboard.
+    pub(super) fn rail_list(&self, out: &mut Controls, whole: bool) {
         let p = &self.social;
         let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
         // The column keeps the server side's places, so switching sides
@@ -191,25 +210,15 @@ impl ChatScene {
         }
         out.push((
             Button::NewChat,
-            Rect::new(X + W - 44, 10, 32, 32),
+            Rect::new(X + self.rail_inside() - 44, 10, 32, 32),
             web!("dm.newConversation"),
         ));
-        let friends = if p.conversation.is_some() {
-            Button::Run(Op::Refresh)
-        } else {
-            Button::Friends
-        };
-        let rows = p
-            .recent()
-            .iter()
-            .map(|c| (Button::Run(Op::Read(c.id.clone(), None)), ""))
-            .collect::<Vec<_>>();
+        let rows = (p.recent().into_iter()).map(|c| Button::Run(Op::Read(c.id.clone(), None)));
         let view = self.rail_view();
-        for (b, t) in [(Button::Find, ""), (friends, "users")]
-            .into_iter()
-            .chain(rows)
-        {
-            if let Some(r) = self.rail_place(&b).and_then(|r| r.intersection(view)) {
+        for b in [Button::Find, Button::Friends].into_iter().chain(rows) {
+            let place = self.rail_place(&b);
+            if let Some(r) = place.and_then(|r| r.intersection(view).or(whole.then_some(r))) {
+                let t = if b == Button::Friends { "users" } else { "" };
                 out.push((b, r, t))
             }
         }
@@ -221,63 +230,61 @@ impl ChatScene {
         out.extend(footer.into_iter().map(|(c, r)| (Button::Footer(c), r, "")));
     }
     /// The column and the rail's ground, header, caption and empty line.
-    pub(super) fn paint_dm_rail(&self, s: &mut Surface) {
-        let p = &self.social;
+    pub(in crate::social) fn paint_dm_rail(&self, s: &mut Surface) {
+        // The times on the rows go on by the minute.
+        if let Some(now) = s.now() {
+            s.wake(now + 60_000)
+        }
         let h = self.geometry.h.saturating_sub(self.voice_inset());
         let end = X + W;
+        // Both columns are one drawer under 768 px: a shadow in place of the
+        // line at its edge.
+        let drawer = self.phone();
+        if drawer {
+            self.drawer_shadow(s, Rect::new(0, 0, end as u32, h));
+        }
         s.fill(Rect::new(0, 0, X as u32, h), CANVAS);
         s.fill(Rect::new(X, 0, W as u32, h), PANEL);
         s.fill(Rect::new(X - 1, 0, 1, h), LINE);
-        s.fill(Rect::new(end - 1, 0, 1, h), LINE);
+        if !drawer {
+            s.fill(Rect::new(end - 1, 0, 1, h), LINE);
+        }
         s.fill(Rect::new((X - 28) / 2, 68, 28, 1), LINE);
-        label(s, X + 10, 14, end - 48, web!("dm.messages"), 20, INK);
-        s.fill(Rect::new(X, 51, W as u32, 1), LINE);
-        let top = -self.dm_rail_scroll();
-        s.with_clip(self.rail_view(), |s| {
-            Self::spaced(
-                s,
-                X + 16,
-                CAPTION_Y + 7 + top,
-                end - 16,
-                &web!("shell.privateMessages").to_uppercase(),
-                DIM,
-            );
-            if !p.recent().is_empty() {
-                return;
-            }
-            let typed = p.home.recent.body.trim();
-            let line = if p.list.conversations.is_empty() {
-                web!("shell.noConversations").to_owned()
-            } else {
-                tr_fmt!(
-                    "Żadna rozmowa nie pasuje do „{}”.",
-                    "No conversation matches “{}”.",
-                    "Keine Unterhaltung passt zu „{}“.",
-                    typed
-                )
-            };
-            let mut y = ROWS_Y + 5 + top;
-            for part in wrap(&line, 14, W as u32 - 32) {
-                draw(s, X + 16, y, part, 14, DIM);
-                y += 21;
+        let y = LineBox::in_head(20, 2500, 0, 52);
+        label(s, X + 10, y, end - 48, web!("dm.messages"), 20, INK);
+        let inside = self.rail_inside() as u32;
+        let rule = self.appearance.tones.line_subtle;
+        s.fill(Rect::new(X, 51, inside, 1), rule);
+        let view = self.rail_view();
+        let top = self.rows_y() - self.dm_rail_scroll();
+        s.with_clip(view, |s| {
+            // `.group-caption`: 11 px at 600, 0.08 em apart.
+            let caption = web!("shell.privateMessages").to_uppercase();
+            let face = Face::new(11, 600).tracking(80);
+            let y = LineBox::below(11, 1760, top - 22, 0);
+            face.draw(s, X + 16, y, &caption, DIM);
+            for (i, line) in self.rail_empty().iter().enumerate() {
+                let y = LineBox::below(13, 1950, top, 400 + 1950 * i as i32);
+                draw(s, X + 16, y, line, 13, DIM);
             }
         });
+        if self.over(view) {
+            scroll_mark(s, view, self.dm_rail_scroll(), self.rail_max_scroll(), LINE);
+        }
         self.paint_rail_activity(s);
         self.paint_dock(s);
         self.paint_account(s);
     }
-    /// Paints a rail button the web's way. None leaves it to the shared
-    /// painter: the footer buttons are the native rail's own.
-    pub(super) fn paint_rail_button(&self, s: &mut Surface, b: &Button, r: Rect) -> Option<bool> {
+    /// Paints a button of the two columns, and says whether it is theirs.
+    pub(super) fn rail_button(&self, s: &mut Surface, b: &Button, r: Rect) -> bool {
         // The footer paints with the rail (`paint_dm_rail`), the dock's
         // panel over everything.
         if let Button::Footer(_) = b {
-            return Some(true);
+            return true;
         }
         let p = &self.social;
-        let in_rail = !self.floating() && (self.side_width() > 0 || self.rail_only());
-        if !in_rail || r.x >= X + W {
-            return None;
+        if r.x >= X + W {
+            return false;
         }
         let focused = p.home.focus.as_ref() == Some(b);
         let key = self.side_key(b);
@@ -287,11 +294,10 @@ impl ChatScene {
         if r.x == X + 8
             && let Some(full) = self.rail_place(b)
         {
-            let mut done = None;
             s.with_clip(self.rail_view(), |s| {
-                done = self.paint_rail_item(s, b, full, hot, focused);
+                self.paint_rail_item(s, b, full, hot, focused)
             });
-            return done;
+            return true;
         }
         match b {
             Button::Exit => {
@@ -309,36 +315,27 @@ impl ChatScene {
             }
             Button::NewChat => {
                 self.rail_wash(s, r, 16, OVER, hot);
-                icon(
-                    s,
-                    "edit",
-                    r.x + 8,
-                    r.y + 8,
-                    16,
-                    self.rail_lit(BODY, INK, hot),
-                );
+                let ink = self.rail_lit(DIM, INK, hot);
+                icon(s, "edit", r.x + 8, r.y + 8, 16, ink);
             }
-            _ => return None,
+            _ => return false,
         }
         if focused {
             let tile = Rect::new(r.x, r.y + i32::from(pressed) * 3 / 255, r.width, r.height);
             self.rail_ring(s, tile, 16, 2, false);
         }
-        Some(true)
+        true
     }
     /// Find, Friends and the conversations, painted at their full place.
-    fn paint_rail_item(
-        &self,
-        s: &mut Surface,
-        b: &Button,
-        r: Rect,
-        hot: u8,
-        focused: bool,
-    ) -> Option<bool> {
+    fn paint_rail_item(&self, s: &mut Surface, b: &Button, r: Rect, hot: u8, focused: bool) {
         let p = &self.social;
         match b {
-            Button::Find => self.paint_find(s, r, hot),
-            Button::Friends | Button::Run(Op::Refresh) => {
+            Button::Find => {
+                let hint = web!("shell.findConversation");
+                self.side_search(s, r, &p.home.recent, hint, hot, p.home.find);
+                return;
+            }
+            Button::Friends => {
                 let on = p.conversation.is_none();
                 if on {
                     s.rounded(r, 6, ROOM);
@@ -350,88 +347,72 @@ impl ChatScene {
                 let pending = p.badge() as u64;
                 let mut end = r.x + r.width as i32 - 8;
                 if pending > 0 {
-                    end = pill(s, end, r.y + 7, pending, 160) - 8;
+                    end -= friends::pill_width(pending) as i32;
+                    friends::pill(s, end, r.y + 7, pending, 160);
+                    end -= 8;
                 }
-                let y = r.y + centred(13, r.height);
+                let y = LineBox::centred(13, r.y, r.height);
                 label(s, r.x + 32, y, end, web!("friends.title"), 13, ink);
             }
             Button::Run(Op::Read(id, None)) => self.paint_conversation(s, r, id, hot),
-            _ => return None,
+            _ => {}
         }
         // Friends is a channel row with its outline inside; the field and
         // the conversations take the page's, two pixels out.
         if focused {
             match b {
-                Button::Friends | Button::Run(Op::Refresh) => self.rail_ring(s, r, 6, -2, true),
+                Button::Friends => self.rail_ring(s, r, 6, -2, true),
                 _ => self.rail_ring(s, r, 6, 2, false),
             }
         }
-        Some(true)
     }
-    fn paint_find(&self, s: &mut Surface, r: Rect, hot: u8) {
-        let p = &self.social;
-        let field = &p.home.recent;
-        s.rounded(r, 6, FIELD);
-        if p.home.find {
-            s.border(r, 6, 1, BRAND);
-        } else if hot > 0 {
-            s.border(r, 6, 1, crate::shell::fade(self.rail_tone(LINE), hot));
-        }
-        icon(s, "search", r.x + 8, r.y + 8, 15, DIM);
-        let x = r.x + 32;
-        let right = r.x + r.width as i32 - 8;
-        let at = caret_x(&field.body, 14, field.caret) as i32;
-        let start = x - (x + at + 4 - right).max(0);
-        let y = r.y + in_input(14, r.height);
-        s.with_clip(
-            Rect::new(x, r.y, (right - x).max(0) as u32, r.height),
-            |s| {
-                if field.body.is_empty() {
-                    draw(s, x, y, web!("shell.findConversation"), 14, DIM)
-                } else {
-                    draw(s, start, y, &field.body, 14, INK)
-                }
-                if p.home.find {
-                    s.fill(Rect::new(start + at, y, 1, 18), LILAC)
-                }
-            },
-        );
-    }
-    /// Whether a conversation has a call going: the peer ringing, or the
-    /// call you are in.
+    /// Whether somebody is in a conversation's call, you among them.
     fn dm_in_call(&self, id: &str) -> bool {
-        self.voice.as_ref().and_then(|v| v.direct()) == Some(id)
-            || self
-                .social
-                .ringing
-                .get(id)
-                .is_some_and(|(_, caller)| caller.is_some())
+        let here = self.voice.as_ref().and_then(|v| v.direct());
+        here == Some(id) || self.social.calls.contains_key(id)
     }
     /// The second line: the call, the last message, or an invitation to
     /// write the first one.
     fn preview(&self, c: &Conversation, call: bool) -> String {
-        if call {
-            return web!("dm.callPreview").into();
-        }
-        let Some(m) = &c.last_message else {
-            return web!("dm.firstMessage").into();
+        let last = c.last_message.as_ref();
+        let own = last.is_some_and(|m| m.author.id == self.shell.me_id);
+        let said = match last {
+            _ if call => web!("dm.callPreview"),
+            None => return web!("dm.firstMessage").into(),
+            Some(m) => {
+                if let Some(line) = &m.system {
+                    let kind = line.get("kind").and_then(|k| k.as_str());
+                    let state = c.encryption.as_ref().map(|e| e.state.as_str());
+                    // A line speaks for itself, already about the reader.
+                    let about = About {
+                        actor: &m.author.display_name,
+                        peer: &c.peer.display_name,
+                        own,
+                        live: state == Some("requested"),
+                    };
+                    return kind
+                        .and_then(|kind| line_text(kind, &about))
+                        .unwrap_or_else(|| {
+                            tr!(
+                                "Zmiana zabezpieczeń rozmowy",
+                                "Chat security changed",
+                                "Chat-Sicherheit geändert"
+                            )
+                            .into()
+                        });
+                }
+                if m.encrypted.is_some() && !m.decrypted {
+                    web!("e2ee.preview.sealed")
+                } else {
+                    m.content.as_str()
+                }
+            }
         };
-        if m.system.is_some() {
-            return tr!(
-                "Zmiana zabezpieczeń rozmowy",
-                "Chat security changed",
-                "Chat-Sicherheit geändert"
-            )
-            .into();
-        }
-        if m.encrypted.is_some() && !m.decrypted {
-            return web!("e2ee.preview.sealed").into();
-        }
         // One line in the rail: a pasted paragraph must not decide its height.
-        let flat = m.content.split_whitespace().collect::<Vec<_>>().join(" ");
+        let flat = said.split_whitespace().collect::<Vec<_>>().join(" ");
         if flat.is_empty() {
             web!("dm.attachment").into()
-        } else if m.author.id == self.shell.me_id {
+        } else if own {
             tr_fmt!("Ty: {}", "You: {}", "Sie: {}", flat)
         } else {
             flat
@@ -445,15 +426,12 @@ impl ChatScene {
         let user = p.user(&c.peer.id).unwrap_or(&c.peer);
         let current = p.current().is_some_and(|cur| cur.id == id);
         let ground = if current {
+            s.rounded(r, 6, ROOM);
             self.rail_tone(ROOM)
         } else {
+            self.rail_wash(s, r, 6, OVER, hot);
             self.rail_lit(PANEL, OVER, hot)
         };
-        if current {
-            s.rounded(r, 6, ground);
-        } else {
-            self.rail_wash(s, r, 6, OVER, hot);
-        }
         let face = Rect::new(r.x + 8, r.y + 6, 32, 32);
         self.person_face(s, face, &user.id, Some(&user.presence), ground);
         let unread = c.unread > 0;
@@ -463,54 +441,44 @@ impl ChatScene {
         // The name line: the lock, the name, the time at its end. The unread
         // pill makes the line under it taller and lifts it by 1.2 px.
         let top = if unread { 290 } else { 410 };
-        let time = c
-            .last_message
-            .as_ref()
+        let time = (c.last_message.as_ref())
             .map(|m| stellarr_client::social::short_ago(&m.created_at))
             .unwrap_or_default();
         let mut name_end = right;
         if !time.is_empty() {
-            let face = Face::new(12, 400).tabular();
-            let w = face.width(&time) as i32;
+            let face = Face::regular(12).tabular();
+            let left = right - face.width(&time) as i32;
             // `.dm-line` centres the time's line box on the name's, which
             // puts its baseline a pixel above the name's.
             let y = LineBox::below(12, 1560, r.y, top + 130);
-            face.draw(s, right - w, y, &time, DIM);
-            name_end = right - w - 8;
+            face.draw(s, left, y, &time, DIM);
+            name_end = left - 12;
         }
         let mut name_x = x;
         if c.encryption.as_ref().is_some_and(|e| e.state == "on") {
-            icon(s, "lock", x, r.y + 6, 13, DIM);
-            name_x += 17;
+            icon(s, "lock", x, y + 3, 13, DIM);
+            name_x += 21;
         }
         // `.dm-name`: 14 px at 500, or 600 while unread.
         let ink = self.rail_lit(BODY, INK, if unread || current { 255 } else { hot });
-        let weight = if unread { 600 } else { 500 };
+        let face = Face::new(14, if unread { 600 } else { 500 });
         let y = LineBox::below(14, 1820, r.y, top);
-        s.with_clip(
-            Rect::new(name_x, r.y, (name_end - name_x).max(0) as u32, 26),
-            |s| draw_weighted(s, name_x, y, &user.display_name, 14, weight, ink),
-        );
+        view::label_face(s, name_x, y, name_end, &user.display_name, face, ink);
         // The preview line ends in the count, or the call when all is read.
         let mut line_end = right;
         if unread {
-            line_end = pill(s, right, r.y + 23, c.unread, 130) - 6;
+            line_end -= friends::pill_width(c.unread) as i32;
+            friends::pill(s, line_end, r.y + 23, c.unread, 130);
+            line_end -= 4;
         } else if call {
             icon(s, "phone", right - 14, r.y + 25, 14, MINT);
-            line_end = right - 20;
+            line_end = right - 18;
         }
         let preview = self.preview(c, call);
-        label(
-            s,
-            x,
-            LineBox::below(12, 1560, r.y, 2430),
-            line_end,
-            &preview,
-            12,
-            if unread { BODY } else { DIM },
-        );
+        let y = LineBox::below(12, 1560, r.y, 2430);
+        let ink = if unread { BODY } else { DIM };
+        label(s, x, y, line_end, &preview, 12, ink);
     }
 }
-
 #[cfg(test)]
 mod tests;

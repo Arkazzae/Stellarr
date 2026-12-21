@@ -35,29 +35,22 @@ impl ChatScene {
         &self,
         controls: &[(Button, Rect, &'static str)],
     ) -> (Vec<Button>, Option<usize>) {
-        // The dock's open panel takes presses on its background, which is no
-        // stop for the keyboard.
-        let pop = Button::Footer(Control::Call(crate::shell::Call::Pop));
-        let stops: Vec<_> = controls
-            .iter()
-            .map(|(b, ..)| b)
-            .filter(|b| **b != pop)
-            .collect();
-        let ring: Vec<_> = field_order(&stops, self.dm_composing())
+        let stops = self.stops(controls);
+        let ring: Vec<_> = field_order(&stops.iter().collect::<Vec<_>>(), self.dm_composing())
             .into_iter()
             .map(|i| stops[i].clone())
             .collect();
         // Beside a call the field holds the keyboard by itself.
-        let field = self.chat_open() && self.field_has_keys();
-        let held = field.then_some(&Button::Input);
-        let from = self.social.home.focus.as_ref().or(held);
+        let home = &self.social.home;
+        let field = home.typing || self.chat_open() && self.field_has_keys();
+        let from = (home.focus.as_ref())
+            .or(home.find.then_some(&Button::Find))
+            .or(field.then_some(&Button::Input));
         let at = ring.iter().position(|b| Some(b) == from);
         (ring, at)
     }
     pub(super) fn dm_tab_to(&mut self, b: Button) {
-        self.social.home.find = b == Button::Find;
-        self.give_field_keys(b == Button::Input);
-        self.social.home.focus = Some(b);
+        self.focus_on(b)
     }
     /// The next Tab would go round to the first stop.
     pub(crate) fn dm_ring_ends(&self, reverse: bool) -> bool {

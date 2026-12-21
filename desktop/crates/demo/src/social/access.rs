@@ -131,6 +131,7 @@ impl ChatScene {
             };
             // Typing goes to the field while nothing else holds the focus.
             let focused = match b {
+                Button::Input if p.conversation.is_none() && p.security.is_none() => p.home.typing,
                 Button::Input => {
                     (p.home.focus.is_none() && self.field_has_keys()
                         || p.home.focus == Some(Button::Input))
@@ -148,9 +149,7 @@ impl ChatScene {
                 Button::Tab(t) if *t != Tab::Add => {
                     node.set_selected(p.conversation.is_none() && p.home.tab == *t)
                 }
-                Button::Friends | Button::Run(Op::Refresh) => {
-                    node.set_selected(p.conversation.is_none())
-                }
+                Button::Friends => node.set_selected(p.conversation.is_none()),
                 Button::Run(Op::Read(id, None)) => {
                     node.set_selected(p.current().is_some_and(|c| &c.id == id))
                 }
@@ -335,7 +334,7 @@ impl ChatScene {
             return Some(label.to_owned());
         }
         Some(match b {
-            Button::Scrim | Button::Avatar(..) => return None,
+            Button::Scrim | Button::Card | Button::Avatar(..) => return None,
             // Read as the server rail reads its footer.
             Button::Footer(c) => self.footer_words(*c)?.0,
             Button::Back | Button::HideProfile => web!("common.close").into(),
@@ -343,7 +342,7 @@ impl ChatScene {
             Button::HideChat => web!("dm.closeChat").into(),
             Button::Exit => web!("shell.friendsAndMessages").into(),
             Button::Server(i) => self.shell.servers.get(*i)?.clone(),
-            Button::Friends | Button::Run(Op::Refresh) => web!("friends.title").into(),
+            Button::Friends => web!("friends.title").into(),
             Button::Find => web!("shell.findConversation").into(),
             Button::Input if p.conversation.is_none() && p.home.tab == Tab::Add => {
                 web!("friends.username").into()
@@ -371,6 +370,10 @@ impl ChatScene {
             Button::Who => peer(),
             Button::Profile(_) if label == "channelPanel" => web!("common.profile").into(),
             Button::Profile(id) => person(id),
+            Button::Near(id) => {
+                let name = person(id);
+                tr_fmt!("Profil: {name}", "Profile: {name}", "Profil: {name}")
+            }
             Button::Call | Button::Refused("phone") if self.in_this_call() => {
                 let name = peer();
                 tr_fmt!(
@@ -399,7 +402,7 @@ impl ChatScene {
                 let name = person(id);
                 tr_fmt!("Zadzwoń do {name}", "Call {name}", "{name} anrufen")
             }
-            Button::Run(Op::Open(id)) => {
+            Button::Run(Op::Open(id)) | Button::WriteNear(id) => {
                 let name = person(id);
                 tr_fmt!("Napisz do {name}", "Write to {name}", "{name} schreiben")
             }
@@ -457,7 +460,7 @@ impl ChatScene {
         self.give_field_keys(b == Button::Input);
         let p = &mut self.social;
         match b {
-            Button::Scrim | Button::Avatar(..) => return false,
+            Button::Scrim | Button::Card | Button::Avatar(..) => return false,
             Button::When(spot) => {
                 if let Some(when) = p.later.when.as_deref_mut() {
                     when.focus = spot;
@@ -468,16 +471,13 @@ impl ChatScene {
                     menu.cursor = i;
                 }
             }
-            Button::Input => {
+            Button::Input if p.conversation.is_some() || p.security.is_some() => {
                 p.home.find = false;
                 p.home.focus = None;
             }
-            b => {
-                p.home.find = b == Button::Find;
-                p.home.focus = Some(b);
-            }
+            b => self.focus_on(b),
         }
-        p.hover = None;
+        self.social.hover = None;
         true
     }
 }
@@ -548,7 +548,8 @@ mod tests {
         assert_eq!(online.node.is_selected(), Some(true));
         let search = named(&t, web!("friends.searchFriends"));
         assert_eq!(search.node.role(), Role::SearchInput);
-        assert!(search.focused && search.node.value() == Some(""));
+        assert!(!search.focused, "nothing has the keyboard at first");
+        assert_eq!(search.node.value(), Some(""));
         // A row's buttons carry the person's name, as on web.
         let maja: Vec<&str> = t
             .items
@@ -569,6 +570,7 @@ mod tests {
         // Typing after the field is focused from the tree reaches the field.
         let search = named(&t, web!("friends.searchFriends"));
         assert!(search.focus(None, Some(&mut scene)));
+        assert!(named(&tree(&scene), web!("friends.searchFriends")).focused);
         scene.event(Event::Text("ma".into()), 0);
         assert_eq!(scene.social.home.query.body, "ma");
         let t = tree(&scene);

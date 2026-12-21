@@ -15,8 +15,10 @@ mod incoming;
 mod keys;
 mod later;
 mod latest;
+mod lines;
 mod message_menu;
 mod notices;
+mod order;
 mod panel;
 mod profile;
 mod room;
@@ -39,6 +41,8 @@ pub(super) struct Panel {
     call_pointer: Option<(i32, i32)>,
     call_press: Option<(String, bool)>,
     ringing: std::collections::HashMap<String, (i64, Option<String>)>,
+    /// Who is in each private call that has anyone in it, by conversation.
+    calls: std::collections::HashMap<String, Vec<String>>,
     pub(super) list: State,
     conversation: Option<(String, Page)>,
     field: Draft,
@@ -154,6 +158,12 @@ enum Button {
     ClearSearch,
     Invite,
     CallPerson(String),
+    /// A person in the activity column, and the way to write to them.
+    Near(String),
+    WriteNear(String),
+    /// The ground of a row's menu, which only keeps a press from what lies
+    /// under it.
+    Card,
     Who,
     Camera,
     /// A call pill of a locked conversation: pressing it says why.
@@ -198,7 +208,7 @@ impl BoxArea {
 }
 impl Panel {
     pub(super) fn private_fields(&self) -> bool {
-        self.open && (self.security.is_some() || self.code() || self.pending || self.extra.open())
+        self.open && (self.security.is_some() || self.code() || self.busy() || self.extra.open())
     }
     fn can_call(&self, c: &Conversation) -> bool {
         !self.history && c.plain()
@@ -273,10 +283,45 @@ impl Panel {
             }
         }
     }
+    /// What the side keeps while it is away.
+    fn kept(&mut self) -> Self {
+        Self {
+            list: std::mem::take(&mut self.list),
+            ringing: std::mem::take(&mut self.ringing),
+            calls: std::mem::take(&mut self.calls),
+            parked: std::mem::take(&mut self.parked),
+            keyless: self.keyless,
+            home: Home::on(self.home.tab),
+            ..Default::default()
+        }
+    }
+    /// The open conversation goes with all that was open in it; its draft
+    /// waits for it.
+    fn leave_conversation(&mut self) {
+        self.park_dm_draft();
+        self.profile = None;
+        self.home.profile = None;
+        self.home.drawer = false;
+        self.home.find = false;
+        self.unlocked = false;
+        self.history = false;
+        self.security = None;
+        self.kept = None;
+        self.changed = false;
+        self.conversation = None;
+        self.extra = Default::default();
+        self.later = Default::default();
+        self.scroll = 0;
+        self.field = Draft::default();
+        self.retry = None;
+        self.files.clear();
+        self.friends.call = None;
+        stellarr_ui::text::clear_cache();
+    }
     pub fn cursor(&self) -> Cursor {
         match self.hover {
             Some(Button::Input | Button::Find) => Cursor::Text,
-            Some(Button::Scrim) => Cursor::Default,
+            Some(Button::Scrim | Button::Card) => Cursor::Default,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }
@@ -459,20 +504,32 @@ impl ChatScene {
         }
         p.ringing
             .insert(roster.channel_id.clone(), (roster.sequence, caller));
+        let people: Vec<_> = (roster.participants.iter())
+            .map(|m| m.user_id.clone())
+            .collect();
+        if people.is_empty() {
+            p.calls.remove(&roster.channel_id);
+        } else {
+            p.calls.insert(roster.channel_id.clone(), people);
+        }
     }
     pub(super) fn open_social(&mut self) {
         stellarr_ui::text::clear_cache();
         self.shell.drawer = false;
         self.focus = Focus::default();
         self.social.park_dm_draft();
-        self.social = Panel {
-            ringing: std::mem::take(&mut self.social.ringing),
-            parked: std::mem::take(&mut self.social.parked),
-            keyless: self.social.keyless,
-            open: true,
-            pending: true,
-            ..Default::default()
-        };
+        let mut p = self.social.kept();
+        p.open = true;
+        p.pending = true;
+        p.friends.asked.push(Op::Refresh);
+        // What is known already shows at once; an empty side waits to hear
+        // that it is empty.
+        let list = &p.list;
+        p.home.waiting = list.friends.is_empty()
+            && list.conversations.is_empty()
+            && list.requests.is_empty()
+            && list.blocked.is_empty();
+        self.social = p;
         self.action = Some(Action::Social(Op::Refresh));
     }
     pub fn social_presence(&mut self, id: &str, status: &str) {
@@ -666,6 +723,7 @@ impl ChatScene {
                     self.images.gallery = None;
                     p.profile = None;
                     p.home.profile = None;
+                    p.home.find = false;
                     p.home.focus = None;
                     p.confirm = None;
                     p.friends.menu = None;
@@ -689,7 +747,7 @@ impl ChatScene {
                 }
             }
             p.list = list;
-            p.hover = None;
+            p.home.waiting = false;
             p.pressed = None;
             self.friends_synced();
             return seen;
@@ -793,10 +851,15 @@ impl ChatScene {
             return None;
         }
         let preview_allowed = p.pending && p.transferring && (p.unlocked || p.history);
-        p.home.focus = None;
-        p.pending = false;
+        let asked = p.friends.answered(&view);
+        p.pending = !p.friends.asked.is_empty();
         p.transferring = false;
-        p.notice = "";
+        // An answer to the lists leaves the keyboard, and what another one
+        // said, where they are.
+        if asked.is_none() || !matches!(view, View::List(_) | View::Invited(..)) {
+            p.home.focus = None;
+            p.notice = "";
+        }
         match view {
             View::AccountChanged
             | View::Changed(..)
@@ -808,10 +871,12 @@ impl ChatScene {
                 unreachable!()
             }
             View::Invited(name, answer, list) => {
-                if answer == stellarr_client::social::Invite::Sent {
-                    p.friends.add = Draft::default();
+                if p.conversation.is_none() {
+                    if answer == stellarr_client::social::Invite::Sent {
+                        p.friends.add = Draft::default();
+                    }
+                    p.friends.answer = Some((answer, name));
                 }
-                p.friends.answer = Some((answer, name));
                 p.list = list;
                 self.friends_synced();
             }
@@ -929,9 +994,11 @@ impl ChatScene {
                 p.security = Some(Security::Compare(code))
             }
             View::Error(msg) => {
-                p.friends.call = None;
-                if p.conversation.is_none() {
-                    p.profile = None;
+                if !p.friends.opening() {
+                    p.friends.call = None;
+                    if p.conversation.is_none() {
+                        p.profile = None;
+                    }
                 }
                 // A card stays open with the refusal in it; what was typed
                 // went with the attempt.
@@ -1001,29 +1068,30 @@ impl ChatScene {
                 }
             }
             View::List(list) => {
-                p.park_dm_draft();
-                p.profile = None;
-                p.home.profile = None;
-                p.home.drawer = false;
-                p.home.find = false;
-                p.unlocked = false;
-                p.history = false;
-                p.security = None;
-                p.kept = None;
-                p.changed = false;
+                // News for the lists change nothing else; an answer to what
+                // was pressed in a conversation leaves it.
+                if asked.is_none() && p.conversation.is_some() {
+                    p.leave_conversation();
+                }
                 p.list = list;
-                p.conversation = None;
-                p.extra = Default::default();
-                p.later = Default::default();
-                p.scroll = 0;
-                p.field = Draft::default();
-                p.retry = None;
-                p.files.clear();
-                p.friends.call = None;
+                p.home.waiting = false;
+                let blocked = |peer: &str| p.list.blocked.iter().any(|u| u.id == peer);
+                if p.profile.as_ref().is_some_and(|draft| blocked(&draft.peer)) {
+                    p.profile = None;
+                }
+                self.friends_synced();
+            }
+            // Another one was pressed since, and that one opens.
+            View::Conversation(list, ..) if p.friends.opening() => {
+                p.list = list;
                 self.friends_synced();
             }
             View::Conversation(list, id, page) => {
                 p.park_dm_draft();
+                p.home.leave_page();
+                p.home.waiting = false;
+                p.friends.add = Draft::default();
+                p.friends.answer = None;
                 p.home.drawer = false;
                 p.home.find = false;
                 p.home.profile = None;
@@ -1306,6 +1374,11 @@ impl ChatScene {
         }
     }
     pub(super) fn social_event(&mut self, event: Event) {
+        match event {
+            Event::Move(x, y) => self.social.home.mouse = Some((x, y)),
+            Event::Leave => self.social.home.mouse = None,
+            _ => {}
+        }
         if self.social.extra.picking() {
             self.dm_picker_event(&event);
             return;
@@ -1343,8 +1416,8 @@ impl ChatScene {
         let p = &mut self.social;
         let action = match event {
             Event::Move(x, y) => {
-                // Kept for a person's card, which hangs off what was pressed
-                // and closes on a press outside it.
+                // Kept for a person's card, which closes on a press outside
+                // what it hangs off.
                 self.pointer = Some((x, y));
                 p.hover = controls
                     .iter()
@@ -1399,10 +1472,6 @@ impl ChatScene {
                     if was == 0 && p.scroll > 0 {
                         p.left_at = page.messages.last().map(|m| m.id.clone());
                     }
-                } else {
-                    p.hover = None;
-                    self.friends_scroll(delta);
-                    return;
                 }
                 p.hover = None;
                 return;
@@ -1471,7 +1540,7 @@ impl ChatScene {
             return;
         }
         let p = &mut self.social;
-        if p.pending {
+        if p.busy() {
             if action == Button::Back && p.transferring {
                 p.transferring = false;
                 self.action = Some(Action::Social(Op::CancelTransfer));
@@ -1697,17 +1766,11 @@ impl ChatScene {
             }
             Button::Back if p.conversation.is_none() => {
                 stellarr_ui::text::clear_cache();
-                self.social = Panel {
-                    list: std::mem::take(&mut p.list),
-                    ringing: std::mem::take(&mut p.ringing),
-                    parked: std::mem::take(&mut p.parked),
-                    keyless: p.keyless,
-                    ..Default::default()
-                };
+                *p = p.kept();
                 self.focus.focused = Some(Control::Input);
                 return;
             }
-            Button::Back | Button::Exit | Button::NewChat => Op::Refresh,
+            Button::Back => Op::Refresh,
             Button::Refresh => p
                 .current()
                 .map_or(Op::Refresh, |c| Op::Read(c.id.clone(), None)),
@@ -1778,6 +1841,7 @@ impl ChatScene {
                 p.friends.call = Some(id.clone());
                 Op::Open(id)
             }
+            Button::WriteNear(id) => Op::Open(id),
             Button::Submit if p.conversation.is_none() && p.home.tab == Tab::Add => {
                 let name = p.friends.add.body.trim().trim_start_matches('@');
                 if name.is_empty() {
@@ -1829,6 +1893,14 @@ impl ChatScene {
             }
             _ => return,
         };
+        if p.conversation.is_none() && p.security.is_none() {
+            // The lists stay live while they wait: each press goes on in its
+            // turn, the same one only once.
+            if p.friends.asked.contains(&op) {
+                return;
+            }
+            p.friends.asked.push(op.clone());
+        }
         p.confirm = None;
         p.notice = "";
         if !matches!(op, Op::Unlock(..)) {
@@ -1837,7 +1909,11 @@ impl ChatScene {
         p.pending = true;
         p.transferring =
             op.is_transfer() && !matches!(&op,Op::Sealed{files,..} if files.is_empty());
-        p.hover = None;
+        // The lists stay lit under the pointer; a conversation shows that it
+        // waits.
+        if p.conversation.is_some() || p.security.is_some() {
+            p.hover = None;
+        }
         self.action = Some(Action::Social(op));
     }
     pub(super) fn draw_social(&self, s: &mut Surface) {
@@ -2163,6 +2239,7 @@ impl ChatScene {
     }
     pub fn clear_ringing(&mut self) {
         self.social.ringing.clear();
+        self.social.calls.clear();
         self.social.call_press = None;
     }
     pub fn alert_channel_open(&self, index: usize) -> bool {
@@ -2176,7 +2253,7 @@ impl ChatScene {
             || self.appearance.open
             || self.gallery_open()
             || self.social.open
-                && (self.social.pending
+                && (self.social.busy()
                     || self.social.security.is_some()
                     || self.social.conversation.is_some())
         {
@@ -2191,11 +2268,10 @@ impl ChatScene {
             self.focus.focused = Some(Control::Channel(i));
             self.activate(Control::Channel(i));
         } else {
-            let channel = self.ringing_channel()?.to_owned();
-            let list = std::mem::take(&mut self.social.list);
+            let read = Op::Read(self.ringing_channel()?.to_owned(), None);
             self.open_social();
-            self.social.list = list;
-            self.action = Some(Action::Social(Op::Read(channel, None)));
+            self.social.friends.asked = vec![read.clone()];
+            self.action = Some(Action::Social(read));
         }
         self.relayout();
         self.take_action()
@@ -2853,9 +2929,7 @@ mod tests {
         assert!(scene.social_buttons().iter().any(|(b, ..)| *b == hang));
         // The dock leaves the list less room; the first contact scrolls in.
         scene.event(Event::Move(140, 120), 0);
-        for _ in 0..4 {
-            scene.event(Event::Scroll(1), 0);
-        }
+        scene.event(Event::Scroll(120), 0);
         let read = scene
             .social_buttons()
             .into_iter()
@@ -2960,7 +3034,10 @@ mod tests {
             matches!(scene.take_action(),Some(Action::Social(Op::Sealed{conversation,peer,text,..})) if conversation=="dm" && peer=="maja" && text=="Zgoda")
         );
         scene.social_result(View::List(state()));
+        // Escape leaves nothing on Friends; the way back is in the rail.
         scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.social.open);
+        assert!(scene.leave_direct());
         assert!(!scene.social.open);
         assert_eq!(scene.room().draft.body, "Szkic kanału");
         let target = control(&scene, Control::Channel(1));
@@ -3177,14 +3254,15 @@ mod tests {
         scene.open_social();
         scene.take_action();
         scene.social_result(View::List(friends()));
+        let press = |scene: &mut ChatScene, b: Button| {
+            let r = scene.social_buttons().into_iter().find(|c| c.0 == b);
+            click(scene, r.unwrap().1);
+        };
+        press(&mut scene, Button::Input);
         scene.event(Event::Text("Maja".into()), 0);
         assert_eq!(scene.social.people().len(), 1);
         scene.event(Event::Key(Key::Enter), 0);
-        assert_eq!(
-            scene.take_action(),
-            Some(Action::Social(Op::Open("maja".into())))
-        );
-        scene.social_result(View::List(friends()));
+        assert!(scene.take_action().is_none(), "a search submits nothing");
         let r = scene
             .social_buttons()
             .into_iter()
@@ -3193,6 +3271,7 @@ mod tests {
             .1;
         click(&mut scene, r);
         assert!(scene.social.field.body.is_empty());
+        press(&mut scene, Button::Input);
         scene.event(Event::Text("newuser".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(

@@ -1,6 +1,7 @@
 use super::*;
 use stellarr_client::social::User;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::{BASE, FAST, Pose};
 use stellarr_ui::text::{Face, LineBox};
 mod rail;
 
@@ -18,12 +19,76 @@ pub(super) struct Home {
     pub tab: Tab,
     pub drawer: bool,
     pub profile: Option<String>,
+    /// The rail's search has the keyboard.
     pub find: bool,
+    /// The Friends page's own field has it: the search or the add form.
+    pub typing: bool,
     pub focus: Option<Button>,
     pub(super) query: Draft,
+    /// Opened before anything was known of the lists: nothing says yet that
+    /// they are empty.
+    pub waiting: bool,
+    /// How far the Friends page and the column beside it are scrolled.
+    pub page: i32,
+    pub nearby: i32,
+    /// Where the pointer left the header's tabs; None keeps the shown one in
+    /// view.
+    pub strip: Option<i32>,
     pub(super) recent: Draft,
     rail_scroll: i32,
-    mouse: i32,
+    /// The pointer, while it is over the window.
+    pub mouse: Option<(i32, i32)>,
+}
+impl Home {
+    /// The side as it opens: on the tab it was left on.
+    pub fn on(tab: Tab) -> Self {
+        Self {
+            tab,
+            ..Self::default()
+        }
+    }
+    /// The Friends page goes: what was typed on it goes with it, the tab
+    /// waits for it to come back.
+    pub fn leave_page(&mut self) {
+        self.query = Draft::default();
+        self.typing = false;
+        self.page = 0;
+        self.nearby = 0;
+        self.strip = None;
+    }
+}
+/// What a field of the lists shows besides its text.
+pub(super) struct Look<'a> {
+    pub hint: &'a str,
+    pub size: u32,
+    /// From the field's edge to its text.
+    pub pad: i32,
+    pub edge: Option<Color>,
+    /// It has the keyboard.
+    pub keys: bool,
+}
+/// How far a highlight has come in, out of 255, at the web's
+/// `transition: … var(--dur-fast)`.
+pub(super) fn glow(s: &mut Surface, name: &str, id: impl std::hash::Hash, on: bool) -> u8 {
+    let level: f32 = s.ease(name, id, if on { 1. } else { 0. }, FAST);
+    (level.clamp(0., 1.) * 255.).round() as u8
+}
+/// The room a scroll bar takes beside what it scrolls.
+pub(super) const BAR: i32 = 8;
+/// The web's scroll bar: a 3 px mark, 48 px at most, in the middle of the
+/// thumb a browser would draw for `view` moved by `at` out of `most`.
+pub(super) fn scroll_mark(s: &mut Surface, view: Rect, at: i32, most: i32, ink: Color) {
+    if most <= 0 || view.height == 0 {
+        return;
+    }
+    let track = view.height as i32;
+    let thumb = (track * track / (track + most)).max(BAR);
+    let mark = thumb.min(48);
+    let y = view.y + (track - thumb) * at / most + (thumb - mark) / 2;
+    s.fill(
+        Rect::new(view.x + view.width as i32 - 6, y, 3, mark as u32),
+        ink,
+    );
 }
 type Controls = Vec<(Button, Rect, &'static str)>;
 #[derive(Clone, Copy)]
@@ -41,17 +106,6 @@ pub(super) struct Row<'a> {
 pub(super) fn online(u: &User) -> bool {
     !crate::face::away(&u.presence)
 }
-fn status(u: &User) -> &str {
-    u.custom_status
-        .as_deref()
-        .filter(|v| !v.is_empty())
-        .unwrap_or(match u.presence.as_str() {
-            "idle" => web!("presence.idle"),
-            "dnd" => web!("presence.dnd"),
-            _ if online(u) => web!("presence.online"),
-            _ => web!("presence.offline"),
-        })
-}
 fn contains(u: &User, q: &str) -> bool {
     q.is_empty()
         || u.username.to_lowercase().contains(q)
@@ -68,28 +122,38 @@ impl Panel {
             .chain(self.list.blocked.iter())
             .find(|u| u.id == id)
     }
+    /// The conversations the rail's search leaves, by the names it shows.
     fn recent(&self) -> Vec<&Conversation> {
-        let q = self
-            .home
-            .recent
-            .body
-            .trim()
-            .trim_start_matches('@')
-            .to_lowercase();
+        let q = self.home.recent.body.trim().to_lowercase();
         self.list
             .conversations
             .iter()
-            .filter(|c| contains(&c.peer, &q))
+            .filter(|c| c.peer.display_name.to_lowercase().contains(&q))
             .collect()
     }
+    /// Whether somebody is in a private call, as far as the server says.
+    pub(super) fn calling(&self, user: &str) -> bool {
+        self.calls.iter().any(|(id, people)| {
+            people.iter().any(|p| p == user) && self.list.conversations.iter().any(|c| &c.id == id)
+        })
+    }
+    /// Waiting for an answer with nothing else to do meanwhile. The lists
+    /// stay live: what is pressed in them is sent on, in its turn.
+    pub(super) fn busy(&self) -> bool {
+        self.pending && (self.conversation.is_some() || self.security.is_some())
+    }
+    /// The shown list in the web's order: friends by name, the rest as the
+    /// server keeps them.
     pub(super) fn people(&self) -> Vec<Row<'_>> {
-        let q = self
-            .home
-            .query
-            .body
-            .trim()
-            .trim_start_matches('@')
-            .to_lowercase();
+        let mut rows = self.matches();
+        if matches!(self.home.tab, Tab::All | Tab::Online) {
+            rows.sort_by_cached_key(|r| order::by_name(&r.user.display_name))
+        }
+        rows
+    }
+    /// Everyone in the shown list the search leaves, in no order yet.
+    pub(super) fn matches(&self) -> Vec<Row<'_>> {
+        let q = self.home.query.body.trim().to_lowercase();
         let mut rows = Vec::new();
         match self.home.tab {
             Tab::Online | Tab::All => {
@@ -131,9 +195,6 @@ impl Panel {
         if self.home.tab != Tab::Pending {
             rows.retain(|r| contains(r.user, &q));
         }
-        if matches!(self.home.tab, Tab::All | Tab::Online) {
-            rows.sort_by_cached_key(|r| r.user.display_name.to_lowercase())
-        }
         rows
     }
     pub(super) fn badge(&self) -> usize {
@@ -143,18 +204,6 @@ impl Panel {
             .filter(|r| r.direction == "incoming")
             .count()
     }
-}
-fn badge(s: &mut Surface, right: i32, y: i32, n: u64) {
-    if n == 0 {
-        return;
-    }
-    let t = if n > 99 { "99+".into() } else { n.to_string() };
-    // `.ch-unread`: 11 px figures at 600.
-    let face = Face::new(11, 600).tabular();
-    let w = face.width(&t).max(10) + 10;
-    s.rounded(Rect::new(right - w as i32, y, w, 20), 10, BRAND);
-    let y = LineBox::centred(11, y, 20);
-    face.draw(s, right - w as i32 + 5, y, &t, ON_BRAND);
 }
 impl ChatScene {
     pub(super) fn side_width(&self) -> i32 {
@@ -185,28 +234,100 @@ impl ChatScene {
         let at = Rect::new(x, y, size, size);
         self.person_face(s, at, &u.id, Some(&u.presence), PANEL)
     }
-    /// The name is 500, 600 on a conversation with unread messages.
-    fn person_row(&self, s: &mut Surface, r: Rect, u: &User, detail: &str, weight: u16) {
-        self.social_avatar(s, r.x + 6, r.y + 6, 32, u);
-        let right = r.x + r.width as i32 - 5;
-        let name = Face::new(14, weight);
-        view::label_face(s, r.x + 49, r.y + 4, right, &u.display_name, name, INK);
-        label(s, r.x + 49, r.y + 24, right, detail, 12, DIM);
+    /// What a press at the pointer would land on.
+    pub(super) fn under_pointer(&self) -> Option<Button> {
+        let (x, y) = self.social.home.mouse?;
+        self.social_buttons()
+            .into_iter()
+            .find(|(_, r, _)| r.contains(x, y))
+            .map(|(b, ..)| b)
+    }
+    /// Whether the pointer is over `view`, with nothing lying between.
+    pub(super) fn over(&self, view: Rect) -> bool {
+        let p = &self.social;
+        p.home.mouse.is_some_and(|(x, y)| {
+            view.contains(x, y)
+                && p.security.is_none()
+                && p.friends.ask.is_none()
+                && (!self.rail_only() || view == self.rail_view())
+                && !self.floating()
+                && self.shell.card.is_none()
+                && !self.menu_card().is_some_and(|card| card.contains(x, y))
+        })
+    }
+    /// Whether it rests on `r`, by the part of it in `view`: `:hover`, which
+    /// covers a whole row, the gaps between its buttons too.
+    pub(super) fn rests_on(&self, r: Rect, view: Rect) -> bool {
+        (self.social.home.mouse).is_some_and(|(x, y)| r.contains(x, y)) && self.over(view)
+    }
+    /// A field's box and text, in the page's outline while it has the
+    /// keyboard.
+    pub(super) fn side_field(&self, s: &mut Surface, r: Rect, d: &Draft, look: &Look) {
+        s.rounded(r, 6, FIELD);
+        if let Some(edge) = look.edge {
+            s.border(r, 6, 1, edge)
+        }
+        if look.keys {
+            self.rail_ring(s, r, 6, 2, false)
+        }
+        let size = look.size;
+        let x = r.x + look.pad;
+        let y = r.y + in_input(size, r.height);
+        let right = r.x + r.width as i32 - 9;
+        // At 16 px only the heavy cuts are baked: the message text's 16.5 px
+        // stands in.
+        let face = match size {
+            16 => Face::regular(size).and_a_half(),
+            _ => Face::regular(size),
+        };
+        let at = face.caret_x(&d.body, d.caret) as i32;
+        // A long text moves under the caret at the field's end.
+        let start = x - (x + at + 1 - right).max(0);
+        let clip = Rect::new(x, r.y, (right - x).max(0) as u32, r.height);
+        s.with_clip(clip, |s| {
+            if d.body.is_empty() {
+                face.draw(s, x, y, look.hint, DIM)
+            } else {
+                face.draw(s, start, y, &d.body, INK)
+            }
+            if look.keys {
+                // As tall as the font: its descent is 0.26 em.
+                let tall = size + (26 * size + 49) / 100;
+                s.fill(Rect::new(start + at, y, 1, tall), INK)
+            }
+        });
+    }
+    /// `.fr-find` and `.dm-find`: no edge until the pointer is on it, `hot`
+    /// out of 255.
+    pub(super) fn side_search(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        d: &Draft,
+        hint: &str,
+        hot: u8,
+        keys: bool,
+    ) {
+        let look = Look {
+            hint,
+            // The taller field of a phone has larger type.
+            size: if r.height > 32 { 16 } else { 13 },
+            pad: 33,
+            edge: (hot > 0).then(|| crate::shell::fade(self.rail_tone(LINE), hot)),
+            keys,
+        };
+        self.side_field(s, r, d, &look);
+        let y = r.y + (r.height as i32 - 15) / 2;
+        icon(s, "search", r.x + 8, y, 15, DIM);
     }
     pub(super) fn home_controls(&self, out: &mut Controls) -> bool {
-        let p = &self.social;
-        if self.rail_only() {
-            out.clear();
-            self.rail_controls(out);
-            return true;
-        }
+        // Neither side of the web's has a back or a refresh button: the
+        // rail's Friends row leads back.
+        out.clear();
         if self.side_width() > 0 {
             self.rail_controls(out)
         }
-        if p.current().is_some() {
-            // `DmRoom` has no back or refresh button: Escape and the rail's
-            // Friends row lead back.
-            out.drain(0..2);
+        if self.social.current().is_some() {
             self.room_head_controls(out);
             if self.profile_width() > 0 {
                 self.panel_controls(out)
@@ -218,271 +339,184 @@ impl ChatScene {
             }
             return self.talk_place() != beside::Place::Room;
         }
-        out.drain(0..2);
-        self.friends_controls(out);
+        self.friends_controls(out, false);
         self.panel_controls(out);
         true
     }
-}
-impl ChatScene {
-    pub(super) fn nav_button(&self, s: &mut Surface, b: &Button, r: Rect, t: &str) -> bool {
+    /// The keyboard's stops among `controls`. The lists give all of theirs,
+    /// those out of view too, which the focus then brings into it.
+    pub(super) fn stops(&self, controls: &[(Button, Rect, &'static str)]) -> Vec<Button> {
         let p = &self.social;
-        if p.security.is_some() {
-            return false;
-        }
-        if let Some(done) = self.paint_rail_button(s, b, r) {
-            return done;
-        }
-        if matches!(b, Button::Avatar(..)) {
-            if p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b) {
-                s.border(r, 39, 2, LILAC)
-            }
-            return true;
-        }
-        let nav = self.rail_only()
-            || p.conversation.is_none()
-            || r.x < self.side_width()
-            || r.x >= self.geometry.w as i32 - self.profile_width()
-            || matches!(b, Button::Drawer | Button::Profile(_))
-            || matches!(t, "refresh" | "arrowLeft");
-        if !nav {
-            return false;
-        }
-        let hot = p.hover.as_ref() == Some(b) || p.home.focus.as_ref() == Some(b);
-        let active = matches!(b,Button::Tab(tab) if *tab==p.home.tab)
-            || matches!(b,Button::Run(Op::Read(id,None)) if p.current().is_some_and(|c|&c.id==id))
-            || t == "users" && p.conversation.is_none();
-        let primary = matches!(b, Button::Tab(Tab::Add) | Button::Submit | Button::Exit);
-        let bg = if primary {
-            BRAND
-        } else if active {
-            SOFT
-        } else if hot {
-            LINE
-        } else if r.x < self.side_width() || self.rail_only() {
-            PANEL
+        let has = |b: &Button| controls.iter().any(|(c, ..)| c == b);
+        let mut out = Controls::new();
+        if p.security.is_none() && has(&Button::Card) {
+            // A row's menu keeps the focus inside.
+            self.menu_controls(&mut out)
         } else {
-            FIELD
-        };
-        let color = if primary {
-            ON_BRAND
-        } else if hot || active {
-            INK
-        } else {
-            BODY
-        };
-        s.rounded(r, if r.width == 46 { 15 } else { 8 }, bg);
-        if hot {
-            s.border(r, 8, 1, LILAC)
+            let rail = has(&Button::Exit);
+            let page = has(&Button::Tab(Tab::Add));
+            if rail {
+                out = self.dm_pop_controls();
+                self.rail_list(&mut out, true)
+            }
+            if page {
+                self.friends_controls(&mut out, true);
+                self.nearby_controls(&mut out, true)
+            } else if !(rail && self.rail_only()) {
+                let side = if rail { self.side_width() } else { 0 };
+                let own = |b: &Button| rail && matches!(b, Button::Footer(_));
+                let rest = controls.iter().filter(|(b, r, _)| r.x >= side && !own(b));
+                out.extend(rest.cloned())
+            }
         }
-        let right = r.x + r.width as i32;
-        match b {
-            Button::Server(i) => {
-                let name = &self.shell.servers[*i];
-                s.rounded(r, 14, if hot { BRAND } else { ROOM });
-                let initials: String = name
-                    .split_whitespace()
-                    .filter_map(|w| w.chars().next())
-                    .take(2)
-                    .collect();
-                draw(
-                    s,
-                    r.x + (46 - width(&initials, 16) as i32) / 2,
-                    r.y + centred(16, r.height),
-                    &initials,
-                    16,
-                    INK,
-                );
-            }
-            Button::Input | Button::Find => {
-                let search = *b == Button::Find || p.home.tab != Tab::Add;
-                let field = if *b == Button::Find {
-                    &p.home.recent
-                } else if search {
-                    &p.home.query
-                } else {
-                    &p.field
-                };
-                s.rounded(r, 7, if *b == Button::Find { ROOM } else { PANEL });
-                if search {
-                    icon(s, "search", r.x + 9, r.y + 8, 16, DIM)
-                }
-                let x = r.x + if search { 33 } else { 10 };
-                let focused = p.home.find == (*b == Button::Find);
-                // `.dm-find input` and `.fr-find input` are 13 px, the add
-                // form's 14.
-                let size = if search { 13 } else { 14 };
-                let y = r.y + in_input(size, r.height);
-                let at = caret_x(&field.body, size, field.caret) as i32;
-                let start = x - (x + at + 12 - right).max(0);
-                s.with_clip(Rect::new(x, r.y, (right - x - 6) as u32, r.height), |s| {
-                    if field.body.is_empty() {
-                        draw(
-                            s,
-                            x,
-                            y,
-                            if *b == Button::Find {
-                                web!("shell.findConversation")
-                            } else if search {
-                                tr!("Szukaj znajomych", "Search friends", "Freunde suchen")
-                            } else {
-                                web!("friends.username")
-                            },
-                            size,
-                            DIM,
-                        )
-                    } else {
-                        draw(s, start, y, &field.body, size, INK)
-                    }
-                    if focused {
-                        s.fill(
-                            Rect::new(start + at, y, 1, if search { 16 } else { 18 }),
-                            LILAC,
-                        )
-                    }
-                });
-                if focused {
-                    s.border(r, 7, 1, BRAND)
-                }
-            }
-            Button::Run(Op::Read(id, None)) => {
-                if let Some(c) = p.list.conversations.iter().find(|c| &c.id == id) {
-                    let ringing = p
-                        .ringing
-                        .get(id)
-                        .is_some_and(|(_, caller)| caller.as_ref() == Some(&c.peer.id));
-                    let user = p.user(&c.peer.id).unwrap_or(&c.peer);
-                    self.person_row(
-                        s,
-                        Rect::new(r.x, r.y, r.width - 40, 44),
-                        user,
-                        if ringing {
-                            tr!("Dzwoni…", "Ringing…", "Klingelt…")
-                        } else if c.plain() {
-                            status(user)
-                        } else {
-                            tr!("Rozmowa E2EE", "E2EE chat", "E2EE-Chat")
-                        },
-                        if c.unread > 0 { 600 } else { 500 },
-                    );
-                    if c.unread > 0 {
-                        badge(s, right - 6, r.y + 12, c.unread)
-                    } else if !c.plain() {
-                        icon(s, "lock", right - 28, r.y + 14, 16, LILAC)
-                    }
-                }
-            }
-            Button::Profile(id) if t.is_empty() => {
-                if let Some(u) = p.user(id) {
-                    let detail = match p.home.tab {
-                        Tab::Blocked => tr!("Zablokowano", "Blocked", "Blockiert"),
-                        Tab::Pending => {
-                            if p.list
-                                .requests
-                                .iter()
-                                .any(|r| &r.user.id == id && r.direction == "incoming")
-                            {
-                                tr!(
-                                    "Otrzymane zaproszenie",
-                                    "Request received",
-                                    "Anfrage erhalten"
-                                )
-                            } else {
-                                tr!("Wysłano zaproszenie", "Request sent", "Anfrage gesendet")
-                            }
-                        }
-                        _ => status(u),
-                    };
-                    self.person_row(s, r, u, detail, 500);
-                    s.fill(Rect::new(r.x, r.y + 47, r.width, 1), LINE);
-                }
-            }
-            _ if t == "users" => {
-                icon(s, "users", r.x + 10, r.y + 9, 20, color);
-                let y = r.y + centred(13, r.height);
-                draw(s, r.x + 42, y, web!("friends.title"), 13, INK);
-                badge(s, right - 8, r.y + 9, p.badge() as u64);
-            }
-            _ if matches!(
-                t,
-                "x" | "check"
-                    | "search"
-                    | "user"
-                    | "send"
-                    | "home"
-                    | "refresh"
-                    | "sidebar"
-                    | "userAdd"
-                    | "ban"
-                    | "clock"
-                    | "arrowLeft"
-                    | "key"
-                    | "unlock"
-            ) =>
-            {
-                icon(
-                    s,
-                    t,
-                    r.x + (r.width as i32 - 18) / 2,
-                    r.y + (r.height as i32 - 18) / 2,
-                    18,
-                    color,
-                );
-                if t == "clock" {
-                    badge(s, right, r.y - 7, p.badge() as u64)
-                }
-            }
-            _ => {
-                let color = if matches!(b, Button::Run(Op::Block(_) | Op::Remove(_))) {
-                    RED
-                } else {
-                    color
-                };
-                draw(
-                    s,
-                    r.x + (r.width as i32 - width(t, 13) as i32) / 2,
-                    r.y + centred(13, r.height),
-                    t,
-                    13,
-                    color,
-                )
-            }
+        // What only takes a press on a ground is no stop.
+        let pop = Button::Footer(Control::Call(crate::shell::Call::Pop));
+        out.into_iter()
+            .map(|(b, ..)| b)
+            .filter(|b| !matches!(b, Button::Scrim | Button::Card) && *b != pop)
+            .collect()
+    }
+    /// Puts the keyboard on `b`, bringing it into view.
+    pub(super) fn focus_on(&mut self, b: Button) {
+        let home = &mut self.social.home;
+        home.find = b == Button::Find;
+        home.typing = b == Button::Input && self.social.conversation.is_none();
+        if matches!(b, Button::Tab(_)) {
+            home.strip = None
+        }
+        home.focus = Some(b.clone());
+        self.give_field_keys(b == Button::Input);
+        self.bring_in(&b);
+    }
+    /// Scrolls what holds `b` until all of it shows.
+    fn bring_in(&mut self, b: &Button) {
+        let into = |r: Rect, view: Rect| {
+            let (top, foot) = (r.y - view.y, r.y + r.height as i32 - bottom(view));
+            // Its outline stands 4 px out of it.
+            if top < 4 { top - 4 } else { (foot + 4).max(0) }
+        };
+        if self.dm_rail_shown()
+            && let Some(r) = self.rail_place(b)
+        {
+            self.social.home.rail_scroll = self.dm_rail_scroll() + into(r, self.rail_view());
+        } else if self.social.conversation.is_some() || self.rail_only() {
+            return;
+        } else if let Some((r, view)) = self.nearby_place(b).zip(self.nearby_view()) {
+            self.social.home.nearby = self.nearby_scroll() + into(r, view);
+        } else if let Some(r) = self.page_place(b) {
+            self.social.home.page = self.page_scroll() + into(r, self.page_view());
+        }
+        self.settle();
+    }
+    /// Keeps every list within its reach, as a browser does when what it
+    /// scrolls gets shorter, and the highlight on what is under the pointer.
+    pub(super) fn settle(&mut self) {
+        self.social.home.rail_scroll = self.dm_rail_scroll();
+        if self.social.conversation.is_none() {
+            self.social.home.page = self.page_scroll();
+            self.social.home.nearby = self.nearby_scroll();
+        }
+        self.social.hover = self.under_pointer();
+    }
+    /// Moves what lies under (`x`, `y`) by `d` pixels. False leaves it to
+    /// the open conversation.
+    fn side_scroll(&mut self, (x, y): (i32, i32), d: i32) -> bool {
+        let drawer = self.rail_only();
+        let (rail, width) = self.dm_rail_span();
+        if self.dm_rail_shown() && x < rail {
+            let tiles = self.shell.servers.len() as i32 * 56;
+            let most = (tiles - self.server_clip().height as i32).max(0);
+            self.shell.server_y = self.shell.server_y.saturating_add(d).clamp(0, most);
+        } else if self.dm_rail_shown() && x < rail + width as i32 {
+            self.social.home.rail_scroll = self.dm_rail_scroll().saturating_add(d);
+        } else if self.social.conversation.is_some() && !drawer {
+            return false;
+        } else if drawer || self.social.friends.ask.is_some() {
+            // Over the scrim nothing moves.
+        } else if self.page_view().contains(x, y) {
+            self.social.home.page = self.page_scroll().saturating_add(d);
+        } else if self.nearby_view().is_some_and(|v| v.contains(x, y)) {
+            self.social.home.nearby = self.nearby_scroll().saturating_add(d);
+        } else if self.strip_view().contains(x, y) {
+            // No sideways wheel reaches the scene, so this one moves the tabs.
+            let to = self.strip_scroll().saturating_add(d);
+            self.social.home.strip = Some(to.clamp(0, self.strip_max()));
+        }
+        self.settle();
+        // A menu follows its button until that has gone from view.
+        if self.social.friends.menu.is_some() && self.menu_card().is_none() {
+            self.social.friends.menu = None
         }
         true
+    }
+}
+pub(super) fn bottom(r: Rect) -> i32 {
+    r.y + r.height as i32
+}
+impl ChatScene {
+    /// Paints a button of the rail or of the servers' column. False leaves it
+    /// to the room.
+    pub(super) fn nav_button(&self, s: &mut Surface, b: &Button, r: Rect, t: &str) -> bool {
+        self.social.security.is_none() && self.dm_rail_shown() && self.rail_button(s, b, r)
+    }
+    /// Under 768 px both columns are one drawer over the room. The rail
+    /// comes out from under the servers, so the two travel different ways in
+    /// the same time. Ask every frame, open or not: it leaves as it came.
+    pub(super) fn draw_rail_drawer(&self, s: &mut Surface) {
+        if !self.phone() || self.social.security.is_some() {
+            return;
+        }
+        let away = if self.rail_only() { 0f32 } else { 1. };
+        let away = s.ease("dm.rail.away", (), away, BASE);
+        if away >= 1. {
+            return;
+        }
+        let (w, h) = (self.geometry.w, self.geometry.h);
+        let scrim = self.appearance.tones.scrim;
+        s.fill(
+            Rect::new(0, 0, w, h),
+            crate::shell::fade(scrim, ((1. - away) * 255.).round() as u8),
+        );
+        let all = |s: &mut Surface| {
+            self.paint_dm_rail(s);
+            let mut rail = Controls::new();
+            self.rail_controls(&mut rail);
+            for (b, r, t) in &rail {
+                self.rail_button(s, b, *r);
+            }
+        };
+        if away <= 0. {
+            return all(s);
+        }
+        let (x, width) = self.dm_rail_span();
+        let (x, end) = (x as u32, x as u32 + width);
+        let rail = Rect::new(x as i32, 0, w.saturating_sub(x), h);
+        for (part, by) in [(rail, end), (Rect::new(0, 0, x, h), x)] {
+            let pose = Pose::REST.moved(-away * by as f32, 0.);
+            s.group(pose, part, |s| s.with_clip(part, all));
+        }
     }
     pub(super) fn draw_home(&self, s: &mut Surface) -> bool {
         let p = &self.social;
         let h = self.geometry.h.saturating_sub(self.voice_inset());
-        let right = self.geometry.w as i32;
-        if self.side_width() > 0 || self.rail_only() {
+        if self.side_width() > 0 {
             self.paint_dm_rail(s);
         }
-        if !self.rail_only() {
-            self.draw_column(s);
-        }
-        if p.conversation.is_some() && !self.rail_only() {
+        self.draw_column(s);
+        if p.conversation.is_some() {
             return false;
         }
-        if !self.rail_only() {
-            self.draw_friends(s);
-        }
-        for (b, r, t) in self.social_layer() {
-            if !self.friends_button(s, &b, r, t) && r.x < right - self.profile_width() {
-                self.nav_button(s, &b, r, t);
+        self.draw_friends(s);
+        if self.side_width() > 0 {
+            let mut rail = Controls::new();
+            self.rail_controls(&mut rail);
+            for (b, r, t) in &rail {
+                self.nav_button(s, b, *r, t);
             }
         }
-        let msg = if p.pending {
-            tr!("Łączenie…", "Connecting…", "Verbinde…")
-        } else {
-            p.notice
-        };
-        if !msg.is_empty() {
-            let x = if self.rail_only() {
-                10
-            } else {
-                self.room_span().0 + 20
-            };
-            label(s, x, h as i32 - 22, right - 10, msg, 13, LILAC)
+        if !p.notice.is_empty() {
+            let (x, end) = self.room_span();
+            label(s, x + 20, h as i32 - 22, end - 10, p.notice, 13, LILAC)
         }
         self.draw_overlays(s);
         true
@@ -494,17 +528,14 @@ impl ChatScene {
         event: Event,
         controls: &[(Button, Rect, &'static str)],
     ) -> Option<Event> {
-        let side = self.side_width();
         let drawer = self.rail_only();
         let floating = self.floating();
-        let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
-        let most = self.rail_max_scroll();
         let keys = self.field_has_keys();
         if matches!(event, Event::Key(Key::Escape))
             && self.call_side().is_some()
             && self.overlay_open()
             && self.social.friends.ask.is_none()
-            && !self.social.pending
+            && !self.social.busy()
         {
             // The drawer over the call; a column stays, as on web.
             self.close_side();
@@ -513,18 +544,8 @@ impl ChatScene {
         }
         let p = &mut self.social;
         match event {
-            Event::Move(x, _) => {
-                p.home.mouse = x;
-                p.home.focus = None;
-            }
-            // A press beside the drawer only closes it, as on the web.
-            Event::Down if drawer && p.hover.is_none() && p.home.mouse >= rail::END => {
-                p.home.drawer = false;
-                p.home.find = false;
-                p.home.focus = None;
-                return None;
-            }
-            Event::Tab { reverse } if !controls.is_empty() => {
+            Event::Move(..) => p.home.focus = None,
+            Event::Tab { reverse } => {
                 let (ring, at) = self.dm_ring(controls);
                 let n = ring.len();
                 if n > 0 {
@@ -537,20 +558,51 @@ impl ChatScene {
                 }
                 return None;
             }
-            Event::Key(Key::Escape)
-                if p.security.is_none()
-                    && !p.pending
-                    && (p.friends.ask.is_some() || p.friends.menu.is_some()) =>
-            {
-                if p.friends.ask.take().is_none() {
-                    p.friends.menu = None;
+            _ if p.security.is_some() => {}
+            Event::Down => {
+                if p.friends.ask.is_none() && p.friends.menu.is_some() && !self.menu_pressed() {
+                    return None;
                 }
-                return None;
+                // A field takes the keyboard as it is pressed, and loses it
+                // to a press on anything else.
+                let p = &mut self.social;
+                p.home.find = p.hover == Some(Button::Find);
+                p.home.typing = p.conversation.is_none() && p.hover == Some(Button::Input);
             }
-            Event::Key(key @ (Key::Left | Key::Right | Key::Home | Key::End))
-                if p.security.is_none()
-                    && !p.pending
-                    && matches!(p.home.focus, Some(Button::Tab(t)) if t != Tab::Add) =>
+            Event::Key(Key::Escape) if !p.busy() => {
+                if p.friends.ask.take().is_some() {
+                    return None;
+                }
+                if let Some(id) = p.friends.menu.take() {
+                    p.home.focus = p.home.focus.take().map(|_| Button::Menu(id));
+                    return None;
+                }
+                p.home.focus = None;
+                // A search empties as a browser's does, under whatever else
+                // the key closes.
+                let cleared = if p.home.find {
+                    std::mem::take(&mut p.home.recent)
+                } else if p.home.typing && p.home.tab != Tab::Add {
+                    std::mem::take(&mut p.home.query)
+                } else {
+                    Draft::default()
+                };
+                let over = p.home.profile.take().is_some() || drawer;
+                if over {
+                    p.home.drawer = false;
+                    p.confirm = None;
+                    p.notice = "";
+                }
+                // Nothing on the Friends page leaves this side for a key.
+                let done = over || p.home.find || p.conversation.is_none();
+                if !cleared.body.is_empty() {
+                    self.settle()
+                }
+                if done {
+                    return None;
+                }
+            }
+            Event::Key(key @ (Key::Left | Key::Right | Key::Home | Key::End)) if matches!(p.home.focus, Some(Button::Tab(t)) if t != Tab::Add) =>
             {
                 // The tablist: arrows move and select, as `FriendsTabList`.
                 const TABS: [Tab; 4] = [Tab::Online, Tab::All, Tab::Pending, Tab::Blocked];
@@ -565,119 +617,81 @@ impl ChatScene {
                     _ => 3,
                 };
                 p.home.tab = TABS[to];
-                p.home.focus = Some(Button::Tab(TABS[to]));
-                p.home.profile = None;
-                p.home.query = Draft::default();
-                p.scroll = 0;
+                self.focus_on(Button::Tab(TABS[to]));
                 return None;
             }
-            Event::Key(Key::Escape) if p.security.is_none() && !p.pending => {
-                p.home.focus = None;
-                if p.home.find {
-                    p.home.find = false;
+            Event::Scroll(d) if !floating => {
+                // The pointer the wheel began over, while it glides on.
+                let at = self.pointer.or(p.home.mouse)?;
+                let d = d.clamp(-100_000, 100_000) as i32;
+                return (!self.side_scroll(at, d)).then_some(event);
+            }
+            Event::Key(Key::Enter) => {
+                let page = p.conversation.is_none();
+                if floating || p.friends.ask.is_some() && p.home.focus.is_none() {
                     return None;
                 }
-                if p.home.profile.take().is_some() || drawer {
-                    p.home.drawer = false;
-                    p.confirm = None;
-                    p.notice = "";
-                    return None;
-                }
-                if p.conversation.is_none() && !p.home.query.body.is_empty() {
-                    p.home.query = Draft::default();
-                    return None;
+                match p.home.focus.clone() {
+                    // Beside its call the conversation's field waits for a
+                    // press.
+                    None if !page && !keys => return None,
+                    // Enter in a search does nothing, in the form it sends.
+                    None | Some(Button::Input | Button::Find) if page || drawer || p.home.find => {
+                        if drawer || !p.home.typing || p.home.tab != Tab::Add {
+                            return None;
+                        }
+                        p.home.focus = None;
+                    }
+                    // Scrolled away since: it comes back before it is pressed.
+                    Some(b) if page && !controls.iter().any(|(c, ..)| *c == b) => {
+                        self.bring_in(&b);
+                        return None;
+                    }
+                    _ => {}
                 }
             }
-            Event::Scroll(d)
-                if p.security.is_none() && (drawer || p.home.mouse < side) && !floating =>
-            {
-                if p.home.mouse < 68 {
-                    self.shell.server_y = (self.shell.server_y + d.signum() as i32 * 56).clamp(
-                        0,
-                        56 * (self.shell.servers.len() as i32 - ((h - 72) / 56).max(1)).max(0),
-                    )
+            Event::Text(_) | Event::Key(_) if !p.busy() => {
+                if floating || p.friends.ask.is_some() || p.friends.menu.is_some() {
+                    return None;
+                }
+                let page = p.conversation.is_none();
+                if !p.home.find && !drawer && !page {
+                    if !keys {
+                        return None;
+                    }
+                    p.home.focus = None;
+                    return Some(event);
+                }
+                if !p.home.find && (drawer || !p.home.typing) {
+                    // A button takes the space bar as it takes Enter.
+                    let press =
+                        matches!(&event, Event::Text(t) if t == " ") && p.home.focus.is_some();
+                    return press.then_some(Event::Key(Key::Enter));
+                }
+                let adding = !p.home.find && p.home.tab == Tab::Add;
+                let f = if p.home.find {
+                    &mut p.home.recent
+                } else if adding {
+                    &mut p.friends.add
                 } else {
-                    p.home.rail_scroll = (p.home.rail_scroll.min(most)
-                        + d.signum() as i32 * rail::ROW_STEP)
-                        .clamp(0, most)
-                }
-                p.hover = None;
-                return None;
-            }
-            Event::Text(_) | Event::Key(_)
-                if p.security.is_none()
-                    && !p.pending
-                    && !matches!(event, Event::Key(Key::Enter | Key::Escape)) =>
-            {
-                if floating
-                    || drawer && !p.home.find
-                    || !keys && !p.home.find
-                    || p.friends.ask.is_some()
-                    || p.friends.menu.is_some()
-                {
-                    return None;
-                }
-                if !p.home.find && p.conversation.is_none() && p.home.tab == Tab::Add {
-                    let f = &mut p.friends.add;
-                    match event {
-                        Event::Text(t) if f.body.len() + t.len() <= 128 => {
-                            f.insert(&t.replace(['\n', '\r'], " "))
-                        }
-                        Event::Key(key) => f.edit(key),
-                        _ => {}
+                    &mut p.home.query
+                };
+                let before = f.body.clone();
+                match event {
+                    Event::Text(t) if f.body.len() + t.len() <= 128 => {
+                        f.insert(&t.replace(['\n', '\r'], " "))
                     }
-                    p.friends.answer = None;
-                    p.home.focus = None;
-                    return None;
+                    Event::Key(key) => f.edit(key),
+                    _ => {}
                 }
-                if p.home.find || p.conversation.is_none() && p.home.tab != Tab::Add {
-                    let f = if p.home.find {
-                        &mut p.home.recent
-                    } else {
-                        &mut p.home.query
-                    };
-                    match event {
-                        Event::Text(t) if f.body.len() + t.len() <= 128 => {
-                            f.insert(&t.replace(['\n', '\r'], " "))
-                        }
-                        Event::Key(key) => f.edit(key),
-                        _ => {}
-                    }
-                    if p.home.find {
-                        p.home.rail_scroll = 0
-                    } else {
-                        p.scroll = 0
-                    }
-                    p.home.focus = None;
-                    p.hover = None;
-                    return None;
-                }
+                let changed = f.body != before;
                 p.home.focus = None;
-            }
-            Event::Key(Key::Enter) if p.security.is_none() && p.home.focus.is_none() => {
-                if floating || (drawer || !keys) && !p.home.find {
-                    return None;
+                if changed && adding {
+                    p.friends.answer = None
+                } else if changed {
+                    self.settle()
                 }
-                if p.home.find {
-                    p.home.focus = p
-                        .recent()
-                        .first()
-                        .map(|c| Button::Run(Op::Read(c.id.clone(), None)));
-                    p.home.find = false;
-                    p.home.drawer = false;
-                    p.home.recent = Draft::default();
-                    p.home.focus.as_ref()?;
-                } else if p.conversation.is_none()
-                    && matches!(p.home.tab, Tab::All | Tab::Online)
-                    && !p.home.query.body.trim().is_empty()
-                {
-                    // Enter in a typed search opens the first match; a bare
-                    // Enter never opens anyone.
-                    p.home.focus = p
-                        .people()
-                        .first()
-                        .map(|r| Button::Run(Op::Open(r.user.id.clone())));
-                }
+                return None;
             }
             _ => {}
         }
@@ -691,18 +705,32 @@ impl ChatScene {
             return false;
         }
         p.park_dm_draft();
-        *p = Panel {
-            list: std::mem::take(&mut p.list),
-            ringing: std::mem::take(&mut p.ringing),
-            parked: std::mem::take(&mut p.parked),
-            ..Default::default()
-        };
+        *p = p.kept();
         self.focus.focused = Some(Control::Input);
         true
     }
+    /// Back to the Friends page at once, as a link of the web's: the lists
+    /// are there, and their news follow.
+    fn go_friends(&mut self) {
+        let p = &mut self.social;
+        p.home.drawer = false;
+        p.home.profile = None;
+        if p.conversation.is_none() {
+            return;
+        }
+        p.leave_conversation();
+        self.settle_side();
+        let p = &mut self.social;
+        if p.friends.asked.contains(&Op::Refresh) {
+            return;
+        }
+        p.friends.asked.push(Op::Refresh);
+        p.pending = true;
+        self.action = Some(Action::Social(Op::Refresh));
+    }
     pub(super) fn navigate(&mut self, b: &Button) -> bool {
         let p = &mut self.social;
-        p.home.focus = None;
+        let focus = p.home.focus.take();
         if p.security.is_some() {
             return false;
         }
@@ -711,30 +739,17 @@ impl ChatScene {
             Button::Drawer => {
                 p.home.drawer = true;
                 self.close_side();
-                let p = &mut self.social;
-                (p.confirm, p.notice, p.hover) = (None, "", None);
-                return true;
             }
-            Button::Friends => {
-                p.home.drawer = false;
-                p.home.tab = Tab::Online;
-                p.scroll = 0;
-            }
-            // The lit conversations tile and the header's new conversation
-            // both lead to Friends; the second opens everyone with the
-            // search ready for a name, as on the web.
-            Button::Exit | Button::NewChat => {
-                p.home.drawer = false;
-                p.home.profile = None;
-                p.scroll = 0;
+            // The rail's row and the lit conversations tile lead to the tab
+            // last shown, a new conversation to everyone with the search
+            // ready for a name.
+            Button::Friends | Button::Exit | Button::NewChat => {
+                self.go_friends();
                 if *b == Button::NewChat {
-                    p.home.tab = Tab::All;
-                    p.home.query = Draft::default();
-                } else {
-                    p.home.tab = Tab::Online;
-                }
-                if p.conversation.is_some() {
-                    return false;
+                    let home = &mut self.social.home;
+                    home.tab = Tab::All;
+                    home.typing = true;
+                    home.strip = None;
                 }
             }
             Button::Server(i) => {
@@ -748,21 +763,24 @@ impl ChatScene {
                 p.friends.menu = None;
                 p.home.tab = *t;
                 p.home.profile = None;
-                p.home.query = Draft::default();
-                p.scroll = 0;
+                p.home.strip = None;
+                p.home.focus = focus;
             }
             Button::Find => p.home.find = true,
             Button::Input => {
+                p.home.typing = p.conversation.is_none();
                 self.give_field_keys(true);
-                let p = &mut self.social;
-                (p.confirm, p.notice, p.hover) = (None, "", None);
-                return true;
             }
-            _ => return false,
+            _ => {
+                // The lists keep the keyboard where it was while they wait.
+                p.home.focus = focus.filter(|_| p.conversation.is_none());
+                return false;
+            }
         }
+        let p = &mut self.social;
         p.confirm = None;
         p.notice = "";
-        p.hover = None;
+        self.settle();
         true
     }
 }
