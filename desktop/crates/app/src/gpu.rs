@@ -31,6 +31,9 @@ impl Gpu {
         let surface = instance.create_surface(window)?;
         let adapter = instance
             .request_adapter(&w::RequestAdapterOptions {
+                // A browser draws ordinary pages on the integrated GPU and
+                // leaves the discrete one, and its battery cost, asleep.
+                power_preference: w::PowerPreference::LowPower,
                 compatible_surface: Some(&surface),
                 ..Default::default()
             })
