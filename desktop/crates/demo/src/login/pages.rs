@@ -1187,6 +1187,7 @@ impl Login {
                 };
                 p.button(Id::Copy, copy, false, Some("copy"));
                 p.space(13);
+                self.problem(p);
                 p.check(Id::Saved, web!("auth.codes.saved"), self.saved);
                 p.space(16);
                 if self.busy {

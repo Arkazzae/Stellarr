@@ -267,6 +267,7 @@ impl Login {
             (Page::Setup | Page::Server, Page::Setup | Page::Server)
         ) {
             self.shown = false;
+            stellarr_ui::text::clear_cache();
         } else {
             self.clear_secrets();
         }
@@ -345,6 +346,7 @@ impl Login {
         if !self.awaiting() {
             return;
         }
+        self.owner_exists();
         self.ways.clear();
         self.key_available = false;
         self.code_page = 0;
@@ -369,6 +371,7 @@ impl Login {
         if !self.awaiting() {
             return;
         }
+        self.owner_exists();
         self.enrollment = None;
         self.ways = ways;
         self.key_available = false;
@@ -399,11 +402,22 @@ impl Login {
     pub fn founded(&mut self, link: Option<String>) {
         // A second step the instance asked for may come between.
         if self.busy && matches!(self.page, Page::Server | Page::Challenge | Page::Enroll) {
+            self.owner_exists();
             self.enrollment = None;
             self.ways.clear();
             self.key_available = false;
             self.link = link;
             self.go(Page::Founded);
+        }
+    }
+    /// The instance has its owner once the server answers past the
+    /// registration, so a failed later step returns to sign-in, not setup.
+    fn owner_exists(&mut self) {
+        if self.busy
+            && self.page == Page::Server
+            && let Some(facts) = &mut self.facts
+        {
+            facts.setup = false;
         }
     }
     pub fn copied(&mut self, done: bool) {
@@ -1318,24 +1332,37 @@ impl Login {
         Some(LoginAction::Enroll(command))
     }
 
+    /// Controls by their visible labels, never their values. Secrets and
+    /// recovery codes are password inputs; the code cells are one input named
+    /// by their label; a method's own name or address stays off the tree.
     pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
-        use accesskit::Role;
-        if self.second_step() {
-            return;
-        }
+        use accesskit::{Action, Role, Toggled};
         for (i, hit) in self.layout().0.iter().enumerate() {
             let role = match hit.id {
-                Id::Field(f) if f.secret() => Role::PasswordInput,
+                Id::Field(f) if f.secret() || (f == Field::Code && self.code_is_text()) => {
+                    Role::PasswordInput
+                }
                 Id::Field(_) => Role::TextInput,
+                Id::Saved => Role::CheckBox,
+                Id::Voice => Role::Switch,
                 _ => Role::Button,
             };
-            tree.control(
+            let node = tree.control(
                 accessibility::Target::Login(i),
                 hit.rect,
                 role,
                 &hit.label,
                 self.focus.focused == Some(hit.id),
             );
+            if matches!(role, Role::CheckBox | Role::Switch) {
+                let on = if hit.id == Id::Saved {
+                    self.saved
+                } else {
+                    self.voice
+                };
+                node.set_toggled(if on { Toggled::True } else { Toggled::False });
+                node.add_action(Action::Click);
+            }
         }
     }
 

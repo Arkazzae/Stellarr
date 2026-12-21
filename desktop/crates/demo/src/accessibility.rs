@@ -698,11 +698,62 @@ mod tests {
                 .any(|i| i.focused && i.node.role() == Role::PasswordInput)
         );
         assert!(login.event(Event::Key(Key::Enter)).is_some());
-        login.challenge(vec![stellarr_client::Way {
-            kind: stellarr_client::WayKind::App,
-            name: "CANARY".into(),
-            address: None,
-        }]);
-        assert!(Snapshot::new(1., Some(&login), None).items.is_empty());
+        let way = |kind, name: &str| stellarr_client::Way {
+            kind,
+            name: name.into(),
+            address: Some("CANARY@example.test".into()),
+        };
+        login.challenge(vec![
+            way(stellarr_client::WayKind::App, "CANARY"),
+            way(stellarr_client::WayKind::Email, "CANARY"),
+            way(stellarr_client::WayKind::Recovery, "CANARY"),
+        ]);
+        login.event(Event::Text("12345".into()));
+        let tree = Snapshot::new(1., Some(&login), None);
+        let named = |label: &str| tree.items.iter().find(|i| i.node.label() == Some(label));
+        assert!(
+            tree.items
+                .iter()
+                .all(|i| i.node.value().is_none() && !i.node.label().unwrap().contains("CANARY"))
+        );
+        let cells = named(web!("auth.mfa.code")).unwrap();
+        assert!(cells.focused && cells.node.role() == Role::TextInput);
+        assert!(named(web!("auth.mfa.wayEmail")).is_some());
+        // A recovery code is typed like a password.
+        assert!(
+            named(web!("auth.mfa.wayRecovery"))
+                .unwrap()
+                .focus(Some(&mut login), None)
+        );
+        login.event(Event::Key(Key::Enter));
+        let tree = Snapshot::new(1., Some(&login), None);
+        assert!(tree.items.iter().any(|i| i.focused
+            && i.node.role() == Role::PasswordInput
+            && i.node.label() == Some(web!("auth.mfa.recoveryCode"))));
+        login.challenge_message("");
+        login.event(Event::Text("CANARY-RECOVERY".into()));
+        let tree = Snapshot::new(1., Some(&login), None);
+        assert!(tree.items.iter().all(|i| i.node.value().is_none()));
+    }
+
+    #[test]
+    fn saved_codes_and_voice_are_toggles() {
+        let mut login = Login::new(320, 640, String::new());
+        login.enrollment(stellarr_client::Enrollment::Save(vec![
+            stellarr_client::social::Secret::new("CANARY-CODE".into()),
+        ]));
+        let tree = Snapshot::new(1., Some(&login), None);
+        let saved = tree
+            .items
+            .iter()
+            .find(|i| i.node.role() == Role::CheckBox)
+            .unwrap();
+        assert_eq!(saved.node.toggled(), Some(accesskit::Toggled::False));
+        assert!(saved.node.supports_action(Request::Click));
+        assert!(
+            tree.items
+                .iter()
+                .all(|i| !i.node.label().unwrap().contains("CANARY"))
+        );
     }
 }

@@ -478,6 +478,102 @@ fn owner_setup_returns_to_the_refused_step_and_shows_the_first_invite() {
 }
 
 #[test]
+fn new_pages_tab_in_reading_order_and_enter_submits() {
+    let origin = || "https://example.test".to_string();
+    let mut login = Login::new(680, 900, origin());
+    login.go(Page::Server);
+    let field = |f| Id::Field(f);
+    assert_eq!(
+        ids(&login),
+        [
+            field(Field::Server),
+            field(Field::About),
+            field(Field::Text),
+            Id::Voice,
+            field(Field::Voice),
+            Id::Submit,
+            Id::Back
+        ]
+    );
+    login.event(Event::Tab { reverse: false });
+    login.event(Event::Tab { reverse: false });
+    login.event(Event::Tab { reverse: false });
+    assert_eq!(login.focus.focused, Some(Id::Voice));
+    login.event(Event::Key(Key::Enter));
+    assert!(!login.voice && !ids(&login).contains(&field(Field::Voice)));
+    login.preview = Some(Some(preview()));
+    login.go(Page::Invite);
+    assert_eq!(ids(&login), [Id::Submit, Id::Account, Id::Home]);
+    login.link = Some("https://example.test/invite/x".into());
+    login.go(Page::Founded);
+    assert_eq!(ids(&login), [Id::Copy, Id::Submit]);
+    login.go(Page::Offline);
+    assert_eq!(ids(&login), [Id::Submit, Id::Change]);
+    login.go(Page::Redeem);
+    assert_eq!(ids(&login), [field(Field::Recovery), Id::Submit, Id::Home]);
+    login.event(Event::Key(Key::Escape));
+    assert_eq!(login.page, Page::SignIn);
+}
+
+#[test]
+fn a_founded_owner_returns_to_sign_in_not_setup() {
+    let mut login = Login::new(320, 640, String::new());
+    login.event(Event::Text("example.test".into()));
+    login.event(Event::Key(Key::Enter));
+    login.recovery(Recovery::Instance(facts("Stellarr", true, true)));
+    assert_eq!(login.page, Page::Setup);
+    type_in(&mut login, Field::Setup, "setup-code");
+    type_in(&mut login, Field::Display, "Owner");
+    type_in(&mut login, Field::Email, "owner@example.test");
+    type_in(&mut login, Field::Password, "kotek mruczy w oknie");
+    login.event(Event::Key(Key::Enter));
+    type_in(&mut login, Field::Server, "Nocna ekipa");
+    assert!(login.event(Event::Key(Key::Enter)).is_some());
+    login.founded(None);
+    assert_eq!(login.page, Page::Founded);
+    assert!(login.event(Event::Key(Key::Enter)).is_some());
+    login.error("");
+    assert_eq!(login.page, Page::SignIn);
+    // A second step the instance asks for after registration counts too.
+    let mut login = Login::new(320, 640, String::new());
+    login.event(Event::Text("example.test".into()));
+    login.event(Event::Key(Key::Enter));
+    login.recovery(Recovery::Instance(facts("Stellarr", true, true)));
+    type_in(&mut login, Field::Setup, "setup-code");
+    type_in(&mut login, Field::Display, "Owner");
+    type_in(&mut login, Field::Email, "owner@example.test");
+    type_in(&mut login, Field::Password, "kotek mruczy w oknie");
+    login.event(Event::Key(Key::Enter));
+    type_in(&mut login, Field::Server, "Nocna ekipa");
+    login.event(Event::Key(Key::Enter));
+    login.enrollment(Enrollment::Choose {
+        email: false,
+        passkey: false,
+    });
+    assert!(matches!(
+        login.event(Event::Key(Key::Escape)),
+        Some(LoginAction::Cancel)
+    ));
+    assert_eq!(login.page, Page::SignIn);
+}
+
+#[test]
+fn pasted_code_fills_the_cells_and_is_checked_once() {
+    let mut login = signing_in(320, 640);
+    login.challenge(vec![way(WayKind::App, "Phone")]);
+    assert!(matches!(
+        login.event(Event::Text("482 913".into())),
+        Some(LoginAction::Verify(0, code)) if code == "482913"
+    ));
+    assert!(login.event(Event::Text("7".into())).is_none());
+    login.challenge_message("");
+    assert!(matches!(
+        login.event(Event::Text("Kod: 482-913 \n".into())),
+        Some(LoginAction::Verify(0, code)) if code == "482913"
+    ));
+}
+
+#[test]
 fn instance_answers_lead_to_setup_sign_in_or_offline() {
     let mut login = Login::new(680, 900, String::new());
     login.event(Event::Text("chat.example.test".into()));
