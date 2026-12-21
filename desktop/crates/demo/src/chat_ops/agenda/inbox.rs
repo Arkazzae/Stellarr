@@ -341,7 +341,7 @@ impl ChatScene {
             };
             let chip = chip.map(|(label, primary)| {
                 let cw = (width(&label, 12) + 16).min(inner * 6 / 10);
-                let meta_w = width(&meta, 11);
+                let meta_w = width(&meta, 12);
                 let (cx, chip_y) = if meta.is_empty() {
                     (15, cy)
                 } else if meta_w + 8 + cw <= inner {
@@ -437,9 +437,9 @@ impl ChatScene {
             draw(s, after, f.y + 18, web!("notifications.allRead"), 12, DIM);
         } else {
             let count = badge(inbox.unread);
-            let badge = Rect::new(after, f.y + 16, (width(&count, 10) + 8).max(16), 16);
+            let badge = Rect::new(after, f.y + 15, (width(&count, 12) + 10).max(18), 18);
             s.rounded(badge, 8, BRAND);
-            draw(s, badge.x + 4, badge.y + 2, &count, 10, ON_BRAND);
+            draw(s, badge.x + 5, badge.y + 1, &count, 12, ON_BRAND);
         }
         let focus = inbox.focus;
         for (spot, r) in &l.spots {
@@ -511,7 +511,7 @@ impl ChatScene {
                         (c.0.x - r.x - 23).max(0) as u32
                     });
                 s.with_clip(Rect::new(r.x + 15, row.foot, meta_w, 24), |s| {
-                    draw(s, r.x + 15, row.foot + 5, &row.meta, 11, DIM)
+                    draw(s, r.x + 15, row.foot + 4, &row.meta, 12, DIM)
                 });
                 if let Some((c, label, primary)) = &row.chip {
                     s.rounded(*c, 6, if *primary { BRAND } else { OVER });
@@ -629,9 +629,9 @@ impl ChatScene {
                 self.inbox_run(op, Pending::Read(id, false));
             }
             ("event", _, _, Some(event)) => {
-                let op = Op::Agenda(Request::Calendar(Calendar::Get(event.clone())));
-                self.tools.choices = vec![(String::new(), Pick::Run(op))];
-                self.choose(0);
+                // Its card opens over its server's room, switching there first.
+                let (server, event) = (t.server_index, event.clone());
+                self.open_event_on(server, event);
             }
             _ => {}
         }
@@ -888,6 +888,7 @@ mod tests {
                     invite_code: Some("abc".into()),
                     invited_by_name: Some("Ola".into()),
                     server_id: Some("s1".into()),
+                    server_index: None,
                 })
             }),
             channel_index: kind.filter(|k| *k == "channel").map(|_| 0),

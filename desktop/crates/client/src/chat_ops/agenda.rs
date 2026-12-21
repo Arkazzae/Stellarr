@@ -91,6 +91,9 @@ pub struct Target {
     pub invited_by_name: Option<String>,
     #[serde(default)]
     pub server_id: Option<String>,
+    /// Where `server_id` stands in the reader's server list, filled by the app.
+    #[serde(skip)]
+    pub server_index: Option<usize>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +145,15 @@ pub struct Meeting {
     pub signed_up: u64,
     pub waiting: u64,
     pub state: String,
+    /// When a running event started; the card says "since" this time.
+    #[serde(default)]
+    pub live_since: Option<String>,
+    /// The first people signed up, for the card's faces.
+    #[serde(default)]
+    pub faces: Vec<events::Person>,
+    /// Who made it; they may change and cancel it.
+    #[serde(default)]
+    pub created_by: Option<String>,
 }
 #[derive(Debug, Deserialize, Clone)]
 pub struct Place {
@@ -420,7 +432,8 @@ pub(super) async fn execute_for(
             } else {
                 api.client.delete(path)
             };
-            let updated: Meeting = read(api.session(req)).await?;
+            let updated: Meeting =
+                crate::http::decode(events::send(api.session(req)).await?).await?;
             if !valid(&updated) || updated.id != event || updated.occurrence_id != occurrence {
                 return Err(INVALID);
             }

@@ -1,3 +1,4 @@
+mod event_card;
 mod event_sheet;
 mod events;
 mod inbox;
@@ -16,6 +17,9 @@ use stellarr_client::{
 #[derive(Clone)]
 pub(super) enum Step {
     Calendar(Box<events::Step>),
+    /// The list of coming events, which shows itself while it loads, beside
+    /// the row it opens from when one is given.
+    Events(Option<(i32, i32)>),
     Channel(usize),
     Delete(String),
     Invite(String, String),
@@ -45,7 +49,7 @@ pub(super) fn menu() -> [Choice; 3] {
             ),
             Request::Schedule,
         ),
-        request(web!("event.list"), Request::Events),
+        local(web!("event.list"), Step::Events(None)),
     ]
 }
 pub(super) fn voters(items: &mut Vec<Choice>, message: &Wire) {
@@ -175,10 +179,6 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
             "Zurück zu Mitteilungen"
         ),
         Request::Inbox(None),
-    );
-    let events = request(
-        tr!("Wszystkie wydarzenia", "All events", "Alle Veranstaltungen"),
-        Request::Events,
     );
     let mut items = vec![];
     let title = match view {
@@ -331,84 +331,15 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32, social: &State) {
             )
         }
         View::Events(rows) => {
-            items.push(request(
-                tr!(
-                    "+ Utwórz wydarzenie",
-                    "+ Create event",
-                    "+ Veranstaltung erstellen"
-                ),
-                Request::Calendar(Calendar::Edit(None)),
-            ));
-            for e in rows {
-                items.push(request(
-                    format!("{} · {}", stamp(&e.starts_at), e.name),
-                    Request::Calendar(Calendar::Get(e.id)),
-                ))
-            }
-            items.push(request(
-                tr!("Odśwież", "Refresh", "Aktualisieren"),
-                Request::Events,
-            ));
-            tr_fmt!(
-                "Wydarzenia · {}",
-                "Events · {}",
-                "Veranstaltungen · {}",
-                clock::name()
-            )
+            event_card::show_list(t, rows);
+            return;
         }
         View::Editor(editor) => return events::editor(t, *editor),
-        View::People(page) => return events::people(t, page),
+        // Only the card asks who signed up; its own replies never reach here.
+        View::People(_) => return,
         View::Meeting(e) => {
-            let mine = e.mine.as_deref().unwrap_or("none");
-            let state = match mine {
-                "signed" => tr!("Zapisano", "Signed up", "Angemeldet"),
-                "waiting" => tr!("Lista oczekujących", "Waiting list", "Warteliste"),
-                _ => tr!("Bez zapisu", "Not signed up", "Nicht angemeldet"),
-            };
-            items.extend(copy(
-                &format!(
-                    "{} {}\n{}\n{}\n{}\n{state} · {} · {} {}",
-                    stamp(&e.starts_at),
-                    clock::name(),
-                    e.ends_at
-                        .as_deref()
-                        .map(|s| tr_fmt!(
-                            "Do {} {}",
-                            "Until {} {}",
-                            "Bis {} {}",
-                            stamp(s),
-                            clock::name()
-                        ))
-                        .unwrap_or_default(),
-                    e.place
-                        .text
-                        .as_deref()
-                        .unwrap_or(web!("voice.mediaSessionChannel")),
-                    e.description.as_deref().unwrap_or(""),
-                    language::counted(
-                        e.signed_up,
-                        ["osoba", "osoby", "osób"],
-                        ["person", "people"],
-                        ["Person", "Personen"]
-                    ),
-                    tr!("Czeka:", "Waiting:", "Warteliste:"),
-                    e.waiting
-                ),
-                width,
-            ));
-            events::details(&mut items, &e, width);
-            if !matches!(e.state.as_str(), "ended" | "cancelled") {
-                items.push(request(
-                    if mine == "none" {
-                        web!("event.signUp")
-                    } else {
-                        web!("event.signOut")
-                    },
-                    Request::Attend(e.id, e.occurrence_id, mine == "none"),
-                ));
-            }
-            items.push(events);
-            e.name
+            event_card::show_event(t, *e);
+            return;
         }
         View::Changed(label, req) => {
             items.push(request(
@@ -663,7 +594,11 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             );
             None
         }
-        Step::Calendar(step) => events::choose(t, *step, width),
+        Step::Calendar(step) => events::choose(t, *step),
+        Step::Events(anchor) => {
+            event_card::loading_list(t, anchor);
+            Some(Op::Agenda(Request::Events))
+        }
         Step::Confirm(label, req) => {
             t.show(
                 format!("{label}?"),
@@ -756,6 +691,7 @@ fn notices_are_worded_in_the_reader_language_and_capped() {
         invite_code: Some("abc".into()),
         invited_by_name: Some("Ola".into()),
         server_id: None,
+        server_index: None,
     };
     let notice =
         |title: &str, body: &str, source: Option<Source>, target: Option<Target>| Notification {

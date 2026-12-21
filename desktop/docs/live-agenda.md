@@ -8,7 +8,7 @@ The account queue checks the saved destination, text, state and time again befor
 
 ## What refreshes
 
-The desktop session groups hub changes for 120 ms and requests current data with read-only operations. It refreshes the bell and open inbox page, scheduling lists, event list, event details, participants, bot commands, slash suggestions, pending command result and emoji pickers. Reconnecting requests the open views again. The server supplies the current signup state and the result of an invocation made on this device.
+The desktop session groups hub changes for 120 ms and requests current data with read-only operations. It refreshes the bell and open inbox page, scheduling lists, the event list, the open event card, bot commands, slash suggestions, pending command result and emoji pickers. Reconnecting requests the open views again. The server supplies the current signup state and the result of an invocation made on this device.
 
 An editor or confirmation stays open during a remote change. Return to the list to see other edits. The client tracks a command result while its dialog remains open. Closing it ends this tracking. A bot's public reply still appears in the channel. The bell count is separate from system notifications.
 

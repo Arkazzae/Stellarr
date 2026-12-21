@@ -60,11 +60,43 @@ pub struct Entry {
     pub state: String,
     pub position: Option<u32>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
     pub id: String,
     pub display_name: String,
+}
+/// The refusals an event's card words as the web does.
+pub const GONE: &str = "Tego wydarzenia już nie ma.";
+pub const OVER: &str = "To wydarzenie już się skończyło albo zostało odwołane.";
+pub const MOVED: &str = "Ten termin już minął, a karta pokazuje następny. Spróbuj jeszcze raz.";
+pub const FORBIDDEN: &str = "Nie możesz tego zrobić w tym wydarzeniu.";
+pub const LIMIT: &str = "Ten serwer ma już tyle nadchodzących wydarzeń, ile może.";
+pub const LIVE: &str = "Trwające wydarzenie nie zmienia czasu ani miejsca.";
+pub const OTHER: &str = "Nie udało się. Spróbuj jeszcze raz.";
+/// What a refused event request comes to, from its status and code.
+fn refusal(status: u16, code: Option<&str>) -> Option<&'static str> {
+    Some(match (status, code) {
+        (403, _) => FORBIDDEN,
+        (404, _) => GONE,
+        (409, Some("event-over")) => OVER,
+        (409, Some("event-occurrence-gone")) => MOVED,
+        (409, Some("event-limit")) => LIMIT,
+        (409, Some("event-live")) => LIVE,
+        (409, _) => OTHER,
+        _ => return None,
+    })
+}
+/// Sends an event request; a refusal comes back in the card's words.
+pub(super) async fn send(request: reqwest::RequestBuilder) -> ResultWire<reqwest::Response> {
+    let response = request.send().await.map_err(|_| crate::NETWORK)?;
+    let status = response.status().as_u16();
+    if !matches!(status, 403 | 404 | 409) {
+        crate::http::status(status)?;
+        return Ok(response);
+    }
+    let body: Value = crate::http::decode(response).await.unwrap_or_default();
+    Err(refusal(status, body.get("code").and_then(Value::as_str)).unwrap_or(OTHER))
 }
 fn validate(e: Meeting, scope: &Scope, id: Option<&str>) -> ResultWire<Meeting> {
     if e.server_id != scope.server_id
@@ -77,14 +109,13 @@ fn validate(e: Meeting, scope: &Scope, id: Option<&str>) -> ResultWire<Meeting> 
     Ok(e)
 }
 async fn load(api: &Api, scope: &Scope, id: &str) -> ResultWire<Meeting> {
-    let event = read(
-        api.session(
-            api.client
-                .get(format!("{}/api/events/{}", api.origin, key(id)?)),
-        ),
-    )
-    .await?;
-    validate(event, scope, Some(id))
+    let request = api
+        .client
+        .get(format!("{}/api/events/{}", api.origin, key(id)?));
+    let event = crate::http::decode(send(api.session(request)).await?).await?;
+    // One from another server is not the reader's to see here; the app
+    // switches to its server before asking.
+    validate(event, scope, Some(id)).map_err(|_| GONE)
 }
 async fn fresh(api: &Api, scope: &Scope, v: &Version) -> ResultWire<Meeting> {
     let e = load(api, scope, &v.id).await?;
@@ -203,7 +234,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
         }
         Action::Cancel(v) => {
             fresh(api, scope, &v).await?;
-            checked(api.session(api.client.delete(format!("{base}/{}", v.id)))).await?;
+            send(api.session(api.client.delete(format!("{base}/{}", key(&v.id)?)))).await?;
             View::Changed("Odwołano wydarzenie", Request::Events)
         }
         Action::Save(d) => {
@@ -215,7 +246,8 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
                 None => (api.client.post(base), None),
             };
             let data = body(&d, old.as_ref())?;
-            let mut raw: Value = read(api.session(req).json(&data)).await?;
+            let mut raw: Value =
+                crate::http::decode(send(api.session(req).json(&data)).await?).await?;
             if let Some(wrapper) = raw.get_mut("event") {
                 raw = wrapper.take();
             }
@@ -279,6 +311,36 @@ mod tests {
             seats: None,
             announce: None,
         }
+    }
+    #[test]
+    fn refusals_read_like_the_web_card() {
+        assert_eq!(refusal(404, None), Some(GONE));
+        assert_eq!(refusal(403, Some("event-over")), Some(FORBIDDEN));
+        assert_eq!(refusal(409, Some("event-over")), Some(OVER));
+        assert_eq!(refusal(409, Some("event-occurrence-gone")), Some(MOVED));
+        assert_eq!(refusal(409, Some("event-limit")), Some(LIMIT));
+        assert_eq!(refusal(409, Some("event-live")), Some(LIVE));
+        assert_eq!(refusal(409, Some("event-announced")), Some(OTHER));
+        assert_eq!(
+            refusal(500, None),
+            None,
+            "other failures keep their wording"
+        );
+        let full: Meeting = serde_json::from_value(json!({
+            "revision": 1, "timeZone": "UTC", "repeat": "none", "seats": 2,
+            "announceMessageId": null, "myPosition": null, "id": "e1", "serverId": "s1",
+            "occurrenceId": "o1", "name": "Raid", "description": null,
+            "place": {"channelId": "v1", "text": null},
+            "startsAt": "2026-11-27T19:00:00.000Z", "endsAt": null,
+            "mine": "signed", "signedUp": 1, "waiting": 0, "state": "live",
+            "liveSince": "2026-11-27T19:02:00.000Z", "createdBy": "u1",
+            "faces": [{"id": "u1", "displayName": "Ola", "avatarUrl": null}]
+        }))
+        .unwrap();
+        assert_eq!(full.live_since.as_deref(), Some("2026-11-27T19:02:00.000Z"));
+        assert_eq!(full.created_by.as_deref(), Some("u1"));
+        assert_eq!(full.faces[0].display_name, "Ola");
+        assert!(saved().faces.is_empty(), "older replies read without faces");
     }
     #[test]
     fn an_edit_sends_start_end_and_zone_together_or_not_at_all() {

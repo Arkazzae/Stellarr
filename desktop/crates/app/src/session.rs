@@ -69,6 +69,33 @@ fn save_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)?.write_all(text.as_bytes())
 }
+/// Says where each notice's channel and server stand in the reader's lists,
+/// so a row can open them.
+fn place_notices(
+    view: &mut stellarr_client::chat_ops::agenda::View,
+    ids: &[String],
+    servers: &[String],
+) {
+    use stellarr_client::chat_ops::agenda::View;
+    let notices = match view {
+        View::Notification(n) => std::slice::from_mut(&mut **n),
+        View::Inbox(page) => &mut page.items[..],
+        _ => &mut [],
+    };
+    for n in notices {
+        let Some(t) = n.target.as_deref_mut() else {
+            continue;
+        };
+        n.channel_index = t
+            .channel_id
+            .as_ref()
+            .and_then(|id| ids.iter().position(|k| k == id));
+        t.server_index = t
+            .server_id
+            .as_ref()
+            .and_then(|id| servers.iter().position(|k| k == id));
+    }
+}
 struct Attempt {
     id: String,
     content: String,
@@ -93,6 +120,8 @@ pub struct Session {
     me: String,
     members: Vec<Member>,
     servers: Vec<String>,
+    /// An event to open once the switch to its server lands: server id, event id.
+    open_after: Option<(String, String)>,
     unread: Vec<u32>,
     // Last rendered message id vs last submitted receipt, per channel.
     latest: Vec<Option<String>>,
@@ -151,6 +180,7 @@ impl Session {
             me: String::new(),
             members: vec![],
             servers: vec![],
+            open_after: None,
             unread: vec![],
             latest: vec![],
             read: vec![],
@@ -602,6 +632,11 @@ impl Session {
                 }
             }
             Action::Server(i) => {
+                // An event waits for its server's room; a refused switch drops it.
+                self.open_after = chat
+                    .take_event_after_switch()
+                    .filter(|(server, _)| *server == i)
+                    .and_then(|(_, event)| Some((self.servers.get(i)?.clone(), event)));
                 if self.attempts.iter().flatten().any(|a| a.pending) {
                     chat.notice(tr!(
                         "Poczekaj na zakończenie wysyłania.",
@@ -620,10 +655,11 @@ impl Session {
                         chat.leave_voice();
                         self.switching = true;
                         chat.status("Łączenie…");
-                    } else {
-                        chat.notice(busy())
+                        return true;
                     }
+                    chat.notice(busy())
                 }
+                self.open_after = None;
             }
             Action::Delete(i, id) => {
                 if !client.command(Command::Delete(self.ids[i].clone(), id)) {
@@ -930,6 +966,10 @@ impl Session {
                     inbox: true,
                     ..Default::default()
                 });
+                if let Some((_, event)) = self.open_after.take().filter(|(id, _)| *id == server.id)
+                {
+                    chat.open_event(event);
+                }
                 self.chat = Some(chat);
                 self.roster(true);
             }
@@ -1025,19 +1065,7 @@ impl Session {
                 {
                     use stellarr_client::chat_ops::ResultView;
                     if let ResultView::Agenda(view) = &mut result {
-                        use stellarr_client::chat_ops::agenda::View;
-                        let notices = match view {
-                            View::Notification(n) => std::slice::from_mut(&mut **n),
-                            View::Inbox(page) => &mut page.items[..],
-                            _ => &mut [],
-                        };
-                        for n in notices {
-                            n.channel_index = n
-                                .target
-                                .as_ref()
-                                .and_then(|t| t.channel_id.as_ref())
-                                .and_then(|id| self.ids.iter().position(|k| k == id));
-                        }
+                        place_notices(view, &self.ids, &self.servers);
                     }
                     if let ResultView::Servers(response) = &result
                         && chat.accepts_server_reply(i, response, now)
@@ -1060,7 +1088,10 @@ impl Session {
                 }
             }
             Update::Refreshed(response) => {
-                let (read, result) = *response;
+                let (read, mut result) = *response;
+                if let Ok(stellarr_client::live::Page::Agenda(view)) = &mut result {
+                    place_notices(view, &self.ids, &self.servers);
+                }
                 if let Some(chat) = &mut self.chat
                     && self.me == read.user
                     && self.servers.get(chat.active_server()) == Some(&read.server)

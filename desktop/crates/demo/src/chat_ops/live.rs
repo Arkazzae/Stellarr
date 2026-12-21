@@ -88,17 +88,10 @@ impl ChatScene {
         &mut self,
         channels: &[String],
         read: Read,
-        mut result: Result<Page, &'static str>,
+        result: Result<Page, &'static str>,
     ) {
-        if let Ok(Page::Agenda(View::Inbox(page))) = &mut result {
+        if let Ok(Page::Agenda(View::Inbox(page))) = &result {
             self.inbox_unread = page.unread_count;
-            for n in &mut page.items {
-                n.channel_index = n
-                    .target
-                    .as_ref()
-                    .and_then(|t| t.channel_id.as_ref())
-                    .and_then(|id| channels.iter().position(|k| k == id));
-            }
         }
         if channels
             .get(self.active)

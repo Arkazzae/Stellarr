@@ -184,6 +184,8 @@ pub(super) struct Tools {
     error: String,
     nonce: String,
     message: Option<Arc<Wire>>,
+    /// An event to open once the app has switched to its server.
+    after_switch: Option<(usize, String)>,
 }
 impl Tools {
     pub(super) fn is_open(&self) -> bool {
@@ -814,6 +816,9 @@ impl ChatScene {
                 let Some(view) = self.inbox_result(view) else {
                     return;
                 };
+                let Some(view) = self.event_card_result(view) else {
+                    return;
+                };
                 use stellarr_client::{chat_ops::agenda::View, live::Target};
                 let watch = match &view {
                     View::Inbox(page) => {
@@ -829,7 +834,8 @@ impl ChatScene {
                 };
                 let refresh = matches!(view, View::Changed(..));
                 agenda::show(&mut self.tools, view, self.geometry.w, &self.social.list);
-                self.tools.watch = watch;
+                // A saved event closes its sheet; nothing is left to watch.
+                self.tools.watch = watch.filter(|_| self.tools.is_open());
                 if refresh {
                     self.choose(0);
                 }

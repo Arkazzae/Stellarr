@@ -1242,6 +1242,9 @@ mod tests {
             signed_up: 0,
             waiting: 0,
             state: "live".into(),
+            live_since: None,
+            faces: vec![],
+            created_by: None,
         }
     }
     #[test]

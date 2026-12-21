@@ -2,6 +2,7 @@
 //! as the web draws its schedule popover. Buttons stay `Tools` choices, so
 //! busy state, results and thread destinations follow the shared dialog path.
 use super::*;
+use event_card::{Card, List};
 use event_sheet::EventSheet;
 use inbox::Inbox;
 use picker::{Hit, Part, Picker};
@@ -31,6 +32,10 @@ pub(in crate::chat_ops) struct Sheet {
     pub event: Option<Box<EventSheet>>,
     /// The inbox card, drawn in place of the dialog.
     pub inbox: Option<Box<Inbox>>,
+    /// One event's card over the room.
+    pub card: Option<Box<Card>>,
+    /// The list of coming events.
+    pub list: Option<Box<List>>,
 }
 const PAD: u32 = 14;
 const BUTTON: u32 = 36;
@@ -59,6 +64,8 @@ impl Sheet {
             down: None,
             event: None,
             inbox: None,
+            card: None,
+            list: None,
         }
     }
     pub(in crate::chat_ops) fn inbox(inbox: Inbox) -> Self {
@@ -69,6 +76,18 @@ impl Sheet {
     }
     pub(in crate::chat_ops) fn loading_inbox() -> Self {
         Self::inbox(Inbox::loading())
+    }
+    pub(in crate::chat_ops) fn card(card: Card) -> Self {
+        Self {
+            card: Some(Box::new(card)),
+            ..Self::new(vec![], None, None, false)
+        }
+    }
+    pub(in crate::chat_ops) fn list(list: List) -> Self {
+        Self {
+            list: Some(Box::new(list)),
+            ..Self::new(vec![], None, None, false)
+        }
     }
     pub(in crate::chat_ops) fn event(form: EventSheet) -> Self {
         Self {
@@ -158,7 +177,13 @@ impl ChatScene {
     fn agenda_layout(&self) -> Option<Layout> {
         let t = &self.tools;
         let sheet = t.agenda.as_deref()?;
-        if !t.is_open() || t.transferring || sheet.event.is_some() || sheet.inbox.is_some() {
+        if !t.is_open()
+            || t.transferring
+            || sheet.event.is_some()
+            || sheet.inbox.is_some()
+            || sheet.card.is_some()
+            || sheet.list.is_some()
+        {
             return None;
         }
         let g = &self.geometry;
@@ -260,7 +285,10 @@ impl ChatScene {
     }
     pub(in crate::chat_ops) fn draw_agenda(&self, s: &mut Surface) -> bool {
         let Some(l) = self.agenda_layout() else {
-            return self.draw_event_sheet(s) || self.draw_inbox(s);
+            return self.draw_event_sheet(s)
+                || self.draw_inbox(s)
+                || self.draw_event_card(s)
+                || self.draw_events_list(s);
         };
         let t = &self.tools;
         let sheet = t.agenda.as_deref().unwrap();
@@ -389,7 +417,10 @@ impl ChatScene {
     /// when no sheet is open, so the shared dialog handles the event.
     pub(in crate::chat_ops) fn agenda_event(&mut self, e: &Event) -> bool {
         let Some(layout) = self.agenda_layout() else {
-            return self.event_sheet_event(e) || self.inbox_event(e);
+            return self.event_sheet_event(e)
+                || self.inbox_event(e)
+                || self.event_card_event(e)
+                || self.events_list_event(e);
         };
         let t = &mut self.tools;
         let sheet = t.agenda.as_deref_mut().unwrap();
