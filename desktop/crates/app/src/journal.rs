@@ -1,0 +1,228 @@
+//! The app's log, for the person who reports a problem: what the app did
+//! and why it stopped. It never holds what anyone wrote, addresses with
+//! tokens in them, passwords or keys, so callers pass fixed sentences and
+//! error descriptions only. Each line goes to disk as it comes, so a crash
+//! leaves everything before it.
+use std::{
+    ffi::OsString,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// Past this size the log is moved aside and a new one begun, so the two
+/// files together never pass twice this.
+const CAP: u64 = 1 << 20;
+const NAME: &str = "stellarr.log";
+const OLD: &str = "stellarr.old.log";
+
+static JOURNAL: Mutex<Option<Journal>> = Mutex::new(None);
+
+/// Where the log lives: the local app data on Windows, the XDG state
+/// directory elsewhere. `var` reads the environment.
+pub fn directory(windows: bool, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let absolute = |name| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    if windows {
+        return absolute("LOCALAPPDATA").map(|p| p.join("stellarr").join("logs"));
+    }
+    absolute("XDG_STATE_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local").join("state")))
+        .map(|p| p.join("stellarr"))
+}
+
+pub struct Journal {
+    dir: PathBuf,
+    file: fs::File,
+    written: u64,
+}
+
+impl Journal {
+    /// Opens the log in `dir`, moving a full one aside first.
+    pub fn open(dir: &Path) -> io::Result<Self> {
+        fs::create_dir_all(dir)?;
+        let path = dir.join(NAME);
+        if fs::metadata(&path).is_ok_and(|m| m.len() >= CAP) {
+            fs::rename(&path, dir.join(OLD))?;
+        }
+        let file = append(&path)?;
+        let written = file.metadata()?.len();
+        Ok(Self {
+            dir: dir.to_owned(),
+            file,
+            written,
+        })
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(NAME)
+    }
+
+    /// Writes one line with the time in UTC.
+    pub fn line(&mut self, text: &str) {
+        let line = format!("{} {}\n", stamp(SystemTime::now()), text.trim_end());
+        if self.written + line.len() as u64 > CAP
+            && fs::rename(self.path(), self.dir.join(OLD)).is_ok()
+            && let Ok(file) = append(&self.path())
+        {
+            self.file = file;
+            self.written = 0;
+        }
+        if self.file.write_all(line.as_bytes()).is_ok() {
+            self.written += line.len() as u64;
+        }
+    }
+}
+
+fn append(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// Opens this user's log and notes the start. Without a place for it the
+/// app runs on and writes to the standard error alone.
+pub fn start() -> Option<PathBuf> {
+    open_at(&directory(cfg!(windows), |name| std::env::var_os(name))?)
+}
+
+/// Makes the log in `dir` the one every line goes to.
+pub fn open_at(dir: &Path) -> Option<PathBuf> {
+    let mut journal = Journal::open(dir).ok()?;
+    journal.line(&format!(
+        "start stellarr-desktop {} ({} {})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
+    let path = journal.path();
+    *JOURNAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(journal);
+    Some(path)
+}
+
+/// Writes a line to the log and to the standard error.
+pub fn write(text: &str) {
+    eprintln!("{text}");
+    note(text)
+}
+
+/// Writes a line to the log alone, for what already went to the standard
+/// error another way.
+pub fn note(text: &str) {
+    if let Some(journal) = JOURNAL.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        journal.line(text)
+    }
+}
+
+/// Closes the log, so a test can remove its directory.
+#[cfg(test)]
+pub fn close() {
+    JOURNAL.lock().unwrap_or_else(|e| e.into_inner()).take();
+}
+
+/// `2026-12-21T09:30:00Z`.
+fn stamp(at: SystemTime) -> String {
+    let secs = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("stellarr-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn the_log_lives_in_local_app_data_or_the_state_directory() {
+        let env = |pairs: &'static [(&str, &str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| OsString::from(v))
+            }
+        };
+        // Absolute as this machine reads paths, as the real value would be.
+        const LOCAL: &str = if cfg!(windows) {
+            r"C:\Users\ola\AppData\Local"
+        } else {
+            "/c/Users/ola/AppData/Local"
+        };
+        assert_eq!(
+            directory(true, env(&[("LOCALAPPDATA", LOCAL)])),
+            Some(PathBuf::from(LOCAL).join("stellarr").join("logs"))
+        );
+        assert_eq!(directory(true, env(&[("LOCALAPPDATA", "Local")])), None);
+        assert_eq!(
+            directory(
+                false,
+                env(&[
+                    ("XDG_STATE_HOME", "/home/ola/.state"),
+                    ("HOME", "/home/ola")
+                ])
+            ),
+            Some(PathBuf::from("/home/ola/.state/stellarr"))
+        );
+        // A relative XDG value is ignored, as the specification asks.
+        assert_eq!(
+            directory(
+                false,
+                env(&[("XDG_STATE_HOME", "state"), ("HOME", "/home/ola")])
+            ),
+            Some(PathBuf::from("/home/ola/.local/state/stellarr"))
+        );
+        assert_eq!(directory(false, env(&[])), None);
+    }
+
+    #[test]
+    fn a_full_log_moves_aside_and_two_files_stay_under_the_cap() {
+        let dir = scratch("journal");
+        let mut journal = Journal::open(&dir).unwrap();
+        let line = "x".repeat(1000);
+        for _ in 0..2200 {
+            journal.line(&line);
+        }
+        let now = fs::metadata(dir.join(NAME)).unwrap().len();
+        let old = fs::metadata(dir.join(OLD)).unwrap().len();
+        assert!(now <= CAP && old <= CAP, "{now} {old}");
+        drop(journal);
+        // A full log found at start is moved aside too.
+        fs::write(dir.join(NAME), vec![b'x'; CAP as usize]).unwrap();
+        let journal = Journal::open(&dir).unwrap();
+        assert_eq!(journal.written, 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lines_carry_the_time_in_utc() {
+        assert_eq!(stamp(UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        let at = UNIX_EPOCH + Duration::from_secs(1_798_191_045);
+        assert_eq!(stamp(at), "2026-12-25T09:30:45Z");
+        let leap = UNIX_EPOCH + Duration::from_secs(1_709_164_800);
+        assert_eq!(stamp(leap), "2024-02-29T00:00:00Z");
+    }
+}

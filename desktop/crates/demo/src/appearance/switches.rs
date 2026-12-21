@@ -12,6 +12,14 @@ use stellarr_ui::icons::draw as icon;
 
 /// Starting with the system is offered where the client can set it.
 const STARTUP: bool = cfg!(any(windows, target_os = "linux"));
+/// The app's version and its log's file, which only the app knows.
+static ABOUT: std::sync::OnceLock<(&'static str, Option<String>)> = std::sync::OnceLock::new();
+
+/// Gives the Advanced pane the app's version and where its log is. The
+/// first call holds for the rest of the run.
+pub fn describe_app(version: &'static str, log: Option<String>) {
+    let _ = ABOUT.set((version, log));
+}
 const TRACK: (u32, u32) = (44, 26);
 /// Below this column width a shortcut sits under its sentence.
 pub(super) const STACK: u32 = 480;
@@ -358,6 +366,17 @@ impl ChatScene {
                     web!("preference.startupDetail"),
                 )],
             );
+        }
+        // Before the account's settings, which a failed sign-in leaves out:
+        // that is when the log is wanted most.
+        if let Some((version, log)) = ABOUT.get() {
+            p.heading(tr!("O aplikacji", "About the app", "Über die App"));
+            // The web's wording for a desktop release's version.
+            p.note(tr_fmt!("Wersja {}", "Version {}", "Version {}", version));
+            if let Some(log) = log {
+                p.note(tr_fmt!("Dziennik: {}", "Log: {}", "Protokoll: {}", log));
+            }
+            p.y += 30;
         }
         if self.account_missing(p) {
             return;
@@ -996,6 +1015,34 @@ mod tests {
             c.appearance.switches.failed,
             Some((Target::Startup, web!("preference.startupFailed")))
         );
+    }
+    #[test]
+    fn advanced_shows_the_version_and_the_log_even_without_the_account() {
+        describe_app(
+            "9.8.7",
+            Some("/home/ada/.local/state/stellarr/stellarr.log".into()),
+        );
+        language::sign_in(language::Locale::En);
+        let mut c = ChatScene::connected(
+            1280,
+            800,
+            "Klub".into(),
+            "Ada".into(),
+            vec!["ogólny".into()],
+        );
+        c.open_settings(Some(Page::Advanced));
+        let texts: Vec<String> = c
+            .settings_layout()
+            .decor
+            .iter()
+            .filter_map(|d| match d {
+                Decor::Wrap(_, text, ..) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.contains(&"Version 9.8.7".to_owned()), "{texts:?}");
+        assert!(texts.contains(&"Log: /home/ada/.local/state/stellarr/stellarr.log".to_owned()));
+        language::sign_in(language::Locale::Pl);
     }
     #[test]
     fn developer_mode_switches_the_copy_id_entry() {

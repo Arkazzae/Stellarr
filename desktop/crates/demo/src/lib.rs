@@ -36,7 +36,7 @@ pub mod language;
 pub mod accessibility;
 mod appearance;
 use appearance::{Appearance, Type};
-pub use appearance::{PopupAsk, Popups};
+pub use appearance::{PopupAsk, Popups, describe_app};
 mod channel_panel;
 mod chat_ops;
 mod code;

@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, feature = "windows-gui"), windows_subsystem = "windows")]
 mod accessibility;
+mod fatal;
 mod gpu;
 mod input;
+mod journal;
 mod notices;
 mod quads;
 mod session;
@@ -657,7 +659,7 @@ impl State {
         }
         // A window besides the main one that fails closes alone.
         if let Err(err) = self.handle_other(events, role, event, mode, now) {
-            eprintln!("{role:?} window closed: {err}");
+            journal::write(&format!("{role:?} window closed: {err}"));
             self.close(role);
         }
         Ok(())
@@ -829,7 +831,7 @@ impl State {
                 {
                     Ok(win) => self.popout = Some(win),
                     Err(err) => {
-                        eprintln!("Could not open the call's window: {err}");
+                        journal::write(&format!("Could not open the call's window: {err}"));
                         if let Some(chat) = self.scene.shortcut_scene() {
                             chat.popout_closed()
                         }
@@ -875,7 +877,7 @@ impl State {
                         }
                     }
                     Err(err) => {
-                        eprintln!("Could not open the picture in picture: {err}");
+                        journal::write(&format!("Could not open the picture in picture: {err}"));
                         if let Some(chat) = self.scene.shortcut_scene() {
                             chat.pip_closed()
                         }
@@ -1429,14 +1431,48 @@ impl ApplicationHandler<Wake> for App {
     }
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
     let mode = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Mode::Interactive,
         [arg] if arg == "--smoke-test" => Mode::Smoke,
         [arg] if arg == "--benchmark" => Mode::Benchmark,
         [arg] if arg == "--idle" => Mode::Idle,
-        _ => return Err("Usage: stellarr-desktop [--smoke-test | --benchmark | --idle]".into()),
+        _ => {
+            eprintln!("Usage: stellarr-desktop [--smoke-test | --benchmark | --idle]");
+            return std::process::ExitCode::from(2);
+        }
     };
+    let log = journal::start();
+    fatal::install_hook();
+    stellarr_demo::describe_app(
+        env!("CARGO_PKG_VERSION"),
+        log.as_ref().map(|path| path.display().to_string()),
+    );
+    // Before any window, so a dialog about a failed start speaks it too.
+    session::choose_locale();
+    let error = match std::panic::catch_unwind(|| run(mode)) {
+        Ok(Ok(())) => return std::process::ExitCode::SUCCESS,
+        Ok(Err(error)) => {
+            let plain = fatal::plain(&*error);
+            (error.to_string(), plain)
+        }
+        // The hook has put the panic in the log already.
+        Err(_) => (
+            "the window's thread panicked".into(),
+            Some(fatal::internal()),
+        ),
+    };
+    // Only someone at the screen gets a dialog; a smoke test or a benchmark
+    // must not wait on one.
+    fatal::report(&error.0, error.1, log.as_deref(), |title, text| {
+        if mode == Mode::Interactive {
+            fatal::dialog(title, text)
+        }
+    });
+    std::process::ExitCode::FAILURE
+}
+
+fn run(mode: Mode) -> Result<()> {
     // Only an interactive session keeps encryption keys between sign-ins.
     if matches!(mode, Mode::Interactive) {
         stellarr_client::keep_on_device();

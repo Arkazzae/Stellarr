@@ -9,6 +9,15 @@ use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction, Window
 use stellarr_ui::paint::Surface;
 use winit::event_loop::EventLoopProxy;
 
+/// The language the account screens start in, before any window opens.
+pub fn choose_locale() {
+    let locale = ["STELLARR_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(|name| stellarr_demo::language::Locale::parse(&env::var(name).ok()?))
+        .unwrap_or_default();
+    stellarr_demo::language::sign_in(locale);
+}
+
 /// Leaving a channel marks it read, as the web does. Arriving does not: that
 /// would erase the unread line before the reader saw it.
 fn leave(
@@ -259,11 +268,6 @@ impl Session {
     }
 
     pub fn new(wake: EventLoopProxy<crate::Wake>, demo: bool, smoke: bool) -> Self {
-        let locale = ["STELLARR_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
-            .into_iter()
-            .find_map(|name| stellarr_demo::language::Locale::parse(&env::var(name).ok()?))
-            .unwrap_or_default();
-        stellarr_demo::language::sign_in(locale);
         let (w, h) = (1280, 800);
         let mut session = Self {
             w,

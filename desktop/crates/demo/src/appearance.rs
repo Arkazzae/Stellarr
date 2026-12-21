@@ -17,6 +17,7 @@ mod security;
 mod switches;
 use pages::{Link, Page};
 use pane::Target;
+pub use switches::describe_app;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Type {
