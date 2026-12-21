@@ -61,6 +61,7 @@ fn open() -> ToHelper {
         src: "https://chat.test/_activity/key/index.html".into(),
         title: "Orbita".into(),
         permissions: vec![],
+        embed_hosts: vec![],
         locale: "pl".into(),
         volume: 1.0,
     })

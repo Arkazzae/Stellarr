@@ -1,0 +1,21 @@
+[package]
+name = "stellarr-engine-helper"
+version = "0.3.0"
+edition = "2024"
+publish = false
+
+[lib]
+# The library is also the DLL that CEF's Windows bootstrap loads.
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "stellarr-engine-helper"
+path = "src/main.rs"
+
+[dependencies]
+stellarr-engine = { path = "../engine" }
+libloading = "0.8.9"
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

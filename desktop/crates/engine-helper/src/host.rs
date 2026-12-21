@@ -1,0 +1,534 @@
+//! The host page: served by the helper itself at the instance's own address
+//! under `/_stellarr/host/`, so that it may frame the activity under the
+//! instance's unchanged headers, and its one way out, the bridge.
+//!
+//! The page posts each of the frame's calls to `/_stellarr/host/bridge`. The
+//! helper answers `hello` itself and hands everything else to the app, which
+//! performs the call with its own signed-in client and replies; the account
+//! session never enters the engine. Only the main frame's requests are
+//! answered here, and only while the main frame shows the host page.
+
+use crate::cef::{self, Object, Ref, Text, call, zeroed};
+use crate::{state, tell};
+use std::collections::HashMap;
+use std::ffi::{c_int, c_void};
+use std::sync::{LazyLock, Mutex};
+use stellarr_engine::wire::FromHelper;
+
+const PREFIX: &str = "/_stellarr/host/";
+
+/// The host page's address on the instance.
+pub(crate) fn page(origin: &str) -> String {
+    format!("{origin}{PREFIX}index.html")
+}
+
+fn prefix(origin: &str) -> String {
+    format!("{origin}{PREFIX}")
+}
+
+/// The page and the SDK's host modules, laid out as the page imports them.
+fn file(path: &str) -> Option<(&'static str, &'static str)> {
+    const JS: &str = "text/javascript";
+    Some(match path {
+        "index.html" => ("text/html", include_str!("host/index.html")),
+        "host.js" => (JS, include_str!("host/host.js")),
+        "sdk/host/frame.js" => (JS, include_str!("../../../../sdk/host/frame.js")),
+        "sdk/host/media-host.js" => (JS, include_str!("../../../../sdk/host/media-host.js")),
+        "sdk/host/devices.js" => (JS, include_str!("../../../../sdk/host/devices.js")),
+        "sdk/host/assets.js" => (JS, include_str!("../../../../sdk/host/assets.js")),
+        "sdk/host/asset-store.js" => (JS, include_str!("../../../../sdk/host/asset-store.js")),
+        "sdk/host/shared-files.js" => (JS, include_str!("../../../../sdk/host/shared-files.js")),
+        "sdk/media.js" => (JS, include_str!("../../../../sdk/media.js")),
+        _ => return None,
+    })
+}
+
+/// A response the helper writes itself.
+#[derive(Default)]
+struct Served {
+    status: i32,
+    mime: &'static str,
+    headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+    offset: usize,
+    /// The bridge call this response waits for.
+    waiting: Option<u64>,
+}
+
+type Handler = Object<cef::cef_resource_handler_t, Mutex<Served>>;
+
+struct Waiter {
+    handler: Ref<cef::cef_resource_handler_t>,
+    callback: Ref<cef::cef_callback_t>,
+}
+
+static WAITING: LazyLock<Mutex<HashMap<u64, Waiter>>> = LazyLock::new(Default::default);
+
+fn headers(origin: &str, src: &str) -> Vec<(&'static str, String)> {
+    let files = src.rfind('/').map_or(src, |end| &src[..=end]);
+    vec![
+        (
+            "Content-Security-Policy",
+            format!(
+                "default-src 'none'; script-src {origin}{PREFIX}; connect-src {origin}{PREFIX}bridge; frame-src {files}; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'"
+            ),
+        ),
+        ("Cache-Control", "no-store".into()),
+        ("X-Content-Type-Options", "nosniff".into()),
+        ("Referrer-Policy", "strict-origin-when-cross-origin".into()),
+    ]
+}
+
+fn json(value: &serde_json::Value) -> Vec<u8> {
+    serde_json::to_vec(value).unwrap_or_default()
+}
+
+/// What the page learns about its activity without asking the app.
+fn hello() -> serde_json::Value {
+    let open = state().open.lock().unwrap();
+    let Some(open) = open.as_ref() else {
+        return serde_json::json!({});
+    };
+    serde_json::json!({
+        "origin": open.origin,
+        "src": open.src,
+        "title": open.title,
+        "permissions": open.permissions,
+        "embedHosts": open.embed_hosts,
+        "locale": open.locale,
+        "volume": open.volume,
+    })
+}
+
+/// The bytes of a request's body.
+unsafe fn body(request: *mut cef::cef_request_t) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    // SAFETY: a live request; the post data and each element come with a
+    // reference that is ours.
+    unsafe {
+        let Some(post) = Ref::adopt(call!(request.get_post_data())) else {
+            return bytes;
+        };
+        let post = post.ptr();
+        let mut count = call!(post.get_element_count());
+        let mut elements = vec![std::ptr::null_mut(); count];
+        call!(post.get_elements(&mut count, elements.as_mut_ptr()));
+        for element in elements.into_iter().take(count) {
+            let Some(element) = Ref::adopt(element) else {
+                continue;
+            };
+            let element = element.ptr();
+            let size = call!(element.get_bytes_count());
+            let start = bytes.len();
+            bytes.resize(start + size, 0);
+            let read = call!(element.get_bytes(size, bytes[start..].as_mut_ptr().cast()));
+            bytes.truncate(start + read);
+        }
+    }
+    bytes
+}
+
+unsafe extern "C" fn open(
+    this: *mut cef::cef_resource_handler_t,
+    request: *mut cef::cef_request_t,
+    handle_request: *mut c_int,
+    callback: *mut cef::cef_callback_t,
+) -> c_int {
+    // SAFETY: `this` is a handler made in `resource_handler`; the request
+    // and callback references are ours.
+    unsafe {
+        let Some(request) = Ref::adopt(request) else {
+            return 0;
+        };
+        let callback = Ref::adopt(callback);
+        let request = request.ptr();
+        let url = cef::take(call!(request.get_url()));
+        let method = cef::take(call!(request.get_method()));
+        let (origin, src) = match state().open.lock().unwrap().as_ref() {
+            Some(open) => (open.origin.clone(), open.src.clone()),
+            None => return 0,
+        };
+        let path = url
+            .strip_prefix(&prefix(&origin))
+            .unwrap_or_default()
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let mut served = Handler::data(this).lock().unwrap();
+        served.headers = headers(&origin, &src);
+        *handle_request = 1;
+        if path == "bridge" && method == "POST" {
+            let body = body(request);
+            let message: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            served.mime = "application/json";
+            if message["kind"] == "hello" {
+                served.status = 200;
+                served.body = json(&hello());
+                return 1;
+            }
+            let (Some(callback), Some(handler)) = (callback, Ref::share(this)) else {
+                return 0;
+            };
+            let id = crate::next_request();
+            served.waiting = Some(id);
+            WAITING
+                .lock()
+                .unwrap()
+                .insert(id, Waiter { handler, callback });
+            drop(served);
+            *handle_request = 0;
+            tell(FromHelper::Bridge {
+                id,
+                body: String::from_utf8_lossy(&body).into_owned(),
+            });
+            return 1;
+        }
+        match file(&path).filter(|_| method == "GET") {
+            Some((mime, text)) => {
+                served.status = 200;
+                served.mime = mime;
+                served.body = text.as_bytes().to_vec();
+            }
+            None => {
+                served.status = 404;
+                served.mime = "text/plain";
+                served.body = b"Not found".to_vec();
+            }
+        }
+        1
+    }
+}
+
+/// The app's answer to bridge call `id`.
+pub(crate) fn reply(id: u64, ok: bool, body: String) {
+    let Some(waiter) = WAITING.lock().unwrap().remove(&id) else {
+        return;
+    };
+    // SAFETY: the handler is ours (made in `resource_handler`) and alive
+    // while we hold its reference; the callback may run on any thread.
+    unsafe {
+        {
+            let mut served = Handler::data(waiter.handler.ptr()).lock().unwrap();
+            served.waiting = None;
+            served.status = if ok { 200 } else { 502 };
+            served.body = body.into_bytes();
+        }
+        let callback = waiter.callback.ptr();
+        call!(callback.cont());
+    }
+}
+
+unsafe extern "C" fn response_headers(
+    this: *mut cef::cef_resource_handler_t,
+    response: *mut cef::cef_response_t,
+    length: *mut i64,
+    _redirect: *mut cef::cef_string_t,
+) {
+    // SAFETY: as in `open`; the response reference is ours.
+    unsafe {
+        let Some(response) = Ref::adopt(response) else {
+            return;
+        };
+        let response = response.ptr();
+        let served = Handler::data(this).lock().unwrap();
+        call!(response.set_status(served.status));
+        let mime = Text::new(served.mime);
+        call!(response.set_mime_type(&mime.cef()));
+        if served.mime.starts_with("text/") || served.mime.ends_with("json") {
+            let charset = Text::new("utf-8");
+            call!(response.set_charset(&charset.cef()));
+        }
+        for (name, value) in &served.headers {
+            let (name, value) = (Text::new(name), Text::new(value));
+            call!(response.set_header_by_name(&name.cef(), &value.cef(), 1));
+        }
+        *length = served.body.len() as i64;
+    }
+}
+
+unsafe extern "C" fn read(
+    this: *mut cef::cef_resource_handler_t,
+    out: *mut c_void,
+    wanted: c_int,
+    done: *mut c_int,
+    callback: *mut cef::cef_resource_read_callback_t,
+) -> c_int {
+    // SAFETY: as in `open`; `out` holds `wanted` bytes.
+    unsafe {
+        let _callback = Ref::adopt(callback);
+        let mut served = Handler::data(this).lock().unwrap();
+        let left = served.body.len() - served.offset;
+        let count = left.min(wanted.max(0) as usize);
+        std::ptr::copy_nonoverlapping(
+            served.body[served.offset..].as_ptr(),
+            out.cast::<u8>(),
+            count,
+        );
+        served.offset += count;
+        *done = count as c_int;
+        (count > 0) as c_int
+    }
+}
+
+unsafe extern "C" fn skip(
+    this: *mut cef::cef_resource_handler_t,
+    wanted: i64,
+    skipped: *mut i64,
+    callback: *mut cef::cef_resource_skip_callback_t,
+) -> c_int {
+    // SAFETY: as in `read`.
+    unsafe {
+        let _callback = Ref::adopt(callback);
+        let mut served = Handler::data(this).lock().unwrap();
+        let left = served.body.len() - served.offset;
+        let count = left.min(wanted.max(0) as usize);
+        served.offset += count;
+        *skipped = count as i64;
+        (count > 0) as c_int
+    }
+}
+
+unsafe extern "C" fn cancel(this: *mut cef::cef_resource_handler_t) {
+    // SAFETY: as in `open`.
+    let waiting = unsafe { Handler::data(this) }
+        .lock()
+        .unwrap()
+        .waiting
+        .take();
+    if let Some(id) = waiting {
+        WAITING.lock().unwrap().remove(&id);
+    }
+}
+
+fn resource_handler() -> Ref<cef::cef_resource_handler_t> {
+    let mut cef: cef::cef_resource_handler_t = zeroed();
+    cef.open = Some(open);
+    cef.get_response_headers = Some(response_headers);
+    cef.read = Some(read);
+    cef.skip = Some(skip);
+    cef.cancel = Some(cancel);
+    Object::create(cef, Mutex::new(Served::default()))
+}
+
+// --- Which requests the helper answers, and what the app hears of the rest. ---
+
+/// The host page's own request: from the main frame, below the prefix.
+unsafe fn ours(frame: *mut cef::cef_frame_t, request: *mut cef::cef_request_t) -> bool {
+    let Some(origin) = state()
+        .open
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|o| o.origin.clone())
+    else {
+        return false;
+    };
+    if frame.is_null() || request.is_null() {
+        return false;
+    }
+    // SAFETY: live objects lent by the caller.
+    unsafe {
+        call!(frame.is_main()) != 0
+            && cef::take(call!(frame.get_url())).starts_with(&prefix(&origin))
+            && cef::take(call!(request.get_url())).starts_with(&prefix(&origin))
+            || call!(frame.is_main()) != 0
+                && call!(request.get_resource_type()) == cef::RT_MAIN_FRAME
+                && cef::take(call!(request.get_url())) == page(&origin)
+    }
+}
+
+unsafe extern "C" fn resource_handler_for(
+    _this: *mut cef::cef_resource_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    frame: *mut cef::cef_frame_t,
+    request: *mut cef::cef_request_t,
+) -> *mut cef::cef_resource_handler_t {
+    // SAFETY: references ours.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let frame = Ref::adopt(frame);
+        let request = Ref::adopt(request);
+        let (Some(frame), Some(request)) = (frame, request) else {
+            return std::ptr::null_mut();
+        };
+        if ours(frame.ptr(), request.ptr()) {
+            resource_handler().into_raw()
+        } else {
+            std::ptr::null_mut()
+        }
+    }
+}
+
+unsafe extern "C" fn resource_response(
+    _this: *mut cef::cef_resource_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    frame: *mut cef::cef_frame_t,
+    request: *mut cef::cef_request_t,
+    response: *mut cef::cef_response_t,
+) -> c_int {
+    // SAFETY: references ours.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let _frame = Ref::adopt(frame);
+        let (Some(request), Some(response)) = (Ref::adopt(request), Ref::adopt(response)) else {
+            return 0;
+        };
+        let (request, response) = (request.ptr(), response.ptr());
+        let kind = call!(request.get_resource_type());
+        if kind != cef::RT_MAIN_FRAME && kind != cef::RT_SUB_FRAME {
+            return 0;
+        }
+        let map = (cef::lib().cef_string_multimap_alloc)();
+        call!(response.get_header_map(map));
+        let mut headers = Vec::new();
+        for i in 0..(cef::lib().cef_string_multimap_size)(map) {
+            let mut key: cef::cef_string_t = zeroed();
+            let mut value: cef::cef_string_t = zeroed();
+            (cef::lib().cef_string_multimap_key)(map, i, &mut key);
+            (cef::lib().cef_string_multimap_value)(map, i, &mut value);
+            headers.push((cef::read(&key), cef::read(&value)));
+            (cef::lib().cef_string_utf16_clear)(&mut key);
+            (cef::lib().cef_string_utf16_clear)(&mut value);
+        }
+        (cef::lib().cef_string_multimap_free)(map);
+        tell(FromHelper::Response {
+            url: cef::take(call!(request.get_url())),
+            status: call!(response.get_status()),
+            headers,
+        });
+    }
+    0
+}
+
+struct Requests {
+    resources: Ref<cef::cef_resource_request_handler_t>,
+}
+
+unsafe extern "C" fn resource_request_handler(
+    this: *mut cef::cef_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    frame: *mut cef::cef_frame_t,
+    request: *mut cef::cef_request_t,
+    _navigation: c_int,
+    _download: c_int,
+    _initiator: *const cef::cef_string_t,
+    _disable_default: *mut c_int,
+) -> *mut cef::cef_resource_request_handler_t {
+    // SAFETY: `this` is the handler made in `request_handler`; references ours.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let _frame = Ref::adopt(frame);
+        let _request = Ref::adopt(request);
+        Object::<cef::cef_request_handler_t, Requests>::data(this)
+            .resources
+            .clone()
+            .into_raw()
+    }
+}
+
+unsafe extern "C" fn before_browse(
+    _this: *mut cef::cef_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    frame: *mut cef::cef_frame_t,
+    request: *mut cef::cef_request_t,
+    _gesture: c_int,
+    _redirect: c_int,
+) -> c_int {
+    // SAFETY: references ours.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let (Some(frame), Some(request)) = (Ref::adopt(frame), Ref::adopt(request)) else {
+            return 1;
+        };
+        let (frame, request) = (frame.ptr(), request.ptr());
+        if call!(frame.is_main()) == 0 {
+            return 0;
+        }
+        let url = cef::take(call!(request.get_url()));
+        let allowed = state()
+            .open
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|o| url == page(&o.origin));
+        if allowed {
+            return 0;
+        }
+        tell(FromHelper::Refused {
+            what: "navigation".into(),
+            url,
+        });
+    }
+    1
+}
+
+unsafe extern "C" fn open_from_tab(
+    _this: *mut cef::cef_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    frame: *mut cef::cef_frame_t,
+    url: *const cef::cef_string_t,
+    _disposition: cef::cef_window_open_disposition_t,
+    _gesture: c_int,
+) -> c_int {
+    // SAFETY: references ours, url lent.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let _frame = Ref::adopt(frame);
+        tell(FromHelper::Refused {
+            what: "new tab".into(),
+            url: cef::read(url),
+        });
+    }
+    1
+}
+
+unsafe extern "C" fn certificate_error(
+    _this: *mut cef::cef_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    code: cef::cef_errorcode_t,
+    url: *const cef::cef_string_t,
+    info: *mut cef::cef_sslinfo_t,
+    callback: *mut cef::cef_callback_t,
+) -> c_int {
+    // SAFETY: references ours, url lent.
+    unsafe {
+        let _browser = Ref::adopt(browser);
+        let _info = Ref::adopt(info);
+        let _callback = Ref::adopt(callback);
+        tell(FromHelper::Refused {
+            what: format!("certificate {code}"),
+            url: cef::read(url),
+        });
+    }
+    0
+}
+
+unsafe extern "C" fn render_terminated(
+    _this: *mut cef::cef_request_handler_t,
+    browser: *mut cef::cef_browser_t,
+    status: cef::cef_termination_status_t,
+    _code: c_int,
+    _text: *const cef::cef_string_t,
+) {
+    // SAFETY: the reference is ours.
+    let _browser = unsafe { Ref::adopt(browser) };
+    tell(FromHelper::Crashed {
+        status: status as i32,
+    });
+}
+
+/// The browser's request handler: navigation rules and the host page.
+pub(crate) fn request_handler() -> Ref<cef::cef_request_handler_t> {
+    let mut resources: cef::cef_resource_request_handler_t = zeroed();
+    resources.get_resource_handler = Some(resource_handler_for);
+    resources.on_resource_response = Some(resource_response);
+    let resources = Object::create(resources, ());
+    let mut cef: cef::cef_request_handler_t = zeroed();
+    cef.on_before_browse = Some(before_browse);
+    cef.on_open_urlfrom_tab = Some(open_from_tab);
+    cef.get_resource_request_handler = Some(resource_request_handler);
+    cef.on_certificate_error = Some(certificate_error);
+    cef.on_render_process_terminated = Some(render_terminated);
+    Object::create(cef, Requests { resources })
+}

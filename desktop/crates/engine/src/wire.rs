@@ -114,6 +114,8 @@ pub struct Open {
     pub title: String,
     /// The release's permissions, which add to the frame's sandbox and allow.
     pub permissions: Vec<String>,
+    /// Hosts the release may embed (from the launch), for the SDK's media host.
+    pub embed_hosts: Vec<String>,
     pub locale: String,
     /// Game audio for this listener, 0–1, as the activity is told it.
     pub volume: f32,
@@ -395,6 +397,10 @@ impl Message for ToHelper {
                 for p in &open.permissions {
                     o.str(p);
                 }
+                o.u32(open.embed_hosts.len() as u32);
+                for h in &open.embed_hosts {
+                    o.str(h);
+                }
                 o.str(&open.locale).f32(open.volume);
             }
             ToHelper::Resize {
@@ -481,11 +487,17 @@ impl Message for ToHelper {
                     return Err(invalid("permissions"));
                 }
                 let permissions = (0..count).map(|_| i.str()).collect::<io::Result<_>>()?;
+                let count = i.u32()?;
+                if count > 64 {
+                    return Err(invalid("embed hosts"));
+                }
+                let embed_hosts = (0..count).map(|_| i.str()).collect::<io::Result<_>>()?;
                 ToHelper::Open(Open {
                     origin,
                     src,
                     title,
                     permissions,
+                    embed_hosts,
                     locale: i.str()?,
                     volume: i.f32()?,
                 })
@@ -791,6 +803,7 @@ mod tests {
             src: "https://chat.test/_activity/k/index.html".into(),
             title: "Orbita ą".into(),
             permissions: vec!["input.pointerLock".into()],
+            embed_hosts: vec!["www.youtube-nocookie.com".into()],
             locale: "pl".into(),
             volume: 0.5,
         }));

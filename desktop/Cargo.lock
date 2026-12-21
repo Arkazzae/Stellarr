@@ -4517,6 +4517,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stellarr-engine-helper"
+version = "0.3.0"
+dependencies = [
+ "libloading",
+ "serde_json",
+ "stellarr-engine",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "stellarr-media"
 version = "0.1.0"
 dependencies = [
