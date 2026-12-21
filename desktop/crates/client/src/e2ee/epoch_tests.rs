@@ -1068,3 +1068,13 @@ async fn navigation_stops_neither_a_call_nor_a_transfer() {
     assert!(stops.has_changed().unwrap() && ends.has_changed().unwrap());
     assert_eq!(transfer.await, Err(LOCKED));
 }
+
+#[tokio::test]
+async fn the_last_attempt_left_goes_to_the_server_as_on_the_web() {
+    // The web's unlock (client.ts 895–925) has no guard for it.
+    let mut chat = Chat::new(false).await;
+    chat.stand.lock().unwrap().params["remainingAttempts"] = json!(1);
+    let code = fixture()["code"].as_str().unwrap().to_owned();
+    assert_eq!(chat.unlock(&code).await, Ok(true));
+    assert_eq!(chat.stand.lock().unwrap().posts("/backup/unlock").len(), 1);
+}

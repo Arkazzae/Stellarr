@@ -546,12 +546,10 @@ async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
 async fn unlock_backup(api: &Api, code: &str, version: u8) -> ResultWire<(Bytes, Value)> {
     let base = format!("{}/api/me/encryption", api.origin);
     let params: Value = http::read(api.session(api.client.get(format!("{base}/backup")))).await?;
+    // As the web's unlock (client.ts 895–925), the last attempt left goes
+    // to the server too; the card says how many remain after a wrong code.
     if params["version"] != version {
         return Err(BACKUP);
-    }
-    // Never risk deleting the backup on the final attempt.
-    if params["remainingAttempts"].as_u64().unwrap_or(0) <= 1 {
-        return Err("Ostatnia próba. Sprawdź kopię w aplikacji webowej.");
     }
     let (proof, enc) = derive_backup(code, &params).await?;
     let response = api
