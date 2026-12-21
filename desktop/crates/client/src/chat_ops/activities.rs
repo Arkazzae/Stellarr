@@ -928,6 +928,7 @@ impl Room {
                     let shown = match page.hear(news, &self) {
                         None => continue,
                         Some(page::Change::Lost) => break self.outcome(ENDED).await,
+                        Some(page::Change::Shown) => true,
                         Some(page::Change::Roster(room)) => {
                             let Ok(mut presence) = Presence::from_room(&room) else { continue };
                             presence.summarize(round.live.as_ref(), &self.host.me, self.personal);

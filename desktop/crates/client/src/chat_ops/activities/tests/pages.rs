@@ -2,7 +2,7 @@
 //! calls, learns who is inside from them, and keeps the lease meanwhile.
 use super::*;
 use data_encoding::BASE64;
-use scripted::{INSTALL, KEY, PAGE};
+use scripted::{GIF, INSTALL, KEY, PAGE, webp};
 use std::sync::{Arc, Mutex};
 
 fn page_script(permissions: &[&str]) -> Arc<Mutex<scripted::Script>> {
@@ -35,7 +35,7 @@ async fn a_page_launches_from_the_instance_origin_only() {
     );
     assert_eq!(page.origin, "https://chat.test");
     assert_eq!(page.permissions, ["storage.shared", "media.gifs"]);
-    assert!(page.files && !page.gifs && !page.giphy);
+    assert!(page.files && page.gifs && !page.giphy);
     assert_eq!(page.load, 0);
     // You are inside alone until the page opens its room; the room task
     // never opens or reads it for the page.
@@ -411,5 +411,157 @@ async fn a_page_sends_and_fetches_shared_files() {
     assert_eq!(script.lock().unwrap().uploads.len(), uploads);
     script.lock().unwrap().file = vec![7; 16 * 1024 * 1024 + 1];
     assert_eq!(ask(&caller, get).await, too_large);
+    drop(handle);
+}
+
+fn refusal(status: u16, error: &str, code: &str) -> (bool, Value) {
+    (false, json!({"error":error,"status":status,"code":code}))
+}
+
+#[tokio::test]
+async fn a_page_gets_gifs_from_the_instance_provider() {
+    let script = page_script(&["media.gifs"]);
+    script.lock().unwrap().gif_config = json!({"provider":"custom","custom":{"name":"Gwiazdy","link":"https://gifs.example/g/{id}"}});
+    let (handle, state, _rx) = play(&script, "personal", PAGE).await;
+    assert!(state.page().unwrap().gifs);
+    let caller = handle.caller().unwrap();
+    // The search goes to the instance with the session, in the app's
+    // language; only what the provider's contract allows comes back.
+    let search =
+        json!({"kind":"gifSearch","query":"  gwiazda ","offset":0,"limit":12,"locale":"de"});
+    let (ok, page) = ask(&caller, search).await;
+    assert!(ok, "{page}");
+    assert_eq!(
+        page,
+        json!({"items":[{"id":"c.star-1","alt":"Gwiazda","width":40,"height":20},
+            {"id":"c.plain","width":5,"height":5}],"offset":0,"total":3})
+    );
+    {
+        let s = script.lock().unwrap();
+        let head = s
+            .heads
+            .iter()
+            .find(|h| h.contains("/api/gifs/search"))
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(
+            head.starts_with("get /api/gifs/search?q=gwiazda&offset=0&limit=12&locale=de "),
+            "{head}"
+        );
+        assert!(head.contains("cookie: test=fixture"));
+    }
+    // A GIF the search found loads at once, its size from its own header.
+    let load = |gif: &str, size: &str, max: u64| json!({"kind":"gifLoad","gif":gif,"size":size,"maxBytes":max});
+    let (ok, preview) = ask(&caller, load("c.star-1", "preview", 4 << 20)).await;
+    assert!(ok, "{preview}");
+    assert_eq!(
+        preview,
+        json!({"type":"image/gif","width":20,"height":10,"alt":"Gwiazda","data":BASE64.encode(GIF)})
+    );
+    let (ok, full) = ask(&caller, load("c.star-1", "full", 8 << 20)).await;
+    assert!(ok, "{full}");
+    assert_eq!(
+        (&full["type"], &full["width"], &full["height"]),
+        (&json!("image/webp"), &json!(40), &json!(20))
+    );
+    assert_eq!(
+        BASE64
+            .decode(full["data"].as_str().unwrap().as_bytes())
+            .unwrap(),
+        webp()
+    );
+    assert!(
+        !script
+            .lock()
+            .unwrap()
+            .paths
+            .iter()
+            .any(|p| p == "/api/gifs/star-1")
+    );
+    // Nothing larger than asked for, nothing but a GIF or WebP, nothing the
+    // provider lacks, and no id of the other provider's form.
+    assert_eq!(
+        ask(&caller, load("c.star-1", "preview", 8)).await,
+        refusal(502, "The GIF is too large.", "failed")
+    );
+    assert_eq!(
+        ask(&caller, load("c.plain", "preview", 4 << 20)).await,
+        refusal(
+            502,
+            "The GIF provider sent something other than a GIF.",
+            "failed"
+        )
+    );
+    assert_eq!(
+        ask(&caller, load("c.ghost", "preview", 4 << 20)).await,
+        refusal(404, "The GIF provider has no such GIF.", "notFound")
+    );
+    assert_eq!(
+        ask(&caller, load("c.busy", "preview", 4 << 20)).await,
+        refusal(
+            429,
+            "GIFs were asked for too often. Try again in a minute.",
+            "rateLimited"
+        )
+    );
+    let asked = script.lock().unwrap().paths.len();
+    assert_eq!(
+        ask(&caller, load("abc123", "preview", 4 << 20)).await,
+        refusal(404, "No such GIF.", "notFound")
+    );
+    assert_eq!(
+        script.lock().unwrap().paths[asked..],
+        ["/api/config/gifs".to_string()]
+    );
+    drop(handle);
+}
+
+#[tokio::test]
+async fn a_page_hears_why_it_gets_no_gifs() {
+    let script = page_script(&[]);
+    let (handle, _, _rx) = play(&script, "personal", PAGE).await;
+    let search = json!({"kind":"gifSearch","query":"kot","offset":0,"limit":12,"locale":"pl"});
+    assert_eq!(
+        ask(&handle.caller().unwrap(), search.clone()).await,
+        refusal(403, "GIFs are unavailable here.", "unavailable")
+    );
+    drop(handle);
+    let script = page_script(&["media.gifs"]);
+    let (handle, _, _rx) = play(&script, "personal", PAGE).await;
+    let caller = handle.caller().unwrap();
+    assert_eq!(
+        ask(&caller, search.clone()).await,
+        refusal(403, "GIFs are off on this instance.", "unavailable")
+    );
+    // GIPHY is never asked against the person's own switch, nor while the
+    // switch cannot be read.
+    {
+        let mut s = script.lock().unwrap();
+        s.gif_config = json!({"provider":"giphy","giphy":{"apiKey":"key"}});
+        s.privacy = json!({"giphy":false});
+    }
+    let declined = refusal(
+        403,
+        "This player turned GIPHY off in their privacy settings.",
+        "declined",
+    );
+    let load = json!({"kind":"gifLoad","gif":"abc123","size":"preview","maxBytes":4 << 20});
+    assert_eq!(ask(&caller, search.clone()).await, declined);
+    assert_eq!(ask(&caller, load.clone()).await, declined);
+    let mut custom = load.clone();
+    custom["gif"] = json!("c.star-1");
+    assert_eq!(
+        ask(&caller, custom).await,
+        refusal(404, "No such GIF.", "notFound")
+    );
+    script.lock().unwrap().privacy = json!("unreadable");
+    assert_eq!(
+        ask(&caller, search).await,
+        refusal(
+            502,
+            "This player's GIPHY setting has not arrived yet.",
+            "failed"
+        )
+    );
     drop(handle);
 }

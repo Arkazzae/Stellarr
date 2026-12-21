@@ -74,7 +74,7 @@ fn https(raw: &str) -> Option<Url> {
         && u.port().is_none())
     .then_some(u)
 }
-fn valid(id: &str, custom: bool) -> bool {
+pub(crate) fn valid(id: &str, custom: bool) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id
@@ -115,25 +115,54 @@ fn text<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v[k].as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 fn media(images: &Value, keys: &[&str]) -> Option<String> {
+    rendition(images, keys).map(|(url, ..)| url)
+}
+/// The first of `keys` GIPHY serves from its media hosts: its address, and
+/// its size, at least 1×1 when GIPHY does not say.
+pub(crate) fn rendition(images: &Value, keys: &[&str]) -> Option<(String, u32, u32)> {
     keys.iter().find_map(|k| {
-        let raw = if *k == "fixed_width_webp" {
-            text(&images["fixed_width"], "webp")?
-        } else {
-            text(&images[k], "url")?
+        let (entry, field) = match *k {
+            "fixed_width_webp" => (&images["fixed_width"], "webp"),
+            k => (&images[k], "url"),
         };
+        let raw = text(entry, field)?;
         let url = https(raw)?;
-        matches!(
-            url.host_str()?,
-            "media.giphy.com"
-                | "media0.giphy.com"
-                | "media1.giphy.com"
-                | "media2.giphy.com"
-                | "media3.giphy.com"
-                | "media4.giphy.com"
-                | "i.giphy.com"
-        )
-        .then(|| raw.to_owned())
+        // GIPHY sends sizes as strings of digits.
+        let size = |v: &Value| {
+            let n: Option<u64> = match v {
+                Value::Number(n) => n.as_u64(),
+                Value::String(s) if s.bytes().all(|b| b.is_ascii_digit()) => s.parse().ok(),
+                _ => None,
+            };
+            n.map_or(1, |n| n.clamp(1, 100_000) as u32)
+        };
+        media_host(&url).then(|| {
+            (
+                raw.to_owned(),
+                size(&entry["width"]),
+                size(&entry["height"]),
+            )
+        })
     })
+}
+/// GIPHY's media hosts, the only places a GIF's bytes come from.
+pub(crate) fn media_host(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(
+            url.host_str(),
+            Some(
+                "media.giphy.com"
+                    | "media0.giphy.com"
+                    | "media1.giphy.com"
+                    | "media2.giphy.com"
+                    | "media3.giphy.com"
+                    | "media4.giphy.com"
+                    | "i.giphy.com"
+            )
+        )
 }
 async fn bytes(req: RequestBuilder, max: usize) -> Option<Vec<u8>> {
     let mut r = req.timeout(Duration::from_secs(12)).send().await.ok()?;
@@ -156,14 +185,32 @@ fn local(api: &Api, path: &str) -> RequestBuilder {
     api.session(api.client.get(format!("{}{path}", api.origin)))
 }
 async fn allowed(api: &Api) -> bool {
-    let Some(v) = json(local(api, "/api/me/settings")).await else {
-        return false;
-    };
+    giphy_on(api).await == Some(true)
+}
+/// The person's own GIPHY switch; None when it cannot be read.
+pub(crate) async fn giphy_on(api: &Api) -> Option<bool> {
+    let v = json(local(api, "/api/me/settings")).await?;
     match v.get("privacy") {
-        Some(Value::Null) => true,
-        Some(Value::Object(p)) => p.get("giphy").is_none_or(|v| v == true),
-        _ => false,
+        Some(Value::Null) => Some(true),
+        Some(Value::Object(p)) => Some(p.get("giphy").is_none_or(|v| v == true)),
+        _ => None,
     }
+}
+/// The instance's GIF provider as chat reaches it: its own `/api/gifs` with
+/// the session, or GIPHY with the operator's key through a client that sends
+/// no cookies, no referrer and follows no redirect.
+pub(crate) enum Source {
+    Custom,
+    Giphy(Client, String),
+}
+/// The provider in effect: None when GIFs are off, Err when the instance
+/// could not say.
+pub(crate) async fn source(api: &Api) -> Result<Option<Source>, ()> {
+    let config = json(local(api, "/api/config/gifs")).await.ok_or(())?;
+    Ok(Catalog::parse(&config).map(|c| match c.external {
+        Some((client, key)) => Source::Giphy(client, key),
+        None => Source::Custom,
+    }))
 }
 async fn save_privacy(api: &Api, on: bool) -> Option<bool> {
     let mut data = json(local(api, "/api/me/settings")).await?;

@@ -10,6 +10,8 @@ use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
+mod gif;
+
 pub(super) const DOMAIN: &str =
     "Ta aktywność wymaga domeny aktywności, której aplikacja na komputer jeszcze nie obsługuje.";
 /// Calls one page may have waiting or under way; more are refused at once.
@@ -106,12 +108,13 @@ impl Page {
                 .collect())
         };
         let permissions = strings("permissions", 64)?;
-        let files = permissions.iter().any(|p| p == "storage.shared");
+        let has = |name: &str| permissions.iter().any(|p| p == name);
+        let (files, gifs) = (has("storage.shared"), has("media.gifs"));
         Ok(Self {
             src: src.into(),
             origin: origin.to_owned(),
             files,
-            gifs: false,
+            gifs,
             giphy: false,
             load: 0,
             embed_hosts: strings("embedHosts", 253)?,
@@ -279,6 +282,8 @@ pub(super) enum Heard {
     /// A relayed open or read came back for a frame: who the room named, or
     /// the status it refused with.
     Room(u32, String, Result<Value, u16>),
+    /// GIPHY answered a GIF request.
+    Giphy(u32),
 }
 /// A page's next call, or what one found out.
 pub(super) enum News {
@@ -291,6 +296,8 @@ pub(super) enum Change {
     Roster(Value),
     /// The room no longer takes the page's frame.
     Lost,
+    /// The page now shows what GIPHY sent, so the app owes GIPHY's mark.
+    Shown,
 }
 
 /// The page's side of the room task: its calls under way, the frame it
@@ -303,6 +310,7 @@ pub(super) struct Run {
     frame: Option<String>,
     version: f64,
     tasks: JoinSet<()>,
+    known: gif::Known,
 }
 impl Run {
     pub(super) fn new(page: Page) -> Self {
@@ -315,6 +323,7 @@ impl Run {
             frame: None,
             version: -1.0,
             tasks: JoinSet::new(),
+            known: gif::Known::default(),
         }
     }
     pub(super) fn caller(&self) -> Caller {
@@ -342,6 +351,8 @@ impl Run {
                     lease: room.lease.clone(),
                     load: self.page.load,
                     files: self.page.files,
+                    gifs: self.page.gifs,
+                    known: self.known.clone(),
                     heard: self.heard.0.clone(),
                 };
                 self.tasks.spawn(task.run(call));
@@ -351,7 +362,16 @@ impl Run {
         };
         // What the page asked before its last reload is no longer its own.
         match heard {
-            Heard::Opened(load, _) | Heard::Room(load, ..) if load != self.page.load => None,
+            Heard::Opened(load, _) | Heard::Room(load, ..) | Heard::Giphy(load)
+                if load != self.page.load =>
+            {
+                None
+            }
+            Heard::Giphy(_) if self.page.giphy => None,
+            Heard::Giphy(_) => {
+                self.page.giphy = true;
+                Some(Change::Shown)
+            }
             Heard::Opened(_, frame) => {
                 if self.frame.as_ref() != Some(&frame) {
                     self.version = -1.0;
@@ -446,6 +466,8 @@ struct Task {
     lease: Value,
     load: u32,
     files: bool,
+    gifs: bool,
+    known: gif::Known,
     heard: mpsc::UnboundedSender<Heard>,
 }
 impl Task {
@@ -468,8 +490,24 @@ impl Task {
             }
             Some("filePut") => self.put(asked).await,
             Some("fileGet") => self.get(asked).await,
-            Some("gifSearch" | "gifLoad") => no(403, "GIFs are off here.", Some("unavailable")),
+            Some("gifSearch" | "gifLoad") if !self.gifs => {
+                no(403, "GIFs are unavailable here.", Some("unavailable"))
+            }
+            Some("gifSearch") => self.gif(gif::search(&self.api, &self.known, &asked).await),
+            Some("gifLoad") => self.gif(gif::load(&self.api, &self.known, &asked).await),
             _ => unknown(),
+        }
+    }
+    /// A GIF request's answer; one GIPHY gave owes GIPHY's mark.
+    fn gif(&self, answer: Result<(String, bool), gif::Failure>) -> Said {
+        match answer {
+            Ok((text, giphy)) => {
+                if giphy {
+                    let _ = self.heard.send(Heard::Giphy(self.load));
+                }
+                (true, text)
+            }
+            Err((code, error)) => no(gif::status(code), error, Some(code)),
         }
     }
     fn lease(&self, name: &str) -> &str {

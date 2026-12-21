@@ -540,6 +540,10 @@ mod scripted {
         /// The shared file a fetch gets, and its type.
         pub(super) file: Vec<u8>,
         pub(super) file_type: String,
+        /// What the instance says of its GIF provider; none when null.
+        pub(super) gif_config: Value,
+        /// The person's privacy settings.
+        pub(super) privacy: Value,
     }
     pub(super) const INSTALL: &str = "4f1b2a9e-3c8d-4b7a-9e2f-1a2b3c4d5e6f";
     pub(super) const QUIZ: &str = "[native:quiz-v1] Quiz.";
@@ -684,6 +688,43 @@ mod scripted {
     }
     /// A status, a body and more header lines.
     type Served = (u16, Vec<u8>, String);
+    /// A GIF of 20×10 and a WebP of 40×20, as the custom provider serves them.
+    pub(super) const GIF: &[u8] = b"GIF89a\x14\x00\x0a\x00\x00\x00;";
+    pub(super) fn webp() -> Vec<u8> {
+        let mut webp = b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00".to_vec();
+        webp.extend([39, 0, 0, 19, 0, 0]);
+        webp
+    }
+    /// The instance's GIF settings, the person's switch and the custom
+    /// provider's GIFs.
+    fn gifs(script: &Script, path: &str) -> Option<Served> {
+        let answer = |v: Value| (200, v.to_string().into_bytes(), String::new());
+        let image = |kind: &str, bytes: Vec<u8>| (200, bytes, format!("content-type: {kind}\r\n"));
+        if path == "/api/config/gifs" {
+            return Some(answer(if script.gif_config.is_null() {
+                json!({"provider":null})
+            } else {
+                script.gif_config.clone()
+            }));
+        }
+        if path == "/api/me/settings" {
+            return Some(answer(json!({"privacy":script.privacy})));
+        }
+        let star = json!({"id":"star-1","alt":"Gwiazda","width":40,"height":20});
+        let plain = json!({"id":"plain","width":5,"height":5});
+        let wrong = json!({"id":"bad id","width":1,"height":1});
+        let rest = path.strip_prefix("/api/gifs/")?;
+        Some(match rest.split('?').next().unwrap_or_default() {
+            "search" => answer(json!({"items":[star, wrong, plain],"offset":0,"total":3})),
+            "star-1" => answer(star),
+            "plain" => answer(plain),
+            "star-1/preview" => image("image/gif", GIF.to_vec()),
+            "star-1/full" => image("image/webp", webp()),
+            "plain/preview" => image("text/plain", b"hello".to_vec()),
+            "busy" => (429, b"{}".to_vec(), String::new()),
+            _ => (404, b"{}".to_vec(), String::new()),
+        })
+    }
     pub(super) async fn start(script: Arc<Mutex<Script>>) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -730,6 +771,8 @@ mod scripted {
                             s.heads.push(head.clone());
                             if s.down {
                                 (503, b"{}".to_vec(), String::new())
+                            } else if let Some(answer) = gifs(&s, &path) {
+                                answer
                             } else if let Some(answer) = store(&mut s, &path, &head, &raw) {
                                 answer
                             } else {
@@ -741,8 +784,14 @@ mod scripted {
                         if body["action"]["op"] == "slow" {
                             tokio::time::sleep(Duration::from_secs(5)).await;
                         }
+                        // JSON unless the route says what it sends.
+                        let kind = if more.contains("content-type:") {
+                            ""
+                        } else {
+                            "content-type: application/json\r\n"
+                        };
                         let answer = format!(
-                            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n{more}content-length: {}\r\n\r\n",
+                            "HTTP/1.1 {status} X\r\n{kind}{more}content-length: {}\r\n\r\n",
                             text.len()
                         );
                         if tcp.write_all(answer.as_bytes()).await.is_err()
