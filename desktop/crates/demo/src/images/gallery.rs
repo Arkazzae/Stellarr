@@ -17,6 +17,8 @@ pub(crate) struct Gallery {
     items: Vec<(String, String)>,
     index: usize,
     picture: Option<(Picture, Option<[u8; 32]>)>,
+    /// Which picture shown since the program started this one is.
+    serial: u64,
     frame: usize,
     next: Option<u64>,
     zoom: i32,
@@ -36,6 +38,12 @@ impl Gallery {
     }
     fn source(&self) -> &str {
         &self.items[self.index].0
+    }
+    /// Shows `picture`, told apart from every one shown before.
+    fn show(&mut self, picture: Picture, hash: Option<[u8; 32]>) {
+        static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.serial = SHOWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.picture = Some((picture, hash));
     }
     fn current(&self) -> Option<&Frame> {
         self.picture.as_ref()?.0.frames.get(self.frame)
@@ -182,7 +190,7 @@ impl ChatScene {
             picture.frames.truncate(1);
         }
         self.focus = Focus::default();
-        self.images.gallery = Some(Gallery {
+        let mut g = Gallery {
             items: vec![(String::new(), name)],
             note: if picture.poster_only {
                 tr!(
@@ -197,9 +205,10 @@ impl ChatScene {
             },
             next: (gif.is_some() && picture.frames.len() > 1).then_some(0),
             gif,
-            picture: Some((picture, None)),
             ..Default::default()
-        });
+        };
+        g.show(picture, None);
+        self.images.gallery = Some(g);
     }
     pub fn photo_result(&mut self, source: &str, result: PhotoResult) {
         let Some(g) = self
@@ -226,7 +235,7 @@ impl ChatScene {
                 } else {
                     ""
                 };
-                g.picture = Some((picture, Some(hash)))
+                g.show(picture, Some(hash))
             }
             PhotoResult::Loaded(..) => return,
             PhotoResult::Saved if g.saving => {
@@ -498,8 +507,15 @@ impl ChatScene {
             INK,
         );
         if let (Some(f), Some(rect)) = (g.current(), g.scaled(a)) {
+            let picture = stellarr_ui::paint::Picture {
+                id: crate::images::picture_id("gallery", (g.serial, g.frame)),
+                version: g.serial,
+                width: f.width,
+                height: f.height,
+                rgba: &f.rgba,
+            };
             s.with_clip(a, |s| {
-                s.bitmap(rect, f.width, f.height, &f.rgba, false);
+                s.kept_bitmap(rect, picture, false);
             });
         }
         for (tool, r, label) in g.controls(a) {
