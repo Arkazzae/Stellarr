@@ -42,7 +42,6 @@ pub(super) struct Recorder {
     bottom: u32,
     revision: u64,
     has_custom_masks: bool,
-    #[cfg(test)]
     lookups: usize,
 }
 
@@ -59,7 +58,6 @@ impl Recorder {
             bottom: 0,
             revision: 0,
             has_custom_masks: false,
-            #[cfg(test)]
             lookups: 0,
         }
     }
@@ -143,9 +141,9 @@ impl Surface {
         self.recording.as_ref().expect("requires recorder").revision
     }
 
-    /// Glyphs that missed their hot slot and asked the map.
-    #[cfg(test)]
-    pub(crate) fn glyph_lookups(&self) -> usize {
+    /// Glyphs that missed their hot slot and asked the map, counted since
+    /// the recorder was made.
+    pub fn glyph_lookups(&self) -> usize {
         self.recording.as_ref().expect("requires recorder").lookups
     }
 
@@ -223,10 +221,7 @@ impl Surface {
         let at = if hit.key == key {
             hit.at
         } else {
-            #[cfg(test)]
-            {
-                rec.lookups += 1;
-            }
+            rec.lookups += 1;
             let at = if let Some(&cached) = rec.glyphs.get(&key) {
                 cached
             } else {

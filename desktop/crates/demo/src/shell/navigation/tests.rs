@@ -609,6 +609,28 @@ fn server_tiles_only_draw_current_local_icon() {
 }
 
 #[test]
+fn a_muted_member_keeps_the_glyph_atlas_between_frames() {
+    let s = scene();
+    let mut r = Surface::recorder(1280, 800);
+    s.draw(&mut r);
+    let veil = |r: &Surface| {
+        r.commands()
+            .iter()
+            .any(|c| (c.rect.width, c.rect.height, c.color.a, c.mask) == (24, 24, 89, None))
+    };
+    assert!(veil(&r), "the muted member is veiled");
+    let first = (r.atlas_revision(), r.glyph_lookups());
+    r.reset();
+    s.draw(&mut r);
+    assert!(veil(&r));
+    assert_eq!(
+        (r.atlas_revision(), r.glyph_lookups()),
+        first,
+        "the second frame neither repacks nor asks the map"
+    );
+}
+
+#[test]
 fn accessibility_announces_keyboard_drag() {
     let mut scene = scene();
     scene.composer_permissions(vec!["manageChannels".into()]);

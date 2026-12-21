@@ -302,7 +302,7 @@ impl ChatScene {
             }
             view::avatar(self, s, face.x, face.y, 24, &m.user_id, None);
             if m.muted {
-                s.mask(face, &[89; 24 * 24], PANEL);
+                s.fill(face, self.role_tint(1, 89));
             }
             let mut end = row_end - 8 - if here && !me { 56 } else { 0 };
             if m.muted {
