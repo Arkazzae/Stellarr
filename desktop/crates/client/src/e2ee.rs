@@ -1159,10 +1159,20 @@ impl Vault {
             None => self.locker.trust.verification(&epoch.peer).is_none(),
         }
     }
+    // An epoch kept for reading opens while a code it was made under may
+    // still be read here, as after a reopen (`setup::historical`) and on the
+    // web (client.ts 483–496), so a code confirmed or said to differ since
+    // seals what never was. A first-version epoch has no code, and the web
+    // opens it unchecked (client.ts 542–570).
+    fn retired_readable(&self, epoch: &Epoch) -> bool {
+        epoch.codes.is_empty()
+            || (epoch.codes.iter()).any(|code| self.locker.trust.may_read(&epoch.peer, code))
+    }
     fn reader(&self, conversation: &str, data: &Value) -> ResultWire<&Epoch> {
         let id = field(data, "epochId")?;
         self.older
             .get(id)
+            .filter(|e| self.retired_readable(e))
             .or(self.active.as_deref().filter(|e| self.current_readable(e)))
             .filter(|e| e.conversation == conversation && e.id == id)
             .ok_or(LOCKED)

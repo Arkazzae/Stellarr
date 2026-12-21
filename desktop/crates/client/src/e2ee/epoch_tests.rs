@@ -744,6 +744,40 @@ async fn a_new_account_key_of_someone_never_compared_is_followed() {
 }
 
 #[tokio::test]
+async fn a_retired_epoch_reads_only_under_a_code_that_may_be_read() {
+    // Followed without a comparison, the epoch before reads on.
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    let before = chat.current();
+    chat.renew_peer();
+    let message = sent(chat.send("new key").await, "new key");
+    assert_ne!(chat.current(), before);
+    let old = fixture()["message"].clone();
+    assert!(chat.vault.older.contains_key(before.as_str().unwrap()));
+    assert!(chat.vault.reader(&chat.id, &old).is_ok());
+    // The new code confirmed here seals what came under the code never
+    // compared, in this session as after a reopen and on the web.
+    let pin = setup::safety(&chat.stand.lock().unwrap().keys).unwrap();
+    let (api, me, id, peer) = (&chat.api, &chat.me, &chat.id, &chat.peer);
+    let reviewed = chat.vault.review(api, me, id, peer, Some(&pin)).await;
+    assert_eq!(reviewed, Ok(pin));
+    assert!(chat.vault.reader(&chat.id, &old).is_err());
+    let new = message.encrypted.unwrap();
+    assert!(chat.vault.reader(&chat.id, &new).is_ok());
+    assert_eq!(chat.unlock("").await, Ok(true));
+    assert!(chat.vault.reader(&chat.id, &old).is_err());
+
+    // Codes said to differ seal both, as no code was confirmed before.
+    let mut chat = Chat::new(false).await;
+    assert_eq!(chat.unlock("").await, Ok(true));
+    chat.renew_peer();
+    let new = sent(chat.send("new key").await, "new key").encrypted.unwrap();
+    chat.vault.differ(&chat.peer);
+    assert!(chat.vault.reader(&chat.id, &old).is_err());
+    assert!(chat.vault.reader(&chat.id, &new).is_err());
+}
+
+#[tokio::test]
 async fn an_unlock_reads_the_keys_again_when_someone_signs_in_meanwhile() {
     let mut chat = Chat::new(false).await;
     // A device arrives right after the first read of the keys.
