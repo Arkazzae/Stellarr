@@ -106,8 +106,9 @@ impl ChatScene {
             face.draw(s, end, r.y + centred(12, r.height), words, MINT);
             end -= 8;
         } else if row.upcoming > 0 {
-            // `.count`: 11.5 px at 600 in a pill of at least 20 px.
-            let face = Face::new(11, 600).and_a_half();
+            // `.count`: 11.5 px at 600 in a pill of at least 20 px, drawn
+            // with the cut of 11.
+            let face = Face::new(11, 600);
             let words = row.upcoming.to_string();
             let w = (face.width(&words) + 12).max(20);
             end -= w as i32;

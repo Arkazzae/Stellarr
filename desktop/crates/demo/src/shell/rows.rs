@@ -6,7 +6,7 @@ use crate::channel_panel::{replies, snippet};
 use navigation::{LIFTED, Look};
 use stellarr_client::voice::{Member, Source};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, LineBox, centred, centred_in, draw_heavy, heavy_width};
+use stellarr_ui::text::{Face, LineBox, centred, centred_in};
 use view::label_face;
 
 /// `--on-live`, over the badge of a screen being shared.
@@ -131,17 +131,10 @@ impl ChatScene {
         let at = (32 - size) / 2;
         icon(s, name, r.x + at, r.y + at, size as u32, ink);
     }
-    /// Uppercase 11 px at 600 with the web's 0.08 em letter spacing.
+    /// `.group-caption`: 11 px at 600, spaced 0.08 em, cut with an ellipsis.
     pub(crate) fn spaced(s: &mut Surface, x: i32, y: i32, end: i32, value: &str, color: Color) {
-        let mut pen = x * 100;
-        s.with_clip(Rect::new(x, y, (end - x).max(0) as u32, 19), |s| {
-            let mut buf = [0; 4];
-            for ch in value.chars() {
-                let ch = ch.encode_utf8(&mut buf);
-                draw_heavy(s, pen / 100, y, ch, 11, color);
-                pen += heavy_width(ch, 11) as i32 * 100 + 88;
-            }
-        });
+        let face = Face::new(11, 600).tracking(80);
+        label_face(s, x, y, end, value, face, color);
     }
     /// The button over a group's caption, before its caret.
     pub(super) fn caption_button(&self, c: Control, r: Rect) -> Option<(Control, Rect)> {
@@ -190,7 +183,7 @@ impl ChatScene {
         }
         self.paint_caret(s, c, (end - 18, r.y + 6), folded, ink);
         let room = if i.is_some() && self.suggestions.allowed("manageChannels") {
-            54
+            50
         } else {
             22
         };
