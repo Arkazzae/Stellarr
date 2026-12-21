@@ -35,7 +35,11 @@ fn engine(dir: &Path, instance: &Instance) -> Setup {
         });
     let pack = std::env::var_os("STELLARR_ENGINE_DIR").expect("STELLARR_ENGINE_DIR");
     let mut setup = Setup::testing(helper, pack.into(), dir, Duration::from_secs(30));
+    // More switches for the machine at hand, as the helper's own tests take
+    // them: `STELLARR_ENGINE_SWITCHES`, separated by `;`.
     let mut switches = vec!["ozone-platform=headless".to_owned()];
+    let more = std::env::var("STELLARR_ENGINE_SWITCHES").unwrap_or_default();
+    switches.extend(more.split(';').filter(|s| !s.is_empty()).map(String::from));
     switches.extend(instance.switches());
     setup.switches(switches);
     setup.log = Some(dir.join("helper.log"));
