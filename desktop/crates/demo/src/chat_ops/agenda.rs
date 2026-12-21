@@ -26,6 +26,9 @@ pub(super) enum Step {
     Submit,
     Files(usize),
     Upload(usize, Vec<PathBuf>),
+    /// The channel's chips: their channel, the chips, and the ids the
+    /// server gave their files.
+    Attached(usize, Vec<u64>, Vec<String>),
 }
 fn local(label: impl Into<String>, step: Step) -> Choice {
     (label.into(), Pick::Agenda(Box::new(step)))
@@ -241,6 +244,59 @@ fn compose(
     t.show(title, "", choices);
     t.agenda = Some(Box::new(Sheet::new(notes, text, picker, primary)));
 }
+fn with_files() -> &'static str {
+    tr!(
+        "Zaplanuj z plikami",
+        "Schedule with files",
+        "Mit Dateien planen"
+    )
+}
+impl ChatScene {
+    /// Opens the schedule sheet for the channel's chips, with the field's
+    /// words as their caption, once every file is on the server: the web
+    /// schedules the composer's files with its text.
+    pub(super) fn schedule_chips(&mut self) {
+        let room = self.active;
+        let Some(ready) = self.chips.ready(room) else {
+            self.tools = Tools::default();
+            self.notice(web!("composer.waitForAttachments"));
+            return;
+        };
+        let notes = self
+            .chips
+            .list(room)
+            .iter()
+            .map(|c| c.name.clone())
+            .collect();
+        let (chips, ids) = ready.into_iter().unzip();
+        let caption = self.room().draft.body.clone();
+        compose(
+            &mut self.tools,
+            with_files(),
+            notes,
+            Some(caption),
+            Some(schedule_picker()),
+            vec![local(
+                web!("composer.schedule.confirm"),
+                Step::Attached(room, chips, ids),
+            )],
+        );
+    }
+    /// The answer to a scheduled message with the chips: once it is saved,
+    /// its files and its words leave the channel's composer; refused, both
+    /// wait for another try.
+    pub(super) fn chips_scheduled(&mut self, result: &ResultView) {
+        let saved = match result {
+            ResultView::Agenda(View::Changed(..)) => true,
+            ResultView::Error(_) => false,
+            _ => return,
+        };
+        if let Some((room, words)) = self.chips.scheduled(saved) {
+            self.rooms[room].draft.consume(&words);
+            self.relayout();
+        }
+    }
+}
 fn schedule_picker() -> Picker {
     Picker::schedule(clock::zone(), None, None)
 }
@@ -318,11 +374,7 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
             );
             compose(
                 t,
-                tr!(
-                    "Zaplanuj z plikami",
-                    "Schedule with files",
-                    "Mit Dateien planen"
-                ),
+                with_files(),
                 notes,
                 Some(caption),
                 Some(schedule_picker()),
@@ -333,6 +385,10 @@ pub(super) fn choose(t: &mut Tools, step: Step, width: u32) -> Option<Op> {
         Step::Upload(_, files) => {
             let (text, at) = composed(t, true)?;
             Some(Op::Agenda(Request::Upload(files, text, at)))
+        }
+        Step::Attached(_, _, ids) => {
+            let (text, at) = composed(t, true)?;
+            Some(Op::Agenda(Request::Attached(ids, text, at)))
         }
         Step::Message => {
             compose(
@@ -381,7 +437,9 @@ fn scheduled_editor_submits_and_closes() {
 }
 
 #[test]
-fn scheduled_files_keep_caption_and_channel() {
+fn scheduled_chips_keep_caption_and_channel() {
+    use crate::composer::chips::uploaded;
+    use stellarr_client::chat_ops::ResultView;
     let mut scene = ChatScene::connected(
         320,
         580,
@@ -391,7 +449,14 @@ fn scheduled_files_keep_caption_and_channel() {
     );
     scene.event(Event::Drop("test.png".into()), 0);
     scene.event(Event::Text("Lunch".into()), 0);
-    scene.choose(scene.tools.choices.len() - 2);
+    let Some((0, Op::Attach(chip, _))) = scene.take_uploads().pop() else {
+        panic!()
+    };
+    // The sheet waits for the file to be on the server.
+    scene.schedule_chips();
+    assert!(!scene.tools.is_open());
+    scene.chat_result(0, uploaded(chip, "f1"));
+    scene.schedule_chips();
     let sheet = scene.tools.agenda.as_deref().unwrap();
     assert_eq!(sheet.text.as_ref().unwrap().body, "Lunch");
     let submit = 0;
@@ -401,10 +466,21 @@ fn scheduled_files_keep_caption_and_channel() {
     scene.active = 0;
     scene.choose(submit);
     assert!(
-        matches!(scene.take_action(),Some(Action::Chat(0,Op::Agenda(Request::Upload(paths,text,_)))) if paths==[PathBuf::from("test.png")] && text=="Lunch")
+        matches!(scene.take_action(),Some(Action::Chat(0,Op::Agenda(Request::Attached(ids,text,_)))) if ids==["f1"] && text=="Lunch")
     );
-    assert!(scene.tools.transferring);
     scene.draw(&mut Surface::new(320, 580));
+    // A refusal keeps both; a saved one takes them.
+    scene.chat_result(0, ResultView::Error("offline"));
+    assert!(scene.chips.any(0));
+    assert_eq!(scene.room().draft.body, "Lunch");
+    scene.choose(submit);
+    assert!(scene.take_action().is_some());
+    scene.chat_result(
+        0,
+        ResultView::Agenda(View::Changed("Zaplanowano", Request::Schedule)),
+    );
+    assert!(!scene.chips.any(0));
+    assert!(scene.room().draft.body.is_empty());
 }
 
 #[test]

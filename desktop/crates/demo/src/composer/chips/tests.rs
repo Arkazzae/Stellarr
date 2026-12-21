@@ -1,0 +1,311 @@
+use super::*;
+use crate::accessibility::{Snapshot, Target};
+use std::path::PathBuf;
+
+fn scene(w: u32, h: u32) -> ChatScene {
+    ChatScene::connected(
+        w,
+        h,
+        "Home".into(),
+        "Me".into(),
+        vec!["general".into(), "other".into()],
+    )
+}
+
+/// Drops `names` on the channel and returns the chips' ids, in order.
+fn drop_files(scene: &mut ChatScene, names: &[&str]) -> Vec<u64> {
+    for name in names {
+        scene.event(Event::Drop(PathBuf::from(name)), 0);
+    }
+    scene
+        .take_uploads()
+        .into_iter()
+        .filter_map(|(_, op)| match op {
+            Op::Attach(chip, _) => Some(chip),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn chips_sit_over_the_field_and_wrap_when_narrow() {
+    for (w, h) in [(1280, 800), (390, 800)] {
+        let mut scene = scene(w, h);
+        let before = scene.geometry.viewport.height;
+        let ids = drop_files(&mut scene, &["chart.png", "notes.txt", "clip.mp4"]);
+        assert_eq!(ids.len(), 3);
+        let strip = scene.chip_strip();
+        let field = scene.geometry.field;
+        // The transcript gives the strip its room.
+        assert_eq!(before - scene.geometry.viewport.height, strip.height);
+        assert_eq!(strip.chips.len() + strip.more, 3);
+        for placed in &strip.chips {
+            assert!(placed.frame.x >= field.x);
+            assert!(placed.frame.x + placed.frame.width as i32 <= field.x + field.width as i32);
+            assert!(placed.frame.y + (placed.frame.height as i32) < field.y);
+            assert!(
+                placed
+                    .frame
+                    .contains(placed.remove.x + 1, placed.remove.y + 1)
+            );
+        }
+        let rows: std::collections::BTreeSet<_> = strip.chips.iter().map(|p| p.frame.y).collect();
+        if w >= 1280 {
+            assert_eq!(rows.len(), 1, "three chips share a row at {w}");
+        } else {
+            assert!(rows.len() > 1 || strip.more > 0, "chips wrap at {w}");
+            assert!(strip.height <= h / 4 + GAP as u32);
+        }
+        // Each chip's × is a control, before the field in the page.
+        let controls = scene.controls();
+        let remove = controls
+            .iter()
+            .position(|(c, _)| *c == Control::Chip(0, Part::Remove))
+            .unwrap();
+        let input = controls
+            .iter()
+            .position(|(c, _)| *c == Control::Input)
+            .unwrap();
+        assert!(remove < input);
+        scene.draw(&mut Surface::new(w, h));
+    }
+}
+
+#[test]
+fn the_worker_moves_a_chip_from_progress_to_ready_or_failed() {
+    let mut scene = scene(1280, 800);
+    let ids = drop_files(&mut scene, &["a.png", "b.png"]);
+    scene.chat_result(
+        0,
+        ResultView::ChipProgress {
+            chip: ids[0],
+            sent: 50,
+            total: 100,
+        },
+    );
+    assert_eq!(scene.chips.list(0)[0].progress(), Some(0.5));
+    assert_eq!(
+        scene.chip_words(0).unwrap(),
+        format!("Załącznik 1: {} 50%", web!("attachment.uploading"))
+    );
+    scene.chat_result(
+        0,
+        ResultView::ChipFailed {
+            chip: ids[0],
+            refusal: Refusal::TooLarge,
+        },
+    );
+    assert_eq!(scene.chips.list(0)[0].status(), web!("api.tooLarge"));
+    // A failed chip offers to try again, before its ×.
+    assert_eq!(
+        scene.next(Some(Control::Chip(0, Part::Retry)), false),
+        Some(Control::Chip(0, Part::Remove))
+    );
+    scene.activate(Control::Chip(0, Part::Retry));
+    assert!(matches!(
+        scene.take_uploads().as_slice(),
+        [(0, Op::Attach(chip, Source::Path(_)))] if *chip == ids[0]
+    ));
+    // Bytes counted after the file is up change nothing.
+    scene.chat_result(0, uploaded(ids[1], "f2"));
+    scene.chat_result(
+        0,
+        ResultView::ChipProgress {
+            chip: ids[1],
+            sent: 1,
+            total: 2,
+        },
+    );
+    assert_eq!(scene.chips.list(0)[1].state, State::Ready("f2".into()));
+    // An answer for a chip that is gone finds nothing.
+    assert!(scene.chip_result(&uploaded(999, "f9")));
+}
+
+#[test]
+fn removing_a_chip_stops_its_upload_and_keeps_the_keyboard_near() {
+    let mut scene = scene(1280, 800);
+    let ids = drop_files(&mut scene, &["a.png", "b.png"]);
+    scene.chat_result(0, uploaded(ids[1], "f2"));
+    scene.activate(Control::Chip(0, Part::Remove));
+    assert!(matches!(
+        scene.take_uploads().as_slice(),
+        [(0, Op::Detach(chip))] if *chip == ids[0]
+    ));
+    assert_eq!(scene.focus.focused, Some(Control::Chip(0, Part::Remove)));
+    // A file already up has nothing to stop.
+    scene.activate(Control::Chip(0, Part::Remove));
+    assert!(scene.take_uploads().is_empty());
+    assert_eq!(scene.focus.focused, Some(Control::Input));
+    assert!(!scene.chips.any(0) && !scene.has_drafts());
+}
+
+#[test]
+fn send_waits_for_the_files_and_takes_only_its_own() {
+    let mut scene = scene(1280, 800);
+    let ids = drop_files(&mut scene, &["a.png"]);
+    scene.event(Event::Text("hello".into()), 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    assert!(scene.take_action().is_none());
+    assert_eq!(
+        scene.live.as_ref().unwrap().notice,
+        web!("composer.waitForAttachments")
+    );
+    let tree = Snapshot::new(1., None, Some(&scene));
+    let send = tree
+        .items
+        .iter()
+        .find(|i| *i.target() == Target::Shell(Control::Send))
+        .unwrap();
+    assert_eq!(send.node.label(), Some(web!("composer.waitForAttachments")));
+    let remove = tree
+        .items
+        .iter()
+        .find(|i| *i.target() == Target::Shell(Control::Chip(0, Part::Remove)))
+        .unwrap();
+    assert_eq!(remove.node.label(), Some("Usuń załącznik 1"));
+    scene.chat_result(0, uploaded(ids[0], "f1"));
+    scene.event(Event::Key(Key::Enter), 0);
+    assert_eq!(
+        scene.take_action(),
+        Some(Action::Files {
+            room: 0,
+            reply: None,
+            content: "hello".into(),
+            files: vec!["f1".into()],
+        })
+    );
+    // While the server thinks, more words and another file arrive.
+    scene.event(Event::Text(" again".into()), 0);
+    let later = drop_files(&mut scene, &["b.png"]);
+    scene.finish_send(0, None);
+    assert_eq!(scene.room().draft.body, "again");
+    let left: Vec<_> = scene.chips.list(0).iter().map(|c| c.id).collect();
+    assert_eq!(left, later);
+}
+
+#[test]
+fn a_refused_send_keeps_the_words_and_the_files() {
+    let mut scene = scene(1280, 800);
+    let ids = drop_files(&mut scene, &["a.png"]);
+    scene.chat_result(0, uploaded(ids[0], "f1"));
+    // Files alone are a message, as on the web, with no empty code block
+    // even in code mode.
+    // Code mode sends with the submit chord; Enter breaks the line there.
+    scene.rooms[0].code = Some(0);
+    scene.event(Event::Key(Key::Submit), 0);
+    assert!(matches!(
+        scene.take_action(),
+        Some(Action::Files { content, files, .. }) if content.is_empty() && files == ["f1"]
+    ));
+    scene.finish_send(0, Some("Błąd"));
+    assert!(scene.chips.any(0));
+    scene.event(Event::Key(Key::Submit), 0);
+    assert!(matches!(scene.take_action(), Some(Action::Files { .. })));
+    scene.finish_send(0, None);
+    assert!(!scene.chips.any(0));
+}
+
+#[test]
+fn a_paste_takes_files_only_in_a_field_with_the_keyboard() {
+    let mut scene = scene(1280, 800);
+    scene.focus.focused = Some(Control::Input);
+    assert!(scene.pastes_files());
+    // The app hands pasted files in as dropped ones.
+    drop_files(&mut scene, &["image.png"]);
+    assert_eq!(scene.chips.list(0)[0].name, "image.png");
+    assert_eq!(scene.chips.list(0)[0].badge(), "PNG");
+    // Text that names a file is only text.
+    scene.event(Event::Text("notes.txt".into()), 0);
+    assert_eq!(scene.room().draft.body, "notes.txt");
+    assert_eq!(scene.chips.list(0).len(), 1);
+    // A picture comes in by its bytes, named as a browser names it.
+    assert!(scene.paste_picture(vec![1, 2, 3]));
+    assert!(matches!(
+        scene.take_uploads().as_slice(),
+        [(0, Op::Attach(_, Source::Bytes { name, data }))] if name == "image.png" && data.len() == 3
+    ));
+    scene.focus.focused = Some(Control::Channel(1));
+    assert!(!scene.pastes_files() && !scene.paste_picture(vec![1]));
+    scene.open_social();
+    assert!(!scene.pastes_files());
+}
+
+#[test]
+fn a_channel_that_leaves_the_list_takes_its_chips() {
+    let mut scene = scene(1280, 800);
+    scene.chips.add(1, Source::Path("a.png".into()));
+    scene.take_uploads();
+    assert!(scene.has_drafts());
+    scene.shell.order = vec![0];
+    scene.retain_chips();
+    assert!(matches!(
+        scene.take_uploads().as_slice(),
+        [(1, Op::Detach(_))]
+    ));
+    assert!(!scene.has_drafts());
+}
+
+#[test]
+fn the_drop_overlay_shows_while_files_are_held() {
+    let mut scene = scene(1280, 800);
+    assert!(scene.drop_hover(true));
+    assert!(!scene.drop_hover(true));
+    let mut s = Surface::new(1280, 800);
+    scene.draw(&mut s);
+    drop_files(&mut scene, &["a.png"]);
+    assert!(!scene.chips.hover);
+    assert!(scene.drop_hover(true) && scene.drop_hover(false));
+    // Nothing to drop on while the conversations are open.
+    scene.open_social();
+    assert!(!scene.drop_hover(true));
+}
+
+#[test]
+fn an_edit_leaves_the_chips_waiting() {
+    let mut scene = scene(1280, 800);
+    drop_files(&mut scene, &["a.png"]);
+    assert!(scene.chips_go());
+    scene.rooms[0].mode = Some(Mode::Edit("m".into(), Draft::default()));
+    assert!(!scene.chips_go());
+}
+
+#[test]
+#[ignore = "writes composer chip previews to STELLARR_PREVIEW_DIR"]
+fn preview_chips() {
+    for (w, h) in [(1280, 800), (390, 760)] {
+        let mut scene = scene(w, h);
+        let ids = drop_files(
+            &mut scene,
+            &[
+                "quarterly-report-final-version.pdf",
+                "chart.png",
+                "voice-note.ogg",
+                "archive.tar.gz",
+            ],
+        );
+        scene.chat_result(
+            0,
+            ResultView::ChipProgress {
+                chip: ids[0],
+                sent: 3 << 20,
+                total: 8 << 20,
+            },
+        );
+        scene.chat_result(0, uploaded(ids[1], "f2"));
+        scene.chat_result(
+            0,
+            ResultView::ChipFailed {
+                chip: ids[3],
+                refusal: Refusal::TooLarge,
+            },
+        );
+        scene.event(Event::Text("Raport i wykres".into()), 0);
+        let mut s = Surface::new(w, h);
+        scene.draw(&mut s);
+        crate::room_header::preview(&s, &format!("chips-{w}"));
+        scene.drop_hover(true);
+        let mut s = Surface::new(w, h);
+        scene.draw(&mut s);
+        crate::room_header::preview(&s, &format!("drop-{w}"));
+    }
+}

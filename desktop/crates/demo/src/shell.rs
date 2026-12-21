@@ -104,6 +104,8 @@ pub(super) enum Control {
     Confirm,
     /// **Pokaż** on the bar of scheduled messages over the field.
     ShowScheduled,
+    /// A button of a file's chip over the field, by the chip's place.
+    Chip(usize, crate::composer::chips::Part),
     RowAt(usize),
     Preview(usize, usize),
     /// A part of the player of a row's attachment.
@@ -362,7 +364,8 @@ impl ChatScene {
         self.shell.unread = u;
     }
     pub fn has_drafts(&self) -> bool {
-        self.threads.has_drafts()
+        self.chips_waiting()
+            || self.threads.has_drafts()
             || self.rooms.iter().any(|room| {
                 !room.draft.body.is_empty()
                     || matches!(&room.mode,Some(Mode::Edit(_,saved)) if !saved.body.is_empty())
@@ -1197,6 +1200,7 @@ impl ChatScene {
             }
             Latest => self.catch_up(),
             ShowScheduled => self.open_scheduled(),
+            Chip(n, part) => self.press_chip(n, part),
             Cancel if !pending => {
                 room.cancel();
                 self.focus.focused = Some(Input)
@@ -1287,7 +1291,10 @@ impl ChatScene {
             }
             Input | Send
                 if !pending
-                    && !room.draft.body.trim().is_empty()
+                    && (!room.draft.body.trim().is_empty()
+                        || self.live.is_some()
+                            && self.chips.any(a)
+                            && !matches!(room.mode, Some(Mode::Edit(..))))
                     && !matches!(room.mode, Some(Mode::Delete(..))) =>
             {
                 if self.live.is_some() {

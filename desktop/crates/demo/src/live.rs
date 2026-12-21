@@ -164,6 +164,14 @@ pub enum Action {
     Delete(usize, String),
     Like(usize, String, bool),
     Send(usize, String),
+    /// A post, or a reply to the message named, with the files the
+    /// channel's chips uploaded, by their server ids.
+    Files {
+        room: usize,
+        reply: Option<String>,
+        content: String,
+        files: Vec<String>,
+    },
 }
 impl Draft {
     /// Takes the delivered words off the front once the server confirms a
@@ -331,6 +339,8 @@ impl ChatScene {
         }
         let l = self.live.as_mut().unwrap();
         let gif = self.gifs.finish(index, error.is_some());
+        // Only a confirmed send uses up its files; after a refusal they wait.
+        self.chips.sent(index, error.is_none());
         if let Some(msg) = error {
             l.notice = msg.into();
             return;
@@ -542,10 +552,35 @@ impl ChatScene {
                 self.focus.focused = Some(Control::Input);
             }
             Some(Control::Input | Control::Send)
-                if l.pending[self.active].is_none() && !room.draft.body.trim().is_empty() =>
+                if l.pending[self.active].is_none()
+                    && (!room.draft.body.trim().is_empty()
+                        || self.chips.any(self.active)
+                            && !matches!(room.mode, Some(Mode::Edit(..))))
+                    && !matches!(room.mode, Some(Mode::Delete(..))) =>
             {
                 l.notice.clear();
-                let content = room.content();
+                // Files alone go without words: the web fences only typed code.
+                let content = if room.draft.body.trim().is_empty() {
+                    String::new()
+                } else {
+                    room.content()
+                };
+                // The files go with a post or a reply once all are up, as
+                // the web's send waits; an edit keeps its own.
+                let files = match room.mode {
+                    Some(Mode::Edit(..)) => None,
+                    _ => match self.chips.ready(self.active) {
+                        Some(ready) if !ready.is_empty() => Some(ready),
+                        Some(_) => None,
+                        None => {
+                            l.notice = web!("composer.waitForAttachments").into();
+                            return;
+                        }
+                    },
+                };
+                if files.is_none() && room.draft.body.trim().is_empty() {
+                    return;
+                }
                 if room.language().is_some() && content.encode_utf16().count() > 100_000 {
                     l.notice = tr!(
                         "Kod przekracza limit 100 000 znaków.",
@@ -557,9 +592,24 @@ impl ChatScene {
                 }
                 // The words as typed, so the answer can take exactly them.
                 l.pending[self.active] = Some(room.draft.body.clone());
-                self.action = Some(match &room.mode {
-                    Some(Mode::Reply(id, _)) => Action::Reply(self.active, id.clone(), content),
-                    Some(Mode::Edit(id, ..)) => Action::Edit(self.active, id.clone(), content),
+                self.action = Some(match (&room.mode, files) {
+                    (Some(Mode::Edit(id, ..)), _) => Action::Edit(self.active, id.clone(), content),
+                    (mode, Some(files)) => {
+                        let (chips, ids) = files.into_iter().unzip();
+                        self.chips.send(self.active, chips);
+                        Action::Files {
+                            room: self.active,
+                            reply: match mode {
+                                Some(Mode::Reply(id, _)) => Some(id.clone()),
+                                _ => None,
+                            },
+                            content,
+                            files: ids,
+                        }
+                    }
+                    (Some(Mode::Reply(id, _)), None) => {
+                        Action::Reply(self.active, id.clone(), content)
+                    }
                     _ => Action::Send(self.active, content),
                 });
                 self.focus.focused = Some(Control::Input);

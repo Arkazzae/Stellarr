@@ -535,6 +535,7 @@ impl ChatScene {
     pub fn draw(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| {
             self.paint_scene(s);
+            self.paint_drop_overlay(s);
             self.paint_menu(s);
             self.draw_incoming(s)
         })

@@ -613,6 +613,42 @@ impl Session {
     /// it, so a request queued while an answer is handled goes out with
     /// that answer's wake instead of waiting for the next input.
     fn perform(&mut self, now: u64, redraw: bool) -> bool {
+        self.send_uploads();
+        let redraw = self.perform_action(now, redraw);
+        // Files the action itself added, such as the chosen ones.
+        self.send_uploads();
+        redraw
+    }
+    /// Starts and stops the uploads the channels' chips asked for. They run
+    /// beside the scene's one request, so each file goes up as soon as it
+    /// is added, as on the web.
+    fn send_uploads(&mut self) {
+        use stellarr_client::chat_ops::{Op, ResultView, uploads::Refusal};
+        let Some(chat) = &mut self.chat else {
+            return;
+        };
+        for (i, op) in chat.take_uploads() {
+            let chip = match &op {
+                Op::Attach(chip, _) => Some(*chip),
+                _ => None,
+            };
+            let sent = self.client.as_ref().is_some_and(|client| {
+                self.ids
+                    .get(i)
+                    .is_some_and(|id| client.command(Command::Chat(id.clone(), op)))
+            });
+            if !sent && let Some(chip) = chip {
+                chat.chat_result(
+                    i,
+                    ResultView::ChipFailed {
+                        chip,
+                        refusal: Refusal::Network,
+                    },
+                );
+            }
+        }
+    }
+    fn perform_action(&mut self, now: u64, redraw: bool) -> bool {
         let Some(chat) = &mut self.chat else {
             return redraw;
         };
@@ -882,6 +918,17 @@ impl Session {
             Action::Reply(i, target, content) => {
                 self.compose(i, content, Compose::Reply(target), vec![])
             }
+            Action::Files {
+                room,
+                reply,
+                content,
+                files,
+            } => self.compose(
+                room,
+                content,
+                reply.map_or(Compose::Post, Compose::Reply),
+                files,
+            ),
             Action::MarkRead(i) => {
                 if let Some(id) = self.ids.get(i) {
                     client.command(Command::MarkRead(id.clone()));

@@ -1,5 +1,6 @@
 //! The conversation field's keyboard, as the web's composer has it: Tab
-//! goes from the plus to the field and on to the field's buttons and Send.
+//! goes from the plus to the field and on to the field's buttons and Send,
+//! and a paste brings files when the field has the keyboard.
 use super::*;
 
 /// The places of `buttons` in the web's order for the conversation field:
@@ -19,6 +20,21 @@ pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
     order
 }
 
+impl ChatScene {
+    /// Whether a paste in the conversation brings files: the field has the
+    /// keyboard and takes them as a drop would.
+    pub(crate) fn dm_pastes(&self) -> bool {
+        let p = &self.social;
+        self.dm_composing()
+            && !p.pending
+            && matches!(p.home.focus, None | Some(Button::Input))
+            && !p.home.find
+            && !p.home.drawer
+            && p.home.profile.is_none()
+            && p.current().is_some_and(|c| p.can_call(c))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,8 +46,10 @@ mod tests {
         scene.social.home.focus = Some(Button::Browse);
         scene.event(Event::Tab { reverse: false }, 0);
         assert!(scene.social.home.focus == Some(Button::Input));
+        assert!(scene.dm_pastes());
         scene.event(Event::Tab { reverse: false }, 0);
         assert!(scene.social.home.focus == Some(Button::Emoji));
+        assert!(!scene.dm_pastes());
         let tree = Snapshot::new(1., None, Some(&scene));
         let label = |b: Button| {
             let i = scene

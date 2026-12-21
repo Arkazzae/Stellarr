@@ -1,9 +1,21 @@
 use super::*;
 use std::path::Path;
-use stellarr_client::chat_ops::MAX_ATTACHMENTS;
+use stellarr_client::chat_ops::{MAX_ATTACHMENTS, uploads::Source};
 
 impl ChatScene {
     pub(super) fn add_file(&mut self, path: &Path) -> bool {
+        // The channel's own field takes files as chips over it, as the
+        // web's composer does; the plus menu closes behind them.
+        if !self.panel.reading() && self.tools.thread.is_none() {
+            if !self.chips_take_drop() {
+                return false;
+            }
+            if self.tools.is_open() {
+                self.tools = Tools::default();
+            }
+            self.add_chip(Source::Path(path.to_path_buf()));
+            return true;
+        }
         if self.panel.reading()
             && (!self.tools.is_open()
                 || self.tools.thread.is_some()
@@ -133,7 +145,7 @@ impl ChatScene {
 }
 
 #[test]
-fn multi_drop_keeps_caption_deduplicates_and_guards_target() {
+fn channel_drops_become_chips_and_the_eleventh_is_refused() {
     let mut scene = ChatScene::connected(
         420,
         640,
@@ -141,27 +153,26 @@ fn multi_drop_keeps_caption_deduplicates_and_guards_target() {
         "Me".into(),
         vec!["one".into(), "two".into()],
     );
+    scene.open_attach();
     scene.event(Event::Drop("first.png".into()), 0);
+    // The menu closes behind the file, and the caption stays in the field.
+    assert!(!scene.tools.is_open());
+    scene.focus.focused = Some(Control::Input);
     scene.event(Event::Text("opis".into()), 0);
-    scene.event(Event::Drop("first.png".into()), 0);
-    assert_eq!(scene.tools.files.len(), 1);
-    for n in 1..=10 {
+    for n in 2..=11 {
         scene.event(Event::Drop(format!("{n}.png").into()), 0);
     }
-    assert_eq!(scene.tools.files.len(), 10);
-    assert!(!scene.tools.error.is_empty());
-    assert!(scene.take_action().is_none());
-    scene.choose(1);
-    assert_eq!(scene.tools.files.len(), 9);
-    assert_eq!(scene.tools.edit.body, "opis");
-    scene.choose(1);
-    assert_eq!(scene.take_action(), Some(Action::Browse));
-    scene.active = 1;
-    scene.choose(0);
-    assert!(scene.take_action().is_none());
-    scene.active = 0;
-    scene.choose(0);
-    assert!(
-        matches!(scene.take_action(),Some(Action::Chat(0,Op::Upload(paths,body,_))) if paths.len()==9 && paths[0]==Path::new("1.png") && body=="opis")
+    assert_eq!(scene.chips.list(0).len(), MAX_ATTACHMENTS);
+    assert_eq!(
+        scene.live.as_ref().unwrap().notice,
+        web!("composer.attachmentLimit")
     );
+    let ops = scene.take_uploads();
+    assert_eq!(ops.len(), MAX_ATTACHMENTS);
+    assert!(matches!(&ops[0], (0, Op::Attach(_, Source::Path(p))) if p == Path::new("first.png")));
+    assert!(scene.take_action().is_none());
+    assert_eq!(scene.room().draft.body, "opis");
+    // Another channel's field has none of them.
+    scene.active = 1;
+    assert!(!scene.chips.any(1));
 }

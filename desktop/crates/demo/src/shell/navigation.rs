@@ -168,6 +168,7 @@ impl ChatScene {
             .filter(|i| !self.shell.order.contains(i))
             .collect();
         self.forget_lost_rooms(&lost);
+        self.retain_chips();
         self.shell.collapsed = folded;
         self.shell.rail_y =
             offset.min((self.nav(|_, _| {}) - self.geometry.rail.height as i32).max(0));

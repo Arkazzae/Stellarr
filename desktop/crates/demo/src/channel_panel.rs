@@ -3,7 +3,7 @@
 use super::*;
 mod access;
 mod list;
-mod materials;
+pub(crate) mod materials;
 mod threads;
 pub(crate) use list::Target;
 use std::sync::Arc;

@@ -47,7 +47,7 @@ pub(super) fn extension(name: &str) -> String {
     }
 }
 
-pub(super) fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     if n < 1024 {
         format!("{n} B")
     } else if n < 1024 * 1024 {

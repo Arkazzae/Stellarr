@@ -5,6 +5,8 @@
 //! rows or a third of the window, as `useAutosizedField` does.
 use super::*;
 use stellarr_ui::icons::draw as icon;
+pub(crate) mod chips;
+mod intake;
 
 /// One line of composer text.
 pub(crate) const ROW: u32 = 22;
@@ -303,7 +305,15 @@ impl ChatScene {
             l.pending[self.active].is_some()
                 || !self.room().draft.body.trim().is_empty()
                     && !matches!(self.room().mode, Some(Mode::Delete(..)))
+                || self.chips_go()
         })
+    }
+    /// The channel's chips go with the next message: a post or a reply,
+    /// never an edit, which keeps its files as they are.
+    pub(crate) fn chips_go(&self) -> bool {
+        self.live.is_some()
+            && self.chips.any(self.active)
+            && !matches!(self.room().mode, Some(Mode::Edit(..) | Mode::Delete(..)))
     }
     pub(super) fn compact_composer(&self, g: &Geometry) -> bool {
         self.live.is_some() && (g.w < 768 || self.shell.coarse)
@@ -320,7 +330,7 @@ impl ChatScene {
         let editing = matches!(room.mode, Some(Mode::Edit(..) | Mode::Delete(..)));
         let record = self.live.is_some() && !editing;
         if self.compact_composer(g) {
-            let payload = !room.draft.body.trim().is_empty();
+            let payload = !room.draft.body.trim().is_empty() || self.chips_go();
             return [Some(Emoji), (record && !payload).then_some(Record)]
                 .into_iter()
                 .flatten()
@@ -377,7 +387,7 @@ impl ChatScene {
     /// small bar right-aligned over the composer.
     pub(super) fn format_rects(&self) -> Vec<(Control, Rect)> {
         let g = &self.geometry;
-        let top = self.over_field() - if self.room().mode.is_some() { 42 } else { 0 };
+        let top = self.over_chips() - if self.room().mode.is_some() { 42 } else { 0 };
         format_bar(g.field, top, self.compact_composer(g))
     }
     /// The open formatting bar, padding included.
@@ -392,9 +402,10 @@ impl ChatScene {
     pub(super) fn bar_controls(&self, list: &mut Vec<(Control, Rect)>) {
         let g = &self.geometry;
         let Some(mode) = &self.room().mode else {
+            self.chip_controls(list);
             return self.waiting_controls(list);
         };
-        let y = self.over_field() - 42;
+        let y = self.over_chips() - 42;
         let cx = g.field.x + g.field.width as i32 - 23;
         let size = if self.compact_composer(g) { 44 } else { 30 };
         let cancel = Rect::new(cx - size / 2, y + 18 - size / 2, size as u32, size as u32);
@@ -402,6 +413,7 @@ impl ChatScene {
         if matches!(mode, Mode::Delete(..)) {
             list.push((Control::Confirm, Rect::new(cancel.x - 70, y + 5, 64, 26)));
         }
+        self.chip_controls(list);
         self.waiting_controls(list)
     }
     /// A press beside the formatting bar closes it, as `useDismissible` does.
@@ -484,7 +496,7 @@ impl ChatScene {
         let g = &self.geometry;
         let control = |c: Control| list.iter().find(|p| p.0 == c).map(|p| p.1);
         if let Some(mode) = &self.room().mode {
-            let bar = Rect::new(g.field.x, self.over_field() - 42, g.field.width, 36);
+            let bar = Rect::new(g.field.x, self.over_chips() - 42, g.field.width, 36);
             let end = control(Confirm)
                 .or(control(Cancel))
                 .map_or(bar.x + bar.width as i32 - 12, |r| r.x - 8);
@@ -544,6 +556,7 @@ impl ChatScene {
                 )
             }
         }
+        self.paint_chips(s);
         self.paint_waiting(s, list);
         self.paint_box(s, g.field, self.composer_focused());
         self.paint_edit(s, Input, g.text, &self.room().draft, &self.composer_hint());
@@ -603,7 +616,7 @@ impl ChatScene {
                     r,
                     "mic",
                     Look {
-                        disabled: pending || !self.recorder_available(),
+                        disabled: pending || !self.recorder_available() || self.chips_go(),
                         ..look
                     },
                 ),
@@ -617,10 +630,13 @@ impl ChatScene {
                         "send"
                     },
                     Look {
-                        disabled: !pending && self.room().draft.body.trim().is_empty(),
+                        disabled: !pending
+                            && self.room().draft.body.trim().is_empty()
+                            && !self.chips_go(),
                         ..look
                     },
-                    pending,
+                    // Web `.send.waiting`: dimmed until the files are up.
+                    pending || self.chips_go() && self.chips.blocked(self.active),
                 ),
                 _ => {}
             }

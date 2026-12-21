@@ -110,8 +110,12 @@ macro_rules! web {
     ("activities.window.minimize") => { tr!("Zminimalizuj", "Minimise", "Minimieren") };
     ("activities.window.restore") => { tr!("Zmniejsz do okna", "Back to a window", "Zurück ins Fenster") };
     ("activities.youHost") => { tr!("Prowadzisz.", "You host.", "Sie leiten die Aktivität.") };
+    ("api.tooLarge") => { tr!("Załącznik przekracza dozwolony rozmiar.", "The attachment is too large.", "Der Anhang ist zu groß.") };
+    ("api.unsupportedMedia") => { tr!("Tego formatu nie można wysłać. Wybierz obsługiwany obraz, plik audio lub wideo.", "This format cannot be sent. Choose a supported image, audio or video file.", "Dieses Format kann nicht versendet werden. Wählen Sie eine unterstützte Bild-, Audio- oder Videodatei.") };
     ("attachment.extFallback") => { tr!("PLIK", "FILE", "DATEI") };
     ("attachment.playbackError") => { tr!("Błąd odtwarzania", "Playback error", "Wiedergabefehler") };
+    ("attachment.retry") => { tr!("Ponów", "Retry", "Erneut versuchen") };
+    ("attachment.uploading") => { tr!("Przesyłanie…", "Uploading…", "Hochladen...") };
     ("attachment.voiceMessage") => { tr!("wiadomość głosową", "voice message", "Sprachnachricht") };
     ("attachment.voiceMessageLabel") => { tr!("Wiadomość głosowa", "Voice message", "Sprachnachricht") };
     ("auth.codes.continue") => { tr!("Przejdź do Stellarr", "Go to Stellarr", "Weiter zu Stellarr") };
@@ -377,6 +381,8 @@ macro_rules! web {
     ("common.search") => { tr!("Szukaj", "Search", "Suchen") };
     ("common.unblock") => { tr!("Odblokuj", "Unblock", "Entsperren") };
     ("composer.addAttachment") => { tr!("Dodaj załącznik", "Add attachment", "Anhang hinzufügen") };
+    ("composer.attachmentLimit") => { tr!("Wiadomość może zawierać maksymalnie 10 załączników", "A message can contain up to 10 attachments", "Eine Nachricht kann bis zu 10 Anhänge enthalten") };
+    ("composer.attachmentUploadFailed") => { tr!("Nie udało się przesłać załącznika. Spróbuj ponownie.", "The attachment could not be uploaded. Try again.", "Der Anhang konnte nicht hochgeladen werden. Versuchen Sie es noch einmal.") };
     ("composer.cancelReply") => { tr!("Anuluj odpowiedź", "Cancel reply", "Antwort abbrechen") };
     ("composer.codePlaceholder") => { tr!("Wklej albo wpisz kod", "Paste or type code", "Code eingeben oder einfügen") };
     ("composer.command.ban.name") => { tr!("zbanuj", "ban", "sperren") };
@@ -444,6 +450,7 @@ macro_rules! web {
     ("composer.schedule.tooFar") => { tr!("Najpóźniej za 30 dni.", "At most 30 days ahead.", "Höchstens 30 Tage im Voraus.") };
     ("composer.send") => { tr!("Wyślij", "Send", "Senden") };
     ("composer.sendAsCode") => { tr!("Wyślij jako kod", "Send as code", "Als Code senden") };
+    ("composer.waitForAttachments") => { tr!("Poczekaj na przesłanie załączników", "Wait for attachments to upload", "Warten Sie, bis Anhänge hochgeladen werden") };
     ("confirm.banDescription") => { tr!("Nie wróci na serwer, dopóki ban nie zostanie zdjęty.", "They cannot return to the server until the ban is removed.", "Diese Person kann dem Server erst wieder beitreten, wenn die Sperre aufgehoben ist.") };
     ("confirm.banHint") => { tr!("Widać go na liście banów w ustawieniach serwera.", "It shows on the bans list in the server settings.", "Es wird in der Sperrliste in den Servereinstellungen angezeigt.") };
     ("confirm.banTitle") => { tr!("Zbanować tę osobę?", "Ban this person?", "Diese Person sperren?") };
@@ -478,6 +485,7 @@ macro_rules! web {
     ("dm.showConversations") => { tr!("Pokaż rozmowy", "Show conversations", "Gespräche anzeigen") };
     ("dm.toolbar") => { tr!("Rozmowa", "Conversation", "Gespräch") };
     ("dm.you") => { tr!("Ty", "You", "Sie") };
+    ("drop.limits") => { tr!("Obrazy do 10 MB, audio do 25 MB, wideo do 100 MB", "Images up to 10 MB, audio up to 25 MB, video up to 100 MB", "Bilder bis zu 10 MB, Audio bis 25 MB, Video bis 100 MB") };
     ("e2ee.card.body") => { tr!("Po potwierdzeniu nowe wiadomości i pliki odczytacie tylko Wy. Wcześniejsze wiadomości zostaną, jakie są.", "Once you confirm, only the two of you can read new messages and files. Earlier messages stay as they are.", "Sobald Sie zustimmen, können nur Sie beide neue Nachrichten und Dateien lesen. Frühere Nachrichten bleiben unverändert.") };
     ("e2ee.card.confirm") => { tr!("Potwierdź", "Confirm", "Bestätigen") };
     ("e2ee.card.later") => { tr!("Nie teraz", "Not now", "Jetzt nicht") };
@@ -901,6 +909,14 @@ macro_rules! web {
     ("server.overview") => { tr!("Przegląd", "Overview", "Übersicht") };
     ("server.roles") => { tr!("Role", "Roles", "Rollen") };
     ("server.settings") => { tr!("Ustawienia serwera", "Server settings", "Servereinstellungen") };
+    ("session.forbidden") => { tr!("Nie masz do tego dostępu.", "You do not have access to this.", "Sie haben keinen Zugang dazu.") };
+    ("session.invalid") => { tr!("Serwer odrzucił te dane. Popraw je i spróbuj ponownie.", "The server rejected this data. Fix it and try again.", "Der Server hat diese Daten abgelehnt. Reparieren Sie es und versuchen Sie es erneut.") };
+    ("session.malformed") => { tr!("Serwer odesłał odpowiedź, której ten klient nie potrafi odczytać.", "The server returned a response this client could not read.", "Der Server gab eine Antwort zurück, die dieser Client nicht lesen konnte.") };
+    ("session.network") => { tr!("Nie można połączyć się z serwerem. Sprawdź połączenie i spróbuj ponownie.", "Could not connect to the server. Check your connection and try again.", "Die Verbindung zum Server konnte nicht möglich. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.") };
+    ("session.notFound") => { tr!("To już nie jest dostępne.", "This is no longer available.", "Das ist nicht mehr verfügbar.") };
+    ("session.rateLimited") => { tr!("Za dużo prób. Odczekaj chwilę i spróbuj ponownie.", "Too many attempts. Wait a moment and try again.", "Zu viele Versuche. Warten Sie einen Moment und versuchen Sie es noch einmal.") };
+    ("session.server") => { tr!("Serwer nie wykonał tej operacji. Spróbuj ponownie.", "The server could not complete this operation. Try again.", "Der Server konnte diesen Vorgang nicht abschließen. Versuchen Sie es noch einmal.") };
+    ("session.unauthorized") => { tr!("Sesja wygasła. Zaloguj się ponownie, aby kontynuować.", "Your session expired. Sign in again to continue.", "Ihre Sitzung ist abgelaufen. Melden Sie sich erneut an, um weiterzumachen.") };
     ("settings.account.detail") => { tr!("Jak widzą Cię inni: nazwa, zaimki, zdjęcia i opis", "How others see you: name, pronouns, pictures and bio", "Name, Pronomen, Bilder und Profilbeschreibung") };
     ("settings.account.title") => { tr!("Profil", "Profile", "Profil") };
     ("settings.addSound") => { tr!("Dodaj dźwięk", "Add sound", "Sound hinzufügen") };

@@ -3,6 +3,7 @@
 use super::*;
 use accesskit::{Action as Request, Live, Node, Role, Toggled};
 use chat_ops::ActivityLayer;
+use composer::chips::Part;
 
 pub(super) fn fresh_scope() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -611,6 +612,10 @@ impl ChatScene {
                 Send if matches!(self.room().mode, Some(Mode::Edit(..))) => {
                     tr!("Zapisz", "Save", "Speichern")
                 }
+                // Web: the button says what it waits for.
+                Send if self.chips_go() && self.chips.blocked(self.active) => {
+                    web!("composer.waitForAttachments")
+                }
                 Send => web!("composer.send"),
                 Attach => web!("composer.commands.open"),
                 Record => web!("composer.recordVoice"),
@@ -630,6 +635,25 @@ impl ChatScene {
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
                 Confirm => web!("common.remove"),
                 ShowScheduled => web!("scheduled.bar.show"),
+                // Numbered as the conversation's chips are: a file's name
+                // could say more than a reader should hear aloud.
+                Chip(i, part) => {
+                    let n = i + 1;
+                    item = match part {
+                        Part::Remove => tr_fmt!(
+                            "Usuń załącznik {n}",
+                            "Remove attachment {n}",
+                            "Anhang {n} entfernen"
+                        ),
+                        Part::Retry => tr_fmt!(
+                            "Ponów przesyłanie załącznika {n}",
+                            "Retry uploading attachment {n}",
+                            "Hochladen von Anhang {n} wiederholen"
+                        ),
+                    };
+                    about = self.chip_words(i);
+                    &item
+                }
                 _ => continue,
             };
             if under.is_some_and(|column| r.intersection(column) == Some(r)) {

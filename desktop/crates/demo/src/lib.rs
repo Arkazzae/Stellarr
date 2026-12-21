@@ -165,6 +165,8 @@ pub struct ChatScene {
     activity: chat_ops::Activities,
     sheet: chat_ops::sheet::Sheet,
     gifs: gifs::Browser,
+    /// The files waiting over the channels' fields.
+    chips: composer::chips::Chips,
     images: images::Images,
     /// The videos and sound files that play in messages.
     clips: chat_ops::Clips,
@@ -221,6 +223,7 @@ impl ChatScene {
             activity: Default::default(),
             sheet: Default::default(),
             gifs: Default::default(),
+            chips: Default::default(),
             images: Default::default(),
             clips: Default::default(),
             rooms,
@@ -277,6 +280,8 @@ impl ChatScene {
         }
         next.viewport.height = next.viewport.height.saturating_sub(self.typing.height());
         next.viewport.height = next.viewport.height.saturating_sub(self.waiting_reserve());
+        let chips = self.chip_strip_at(next.field, height, self.compact_composer(&next));
+        next.viewport.height = next.viewport.height.saturating_sub(chips.height);
         for room in &mut self.rooms {
             if next.column() != self.geometry.column() {
                 let heights: Vec<_> = room
@@ -352,7 +357,9 @@ impl ChatScene {
 
     /// Apply one input. True requests a redraw even for the final stationary frame.
     pub fn event(&mut self, event: Event, now_ms: u64) -> bool {
-        let redraw = self.handle_event(event, now_ms);
+        // Files held over the window have landed, taken or not.
+        let landed = matches!(event, Event::Drop(_)) && std::mem::take(&mut self.chips.hover);
+        let redraw = self.handle_event(event, now_ms) || landed;
         self.place_activity();
         redraw
     }

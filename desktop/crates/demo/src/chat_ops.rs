@@ -195,6 +195,14 @@ pub(super) struct Tools {
     after_switch: Option<(usize, String)>,
 }
 impl Tools {
+    /// A thread's request, not the channel's.
+    pub(super) fn in_thread(&self) -> bool {
+        self.thread.is_some()
+    }
+    /// The composer's plus menu is what is open: it offers a poll.
+    pub(super) fn plus_menu(&self) -> bool {
+        self.choices.iter().any(|(_, p)| matches!(p, Pick::Poll))
+    }
     pub(super) fn is_open(&self) -> bool {
         !self.choices.is_empty()
     }
@@ -669,7 +677,11 @@ impl ChatScene {
                 return;
             }
             Schedule => {
-                agenda::choose(&mut self.tools, agenda::Step::Message, self.geometry.w);
+                if self.takes_chips() && self.chips_go() {
+                    self.schedule_chips();
+                } else {
+                    agenda::choose(&mut self.tools, agenda::Step::Message, self.geometry.w);
+                }
                 return;
             }
             Event => Op::Agenda(ScheduleRequest::Calendar(Calendar::Compose)),
@@ -698,6 +710,9 @@ impl ChatScene {
         self.action = Some(Action::Chat(self.active, Op::Admin(req)));
     }
     pub fn chat_result(&mut self, i: usize, result: ResultView) {
+        if self.chip_result(&result) {
+            return;
+        }
         // A player's file, for whichever player asked, beside any dialog.
         if let ResultView::Media(fetched) = result {
             self.clip_result(fetched);
@@ -758,6 +773,9 @@ impl ChatScene {
             return;
         }
         self.tools.transferring = false;
+        if self.chips.scheduling() {
+            self.chips_scheduled(&result);
+        }
         if matches!(result, ResultView::Posting) {
             self.tools.title = tr!(
                 "Potwierdzanie wiadomości…",
@@ -788,7 +806,12 @@ impl ChatScene {
             return;
         }
         match result {
-            ResultView::Suggested(..) | ResultView::Posting | ResultView::Theme(_) => {
+            ResultView::Suggested(..)
+            | ResultView::Posting
+            | ResultView::Theme(_)
+            | ResultView::ChipProgress { .. }
+            | ResultView::ChipReady { .. }
+            | ResultView::ChipFailed { .. } => {
                 unreachable!()
             }
             ResultView::Integration(card) => self.integration_answer(*card),
@@ -1156,8 +1179,19 @@ impl ChatScene {
                 }
                 return;
             }
+            Pick::Agenda(step)
+                if matches!(*step, agenda::Step::Message)
+                    && self.tools.thread.is_none()
+                    && self.takes_chips()
+                    && self.chips_go() =>
+            {
+                self.schedule_chips();
+                return;
+            }
             Pick::Agenda(step) => {
-                if let agenda::Step::Files(target) | agenda::Step::Upload(target, ..) = &*step
+                if let agenda::Step::Files(target)
+                | agenda::Step::Upload(target, ..)
+                | agenda::Step::Attached(target, ..) = &*step
                     && *target != self.active
                 {
                     self.tools.error = tr!(
@@ -1170,6 +1204,10 @@ impl ChatScene {
                 }
                 let new_thread_schedule =
                     self.tools.thread.is_some() && matches!(*step, agenda::Step::Message);
+                let chips = match &*step {
+                    agenda::Step::Attached(room, chips, _) => Some((*room, chips.clone())),
+                    _ => None,
+                };
                 let Some(op) = agenda::choose(&mut self.tools, *step, self.geometry.w) else {
                     if new_thread_schedule {
                         let text = self.thread_caption().to_owned();
@@ -1179,6 +1217,13 @@ impl ChatScene {
                     }
                     return;
                 };
+                // The chips stay until the server keeps the message.
+                if let (Some((room, chips)), Op::Agenda(agenda_request)) = (chips, &op)
+                    && let stellarr_client::chat_ops::agenda::Request::Attached(_, text, _) =
+                        agenda_request
+                {
+                    self.chips.schedule(room, chips, text.clone());
+                }
                 op
             }
             Pick::Import(step) => {
@@ -1894,15 +1939,21 @@ mod tests {
             }
         }
     }
+    /// The file sheet a thread's files still use, opened on one file.
+    fn file_sheet(scene: &mut ChatScene) {
+        scene.tools.files.push("file.png".into());
+        scene.file_list();
+    }
     #[test]
-    fn drop_requires_confirmation_and_preserves_retry_id() {
+    fn file_sheet_requires_confirmation_and_preserves_retry_id() {
         let mut scene = scene();
         scene.open_attach();
+        // A channel's file waits as a chip; nothing goes before Send.
         scene.event(Event::Drop("file.png".into()), 0);
-        assert!(scene.take_action().is_none());
+        assert!(scene.take_action().is_none() && scene.chips.any(0));
         scene.event(Event::Key(Key::Escape), 0);
         assert!(scene.take_action().is_none());
-        scene.event(Event::Drop("file.png".into()), 0);
+        file_sheet(&mut scene);
         scene.event(Event::Text("opis".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         let first = scene.take_action();
@@ -1915,7 +1966,7 @@ mod tests {
     fn transfer_cancels_only_before_message_post() {
         let mut scene = scene();
         for click in [false, true] {
-            scene.event(Event::Drop("file.png".into()), 0);
+            file_sheet(&mut scene);
             scene.event(Event::Key(Key::Enter), 0);
             let _ = scene.take_action();
             if click {
@@ -1934,7 +1985,7 @@ mod tests {
             scene.chat_result(0, ResultView::Cancelled);
             assert!(!scene.tools.is_open());
         }
-        scene.event(Event::Drop("file.png".into()), 0);
+        file_sheet(&mut scene);
         scene.event(Event::Key(Key::Enter), 0);
         let _ = scene.take_action();
         scene.chat_result(0, ResultView::Posting);

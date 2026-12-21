@@ -1,0 +1,92 @@
+//! How files reach the channel's chips besides the picker: held over the
+//! window, where the web's drop overlay names the channel, and pasted into a
+//! field that takes files.
+use super::*;
+use stellarr_client::chat_ops::uploads::Source;
+
+impl ChatScene {
+    /// Files are held over the window, or not any more. True when the
+    /// overlay changes.
+    pub fn drop_hover(&mut self, over: bool) -> bool {
+        let over = over && self.chips_take_drop();
+        let changed = self.chips.hover != over;
+        self.chips.hover = over;
+        changed
+    }
+    /// Whether a file dropped now joins the channel's chips: the field is
+    /// there, and nothing but the plus menu lies over it.
+    pub(crate) fn chips_take_drop(&self) -> bool {
+        self.takes_chips()
+            && !self.tools.in_thread()
+            && (!self.tools.is_open() || self.tools.plus_menu())
+    }
+    /// A picture pasted into the channel's field joins its chips as
+    /// `image.png`, the name a browser gives a pasted picture. The app
+    /// cannot read pictures off the clipboard yet.
+    pub fn paste_picture(&mut self, png: Vec<u8>) -> bool {
+        if self.social.open || self.panel.reading() || !self.pastes_files() {
+            return false;
+        }
+        self.add_chip(Source::Bytes {
+            name: "image.png".into(),
+            data: png.into(),
+        });
+        true
+    }
+    /// Whether a paste now goes to a field that takes files: the channel's,
+    /// the thread's or the conversation's, with the keyboard in it. Files
+    /// pasted anywhere else are left on the clipboard, and its text pastes.
+    pub fn pastes_files(&self) -> bool {
+        if self.social.open {
+            return self.dm_pastes();
+        }
+        if self.panel.reading() {
+            return self.thread_editor().is_some() && !self.tools.is_open();
+        }
+        self.takes_chips()
+            && self.focus.focused == Some(Control::Input)
+            && !self.tools.is_open()
+            && !self.emoji.is_open()
+            && !self.gifs.open()
+    }
+    /// Web `DropOverlay`: a veil over the window and a card naming the
+    /// channel the files will join, with the server's limits under it.
+    pub(crate) fn paint_drop_overlay(&self, s: &mut Surface) {
+        if !self.chips.hover || !self.chips_take_drop() {
+            return;
+        }
+        let g = &self.geometry;
+        s.fill(Rect::new(0, 0, g.w, g.h), Color::rgba(0, 0, 0, 150));
+        let title = tr_fmt!(
+            "Upuść, aby dodać do #{}",
+            "Drop to add to #{}",
+            "Hier ablegen, um die Dateien zu #{} hinzuzufügen",
+            self.channel(self.active)
+        );
+        let limits = web!("drop.limits");
+        // `.drop-card`: 40 px above and below, 64 px at the sides.
+        let room = g.w.saturating_sub(48);
+        let text = width(&title, 16)
+            .max(width(limits, 13))
+            .min(room.saturating_sub(128));
+        let card = Rect::new(0, 0, text + 128, 40 + 36 + 12 + 22 + 18 + 40);
+        let card = Rect::new(
+            (g.w as i32 - card.width as i32) / 2,
+            (g.h as i32 - card.height as i32) / 2,
+            card.width,
+            card.height,
+        );
+        s.rounded(card, 16, ROOM);
+        s.border(card, 16, 2, self.role_tint(8, 110));
+        let mid = card.x + card.width as i32 / 2;
+        let mut y = card.y + 40;
+        icon(s, "dropTray", mid - 18, y, 36, LILAC);
+        y += 36 + 12;
+        let left = card.x + 64;
+        let right = card.x + card.width as i32 - 64;
+        let centred = |w: u32| (mid - w as i32 / 2).max(left);
+        crate::room_header::elide(s, centred(width(&title, 16)), y, right, &title, 16, INK);
+        y += 22;
+        crate::room_header::elide(s, centred(width(limits, 13)), y, right, limits, 13, DIM);
+    }
+}
