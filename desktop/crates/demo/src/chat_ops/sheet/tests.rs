@@ -1119,3 +1119,12 @@ fn exceptions_editor_survives_a_failed_save_without_role_access() {
     assert_eq!(s.sheet.role, Some(Some("r-mod".into())));
     assert!(s.sheet.dirty() && !s.sheet.error.is_empty());
 }
+
+#[test]
+fn the_sheet_covers_a_running_activity() {
+    use crate::chat_ops::activities::Mode;
+    let mut s = scene(1280, 800, ADMIN, "me");
+    assert!(!s.activity_covered(Mode::Room));
+    assert!(s.open_server_settings(Pane::Overview));
+    assert!(s.activity_covered(Mode::Room) && s.activity_covered(Mode::Window));
+}

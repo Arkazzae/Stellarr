@@ -509,6 +509,7 @@ impl ChatScene {
         mode != Mode::Full
             && (self.tools.is_open()
                 || self.appearance.open
+                || self.sheet.open
                 || self.gifs.open()
                 || self.emoji.is_open()
                 || self.shell.card.is_some()
