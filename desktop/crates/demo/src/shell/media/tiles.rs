@@ -5,10 +5,12 @@
 //! inside takes the stage with the people in one row under it; only a live
 //! screen takes the stage from it. The keyboard and screen readers are in
 //! `access`.
-use super::stage::{Button, fit};
+use super::stage::{Button, fit, fit_face};
 use super::*;
+use crate::view::label_face;
 use stellarr_client::voice::{Controller, Member, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 const GAP: f32 = 12.;
 const STRIP_GAP: f32 = 10.;
@@ -28,6 +30,17 @@ const VEIL: Color = Color::rgba(9, 9, 11, 191);
 const VEIL_HOT: Color = Color::rgba(9, 9, 11, 232);
 const ON_VEIL: Color = rgb(244, 244, 245);
 const ON_VEIL_DIM: Color = rgb(161, 161, 170);
+/// `.st-chip` and `.tile .t-name` on their veils, and `.st-action`.
+fn chip_face() -> Face {
+    Face::new(12, 550)
+}
+fn action_face() -> Face {
+    Face::new(12, 600)
+}
+/// `.live-badge`: 10 px at 650, spaced 0.02 em.
+fn live_face() -> Face {
+    Face::new(10, 650).tracking(20)
+}
 const LIVE: Color = rgb(214, 48, 64);
 /// The volume over a watched screen: its mark, a 96 px track, the level.
 const VOLUME_W: u32 = 10 + 15 + 7 + 96 + 7 + 36 + 10;
@@ -183,7 +196,7 @@ pub(super) fn note_area(r: Rect, focus: bool) -> Rect {
 /// button centred together in `r` as the web's column; under the icon
 /// alone when small. None when it does not fit.
 pub(super) fn show_preview_button(r: Rect, small: bool) -> Option<Rect> {
-    let w = width(web!("share.showPreview"), 12) + 24;
+    let w = action_face().width(web!("share.showPreview")) + 24;
     let column: i32 = if small {
         16 + 10 + 30
     } else {
@@ -234,7 +247,7 @@ pub(super) fn on_tiles(c: Control) -> bool {
 }
 
 fn chip(text: &str) -> u32 {
-    10 + 15 + 7 + width(text, 12) + 10
+    10 + 15 + 7 + chip_face().width(text) + 10
 }
 
 /// Who the hidden strip's handle shows: who speaks, else who is there.
@@ -731,13 +744,13 @@ impl ChatScene {
             let y = b.y + (b.height as i32 - 14) / 2;
             icon(s, glyph, b.x + 10, y, 14, ON_VEIL_DIM);
             let end = b.x + chip(title) as i32 - 8;
-            label(
+            label_face(
                 s,
                 b.x + 32,
                 b.y + (b.height as i32 - 16) / 2,
                 end,
                 title,
-                12,
+                chip_face(),
                 ON_VEIL,
             );
             if c == Strip && v.strip_hidden() {
@@ -761,7 +774,8 @@ impl ChatScene {
         s.rounded(Rect::new(b.x, b.y + 2, b.width, b.height), 8, CANVAS);
         s.rounded(b, 8, if hot { LINE } else { OVER });
         let ty = b.y + (b.height as i32 - 16) / 2;
-        label(s, b.x + 12, ty, b.x + b.width as i32 - 12, title, 12, INK);
+        let end = b.x + b.width as i32 - 12;
+        label_face(s, b.x + 12, ty, end, title, action_face(), INK);
         if self.shell.media_focus == Some(SharePreview) {
             s.border(b, 8, 2, LILAC);
         }
@@ -784,15 +798,17 @@ impl ChatScene {
         s.rounded(bar, 2, ON_VEIL_DIM);
         s.rounded(Rect::new(bar.x, bar.y, (knob - bar.x) as u32, 4), 2, BRAND);
         s.rounded(Rect::new(knob - 7, mid - 7, 14, 14), 7, ON_VEIL);
+        // `.st-volume output`: 11 px with tabular figures, at the chip's 550.
+        let face = Face::new(11, 550).tabular();
         let text = format!("{level}%");
         let end = b.x + b.width as i32 - 10;
-        label(
+        label_face(
             s,
-            end - width(&text, 11) as i32,
+            end - face.width(&text) as i32,
             b.y + 9,
             end,
             &text,
-            11,
+            face,
             ON_VEIL,
         );
         if self.shell.media_focus == Some(ShareVolume) {
@@ -911,9 +927,19 @@ impl ChatScene {
         let side: i32 = if r.height >= 80 { 24 } else { 18 };
         let top = r.y + (r.height as i32 - side - 6 - 16) / 2;
         icon(s, "apps", x - side / 2, top, side as u32, LILAC);
-        let text = fit(&a.name, 12, r.width.saturating_sub(16));
-        let tx = x - width(&text, 12) as i32 / 2;
-        label(s, tx, top + side + 6, r.x + r.width as i32, &text, 12, INK);
+        // A strip tile's `.t-name` without a picture: 12 px at 500.
+        let face = Face::new(12, 500);
+        let text = fit_face(&a.name, face, r.width.saturating_sub(16));
+        let tx = x - face.width(&text) as i32 / 2;
+        label_face(
+            s,
+            tx,
+            top + side + 6,
+            r.x + r.width as i32,
+            &text,
+            face,
+            INK,
+        );
         s.border(r, 10, 1, LINE);
     }
 
@@ -969,13 +995,15 @@ impl ChatScene {
             let x = r.x + (r.width as i32 - side as i32) / 2;
             crate::view::avatar(self, s, x, top, side, &t.user, None);
             if named {
-                let text = fit(name, 13, r.width.saturating_sub(16 + marks));
-                let line = width(&text, 13) + marks;
+                // `.t-name` without a picture: 13 px at 500, 12 in a strip.
+                let face = Face::new(if look == Look::Strip { 12 } else { 13 }, 500);
+                let text = fit_face(name, face, r.width.saturating_sub(16 + marks));
+                let line = face.width(&text) + marks;
                 let lx = r.x + (r.width as i32 - line as i32) / 2;
                 let ly = top + side as i32 + gap;
                 let color = if muted { BODY } else { INK };
-                let mut mx = lx + width(&text, 13) as i32;
-                label(s, lx, ly, mx, &text, 13, color);
+                let mut mx = lx + face.width(&text) as i32;
+                label_face(s, lx, ly, mx, &text, face, color);
                 mx += 6;
                 if muted {
                     icon(s, "micSlash", mx, ly + 2, 14, RED);
@@ -997,19 +1025,19 @@ impl ChatScene {
                 Look::Strip => 6,
                 _ => 10,
             };
-            let size = 12;
+            let face = chip_face();
             let space = r.width.saturating_sub(2 * inset as u32 + 16 + marks);
-            let text = fit(name, size, space);
+            let text = fit_face(name, face, space);
             let by = r.y + r.height as i32 - inset - 22;
-            let veil = Rect::new(r.x + inset, by, width(&text, size) + 16 + marks, 22);
+            let veil = Rect::new(r.x + inset, by, face.width(&text) + 16 + marks, 22);
             s.rounded(veil, 6, VEIL);
             let mut x = veil.x + 8;
             if muted {
                 icon(s, "micSlash", x, by + 4, 14, RED);
                 x += 20;
             }
-            let after = x + width(&text, size) as i32;
-            label(s, x, by + 3, after, &text, size, ON_VEIL);
+            let after = x + face.width(&text) as i32;
+            label_face(s, x, by + 3, after, &text, face, ON_VEIL);
             if playing {
                 icon(s, "apps", after + 6, by + 4, 14, LILAC);
             }
@@ -1111,9 +1139,11 @@ impl ChatScene {
             }
         } else {
             // "Watch": the whole tile takes the click, the pill only shows it.
+            // `.watch-btn` is 13 px at 600, 12 in the strip.
             let text = web!("share.watch");
             let (ph, size, pad): (i32, u32, u32) = if small { (28, 12, 12) } else { (36, 13, 18) };
-            let pw = width(text, size) + 21 + 2 * pad;
+            let face = Face::new(size, 600);
+            let pw = face.width(text) + 21 + 2 * pad;
             let top = if small { y - ph / 2 } else { y - 4 };
             let pill = Rect::new(x - pw as i32 / 2, top, pw, ph as u32);
             if !small && r.height >= 96 {
@@ -1125,56 +1155,60 @@ impl ChatScene {
                 let left = pill.x + pad as i32;
                 icon(s, "play", left, pill.y + (ph - 13) / 2, 13, ON_BRAND);
                 let ty = pill.y + (ph - size as i32 - 4) / 2;
-                label(s, left + 21, ty, pill.x + pw as i32, text, size, ON_BRAND);
+                label_face(s, left + 21, ty, pill.x + pw as i32, text, face, ON_BRAND);
             } else {
                 icon(s, "play", x - 8, y - 8, 16, LILAC);
             }
         }
         let name = self.tile_name(v, t);
-        let live = width(web!("share.live"), 12) + 10;
+        let live = live_face().width(web!("share.live")) + 10;
         if !focus && r.width >= 90 && r.height >= 40 {
-            // Whose screen, live, in the corner.
+            // Whose screen, live, in the corner: `.st-label` is 12 px at
+            // 550, 11 in the strip.
             let inset = if small { 6 } else { 10 };
-            let size = 12;
+            let face = Face::new(if small { 11 } else { 12 }, 550);
             let badge = if ended { 0 } else { live + 6 };
             let room = r.width.saturating_sub(2 * inset as u32 + 36 + badge);
-            let text = fit(name, size, room);
+            let text = fit_face(name, face, room);
             let by = r.y + r.height as i32 - inset - 20;
-            let veil = Rect::new(r.x + inset, by, 34 + width(&text, size) + badge, 20);
+            let veil = Rect::new(r.x + inset, by, 34 + face.width(&text) + badge, 20);
             s.rounded(veil, 6, VEIL);
             icon(s, "screencast", veil.x + 8, by + 4, 12, ON_VEIL_DIM);
             let tx = veil.x + 26;
-            let bx = tx + width(&text, size) as i32 + 6;
+            let bx = tx + face.width(&text) as i32 + 6;
             let color = if ended { ON_VEIL_DIM } else { ON_VEIL };
-            label(s, tx, by + 2, bx, &text, size, color);
+            label_face(s, tx, by + 2, bx, &text, face, color);
             if !ended {
                 s.rounded(Rect::new(bx, by + 2, live, 16), 4, LIVE);
-                label(
+                let end = bx + live as i32;
+                label_face(
                     s,
                     bx + 5,
                     by + 2,
-                    bx + live as i32,
+                    end,
                     web!("share.live"),
-                    12,
+                    live_face(),
                     WHITE,
                 );
             }
         } else if focus && chrome && !ended {
             // With the stage, the chip that names the picture joins its controls.
-            let text = fit(name, 12, r.width.saturating_sub(140 + live));
-            let c = Rect::new(r.x + 12, r.y + 12, 38 + width(&text, 12) + live + 10, 32);
+            let face = chip_face();
+            let text = fit_face(name, face, r.width.saturating_sub(140 + live));
+            let c = Rect::new(r.x + 12, r.y + 12, 38 + face.width(&text) + live + 10, 32);
             s.rounded(c, 8, VEIL);
             icon(s, "screencast", c.x + 10, c.y + 9, 14, ON_VEIL_DIM);
-            let bx = c.x + 38 + width(&text, 12) as i32;
-            label(s, c.x + 31, c.y + 8, bx, &text, 12, ON_VEIL);
+            let bx = c.x + 38 + face.width(&text) as i32;
+            label_face(s, c.x + 31, c.y + 8, bx, &text, face, ON_VEIL);
             s.rounded(Rect::new(bx, c.y + 8, live, 16), 4, LIVE);
-            label(
+            let end = bx + live as i32;
+            label_face(
                 s,
                 bx + 5,
                 c.y + 8,
-                bx + live as i32,
+                end,
                 web!("share.live"),
-                12,
+                live_face(),
                 WHITE,
             );
             if watched && !me && !v.sounding(t) {
@@ -1185,15 +1219,8 @@ impl ChatScene {
                 icon(s, "volumeCross", ix, c.y + 9, 14, ON_VEIL_DIM);
                 if words {
                     let end = c.x + c.width as i32 - 8;
-                    label(
-                        s,
-                        c.x + 32,
-                        c.y + 8,
-                        end,
-                        web!("share.noAudio"),
-                        12,
-                        ON_VEIL,
-                    );
+                    let text = web!("share.noAudio");
+                    label_face(s, c.x + 32, c.y + 8, end, text, chip_face(), ON_VEIL);
                 }
             }
         }

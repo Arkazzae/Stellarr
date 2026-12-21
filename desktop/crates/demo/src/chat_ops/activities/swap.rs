@@ -1,7 +1,9 @@
 //! The host's question before swapping the channel's activity for another,
 //! as the web client asks it: what ends for whom, and who is inside.
 use super::picker::Target;
+use super::window::{confirm_button, confirm_title};
 use super::*;
+use stellarr_ui::text::Face;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Choice {
@@ -92,13 +94,16 @@ impl ChatScene {
         } else {
             tr_fmt!("W środku {}", "Inside: {}", "Dabei: {}", listed(&others))
         };
-        let lines = |text: &str, size| -> Vec<String> {
-            wrap(text, size, w.saturating_sub(40))
+        let lines = |text: &str, face: Face| -> Vec<String> {
+            face.wrap(text, w.saturating_sub(40))
                 .filter(|l| !l.is_empty())
                 .map(str::to_owned)
                 .collect()
         };
-        let (title, detail) = (lines(&title, 16), lines(&detail, 13));
+        let (title, detail) = (
+            lines(&title, confirm_title()),
+            lines(&detail, Face::regular(13)),
+        );
         let h =
             20 + title.len() as u32 * 22 + 8 + detail.len() as u32 * 19 + 16 + 56 + 20 + 36 + 20;
         let rect = Rect::new(
@@ -109,8 +114,8 @@ impl ChatScene {
         );
         let sy = rect.y + 20 + title.len() as i32 * 22 + 8 + detail.len() as i32 * 19 + 16;
         let subject = Rect::new(rect.x + 20, sy, w.saturating_sub(40), 56);
-        let sw = width(web!("activities.swap"), 13) + 28;
-        let cw = width(web!("common.cancel"), 13) + 28;
+        let sw = confirm_button().width(web!("activities.swap")) + 28;
+        let cw = confirm_button().width(web!("common.cancel")) + 28;
         let by = rect.y + h as i32 - 20 - 36;
         let confirm = Rect::new(rect.x + w as i32 - 20 - sw as i32, by, sw, 36);
         let cancel = Rect::new(confirm.x - 8 - cw as i32, by, cw, 36);
@@ -206,7 +211,7 @@ impl ChatScene {
         s.border(r, 14, 1, LINE);
         let mut y = r.y + 20;
         for line in &card.title {
-            draw(s, r.x + 20, y, line, 16, INK);
+            confirm_title().draw(s, r.x + 20, y, line, INK);
             y += 22;
         }
         y += 8;
@@ -219,21 +224,25 @@ impl ChatScene {
         s.border(b, 10, 1, LINE);
         self.activity_mark(s, &card.install, &card.name, b.x + 12, b.y + 12, 32);
         let end = b.x + b.width as i32 - 12;
-        view::label(s, b.x + 56, b.y + 10, end, &card.name, 14, INK);
-        view::label(s, b.x + 56, b.y + 30, end, &card.inside, 12, DIM);
+        // ConfirmDialog's `.text b` is 14 px at 600, its `.detail` 13.
+        view::label_face(
+            s,
+            b.x + 56,
+            b.y + 10,
+            end,
+            &card.name,
+            Face::new(14, 600),
+            INK,
+        );
+        view::label(s, b.x + 56, b.y + 30, end, &card.inside, 13, DIM);
         s.rounded(
             card.cancel,
             10,
             if hover(card.cancel) { SOFT } else { OVER },
         );
-        draw(
-            s,
-            card.cancel.x + 14,
-            card.cancel.y + 10,
-            web!("common.cancel"),
-            13,
-            INK,
-        );
+        let button = confirm_button();
+        let cancel = web!("common.cancel");
+        button.draw(s, card.cancel.x + 14, card.cancel.y + 9, cancel, INK);
         s.rounded(
             card.confirm,
             10,
@@ -243,14 +252,8 @@ impl ChatScene {
                 BRAND
             },
         );
-        draw(
-            s,
-            card.confirm.x + 14,
-            card.confirm.y + 10,
-            web!("activities.swap"),
-            13,
-            ON_BRAND,
-        );
+        let swap = web!("activities.swap");
+        button.draw(s, card.confirm.x + 14, card.confirm.y + 9, swap, ON_BRAND);
         for (c, b) in [
             (Choice::Cancel, card.cancel),
             (Choice::Confirm, card.confirm),

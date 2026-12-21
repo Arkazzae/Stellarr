@@ -8,10 +8,18 @@ use stellarr_client::voice::{
     problem::{Kind, Problem},
 };
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 36);
 const DANGER_LINE: Color = rgb(196, 64, 76);
 const EDGE: Color = rgb(18, 18, 21);
+/// `.error-notice-copy strong` and `.error-notice-action`.
+fn title_face() -> Face {
+    Face::new(13, 600)
+}
+fn action_face() -> Face {
+    Face::new(12, 550)
+}
 
 /// A way out of a problem: one of the notice's buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,7 +178,7 @@ impl ChatScene {
             .filter(|f| *f != Fix::Close)
             .map(|f| {
                 let text = f.label(p, copied);
-                (f, text, width(text, 12) as i32 + 20)
+                (f, text, action_face().width(text) as i32 + 20)
             })
             .collect();
         let close = 24;
@@ -179,8 +187,12 @@ impl ChatScene {
         let beside: i32 = actions.iter().map(|a| a.2 + 6).sum();
         let side = !actions.is_empty() && end - left - beside >= 180;
         let span = ((if side { end - beside } else { end }) - left).max(40) as u32;
-        let lines_of = |text: &str| wrap(text, 13, span).map(str::to_owned).collect::<Vec<_>>();
-        let (title, lines) = (lines_of(title(p.kind)), lines_of(message(p)));
+        let lines_of =
+            |text: &str, face: Face| face.wrap(text, span).map(str::to_owned).collect::<Vec<_>>();
+        let (title, lines) = (
+            lines_of(title(p.kind), title_face()),
+            lines_of(message(p), Face::regular(13)),
+        );
         let text_h = title.len() as i32 * 18 + 2 + lines.len() as i32 * 20;
         let row = text_h.max(32).max(if side { tall } else { 0 });
         let mut buttons = vec![];
@@ -235,7 +247,7 @@ impl ChatScene {
         let (x, mut y) = n.copy;
         let end = n.card.x + n.card.width as i32 - 12;
         for line in &n.title {
-            label(s, x, y, end, line, 13, RED);
+            crate::view::label_face(s, x, y, end, line, title_face(), RED);
             y += 18;
         }
         y += 2;
@@ -255,15 +267,16 @@ impl ChatScene {
                 s.rounded(Rect::new(b.x, b.y + 2, b.width, b.height), 6, EDGE);
                 s.rounded(*b, 6, if hot { ROOM } else { OVER });
                 s.border(*b, 6, 1, if i == 0 { DANGER_LINE } else { LINE });
-                let tw = width(text, 12) as i32;
-                let text = super::dock::ellipsize(text, 12, b.width.saturating_sub(20));
-                label(
+                let face = action_face();
+                let tw = face.width(text) as i32;
+                let text = super::dock::ellipsize_face(text, face, b.width.saturating_sub(20));
+                crate::view::label_face(
                     s,
                     b.x + ((b.width as i32 - tw) / 2).max(10),
                     b.y + (b.height as i32 - 16) / 2,
                     b.x + b.width as i32 - 8,
                     &text,
-                    12,
+                    face,
                     if i == 0 || hot { INK } else { BODY },
                 );
             }

@@ -4,11 +4,12 @@
 //! lasted, or their camera instead of the face. You are the small tile in
 //! the corner. A shared screen takes the middle and the other person moves
 //! to a small tile above yours.
-use super::stage::fit;
+use super::stage::{fit, fit_face};
 use super::tiles::StageLayout;
 use super::*;
 use stellarr_client::voice::{Controller, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 /// Narrower than this, the corner moves to the top and shrinks.
 const NARROW: u32 = 768;
@@ -215,9 +216,12 @@ impl ChatScene {
             );
         }
         if !meta.is_empty() {
-            let meta = fit(&meta, 14, r.width.saturating_sub(16));
-            let mx = x - width(&meta, 14) as i32 / 2;
-            label(s, mx, ny + 32, r.x + r.width as i32, &meta, 14, DIM);
+            // `.dm-call-meta`: 13 px with tabular figures.
+            let face = Face::regular(13).tabular();
+            let meta = fit_face(&meta, face, r.width.saturating_sub(16));
+            let mx = x - face.width(&meta) as i32 / 2;
+            let end = r.x + r.width as i32;
+            crate::view::label_face(s, mx, ny + 32, end, &meta, face, DIM);
         }
         if held {
             // Under the name, as the web's note in the face.

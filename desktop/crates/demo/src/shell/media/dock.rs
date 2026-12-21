@@ -8,6 +8,7 @@ use super::menus::Menu;
 use super::*;
 use stellarr_client::voice::{Controller, Quality};
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 /// One control of the dock or the call's bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,13 +97,17 @@ pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
 
 /// The text cut to `space` with an ellipsis, or nothing when not even that fits.
 pub(crate) fn ellipsize(text: &str, size: u32, space: u32) -> String {
-    if width(text, size) <= space {
+    ellipsize_face(text, Face::regular(size), space)
+}
+/// `ellipsize` measured in another weight.
+pub(crate) fn ellipsize_face(text: &str, face: Face, space: u32) -> String {
+    if face.width(text) <= space {
         return text.into();
     }
     let mut out = String::new();
     for c in text.chars() {
         out.push(c);
-        if width(&out, size) + width("…", size) > space {
+        if face.width(&out) + face.width("…") > space {
             out.pop();
             break;
         }
@@ -459,11 +464,13 @@ impl ChatScene {
             cx += 16;
         }
         if others.len() > 3 {
+            // `.ds-more`: 10 px at 650 with tabular figures.
+            let face = Face::new(10, 650).tabular();
             let more = format!("+{}", others.len() - 3);
-            let w = (width(&more, 11) + 10).max(22);
+            let w = (face.width(&more) + 10).max(22);
             s.rounded(Rect::new(cx - 2, y - 2, w + 4, 26), 13, PANEL);
             s.rounded(Rect::new(cx, y, w, 22), 11, SOFT);
-            label(s, cx + 5, y + 4, cx + w as i32, &more, 11, INK);
+            crate::view::label_face(s, cx + 5, y + 4, cx + w as i32, &more, face, INK);
             cx += w as i32 - 6;
         }
         cx + 14
@@ -513,11 +520,15 @@ impl ChatScene {
                 None => (clock(self.shell.clock.seconds), DIM),
             },
         };
-        let tw = width(&words, 12) as i32;
+        // `.ds-time` is 12 px with tabular figures, 550 in the accent tone;
+        // `.ds-name` is 13.5 px at 600.
+        let time = Face::new(12, if color == LILAC { 550 } else { 400 }).tabular();
+        let title = Face::new(13, 600);
+        let tw = time.width(&words) as i32;
         let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
-        let name = ellipsize(name, 13, (end - tw - 8 - x).max(0) as u32);
-        label(s, x, mid - 9, end - tw - 8, &name, 13, INK);
-        label(s, end - tw, mid - 8, end, &words, 12, color);
+        let name = ellipsize_face(name, title, (end - tw - 8 - x).max(0) as u32);
+        crate::view::label_face(s, x, mid - 9, end - tw - 8, &name, title, INK);
+        crate::view::label_face(s, end - tw, mid - 8, end, &words, time, color);
         if live {
             icon(s, "arrowRight", end + 6, mid - 7, 14, LILAC);
         }

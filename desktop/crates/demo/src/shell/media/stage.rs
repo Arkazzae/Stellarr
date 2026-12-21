@@ -2,21 +2,26 @@ use super::tiles::StageLayout;
 use super::*;
 use stellarr_client::voice::Controller;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 pub(super) type Button = (Control, Rect, &'static str);
 
 pub(super) fn fit(text: &str, size: u32, space: u32) -> String {
-    if width(text, size) <= space {
+    fit_face(text, Face::regular(size), space)
+}
+/// `fit` measured in another weight.
+pub(super) fn fit_face(text: &str, face: Face, space: u32) -> String {
+    if face.width(text) <= space {
         return text.into();
     }
-    if space < width("…", size) {
+    if space < face.width("…") {
         return String::new();
     }
     let mut result = String::new();
     for c in text.chars() {
         result.push(c);
         result.push('…');
-        let too_wide = width(&result, size) > space;
+        let too_wide = face.width(&result) > space;
         result.pop();
         if too_wide {
             result.pop();
@@ -171,8 +176,10 @@ impl ChatScene {
             18,
             MINT,
         );
-        let title = fit(&title, 16, (right - r.x - 44).max(0) as u32);
-        label(s, r.x + 40, r.y + 11, right - 4, &title, 16, INK);
+        // `.room-header h2`: 16 px at 550.
+        let face = Face::new(16, 550);
+        let title = fit_face(&title, face, (right - r.x - 44).max(0) as u32);
+        crate::view::label_face(s, r.x + 40, r.y + 11, right - 4, &title, face, INK);
         self.paint_tiles(s, v, &layout, &buttons);
         let mut hint = if v.preview_only() {
             tr!(

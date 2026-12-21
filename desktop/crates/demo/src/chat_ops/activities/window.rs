@@ -5,7 +5,7 @@
 use super::*;
 use stellarr_client::chat_ops::activities::dock;
 use stellarr_client::voice::Controller;
-use stellarr_ui::text::line_count;
+use stellarr_ui::text::{Face, line_count};
 
 const MIN: (u32, u32) = (360, 260);
 const STEP: i32 = 24;
@@ -105,6 +105,21 @@ fn dock_detail(w: u32) -> Vec<&'static str> {
     .filter(|l| !l.is_empty())
     .collect()
 }
+/// ConfirmDialog's `.body h2` is 20 px at 700; the card's 22 px lines keep
+/// it at 16 for now. Its buttons are 14 px at 550.
+pub(super) fn confirm_title() -> Face {
+    Face::new(16, 700)
+}
+pub(super) fn confirm_button() -> Face {
+    Face::new(14, 550)
+}
+/// `.act-id-text b` at 14/600 and `.act-leave-btn` at 13/600.
+pub(super) fn id_face() -> Face {
+    Face::new(14, 600)
+}
+pub(super) fn leave_face() -> Face {
+    Face::new(13, 600)
+}
 pub(super) fn leave_label(s: &Session) -> &'static str {
     if s.voice() {
         web!("activities.leaveShort")
@@ -194,7 +209,7 @@ impl ChatScene {
                 let lw = if narrow {
                     40
                 } else {
-                    14 + 16 + 7 + width(leave_label(s), 13) + if host { 10 } else { 14 }
+                    14 + 16 + 7 + leave_face().width(leave_label(s)) + if host { 10 } else { 14 }
                 };
                 right -= lw as i32;
                 targets.push((Target::Leave, Rect::new(right, foot.y + 15, lw, 44)));
@@ -220,7 +235,9 @@ impl ChatScene {
                 let left = foot.x + pad;
                 let line = Self::identity_line(s);
                 let text_w =
-                    width(&s.handle.title, 14).max(if narrow { 0 } else { width(&line, 12) });
+                    id_face()
+                        .width(&s.handle.title)
+                        .max(if narrow { 0 } else { width(&line, 12) });
                 let room = (right - 8 - tools_w - left).clamp(0, 360) as u32;
                 let id_w = (7 + 34 + 10 + text_w + 12).min(room);
                 let identity = Rect::new(left, foot.y + 12, id_w, 50);
@@ -485,13 +502,16 @@ impl ChatScene {
                 s.channel
             )
         };
-        let lines = |text: &str, size| -> Vec<String> {
-            wrap(text, size, w.saturating_sub(40))
+        let lines = |text: &str, face: Face| -> Vec<String> {
+            face.wrap(text, w.saturating_sub(40))
                 .filter(|l| !l.is_empty())
                 .map(str::to_owned)
                 .collect()
         };
-        let (title, detail) = (lines(&title, 16), lines(&detail, 13));
+        let (title, detail) = (
+            lines(&title, confirm_title()),
+            lines(&detail, Face::regular(13)),
+        );
         let h = 20 + title.len() as u32 * 22 + 8 + detail.len() as u32 * 19 + 20 + 36 + 20;
         let r = Rect::new(
             (g.w.saturating_sub(w) / 2) as i32,
@@ -504,8 +524,8 @@ impl ChatScene {
         } else {
             web!("activities.end")
         };
-        let ew = width(end, 13) + 28;
-        let cw = width(web!("common.cancel"), 13) + 28;
+        let ew = confirm_button().width(end) + 28;
+        let cw = confirm_button().width(web!("common.cancel")) + 28;
         let by = r.y + h as i32 - 20 - 36;
         let confirm = Rect::new(r.x + w as i32 - 20 - ew as i32, by, ew, 36);
         let cancel = Rect::new(confirm.x - 8 - cw as i32, by, cw, 36);
@@ -1061,13 +1081,14 @@ impl ChatScene {
             } else {
                 end
             };
-            view::label(
+            // `.act-window-title`: 14 px at 600.
+            view::label_face(
                 s,
                 bar.x + 40,
                 bar.y + 11,
                 end,
                 &session.handle.title,
-                14,
+                Face::new(14, 600),
                 INK,
             );
             if giphy {
@@ -1247,22 +1268,18 @@ impl ChatScene {
         s.rounded(r, 12, OVER);
         s.border(r, 12, 1, LINE);
         let end = r.x + r.width as i32 - 12;
+        // `.qm-head b`: 13 px at 600.
         let title = web!("activities.settings");
-        view::label(s, r.x + 12, r.y + 12, end, title, 14, INK);
+        view::label_face(s, r.x + 12, r.y + 12, end, title, Face::new(13, 600), INK);
         let detail = web!("activities.settingsDetail");
         view::label(s, r.x + 12, r.y + 32, end, detail, 12, DIM);
-        // A slider with its name and value over it.
+        // A slider with its name and value over it: `.act-field > span` is
+        // 12 px at 600, its `output` 500 with tabular figures.
         let slider =
             |s: &mut Surface, t: Target, track: Rect, name: &str, value: &str, level: u8| {
-                draw(s, r.x + 12, track.y - 22, name, 13, BODY);
-                draw(
-                    s,
-                    end - width(value, 13) as i32,
-                    track.y - 22,
-                    value,
-                    13,
-                    DIM,
-                );
+                Face::new(12, 600).draw(s, r.x + 12, track.y - 22, name, BODY);
+                let face = Face::new(12, 500).tabular();
+                face.draw(s, end - face.width(value) as i32, track.y - 22, value, DIM);
                 let fill = track.width * u32::from(level) / 100;
                 let line = Rect::new(track.x, track.y + 8, track.width, 4);
                 s.rounded(line, 2, FIELD);
@@ -1398,11 +1415,12 @@ impl ChatScene {
             let end = r.x + r.width as i32 - 12;
             // Narrower than a word, the mark is alone.
             let words = end - (r.x + 51) >= 12;
+            let title = &session.handle.title;
             if words && second {
-                view::label(s, r.x + 51, r.y + 8, end, &session.handle.title, 14, INK);
+                view::label_face(s, r.x + 51, r.y + 8, end, title, id_face(), INK);
                 view::label(s, r.x + 51, r.y + 27, end, &line, 12, DIM);
             } else if words {
-                view::label(s, r.x + 51, r.y + 16, end, &session.handle.title, 14, INK);
+                view::label_face(s, r.x + 51, r.y + 16, end, title, id_face(), INK);
             }
         }
         let leave = parts
@@ -1441,7 +1459,7 @@ impl ChatScene {
         }
         icon(s, "signout", leave.x + 14, leave.y + 14, 16, RED);
         if word {
-            draw(s, leave.x + 37, leave.y + 13, leave_label(session), 13, RED);
+            leave_face().draw(s, leave.x + 37, leave.y + 13, leave_label(session), RED);
         }
         if session.focused && session.focus == Some(Target::Leave) {
             s.border(leave, 14, 2, LILAC)
@@ -1517,7 +1535,7 @@ impl ChatScene {
         s.border(r, 14, 1, LINE);
         let mut y = r.y + 20;
         for line in &title {
-            draw(s, r.x + 20, y, line, 16, INK);
+            confirm_title().draw(s, r.x + 20, y, line, INK);
             y += 22;
         }
         y += 8;
@@ -1526,14 +1544,8 @@ impl ChatScene {
             y += 19;
         }
         s.rounded(cancel, 10, if hover(cancel) { SOFT } else { OVER });
-        draw(
-            s,
-            cancel.x + 14,
-            cancel.y + 10,
-            web!("common.cancel"),
-            13,
-            INK,
-        );
+        let button = confirm_button();
+        button.draw(s, cancel.x + 14, cancel.y + 9, web!("common.cancel"), INK);
         s.rounded(
             confirm,
             10,
@@ -1548,7 +1560,7 @@ impl ChatScene {
         } else {
             web!("activities.end")
         };
-        draw(s, confirm.x + 14, confirm.y + 10, end, 13, WHITE);
+        button.draw(s, confirm.x + 14, confirm.y + 9, end, WHITE);
         for (t, b) in [(Target::Cancel, cancel), (Target::Confirm, confirm)] {
             if session.focus == Some(t) {
                 s.border(b, 10, 2, LILAC)

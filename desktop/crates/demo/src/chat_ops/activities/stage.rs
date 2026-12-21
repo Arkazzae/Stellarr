@@ -6,7 +6,9 @@
 //! body the input the stage passes on, at the same place in the window.
 //! Off the call's view the activity runs on out of sight. Leaving the call
 //! leaves its activity, as the web's `ActivitiesProvider` does.
-use super::window::{Parts, Target, keep_call_volume, leave_label, slide, volume_at};
+use super::window::{
+    Parts, Target, id_face, keep_call_volume, leave_face, leave_label, slide, volume_at,
+};
 use super::*;
 use crate::shell::{ActivityBar, SlotInput, SlotKey, StageActivity};
 use stellarr_ui::text::line_count;
@@ -156,7 +158,7 @@ impl ChatScene {
         let mid = row.y + row.height as i32 / 2;
         let host = s.presence.host;
         let lw = if word {
-            14 + 16 + 7 + width(leave_label(s), 13) + if host { 10 } else { 14 }
+            14 + 16 + 7 + leave_face().width(leave_label(s)) + if host { 10 } else { 14 }
         } else {
             40
         };
@@ -180,9 +182,11 @@ impl ChatScene {
         let text = if bar.width <= 400 {
             0
         } else if second {
-            width(&s.handle.title, 14).max(width(&Self::identity_line(s), 12))
+            id_face()
+                .width(&s.handle.title)
+                .max(width(&Self::identity_line(s), 12))
         } else {
-            width(&s.handle.title, 14)
+            id_face().width(&s.handle.title)
         };
         let full = if text == 0 {
             50

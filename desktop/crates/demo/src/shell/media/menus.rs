@@ -4,7 +4,10 @@
 //! settings. On a narrow bar, More holds what the bar leaves out.
 use super::*;
 use stellarr_client::voice::{Controller, Source, profile};
-use stellarr_ui::{icons::draw as icon, text::line_count};
+use stellarr_ui::{
+    icons::draw as icon,
+    text::{Face, line_count},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Menu {
@@ -486,6 +489,15 @@ impl ChatScene {
         s.rounded(p, 12, ROOM);
         s.border(p, 12, 1, LINE);
         let pointer = self.pointer;
+        // `.qm-head b` is 13 px at 600, More's `.vc-mobile-menu-head b` 14.
+        let head = Face::new(
+            if self.shell.pop.menu == Some(Menu::More) {
+                14
+            } else {
+                13
+            },
+            600,
+        );
         let focused = |c: Call| {
             let c = Some(Control::Call(c));
             self.shell.media_focus == c || !self.shell.media_open && self.shell_focus() == c
@@ -498,11 +510,14 @@ impl ChatScene {
                 let end = r.x + r.width as i32;
                 match row {
                     Row::Head(title, summary) => {
-                        label(s, r.x + 8, r.y + 7, end - 8, title, 13, INK);
+                        crate::view::label_face(s, r.x + 8, r.y + 7, end - 8, title, head, INK);
                         let summary = super::dock::ellipsize(summary, 12, r.width - 16);
                         label(s, r.x + 8, r.y + 25, end - 8, &summary, 12, DIM);
                     }
-                    Row::Caption(text) => label(s, r.x + 8, r.y + 8, end - 8, text, 11, DIM),
+                    Row::Caption(text) => {
+                        let face = Face::new(11, 600);
+                        crate::view::label_face(s, r.x + 8, r.y + 8, end - 8, text, face, DIM)
+                    }
                     Row::Hint(text) => {
                         for (i, line) in wrap(text, 12, r.width.saturating_sub(16)).enumerate() {
                             label(s, r.x + 8, r.y + 4 + i as i32 * 16, end - 8, line, 12, DIM);
@@ -521,13 +536,14 @@ impl ChatScene {
                             BODY
                         };
                         let detail_w = width(detail, 11);
-                        label(
+                        // `.qm-label` takes 550 on the choice in force.
+                        crate::view::label_face(
                             s,
                             r.x + 8,
                             mid(17),
                             end - 34 - detail_w as i32,
                             text,
-                            13,
+                            Face::new(13, if *on { 550 } else { 400 }),
                             ink,
                         );
                         label(
@@ -568,8 +584,9 @@ impl ChatScene {
                         s.rounded(r, 10, if hot || *on { LINE } else { FIELD });
                         let ink = if *on { LILAC } else { INK };
                         icon(s, glyph, r.x + 12, mid(18), 18, ink);
-                        let text = super::dock::ellipsize(text, 13, r.width.saturating_sub(48));
-                        label(s, r.x + 40, mid(17), end - 8, &text, 13, ink);
+                        // `.vc-mobile-action` is 12 px.
+                        let text = super::dock::ellipsize(text, 12, r.width.saturating_sub(48));
+                        label(s, r.x + 40, mid(16), end - 8, &text, 12, ink);
                         if focused(Call::More(*id)) {
                             s.border(r, 10, 1, LILAC);
                         }
