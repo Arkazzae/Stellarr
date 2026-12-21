@@ -42,7 +42,7 @@ Managers can add a file by dropping it into the upload dialog, specifying the na
 
 ## Channel voice messages
 
-Outside a call, open the microphone button with an empty channel draft. Choose **Włącz mikrofon i nagraj** to begin. Stop within ten minutes, review the clip locally and choose **Wyślij do #…** to upload it. Escape or focus loss cancels an active recording. The recorder encodes mono Ogg Opus in memory.
+Outside a call, open the microphone button with an empty channel draft. The button stays visible but inactive while the draft has text. Choose **Włącz mikrofon i nagraj** to begin. Stop within ten minutes, review the clip locally and choose **Wyślij do #…** to upload it. Escape or focus loss cancels an active recording. The recorder encodes mono Ogg Opus in memory.
 
 Select a voice message to download and play it through the chosen output. Playback supports Ogg Opus and single-track WebM Opus with unlaced blocks, including Chromium MediaRecorder output. It does not need FFmpeg. The limits are 16 MiB and ten minutes. Recording in direct messages, simultaneous playback during calls, seeking and other codecs are unavailable.
 
