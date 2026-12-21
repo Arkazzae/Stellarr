@@ -277,11 +277,7 @@ fn emoji_capture() {
         }
     }
     std::fs::write(dir.join("sun.rgba"), &pixels).unwrap();
-    let icon = std::sync::Arc::new(Icon {
-        width: 24,
-        height: 24,
-        pixels,
-    });
+    let icon = std::sync::Arc::new(Icon::new(24, 24, pixels));
     for (w, h) in [(320, 700), (1280, 800)] {
         let mut scene = fixture(w, h, "emoji");
         scene.emoji_images(Catalog::from([("sun".into(), icon.clone())]));
@@ -304,11 +300,7 @@ fn emoji_capture() {
 fn emoji_profile_link_requires_matching_press_and_a_fresh_server_starts_empty() {
     use stellarr_client::images::emoji::{Catalog, Icon};
     let mut scene = fixture(320, 700, "emoji");
-    let icon = std::sync::Arc::new(Icon {
-        width: 1,
-        height: 1,
-        pixels: vec![255; 4],
-    });
+    let icon = std::sync::Arc::new(Icon::new(1, 1, vec![255; 4]));
     let catalog = Catalog::from([("sun".into(), icon)]);
     scene.emoji_images(catalog.clone());
     let first = scene.room().messages[0].rich.as_deref().unwrap() as *const _;

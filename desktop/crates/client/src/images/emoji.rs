@@ -11,6 +11,24 @@ pub struct Icon {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+    serial: u64,
+}
+impl Icon {
+    /// An icon told apart from every other one made while the program
+    /// runs, so a copy kept of its pixels stays its own.
+    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Self {
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self {
+            width,
+            height,
+            pixels,
+            serial,
+        }
+    }
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
 }
 #[derive(serde::Deserialize)]
 struct Entry {
@@ -50,11 +68,11 @@ async fn load_icon(api: &Api, path: &str, remaining: &mut usize) -> Option<Arc<I
         limits.max_alloc = Some(24 * 1024 * 1024);
         reader.limits(limits);
         let image = reader.decode().ok()?.thumbnail(48, 48).into_rgba8();
-        Some(Arc::new(Icon {
-            width: image.width(),
-            height: image.height(),
-            pixels: image.into_raw(),
-        }))
+        Some(Arc::new(Icon::new(
+            image.width(),
+            image.height(),
+            image.into_raw(),
+        )))
     })
     .await
     .ok()?
@@ -167,14 +185,7 @@ async fn empty_reconnect_discards_previous_icons_and_exhausted_budget_skips_fetc
         events,
         wake: Box::new(|| {}),
     };
-    let mut cache = Catalog::from([(
-        "old".into(),
-        Arc::new(Icon {
-            width: 1,
-            height: 1,
-            pixels: vec![0; 4],
-        }),
-    )]);
+    let mut cache = Catalog::from([("old".into(), Arc::new(Icon::new(1, 1, vec![0; 4])))]);
     refresh(&api, &mut cache, &out).await;
     worker.join().unwrap();
     assert!(cache.is_empty());

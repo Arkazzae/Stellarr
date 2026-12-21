@@ -468,11 +468,7 @@ fn a_cheer_of_one_to_three_emoji_is_drawn_large() {
     );
     c.emoji_images(Catalog::from([(
         "kot".into(),
-        Arc::new(Icon {
-            width: 48,
-            height: 48,
-            pixels: vec![255; 48 * 48 * 4],
-        }),
+        Arc::new(Icon::new(48, 48, vec![255; 48 * 48 * 4])),
     )]));
     let big: Vec<_> = c.room().messages.iter().map(Row::jumbo).collect();
     assert_eq!(big, [true, true, false, false, false, true, false]);

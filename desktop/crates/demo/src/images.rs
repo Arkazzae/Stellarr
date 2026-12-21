@@ -137,7 +137,14 @@ pub(crate) fn paint_icon(s: &mut Surface, icon: &stellarr_client::images::emoji:
         w,
         h,
     );
-    s.bitmap(dest, icon.width, icon.height, &icon.pixels, false);
+    let picture = Picture {
+        id: picture_id("emoji", icon.serial()),
+        version: icon.serial(),
+        width: icon.width,
+        height: icon.height,
+        rgba: &icon.pixels,
+    };
+    s.kept_bitmap(dest, picture, false);
 }
 pub(crate) fn draw_emoji(
     s: &mut Surface,

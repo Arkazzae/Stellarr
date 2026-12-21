@@ -2,11 +2,7 @@ use super::*;
 fn catalog() -> Catalog {
     Catalog::from([(
         "cat".into(),
-        Arc::new(Icon {
-            width: 48,
-            height: 48,
-            pixels: vec![255; 48 * 48 * 4],
-        }),
+        Arc::new(Icon::new(48, 48, vec![255; 48 * 48 * 4])),
     )])
 }
 #[test]
