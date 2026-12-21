@@ -154,7 +154,8 @@ fn badge(s: &mut Surface, right: i32, y: i32, n: u64) {
 }
 impl ChatScene {
     pub(super) fn side_width(&self) -> i32 {
-        if self.geometry.w >= 792 && self.social.security.is_none() {
+        // The web's rail stops being a drawer at 768 px, on both sides.
+        if self.geometry.w >= 768 && self.social.security.is_none() {
             SIDE
         } else {
             0

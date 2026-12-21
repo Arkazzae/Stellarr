@@ -145,6 +145,16 @@ fn rail_lays_out_like_the_web_and_keeps_the_column_in_place() {
 }
 
 #[test]
+fn rail_is_a_column_from_768_px_like_the_server_side() {
+    let s = scene(768, 700);
+    assert_eq!(s.side_width(), 316);
+    assert_eq!(s.geometry.viewport.x, 316, "the server side agrees");
+    let s = scene(767, 700);
+    assert_eq!(s.side_width(), 0, "narrower windows keep the drawer");
+    assert_eq!(s.geometry.viewport.x, 0);
+}
+
+#[test]
 fn second_lines_say_what_the_web_says() {
     let mut s = scene(1280, 800);
     let line = |s: &ChatScene, i: usize| {
