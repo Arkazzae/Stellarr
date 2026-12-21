@@ -3,6 +3,7 @@
 //! 768 px the sheet fills the window and the panes become a strip of tabs.
 use super::*;
 use panes::{Block, Control, Mark, Tone};
+use sorting::Sort;
 use stellarr_ui::icons::{avatar, avatar_index, draw as icon};
 use stellarr_ui::text::line_count;
 
@@ -21,6 +22,8 @@ pub(super) enum Hit {
     No,
     Typed,
     Choice(usize),
+    /// A channel's or section's handle in the channels pane.
+    Grip(Sort),
 }
 pub(super) enum Paint {
     Card(Rect),
@@ -45,6 +48,13 @@ pub(super) enum Paint {
     Glyph(Rect, bool),
     Fresh(Rect),
     Preview(Rect, Box<preview::Preview>),
+    Grip(Rect, bool),
+    /// The row being carried, held in its place.
+    Lifted(Rect),
+    /// Where it lands: a line between rows, or the group it goes into.
+    Landing(Rect, bool),
+    /// Its name under the pointer.
+    Carried(Rect, String),
 }
 pub(super) struct Frame {
     pub dialog: Rect,
@@ -62,6 +72,8 @@ pub(super) struct Frame {
     pub tabs: Vec<(Rect, Pane)>,
     pub paint: Vec<Paint>,
     pub max: i32,
+    /// The channels pane's rows and the places to drop on, top to bottom.
+    pub sorts: Vec<(Rect, Sort)>,
 }
 impl Frame {
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
@@ -196,6 +208,7 @@ impl ChatScene {
             tabs: vec![],
             paint: vec![],
             max: 0,
+            sorts: vec![],
         };
         let close = if full {
             Rect::new(bar.x + bar.width as i32 - 52, bar.y + 12, 44, 44)
@@ -352,6 +365,11 @@ impl ChatScene {
             }
         };
         for block in self.blocks() {
+            let (sort, block) = match block {
+                Block::Sorted(sort, block) => (Some(sort), *block),
+                block => (None, block),
+            };
+            let top = y;
             let rule = |paint: &mut Vec<Paint>, rows: &mut u32, y: i32| {
                 if *rows > 0 {
                     paint.push(Paint::Rule(Rect::new(ix, y, iw, 1)))
@@ -367,6 +385,8 @@ impl ChatScene {
                     f.paint.push(Paint::Rule(Rect::default()));
                     rows_in_card = 0;
                 }
+                Block::Break => close(&mut f.paint, &mut card, &mut y),
+                Block::Sorted(..) => {}
                 Block::Head(buttons) => {
                     close(&mut f.paint, &mut card, &mut y);
                     let (rects, h) = row_of(&buttons, x0 + w as i32, x0, y);
@@ -598,12 +618,23 @@ impl ChatScene {
                         rows_in_card = 0;
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
+                    // A sorted row is carried by the handle at its start.
+                    let mx = match &sort {
+                        Some(grip @ (Sort::Room(_) | Sort::Section(_))) => {
+                            let r = Rect::new(ix - 6, y + 18, 26, 28);
+                            let on = self.sheet.focus.as_ref() == Some(&Hit::Grip(grip.clone()));
+                            f.paint.push(Paint::Grip(r, on));
+                            f.targets.push((r, Hit::Grip(grip.clone()), true));
+                            ix + 26
+                        }
+                        _ => ix,
+                    };
                     let tx = if matches!(mark, Mark::None) {
-                        ix
+                        mx
                     } else {
                         f.paint
-                            .push(Paint::Mark(Rect::new(ix, y + 14, 36, 36), mark));
-                        ix + 48
+                            .push(Paint::Mark(Rect::new(mx, y + 14, 36, 36), mark));
+                        mx + 48
                     };
                     let need: u32 = buttons.iter().map(|b| button_width(&b.label) + 8).sum();
                     let side = (ix + iw as i32 - tx) as u32;
@@ -643,8 +674,13 @@ impl ChatScene {
                     y += h;
                 }
             }
+            if let Some(sort) = sort {
+                f.sorts
+                    .push((Rect::new(x0, top, w, (y - top).max(0) as u32), sort));
+            }
         }
         close(&mut f.paint, &mut card, &mut y);
+        self.place_drag(f);
         f.max = (y - start + end - f.body.height as i32).max(0);
     }
     fn place_card(&self, f: &mut Frame) {
@@ -993,6 +1029,38 @@ impl ChatScene {
                         s.rounded(*r, 10, SOFT);
                     }
                     Paint::Preview(r, p) => preview::draw_preview(s, *r, p, c),
+                    Paint::Grip(r, on) => {
+                        let hot = *on || hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
+                        if hot {
+                            s.rounded(*r, 6, OVER);
+                        }
+                        icon(
+                            s,
+                            "grip",
+                            r.x + 5,
+                            r.y + 6,
+                            16,
+                            if hot { BODY } else { DIM },
+                        );
+                    }
+                    Paint::Lifted(r) => {
+                        s.fill(*r, Color::rgba(0, 0, 0, 72));
+                        s.border(*r, 10, 1, BRAND);
+                    }
+                    Paint::Landing(r, into) => {
+                        if *into {
+                            s.rounded(*r, 10, Color::rgba(c[7].r, c[7].g, c[7].b, 36));
+                            s.border(*r, 10, 2, BRAND);
+                        } else {
+                            s.rounded(*r, 1, BRAND);
+                        }
+                    }
+                    Paint::Carried(r, name) => {
+                        s.rounded(*r, 10, OVER);
+                        s.border(*r, 10, 1, BRAND);
+                        icon(s, "grip", r.x + 12, r.y + 10, 16, BODY);
+                        s.with_clip(*r, |s| draw(s, r.x + 36, r.y + 9, name, 14, INK));
+                    }
                     Paint::Glyph(r, voice) => {
                         let hot = hover_at(*r) || focus == Some(&Hit::Act(Act::Kind));
                         s.rounded(*r, 8, if hot { OVER } else { FIELD });
@@ -1284,6 +1352,9 @@ impl ChatScene {
     }
     fn sheet_input(&mut self, e: &Event) {
         let f = self.sheet_frame();
+        if self.sort_event(e, &f) {
+            return;
+        }
         match e {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave | Event::Blur => {
@@ -1469,7 +1540,7 @@ impl ChatScene {
                 }
             }
             Hit::Back => self.sheet_close_requested(),
-            Hit::Field(_) | Hit::Query | Hit::Typed => {}
+            Hit::Field(_) | Hit::Query | Hit::Typed | Hit::Grip(_) => {}
             Hit::Act(act) => self.sheet_act(act),
             Hit::Yes => self.confirmed(),
             Hit::No => {

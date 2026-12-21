@@ -1,5 +1,7 @@
 use super::*;
 use panes::{Block, Control};
+use sorting::Sort;
+use stellarr_client::chat_ops::admin::order::{self, Target as Move};
 use stellarr_client::chat_ops::admin::{Server, bots};
 use stellarr_client::from_json;
 
@@ -1774,4 +1776,283 @@ fn overview_previews_the_draft_where_it_lives() {
         let mut surface = Surface::new(w, 800);
         s.draw(&mut surface);
     }
+}
+
+/// Two loose text channels, a section with a voice channel listed before its
+/// text one, and an empty section.
+fn sortable(s: &mut ChatScene) {
+    let c = s.sheet.context.as_mut().unwrap();
+    c.menu.channels = from_json(
+        r#"[{"id":"c1","name":"ogólny","topic":"","kind":"text"},
+            {"id":"c3","name":"memy","topic":"","kind":"text"},
+            {"sectionId":"g1","id":"c2","name":"Przy ognisku","topic":"","kind":"voice"},
+            {"sectionId":"g1","id":"c5","name":"czat","topic":"","kind":"text"}]"#,
+    );
+    c.menu.sections = from_json(r#"[{"id":"g1","name":"Głosowe"},{"id":"g2","name":"Gry"}]"#);
+}
+fn room(id: &str) -> Sort {
+    Sort::Room(id.into())
+}
+fn section(id: &str) -> Sort {
+    Sort::Section(id.into())
+}
+/// Carries a handle with the pointer to the top or bottom of a row.
+fn carry(s: &mut ChatScene, from: Sort, to: Sort, after: bool) {
+    let f = s.sheet_frame();
+    let (g, _) = f.rect(&Hit::Grip(from)).expect("handle on screen");
+    let (r, _) = f.sorts.iter().find(|(_, k)| *k == to).cloned().unwrap();
+    s.event(Event::Move(g.x + 6, g.y + 6), 0);
+    s.event(Event::Down, 0);
+    let y = if after {
+        r.y + r.height as i32 - 4
+    } else {
+        r.y + 4
+    };
+    s.event(Event::Move(r.x + 80, y), 0);
+    s.event(Event::Up, 0);
+}
+fn moved(s: &mut ChatScene) -> Option<order::Change> {
+    match s.take_action() {
+        Some(Action::Chat(0, Op::Admin(Request::Order(Some(change))))) => Some(change),
+        None => None,
+        other => panic!("unexpected {other:?}"),
+    }
+}
+fn index(s: &ChatScene, id: &str) -> usize {
+    let c = s.sheet.context.as_ref().unwrap();
+    c.menu.channels.iter().position(|r| r.id == id).unwrap()
+}
+/// Answers a move with the order the sheet already shows.
+fn settle(s: &mut ChatScene) {
+    let c = s.sheet.context.as_ref().unwrap();
+    let layout = order::Layout {
+        rooms: c.menu.channels.clone(),
+        sections: c.menu.sections.clone(),
+    };
+    s.chat_result(0, ResultView::Admin(Panel::Order(Arc::new(layout))));
+    assert!(s.sheet.queue.is_empty());
+}
+
+#[test]
+fn channels_move_by_their_handles() {
+    let mut s = opened(1280, 1000, ADMIN, "owner", Pane::Channels);
+    sortable(&mut s);
+    // Each group lists its text channels before its voice ones, as the rail.
+    let rows: Vec<_> = s.sheet_frame().sorts.into_iter().map(|(_, k)| k).collect();
+    assert_eq!(
+        rows,
+        [
+            Sort::Loose,
+            room("c1"),
+            room("c3"),
+            section("g1"),
+            room("c5"),
+            room("c2"),
+            section("g2"),
+            section("g2"),
+        ]
+    );
+    let seen = |s: &ChatScene| {
+        let c = s.sheet.context.as_ref().unwrap();
+        Arc::new(order::Layout {
+            rooms: c.menu.channels.clone(),
+            sections: c.menu.sections.clone(),
+        })
+    };
+    carry(&mut s, room("c3"), room("c1"), false);
+    assert_eq!(
+        moved(&mut s),
+        Some(order::Change {
+            seen: seen(&s),
+            index: 1,
+            target: Move::Beside {
+                other: 0,
+                after: false
+            },
+        })
+    );
+    // The server's order replaces the shown one.
+    let c = s.sheet.context.as_ref().unwrap();
+    let mut rooms = c.menu.channels.clone();
+    rooms.swap(0, 1);
+    let sections = c.menu.sections.clone();
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Order(Arc::new(order::Layout { rooms, sections }))),
+    );
+    let rows: Vec<_> = s.sheet_frame().sorts.into_iter().map(|(_, k)| k).collect();
+    assert_eq!(rows[1..3], [room("c3"), room("c1")]);
+
+    // Into a section by its row, even an empty one; out of one by the
+    // caption over the loose channels.
+    carry(&mut s, room("c1"), section("g2"), false);
+    let change = moved(&mut s).unwrap();
+    assert_eq!(
+        (change.index, change.target),
+        (index(&s, "c1"), Move::Section(Some("g2".into())))
+    );
+    settle(&mut s);
+    carry(&mut s, room("c5"), Sort::Loose, false);
+    let change = moved(&mut s).unwrap();
+    assert_eq!(
+        (change.index, change.target),
+        (index(&s, "c5"), Move::Section(None))
+    );
+    settle(&mut s);
+    // A section moves with its channels, by the top or bottom of them.
+    carry(&mut s, section("g2"), room("c5"), false);
+    let change = moved(&mut s).unwrap();
+    assert_eq!(
+        (change.index, change.target),
+        (
+            1,
+            Move::SectionBeside {
+                other: 0,
+                after: false
+            }
+        )
+    );
+    settle(&mut s);
+
+    // Nothing goes out for a voice channel among text ones, a drop where
+    // the row already is, a click on a handle, or a drag called off.
+    carry(&mut s, room("c2"), room("c5"), false);
+    assert_eq!(moved(&mut s), None);
+    carry(&mut s, room("c3"), room("c1"), false);
+    assert_eq!(moved(&mut s), None);
+    let (g, _) = s.sheet_frame().rect(&Hit::Grip(room("c1"))).unwrap();
+    s.event(Event::Move(g.x + 6, g.y + 6), 0);
+    s.event(Event::Down, 0);
+    s.event(Event::Up, 0);
+    assert_eq!(moved(&mut s), None);
+    s.event(Event::Down, 0);
+    s.event(Event::Move(g.x + 6, g.y + 200), 0);
+    assert!(s.sheet.drag.is_some());
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.sheet.open && s.sheet.drag.is_none());
+    s.event(Event::Up, 0);
+    assert_eq!(moved(&mut s), None);
+    for w in [360, 1280] {
+        s.resize(w, 800);
+        let mut surface = Surface::new(w, 800);
+        s.draw(&mut surface);
+    }
+}
+
+#[test]
+fn keyboard_carries_channels_and_sections() {
+    let mut s = opened(1280, 1000, ADMIN, "owner", Pane::Channels);
+    sortable(&mut s);
+    s.sheet.focus = Some(Hit::Grip(room("c1")));
+    s.event(Event::Text(" ".into()), 0);
+    assert!(s.sheet.drag.is_some());
+    // Past #memy, then into the next section before #czat.
+    s.event(Event::Key(Key::Down), 0);
+    s.event(Event::Key(Key::Down), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    let change = moved(&mut s).unwrap();
+    assert_eq!(
+        (change.index, change.target),
+        (
+            0,
+            Move::Beside {
+                other: index(&s, "c5"),
+                after: false
+            }
+        )
+    );
+    settle(&mut s);
+    // Down to the empty section, then the drop is called off.
+    s.event(Event::Text(" ".into()), 0);
+    for _ in 0..4 {
+        s.event(Event::Key(Key::Down), 0);
+    }
+    s.event(Event::Key(Key::Escape), 0);
+    assert!(s.sheet.open && s.sheet.drag.is_none());
+    assert_eq!(moved(&mut s), None);
+    s.event(Event::Text(" ".into()), 0);
+    for _ in 0..4 {
+        s.event(Event::Key(Key::Down), 0);
+    }
+    s.event(Event::Text(" ".into()), 0);
+    assert_eq!(
+        moved(&mut s).unwrap().target,
+        Move::Section(Some("g2".into()))
+    );
+    settle(&mut s);
+    // Sections step past each other.
+    s.sheet.focus = Some(Hit::Grip(section("g2")));
+    s.event(Event::Key(Key::Enter), 0);
+    s.event(Event::Key(Key::Up), 0);
+    s.event(Event::Key(Key::Enter), 0);
+    let change = moved(&mut s).unwrap();
+    assert_eq!(
+        (change.index, change.target),
+        (
+            1,
+            Move::SectionBeside {
+                other: 0,
+                after: false
+            }
+        )
+    );
+}
+
+#[test]
+fn moves_wait_their_turn_and_a_failed_one_reads_the_order_again() {
+    let mut s = opened(1280, 1000, ADMIN, "owner", Pane::Channels);
+    sortable(&mut s);
+    carry(&mut s, room("c3"), room("c1"), false);
+    assert!(moved(&mut s).is_some());
+    // Another lift waits for the answer.
+    carry(&mut s, room("c5"), Sort::Loose, false);
+    assert_eq!(moved(&mut s), None);
+    assert!(!s.sheet.error.is_empty());
+    s.chat_result(
+        0,
+        ResultView::Error("Lista kanałów zmieniła się. Sprawdź ponownie kolejność."),
+    );
+    assert_eq!(s.sheet.error, web!("srv.channels.moveFailed"));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+    ));
+}
+
+#[test]
+fn a_carried_channel_deleted_elsewhere_or_lost_access_sends_nothing() {
+    let mut s = opened(1280, 1000, ADMIN, "owner", Pane::Channels);
+    sortable(&mut s);
+    let f = s.sheet_frame();
+    let (g, _) = f.rect(&Hit::Grip(room("c3"))).unwrap();
+    let (r, _) = f
+        .sorts
+        .iter()
+        .find(|(_, k)| *k == room("c1"))
+        .cloned()
+        .unwrap();
+    s.event(Event::Move(g.x + 6, g.y + 6), 0);
+    s.event(Event::Down, 0);
+    s.event(Event::Move(r.x + 80, r.y + 4), 0);
+    // Someone deletes #memy while it is carried.
+    s.sheet
+        .context
+        .as_mut()
+        .unwrap()
+        .menu
+        .channels
+        .retain(|r| r.id != "c3");
+    s.event(Event::Up, 0);
+    assert_eq!(moved(&mut s), None);
+
+    sortable(&mut s);
+    let (g, _) = s.sheet_frame().rect(&Hit::Grip(room("c3"))).unwrap();
+    s.event(Event::Move(g.x + 6, g.y + 6), 0);
+    s.event(Event::Down, 0);
+    s.event(Event::Move(r.x + 80, r.y + 4), 0);
+    // Channel management is taken away mid-drag.
+    s.composer_permissions(MEMBER.iter().map(|p| (*p).to_owned()).collect());
+    s.event(Event::Up, 0);
+    assert!(!s.sheet.open);
+    assert!(s.take_action().is_none());
 }

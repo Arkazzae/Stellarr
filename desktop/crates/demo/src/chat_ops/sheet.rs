@@ -9,6 +9,7 @@ mod frame;
 mod panes;
 mod preview;
 mod scope;
+mod sorting;
 #[cfg(test)]
 mod tests;
 use frame::Hit;
@@ -187,6 +188,8 @@ pub(super) struct Issued {
 enum Wait {
     Load,
     List(Pane),
+    /// A channel or section moved in the channels pane.
+    Order,
     Save,
     Write,
 }
@@ -340,6 +343,8 @@ pub(crate) struct Sheet {
     /// The text channel a new webhook posts to, as an index into the rooms.
     hook_room: usize,
     bots: bot_pane::BotView,
+    /// A channel or section carried by its handle.
+    drag: Option<sorting::Drag>,
 }
 impl Sheet {
     /// The draft behind an input: the pane's own fields from `LOOSE` up,
@@ -642,6 +647,7 @@ impl ChatScene {
             c.sheet.renaming = None;
             c.sheet.bots.open = None;
             c.sheet.bots.done = None;
+            c.sheet.drag = None;
             c.enter_pane();
         })
     }
@@ -777,6 +783,11 @@ impl ChatScene {
         }
         let s = &mut self.sheet;
         match (wait, result) {
+            (Wait::Order, ResultView::Error(_)) => {
+                // Read the order again: someone may have changed it first.
+                s.error = web!("srv.channels.moveFailed").into();
+                self.reload_sheet();
+            }
             (_, ResultView::Error(e)) => {
                 s.error = language::worker_message(e).into();
                 if matches!(wait, Wait::Save | Wait::Write) {
@@ -793,6 +804,7 @@ impl ChatScene {
             }
             (_, ResultView::Admin(Panel::Webhooks(view))) => self.hooks_read(view),
             (_, ResultView::Admin(Panel::Bots(list))) => self.bots_read(list),
+            (_, ResultView::Admin(Panel::Order(layout))) => self.order_read(layout),
             (_, ResultView::Admin(Panel::Sheet(mut context))) => {
                 let editing = s.role.clone();
                 s.invites = context.invites.take();
@@ -1057,21 +1069,6 @@ impl ChatScene {
             typed: None,
             field: Draft::default(),
         });
-    }
-    /// Opens one of the list dialogs over the sheet for a flow the sheet does
-    /// not draw itself, such as issuing a webhook address or a typed transfer.
-    fn hand_off(&mut self, request: Request) {
-        if !self.sheet.queue.is_empty() {
-            self.sheet.error = wait_first().into();
-            return;
-        }
-        self.sheet.stale = true;
-        self.tools.show(
-            tr!("Wczytywanie…", "Loading…", "Wird geladen…"),
-            "",
-            vec![admin::request(web!("room.retry"), request)],
-        );
-        self.choose(0);
     }
 }
 fn wait_first() -> &'static str {

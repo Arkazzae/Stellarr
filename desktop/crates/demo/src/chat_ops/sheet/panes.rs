@@ -34,7 +34,6 @@ pub(super) enum Act {
     EditChannel(String),
     NewSection,
     EditSection(String),
-    Order,
     Role(Option<String>),
     Color(&'static str),
     Permission(&'static str),
@@ -135,6 +134,11 @@ pub(super) enum Block {
     FreshCaption,
     /// The channel or section where it lives, following the draft.
     Preview(Box<super::preview::Preview>),
+    /// A block the channels pane sorts: rows get a handle and every one
+    /// is a place to drop on.
+    Sorted(super::sorting::Sort, Box<Block>),
+    /// Ends a card without a heading over the next one.
+    Break,
 }
 pub(super) const SWATCHES: [&str; 9] = [
     "#8b7cf6", "#9146ff", "#e93d82", "#e5484d", "#f76b15", "#1db954", "#12a594", "#1a9fff",
@@ -280,7 +284,7 @@ impl ChatScene {
         }
         match s.pane {
             Pane::Overview => self.overview(c, &mut b),
-            Pane::Channels => channels(c, &mut b),
+            Pane::Channels => self.channels_pane(c, &mut b),
             Pane::Emoji => self.emoji_pane(&mut b),
             Pane::Sounds => self.sounds(&mut b),
             Pane::Members => self.member_rows(c, &mut b),
@@ -1251,7 +1255,6 @@ impl ChatScene {
             | Act::BotAcceptVersion
             | Act::BotAcceptOperator
             | Act::BotUninstall => self.bot_acts(act),
-            Act::Order => self.hand_off(Request::Order(None)),
             Act::Sounds => {
                 self.sheet.stale = true;
                 self.sound_menu(false)
@@ -1584,74 +1587,6 @@ fn ownership_op(change: Handover) -> Op {
     let phrase = change.phrase();
     let verified = change.verify(&phrase).map(Box::new);
     Op::Admin(Request::Ownership(verified))
-}
-fn channels(c: &Context, b: &mut Vec<Block>) {
-    b.push(Block::Head(vec![
-        button(
-            web!("srv.channels.newSection"),
-            Act::NewSection,
-            Tone::Plain,
-        ),
-        button(
-            web!("srv.channels.newChannel"),
-            Act::NewChannel("text"),
-            Tone::Primary,
-        ),
-    ]));
-    let item = |r: &stellarr_client::chat_ops::admin::Room| Block::Item {
-        mark: Mark::Icon(if r.kind == "voice" {
-            "speaker"
-        } else {
-            "hash2"
-        }),
-        title: r.name.clone(),
-        detail: r.topic.clone(),
-        tag: None,
-        buttons: vec![button(edit(), Act::EditChannel(r.id.clone()), Tone::Plain)],
-    };
-    let loose: Vec<_> = c
-        .menu
-        .channels
-        .iter()
-        .filter(|r| r.section_id.is_none())
-        .collect();
-    if !loose.is_empty() {
-        b.push(Block::Section(web!("srv.channels.loose").into()));
-        b.extend(loose.into_iter().map(item));
-    }
-    for section in &c.menu.sections {
-        b.push(Block::Section(section.name.clone()));
-        b.push(Block::Item {
-            mark: Mark::Icon("folder"),
-            title: section.name.clone(),
-            detail: web!("server.sectionsDetail").into(),
-            tag: None,
-            buttons: vec![button(
-                edit(),
-                Act::EditSection(section.id.clone()),
-                Tone::Plain,
-            )],
-        });
-        let rooms: Vec<_> = c
-            .menu
-            .channels
-            .iter()
-            .filter(|r| r.section_id.as_deref() == Some(section.id.as_str()))
-            .collect();
-        if rooms.is_empty() {
-            b.push(Block::Note(web!("srv.channels.sectionEmpty").into()))
-        }
-        b.extend(rooms.into_iter().map(item));
-    }
-    b.push(Block::Head(vec![button(
-        tr!(
-            "Kolejność i sekcje kanałów",
-            "Channel order and sections",
-            "Kanalreihenfolge und Bereiche"
-        ),
-        Act::Order,
-        Tone::Plain,
-    )]));
 }
 fn roles(c: &Context, b: &mut Vec<Block>) {
     let count = |id: &str| {

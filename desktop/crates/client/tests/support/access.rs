@@ -245,9 +245,68 @@ async fn move_channel(reader: &mut Reader, channel: &str, section: &str) {
     let seen = latest.take().unwrap();
     let index = seen.rooms.iter().position(|r| r.id == channel).unwrap();
     let expected = seen.neighbor(index, true).unwrap();
-    reader.operation(Op::Admin(Request::Order(Some(Change{seen,index,target:Target::Up}))),|r|{
-        matches!(r,ResultView::Admin(Panel::Order(rows)) if rows.rooms[expected].id==channel)
-    }).await;
+    reader
+        .operation(
+            Op::Admin(Request::Order(Some(Change {
+                seen,
+                index,
+                target: Target::Up,
+            }))),
+            |r| {
+                let ResultView::Admin(Panel::Order(rows)) = r else {
+                    return false;
+                };
+                latest.replace(Some(rows.clone()));
+                rows.rooms[expected].id == channel
+            },
+        )
+        .await;
+    // Into the section, then dropped on a loose channel of its kind: out of
+    // the section, right after that channel.
+    let seen = latest.take().unwrap();
+    let index = seen.rooms.iter().position(|r| r.id == channel).unwrap();
+    let change = Change {
+        seen,
+        index,
+        target: Target::Section(Some(section.to_owned())),
+    };
+    reader
+        .operation(Op::Admin(Request::Order(Some(change))), |r| {
+            let ResultView::Admin(Panel::Order(rows)) = r else {
+                return false;
+            };
+            latest.replace(Some(rows.clone()));
+            rows.rooms
+                .iter()
+                .any(|r| r.id == channel && r.section_id.as_deref() == Some(section))
+        })
+        .await;
+    let seen = latest.take().unwrap();
+    let index = seen.rooms.iter().position(|r| r.id == channel).unwrap();
+    let kind = seen.rooms[index].kind.clone();
+    let other = seen
+        .rooms
+        .iter()
+        .position(|r| r.section_id.is_none() && r.kind == kind)
+        .unwrap();
+    let beside = seen.rooms[other].id.clone();
+    let change = Change {
+        seen,
+        index,
+        target: Target::Beside { other, after: true },
+    };
+    reader
+        .operation(Op::Admin(Request::Order(Some(change))), |r| {
+            let ResultView::Admin(Panel::Order(rows)) = r else {
+                return false;
+            };
+            let at = |id: &str| rows.rooms.iter().position(|r| r.id == id);
+            rows.rooms
+                .iter()
+                .any(|r| r.id == channel && r.section_id.is_none())
+                && at(channel) == at(&beside).map(|i| i + 1)
+        })
+        .await;
 }
 
 async fn notifications(reader: &mut Reader, channel: &str) {

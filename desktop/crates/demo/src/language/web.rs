@@ -328,11 +328,13 @@ macro_rules! web {
     ("channel.slowMode.900") => { tr!("15 minut", "15 minutes", "15 Minuten") };
     ("channel.slowMode.off") => { tr!("Wyłączony", "Off", "Aus") };
     ("channel.slowModeDetail") => { tr!("Czas między wiadomościami. Osoby zarządzające kanałem nie podlegają limitowi.", "Time between messages. People managing the channel are not limited.", "Zeit zwischen den Nachrichten. Leute, die den Kanal verwalten, sind nicht begrenzt.") };
+    ("channel.text") => { tr!("Kanał tekstowy", "Text channel", "Textkanal") };
     ("channel.topic") => { tr!("Temat", "Topic", "Thema") };
     ("channel.topicDetail") => { tr!("Jedna linijka obok nazwy w nagłówku pokoju.", "One line next to the name in the room header.", "Eine Zeile neben dem Namen im Raumkopf.") };
     ("channel.topicPlaceholder") => { tr!("O czym jest ten kanał?", "What is this channel about?", "Worüber geht es in diesem Kanal?") };
     ("channel.unlimited") => { tr!("Bez limitu", "No limit", "Keine Begrenzung") };
     ("channel.unmuteNotifications") => { tr!("Włącz powiadomienia kanału", "Enable channel notifications", "Kanalbenachrichtigungen aktivieren") };
+    ("channel.voice") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
     ("common.addFriend") => { tr!("Dodaj do znajomych", "Add friend", "Freund hinzufügen") };
     ("common.ban") => { tr!("Zbanuj", "Ban", "Sperren") };
     ("common.block") => { tr!("Zablokuj", "Block", "Blockieren") };
@@ -850,7 +852,6 @@ macro_rules! web {
     ("server.management") => { tr!("Zarządzanie", "Management", "Verwaltung") };
     ("server.overview") => { tr!("Przegląd", "Overview", "Übersicht") };
     ("server.roles") => { tr!("Role", "Roles", "Rollen") };
-    ("server.sectionsDetail") => { tr!("Zwijane grupy kanałów w szynie", "Collapsible channel groups in the rail", "Zusammenklappbare Kanalgruppen in der Schiene") };
     ("server.settings") => { tr!("Ustawienia serwera", "Server settings", "Servereinstellungen") };
     ("settings.account.detail") => { tr!("Jak widzą Cię inni: nazwa, zaimki, zdjęcia i opis", "How others see you: name, pronouns, pictures and bio", "Name, Pronomen, Bilder und Profilbeschreibung") };
     ("settings.account.title") => { tr!("Profil", "Profile", "Profil") };
@@ -1031,8 +1032,11 @@ macro_rules! web {
     ("srv.bots.uninstall.description") => { tr!("Jego polecenia znikną ze wszystkich kanałów od razu, a to, co czeka na odpowiedź, zostanie anulowane. Odpowiedzi, które już opublikował, zostaną na kanałach. Ponowne zainstalowanie zaczyna wszystko od nowa.", "Its commands disappear from every channel at once, and whatever is waiting for an answer is cancelled. Replies it already posted stay in the channels. Installing it again starts from the beginning.", "Seine Befehle verschwinden sofort aus allen Kanälen, und alles, was auf eine Antwort wartet, wird abgebrochen. Antworten, die er schon gepostet hat, bleiben in den Kanälen. Eine erneute Installation beginnt von vorn.") };
     ("srv.bots.uninstall.title") => { tr!("Odinstalować tego bota?", "Uninstall this bot?", "Diesen Bot deinstallieren?") };
     ("srv.channels.loose") => { tr!("Bez sekcji", "Not in a section", "Nicht in einem Abschnitt") };
+    ("srv.channels.looseEmpty") => { tr!("Upuść tu kanał, żeby wyjąć go z sekcji.", "Drop a channel here to take it out of its section.", "Lassen Sie einen Kanal hier fallen, um ihn aus seinem Abschnitt zu nehmen.") };
+    ("srv.channels.moveFailed") => { tr!("Nie udało się zapisać nowej kolejności, więc wróciła poprzednia.", "The new order could not be saved, so the old one is back.", "Die neue Ordnung konnte nicht gespeichert werden, also ist die alte wieder da.") };
     ("srv.channels.newChannel") => { tr!("Nowy kanał", "New channel", "Neuer Kanal") };
     ("srv.channels.newSection") => { tr!("Nowa sekcja", "New section", "Neuer Bereich") };
+    ("srv.channels.note") => { tr!("Przeciągnij za uchwyt, żeby zmienić kolejność albo przenieść kanał do innej sekcji. Zmiany zapisują się od razu.", "Drag by the handle to reorder, or to move a channel into another section. Changes save at once.", "Ziehen Sie über den Griff, um ihn neu anzuordnen, oder verschieben Sie einen Kanal in einen anderen Abschnitt. Änderungen sparen auf einmal.") };
     ("srv.channels.sectionEmpty") => { tr!("W tej sekcji nie ma jeszcze kanałów.", "No channels in this section yet.", "Noch keine Kanäle in diesem Abschnitt.") };
     ("srv.delete.button") => { tr!("Usuń serwer", "Delete server", "Server löschen") };
     ("srv.delete.detail") => { tr!("Kanały, wiadomości, pliki, role i zaproszenia znikną dla wszystkich. Tego nie da się cofnąć.", "Channels, messages, files, roles and invites go for everyone. This cannot be undone.", "Kanäle, Nachrichten, Dateien, Rollen und Einladungen gehen für alle. Das kann nicht rückgängig gemacht werden.") };
