@@ -655,3 +655,40 @@ fn line_memo_follows_text_and_width() {
     d.insert("\npięć");
     assert_eq!(memo.count(&d, narrow), d.lines(narrow, false).len());
 }
+
+#[test]
+fn composer_buttons_carry_the_web_labels() {
+    use Control::*;
+    let labels = |c: &ChatScene| -> Vec<String> {
+        crate::accessibility::Snapshot::new(1., None, Some(c))
+            .items
+            .iter()
+            .filter_map(|i| i.node.label().map(str::to_owned))
+            .collect()
+    };
+    let mut c = channel(1280, 800);
+    c.event(Event::Text("a".into()), 0);
+    tap(&mut c, Format);
+    assert!(slots(&c).contains(&Record));
+    let shown = labels(&c);
+    for key in [
+        web!("composer.send"),
+        web!("composer.commands.open"),
+        web!("composer.recordVoice"),
+        web!("emoji.open"),
+        web!("composer.format"),
+        web!("composer.command.code.label"),
+        web!("composer.formatBold"),
+        web!("composer.formatItalic"),
+        web!("composer.formatStrike"),
+        web!("composer.formatSpoiler"),
+        web!("composer.formatCode"),
+    ] {
+        assert!(shown.iter().any(|l| l == key), "{key}");
+    }
+    c.event(Event::Key(Key::Escape), 0);
+    c.activate(Reply(1));
+    assert!(labels(&c).iter().any(|l| l == web!("composer.cancelReply")));
+    c.activate(Delete(2));
+    assert!(labels(&c).iter().any(|l| l == web!("common.remove")));
+}
