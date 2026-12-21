@@ -1241,6 +1241,17 @@ impl ChatScene {
                 p.pressed = None;
                 return;
             }
+            // As on the web, Escape closes what lies over a conversation and
+            // never leaves it, so its draft and files stay as they are.
+            Event::Key(Key::Escape)
+                if p.conversation.is_some()
+                    && p.confirm.is_none()
+                    && p.security.is_none()
+                    && !p.extra.open()
+                    && !(p.pending && p.transferring) =>
+            {
+                return;
+            }
             Event::Key(Key::Escape) => Button::Back,
             Event::Key(Key::Enter) => p
                 .home
@@ -1280,11 +1291,7 @@ impl ChatScene {
                     return;
                 }
                 if p.files.len() >= stellarr_client::social::MAX_ATTACHMENTS {
-                    p.notice = tr!(
-                        "Maksymalnie 10 plików · Esc usuwa ostatni",
-                        "Up to 10 files · Esc removes last",
-                        "Bis zu 10 Dateien · Esc entfernt letzte"
-                    );
+                    p.notice = web!("pwa.shareFull");
                     return;
                 }
                 p.notice = "";
@@ -1385,12 +1392,6 @@ impl ChatScene {
                 p.notice = "";
                 p.retry = None;
                 p.hover = None;
-                return;
-            }
-            Button::Back if !p.files.is_empty() && p.security.is_none() => {
-                p.files.pop();
-                p.notice = "";
-                p.retry = None;
                 return;
             }
             Button::Disable => {
@@ -1818,9 +1819,9 @@ impl ChatScene {
                 )
             }),
             _ if !p.files.is_empty() && p.security.is_none() => Some(tr_fmt!(
-                "Pliki {}/10 · Esc usuwa ostatni",
-                "Files {}/10 · Esc removes last",
-                "Dateien {}/10 · Esc entfernt letzte",
+                "Pliki {}/10",
+                "Files {}/10",
+                "Dateien {}/10",
                 p.files.len()
             )),
             _ => None,
@@ -2934,11 +2935,53 @@ mod tests {
         scene.event(Event::Drop("first.png".into()), 0);
         scene.event(Event::Drop("second.png".into()), 0);
         scene.event(Event::Drop("third.png".into()), 0);
+        // Escape keeps the files; a chip's own button takes one off.
         scene.event(Event::Key(Key::Escape), 0);
+        assert_eq!(scene.social.files.len(), 3);
+        let remove = scene
+            .social_buttons()
+            .into_iter()
+            .find(|(b, ..)| *b == Button::RemoveFile(2))
+            .unwrap()
+            .1;
+        click(&mut scene, remove);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(
             matches!(scene.take_action(),Some(Action::Social(Op::SendFile{conversation,peer,paths,..}))if conversation=="dm"&&peer=="maja"&&paths==[std::path::Path::new("first.png"), std::path::Path::new("second.png")])
         );
+    }
+    #[test]
+    fn escape_in_a_conversation_keeps_it_open_with_its_draft_and_files() {
+        let mut scene = chat();
+        scene.open_social();
+        scene.take_action();
+        let mut list = state();
+        list.conversations[0].encryption = Some(Encryption {
+            state: "off".into(),
+            requested_by_id: None,
+            enabled_at: None,
+            current_epoch_id: None,
+        });
+        scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+        scene.event(Event::Text("szkic".into()), 0);
+        scene.event(Event::Drop("a.png".into()), 0);
+        scene.event(Event::Drop("b.png".into()), 0);
+        for _ in 0..3 {
+            scene.event(Event::Key(Key::Escape), 0);
+        }
+        assert!(scene.take_action().is_none());
+        assert!(scene.social.open);
+        assert_eq!(
+            scene.social.conversation.as_ref().map(|c| c.0.as_str()),
+            Some("dm")
+        );
+        assert_eq!(scene.social.field.body, "szkic");
+        assert_eq!(scene.social.files.len(), 2);
+        // What lies over it still closes on Escape, and it stays.
+        scene.social.confirm = Some(Op::Block("maja".into()));
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.social.confirm.is_none() && scene.social.conversation.is_some());
+        assert_eq!(scene.social.field.body, "szkic");
     }
     #[test]
     fn search_and_invites_do_not_share_fields_or_submit_implicitly() {

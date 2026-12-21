@@ -740,6 +740,7 @@ macro_rules! web {
     ("profile.editTitle") => { tr!("Edytuj profil", "Edit profile", "Profil bearbeiten") };
     ("profile.inviteTitle") => { tr!("Wyślij zaproszenie", "Send invite", "Einladung senden") };
     ("profile.sendTitle") => { tr!("Wyślij", "Send", "Senden") };
+    ("pwa.shareFull") => { tr!("Jedna wiadomość może zawierać do 10 plików.", "A message can contain up to 10 files.", "Eine Nachricht kann bis zu 10 Dateien enthalten.") };
     ("room.cameraSettings") => { tr!("Ustawienia kamery", "Camera settings", "Kameraeinstellungen") };
     ("room.channelPanel") => { tr!("Panel kanału", "Channel panel", "Kanalleiste") };
     ("room.closePanel") => { tr!("Zamknij panel", "Close panel", "Seitenleiste schließen") };
