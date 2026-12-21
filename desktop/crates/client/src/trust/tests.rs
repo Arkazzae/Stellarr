@@ -271,3 +271,90 @@ fn a_session_kept_on_this_device_outlasts_a_changed_certificate() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn a_certificate_key_is_read_from_its_der() {
+    // Made with `openssl req -x509 -newkey rsa:2048 -subj /CN=localhost`.
+    // `openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER |
+    // openssl dgst -sha256 -binary | base64` gives its key.
+    let rsa: &[u8] = include_bytes!("rsa-self-signed.der");
+    assert_eq!(
+        engine_key(rsa).as_deref(),
+        Some("doPFZDYCXyBAPVpLxwqNfYKNuEBp344cz8iP6sEyOWc=")
+    );
+    // Keys other than RSA, as a quick-start server makes them.
+    for algorithm in [
+        &rcgen::PKCS_ECDSA_P256_SHA256,
+        &rcgen::PKCS_ECDSA_P384_SHA384,
+        &rcgen::PKCS_ED25519,
+    ] {
+        let pair = rcgen::KeyPair::generate_for(algorithm).unwrap();
+        let certificate = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
+            .unwrap()
+            .self_signed(&pair)
+            .unwrap();
+        let expected = rcgen::PublicKeyData::subject_public_key_info(&pair);
+        assert_eq!(
+            public_key_info(certificate.der().as_ref()),
+            Some(expected.as_slice())
+        );
+    }
+    // Cut short anywhere, or no certificate at all, it gives nothing.
+    for end in 0..rsa.len() {
+        assert_eq!(public_key_info(&rsa[..end]), None, "cut at {end}");
+    }
+    assert_eq!(public_key_info(b"\x30\x84\xff\xff\xff\xff"), None);
+    assert_eq!(public_key_info(b"\x30\x80"), None);
+    assert_eq!(public_key_info(b"\x02\x01\x00"), None);
+    assert_eq!(engine_key(&rsa[..rsa.len() - 1]), None);
+}
+
+#[tokio::test]
+async fn only_a_certificate_the_pin_let_through_gives_the_engine_its_key() {
+    let (certificate, private_key) = quick_start();
+    let expected = engine_key(&certificate);
+    assert!(expected.is_some());
+    let origin = https(acceptor(certificate.clone(), private_key)).await;
+    let book = private(None);
+    let key_of = |book: &Arc<Book>| lock(&book.keys).get(&origin).cloned();
+    // Refused, it gives no key.
+    assert_eq!(fetch(&client(&book, &origin, roots()), &origin).await, None);
+    assert_eq!(key_of(&book), None);
+    // A relay the pin lets through gives none either.
+    book.keep(&origin, fingerprint(&certificate)).unwrap();
+    let (host, name) = host(&origin).unwrap();
+    let relay = configure(book.clone(), &origin, host, name, false, roots()).unwrap();
+    let relay = reqwest::Client::builder()
+        .use_preconfigured_tls(relay)
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    assert_eq!(fetch(&relay, &origin).await.as_deref(), Some("ok"));
+    assert_eq!(key_of(&book), None);
+    // The instance's own connection does.
+    let answer = fetch(&client(&book, &origin, roots()), &origin).await;
+    assert_eq!(answer.as_deref(), Some("ok"));
+    assert_eq!(key_of(&book), expected);
+    // Trusting another certificate drops it until that one is let through.
+    book.keep(&origin, [7; 32]).unwrap();
+    assert_eq!(key_of(&book), None);
+    // A certificate the pin refuses takes away any key still held.
+    lock(&book.keys).insert(origin.clone(), "an earlier key".into());
+    assert_eq!(fetch(&client(&book, &origin, roots()), &origin).await, None);
+    assert_eq!(key_of(&book), None);
+}
+
+#[tokio::test]
+async fn a_certificate_an_authority_vouches_for_gives_no_key() {
+    let (authority, certificate, private_key) = issued();
+    let origin = https(acceptor(certificate.clone(), private_key)).await;
+    let book = private(None);
+    // Not even when the person also trusted it by its fingerprint.
+    book.keep(&origin, fingerprint(&certificate)).unwrap();
+    lock(&book.keys).insert(origin.clone(), "an earlier key".into());
+    let system = Arc::new(store(vec![authority]));
+    let answer = fetch(&client(&book, &origin, system), &origin).await;
+    assert_eq!(answer.as_deref(), Some("ok"));
+    assert_eq!(lock(&book.keys).get(&origin), None);
+}

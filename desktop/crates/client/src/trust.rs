@@ -54,6 +54,15 @@ pub fn trust(refusal: &Refusal) -> Result<(), &'static str> {
     book().keep(&refusal.origin, refusal.seen)
 }
 
+/// The key of the certificate an instance's address presented in this
+/// session, when no authority vouched for it and the person's pin let it
+/// through: base64 of the SHA-256 of its SubjectPublicKeyInfo, which is how
+/// the activity engine takes a key to accept (`ignore-certificate-errors-
+/// spki-list`). `None` for a certificate an authority vouches for.
+pub fn pinned_key(origin: &str) -> Option<String> {
+    lock(&book().keys).get(origin).cloned()
+}
+
 /// The TLS settings for an instance's pages and hub.
 pub(crate) fn instance(origin: &str) -> ResultWire<ClientConfig> {
     let (host, name) = host(origin).ok_or(NETWORK)?;
@@ -156,6 +165,56 @@ fn fingerprint(certificate: &CertificateDer<'_>) -> [u8; 32] {
     out
 }
 
+/// The key of a DER certificate as the activity engine takes it: base64 of
+/// the SHA-256 of its SubjectPublicKeyInfo. `None` for anything that is not
+/// a certificate.
+pub fn engine_key(certificate: &[u8]) -> Option<String> {
+    let info = public_key_info(certificate)?;
+    let digest = ::ring::digest::digest(&::ring::digest::SHA256, info);
+    Some(data_encoding::BASE64.encode(digest.as_ref()))
+}
+
+/// A DER certificate's SubjectPublicKeyInfo, whole: the field after the
+/// subject in its tbsCertificate. Anything that is not a certificate laid
+/// out so, or is cut short, gives `None`.
+fn public_key_info(certificate: &[u8]) -> Option<&[u8]> {
+    let (certificate, _) = element(certificate, 0x30)?;
+    let (mut fields, _) = element(certificate, 0x30)?;
+    // The version is optional: [0], explicitly tagged.
+    if fields.first() == Some(&0xa0) {
+        fields = element(fields, 0xa0)?.1;
+    }
+    // The serial number, signature algorithm, issuer, validity and subject.
+    for tag in [0x02, 0x30, 0x30, 0x30, 0x30] {
+        fields = element(fields, tag)?.1;
+    }
+    let (info, rest) = element(fields, 0x30)?;
+    let whole = fields.len() - rest.len();
+    (!info.is_empty()).then(|| &fields[..whole])
+}
+
+/// The first DER element of `der` if its tag is `tag`: its contents and
+/// what follows it. Lengths take at most four bytes.
+fn element(der: &[u8], tag: u8) -> Option<(&[u8], &[u8])> {
+    let (&first, rest) = der.split_first()?;
+    let (&size, rest) = rest.split_first()?;
+    if first != tag {
+        return None;
+    }
+    let (length, rest) = if size < 0x80 {
+        (usize::from(size), rest)
+    } else {
+        let count = usize::from(size & 0x7f);
+        if count == 0 || count > 4 || rest.len() < count {
+            return None;
+        }
+        let (bytes, rest) = rest.split_at(count);
+        let length = bytes.iter().fold(0, |n, b| (n << 8) | usize::from(*b));
+        (length, rest)
+    };
+    (length <= rest.len()).then(|| rest.split_at(length))
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -195,14 +254,27 @@ impl ServerCertVerifier for Pinned {
                 .verify_server_cert(end_entity, intermediates, server_name, ocsp, now)
             {
                 Err(error @ Error::InvalidCertificate(_)) if *server_name == self.host => error,
-                other => return other,
+                other => {
+                    if other.is_ok() && self.record {
+                        lock(&self.book.keys).remove(&self.origin);
+                    }
+                    return other;
+                }
             };
         let seen = fingerprint(end_entity);
         let pinned = self.book.pin(&self.origin);
         if pinned == Some(seen) {
+            if self.record {
+                let mut keys = lock(&self.book.keys);
+                match engine_key(end_entity) {
+                    Some(key) => keys.insert(self.origin.clone(), key),
+                    None => keys.remove(&self.origin),
+                };
+            }
             return Ok(ServerCertVerified::assertion());
         }
         if self.record {
+            lock(&self.book.keys).remove(&self.origin);
             lock(&self.book.refused).insert(
                 self.origin.clone(),
                 Refusal {
@@ -266,6 +338,8 @@ pub(crate) struct Book {
     file: Option<PathBuf>,
     pins: Mutex<Option<BTreeMap<String, [u8; 32]>>>,
     refused: Mutex<HashMap<String, Refusal>>,
+    /// For `pinned_key`, by address: kept in memory only.
+    keys: Mutex<HashMap<String, String>>,
 }
 
 impl Book {
@@ -274,6 +348,7 @@ impl Book {
             file,
             pins: Mutex::new(None),
             refused: Mutex::new(HashMap::new()),
+            keys: Mutex::new(HashMap::new()),
         }
     }
 
@@ -298,6 +373,8 @@ impl Book {
         }
         *pins = Some(next);
         lock(&self.refused).remove(origin);
+        // The key comes with the next connection the new pin lets through.
+        lock(&self.keys).remove(origin);
         Ok(())
     }
 }
