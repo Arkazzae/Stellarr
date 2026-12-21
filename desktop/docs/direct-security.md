@@ -4,7 +4,9 @@ The hub sends `EncryptionAccountChanged` to the account's own sessions without a
 
 If that comparison fails or takes over 500 ms after the worker starts the check, the client locks the conversation. The independent voice socket stops encrypted media on the account event immediately, even if a later read would confirm the same keys. Rejoin explicitly after checking the conversation. Plain voice rooms are unaffected.
 
-A lost hub connection clears current and historical message keys, interrupts direct transfers, closes the encrypted call and removes decrypted text, attachment names and pending private drafts from the open conversation. The client also discards pending recovery-code changes. Previously saved files in Downloads remain. The safety-code pin remains in memory for the session so an identity change still requires review. A confirmed code also stays on this device.
+A lost hub connection clears current and historical message keys, interrupts direct transfers, closes the encrypted call and removes decrypted text, attachment names and pending private drafts from the open conversation, along with the drafts kept for other encrypted conversations. The client also discards pending recovery-code changes. Previously saved files in Downloads remain. The safety-code pin remains in memory for the session so an identity change still requires review. A confirmed code also stays on this device.
+
+Each conversation keeps its own draft and files while another one is open, as on web. Desktop holds them in memory only and writes no draft to disk. An encrypted conversation's draft returns once the conversation is unlocked again, never into the recovery-code field. A change to that conversation's protection or to the account key discards it.
 
 On reconnect, desktop reads the account again if it was in use and refreshes the open conversation's protection state. The hub does not replay missed epochs. Unlock again with the current recovery code. A conversation that was protected before disconnect stays blocked for plaintext sending until explicit confirmation.
 

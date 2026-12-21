@@ -683,20 +683,22 @@ fn your_activity_row_leads_back_to_where_the_activity_shows() {
     assert!(!s.social.open);
     assert!(matches!(s.activity_layer(), ActivityLayer::Beside));
     assert_eq!(s.focus.focused, Some(Control::RailActivity));
-    // A draft in the open conversation keeps you here, as the back button.
+    // A draft in the open conversation is kept for it, and the row leaves
+    // as the back button does; the conversation has it again on return.
+    let page = || stellarr_client::social::Page {
+        messages: vec![],
+        next_cursor: None,
+    };
     s.open_social();
     s.take_action();
-    s.social_result(View::Conversation(
-        list(),
-        "dm1".into(),
-        stellarr_client::social::Page {
-            messages: vec![],
-            next_cursor: None,
-        },
-    ));
+    s.social_result(View::Conversation(list(), "dm1".into(), page()));
     s.social.field.insert("Szkic");
     press(&mut s, Control::RailActivity);
-    assert!(s.social.open && s.social.field.body == "Szkic");
+    assert!(!s.social.open);
+    s.open_social();
+    s.take_action();
+    s.social_result(View::Conversation(list(), "dm1".into(), page()));
+    assert_eq!(s.social.field.body, "Szkic");
 }
 
 #[test]

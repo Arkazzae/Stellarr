@@ -84,7 +84,8 @@ impl ChatScene {
     }
     /// Your own activity's row pressed here: this side never shows an
     /// activity, so the row leaves for the server side as the rail's back
-    /// button does. False while a draft keeps the conversation open.
+    /// button does, the open conversation's draft kept for it. False while
+    /// a security step holds the panel.
     pub(crate) fn dm_activity_press(&mut self) -> bool {
         self.social.home.drawer = false;
         self.navigate(&Button::ExitRail);

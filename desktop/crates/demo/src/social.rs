@@ -2,6 +2,7 @@ mod access;
 mod composer;
 pub(crate) use composer::EmojiPicker;
 mod dialogs;
+mod drafts;
 mod emoji;
 mod field;
 mod friends;
@@ -13,6 +14,7 @@ mod panel;
 mod profile;
 mod room;
 use super::*;
+use drafts::Parked;
 use home::{Home, Tab};
 use stellarr_client::encryption::{Backup, NO_KEPT_KEY, Verification};
 use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
@@ -30,6 +32,10 @@ pub(super) struct Panel {
     pub(super) list: State,
     conversation: Option<(String, Page)>,
     field: Draft,
+    /// The drafts of conversations not open now, by conversation, as the
+    /// web keeps one per conversation. Held in memory only; a field that
+    /// holds a code or a password is never kept here.
+    parked: std::collections::HashMap<String, Parked>,
     unlocked: bool,
     history: bool,
     files: Vec<std::path::PathBuf>,
@@ -417,8 +423,10 @@ impl ChatScene {
         stellarr_ui::text::clear_cache();
         self.shell.drawer = false;
         self.focus = Focus::default();
+        self.social.park_dm_draft();
         self.social = Panel {
             ringing: std::mem::take(&mut self.social.ringing),
+            parked: std::mem::take(&mut self.social.parked),
             keyless: self.social.keyless,
             open: true,
             pending: true,
@@ -579,6 +587,7 @@ impl ChatScene {
                 } else {
                     // The conversation disappeared (e.g. a block). Never
                     // reinterpret private input as a username or another DM.
+                    let gone = current.id.clone();
                     stellarr_ui::text::clear_cache();
                     if let Some(v) = self
                         .voice
@@ -588,6 +597,7 @@ impl ChatScene {
                         v.select(None)
                     }
                     drop(Secret::new(std::mem::take(&mut p.field).body));
+                    p.drop_dm_drafts(|id| id == gone);
                     self.images.gallery = None;
                     p.profile = None;
                     p.home.profile = None;
@@ -621,6 +631,9 @@ impl ChatScene {
         if matches!(view, View::AccountChanged) {
             // The account key changed: this device may keep the new one.
             p.keyless = false;
+            // What was written in an encrypted conversation goes with its
+            // keys, as the open one's draft does below.
+            p.drop_sealed_dm_drafts();
             if let Some(c) = p
                 .current()
                 .filter(|c| !c.plain() || p.history || p.unlocked)
@@ -641,13 +654,17 @@ impl ChatScene {
             }
             return None;
         }
-        if let View::Changed(id, _) = &view
-            && let Some(v) = self
+        if let View::Changed(id, _) = &view {
+            // Its protection changed: what was written there goes, as the
+            // open conversation's field does below.
+            p.drop_dm_drafts(|kept| kept == id);
+            if let Some(v) = self
                 .voice
                 .as_mut()
                 .filter(|v| v.direct() == Some(id.as_str()))
-        {
-            v.select(None);
+            {
+                v.select(None);
+            }
         }
         if !p.open {
             // An unblock from the settings answers with fresh lists; they wait
@@ -680,6 +697,9 @@ impl ChatScene {
             if p.current().is_some_and(|c| c.id == id) {
                 self.images.gallery = None;
                 drop(Secret::new(std::mem::take(&mut p.field).body));
+                // The keys lock together: no encrypted conversation's words
+                // stay behind in memory.
+                p.drop_sealed_dm_drafts();
                 if matches!(
                     self.action,
                     Some(Action::Social(_) | Action::Browse | Action::Photo(_))
@@ -900,6 +920,7 @@ impl ChatScene {
                         .iter()
                         .all(|m| m.encrypted.is_none() || m.decrypted);
                     p.conversation = Some((id.clone(), page));
+                    p.resume_dm_draft();
                     p.restore_profile(true);
                     // A call from a Friends row waited for the key.
                     if let Some(peer) = p.friends.call.take()
@@ -916,6 +937,7 @@ impl ChatScene {
                 }
             }
             View::List(list) => {
+                p.park_dm_draft();
                 p.profile = None;
                 p.home.profile = None;
                 p.home.drawer = false;
@@ -938,6 +960,7 @@ impl ChatScene {
                 self.friends_synced();
             }
             View::Conversation(list, id, page) => {
+                p.park_dm_draft();
                 p.home.drawer = false;
                 p.home.find = false;
                 p.home.profile = None;
@@ -957,6 +980,7 @@ impl ChatScene {
                     .iter()
                     .any(|c| c.id == id && c.unread > 0 && c.plain());
                 p.conversation = Some((id.clone(), page));
+                p.resume_dm_draft();
                 p.restore_profile(false);
                 p.friends.menu = None;
                 p.friends.ask = None;
@@ -989,11 +1013,16 @@ impl ChatScene {
                 }
             }
             View::Sent(message) => {
+                let here = p.conversation.as_ref().map(|(id, _)| id.as_str());
+                if here == Some(message.channel_id.as_str()) {
+                    p.field = Draft::default();
+                    p.retry = None;
+                    p.files.clear();
+                    p.scroll = 0;
+                } else {
+                    p.sent_from_parked(&message.channel_id);
+                }
                 p.append(message);
-                p.field = Draft::default();
-                p.retry = None;
-                p.files.clear();
-                p.scroll = 0;
             }
             View::Marked(id) => p.read_local(&id),
         }
@@ -1593,6 +1622,7 @@ impl ChatScene {
                     unread: p.unread,
                     list: std::mem::take(&mut p.list),
                     ringing: std::mem::take(&mut p.ringing),
+                    parked: std::mem::take(&mut p.parked),
                     keyless: p.keyless,
                     ..Default::default()
                 };

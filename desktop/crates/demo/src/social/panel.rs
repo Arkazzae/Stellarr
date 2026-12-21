@@ -653,14 +653,6 @@ impl ChatScene {
             }
             Button::Ask(op) => {
                 p.friends.menu = None;
-                if in_dm && (!p.field.body.is_empty() || !p.files.is_empty()) {
-                    p.notice = tr!(
-                        "Najpierw wyczyść szkic.",
-                        "Clear the draft first.",
-                        "Erst den Entwurf löschen."
-                    );
-                    return true;
-                }
                 p.friends.ask = Some(op.clone());
             }
             Button::Dismiss | Button::Scrim => {

@@ -671,23 +671,6 @@ impl ChatScene {
         if p.security.is_some() {
             return false;
         }
-        if matches!(
-            b,
-            Button::Server(_)
-                | Button::Exit
-                | Button::NewChat
-                | Button::ExitRail
-                | Button::Run(Op::Read(_, None) | Op::Refresh | Op::Remove(_) | Op::Block(_))
-        ) && p.conversation.is_some()
-            && (!p.field.body.is_empty() || !p.files.is_empty())
-        {
-            p.notice = tr!(
-                "Najpierw wyczyść szkic.",
-                "Clear the draft first.",
-                "Erst den Entwurf löschen."
-            );
-            return true;
-        }
         p.home.find = false;
         match b {
             Button::Drawer => p.home.drawer = true,
@@ -716,10 +699,12 @@ impl ChatScene {
             }
             Button::ExitRail | Button::Server(_) => {
                 let unread = p.unread;
+                p.park_dm_draft();
                 *p = Panel {
                     unread,
                     list: std::mem::take(&mut p.list),
                     ringing: std::mem::take(&mut p.ringing),
+                    parked: std::mem::take(&mut p.parked),
                     ..Default::default()
                 };
                 self.focus.focused = Some(Control::Input);
