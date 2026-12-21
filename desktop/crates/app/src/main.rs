@@ -706,12 +706,31 @@ impl State {
             WindowEvent::RedrawRequested if main.drawable && !main.hidden => {
                 self.render(events, Role::Main, mode, now)?
             }
+            WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled
+                if mode == Mode::Interactive =>
+            {
+                let over = matches!(event, WindowEvent::HoveredFile(_));
+                if let Some(chat) = self.scene.shortcut_scene()
+                    && chat.drop_hover(over)
+                {
+                    self.redraw(Cause::Input);
+                }
+            }
             _ if mode == Mode::Interactive => {
-                if let Some(action) = main.input.route(
+                let action = main.input.route(
                     event,
                     main.window.scale_factor(),
                     self.scene.shortcut_scene(),
-                ) {
+                );
+                // Pasted files go in one by one, as dropped ones do.
+                let mut pasted = false;
+                for path in std::mem::take(&mut self.main.input.pasted) {
+                    pasted |= self.scene.event(Event::Drop(path), now);
+                }
+                if pasted {
+                    self.redraw(Cause::Input);
+                }
+                if let Some(action) = action {
                     let hover = matches!(action, Event::Move(..) | Event::Leave);
                     if self.scene.event(action, now) {
                         self.redraw(if hover {
@@ -766,12 +785,14 @@ impl State {
                 let scale = win.window.scale_factor();
                 let input = &mut win.input;
                 // The talk key and the call's shortcuts work here as well.
-                let Some(action) = self
+                let action = self
                     .scene
                     .shortcut_scene()
                     .and_then(|chat| chat.with_popout(|c| input.route(event, scale, Some(c))))
-                    .flatten()
-                else {
+                    .flatten();
+                // The stage's window has no field to take pasted files.
+                input.pasted.clear();
+                let Some(action) = action else {
                     return Ok(());
                 };
                 let hover = matches!(action, Event::Move(..) | Event::Leave);

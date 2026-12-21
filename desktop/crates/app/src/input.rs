@@ -13,6 +13,8 @@ pub struct Input {
     /// The talk key while it is held: its chord, for the release.
     talk: Option<Chord>,
     pad_touch: Option<u64>,
+    /// Files the last paste brought, for the scene to take.
+    pub pasted: Vec<std::path::PathBuf>,
 }
 
 /// The web's `KeyboardEvent.code` for a physical key; winit says Super for Meta.
@@ -51,6 +53,12 @@ fn shortcut(keys: &Bindings, c: &Chord) -> Option<Key> {
         }
     }
     None
+}
+/// The files on the clipboard: a file list on Windows, file URLs on macOS,
+/// `text/uri-list` on X11 and Wayland.
+fn clipboard_files() -> Option<Vec<std::path::PathBuf>> {
+    let files = arboard::Clipboard::new().ok()?.get().file_list().ok()?;
+    (!files.is_empty()).then_some(files)
 }
 impl Input {
     pub fn route(
@@ -185,6 +193,24 @@ impl Input {
                         self.talk = Some(chord);
                         return Some(Event::Key(action));
                     }
+                }
+                // Files copied in a file manager paste as files, as the
+                // web's field takes `clipboardData.files`; anything else
+                // pastes as text.
+                let command = if cfg!(target_os = "macos") {
+                    m.super_key()
+                } else {
+                    m.control_key()
+                };
+                if command
+                    && !m.alt_key()
+                    && !key.repeat
+                    && matches!(&key.logical_key, WKey::Character(c) if c.eq_ignore_ascii_case("v"))
+                    && chat.pastes_files()
+                    && let Some(paths) = clipboard_files()
+                {
+                    self.pasted = paths;
+                    return None;
                 }
             }
         }
