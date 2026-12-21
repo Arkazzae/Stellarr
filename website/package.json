@@ -9,8 +9,8 @@
     "preview": "vite preview"
   },
   "devDependencies": {
-    "vite": "^8.4.2",
-    "wrangler": "4.172.1"
+    "vite": "^8.4.4",
+    "wrangler": "4.173.1"
   },
   "overrides": {
     "ws": "^8.23.1"
