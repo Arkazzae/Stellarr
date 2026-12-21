@@ -838,6 +838,7 @@ impl ChatScene {
             Event::Move(..)
                 | Event::Down
                 | Event::Up
+                | Event::Secondary
                 | Event::Key(_)
                 | Event::Tab { .. }
                 | Event::Scroll(_)
@@ -901,6 +902,18 @@ impl ChatScene {
                 true
             }
             Event::Tab { reverse } => self.stage_tab(*reverse),
+            // The person's menu: right click on their tile, or the menu key
+            // on the tile the keyboard is on.
+            Event::Secondary | Event::Key(Key::Menu) => {
+                let at = matches!(event, Event::Secondary).then_some(self.pointer);
+                let Some((id, anchor)) = at.map_or_else(
+                    || self.stage_member(None),
+                    |p| p.and_then(|p| self.stage_member(Some(p))),
+                ) else {
+                    return false;
+                };
+                self.tile_menu(&id, anchor)
+            }
             _ => false,
         }
     }
@@ -908,6 +921,7 @@ impl ChatScene {
     /// Tells the controller which tiles are on screen, so their cameras come,
     /// and keeps the focus to what the stage may show.
     pub(crate) fn sync_stage_tiles(&mut self) {
+        self.keep_tile_menu();
         if !self.stage_panel() {
             return;
         }

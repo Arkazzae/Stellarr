@@ -213,6 +213,24 @@ impl ChatScene {
         (!t.screen).then(|| (t.user, r.intersection(area).unwrap_or(r)))
     }
 
+    /// Closes a person's menu raised from a stage tile once the stage
+    /// closes or their tile goes.
+    pub(super) fn keep_tile_menu(&mut self) {
+        let Some(menu) = &self.shell.menu else {
+            return;
+        };
+        if menu.origin != crate::roster::Origin::Tile {
+            return;
+        }
+        let seated = self
+            .voice
+            .as_ref()
+            .is_some_and(|v| v.tiles().iter().any(|t| !t.screen && t.user == menu.id));
+        if !seated || !self.stage_panel() {
+            self.shell.menu = None;
+        }
+    }
+
     /// What a screen reader is told about the stage, in the order drawn.
     /// `public` screens the free-form names; a name it refuses reads
     /// `hidden`.
@@ -541,5 +559,73 @@ mod tests {
         );
         scene.media_action(Media);
         assert_eq!(scene.stage_member(Some(middle)), None);
+    }
+
+    /// Right click on a person's tile, or the menu key on it, opens their
+    /// menu with the volume strip; Escape closes the menu and nothing else.
+    /// The menu goes with the stage and with the person's tile.
+    #[test]
+    fn voice_tile_opens_the_person_menu() {
+        let mut scene = crate::roster::tests::people(1280, 800);
+        scene.activate(Voice(0));
+        scene.voice_update(Update::Connected(1));
+        scene.media_action(Media);
+        let center = |scene: &ChatScene, user: &str| {
+            let i = index(scene, user, false);
+            let r = layout(scene)
+                .tiles
+                .into_iter()
+                .find(|t| t.0 == i)
+                .unwrap()
+                .1;
+            (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2)
+        };
+        let (x, y) = center(&scene, "Mira Lis");
+        scene.event(Event::Move(x, y), 0);
+        scene.event(Event::Secondary, 0);
+        let menu = scene.shell.menu.as_ref().unwrap();
+        assert_eq!(menu.id, "Mira Lis");
+        assert!(menu.origin == crate::roster::Origin::Tile);
+        assert!(scene.menu_volume("Mira Lis").is_some());
+        let mut s = Surface::new(1280, 800);
+        scene.draw(&mut s);
+        let tree = Snapshot::new(1., None, Some(&scene));
+        assert!(
+            tree.items
+                .iter()
+                .any(|i| i.node.label() == Some("Mira Lis"))
+        );
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(scene.shell.menu.is_none() && scene.stage_panel());
+        // From the keyboard, on the tile it is on.
+        let person = index(&scene, "Norbert Rak", false);
+        tab_to(&mut scene, Tile(person), false);
+        scene.event(Event::Key(Key::Menu), 0);
+        let id = scene.shell.menu.as_ref().map(|m| m.id.clone());
+        assert_eq!(id.as_deref(), Some("Norbert Rak"));
+        // They leave the call: their menu goes with their tile.
+        let v = scene.voice.as_ref().unwrap();
+        let mut people = v.participants().to_vec();
+        let room = v.rooms[0].id.clone();
+        people.retain(|m| m.user_id != "Norbert Rak");
+        scene.voice_update(Update::Roster(Roster {
+            channel_id: room,
+            sequence: 9,
+            participants: people,
+        }));
+        assert!(scene.shell.menu.is_none());
+        // Closing the stage closes the menu.
+        let (x, y) = center(&scene, "Mira Lis");
+        scene.event(Event::Move(x, y), 0);
+        scene.event(Event::Secondary, 0);
+        assert!(scene.shell.menu.is_some());
+        scene.media_action(Media);
+        assert!(scene.shell.menu.is_none());
+        // Nobody's menu off the tiles, over the stage's title.
+        scene.media_action(Media);
+        let area = layout(&scene).area;
+        scene.event(Event::Move(area.x + 4, area.y - 8), 0);
+        scene.event(Event::Secondary, 0);
+        assert!(scene.shell.menu.is_none());
     }
 }
