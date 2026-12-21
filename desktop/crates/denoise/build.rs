@@ -83,6 +83,9 @@ fn main() {
     let mut build = base(msvc);
     build
         .define("entry", "gtcrn_entry")
+        // pffft.h declares its functions dllimport on Windows unless told
+        // they are linked statically, as they are here.
+        .define("PFFFT_STATIC_DEFINE", None)
         .include("c/emscripten")
         .include(pffft.join("include/pffft"));
     if msvc {
@@ -106,7 +109,9 @@ fn main() {
     // x86-64 has too. On ARM they come as NEON only when asked for; the
     // scalar ones pffft falls back to otherwise add in another order.
     let mut build = base(msvc);
-    build.include(pffft.join("include/pffft"));
+    build
+        .define("PFFFT_STATIC_DEFINE", None)
+        .include(pffft.join("include/pffft"));
     if aarch64 {
         build.define("PFFFT_ENABLE_NEON", None);
     }
