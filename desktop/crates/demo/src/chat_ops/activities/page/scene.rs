@@ -47,6 +47,12 @@ impl ChatScene {
             s.body.stop(patience)
         }
     }
+    /// Waits up to `patience` for the helper of every activity page in the
+    /// app to be gone: after a panic, the pages whose scene went with it
+    /// are closing. Gives how many ran and how many still run.
+    pub fn wait_for_pages(patience: Duration) -> (usize, usize) {
+        super::pump::wait_for_pages(patience)
+    }
     /// What a card cannot do here, in words; None when it runs.
     pub(in crate::chat_ops::activities) fn unsupported(
         &self,

@@ -5,15 +5,52 @@
 //! never waits for the engine.
 use super::setup::Setup;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use stellarr_client::chat_ops::activities::{Caller, DockAsk, Local, local};
 use stellarr_engine::{Engine, FromHelper, Open, Picture, ToHelper};
 
 /// How long a helper whose body went has to close before it is stopped.
-const ON_DROP: Duration = Duration::from_secs(5);
+pub(super) const ON_DROP: Duration = Duration::from_secs(5);
+/// The same when the body went with a panic: the app is about to say it
+/// failed, and a page must not play on behind that.
+pub(super) const ON_PANIC: Duration = Duration::from_millis(300);
+
+/// Pump threads that have not ended yet, each with its helper.
+static PUMPS: AtomicUsize = AtomicUsize::new(0);
+
+/// One pump thread in `PUMPS`, for as long as the thread or its start
+/// holds it.
+struct Counted;
+
+impl Counted {
+    fn new() -> Self {
+        PUMPS.fetch_add(1, Ordering::AcqRel);
+        Counted
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        PUMPS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Waits up to `patience` for every page's helper to be gone. Gives how
+/// many ran when it was called and how many still run.
+pub(crate) fn wait_for_pages(patience: Duration) -> (usize, usize) {
+    let start = Instant::now();
+    let running = PUMPS.load(Ordering::Acquire);
+    loop {
+        let left = PUMPS.load(Ordering::Acquire);
+        if left == 0 || start.elapsed() >= patience {
+            return (running, left);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
 /// What a page hears when the app has no room to ask for it.
 const ENDED: &str = r#"{"error":"The activity has ended.","status":410,"code":"unavailable"}"#;
 
@@ -164,9 +201,13 @@ impl Run {
             size: None,
             stopping: false,
         };
+        let counted = Counted::new();
         let started = std::thread::Builder::new()
             .name("activity-page".into())
-            .spawn(move || pump.run(rx, open, size, finished));
+            .spawn(move || {
+                let _counted = counted;
+                pump.run(rx, open, size, finished)
+            });
         if started.is_err() {
             shared.fail(Failure::Start);
         }
@@ -193,7 +234,12 @@ impl Run {
 
 impl Drop for Run {
     fn drop(&mut self) {
-        let _ = self.tx.send(Msg::Stop(ON_DROP));
+        let patience = if std::thread::panicking() {
+            ON_PANIC
+        } else {
+            ON_DROP
+        };
+        let _ = self.tx.send(Msg::Stop(patience));
     }
 }
 
@@ -270,6 +316,8 @@ impl Pump {
             }
         }
         self.stopping = true;
+        #[cfg(test)]
+        self.setup.watch.stops.lock().unwrap().push(patience);
         engine.close(patience);
         drop(engine);
         finish(profile);

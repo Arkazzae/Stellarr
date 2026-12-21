@@ -258,6 +258,8 @@ pub(super) struct Watch {
     pub first: std::sync::Mutex<Option<std::time::Instant>>,
     pub size: std::sync::Mutex<(u32, u32)>,
     pub pid: std::sync::Mutex<Option<u32>>,
+    /// How long each start was given to close, in order.
+    pub stops: std::sync::Mutex<Vec<Duration>>,
     /// What each start shares with its body, in order.
     pub runs: std::sync::Mutex<Vec<std::sync::Arc<super::pump::Shared>>>,
 }

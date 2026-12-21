@@ -603,6 +603,40 @@ fn a_crashed_page_offers_a_reload_that_brings_it_back() {
 }
 
 #[test]
+fn a_scene_gone_with_a_panic_gives_its_page_little_time_to_close() {
+    for panicking in [false, true] {
+        let dir = folder(if panicking { "panicked" } else { "dropped" });
+        let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, &dir, WAIT)));
+        let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+        own(&mut c, handle, page(0));
+        loaded(&mut c);
+        let watch = setup(&c).watch.clone();
+        if panicking {
+            // The window's thread fails with the scene on its stack.
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _scene = c;
+                panic!("a fault in the window's thread");
+            }));
+            assert!(unwound.is_err());
+        } else {
+            drop(c);
+        }
+        let deadline = Instant::now() + WAIT;
+        while watch.stops.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "the page was not stopped");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let given = if panicking {
+            pump::ON_PANIC
+        } else {
+            pump::ON_DROP
+        };
+        assert_eq!(*watch.stops.lock().unwrap(), [given]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn a_helper_that_never_says_hello_fails_within_its_patience() {
     let dir = folder("silent");
     let patience = Duration::from_millis(300);

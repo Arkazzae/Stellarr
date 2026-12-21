@@ -1538,6 +1538,7 @@ fn main() -> std::process::ExitCode {
             Some(fatal::internal()),
         ),
     };
+    settle_pages();
     // Only someone at the screen gets a dialog; a smoke test or a benchmark
     // must not wait on one.
     fatal::report(&error.0, error.1, log.as_deref(), |title, text| {
@@ -1546,6 +1547,25 @@ fn main() -> std::process::ExitCode {
         }
     });
     std::process::ExitCode::FAILURE
+}
+
+/// Waits up to a second for the helpers of the activity pages, which their
+/// scene told to close as it went, and notes how that went: a page left
+/// running would play on, with sound and network, behind the dialog.
+fn settle_pages() {
+    let waited = std::panic::catch_unwind(|| {
+        stellarr_demo::ChatScene::wait_for_pages(Duration::from_secs(1))
+    });
+    let line = match waited {
+        Ok((0, _)) => return,
+        Ok((ran, 0)) => format!("activity pages closed before the dialog: {ran}"),
+        Ok((ran, left)) => format!(
+            "activity pages closed before the dialog: {} of {ran}; the rest close with the app",
+            ran.saturating_sub(left)
+        ),
+        Err(_) => "activity pages could not be checked before the dialog".into(),
+    };
+    journal::note(&line);
 }
 
 fn run(mode: Mode) -> Result<()> {
