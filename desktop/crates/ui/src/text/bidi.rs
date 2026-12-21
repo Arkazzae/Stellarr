@@ -1,7 +1,7 @@
 //! Keep joining, visual order and hit geometry together for RTL prose.
 //! Logical strings, byte offsets and the monospace source grid stay intact.
 use super::{Color, Surface, fallback, units, width};
-use std::ops::Range;
+use std::{cell::RefCell, collections::HashMap, ops::Range};
 
 /// The shaping engine determines the actual bidi levels. This gate keeps
 /// ordinary Latin labels and single emoji on the existing atlas path.
@@ -57,15 +57,83 @@ pub(super) fn render(
 /// Largest fitting prefix approximated on grapheme boundaries, measured
 /// with the same contextual shaping used for drawing. Always make progress.
 pub fn fitting_prefix(value: &str, size: u32, limit: u32) -> usize {
-    if value.len() <= fallback::MAX_BYTES
-        && value.len() as u64 * u64::from(size) <= 5 * u64::from(limit)
-        && directional(value)
-    {
-        return fallback::directional_fit(value, size, limit, || {
-            measure_prefix(value, size, limit)
-        });
+    remembered(value, size, limit, || {
+        if value.len() <= fallback::MAX_BYTES
+            && value.len() as u64 * u64::from(size) <= 5 * u64::from(limit)
+            && directional(value)
+        {
+            return fallback::directional_fit(value, size, limit, || {
+                measure_prefix(value, size, limit)
+            });
+        }
+        measure_prefix(value, size, limit)
+    })
+}
+
+/// Where right-to-left text fits, kept so that wrapping the same text
+/// again, as the chat and the composer do on every frame, shapes nothing.
+/// Long text would otherwise shape anew each time: its prefixes outgrow
+/// the shaping cache, which then empties.
+///
+/// Breaking a paragraph into lines asks about each rest of it in turn, and
+/// all of them end where the paragraph ends. That address, the size and
+/// the width find the paragraph; its text, kept with it, tells the same
+/// text from other text that came to end at the same address.
+#[derive(Default)]
+struct Fits {
+    paragraphs: HashMap<(usize, u32, u32), Fit>,
+    /// Text and answers kept, in bytes, roughly.
+    bytes: usize,
+}
+struct Fit {
+    text: Box<str>,
+    /// The fitting prefix of each rest asked about, by the rest's length.
+    ends: HashMap<usize, usize>,
+}
+const FITS_BYTES: usize = 4 << 20;
+thread_local! {
+    static FITS: RefCell<Fits> = RefCell::default();
+}
+
+/// Forgets every fit, with the shaped runs they came from.
+pub(super) fn forget_fits() {
+    FITS.with_borrow_mut(|fits| *fits = Fits::default());
+}
+
+fn remembered(value: &str, size: u32, limit: u32, measure: impl FnOnce() -> usize) -> usize {
+    let key = (value.as_ptr() as usize + value.len(), size, limit);
+    let known = FITS.with_borrow(|fits| {
+        let fit = fits.paragraphs.get(&key)?;
+        if !fit.text.ends_with(value) {
+            return None;
+        }
+        fit.ends.get(&value.len()).copied()
+    });
+    if let Some(end) = known {
+        return end;
     }
-    measure_prefix(value, size, limit)
+    let end = measure();
+    FITS.with_borrow_mut(|fits| {
+        if fits.bytes > FITS_BYTES {
+            *fits = Fits::default();
+        }
+        let fit = fits.paragraphs.entry(key).or_insert_with(|| Fit {
+            text: "".into(),
+            ends: HashMap::new(),
+        });
+        if !fit.text.ends_with(value) {
+            // Longer text that ends the same keeps the answers: each is
+            // about a rest both share.
+            if !value.ends_with(&*fit.text) {
+                fit.ends.clear();
+            }
+            fit.text = value.into();
+            fits.bytes += value.len();
+        }
+        fit.ends.insert(value.len(), end);
+        fits.bytes += 32;
+    });
+    end
 }
 
 fn measure_prefix(value: &str, size: u32, limit: u32) -> usize {
@@ -354,6 +422,37 @@ mod tests {
             }
         }
         lines
+    }
+
+    #[test]
+    fn wrapping_long_text_again_shapes_nothing() {
+        let text = format!("{}\n{}", prose(12 * 1024), prose(300));
+        for width in [380, 700] {
+            let chat = wrap(&text, 15, width).map(str::len).collect::<Vec<_>>();
+            let composer = composer_lines(&text, width);
+            let shaped = fallback::shaped();
+            assert_eq!(
+                wrap(&text, 15, width).map(str::len).collect::<Vec<_>>(),
+                chat
+            );
+            assert_eq!(composer_lines(&text, width), composer);
+            assert_eq!(fallback::shaped(), shaped);
+        }
+    }
+
+    #[test]
+    fn a_fit_follows_new_text_at_the_same_address() {
+        // The same length in the same buffer: the same end address.
+        let mut text = "ש".repeat(400);
+        let hebrew = fitting_prefix(&text, 15, 300);
+        text.replace_range(.., &"شش ".repeat(160));
+        assert_eq!(text.len(), 800);
+        let arabic = fitting_prefix(&text, 15, 300);
+        forget_fits();
+        fallback::clear_cache();
+        assert_eq!(fitting_prefix(&text, 15, 300), arabic);
+        text.replace_range(.., &"ש".repeat(400));
+        assert_eq!(fitting_prefix(&text, 15, 300), hebrew);
     }
 
     #[test]

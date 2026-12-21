@@ -19,10 +19,21 @@ struct Fonts {
 thread_local! {
     static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
 }
+#[cfg(test)]
+thread_local! {
+    static SHAPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs this thread has shaped.
+#[cfg(test)]
+pub(super) fn shaped() -> usize {
+    SHAPED.get()
+}
 
 /// Release shaped strings, scratch buffers and raster images on this UI
 /// thread. Keep the system font catalogue to avoid rescanning the disk.
 pub fn clear_cache() {
+    super::bidi::forget_fits();
     FONTS.with_borrow_mut(|slot| {
         if let Some(fonts) = slot.take() {
             let (locale, db) = fonts.system.into_locale_and_db();
@@ -144,6 +155,8 @@ fn with_run<T>(
             .entry(size + u32::from(mono) * 256 + u32::from(directional) * 512)
             .or_default();
         if !map.contains_key(value) {
+            #[cfg(test)]
+            SHAPED.set(SHAPED.get() + 1);
             let mut buffer = Buffer::new(system, Metrics::new(size as f32, h as f32));
             let attrs = if mono {
                 Attrs::new().family(cosmic_text::Family::Monospace)
