@@ -489,12 +489,14 @@ impl ChatScene {
         if message.author.id == self.shell.me_id {
             return None;
         }
+        // What arrives in the open conversation is read while it is on
+        // screen, wherever the reader is in its history, as the web reads
+        // the open conversation whenever its newest message changes.
         let mark = self.images.gallery.is_none()
             && p.open
             && p.security.is_none()
             && !p.home.drawer
             && p.home.profile.is_none()
-            && p.scroll == 0
             && p.current().is_some_and(|c| {
                 c.id == message.channel_id && c.peer.id == message.author.id && p.can_call(c)
             })

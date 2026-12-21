@@ -124,7 +124,9 @@ mod tests {
         // Something arrives below: the reader stays where they were and
         // the arrow becomes the named pill.
         let scroll = scene.social.scroll;
-        scene.incoming(arrival("m30"));
+        // It is read at once, as the web reads the open conversation
+        // wherever its reader is.
+        assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));
         assert!(scene.social.scroll > scroll);
         assert!(scene.dm_missed());
         let pill = scene.dm_latest_rect().unwrap();
@@ -163,9 +165,21 @@ mod tests {
     }
 
     #[test]
+    fn what_arrives_unseen_stays_unread() {
+        // Another conversation's message raises its count instead.
+        let mut scene = open();
+        let mut elsewhere = arrival("x1");
+        elsewhere.channel_id = "other".into();
+        assert_eq!(scene.incoming(elsewhere), None);
+        // A closed panel shows nothing.
+        scene.social.open = false;
+        assert_eq!(scene.incoming(arrival("m30")), None);
+    }
+
+    #[test]
     fn a_reader_at_the_end_follows_it_and_sees_no_pill() {
         let mut scene = open();
-        scene.incoming(arrival("m30"));
+        assert_eq!(scene.incoming(arrival("m30")), Some("dm".into()));
         assert_eq!(scene.social.scroll, 0);
         assert_eq!(scene.dm_latest_rect(), None);
         assert!(!scene.dm_missed());
