@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, feature = "windows-gui"), windows_subsystem = "windows")]
 mod accessibility;
+mod calm;
 mod drafts;
 mod fatal;
 mod gpu;
@@ -137,6 +138,9 @@ enum Wake {
     Raise,
     /// A picture pasted into a conversation is on disk, ready to go in.
     Pasted(std::path::PathBuf),
+    /// The system asks for less motion, or no longer does.
+    #[cfg_attr(not(any(windows, target_os = "linux")), expect(dead_code))]
+    Calm,
     /// A line of the picture harness's script.
     #[cfg(feature = "shots")]
     Shots(String),
@@ -562,6 +566,7 @@ struct State {
     holding: Option<Role>,
     /// Pictures pasted into conversations, on disk while they wait.
     pasted: pasted::Pasted,
+    calm: calm::Calm,
     wake: EventLoopProxy<crate::Wake>,
     #[cfg(feature = "shots")]
     shots: shots::Control,
@@ -615,6 +620,12 @@ impl State {
             focused: None,
             holding: None,
             pasted: pasted::Pasted::default(),
+            // The scripted runs draw the same frames on every system.
+            calm: if mode.live() {
+                calm::Calm::follow(wake.clone())
+            } else {
+                Default::default()
+            },
             #[cfg(feature = "shots")]
             shots: Default::default(),
             wake,
@@ -815,7 +826,10 @@ impl State {
             return Ok(());
         };
         match event {
-            WindowEvent::Focused(true) => self.focused = Some(role),
+            WindowEvent::Focused(true) => {
+                self.focused = Some(role);
+                self.calm.refresh();
+            }
             WindowEvent::Focused(false) if self.focused == Some(role) => self.focused = None,
             // A held pointer stays where it was for the scene; only its
             // motion counts.
@@ -1280,6 +1294,7 @@ impl State {
             pip,
             scene,
             ticked,
+            calm,
             ..
         } = self;
         let win = match role {
@@ -1335,8 +1350,9 @@ impl State {
             }
             scene.rescale(win.window.scale_factor());
         }
+        let reduce = scene.reduced_motion(calm.on());
         let animating = tick(scene, ticked, now);
-        win.canvas.frame(now, scene.reduced_motion());
+        win.canvas.frame(now, reduce);
         win.canvas.reset();
         paint(role, scene, &mut win.canvas);
         // Masks that found no room in the atlas: the frame draws again from
@@ -1694,6 +1710,7 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             Wake::Pasted(path) => s.pasted_written(path, now),
+            Wake::Calm => s.redraw(Cause::Input),
             #[cfg(feature = "shots")]
             Wake::Shots(line) => s.shots(events, &line),
         }

@@ -118,11 +118,22 @@ impl ChatScene {
         self.images.reduce
     }
     pub fn set_reduced_motion(&mut self, reduce: bool) {
-        if self.images.reduce != reduce {
-            self.gifs.reset_media()
+        self.set_motion(reduce, self.images.calm)
+    }
+    /// Whether the system asks for less motion. Moving pictures stand
+    /// still then, as they do for the account's own setting.
+    pub fn set_system_motion(&mut self, calm: bool) {
+        self.set_motion(self.images.reduce, calm)
+    }
+    fn set_motion(&mut self, reduce: bool, calm: bool) {
+        let was = self.images.still();
+        (self.images.reduce, self.images.calm) = (reduce, calm);
+        let still = self.images.still();
+        if was == still {
+            return;
         }
-        self.images.reduce = reduce;
-        if reduce && let Some(g) = self.images.gallery.as_mut() {
+        self.gifs.reset_media();
+        if still && let Some(g) = self.images.gallery.as_mut() {
             g.next = None;
             g.frame = 0;
             if let Some((picture, _)) = g.picture.as_mut()
@@ -191,7 +202,7 @@ impl ChatScene {
         if picture.frames.is_empty() {
             return;
         }
-        if self.images.reduce {
+        if self.images.still() {
             picture.frames.truncate(1);
         }
         self.focus = Focus::default();
@@ -216,6 +227,7 @@ impl ChatScene {
         self.images.gallery = Some(g);
     }
     pub fn photo_result(&mut self, source: &str, result: PhotoResult) {
+        let still = self.images.still();
         let Some(g) = self
             .images
             .gallery
@@ -228,7 +240,7 @@ impl ChatScene {
             PhotoResult::Loaded(mut picture, hash)
                 if !picture.frames.is_empty() && g.picture.is_none() =>
             {
-                g.note = if self.images.reduce && picture.frames.len() > 1 {
+                g.note = if still && picture.frames.len() > 1 {
                     picture.frames.truncate(1);
                     tr!("Ograniczony ruch", "Reduced motion", "Weniger Bewegung")
                 } else if picture.poster_only {

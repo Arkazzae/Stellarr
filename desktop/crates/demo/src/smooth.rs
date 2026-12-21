@@ -71,7 +71,7 @@ impl ChatScene {
     }
 
     fn eased(&self) -> bool {
-        SMOOTH.get() && !self.images.reduce
+        SMOOTH.get() && !self.images.still()
     }
 
     /// A wheel's `delta` pixels toward newer messages.

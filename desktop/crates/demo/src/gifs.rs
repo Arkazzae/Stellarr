@@ -172,7 +172,7 @@ impl ChatScene {
             return;
         };
         self.gifs
-            .request(Request::ShowOnce(id.into(), self.images.reduce));
+            .request(Request::ShowOnce(id.into(), self.images.still()));
         self.gifs.once = Some(url);
         self.notice(tr!(
             "Wczytywanie GIF-a…",
@@ -411,9 +411,9 @@ impl ChatScene {
         if let Some(id) = next {
             let req = if let Some(p) = &b.picker {
                 let item = p.items.iter().find(|i| i.id == id).unwrap();
-                Request::Preview(item.clone(), self.images.reduce)
+                Request::Preview(item.clone(), self.images.still())
             } else {
-                Request::Full(id.clone(), self.images.reduce)
+                Request::Full(id.clone(), self.images.still())
             };
             b.pending = Some(id);
             b.request(req);

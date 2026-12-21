@@ -481,12 +481,17 @@ impl Session {
         };
         commands.into_iter().all(|command| client.command(command))
     }
-    /// How much motion the windows go without: the account's own setting.
-    pub fn reduced_motion(&self) -> Reduce {
-        match &self.chat {
-            Some(chat) if chat.reduced_motion() => Reduce::Setting,
-            _ => Reduce::Off,
+    /// How much motion the windows go without: all of it by the account's
+    /// own setting, or, where the system asks for less, what the web's
+    /// rules say.
+    pub fn reduced_motion(&mut self, system: bool) -> Reduce {
+        if let Some(chat) = &mut self.chat {
+            chat.set_system_motion(system);
+            if chat.reduced_motion() {
+                return Reduce::Setting;
+            }
         }
+        if system { Reduce::System } else { Reduce::Off }
     }
     pub fn next_frame(&self) -> Option<u64> {
         if self.login.is_some() || self.switching || self.signing_out {
