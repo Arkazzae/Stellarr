@@ -424,6 +424,11 @@ fn media_and_links_include_the_loaded_transcript() {
     // its pictures away from the panel and the gallery.
     click(&mut c, Target::Item(0));
     assert!(c.gallery_open());
+    // The gallery takes Escape before the panel underneath.
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.gallery_open() && c.panel.open);
+    click(&mut c, Target::Item(0));
+    assert!(c.gallery_open());
     c.invalidate_threads(Some(0), Some("loaded"));
     c.snapshot(0, [], false);
     assert!(!c.gallery_open());
@@ -486,9 +491,12 @@ fn keyboard_walks_tabs_controls_and_results() {
     assert_eq!(c.panel.focus, Some(Target::Row(1)));
     c.event(Event::Key(Key::Down), 0);
     assert_eq!(c.panel.focus, Some(Target::Row(1)));
+    // The docked panel is one stop in the shell's Tab ring.
     c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.panel.focus, Some(Target::Tab(1)));
+    assert!(!c.panel_has_focus());
+    assert_eq!(c.focus.focused, c.next(None, false));
     c.event(Event::Tab { reverse: true }, 0);
+    assert!(c.panel_has_focus());
     assert_eq!(c.panel.focus, Some(Target::Row(1)));
     c.event(Event::Key(Key::Up), 0);
     c.event(Event::Key(Key::Up), 0);
@@ -501,6 +509,155 @@ fn keyboard_walks_tabs_controls_and_results() {
     assert!(c.panel.error.is_some() || c.next_history_page().is_some());
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.panel.open);
+}
+
+#[test]
+fn screen_reader_reads_the_panel_and_moves_its_focus() {
+    use crate::accessibility::Snapshot;
+    use accesskit::{Role, Toggled};
+    let mut c = scene(1280, 720);
+    c.composer_permissions(vec!["manageMessages".into()]);
+    let raw = Arc::new(hit("r", "Dzień dobry"));
+    let row = Message {
+        raw: Some(&raw),
+        id: "r",
+        name: "Mira Lis",
+        author_id: "mira",
+        created_at: "2026-01-03 13:15",
+        content: "Dzień dobry",
+        edited: false,
+        own: false,
+        reply: None,
+        likes: 0,
+        liked: false,
+    };
+    c.snapshot(0, [row], false);
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    c.lookup_result(
+        0,
+        t,
+        ResultView::Rows(vec![pin("a", "2026-01-02T00:00:00Z")], None),
+    );
+    let tree = Snapshot::new(1., None, Some(&c));
+    let labelled = |tree: &Snapshot, label: &str| {
+        tree.items
+            .iter()
+            .position(|i| i.node.label() == Some(label))
+    };
+    let tabs: Vec<_> = tree
+        .items
+        .iter()
+        .filter(|i| i.node.role() == Role::Tab)
+        .collect();
+    assert_eq!(tabs.len(), 5);
+    assert!(tabs[1].node.is_selected() == Some(true) && tabs[1].focused);
+    assert_eq!(tree.items.iter().filter(|i| i.focused).count(), 1);
+    // The docked panel leaves the room readable beside it.
+    assert!(tree.items.iter().any(|i| i.node.role() == Role::Label));
+    let toggle = &tree.items[labelled(&tree, web!("room.channelPanel")).unwrap()];
+    assert_eq!(toggle.node.toggled(), Some(Toggled::True));
+    assert!(labelled(&tree, web!("room.closePanel")).is_some());
+    assert!(labelled(&tree, "Odepnij wiadomość od Mira Lis").is_some());
+    let row = tree
+        .items
+        .iter()
+        .find(|i| i.node.label().is_some_and(|l| l.starts_with("Mira Lis, ")))
+        .unwrap();
+    assert!(row.node.label().unwrap().ends_with(": Przypięte"));
+    // A reader click focuses a tab and Enter switches to it.
+    let media = &tree.items[labelled(&tree, web!("room.tabMedia")).unwrap()];
+    assert!(media.focus(None, Some(&mut c)));
+    c.event(Event::Key(Key::Enter), 0);
+    assert_eq!(c.panel.tab, 2);
+    token(&mut c);
+    // Focusing a room control hands the keyboard back to the shell.
+    let tree = Snapshot::new(1., None, Some(&c));
+    let input = tree
+        .items
+        .iter()
+        .find(|i| i.node.role() == Role::MultilineTextInput)
+        .unwrap();
+    assert!(input.focus(None, Some(&mut c)));
+    assert!(!c.panel_has_focus());
+    c.event(Event::Text("x".into()), 0);
+    assert_eq!(c.room().draft.body, "x");
+    // With the composer holding the keyboard, Escape closes its own layers
+    // first and leaves the docked panel open.
+    c.rooms[0].mode = Some(Mode::Reply("r".into(), "Dzień dobry".into()));
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.room().mode.is_none() && c.panel.open);
+    // Escape from the panel returns the keyboard to the header toggle.
+    assert!(c.focus_panel(Target::Tab(2)));
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.panel.open);
+    assert_eq!(c.focus.focused, Some(Control::History));
+    // Below 1280 px the drawer covers the room, so only the panel is read.
+    c.resize(1000, 720);
+    c.open_channel_panel(1);
+    let tree = Snapshot::new(1., None, Some(&c));
+    assert!(
+        tree.items
+            .iter()
+            .all(|i| !matches!(i.node.role(), Role::Label | Role::MultilineTextInput))
+    );
+    assert_eq!(
+        tree.items
+            .iter()
+            .filter(|i| i.node.role() == Role::Tab)
+            .count(),
+        5
+    );
+}
+
+#[test]
+fn screen_reader_rows_hide_formatting_links_and_secrets() {
+    use crate::accessibility::Snapshot;
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    let mut pins: Vec<Wire> = [
+        "||CANARY||",
+        "`CANARY`",
+        "**CANARY**",
+        "https://CANARY.invalid",
+        "token CANARY",
+        "Kto idzie na spacer?",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, text)| Wire {
+        content: (*text).into(),
+        ..pin(&format!("p{i}"), &format!("2026-01-0{}T00:00:00Z", 9 - i))
+    })
+    .collect();
+    pins[5].attachments = vec![stellarr_client::chat_ops::Attachment {
+        id: "f".into(),
+        name: "CANARY.example.txt".into(),
+        size: 10,
+        content_type: "text/plain".into(),
+        is_voice_message: false,
+        preview_url: None,
+    }];
+    c.lookup_result(0, t, ResultView::Rows(pins, None));
+    assert_eq!(c.panel.rows.len(), 6);
+    let tree = Snapshot::new(1., None, Some(&c));
+    let labels: Vec<_> = tree.items.iter().filter_map(|i| i.node.label()).collect();
+    assert!(labels.iter().all(|l| !l.contains("CANARY")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.ends_with(": Kto idzie na spacer?")));
+    // Links and files keep their own filter in the other tabs.
+    c.panel_activate(Target::Tab(3));
+    let t = token(&mut c);
+    let link = hit("l", "https://CANARY.invalid/x");
+    c.lookup_result(0, t, ResultView::Rows(vec![link], None));
+    assert_eq!(c.panel.items.len(), 1);
+    let tree = Snapshot::new(1., None, Some(&c));
+    assert!(
+        tree.items
+            .iter()
+            .filter_map(|i| i.node.label())
+            .all(|l| !l.contains("CANARY"))
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! An allowlist of semantics for the current foreground surface. Never scrape
 //! draw commands: they also contain background panels, secrets and drafts.
 use super::*;
-use accesskit::{Action as Request, Live, Node, Role};
+use accesskit::{Action as Request, Live, Node, Role, Toggled};
 
 pub(super) fn fresh_scope() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +18,8 @@ pub(super) enum Target {
     Menu,
     MenuStop(usize),
     Status,
+    Panel(channel_panel::Target),
+    PanelStatus,
 }
 
 #[derive(PartialEq)]
@@ -84,7 +86,7 @@ impl Snapshot {
         let mut node = Node::new(role);
         node.set_label(name);
         node.add_action(Request::Focus);
-        if role == Role::Button
+        if matches!(role, Role::Button | Role::Tab)
             && !matches!(
                 target,
                 Target::Shell(
@@ -96,13 +98,23 @@ impl Snapshot {
         }
         self.push(target, r, node, focused)
     }
+
+    /// A live status line, read when its text changes.
+    pub(super) fn notice(&mut self, r: Rect, text: &str, live: Live) {
+        let mut node = Node::new(Role::Status);
+        node.set_live(live);
+        node.set_live_atomic();
+        node.set_label(text);
+        self.push(Target::PanelStatus, r, node, false);
+    }
 }
 
 impl Item {
     pub fn same_target(&self, other: &Self) -> bool {
         self.target == other.target
             && self.identity == other.identity
-            && (matches!(self.target, Target::Status) || self.node.label() == other.node.label())
+            && (matches!(self.target, Target::Status | Target::PanelStatus)
+                || self.node.label() == other.node.label())
     }
     // The host validates this item against a fresh snapshot before dispatch.
     pub fn focus(&self, login: Option<&mut Login>, chat: Option<&mut ChatScene>) -> bool {
@@ -114,8 +126,14 @@ impl Item {
                     && chat.preedit.is_empty()
                     && chat.shell.menu.is_none() =>
             {
+                chat.blur_panel();
                 chat.focus.focused = Some(*c);
                 chat.focus.pressed = None;
+            }
+            (Target::Panel(t), None, Some(chat))
+                if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
+            {
+                return chat.focus_panel(*t);
             }
             _ => return false,
         }
@@ -125,7 +143,7 @@ impl Item {
 
 // Free-form values only come from public channel rows and visible rail names.
 // Fail closed for markup, links, credential-like strings and oversized tokens.
-fn public_text(s: &str) -> bool {
+pub(crate) fn public_text(s: &str) -> bool {
     let lower = s.to_lowercase();
     !s.contains(['|', '/', '\\', '=', '<', '>', '#'])
         && !s.split_whitespace().any(|w| {
@@ -220,7 +238,7 @@ impl ChatScene {
             || self.gallery_open()
             || self.shell.card.is_some()
             || self.suggesting()
-            || self.panel.open
+            || self.panel.reading()
             || self.emoji.is_open()
             || self.gifs.open()
             || self.activity_overlay()
@@ -235,6 +253,11 @@ impl ChatScene {
             return;
         }
         let g = &self.geometry;
+        if self.panel.open && !self.panel.docked(g.w) {
+            // The drawer covers the room, so only the panel is read.
+            self.accessible_panel(tree);
+            return;
+        }
         let window = Rect::new(0, 0, g.w, g.h);
         let controls = self.controls();
         let shifted = self.shifted_rail(&controls);
@@ -257,6 +280,7 @@ impl ChatScene {
             };
             let mut identity = None;
             let more;
+            let bell;
             let name = match c {
                 Group(i) => self.group(i),
                 VoiceGroup => web!("shell.voiceChannels"),
@@ -302,19 +326,28 @@ impl ChatScene {
                     &more
                 }
                 ThreadList(_) => tr!("Wątki", "Threads", "Threads"),
-                Menu => tr!("Menu", "Menu", "Menü"),
+                Menu => web!("room.showChannels"),
                 Admin => tr!("Ustawienia", "Settings", "Einstellungen"),
                 Manage => tr!("Serwer", "Server", "Server"),
                 AccountMenu => tr!("Konto", "Account", "Konto"),
                 Social => tr!("Rozmowy", "Conversations", "Gespräche"),
                 Directory => tr!("Serwery", "Servers", "Server"),
-                History => tr!("Panel kanału", "Channel panel", "Kanalbereich"),
-                Notifications => tr!("Powiadomienia", "Notifications", "Benachrichtigungen"),
+                History => web!("room.channelPanel"),
+                Notifications if self.inbox_unread > 0 => {
+                    bell = tr_fmt!(
+                        "Otwórz powiadomienia (nieprzeczytane: {})",
+                        "Open notifications (unread: {})",
+                        "Offene Benachrichtigungen (ungelesen: {})",
+                        self.inbox_unread
+                    );
+                    &bell
+                }
+                Notifications => web!("notifications.open"),
                 Search | Query => tr!("Szukaj", "Search", "Suchen"),
                 Prev => tr!("Poprzedni", "Previous", "Zurück"),
                 Next => tr!("Następny", "Next", "Weiter"),
                 Close if r.height == 30 => tr!("Zamknij", "Close", "Schließen"),
-                Roster => tr!("Osoby", "Members", "Mitglieder"),
+                Roster => web!("room.showPeople"),
                 Older => tr!("Starsze", "Older", "Ältere"),
                 Latest if self.live.as_ref().is_some_and(|l| l.reading.missed()) => {
                     web!("message.unread")
@@ -348,7 +381,7 @@ impl ChatScene {
                 Query => Role::SearchInput,
                 _ => Role::Button,
             };
-            let focused = self.focus.focused == Some(c);
+            let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
             let node = tree.control(
                 Target::Shell(c),
                 r,
@@ -361,6 +394,9 @@ impl ChatScene {
                 VoiceGroup => node.set_expanded(!self.shell.voice_folded),
                 Server(i) => node.set_selected(self.shell.server == i),
                 Channel(i) => node.set_selected(self.active == i),
+                Menu => node.set_expanded(self.shell.drawer),
+                History => node.set_toggled(Toggled::from(self.panel_pressed())),
+                Roster if g.roster.width == 0 => node.set_toggled(Toggled::from(self.overlay())),
                 _ => {}
             }
             if focused && hint {
@@ -375,6 +411,7 @@ impl ChatScene {
         if !self.overlay() && (g.viewport.x > 0 || self.shell.drawer) {
             self.accessible_drag(tree);
         }
+        self.accessible_panel(tree);
         if self.overlay() || self.shell.drawer || self.no_text() {
             return;
         }

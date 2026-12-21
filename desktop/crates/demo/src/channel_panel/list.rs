@@ -482,7 +482,7 @@ impl ChatScene {
         }
         None
     }
-    fn reveal_panel_target(&mut self, t: Target) {
+    pub(super) fn reveal_panel_target(&mut self, t: Target) {
         let body = self.panel_body();
         let Some(r) = self.panel_target_rect(t) else {
             return;
@@ -749,6 +749,14 @@ impl ChatScene {
         }
     }
 
+    /// Closes from Escape or the close button; the keyboard goes back to
+    /// the header toggle that opened the panel.
+    fn dismiss_panel(&mut self, keyboard: bool) {
+        self.close_channel_panel();
+        if keyboard {
+            self.focus.focused = Some(Control::History)
+        }
+    }
     pub(super) fn panel_activate(&mut self, t: Target) {
         let active = self.active;
         let p = &mut self.panel;
@@ -768,7 +776,10 @@ impl ChatScene {
                     self.reflow_panel()
                 }
             }
-            Target::Close => self.close_channel_panel(),
+            Target::Close => {
+                let keyboard = p.keyboard;
+                self.dismiss_panel(keyboard)
+            }
             Target::Query => p.focus = Some(Target::Query),
             Target::Retry => {
                 if let Some(a) = p.load(active, p.tab) {
@@ -891,7 +902,18 @@ impl ChatScene {
                 return true;
             }
             Event::Key(Key::Escape) => {
-                self.close_channel_panel();
+                // While the room holds the keyboard its own layers close
+                // first, as the web composer handles Escape before the panel.
+                let room = !self.panel.focused
+                    && (self.suggesting()
+                        || self.shell.format
+                        || self.shell.search
+                        || self.room().mode.is_some());
+                if room {
+                    return false;
+                }
+                let keyboard = self.panel.focused;
+                self.dismiss_panel(keyboard);
                 return true;
             }
             _ if !self.panel.focused => return false,
@@ -914,7 +936,18 @@ impl ChatScene {
         let mut moved = None;
         match (e, focus) {
             (Event::Drop(_), _) => return false,
-            (Event::Tab { reverse }, _) => moved = Some(step(if *reverse { -1 } else { 1 })),
+            (Event::Tab { reverse }, _) => {
+                // The docked panel is one stop in the shell's ring, as the
+                // web aside follows the room in the page.
+                let at = focus.and_then(|f| targets.iter().position(|t| *t == f));
+                let edge = if *reverse { 0 } else { targets.len() - 1 };
+                if at == Some(edge) && self.panel.docked(self.geometry.w) {
+                    self.blur_panel();
+                    self.focus.focused = self.next(None, *reverse);
+                    return true;
+                }
+                moved = Some(step(if *reverse { -1 } else { 1 }))
+            }
             (
                 Event::Key(k @ (Key::Left | Key::Right | Key::Home | Key::End)),
                 Some(Target::Tab(n)),

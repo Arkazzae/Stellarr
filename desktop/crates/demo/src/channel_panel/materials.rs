@@ -12,6 +12,7 @@ pub(super) enum Item {
         name: String,
         preview: Option<String>,
         video: bool,
+        when: String,
     },
     File {
         message: String,
@@ -131,6 +132,7 @@ pub(super) fn media<'a>(
                         name: f.name.clone(),
                         preview: path.filter(|p| valid(p)),
                         video: !image,
+                        when: when.clone(),
                     }
                 } else {
                     Item::File {

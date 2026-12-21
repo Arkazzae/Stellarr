@@ -1,6 +1,7 @@
 //! Channel index and thread navigation. Detached rows are addressed by their
 //! channel and server IDs. Never splice search hits into the ordered cache.
 use super::*;
+mod access;
 mod list;
 mod materials;
 mod threads;

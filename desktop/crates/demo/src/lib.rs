@@ -495,7 +495,12 @@ impl ChatScene {
             }
             Event::Tab { reverse } => {
                 self.focus.pressed = None;
-                self.focus.focused = self.next(focused, reverse);
+                let next = self.next(focused, reverse);
+                // Wrapping past the ring's end enters a docked channel panel.
+                let wrapped = focused.is_some() && next == self.next(None, reverse);
+                if !(wrapped && self.tab_into_panel(reverse)) {
+                    self.focus.focused = next;
+                }
             }
             Event::Scroll(delta) => {
                 if self.scroll_panel(delta) {

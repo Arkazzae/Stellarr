@@ -78,6 +78,7 @@ macro_rules! web {
     ("common.cancel") => { tr!("Anuluj", "Cancel", "Abbrechen") };
     ("common.copy") => { tr!("Kopiuj", "Copy", "Kopieren") };
     ("common.copyId") => { tr!("Kopiuj identyfikator", "Copy ID", "ID kopieren") };
+    ("common.download") => { tr!("Pobierz", "Download", "Herunterladen") };
     ("common.inviteFriends") => { tr!("Zaproś znajomych", "Invite friends", "Freunde einladen") };
     ("common.kick") => { tr!("Wyrzuć", "Kick", "Entfernen") };
     ("common.kickFromChannel") => { tr!("Wyrzuć z kanału", "Kick from channel", "Aus dem Kanal entfernen") };
@@ -93,6 +94,7 @@ macro_rules! web {
     ("common.saveChanges") => { tr!("Zapisz zmiany", "Save changes", "Änderungen speichern") };
     ("common.saved") => { tr!("Zapisano", "Saved", "Gespeichert") };
     ("common.saving") => { tr!("Zapisywanie…", "Saving…", "Wird gespeichert…") };
+    ("common.search") => { tr!("Szukaj", "Search", "Suchen") };
     ("common.unblock") => { tr!("Odblokuj", "Unblock", "Entsperren") };
     ("composer.command.ban.name") => { tr!("zbanuj", "ban", "sperren") };
     ("composer.command.code.label") => { tr!("Kod", "Code", "Code") };
@@ -224,6 +226,7 @@ macro_rules! web {
     ("notifications.event.seatBody") => { tr!("Ktoś się wypisał i miejsce z listy rezerwowej jest teraz Twoje.", "Someone signed out, and the seat from the waitlist is now yours.", "Jemand hat sich abgemeldet, und der Platz von der Warteliste gehört jetzt dir.") };
     ("notifications.loadOlder") => { tr!("Pokaż starsze", "Show older", "Ältere anzeigen") };
     ("notifications.markAllRead") => { tr!("Przeczytaj wszystkie", "Mark all as read", "Alle als gelesen markieren") };
+    ("notifications.open") => { tr!("Otwórz powiadomienia", "Open notifications", "Benachrichtigungen öffnen") };
     ("notifications.stage.title") => { tr!("Co do Ciebie dociera", "What reaches you", "Ihre Benachrichtigungen") };
     ("notifications.title") => { tr!("Powiadomienia", "Notifications", "Benachrichtigungen") };
     ("preference.advanced") => { tr!("Zaawansowane", "Advanced", "Erweitert") };
@@ -267,6 +270,8 @@ macro_rules! web {
     ("profile.editTitle") => { tr!("Edytuj profil", "Edit profile", "Profil bearbeiten") };
     ("profile.inviteTitle") => { tr!("Wyślij zaproszenie", "Send invite", "Einladung senden") };
     ("profile.sendTitle") => { tr!("Wyślij", "Send", "Senden") };
+    ("room.channelPanel") => { tr!("Panel kanału", "Channel panel", "Kanalleiste") };
+    ("room.closePanel") => { tr!("Zamknij panel", "Close panel", "Seitenleiste schließen") };
     ("room.emptyMessage") => { tr!("Wiadomość bez tekstu", "Message without text", "Nachricht ohne Text") };
     ("room.files") => { tr!("Pliki", "Files", "Dateien") };
     ("room.loadOlderIndex") => { tr!("Pokaż starsze wyniki", "Show older results", "Ältere Ergebnisse anzeigen") };
@@ -279,6 +284,8 @@ macro_rules! web {
     ("room.searchEmpty") => { tr!("Brak pasujących wiadomości.", "No matching messages.", "Keine passenden Nachrichten.") };
     ("room.searchIndexHint") => { tr!("Szukaj w całej historii: wiadomościach, nazwach plików i linkach.", "Search the full history, including messages, file names and links.", "Durchsuchen Sie den vollständigen Verlauf, einschließlich Nachrichten, Dateinamen und Links.") };
     ("room.searchPlaceholder") => { tr!("Szukaj w tym kanale…", "Search this channel…", "Diesen Kanal durchsuchen…") };
+    ("room.showChannels") => { tr!("Pokaż kanały", "Show channels", "Kanäle anzeigen") };
+    ("room.showPeople") => { tr!("Pokaż osoby", "Show people", "Personen anzeigen") };
     ("room.tabLinks") => { tr!("Linki", "Links", "Links") };
     ("room.tabMedia") => { tr!("Multimedia", "Media", "Medien") };
     ("room.tabPinned") => { tr!("Przypięte", "Pinned", "Angeheftet") };
