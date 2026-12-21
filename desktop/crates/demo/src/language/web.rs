@@ -37,6 +37,8 @@ macro_rules! web {
     ("account.passwordWrongCurrent") => { tr!("Obecne hasło się nie zgadza.", "The current password is incorrect.", "Das aktuelle Passwort ist falsch.") };
     ("account.presence.dndLabel") => { tr!("Nie przeszkadzać", "Do not disturb", "Nicht stören") };
     ("account.presence.idleLabel") => { tr!("Zaraz wracam", "Idle", "Abwesend") };
+    ("account.presence.offlineLabel") => { tr!("Niewidoczny", "Invisible", "Unsichtbar") };
+    ("account.presence.onlineLabel") => { tr!("Online", "Online", "Online") };
     ("account.profileSaveFailed") => { tr!("Nie udało się zapisać profilu. Spróbuj ponownie.", "The profile could not be saved. Try again.", "Das Profil konnte nicht gespeichert werden. Versuchen Sie es noch einmal.") };
     ("account.pronouns") => { tr!("Zaimki", "Pronouns", "Pronomen") };
     ("account.pronounsDetail") => { tr!("Widoczne na Twojej karcie profilu, obok @nazwy użytkownika.", "Shown on your profile card, next to your @username.", "Auf Ihrer Profilkarte neben Ihrem @username angezeigt.") };

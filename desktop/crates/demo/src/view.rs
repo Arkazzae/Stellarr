@@ -385,7 +385,7 @@ impl ChatScene {
             m.custom_status
                 .as_deref()
                 .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| roster::state(m))
+                .unwrap_or_else(|| roster::own_state(m))
         } else {
             avatar(
                 self,

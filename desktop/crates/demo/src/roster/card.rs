@@ -414,7 +414,12 @@ impl ChatScene {
                     self.member_avatar(s, x, top + 56, 64, m);
                     label(s, x, top + 132, end, &m.display_name, 20, INK);
                     let mut handle = if m.username.is_empty() {
-                        state(m).to_owned()
+                        if m.id == self.shell.me_id {
+                            own_state(m)
+                        } else {
+                            state(m)
+                        }
+                        .to_owned()
                     } else {
                         format!("@{}", m.username)
                     };

@@ -842,3 +842,16 @@ fn menu_stays_inside_small_windows_and_scrolls_to_its_cursor() {
         }
     }
 }
+
+#[test]
+fn presence_reads_in_the_webs_words_for_others_and_for_yourself() {
+    let mut away = demo_member("a".into(), "Ada".into(), false);
+    assert_eq!(state(&away), web!("presence.offline"));
+    assert_eq!(own_state(&away), web!("account.presence.offlineLabel"));
+    away.presence = "invisible".into();
+    assert_eq!(state(&away), web!("presence.offline"));
+    assert_eq!(own_state(&away), web!("account.presence.offlineLabel"));
+    let here = demo_member("b".into(), "Mira".into(), true);
+    assert_eq!(state(&here), web!("presence.online"));
+    assert_eq!(own_state(&here), web!("account.presence.onlineLabel"));
+}

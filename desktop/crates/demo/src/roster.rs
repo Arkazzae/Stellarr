@@ -15,12 +15,23 @@ pub(super) fn demo_member(id: String, display_name: String, online: bool) -> Mem
 fn online(m: &Member) -> bool {
     !matches!(m.presence.as_str(), "offline" | "invisible" | "")
 }
+/// Someone else's presence, in the web's words for it beside a name.
 pub(super) fn state(m: &Member) -> &'static str {
+    match m.presence.as_str() {
+        "idle" => web!("presence.idle"),
+        "dnd" => web!("presence.dnd"),
+        _ if online(m) => web!("presence.online"),
+        _ => web!("presence.offline"),
+    }
+}
+/// Your own presence, worded as the choice it is, as the web's account row
+/// has it: looking absent reads as invisible, not offline.
+pub(super) fn own_state(m: &Member) -> &'static str {
     match m.presence.as_str() {
         "idle" => web!("account.presence.idleLabel"),
         "dnd" => web!("account.presence.dndLabel"),
-        _ if online(m) => "Online",
-        _ => "Offline",
+        _ if online(m) => web!("account.presence.onlineLabel"),
+        _ => web!("account.presence.offlineLabel"),
     }
 }
 

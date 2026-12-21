@@ -45,10 +45,10 @@ fn status(u: &User) -> &str {
         .as_deref()
         .filter(|v| !v.is_empty())
         .unwrap_or(match u.presence.as_str() {
-            "online" => tr!("Dostępny", "Available", "Verfügbar"),
-            "idle" => web!("account.presence.idleLabel"),
-            "dnd" => web!("account.presence.dndLabel"),
-            _ => "Offline",
+            "idle" => web!("presence.idle"),
+            "dnd" => web!("presence.dnd"),
+            _ if online(u) => web!("presence.online"),
+            _ => web!("presence.offline"),
         })
 }
 fn contains(u: &User, q: &str) -> bool {
