@@ -452,6 +452,8 @@ macro_rules! web {
     ("composer.formatItalic") => { tr!("Kursywa", "Italic", "Kursiv") };
     ("composer.formatSpoiler") => { tr!("Spoiler", "Spoiler", "Spoiler") };
     ("composer.formatStrike") => { tr!("Przekreślenie", "Strikethrough", "Durchgestrichen") };
+    ("composer.groupMention.everyone") => { tr!("Powiadom wszystkich na kanale", "Notify everyone in this channel", "Alle in diesem Kanal benachrichtigen") };
+    ("composer.groupMention.here") => { tr!("Powiadom osoby online na kanale", "Notify everyone online in this channel", "Alle benachrichtigen, die in diesem Kanal gerade online sind") };
     ("composer.poll.duration.1d") => { tr!("1 dzień", "1 day", "1 Tag") };
     ("composer.poll.duration.3d") => { tr!("3 dni", "3 days", "3 Tage") };
     ("composer.poll.question") => { tr!("Pytanie", "Question", "Frage") };

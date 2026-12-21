@@ -92,6 +92,10 @@ impl Card {
     }
 }
 impl Threads {
+    /// The draft of the thread under `root`, an empty one if it has none.
+    pub(crate) fn draft_mut(&mut self, room: usize, root: &str) -> &mut Draft {
+        self.drafts.entry((room, root.to_owned())).or_default()
+    }
     // A draft may precede the first reply or outlive the root. The panel's
     // list keeps it reachable without quoting its private contents.
     pub(super) fn cards(&self, i: usize, threads: Vec<Thread>) -> Vec<Card> {

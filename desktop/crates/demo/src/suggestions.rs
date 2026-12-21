@@ -1,5 +1,8 @@
 use super::*;
+use crate::composer::chips::Place;
 use stellarr_client::chat_ops::{Op, admin::BotCommand, moderation::Task};
+pub(crate) mod people;
+use people::People;
 pub(super) enum Command {
     File,
     Poll,
@@ -13,7 +16,6 @@ pub(super) enum Command {
 enum Pick {
     Spoiler,
     Code,
-    Mention,
     Command(Command),
     Person(bool),
 }
@@ -26,17 +28,9 @@ fn groups() -> [(&'static str, &'static str, &'static str); 2] {
         (
             "everyone",
             "wszyscy",
-            tr!(
-                "Wszyscy na kanale",
-                "Everyone in the channel",
-                "Alle im Kanal"
-            ),
+            web!("composer.groupMention.everyone"),
         ),
-        (
-            "here",
-            "obecni",
-            tr!("Osoby online", "People online", "Alle online"),
-        ),
+        ("here", "obecni", web!("composer.groupMention.here")),
     ]
 }
 
@@ -46,6 +40,9 @@ struct Member {
     name: String,
     key: String,
     display: String,
+    /// The username is a group's word. In the text that word calls on the
+    /// group, so nobody is offered under it there.
+    reserved: bool,
 }
 
 struct Choice {
@@ -61,20 +58,35 @@ pub(super) struct Suggestions {
     choices: Vec<Choice>,
     selected: usize,
     pressed: Option<usize>,
-    start: usize,
     generation: u64,
     pub(super) request: Option<(usize, u64)>,
     bots: Vec<BotCommand>,
+    /// The field last written in, and the name being typed in it.
+    place: Option<Place>,
+    name: Option<Name>,
+    /// Escape put the list away for that name.
+    dismissed: bool,
+    people: People,
 }
 
-fn mention(draft: &Draft) -> Option<(usize, String)> {
+/// The "@" at `start` and what of the name stands before the caret.
+#[derive(PartialEq, Eq)]
+struct Name {
+    start: usize,
+    query: String,
+}
+
+fn mention(draft: &Draft) -> Option<Name> {
     if draft.anchor.is_some_and(|p| p != draft.caret) {
         return None;
     }
     let before = &draft.body[..draft.caret];
     for (i, c) in before.char_indices().rev().take(33) {
         if c == '@' && (i == 0 || before[..i].ends_with(char::is_whitespace)) {
-            return Some((i, before[i + 1..].to_lowercase()));
+            return Some(Name {
+                start: i,
+                query: before[i + 1..].to_lowercase(),
+            });
         }
         if !(c.is_alphanumeric() || matches!(c, '_' | '.' | '-')) {
             break;
@@ -230,46 +242,24 @@ impl Suggestions {
             }
         }
     }
-    fn matches(&mut self, query: &str) {
-        if self.allowed("mentionEveryone") {
-            for (en, pl, detail) in groups() {
-                if en.starts_with(query) || pl.starts_with(query) {
-                    self.choices.push(Choice {
-                        pick: Pick::Mention,
-                        title: format!(
-                            "@{}",
-                            if language::current() == language::Locale::Pl {
-                                pl
-                            } else {
-                                en
-                            }
-                        ),
-                        detail: detail.into(),
-                    })
-                }
-            }
-        }
-        for prefix in [true, false] {
-            for m in &self.members {
-                if m.key.starts_with(query) == prefix && (prefix || m.display.contains(query)) {
-                    self.choices.push(Choice {
-                        pick: Pick::Mention,
-                        title: format!("@{}", m.username),
-                        detail: m.name.clone(),
-                    });
-                    if self.choices.len() >= 8 {
-                        return;
-                    }
-                }
-            }
-        }
+    /// Looks for the people again, keeping the place in the list.
+    fn find_people(&mut self) {
+        let groups = self.allowed("mentionEveryone");
+        let p = &mut self.people;
+        p.found = match &self.name {
+            Some(name) if !self.dismissed => people::matching(&self.members, &name.query, groups),
+            _ => Vec::new(),
+        };
+        p.selected = p.selected.min(p.found.len().saturating_sub(1));
+        p.pressed = None;
     }
 }
 
 impl ChatScene {
     pub fn composer_permissions(&mut self, permissions: Vec<String>) {
         self.suggestions.permissions = permissions;
-        if self.suggesting() {
+        self.suggestions.find_people();
+        if !self.suggestions.choices.is_empty() {
             self.complete_at_caret()
         }
         self.recheck_sheet();
@@ -279,10 +269,11 @@ impl ChatScene {
             .iter()
             .filter_map(|m| {
                 let key = m.username.to_lowercase();
-                if key.is_empty() || groups().iter().any(|(en, pl, _)| key == *en || key == *pl) {
+                if key.is_empty() {
                     return None;
                 }
                 Some(Member {
+                    reserved: groups().iter().any(|(en, pl, _)| key == *en || key == *pl),
                     id: m.id.clone(),
                     username: m.username.clone(),
                     name: m.display_name.clone(),
@@ -294,7 +285,8 @@ impl ChatScene {
         self.suggestions
             .members
             .sort_unstable_by(|a, b| a.key.cmp(&b.key));
-        if self.suggesting() {
+        self.suggestions.find_people();
+        if !self.suggestions.choices.is_empty() {
             self.complete_at_caret()
         }
     }
@@ -341,60 +333,200 @@ impl ChatScene {
         }
         self.suggestions.request = None;
         self.suggestions.bots.clear();
-        if !editing {
-            return;
-        }
-        if let Some((start, query)) = mention(&self.room().draft) {
-            self.suggestions.start = start;
-            self.suggestions.matches(&query);
-        }
     }
     pub(super) fn suggesting(&self) -> bool {
+        self.choosing() || self.naming()
+    }
+    /// The command list stands over the field.
+    fn choosing(&self) -> bool {
         !self.suggestions.choices.is_empty() && self.focus.focused == Some(Control::Input)
+    }
+    /// The list of people stands over the field. The commands are what the
+    /// field opened a list for, so theirs goes first.
+    fn naming(&self) -> bool {
+        !self.suggestions.people.found.is_empty() && !self.choosing() && self.in_place()
+    }
+    /// The draft the keys write in, where a list may stand over its field:
+    /// the channel's or an open thread's, while it takes plain words.
+    fn listed(&self) -> Option<((usize, Option<&str>), &Draft)> {
+        /// A thread nothing was written in yet has no draft.
+        static NOTHING: Draft = Draft {
+            body: String::new(),
+            caret: 0,
+            anchor: None,
+        };
+        if !self.preedit.is_empty() || self.no_text() {
+            return None;
+        }
+        if self.panel.reading() {
+            let (room, root) = self.panel.thread_place()?;
+            let draft = self.thread_draft().unwrap_or(&NOTHING);
+            return self
+                .thread_field_keys()
+                .then_some(((room, Some(root)), draft));
+        }
+        (self.focus.focused == Some(Control::Input) && self.room().language().is_none())
+            .then(|| ((self.active, None), &self.room().draft))
+    }
+    /// Whether the keys are still in the field the list was opened for.
+    fn in_place(&self) -> bool {
+        self.listed().is_some_and(|((room, thread), _)| {
+            let place = self.suggestions.place.as_ref();
+            place.is_some_and(|p| p.room == room && p.thread.as_deref() == thread)
+        })
+    }
+    /// Notes the field the keys are in. One just come to, with words kept
+    /// from before, opens no list until something is written or moved in it.
+    pub(super) fn enter_field(&mut self) {
+        if self.in_place() {
+            return;
+        }
+        let Some(((room, thread), draft)) = self.listed() else {
+            return;
+        };
+        let place = Place {
+            room,
+            thread: thread.map(str::to_owned),
+        };
+        let name = mention(draft);
+        let p = &mut self.suggestions;
+        p.place = Some(place);
+        p.name = name;
+        p.dismissed = true;
+        p.people = People::default();
+    }
+    /// Opens, narrows or closes the list of people once the words or the
+    /// caret have changed.
+    pub(super) fn follow_field(&mut self) {
+        let name = match self.listed() {
+            Some(_) if !self.in_place() => return self.enter_field(),
+            Some((_, draft)) => mention(draft),
+            None => None,
+        };
+        let p = &mut self.suggestions;
+        if p.name != name {
+            p.name = name;
+            p.dismissed = false;
+            p.people = People::default();
+            p.find_people();
+        }
+    }
+    /// Where the list of people stands: over the box it is typed in.
+    fn people_card(&self) -> Rect {
+        let over = if self.panel.reading() {
+            self.thread_box(self.panel_rect()).frame
+        } else {
+            self.geometry.field
+        };
+        self.suggestions.people.card(over, self.geometry.w)
+    }
+    /// Writes the name in place of what was typed, with a space after it.
+    fn take_person(&mut self, i: usize, now: u64) {
+        let p = &mut self.suggestions;
+        let (Some(name), Some(place)) = (&p.name, &p.place) else {
+            return;
+        };
+        let draft = match &place.thread {
+            Some(root) => self.threads.draft_mut(place.room, root),
+            None => &mut self.rooms[place.room].draft,
+        };
+        if mention(draft).as_ref() != Some(name) {
+            return;
+        }
+        let start = name.start;
+        let mut text = format!("@{}", p.people.found[i].word);
+        if !draft.body[draft.caret..].starts_with(char::is_whitespace) {
+            text.push(' ')
+        }
+        if draft.body.len() - (draft.caret - start) + text.len() <= 32768 {
+            draft.anchor = Some(start);
+            draft.insert(&text);
+        }
+        // The caret may still stand at the name's end, before a space that
+        // was there. It is written now, so the list stays away.
+        p.name = mention(draft);
+        p.dismissed = true;
+        p.people = People::default();
+        if self.panel.reading() {
+            self.fit_thread();
+        } else {
+            self.typed(now);
+            self.relayout();
+        }
+    }
+    /// The list's keys, its rows and the wheel over it.
+    pub(super) fn people_event(&mut self, event: &Event, now: u64) -> bool {
+        if !self.naming() {
+            return false;
+        }
+        let card = self.people_card();
+        let pointer = self.pointer.or(self.panel.pointed());
+        let over = pointer.filter(|&(x, y)| card.contains(x, y));
+        let p = &mut self.suggestions;
+        match event {
+            Event::Key(Key::Escape) => {
+                p.dismissed = true;
+                p.people = People::default();
+            }
+            Event::Key(Key::Up) => p.people.step(card, false),
+            Event::Key(Key::Down) => p.people.step(card, true),
+            Event::Key(Key::Enter | Key::Submit) | Event::Tab { .. } => {
+                self.take_person(self.suggestions.people.selected, now)
+            }
+            Event::Move(x, y) if card.contains(*x, *y) && self.focus.pressed.is_none() => {
+                if self.pointer.is_none_or(|(x, y)| !card.contains(x, y)) {
+                    // What lies under the list lets go of the pointer.
+                    self.channel_panel_event(&Event::Leave, now);
+                    self.focus.hovered = None;
+                }
+                self.pointer = Some((*x, *y));
+            }
+            Event::Scroll(delta) if over.is_some() => p.people.scroll_by(card, *delta),
+            Event::Down if over.is_some() => {
+                p.people.pressed = over.and_then(|at| p.people.at(card, at))
+            }
+            Event::Up if p.people.pressed.is_some() => {
+                let row = p.people.pressed.take();
+                if let Some(i) = over.and_then(|at| p.people.at(card, at))
+                    && row == Some(i)
+                {
+                    self.take_person(i, now)
+                }
+            }
+            Event::Secondary if over.is_some() => {}
+            _ => return false,
+        }
+        true
     }
     fn accept_choice(&mut self) {
         let p = &mut self.suggestions;
-        let mut item = p.choices.swap_remove(p.selected);
+        let item = p.choices.swap_remove(p.selected);
         p.choices.clear();
-        let start = p.start;
-        if !matches!(item.pick, Pick::Mention) {
-            p.request = None;
-            p.bots.clear();
-            if self.slash().is_none() {
-                return;
-            }
-            self.rooms[self.active].draft = Draft::default();
-            match item.pick {
-                Pick::Spoiler => self.insert_spoiler(),
-                Pick::Code => self.toggle_code(),
-                Pick::Command(command) => self.slash_form(command),
-                Pick::Person(ban) => {
-                    self.editor_mut().insert(if ban {
-                        tr!("/zbanuj @", "/ban @", "/sperren @")
-                    } else {
-                        tr!("/wyrzuć @", "/kick @", "/entfernen @")
-                    });
-                    self.complete_at_caret()
-                }
-                Pick::Mention => unreachable!(),
-            }
-            self.relayout();
+        p.request = None;
+        p.bots.clear();
+        if self.slash().is_none() {
             return;
         }
-        let draft = &mut self.rooms[self.active].draft;
-        if !matches!(mention(draft),Some((i,_)) if i==start) {
-            return;
+        self.rooms[self.active].draft = Draft::default();
+        match item.pick {
+            Pick::Spoiler => self.insert_spoiler(),
+            Pick::Code => self.toggle_code(),
+            Pick::Command(command) => self.slash_form(command),
+            Pick::Person(ban) => {
+                self.editor_mut().insert(if ban {
+                    tr!("/zbanuj @", "/ban @", "/sperren @")
+                } else {
+                    tr!("/wyrzuć @", "/kick @", "/entfernen @")
+                });
+                self.complete_at_caret()
+            }
         }
-        if !draft.body[draft.caret..].starts_with(char::is_whitespace) {
-            item.title.push(' ')
-        }
-        if draft.body.len() - (draft.caret - start) + item.title.len() <= 32768 {
-            draft.anchor = Some(start);
-            draft.insert(&item.title);
-            self.relayout();
-        }
+        self.relayout();
     }
     pub(super) fn suggestion_rect(&self) -> (Rect, usize) {
+        if self.naming() {
+            return (self.people_card(), 0);
+        }
         let f = self.geometry.field;
         let p = &self.suggestions;
         let count = p.choices.len().min(((f.y - 22) / 36).max(1) as usize);
@@ -410,11 +542,14 @@ impl ChatScene {
             return None;
         }
         let (r, start) = self.suggestion_rect();
+        if self.naming() {
+            return self.suggestions.people.at(r, (x, y));
+        }
         (r.contains(x, y) && y >= r.y + 6 && y < r.y + r.height as i32 - 6)
             .then(|| start + (y - r.y - 6) as usize / 36)
     }
     pub(super) fn suggestion_event(&mut self, event: &Event) -> bool {
-        if !self.suggesting() {
+        if !self.choosing() {
             return false;
         }
         let n = self.suggestions.choices.len();
@@ -462,6 +597,13 @@ impl ChatScene {
             return;
         }
         let (r, start) = self.suggestion_rect();
+        if self.naming() {
+            let pointer = self.pointer.or(self.panel.pointed());
+            return self
+                .suggestions
+                .people
+                .paint(s, &self.appearance.tones, r, pointer);
+        }
         s.rounded(r, 12, PANEL);
         s.border(r, 12, 1, LINE);
         let right = r.x + r.width as i32 - 14;
@@ -482,17 +624,14 @@ impl ChatScene {
                     SOFT,
                 )
             }
-            // `.mention-copy`: the name 13 px at 600 over an 11 px line; the
-            // command list's `.name` is 14 px at 550 beside a 13 px summary.
-            // Both stay on the line the 15 px title had.
-            let ((title, high), (detail, low)) = if matches!(
-                item.pick,
-                Pick::Mention | Pick::Command(Command::Moderate(..))
-            ) {
-                ((Face::new(13, 600), 13), (Face::regular(11), 11))
-            } else {
-                ((Face::new(14, 550), 14), (Face::regular(13), 13))
-            };
+            // The command list's `.name` is 14 px at 550 beside a 13 px
+            // summary. Both stay on the line the 15 px title had.
+            let ((title, high), (detail, low)) =
+                if matches!(item.pick, Pick::Command(Command::Moderate(..))) {
+                    ((Face::new(13, 600), 13), (Face::regular(11), 11))
+                } else {
+                    ((Face::new(14, 550), 14), (Face::regular(13), 13))
+                };
             let line = y + 8 + baseline(15);
             let split =
                 (r.x + 26 + title.width(&item.title) as i32).min(r.x + r.width as i32 * 3 / 5);
@@ -547,11 +686,13 @@ mod tests {
         for _ in 0..6 {
             c.event(Event::Key(Key::Left), 0);
         }
-        assert_eq!(c.suggestions.choices[0].title, "@marta");
+        assert_eq!(c.suggestions.people.found[0].word, "marta");
         c.event(Event::Key(Key::Down), 0);
         c.event(Event::Tab { reverse: false }, 0);
         assert_eq!(c.room().draft.body, "hej @ada dalej");
         assert_eq!(c.room().draft.caret, 8);
+        // The caret stands at the end of a name again, and it is written.
+        assert!(!c.suggesting());
         assert!(c.action.is_none());
         // The narrow editor wraps the suffix. End stops at a visual line break.
         for _ in 0..6 {
@@ -569,12 +710,15 @@ mod tests {
         c.event(Event::Text("a@b".into()), 0);
         assert!(!c.suggesting());
         c.event(Event::Text(" @".into()), 0);
-        assert_eq!(c.suggestions.choices.len(), 3);
+        assert_eq!(c.suggestions.people.found.len(), 3);
         c.composer_permissions(vec!["mentionEveryone".into()]);
-        assert_eq!(c.suggestions.choices.len(), 5);
+        assert_eq!(c.suggestions.people.found.len(), 5);
         c.event(Event::Text("EV".into()), 0);
-        assert_eq!(c.suggestions.choices[0].title, "@wszyscy");
+        assert_eq!(c.suggestions.people.found[0].word, "wszyscy");
         c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.suggesting());
+        // Put away for this word, whoever comes meanwhile.
+        c.composer_permissions(vec!["mentionEveryone".into()]);
         assert!(!c.suggesting());
         c.event(Event::Key(Key::Backspace), 0);
         c.event(Event::Key(Key::Backspace), 0);
@@ -583,6 +727,66 @@ mod tests {
         c.event(Event::Down, 0);
         c.event(Event::Up, 0);
         assert_eq!(c.room().draft.body, "a@b @obecni ");
+    }
+
+    fn crowd(c: &mut ChatScene) {
+        let users: Vec<_> = (0..12)
+            .map(|i| stellarr_client::Member {
+                id: format!("id{i}"),
+                username: format!("osoba{i:02}"),
+                display_name: format!("Osoba {i}"),
+                ..Default::default()
+            })
+            .collect();
+        c.mention_members(&users);
+    }
+    #[test]
+    fn a_long_list_scrolls_and_the_pointer_chooses_nothing_by_itself() {
+        let mut c = scene(1280);
+        crowd(&mut c);
+        c.event(Event::Text("@".into()), 0);
+        let (card, _) = c.suggestion_rect();
+        let field = c.geometry.field;
+        assert_eq!((card.x, card.width, card.height), (field.x + 1, 390, 300));
+        assert_eq!(card.y + 300, field.y - 7);
+        // The pointer only marks a row: Enter still takes the first one.
+        let (x, y) = (card.x + 30, card.y + 150);
+        c.event(Event::Move(x, y), 0);
+        assert_eq!(c.choice_at(x, y), Some(3));
+        assert_eq!(c.suggestions.people.selected, 0);
+        let transcript = c.room().timeline.offset();
+        c.event(Event::Scroll(44), 0);
+        assert_eq!(c.choice_at(x, y), Some(4));
+        assert_eq!(c.room().timeline.offset(), transcript);
+        // The keys bring their row into sight, round the end too.
+        c.event(Event::Key(Key::Up), 0);
+        assert_eq!(c.suggestions.people.selected, 7);
+        assert_eq!(c.choice_at(x, card.y + card.height as i32 - 12), Some(7));
+        c.event(Event::Key(Key::Down), 0);
+        assert_eq!(c.choice_at(x, card.y + 12), Some(0));
+        c.event(Event::Key(Key::Enter), 0);
+        assert_eq!(c.room().draft.body, "@osoba00 ");
+    }
+    #[test]
+    fn a_low_window_keeps_the_whole_list_in_reach() {
+        let mut c = scene(1280);
+        c.resize(1280, 300);
+        crowd(&mut c);
+        c.event(Event::Text("@".into()), 0);
+        let (card, _) = c.suggestion_rect();
+        assert!(card.y >= 0 && card.y + (card.height as i32) < c.geometry.field.y);
+        c.event(Event::Key(Key::Up), 0);
+        let (x, low) = (card.x + 30, card.y + card.height as i32 - 12);
+        assert_eq!(c.choice_at(x, low), Some(7));
+    }
+    #[test]
+    fn words_kept_from_before_open_no_list_by_themselves() {
+        let mut c = scene(1280);
+        c.rooms[0].draft = Draft::kept("hej @ma");
+        c.event(Event::Move(5, 5), 0);
+        assert!(!c.suggesting());
+        c.event(Event::Text("r".into()), 0);
+        assert!(c.suggesting());
     }
 
     #[test]

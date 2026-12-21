@@ -466,7 +466,9 @@ impl ChatScene {
         // Files held over the window have landed, taken or not.
         let landed = matches!(event, Event::Drop(_)) && std::mem::take(&mut self.chips.hover);
         self.note_input(&event);
+        self.enter_field();
         let redraw = self.handle_event(event, now_ms) || landed;
+        self.follow_field();
         self.place_activity();
         redraw
     }
@@ -556,7 +558,7 @@ impl ChatScene {
         if self.entry_layer_event(&event) {
             return true;
         }
-        if self.tools_event(&event) {
+        if self.tools_event(&event) || self.people_event(&event, now_ms) {
             return true;
         }
         if self.carry_channel_chip(&event) {

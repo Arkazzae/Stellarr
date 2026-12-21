@@ -206,6 +206,10 @@ impl ChannelPanel {
     pub(crate) fn point(&mut self, x: i32, y: i32) {
         self.pointer = Some((x, y));
     }
+    /// Where the pointer last was over the panel.
+    pub(crate) fn pointed(&self) -> Option<(i32, i32)> {
+        self.pointer
+    }
     fn dock_width(&self) -> u32 {
         if self.reading() {
             THREAD_WIDTH

@@ -164,6 +164,36 @@ fn replies_stay_on_root_and_leave_channel_draft_alone() {
     assert!(!c.panel.open && c.has_drafts());
 }
 #[test]
+fn a_name_typed_in_a_thread_offers_people_over_its_field() {
+    for (w, h) in [(1440, 900), (420, 800)] {
+        let mut c = scene(w, h);
+        c.mention_members(&[stellarr_client::Member {
+            id: "mira".into(),
+            username: "mira".into(),
+            display_name: "Mira Lis".into(),
+            ..Default::default()
+        }]);
+        c.rooms[0].draft.insert("@m");
+        load(&mut c, false, 3);
+        c.event(Event::Text("@".into()), 0);
+        assert!(c.suggesting());
+        let field = c.thread_box(c.panel_rect()).frame;
+        let (card, _) = c.suggestion_rect();
+        assert_eq!(card.y + card.height as i32, field.y - 7);
+        // The press takes the row, not the message under the list.
+        c.event(Event::Move(card.x + 40, card.y + 20), 0);
+        c.event(Event::Down, 0);
+        c.event(Event::Up, 0);
+        assert_eq!(c.threads.drafts[&(0, "0".into())].body, "@mira ");
+        assert_eq!(c.room().draft.body, "@m");
+        assert!(!c.suggesting() && c.thread_field_keys());
+        c.event(Event::Text("@l".into()), 0);
+        c.event(Event::Key(Key::Enter), 0);
+        assert_eq!(c.threads.drafts[&(0, "0".into())].body, "@mira @mira ");
+        assert!(c.take_action().is_none());
+    }
+}
+#[test]
 fn a_thread_of_another_channel_opens_there_and_revocation_discards_results() {
     let mut c = scene(1440, 900);
     c.channel_threads(1, threads(&[("0", 2)]));
