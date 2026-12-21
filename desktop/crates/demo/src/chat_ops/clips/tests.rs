@@ -12,8 +12,7 @@ use stellarr_client::{
 type Queue = Arc<Mutex<VecDeque<[f32; 2]>>>;
 
 pub(in crate::chat_ops) fn scene(w: u32, h: u32) -> ChatScene {
-    let mut c = ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec!["ogólny".into()]);
-    c
+    ChatScene::connected(w, h, "Klub".into(), "Ja".into(), vec!["ogólny".into()])
 }
 
 /// Sound goes to a queue the test drains, as a speaker would.

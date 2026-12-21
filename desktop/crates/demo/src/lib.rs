@@ -55,6 +55,7 @@ mod fixture;
 mod gifs;
 mod images;
 mod inline;
+mod lines;
 mod outline;
 pub use inline::mentions;
 mod room_header;

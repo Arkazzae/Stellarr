@@ -3,17 +3,25 @@
 //! can be done about it, in a card beside the thing that failed. It stays
 //! until its cause goes; there is no timer on it.
 use super::*;
-use crate::appearance::Tones;
+use crate::{
+    appearance::Tones,
+    lines::{pretty, px, tall, text_y},
+};
 use stellarr_client::chat_ops::appearance::color::mixed;
 use stellarr_ui::{
     icons,
     motion::{FAST, STANDARD, Timing},
-    text::{Face, centred, centred_in},
+    text::{Face, centred},
 };
 
 const TITLE: Face = Face::new(13, 600);
 const WORDS: Face = Face::new(13, 400);
 const ACTION: Face = Face::new(12, 550);
+/// The line heights of the title and the words under it, 1.4 and 1.5, and
+/// the room between the two, in hundredths of a pixel.
+const TITLE_LINE: i32 = 1820;
+const WORDS_LINE: i32 = 1950;
+const BELOW: i32 = 200;
 /// The border and the padding within it.
 const PAD: i32 = 13;
 const GAP: i32 = 12;
@@ -29,13 +37,17 @@ pub(crate) struct ErrorNotice<'a> {
 }
 
 /// The card laid out at a width, at the origin it was given.
-pub(crate) struct Laid {
+pub(crate) struct Laid<'a> {
     pub card: Rect,
+    /// The card's height, in hundredths of a pixel.
+    pub tall: i32,
     pub actions: Vec<Rect>,
     glyph: Rect,
+    /// Where the words are, and from which hundredth of a pixel down.
     copy: Rect,
-    title: Vec<String>,
-    words: Vec<String>,
+    top: i32,
+    title: Vec<&'a str>,
+    words: Vec<&'a str>,
 }
 
 /// The pointer and the keyboard on an action, by its place.
@@ -46,16 +58,11 @@ pub(crate) struct Hands {
     pub focus: Option<usize>,
 }
 
-/// Where the `n`th line of a paragraph starts, `line` hundredths of a pixel
-/// each.
-fn line_top(n: usize, line: i32) -> i32 {
-    (n as i32 * line + 50) / 100
-}
-
-impl ErrorNotice<'_> {
+impl<'a> ErrorNotice<'a> {
+    /// The card with its top left at `x` px and `y` hundredths of one.
     /// `narrow` is a window of 620 px or less, where the actions go under
     /// the words.
-    pub fn laid(&self, x: i32, y: i32, w: u32, narrow: bool) -> Laid {
+    pub fn laid(&self, x: i32, y: i32, w: u32, narrow: bool) -> Laid<'a> {
         let inner = w as i32 - 2 * PAD;
         let widths: Vec<i32> = self
             .actions
@@ -66,44 +73,42 @@ impl ErrorNotice<'_> {
         let beside = !narrow && row > 0;
         let room = inner - GLYPH - GAP - if beside { row + GAP } else { 0 };
         let room = room.max(1) as u32;
-        let lines = |face: Face, text: &str| {
-            face.wrap(text, room)
-                .map(str::to_owned)
-                .collect::<Vec<String>>()
-        };
-        let (title, words) = (lines(TITLE, self.title), lines(WORDS, self.message));
-        let copy = line_top(title.len(), 1820) + 2 + line_top(words.len(), 1950);
-        let first = copy.max(GLYPH);
+        let title: Vec<&str> = TITLE.wrap(self.title, room).collect();
+        let words = pretty(WORDS, self.message, room);
+        let copy = TITLE_LINE * title.len() as i32 + BELOW + WORDS_LINE * words.len() as i32;
+        let first = copy.max(100 * GLYPH);
+        let inside = y + 100 * PAD;
+        let middle = |tall: i32| inside + (first - tall) / 2;
         let left = x + PAD + GLYPH + GAP;
         let mut actions = Vec::new();
         let end = x + w as i32 - PAD;
         let (mut at, mut top) = if beside {
-            (end - row, y + PAD + (first - TALL) / 2)
+            (end - row, middle(100 * TALL))
         } else {
-            (left, y + PAD + first + GAP)
+            (left, inside + first + 100 * GAP)
         };
         for w in widths {
             if !beside && at > left && at + w > end {
-                (at, top) = (left, top + TALL + 6);
+                (at, top) = (left, top + 100 * (TALL + 6));
             }
             let w = w.min(end - left);
-            actions.push(Rect::new(at, top, w as u32, TALL as u32));
+            actions.push(Rect::new(at, px(top), w as u32, TALL as u32));
             at += w + 6;
         }
-        let bottom = match actions.last() {
-            Some(last) if !beside => last.y + TALL,
-            _ => y + PAD + first,
+        let bottom = if beside || actions.is_empty() {
+            inside + first
+        } else {
+            top + 100 * TALL
         };
+        let high = bottom + 100 * PAD - y;
+        let top = middle(copy);
         Laid {
-            card: Rect::new(x, y, w, (bottom + PAD - y) as u32),
+            card: Rect::new(x, px(y), w, tall(y, high)),
+            tall: high,
             actions,
-            glyph: Rect::new(
-                x + PAD,
-                y + PAD + (first - GLYPH) / 2,
-                GLYPH as u32,
-                GLYPH as u32,
-            ),
-            copy: Rect::new(left, y + PAD + (first - copy) / 2, room, copy as u32),
+            glyph: Rect::new(x + PAD, px(middle(100 * GLYPH)), GLYPH as u32, GLYPH as u32),
+            copy: Rect::new(left, px(top), room, tall(top, copy)),
+            top,
             title,
             words,
         }
@@ -124,15 +129,16 @@ impl ErrorNotice<'_> {
         s.border(laid.card, 10, 1, danger);
         s.rounded(laid.glyph, 6, PANEL);
         icons::draw(s, self.icon, laid.glyph.x + 7, laid.glyph.y + 7, 19, RED);
-        let Rect { x, y, .. } = laid.copy;
-        for (n, line) in laid.title.iter().enumerate() {
-            let y = y + line_top(n, 1820) + centred_in(13, 1820, 18);
-            TITLE.draw(s, x, y, line, RED);
+        let x = laid.copy.x;
+        let mut top = laid.top;
+        for line in &laid.title {
+            TITLE.draw(s, x, text_y(13, top, TITLE_LINE), line, RED);
+            top += TITLE_LINE;
         }
-        let y = y + line_top(laid.title.len(), 1820) + 2;
-        for (n, line) in laid.words.iter().enumerate() {
-            let y = y + line_top(n, 1950) + centred_in(13, 1950, 20);
-            WORDS.draw(s, x, y, line, INK);
+        top += BELOW;
+        for line in &laid.words {
+            WORDS.draw(s, x, text_y(13, top, WORDS_LINE), line, INK);
+            top += WORDS_LINE;
         }
         let press = Timing::new(100, STANDARD);
         for (n, (label, &r)) in self.actions.iter().zip(&laid.actions).enumerate() {
@@ -181,7 +187,7 @@ mod tests {
             icon: "wifi",
             actions: &[web!("common.tryAgain")],
         };
-        let wide = notice.laid(100, 200, 420, false);
+        let wide = notice.laid(100, 20_000, 420, false);
         let act = wide.actions[0];
         assert_eq!(act.x + act.width as i32, 100 + 420 - PAD);
         assert!(act.x >= wide.copy.x + wide.copy.width as i32 + GAP);
@@ -189,14 +195,12 @@ mod tests {
         let middle = wide.card.y + wide.card.height as i32 / 2;
         assert!((act.y + TALL / 2 - middle).abs() <= 1);
 
-        let narrow = notice.laid(100, 200, 420, true);
+        let narrow = notice.laid(100, 20_000, 420, true);
         let act = narrow.actions[0];
         assert_eq!(act.x, narrow.copy.x);
         assert_eq!(act.y, narrow.copy.y + narrow.copy.height as i32 + GAP);
-        assert_eq!(
-            narrow.card.y + narrow.card.height as i32,
-            act.y + TALL + PAD
-        );
+        let foot = narrow.card.y + narrow.card.height as i32;
+        assert!((foot - act.y - TALL - PAD).abs() <= 1);
         // Room taken from no action is given to the words.
         assert!(narrow.words.len() < wide.words.len());
     }
@@ -211,7 +215,7 @@ mod tests {
                 icon: "wifi",
                 actions: &[web!("common.logout"), web!("common.tryAgain")],
             };
-            let laid = notice.laid(24, 24, 320 - 48, true);
+            let laid = notice.laid(24, 2400, 320 - 48, true);
             let end = 24 + (320 - 48) - PAD;
             for r in &laid.actions {
                 assert!(r.x + r.width as i32 <= end, "{locale:?}");

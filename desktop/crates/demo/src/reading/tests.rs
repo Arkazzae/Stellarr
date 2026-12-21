@@ -2,14 +2,13 @@ use super::*;
 use stellarr_ui::motion::Reduce;
 
 fn scene() -> ChatScene {
-    let mut c = ChatScene::connected(
+    ChatScene::connected(
         1280,
         800,
         "Klub".into(),
         "Ja".into(),
         vec!["ogólny".into(), "wypady".into()],
-    );
-    c
+    )
 }
 
 /// One message a minute. Neighbours by different people are separate blocks.

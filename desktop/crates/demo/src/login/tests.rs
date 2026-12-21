@@ -1165,6 +1165,25 @@ fn someone_shut_out_is_told_why_and_can_only_sign_out() {
 }
 
 #[test]
+fn a_button_under_the_pointer_asks_for_frames_until_it_has_changed() {
+    use stellarr_ui::motion::Reduce;
+    let mut login = Login::waiting(1280, 800, "https://example.test".into());
+    login.stopped(Stop::Broken);
+    let mut s = Surface::new(1280, 800);
+    let mut frame = |login: &Login, at| {
+        s.frame(at, Reduce::Off);
+        login.draw(&mut s, &DeviceTheme::default());
+        s.next_frame()
+    };
+    assert_eq!(frame(&login, 1000), None);
+    let r = login.rect(Id::Again).unwrap();
+    login.event(Event::Move(r.x + 4, r.y + 4));
+    assert!(frame(&login, 1010).is_some());
+    assert!(frame(&login, 1055).is_some());
+    assert_eq!(frame(&login, 1200), None);
+}
+
+#[test]
 fn an_operator_reset_names_the_step_and_the_codes_file() {
     let mut login = Login::new(320, 640, String::new());
     login.enrollment(Enrollment::Choose {

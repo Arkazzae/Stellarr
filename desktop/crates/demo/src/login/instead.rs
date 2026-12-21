@@ -6,6 +6,7 @@ use super::*;
 use crate::{
     appearance::DeviceTheme,
     error_notice::{ErrorNotice, Hands, Laid},
+    lines::px,
     outline,
 };
 use stellarr_client::{Shut, Stop};
@@ -70,23 +71,23 @@ impl Card {
     /// The card in the middle of the window, moved up only where the link
     /// under it would not fit, and that link. An account shut out of the
     /// server is offered nothing but signing out.
-    fn placed(&self, w: u32, h: u32) -> (Laid, Option<Rect>) {
+    fn placed(&self, w: u32, h: u32) -> (Laid<'_>, Option<Rect>) {
         let wide = w.saturating_sub(2 * MARGIN as u32).min(WIDE);
         let x = (w as i32 - wide as i32) / 2;
         let laid = |y| self.notice().laid(x, y, wide, w <= 620);
-        let tall = laid(0).card.height as i32;
+        let tall = laid(0).tall;
         let under = if self.does == Id::Leave {
             0
         } else {
             GAP + LINK_TALL
         };
-        let last = h as i32 - MARGIN - under - tall;
-        let y = ((h as i32 - tall) / 2).min(last).max(0);
+        let last = 100 * (h as i32 - MARGIN - under) - tall;
+        let y = ((100 * h as i32 - tall) / 2).min(last).max(0);
         let link = (under > 0).then(|| {
             let tw = LINK.width(Self::change());
             Rect::new(
                 (w as i32 - tw as i32) / 2,
-                y + tall + GAP,
+                px(y + tall) + GAP,
                 tw,
                 LINK_TALL as u32,
             )
