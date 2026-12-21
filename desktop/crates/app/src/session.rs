@@ -9,12 +9,17 @@ use stellarr_demo::{Action, ChatScene, Cursor, Event, Login, LoginAction, Window
 use stellarr_ui::paint::Surface;
 use winit::event_loop::EventLoopProxy;
 
-/// The language the account screens start in, before any window opens.
+/// The language the account screens start in, before any window opens:
+/// `STELLARR_LANG`, the language last picked in the app, the system's, then
+/// English.
 pub fn choose_locale() {
-    let locale = ["STELLARR_LANG", "LC_ALL", "LC_MESSAGES", "LANG"]
-        .into_iter()
-        .find_map(|name| stellarr_demo::language::Locale::parse(&env::var(name).ok()?))
-        .unwrap_or_default();
+    use stellarr_client::language;
+    let forced = env::var("STELLARR_LANG").ok();
+    let locale = language::choose(
+        forced.as_deref(),
+        language::remembered(),
+        language::system(),
+    );
     stellarr_demo::language::sign_in(locale);
 }
 
@@ -544,6 +549,7 @@ impl Session {
                         login.downloaded(save_private(&path, text.reveal()).is_ok());
                     }
                 }
+                Some(LoginAction::Language(locale)) => stellarr_client::language::remember(locale),
                 Some(LoginAction::Demo) => {
                     self.login = None;
                     self.chat = Some(ChatScene::new(self.w, self.h, 10_000));
@@ -639,6 +645,9 @@ impl Session {
         };
         match action {
             Action::Language(locale) => {
+                // This device starts in it next time, whatever the account
+                // answers.
+                stellarr_client::language::remember(locale);
                 if !client.command(Command::Language(Some(locale))) {
                     chat.language_result(Some(locale), Err(busy()));
                 }

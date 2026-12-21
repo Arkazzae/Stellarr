@@ -38,6 +38,9 @@ pub enum LoginAction {
     SendEmail(usize),
     /// The person compared the certificate and trusts it for its address.
     Trust(Refusal),
+    /// The person picked the screens' language; the app keeps it for the
+    /// next start, as the web keeps it in the browser.
+    Language(language::Locale),
     Connect {
         access: Access,
         origin: String,
@@ -1013,14 +1016,15 @@ impl Login {
             Id::Field(_) => None,
             Id::Language => {
                 use language::Locale::*;
-                language::sign_in(match language::current() {
+                let locale = match language::current() {
                     Pl => En,
                     En => De,
                     De => Pl,
-                });
+                };
+                language::sign_in(locale);
                 self.problem = None;
                 self.notice.clear();
-                None
+                Some(LoginAction::Language(locale))
             }
             Id::Demo => Some(LoginAction::Demo),
             Id::Show => {

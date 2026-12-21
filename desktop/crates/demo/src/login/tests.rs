@@ -342,8 +342,13 @@ fn language_picker_keeps_credentials_and_changes_labels_at_minimum_size() {
             .unwrap()
             .label
     };
-    for label in ["Continue", "Weiter", "Dalej"] {
-        click(&mut login, Id::Language);
+    use language::Locale::*;
+    for (label, picked) in [("Continue", En), ("Weiter", De), ("Dalej", Pl)] {
+        // The app keeps each pick for the next start.
+        assert!(matches!(
+            click(&mut login, Id::Language),
+            Some(LoginAction::Language(locale)) if locale == picked
+        ));
         assert_eq!(submit(&login), label);
         assert_eq!(login.value(Field::Origin), "https://example.test");
         let (language, demo) = (
