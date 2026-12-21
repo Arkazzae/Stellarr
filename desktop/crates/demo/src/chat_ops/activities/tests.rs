@@ -789,6 +789,19 @@ fn a_docked_channel_panel_sits_beside_a_room_activity() {
 }
 
 #[test]
+fn the_drawer_over_a_room_activity_is_read() {
+    let mut c = scene(680);
+    let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+    assert_eq!(c.activity_mode(), Some(Mode::Room));
+    assert!(!named(&c, "Konto"));
+    // The drawer lies over the activity, so its rows and the account row
+    // are read, though they stand in the room's column.
+    c.activate(Control::Menu);
+    assert!(c.shell.drawer && named(&c, "Konto"));
+}
+
+#[test]
 fn surfaces_cover_only_a_room_activity_they_reach_into() {
     // A surface takes the activity's input only where it is drawn over it.
     // The formatting bar sits inside the composer, under a room activity;

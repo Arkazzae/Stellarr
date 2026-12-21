@@ -394,8 +394,9 @@ impl ChatScene {
         let back = self
             .activity_away()
             .map(|name| tr_fmt!("Wróć do {}", "Back to {}", "Zurück zu {}", name));
-        // An activity in the room column lies over the room's own controls.
-        let under = self.activity_room();
+        // An activity in the room column lies over the room's own controls;
+        // the drawer lies over it.
+        let under = self.activity_room().filter(|_| !self.shell.drawer);
         for &(c, mut r) in list {
             let clip = match c {
                 Group(_) | VoiceGroup | Voice(_) | Occupant(..) | Channel(_) | ThreadList(_)
