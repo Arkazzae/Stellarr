@@ -13,6 +13,8 @@ use stellarr_ui::icons::draw as icon;
 /// Starting with the system is offered where the client can set it.
 const STARTUP: bool = cfg!(any(windows, target_os = "linux"));
 const TRACK: (u32, u32) = (44, 26);
+/// Below this column width a shortcut sits under its sentence.
+const STACK: u32 = 480;
 const DEVICES: [DeviceKind; 3] = [
     DeviceKind::Microphone,
     DeviceKind::Speaker,
@@ -93,21 +95,20 @@ impl Pane {
             wrap(&detail, 13, text).count().max(1) as u32
         };
         let errors = failed.map_or(0, |e| wrap(e, 13, text).count() as u32);
-        let height = if lines + errors == 0 {
-            56
-        } else {
-            54 + (lines + errors) * 19
-        };
+        // A long name wraps like the web's label instead of being cut.
+        let extra = (wrap(title, 14, text).count().max(1) as u32 - 1) * 20;
+        let height = extra
+            + if lines + errors == 0 {
+                56
+            } else {
+                54 + (lines + errors) * 19
+            };
         let (x, y) = (self.x + 20, self.y);
-        self.decor.push(Decor::Text(
-            x,
-            y + if lines + errors == 0 { 18 } else { 16 },
-            x + text as i32,
-            title.into(),
-            14,
-            INK,
-        ));
-        let below = Rect::new(x, y + 40, text, lines * 19);
+        let top = y + if lines + errors == 0 { 18 } else { 16 };
+        let head = Rect::new(x, top, text, extra + 20);
+        self.decor
+            .push(Decor::Wrap(head, title.into(), 14, 20, INK));
+        let below = Rect::new(x, y + 40 + extra as i32, text, lines * 19);
         self.decor.push(Decor::Wrap(below, detail, 13, 19, DIM));
         if let Some(e) = failed {
             let r = Rect::new(x, below.y + below.height as i32, text, errors * 19);
@@ -501,7 +502,13 @@ impl ChatScene {
             if i > 0 {
                 p.rule();
             }
-            let row = p.described(title, detail.into(), None, 150);
+            // A narrow column puts the shortcut under its sentence.
+            let stacked = p.width < STACK;
+            let mut row = p.described(title, detail.into(), None, if stacked { 0 } else { 150 });
+            if stacked {
+                row.height += 36;
+                p.y += 36;
+            }
             p.item(row, Target::Shortcut(i as u8), title);
         }
         p.close();
@@ -833,12 +840,16 @@ impl ChatScene {
                     None => "—".into(),
                 };
                 let w = width(&text, 13) + 20;
-                let chip = Rect::new(
-                    r.x + r.width as i32 - 20 - w as i32,
-                    r.y + (r.height as i32 - 28) / 2,
-                    w,
-                    28,
-                );
+                let chip = if r.width < STACK {
+                    Rect::new(r.x + 20, r.y + r.height as i32 - 46, w, 28)
+                } else {
+                    Rect::new(
+                        r.x + r.width as i32 - 20 - w as i32,
+                        r.y + (r.height as i32 - 28) / 2,
+                        w,
+                        28,
+                    )
+                };
                 s.rounded(chip, 6, FIELD);
                 s.border(chip, 6, 1, if focus { INK } else { LINE });
                 draw(s, chip.x + 10, chip.y + 5, &text, 13, INK);
