@@ -847,6 +847,8 @@ impl ChatScene {
                 self.tools.error = language::worker_message(error).into();
             }
             ResultView::Board(view) => self.board_view(*view),
+            // Only the server settings read these; a late one is dropped.
+            ResultView::Waveform(_) => {}
             ResultView::Memo(clip) => self.receive_memo(clip),
             ResultView::Error(e) => {
                 // A row changed elsewhere: as the web does, the author's

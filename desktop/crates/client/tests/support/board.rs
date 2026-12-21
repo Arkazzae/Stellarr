@@ -4,7 +4,7 @@ use futures_util::{SinkExt, StreamExt};
 use stellarr_client::{
     chat_ops::{Op, ResultView, admin},
     voice::{
-        board::{Edit, Request::*, View},
+        board::{BARS, Edit, Request::*, Source, View},
         keys::Bindings as Keys,
     },
 };
@@ -104,6 +104,14 @@ async fn soundboard() {
         |v| matches!(v,View::Preview(p) if p.seconds()==0.6),
     )
     .await;
+    for source in [Source::Sound(id.clone()), Source::File(file.clone())] {
+        reader
+            .operation(Op::Waveform(source), |v| {
+                matches!(v, ResultView::Waveform(w) if (w.duration - 1.).abs() < 0.01
+                    && w.peaks.len() == BARS && w.pcm.seconds() == w.duration)
+            })
+            .await;
+    }
     op(reader, Audible(false), |v| {
         matches!(v, View::Audible(false))
     })

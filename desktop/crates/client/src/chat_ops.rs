@@ -74,6 +74,8 @@ fn external_links_are_web_only_and_have_no_credentials() {
 pub enum Op {
     Integration(String),
     Board(Box<crate::voice::board::Request>),
+    /// Decodes a recording for the sound editor.
+    Waveform(crate::voice::board::Source),
     SuggestCommands(u64),
     Appearance(Option<appearance::Change>),
     Security(security::Op),
@@ -128,6 +130,7 @@ pub struct Thread {
 pub enum ResultView {
     Integration(Box<integration::Card>),
     Board(Box<crate::voice::board::View>),
+    Waveform(Box<crate::voice::board::Waveform>),
     Suggested(u64, Vec<admin::BotCommand>),
     Theme(Option<appearance::Theme>),
     Applied(appearance::Theme),
@@ -472,6 +475,7 @@ pub(crate) async fn run(
                     | agenda::Request::AccountQueue
             )
             | Op::Board(_)
+            | Op::Waveform(_)
             | Op::Servers(_)
             | Op::Admin(_)
             | Op::Moderate(_)
@@ -510,6 +514,11 @@ pub(crate) async fn run(
             return crate::voice::board::execute(api, *r)
                 .await
                 .map(|v| ResultView::Board(Box::new(v)));
+        }
+        Op::Waveform(source) => {
+            return crate::voice::board::waveform(api, source)
+                .await
+                .map(|w| ResultView::Waveform(Box::new(w)));
         }
         Op::Appearance(change) => {
             let loading = change.is_none();

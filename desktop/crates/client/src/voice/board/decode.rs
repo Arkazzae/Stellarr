@@ -25,6 +25,31 @@ impl Pcm {
     pub fn seconds(&self) -> f64 {
         self.0.len() as f64 / HZ as f64
     }
+    /// The stretch between two times in seconds, or none when it is empty.
+    pub fn cut(&self, start: f64, end: f64) -> Option<Self> {
+        let at = |t: f64| ((t.max(0.) * HZ as f64).round() as usize).min(self.0.len());
+        let (a, b) = (at(start), at(end));
+        (a < b).then(|| Self(Arc::from(&self.0[a..b])))
+    }
+    /// The loudest sample in each of `bars` equal stretches, against the
+    /// loudest of them, and never under 0.04 so that silence is still
+    /// drawn. Long clips are sampled, about 64 samples a bar.
+    pub fn peaks(&self, bars: usize) -> Vec<f32> {
+        let len = self.0.len();
+        let peaks: Vec<f32> = (0..bars)
+            .map(|bar| {
+                let from = bar * len / bars.max(1);
+                let to = ((bar + 1) * len / bars.max(1)).max(from + 1).min(len);
+                let stride = ((to.saturating_sub(from)) / 64).max(1);
+                (from..to)
+                    .step_by(stride)
+                    .map(|i| self.0[i].abs())
+                    .fold(0., f32::max)
+            })
+            .collect();
+        let loudest = peaks.iter().copied().fold(0.001, f32::max);
+        peaks.iter().map(|p| (p / loudest).max(0.04)).collect()
+    }
     pub(super) fn window(&self, sound: &Sound) -> ResultWire<Self> {
         let start = (sound.trim_start_seconds * HZ as f64).round() as usize;
         let end = (sound.trim_end_seconds * HZ as f64).round() as usize;
@@ -112,6 +137,18 @@ pub(super) fn decode(bytes: Vec<u8>) -> ResultWire<Pcm> {
     Ok(Pcm(mono.into()))
 }
 
+#[test]
+fn clips_cut_and_draw_their_peaks() {
+    let pcm = Pcm((0..HZ).map(|i| if i < HZ / 2 { 0.5 } else { 0. }).collect());
+    let peaks = pcm.peaks(96);
+    assert_eq!(peaks.len(), 96);
+    assert_eq!(peaks[0], 1.);
+    assert_eq!(peaks[95], 0.04, "silence is still drawn");
+    assert_eq!(pcm.cut(0.25, 0.75).unwrap().seconds(), 0.5);
+    assert_eq!(pcm.cut(0.9, 3.).unwrap().seconds(), 0.1, "kept to the clip");
+    assert!(pcm.cut(0.5, 0.5).is_none() && pcm.cut(2., 3.).is_none());
+    assert_eq!(Pcm(Arc::from([0.; 10])).peaks(96).len(), 96);
+}
 #[test]
 fn silent_wave_and_opus_are_normalized_and_bounded() {
     let mut wave=b"RIFF\x24\x7d\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data\0\x7d\0\0".to_vec();

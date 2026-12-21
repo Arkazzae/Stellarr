@@ -35,6 +35,13 @@ impl Sound {
             && self.trim_end_seconds - self.trim_start_seconds <= 15.01
     }
     async fn samples(self, api: &Api) -> ResultWire<Pcm> {
+        let bytes = self.recording(api).await?;
+        tokio::task::spawn_blocking(move || decode::decode(bytes)?.window(&self))
+            .await
+            .map_err(|_| INVALID)?
+    }
+    /// The whole uploaded recording, before its trim.
+    async fn recording(&self, api: &Api) -> ResultWire<Vec<u8>> {
         if !self.valid() {
             return Err(INVALID);
         }
@@ -53,9 +60,7 @@ impl Sound {
             }
             bytes.extend_from_slice(&chunk)
         }
-        tokio::task::spawn_blocking(move || decode::decode(bytes)?.window(&self))
-            .await
-            .map_err(|_| INVALID)?
+        Ok(bytes)
     }
 }
 #[derive(Debug, Clone, Deserialize)]
@@ -91,6 +96,22 @@ pub struct Edit {
     pub start_ms: u32,
     pub end_ms: u32,
 }
+/// A recording opened for trimming: a file about to be added, or a saved
+/// sound's upload by its ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    File(PathBuf),
+    Sound(String),
+}
+/// A decoded recording, whole, with the bars its waveform draws.
+#[derive(Debug, Clone)]
+pub struct Waveform {
+    pub duration: f64,
+    pub peaks: Vec<f32>,
+    pub pcm: Pcm,
+}
+/// The bars a clip's waveform is drawn with, as on the web.
+pub const BARS: usize = 96;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Load,
@@ -169,35 +190,69 @@ async fn library(api: &Api) -> ResultWire<Library> {
     }
     Ok(library)
 }
+/// The audio file kinds a sound can be added from, as the web's picker.
+pub const EXTENSIONS: [&str; 7] = ["wav", "mp3", "ogg", "opus", "webm", "m4a", "aac"];
+/// A local audio file, read whole within the upload limit, with the name
+/// and type it is sent under.
+fn read_file(path: &std::path::Path) -> ResultWire<(Vec<u8>, &'static str, &'static str)> {
+    use std::io::Read;
+    let max = decode::MAX_BYTES as u64;
+    let metadata = path.symlink_metadata().map_err(|_| INVALID)?;
+    if !metadata.is_file() || metadata.len() > max {
+        return Err(INVALID);
+    }
+    let (name, mime) = match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "wav" => ("clip.wav", "audio/wav"),
+        "mp3" => ("clip.mp3", "audio/mpeg"),
+        "ogg" | "opus" => ("clip.ogg", "audio/ogg"),
+        "webm" => ("clip.webm", "audio/webm"),
+        "m4a" => ("clip.m4a", "audio/mp4"),
+        "aac" => ("clip.aac", "audio/aac"),
+        _ => return Err(INVALID),
+    };
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .map_err(|_| INVALID)?
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| INVALID)?;
+    Ok((bytes, name, mime))
+}
+/// Decodes a recording for the sound editor.
+pub(crate) async fn waveform(api: &Api, source: Source) -> ResultWire<Waveform> {
+    let bytes = match source {
+        Source::File(path) => {
+            tokio::task::spawn_blocking(move || read_file(&path))
+                .await
+                .map_err(|_| INVALID)??
+                .0
+        }
+        Source::Sound(id) => {
+            let board = load(api).await?;
+            let sound = board.sounds.iter().find(|s| s.id == id).ok_or(INVALID)?;
+            sound.recording(api).await?
+        }
+    };
+    tokio::task::spawn_blocking(move || {
+        let pcm = decode::decode(bytes)?;
+        Ok(Waveform {
+            duration: pcm.seconds(),
+            peaks: pcm.peaks(BARS),
+            pcm,
+        })
+    })
+    .await
+    .map_err(|_| INVALID)?
+}
 async fn upload(api: &Api, path: PathBuf, end_ms: u32) -> ResultWire<String> {
     let (part, duration) = tokio::task::spawn_blocking(move || {
-        use std::io::Read;
-        let max = decode::MAX_BYTES as u64;
-        let metadata = path.symlink_metadata().map_err(|_| INVALID)?;
-        if !metadata.is_file() || metadata.len() > max {
-            return Err(INVALID);
-        }
-        let (name, mime) = match path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "wav" => ("clip.wav", "audio/wav"),
-            "mp3" => ("clip.mp3", "audio/mpeg"),
-            "ogg" | "opus" => ("clip.ogg", "audio/ogg"),
-            "webm" => ("clip.webm", "audio/webm"),
-            "m4a" => ("clip.m4a", "audio/mp4"),
-            "aac" => ("clip.aac", "audio/aac"),
-            _ => return Err(INVALID),
-        };
-        let mut bytes = vec![];
-        std::fs::File::open(path)
-            .map_err(|_| INVALID)?
-            .take(max + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| INVALID)?;
+        let (bytes, name, mime) = read_file(&path)?;
         let duration = decode::decode(bytes.clone())?.seconds();
         if end_ms as f64 > duration * 1000. + 0.5 {
             return Err("Koniec wykracza poza czas nagrania.");
