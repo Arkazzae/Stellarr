@@ -226,31 +226,43 @@ mod tests {
     #[ignore = "manual CPU benchmark"]
     fn accessibility_cost() {
         use std::{hint::black_box, time::Instant};
-        let scene = ChatScene::new(1280, 800, 1000);
-        let mut bridge = Bridge::default();
-        for active in [false, true] {
+        // Inactive, active with nothing new, and active with the focus
+        // moving on every check, which matches every item again.
+        let runs = [(false, false), (true, false), (true, true)];
+        for ((width, height), (active, moving)) in [(1280, 800), (2560, 1600)]
+            .into_iter()
+            .flat_map(|size| runs.map(|run| (size, run)))
+        {
+            let mut scene = ChatScene::new(width, height, 1000);
+            let mut bridge = Bridge::default();
             if active {
                 bridge.event(WindowEvent::InitialTreeRequested);
             }
             let mut times = vec![];
             let batch = if active { 10 } else { 1000 };
+            let mut items = 0;
             for i in 0..110 {
                 let t = Instant::now();
                 for _ in 0..batch {
-                    black_box(
-                        black_box(&mut bridge)
-                            .update(|| Snapshot::new(1., None, Some(black_box(&scene)))),
-                    );
+                    if moving {
+                        scene.event(Event::Tab { reverse: false }, 0);
+                    }
+                    let update = black_box(&mut bridge)
+                        .update(|| Snapshot::new(1., None, Some(black_box(&scene))));
+                    items = items.max(update.map_or(0, |u| u.nodes.len()));
                 }
                 if i >= 10 {
                     times.push(t.elapsed().as_nanos() / batch);
                 }
             }
             times.sort_unstable();
+            let n = bridge.last.as_ref().map_or(0, |p| p.ids.len());
             println!(
-                "active={active}, batch={batch}, ns per check p50={} p95={} max={}",
+                "{width}x{height} active={active}, moving={moving}, {n} items, \
+                 batch={batch}, ns per check p50={} p95={} max={}",
                 times[49], times[94], times[99]
             );
+            black_box(items);
         }
     }
 }
