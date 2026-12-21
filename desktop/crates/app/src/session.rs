@@ -353,6 +353,15 @@ impl Session {
         {
             client.command(Command::Typing(id.clone(), std::time::Instant::now()));
         }
+        self.perform(now, redraw)
+    }
+    /// Sends the scene's next request. Input and worker answers both call
+    /// it, so a request queued while an answer is handled goes out with
+    /// that answer's wake instead of waiting for the next input.
+    fn perform(&mut self, now: u64, redraw: bool) -> bool {
+        let Some(chat) = &mut self.chat else {
+            return redraw;
+        };
         let Some(action) = chat.take_action() else {
             return redraw;
         };
@@ -1168,6 +1177,9 @@ impl Session {
                 chat.sync_threads(client, &self.ids)
             }
             chat.refresh_open_views(client, &self.me, server, &self.ids);
+        }
+        if !self.switching && !self.signing_out && self.login.is_none() {
+            self.perform(now, true);
         }
         true
     }

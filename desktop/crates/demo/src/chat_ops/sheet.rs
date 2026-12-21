@@ -463,7 +463,7 @@ impl ChatScene {
     }
     /// Hands the next request to the app once nothing else holds the action
     /// slot and no list dialog waits for its own answer.
-    pub(super) fn flush_sheet(&mut self) {
+    pub(crate) fn flush_sheet(&mut self) {
         if self.action.is_some() || self.tools.busy || !self.sheet.open {
             return;
         }

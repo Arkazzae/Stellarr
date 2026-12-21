@@ -270,7 +270,13 @@ impl ChatScene {
         }
         self.relayout();
     }
+    /// The next request for the app. Requests the settings queued behind
+    /// another one go out as soon as the slot is free, so an answer that
+    /// queues a request hands it out without waiting for input.
     pub fn take_action(&mut self) -> Option<Action> {
+        if self.action.is_none() {
+            self.flush_sheet();
+        }
         self.action.take()
     }
     pub fn status(&mut self, status: &str) {

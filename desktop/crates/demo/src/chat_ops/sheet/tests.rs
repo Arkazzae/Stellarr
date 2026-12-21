@@ -800,6 +800,45 @@ fn role_exceptions_save_inherit_allow_or_deny() {
 }
 
 #[test]
+fn an_answer_hands_out_the_request_it_queued() {
+    // The channel's alerts are asked for as soon as the sheet's read
+    // lands, with no input in between.
+    let mut s = scoped(MEMBER, |s| s.open_channel_settings("c1"));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(
+            0,
+            Op::Admin(Request::Notices(Source::Personal, None))
+        ))
+    ));
+    assert!(s.take_action().is_none());
+    // Its answer asks for nothing more, so an idle sheet stays quiet.
+    let room = full(MEMBER).menu.channels[0].clone();
+    s.chat_result(
+        0,
+        ResultView::Admin(Panel::Notices(
+            stellarr_client::chat_ops::admin::notices::View {
+                defaults: None,
+                channels: vec![(room, false)],
+            },
+        )),
+    );
+    assert_eq!(s.sheet.muted, Some(false));
+    assert!(s.take_action().is_none());
+    // A request held behind a full slot goes out on the next turn.
+    let mut s = opened(1280, 800, ADMIN, "me", Pane::Invites);
+    s.sheet_act(Act::Copy("x".into()));
+    s.sheet_act(Act::CreateInvite);
+    assert_eq!(s.take_action(), Some(Action::Copy("x".into())));
+    assert!(matches!(
+        s.take_action(),
+        Some(Action::Chat(0, Op::Moderate(Task::CreateInvite)))
+    ));
+    // The queue is empty now.
+    assert!(s.take_action().is_none());
+}
+
+#[test]
 fn muting_a_channel_saves_at_once() {
     let mut s = scoped(MEMBER, |s| s.open_channel_settings("c1"));
     assert_eq!(s.sheet.pane, Pane::Alerts);
