@@ -280,6 +280,8 @@ async fn a_reset_replaces_lost_keys_without_the_old_private_key() {
         ticket: Some(_),
         legacy: false,
         reset: true,
+        // A security answer that cannot be read keeps the password field.
+        password: true,
     } = vault.settings(&api, Task::PrepareReset).await.unwrap()
     else {
         panic!("expected a reset code")
@@ -318,4 +320,36 @@ async fn a_reset_replaces_lost_keys_without_the_old_private_key() {
     // Nothing secret leaves in the clear.
     assert!(!body.to_string().contains(code.reveal()));
     assert!(!body.to_string().contains("privateKey"));
+}
+
+#[tokio::test]
+async fn a_new_code_says_whether_the_password_confirms_it() {
+    let f = fixture();
+    let own = f["keys"]["self"]["accountKey"].clone();
+    for (security, password) in [
+        ((200, json!({"hasPassword": false})), Some(false)),
+        ((200, json!({"hasPassword": true})), Some(true)),
+        ((401, json!({})), None),
+    ] {
+        let state = account(&own);
+        let (api, _) = serve(move |method, path, _| match (method, path) {
+            ("GET", "/api/me/encryption") => (200, state.clone()),
+            ("GET", "/api/me/security") => security.clone(),
+            _ => (404, json!({})),
+        });
+        let dir = dir();
+        let store = Arc::new(locker::Memory::default());
+        let mut vault = kept(&store, &dir.0).await;
+        let result = vault.settings(&api, Task::PrepareReset).await;
+        match password {
+            Some(password) => {
+                let Ok(Report::Code { password: has, .. }) = result else {
+                    panic!("expected a reset code")
+                };
+                assert_eq!(has, password);
+            }
+            // A session that ended stops here.
+            None => assert!(matches!(result, Err(crate::SESSION))),
+        }
+    }
 }

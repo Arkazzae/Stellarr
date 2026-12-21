@@ -34,6 +34,8 @@ pub enum Report {
         ticket: Option<String>,
         legacy: bool,
         reset: bool,
+        /// The account has a password, which confirms the ticket.
+        password: bool,
     },
     /// The task failed, already worded.
     Error(&'static str),

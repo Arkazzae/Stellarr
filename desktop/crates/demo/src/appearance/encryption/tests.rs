@@ -36,6 +36,7 @@ fn code(ticket: Option<&str>, reset: bool) -> Report {
         ticket: ticket.map(Into::into),
         legacy: false,
         reset,
+        password: true,
     }
 }
 
@@ -305,7 +306,10 @@ fn a_legacy_pin_moves_to_a_recovery_code() {
     s.unlocked = true;
     answer(&mut c, Report::Status(Box::new(s)));
     assert!(text(&c).contains(web!("e2ee.migrate.detail")));
-    assert_eq!(ids(&c).first(), Some(&CHANGE));
+    // The kept key cannot open a PIN backup, so the change asks for the PIN.
+    press(&mut c, CHANGE);
+    assert_eq!(sent(&mut c), None);
+    assert!(matches!(step(&c), Step::Unlock { pin: true }));
 }
 
 #[test]
@@ -372,12 +376,56 @@ fn a_shared_screen_never_shows_a_new_code() {
     assert!(sent(&mut c).is_some());
     answer(&mut c, code(None, false));
     assert!(matches!(step(&c), Step::Code { .. }));
+    assert!(c.visible_code().is_some());
     let mut voice = stellarr_client::voice::fixture();
     voice.connected = true;
     voice.capture(Some(stellarr_client::voice::Source::Screen));
     c.voice = Some(voice);
-    assert!(c.sharing_screen());
+    assert!(c.visible_code().is_none());
     c.draw(&mut Surface::recorder(1280, 800));
+}
+
+#[test]
+fn an_account_without_a_password_confirms_without_one() {
+    let mut c = pane(status(true, true));
+    press(&mut c, CHANGE);
+    assert!(sent(&mut c).is_some());
+    answer(
+        &mut c,
+        Report::Code {
+            code: Secret::new(PHRASE.into()),
+            ticket: Some("ticket-5".into()),
+            legacy: false,
+            reset: false,
+            password: false,
+        },
+    );
+    assert!(!ids(&c).contains(&INPUT));
+    press(&mut c, SAVED);
+    press(&mut c, SUBMIT);
+    assert_eq!(
+        sent(&mut c),
+        Some(Task::Replace("ticket-5".into(), Secret::new(String::new())))
+    );
+}
+
+#[test]
+fn escape_stops_waiting_for_an_answer_that_may_not_come() {
+    let mut c = pane(status(false, false));
+    press(&mut c, SET);
+    assert!(sent(&mut c).is_some());
+    answer(&mut c, code(None, false));
+    press(&mut c, SAVED);
+    press(&mut c, SUBMIT);
+    assert!(sent(&mut c).is_some() && c.appearance.encryption.waiting);
+    c.appearance_event(Event::Key(Key::Escape));
+    let e = &c.appearance.encryption;
+    assert!(!e.waiting && matches!(e.step, Step::Status) && !c.encryption_dirty());
+    // A late status still refreshes the rows; the sheet closes as usual.
+    answer(&mut c, Report::Status(Box::new(status(true, true))));
+    assert!(c.appearance.encryption.status.as_ref().unwrap().has_key);
+    c.appearance_event(Event::Key(Key::Escape));
+    assert!(!c.appearance.open);
 }
 
 #[test]
@@ -424,4 +472,41 @@ fn fits(c: &ChatScene) {
             assert!(apart, "{r:?} overlaps {o:?}");
         }
     }
+}
+
+#[test]
+#[ignore = "writes synthetic encryption previews to STELLARR_PREVIEW_DIR"]
+fn preview_encryption() {
+    use std::io::Write;
+    let dir = std::path::PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
+    for (w, h) in [(320, 700), (1280, 800)] {
+        let mut c = scene(w, h);
+        answer(&mut c, Report::Status(Box::new(status(true, false))));
+        let mut shots = vec![("status", picture(&c, w, h))];
+        press(&mut c, UNLOCK);
+        type_in(&mut c, "0011");
+        shots.push(("unlock", picture(&c, w, h)));
+        c.appearance_event(Event::Key(Key::Escape));
+        press(&mut c, FORGOT);
+        press(&mut c, RESET);
+        sent(&mut c);
+        answer(&mut c, code(Some("ticket-6"), true));
+        press(&mut c, SAVED);
+        shots.push(("reset", picture(&c, w, h)));
+        for (name, s) in shots {
+            let path = dir.join(format!("encryption-{name}-{w}.ppm"));
+            let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+            write!(out, "P6\n{w} {h}\n255\n").unwrap();
+            for p in s.pixels().as_chunks::<4>().0 {
+                out.write_all(&p[..3]).unwrap()
+            }
+            out.flush().unwrap()
+        }
+    }
+}
+
+fn picture(c: &ChatScene, w: u32, h: u32) -> Surface {
+    let mut s = Surface::new(w, h);
+    c.draw(&mut s);
+    s
 }

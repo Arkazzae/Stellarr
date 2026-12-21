@@ -916,6 +916,8 @@ async fn encryption_settings() {
         code: second_code,
         ticket: Some(ticket),
         reset: false,
+        // This account signs in with a password, which confirms the change.
+        password: true,
         ..
     } = run(Task::Change(Secret::new(String::new()))).await.unwrap()
     else {
@@ -960,6 +962,7 @@ async fn encryption_settings() {
         code: reset_code,
         ticket: Some(ticket),
         reset: true,
+        password: true,
         ..
     } = run(Task::PrepareReset).await.unwrap()
     else {

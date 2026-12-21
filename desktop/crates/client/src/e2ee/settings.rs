@@ -14,6 +14,17 @@ fn clean(text: String, limit: usize) -> String {
 }
 
 // A list that cannot be read is shown as such. Only an ended session stops.
+/// Whether the account confirms changes with a password, as the web asks
+/// before showing the field. An answer that cannot be read counts as yes.
+async fn has_password(api: &Api) -> ResultWire<bool> {
+    let url = format!("{}/api/me/security", api.origin);
+    match http::read::<Value>(api.session(api.client.get(url))).await {
+        Ok(security) => Ok(security["hasPassword"] != false),
+        Err(crate::SESSION) => Err(crate::SESSION),
+        Err(_) => Ok(true),
+    }
+}
+
 async fn devices(api: &Api) -> ResultWire<Option<Vec<Device>>> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -76,6 +87,7 @@ impl Vault {
                         ticket: None,
                         legacy: false,
                         reset: false,
+                        password: false,
                     });
                 }
                 None
@@ -92,6 +104,7 @@ impl Vault {
                     ticket: Some(ticket),
                     legacy,
                     reset: false,
+                    password: has_password(api).await?,
                 });
             }
             Task::PrepareReset => {
@@ -101,6 +114,7 @@ impl Vault {
                     ticket: Some(ticket),
                     legacy: false,
                     reset: true,
+                    password: has_password(api).await?,
                 });
             }
             Task::Replace(ticket, password) | Task::Reset(ticket, password) => {

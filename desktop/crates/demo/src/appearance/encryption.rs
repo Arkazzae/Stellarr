@@ -66,6 +66,8 @@ enum Step {
         ticket: Option<String>,
         legacy: bool,
         reset: bool,
+        /// The account has a password to confirm the ticket with.
+        password: bool,
         saved: bool,
     },
 }
@@ -109,6 +111,7 @@ impl Encryption {
             Step::Unlock { .. }
                 | Step::Code {
                     ticket: Some(_),
+                    password: true,
                     ..
                 }
         )
@@ -420,6 +423,7 @@ impl ChatScene {
                 ticket,
                 legacy,
                 reset,
+                password,
                 ..
             } => {
                 p.heading(if *reset {
@@ -456,7 +460,7 @@ impl ChatScene {
                     web!("e2ee.recovery.saved"),
                 );
                 p.y += 24 + 16;
-                if ticket.is_some() {
+                if ticket.is_some() && *password {
                     caption(p, web!("e2ee.password.label"));
                     field(p, web!("e2ee.password.label"));
                 }
@@ -593,6 +597,10 @@ impl ChatScene {
         }
         match id {
             SET => self.encryption_task(Task::Prepare),
+            // A PIN backup moves with its PIN: the kept key cannot open it.
+            CHANGE if e.status.as_ref().is_some_and(|s| s.migration) => {
+                self.encryption_step(Step::Unlock { pin: true })
+            }
             CHANGE => self.encryption_task(Task::Change(Secret::new(String::new()))),
             UNLOCK => {
                 let pin = e.status.as_ref().is_some_and(|s| s.migration);
@@ -663,10 +671,11 @@ impl ChatScene {
         }
         let st = &self.appearance.encryption;
         // Escape leaves a step first, as it closes the web's dialog first.
+        // It also stops waiting, so an answer that never comes cannot hold
+        // the sheet.
         if matches!(e, Event::Key(Key::Escape)) && !matches!(st.step, Step::Status) {
-            if !st.waiting {
-                self.encryption_step(Step::Status);
-            }
+            self.appearance.encryption.waiting = false;
+            self.encryption_step(Step::Status);
             return true;
         }
         if !st.typing() || st.waiting || self.appearance.focus != Some(slot(INPUT)) {
@@ -719,22 +728,23 @@ impl ChatScene {
         self.appearance.encryption.back();
     }
 
-    /// A worker answer for the pane. Answers it did not wait for are dropped,
-    /// and a new code shows only on the open pane and never on a shared screen.
+    /// A worker answer for the pane. A late status only refreshes the rows;
+    /// other answers the pane did not wait for are dropped. A new code shows
+    /// only on the open pane and never on a shared screen.
     pub(crate) fn encryption_report(&mut self, report: Report) {
         let shown = self.appearance.open && self.appearance.page == Page::Encryption;
         let sharing = self.sharing_screen();
         let e = &mut self.appearance.encryption;
-        if !e.waiting {
-            return;
-        }
-        e.waiting = false;
+        let waiting = std::mem::take(&mut e.waiting);
         match report {
             Report::Status(status) => {
-                e.back();
-                e.notice = status.notice;
+                if waiting {
+                    e.back();
+                    e.notice = status.notice;
+                }
                 e.status = Some(*status);
             }
+            _ if !waiting => {}
             Report::Error(error) => {
                 e.error = Some(error);
                 drop(e.take());
@@ -752,11 +762,13 @@ impl ChatScene {
                 ticket,
                 legacy,
                 reset,
+                password,
             } => self.encryption_step(Step::Code {
                 code,
                 ticket,
                 legacy,
                 reset,
+                password,
                 saved: false,
             }),
         }
@@ -816,7 +828,12 @@ impl ChatScene {
     fn encryption_ready(&self) -> bool {
         let e = &self.appearance.encryption;
         match &e.step {
-            Step::Code { saved, ticket, .. } => *saved && (ticket.is_none() || e.typed()),
+            Step::Code {
+                saved,
+                ticket,
+                password,
+                ..
+            } => *saved && (ticket.is_none() || !*password || e.typed()),
             _ => true,
         }
     }
@@ -952,16 +969,21 @@ impl ChatScene {
         );
     }
 
+    /// The code to draw: none outside its step or while the screen is shared.
+    fn visible_code(&self) -> Option<&Secret> {
+        match &self.appearance.encryption.step {
+            Step::Code { code, .. } if !self.sharing_screen() => Some(code),
+            _ => None,
+        }
+    }
+
     /// The new code, drawn from the secret; hidden while the screen is shared.
     fn paint_code(&self, s: &mut Surface, r: Rect) {
         s.rounded(r, 8, FIELD);
         s.border(r, 8, 1, LINE);
-        let Step::Code { code, .. } = &self.appearance.encryption.step else {
-            return;
-        };
-        let sharing = self.sharing_screen();
+        let code = self.visible_code();
         s.with_clip(r, |s| {
-            if sharing {
+            let Some(code) = code else {
                 let hidden = tr!(
                     "Ukryto podczas udostępniania ekranu.",
                     "Hidden while sharing your screen.",
@@ -969,7 +991,7 @@ impl ChatScene {
                 );
                 draw(s, r.x + 16, r.y + 12, hidden, 13, DIM);
                 return;
-            }
+            };
             let per = per_line(r.width.saturating_sub(32));
             for (i, line) in code_lines(code.reveal(), per).into_iter().enumerate() {
                 let y = r.y + 12 + (LINE_HEIGHT * i as u32) as i32;
