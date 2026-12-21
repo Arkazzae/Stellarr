@@ -16,6 +16,9 @@ pub enum Request {
     AccountQueue,
     Manage(Box<account::Version>, account::Change),
     Upload(Vec<PathBuf>, String, String),
+    /// Files the composer's chips already uploaded, their caption and UTC
+    /// minute, as the web schedules a message with its files.
+    Attached(Vec<String>, String, String),
     Queue(Box<Prepared>),
     Save(Option<String>, String, String),
     Cancel(String),
@@ -343,6 +346,25 @@ pub(super) async fn execute_for(
             View::Changed("Oznaczono jako przeczytane", Inbox(None))
         }
         Upload(..) => return Err(INVALID),
+        Attached(files, content, time) => {
+            if !valid_batch_ids(&files) {
+                return Err(INVALID);
+            }
+            let payload = reply_body(
+                json!({"content":content,"sendAt":utc(&time)?,"attachmentIds":files}),
+                reply.as_deref(),
+            );
+            let saved: Scheduled =
+                read(post(&format!("channels/{channel}/scheduled")).json(&payload)).await?;
+            if !here(&saved)
+                || saved.reply_to_message_id != reply
+                || saved.attachments.len() != files.len()
+                || saved.attachments.iter().any(|a| !files.contains(&a.id))
+            {
+                return Err(INVALID);
+            }
+            View::Changed("Zaplanowano wiadomość z załącznikami", Schedule)
+        }
         Queue(prepared) => {
             if prepared.scope != *scope {
                 return Err(INVALID);

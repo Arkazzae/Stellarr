@@ -166,6 +166,8 @@ struct Attempt {
     id: String,
     content: String,
     mode: Compose,
+    /// The composer's uploaded files that go with it.
+    files: Vec<String>,
     pending: bool,
 }
 
@@ -873,9 +875,13 @@ impl Session {
                     chat.notice(busy())
                 }
             }
-            Action::Send(i, content) => self.compose(i, content, Compose::Post),
-            Action::Edit(i, target, content) => self.compose(i, content, Compose::Edit(target)),
-            Action::Reply(i, target, content) => self.compose(i, content, Compose::Reply(target)),
+            Action::Send(i, content) => self.compose(i, content, Compose::Post, vec![]),
+            Action::Edit(i, target, content) => {
+                self.compose(i, content, Compose::Edit(target), vec![])
+            }
+            Action::Reply(i, target, content) => {
+                self.compose(i, content, Compose::Reply(target), vec![])
+            }
             Action::MarkRead(i) => {
                 if let Some(id) = self.ids.get(i) {
                     client.command(Command::MarkRead(id.clone()));
@@ -913,15 +919,18 @@ impl Session {
         true
     }
 
-    fn compose(&mut self, i: usize, content: String, mode: Compose) {
+    fn compose(&mut self, i: usize, content: String, mode: Compose, files: Vec<String>) {
+        // The same words, answer and files again are the same message, so a
+        // lost answer cannot post it twice.
         let id = match &self.attempts[i] {
-            Some(a) if a.content == content && a.mode == mode => a.id.clone(),
+            Some(a) if a.content == content && a.mode == mode && a.files == files => a.id.clone(),
             _ => new_message_id(),
         };
         self.attempts[i] = Some(Attempt {
             id: id.clone(),
             content: content.clone(),
             mode: mode.clone(),
+            files: files.clone(),
             pending: true,
         });
         if !self.client.as_ref().unwrap().command(Command::Compose {
@@ -929,6 +938,7 @@ impl Session {
             content,
             client_message_id: id,
             mode,
+            attachments: files,
         }) {
             self.attempts[i].as_mut().unwrap().pending = false;
             self.chat.as_mut().unwrap().finish_send(i, Some(busy()));

@@ -38,6 +38,7 @@ async fn panel_index_lists() {
             mode: Compose::Post,
             content: text.into(),
             client_message_id: new_message_id(),
+            attachments: vec![],
         };
         assert!(reader.client.command(compose));
         reader.wait(|_, r| r.count(text) == 1).await;

@@ -438,17 +438,31 @@ impl Chat<'_> {
         content: String,
         id: String,
         mode: Compose,
+        attachments: Vec<String>,
     ) -> ResultWire<()> {
+        let files = attachments.len() <= crate::chat_ops::MAX_ATTACHMENTS
+            && attachments
+                .iter()
+                .enumerate()
+                .all(|(i, file)| crate::http::valid_id(file) && !attachments[..i].contains(file))
+            && (attachments.is_empty() || !matches!(mode, Compose::Edit(_)));
         if !self.ids.contains(&channel)
+            || !files
             || matches!(&mode,Compose::Edit(target) if !self.own(&channel,target))
             || uuid::Uuid::parse_str(&id).is_err()
         {
             self.out.emit(Event::SendFailed(id, INVALID)).await;
             return Ok(());
         }
-        let mut result = self.api.send(&channel, &content, &id, &mode).await;
+        let mut result = self
+            .api
+            .send(&channel, &content, &id, &mode, &attachments)
+            .await;
         if result == Err(NETWORK) && !matches!(mode, Compose::Edit(_)) {
-            result = self.api.send(&channel, &content, &id, &mode).await;
+            result = self
+                .api
+                .send(&channel, &content, &id, &mode, &attachments)
+                .await;
         }
         match result {
             Ok(message) => {
@@ -863,6 +877,11 @@ impl Chat<'_> {
         let mut snapshot = None;
         let (activity, mut activity_events) = mpsc::channel(4);
         let mut transfer: Option<chat_ops::Transfer> = None;
+        // The composer's chips upload side by side, apart from the one
+        // transfer above, and outlive a change of channel as on the web.
+        let mut uploads = chat_ops::uploads::Jobs::default();
+        let mut chip_clock = tokio::time::interval(Duration::from_millis(120));
+        chip_clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_typing = typing::Throttle::default();
         let socket::Mailbox {
             select,
@@ -995,6 +1014,27 @@ impl Chat<'_> {
                     self.out.emit(event).await;
                     continue;
                 }
+                done = async { uploads.finished().await }, if uploads.busy() => {
+                    let Some((channel, chip, sent, result)) = done else { continue };
+                    let view = match result {
+                        Ok(file) => {
+                            // The last count, so even a file that went out
+                            // between two looks reports its bytes.
+                            let total = file.size;
+                            self.out.emit(Event::Chat(channel.clone(), ResultView::ChipProgress { chip, sent, total })).await;
+                            ResultView::ChipReady { chip, file: Box::new(file) }
+                        }
+                        Err(refusal) => ResultView::ChipFailed { chip, refusal },
+                    };
+                    self.out.emit(Event::Chat(channel, view)).await;
+                    continue;
+                }
+                _ = chip_clock.tick(), if uploads.busy() => {
+                    for (channel, chip, sent, total) in uploads.progress() {
+                        self.out.emit(Event::Chat(channel, ResultView::ChipProgress { chip, sent, total })).await;
+                    }
+                    continue;
+                }
                 Some(ask) = call_keys.recv() => {
                     let (id, peer, reply) = match ask {
                         crate::e2ee::CallKeys::Epoch(id, peer, reply) => (id, peer, reply),
@@ -1119,6 +1159,7 @@ impl Chat<'_> {
                         let _ = self.api.mark_read(&channel).await;
                     }
                     transfer = None;
+                    uploads.cancel_all();
                     if direct.take().is_some() {
                         self.out
                             .emit(Event::Social(View::Error("Transfer przerwany.")))
@@ -1327,6 +1368,23 @@ impl Chat<'_> {
                     self.out.emit(Event::Lookup(id, token, view)).await;
                 }
                 Some(Command::Chat(id, op)) => {
+                    // An upload is the server's, not the channel's: it needs
+                    // no read of the room and keeps going after a switch.
+                    if let Op::Attach(chip, source) = op {
+                        if self.ids.contains(&id) {
+                            uploads.start(self.api.clone(), id, chip, source);
+                        } else {
+                            let refusal = chat_ops::uploads::Refusal::Forbidden;
+                            self.out
+                                .emit(Event::Chat(id, ResultView::ChipFailed { chip, refusal }))
+                                .await;
+                        }
+                        continue;
+                    }
+                    if let Op::Detach(chip) = op {
+                        uploads.cancel(chip);
+                        continue;
+                    }
                     if matches!(op, Op::CancelTransfer) {
                         if id == self.channel() && transfer.take().is_some() {
                             self.out.emit(Event::Chat(id, ResultView::Cancelled)).await;
@@ -1557,8 +1615,9 @@ impl Chat<'_> {
                     content,
                     client_message_id,
                     mode,
+                    attachments,
                 }) => {
-                    self.send(channel_id, content, client_message_id, mode)
+                    self.send(channel_id, content, client_message_id, mode, attachments)
                         .await?
                 }
                 Some(Command::Logout) => {
@@ -1623,8 +1682,14 @@ impl Chat<'_> {
                     content,
                     client_message_id,
                 }) => {
-                    self.send(channel_id, content, client_message_id, Compose::Post)
-                        .await?
+                    self.send(
+                        channel_id,
+                        content,
+                        client_message_id,
+                        Compose::Post,
+                        Vec::new(),
+                    )
+                    .await?
                 }
                 _ => {}
             }

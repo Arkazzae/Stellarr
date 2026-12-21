@@ -426,6 +426,7 @@ impl Api {
         content: &str,
         id: &str,
         mode: &crate::Compose,
+        attachments: &[String],
     ) -> ResultWire<Message> {
         use crate::Compose;
         let request = match mode {
@@ -438,11 +439,20 @@ impl Api {
                 if let Compose::Reply(target) = mode {
                     body["replyToMessageId"] = json!(target);
                 }
+                if !attachments.is_empty() {
+                    body["attachmentIds"] = json!(attachments);
+                }
                 self.client.post(self.path(channel)).json(&body)
             }
         };
         let message: Message = read(self.session(request)).await?;
-        if message.channel_id != channel {
+        // The server may list the files in its own order.
+        if message.channel_id != channel
+            || message.attachments.len() < attachments.len()
+            || !attachments
+                .iter()
+                .all(|id| message.attachments.iter().any(|a| &a.id == id))
+        {
             return Err(INVALID);
         }
         Ok(message)

@@ -354,6 +354,7 @@ async fn real_api() {
         mode,
         content: content.into(),
         client_message_id: new_message_id(),
+        attachments: vec![],
     };
     assert!(
         reader
@@ -1432,3 +1433,6 @@ mod panel_index;
 
 #[path = "support/administrator.rs"]
 mod administrator;
+
+#[path = "support/uploads.rs"]
+mod uploads;

@@ -1,0 +1,380 @@
+//! Files queued in the composer. Each one uploads as soon as it is added, as
+//! the web's attachment queue does, and the worker runs them side by side.
+//! The request body counts the bytes it hands to the connection, so a chip
+//! can show how far its file has gone. Dropping a job closes its request.
+use super::*;
+use bytes::Bytes;
+use http_body::{Frame, SizeHint};
+use std::{
+    collections::HashMap,
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    task::{Context, Poll},
+};
+use tokio::task::{AbortHandle, JoinHandle, JoinSet};
+
+/// How much of a file one frame carries.
+const CHUNK: usize = 64 * 1024;
+
+/// What a chip uploads.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Source {
+    /// A file on this computer, read while it is sent.
+    Path(PathBuf),
+    /// Bytes with no file behind them, such as a picture from the clipboard.
+    Bytes { name: String, data: Arc<[u8]> },
+}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Path(path) => f.debug_tuple("Path").field(path).finish(),
+            Self::Bytes { name, data } => write!(f, "Bytes({name:?}, {} B)", data.len()),
+        }
+    }
+}
+
+impl Source {
+    /// The name the chip shows and the server keeps.
+    pub fn name(&self) -> String {
+        match self {
+            Self::Path(path) => path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            Self::Bytes { name, .. } => name.clone(),
+        }
+    }
+    /// The size known before sending: a file's as it is now.
+    pub fn size(&self) -> u64 {
+        match self {
+            Self::Path(path) => path.symlink_metadata().map_or(0, |m| m.len()),
+            Self::Bytes { data, .. } => data.len() as u64,
+        }
+    }
+}
+
+/// A picture from the clipboard as PNG, the type a browser gives a pasted
+/// screenshot. `rgba` holds `width` × `height` pixels of four bytes.
+pub fn png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    use image::ImageEncoder;
+    if width == 0 || height == 0 || rgba.len() != width as usize * height as usize * 4 {
+        return None;
+    }
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(rgba, width, height, image::ExtendedColorType::Rgba8)
+        .ok()?;
+    Some(out)
+}
+
+/// Why a chip's upload stopped, in the kinds the web's `ApiError` has, so the
+/// chip can say what the web says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// No answer from the server.
+    Network,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    Invalid,
+    TooLarge,
+    Unsupported,
+    RateLimited,
+    Server,
+    /// An answer this client cannot read.
+    Malformed,
+    /// The file could not be read here, which the web never meets.
+    Unreadable,
+}
+
+impl Refusal {
+    /// The web's `statusToKind`.
+    pub(crate) fn status(code: u16) -> Self {
+        match code {
+            400 | 422 => Self::Invalid,
+            401 => Self::Unauthorized,
+            403 => Self::Forbidden,
+            404 => Self::NotFound,
+            413 => Self::TooLarge,
+            415 => Self::Unsupported,
+            429 => Self::RateLimited,
+            _ => Self::Server,
+        }
+    }
+}
+
+/// A file's bytes in frames of [`CHUNK`], counted into `sent` as the
+/// connection takes them. The connection asks for the next frame only when
+/// it has room, so the count follows what has gone out.
+struct Counted {
+    left: u64,
+    sent: Arc<AtomicU64>,
+    from: Reader,
+}
+
+enum Reader {
+    Memory(Bytes),
+    /// The file between reads, which run on the blocking pool.
+    Idle(Option<std::fs::File>),
+    Reading(JoinHandle<(std::fs::File, std::io::Result<Vec<u8>>)>),
+}
+
+fn read_some(file: &mut std::fs::File, want: usize) -> std::io::Result<Vec<u8>> {
+    let mut buf = vec![0; want];
+    loop {
+        match file.read(&mut buf) {
+            Ok(n) => {
+                buf.truncate(n);
+                return Ok(buf);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+impl http_body::Body for Counted {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        let this = self.get_mut();
+        loop {
+            if this.left == 0 {
+                return Poll::Ready(None);
+            }
+            let chunk = match &mut this.from {
+                Reader::Memory(data) => data.split_to(data.len().min(CHUNK)),
+                Reader::Idle(file) => {
+                    let Some(mut file) = file.take() else {
+                        return Poll::Ready(Some(Err(std::io::ErrorKind::BrokenPipe.into())));
+                    };
+                    let want = this.left.min(CHUNK as u64) as usize;
+                    this.from = Reader::Reading(tokio::task::spawn_blocking(move || {
+                        let read = read_some(&mut file, want);
+                        (file, read)
+                    }));
+                    continue;
+                }
+                Reader::Reading(task) => match Pin::new(task).poll(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Err(_)) => {
+                        return Poll::Ready(Some(Err(std::io::ErrorKind::BrokenPipe.into())));
+                    }
+                    Poll::Ready(Ok((file, read))) => {
+                        this.from = Reader::Idle(Some(file));
+                        match read {
+                            Ok(bytes) => Bytes::from(bytes),
+                            Err(e) => return Poll::Ready(Some(Err(e))),
+                        }
+                    }
+                },
+            };
+            // A file that shrank while it was sent ends the request.
+            if chunk.is_empty() {
+                return Poll::Ready(Some(Err(std::io::ErrorKind::UnexpectedEof.into())));
+            }
+            this.left -= chunk.len() as u64;
+            this.sent.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+            return Poll::Ready(Some(Ok(Frame::data(chunk))));
+        }
+    }
+    fn is_end_stream(&self) -> bool {
+        self.left == 0
+    }
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.left)
+    }
+}
+
+/// Opens a file for sending: its name, type, size and handle. Only a regular
+/// file is sent, never a link or a device.
+fn open(path: PathBuf) -> std::io::Result<(String, String, u64, std::fs::File)> {
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    if !path.symlink_metadata()?.is_file() {
+        return Err(invalid());
+    }
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(invalid)?
+        .to_owned();
+    let file = std::fs::File::open(&path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(invalid());
+    }
+    Ok((name, mime_of(&path), meta.len(), file))
+}
+
+fn mime_of(path: &Path) -> String {
+    mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_owned()
+}
+
+/// Sends one file to the upload route and checks the answer. The server
+/// decides what is too large or of the wrong type, as it does for the web.
+pub(crate) async fn send_file(
+    api: &Api,
+    source: Source,
+    sent: Arc<AtomicU64>,
+) -> Result<Attachment, Refusal> {
+    let (name, mime, size, from) = match source {
+        Source::Path(path) => {
+            let (name, mime, size, file) = tokio::task::spawn_blocking(move || open(path))
+                .await
+                .map_err(|_| Refusal::Unreadable)?
+                .map_err(|_| Refusal::Unreadable)?;
+            (name, mime, size, Reader::Idle(Some(file)))
+        }
+        Source::Bytes { name, data } => {
+            let mime = mime_of(Path::new(&name));
+            let size = data.len() as u64;
+            (name, mime, size, Reader::Memory(Bytes::from_owner(data)))
+        }
+    };
+    let body = Counted {
+        left: size,
+        sent,
+        from,
+    };
+    let part = Part::stream_with_length(reqwest::Body::wrap(body), size)
+        .file_name(name)
+        .mime_str(&mime)
+        .map_err(|_| Refusal::Unreadable)?;
+    let request = api
+        .client
+        .post(format!("{}/api/uploads/images", api.origin))
+        .multipart(Form::new().part("file", part))
+        .timeout(TRANSFER_TIMEOUT);
+    let response = api.session(request).send().await.map_err(|e| {
+        if e.is_body() {
+            Refusal::Unreadable
+        } else {
+            Refusal::Network
+        }
+    })?;
+    let code = response.status().as_u16();
+    if !(200..300).contains(&code) {
+        return Err(Refusal::status(code));
+    }
+    let file: Attachment = crate::http::decode(response).await.map_err(|e| {
+        if e == NETWORK {
+            Refusal::Network
+        } else {
+            Refusal::Malformed
+        }
+    })?;
+    if !valid_id(&file.id) || file.size != size {
+        return Err(Refusal::Malformed);
+    }
+    Ok(file)
+}
+
+/// One chip's upload in flight.
+struct Job {
+    channel: String,
+    /// Tells a retried chip's new upload from the one it replaced.
+    epoch: u64,
+    abort: AbortHandle,
+    sent: Arc<AtomicU64>,
+    total: u64,
+    told: u64,
+}
+
+/// A finished upload: the channel the chip was added in, the chip, the
+/// bytes counted and the server's answer.
+pub(crate) type Done = (String, u64, u64, Result<Attachment, Refusal>);
+
+/// The chips' uploads, each its own task, so one slow file holds up no other
+/// and a removed chip closes its request at once. Dropping the set ends
+/// every upload, as signing out or leaving the server does.
+#[derive(Default)]
+pub(crate) struct Jobs {
+    set: JoinSet<(u64, u64, Result<Attachment, Refusal>)>,
+    running: HashMap<u64, Job>,
+    epoch: u64,
+}
+
+impl Jobs {
+    pub(crate) fn start(&mut self, api: Arc<Api>, channel: String, chip: u64, source: Source) {
+        self.cancel(chip);
+        self.epoch += 1;
+        let epoch = self.epoch;
+        let sent = Arc::new(AtomicU64::new(0));
+        let total = source.size();
+        let counter = sent.clone();
+        let abort = self
+            .set
+            .spawn(async move { (chip, epoch, send_file(&api, source, counter).await) });
+        self.running.insert(
+            chip,
+            Job {
+                channel,
+                epoch,
+                abort,
+                sent,
+                total,
+                told: 0,
+            },
+        );
+    }
+    /// Closes the chip's request; its answer, if one still comes, is dropped.
+    pub(crate) fn cancel(&mut self, chip: u64) {
+        if let Some(job) = self.running.remove(&chip) {
+            job.abort.abort();
+        }
+    }
+    pub(crate) fn cancel_all(&mut self) {
+        self.running.clear();
+        self.set.abort_all();
+    }
+    pub(crate) fn busy(&self) -> bool {
+        !self.running.is_empty()
+    }
+    /// The next upload to finish that is still wanted.
+    pub(crate) async fn finished(&mut self) -> Option<Done> {
+        while let Some(done) = self.set.join_next().await {
+            let Ok((chip, epoch, result)) = done else {
+                continue;
+            };
+            if self
+                .running
+                .get(&chip)
+                .is_some_and(|job| job.epoch == epoch)
+            {
+                let job = self.running.remove(&chip)?;
+                return Some((job.channel, chip, job.sent.load(Ordering::Relaxed), result));
+            }
+        }
+        None
+    }
+    /// The chips whose count moved since the last look: channel, chip, bytes
+    /// sent and the file's size.
+    pub(crate) fn progress(&mut self) -> Vec<(String, u64, u64, u64)> {
+        self.running
+            .iter_mut()
+            .filter_map(|(&chip, job)| {
+                let sent = job.sent.load(Ordering::Relaxed);
+                (sent != job.told).then(|| {
+                    job.told = sent;
+                    (job.channel.clone(), chip, sent, job.total.max(sent))
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

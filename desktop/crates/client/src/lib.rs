@@ -129,6 +129,8 @@ pub enum Command {
         content: String,
         client_message_id: String,
         mode: Compose,
+        /// Uploaded chips that go with a post or a reply.
+        attachments: Vec<String>,
     },
     Select(String),
     Older(String),

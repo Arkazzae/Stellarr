@@ -8,6 +8,7 @@ pub mod integration;
 pub mod moderation;
 pub mod security;
 pub mod servers;
+pub mod uploads;
 use crate::voice::memo::Clip;
 use crate::{
     INVALID, Message, NETWORK, ResultWire,
@@ -117,6 +118,10 @@ pub enum Op {
     /// Fetches a message's sound or video for its player, beside any file
     /// transfer.
     Play(String, String),
+    /// Starts the upload of a composer chip, by the chip's own number.
+    Attach(u64, uploads::Source),
+    /// Stops a chip's upload, when the chip is removed.
+    Detach(u64),
 }
 
 #[derive(Debug, Deserialize)]
@@ -153,6 +158,21 @@ pub enum ResultView {
     Cancelled,
     UploadPending(Box<UploadedPost>, &'static str),
     Media(crate::media::Fetched),
+    /// Bytes of a chip's file the connection has taken, of its size.
+    ChipProgress {
+        chip: u64,
+        sent: u64,
+        total: u64,
+    },
+    /// A chip's file is on the server.
+    ChipReady {
+        chip: u64,
+        file: Box<Attachment>,
+    },
+    ChipFailed {
+        chip: u64,
+        refusal: uploads::Refusal,
+    },
     Done,
     Error(&'static str),
 }
@@ -734,6 +754,8 @@ pub(crate) async fn run(
         | Op::Listen(..)
         | Op::Upload(..)
         | Op::Download(..)
+        | Op::Attach(..)
+        | Op::Detach(_)
         | Op::CancelTransfer => {
             return Err(INVALID);
         }
@@ -826,6 +848,14 @@ fn valid_batch(paths: &[PathBuf]) -> bool {
             .iter()
             .enumerate()
             .all(|(i, path)| !paths[..i].contains(path))
+}
+/// One to ten uploaded files, each named once.
+fn valid_batch_ids(ids: &[String]) -> bool {
+    (1..=MAX_ATTACHMENTS).contains(&ids.len())
+        && ids
+            .iter()
+            .enumerate()
+            .all(|(i, id)| valid_id(id) && !ids[..i].contains(id))
 }
 const LIMIT: u64 = 64 * 1024 * 1024;
 const FILE_ERROR: &str = "Nie można otworzyć pliku. Limit wynosi 64 MiB.";
