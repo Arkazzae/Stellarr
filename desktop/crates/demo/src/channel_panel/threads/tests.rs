@@ -1997,3 +1997,21 @@ fn preview_thread_entries() {
     c.thread_result(ResultView::Thread("0".into(), rich_rows(6)));
     shot(&c, "thread-entry-phone");
 }
+
+/// The web's thread below 1280 px: a drawer over the room's right edge, the
+/// whole room only when it is spread or the room is no wider.
+#[test]
+fn a_thread_below_1280_is_a_drawer_over_the_room() {
+    let mut c = scene(1279, 720);
+    load(&mut c, false, 3);
+    let (r, v) = (c.panel_rect(), c.geometry.view);
+    assert_eq!((r.width, r.x), (480, c.geometry.end() - 480));
+    assert!(!c.room_covered() && v.width > r.width);
+    c.panel.reader.as_mut().unwrap().expanded = true;
+    assert_eq!(c.panel_rect().width, v.width);
+    assert!(c.room_covered());
+    c.panel.reader.as_mut().unwrap().expanded = false;
+    c.resize(420, 720);
+    assert_eq!((c.panel_rect().x, c.panel_rect().width), (0, 420));
+    assert!(c.room_covered());
+}

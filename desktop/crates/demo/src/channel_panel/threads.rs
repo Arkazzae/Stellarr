@@ -62,7 +62,10 @@ impl ChannelPanel {
             .map(|r| r.target.clone())
     }
     pub(crate) fn docked(&self, w: u32) -> bool {
-        self.open && w >= 1280 && self.reader.as_ref().is_none_or(|t| !t.expanded)
+        self.open && w >= 1280 && !self.expanded()
+    }
+    pub(crate) fn expanded(&self) -> bool {
+        self.reader.as_ref().is_some_and(|t| t.expanded)
     }
 }
 impl Card {

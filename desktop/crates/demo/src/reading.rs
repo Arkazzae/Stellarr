@@ -242,7 +242,7 @@ impl ChatScene {
             || self.shell.drawer
             || self.social.open
             || self.gallery_open()
-            || self.panel.reading() && !self.panel.docked(self.geometry.w)
+            || self.room_covered()
             || self.at_bottom()
         {
             return None;

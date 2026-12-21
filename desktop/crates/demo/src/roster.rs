@@ -204,8 +204,13 @@ impl ChatScene {
         let g = &self.geometry;
         let r = g.roster;
         let mini = r.width == 60;
+        if self.overlay() {
+            self.drawer_shadow(s, r);
+        }
         s.fill(r, PANEL);
-        s.fill(Rect::new(r.x, 0, 1, g.h), LINE);
+        if !self.overlay() {
+            s.fill(Rect::new(r.x, 0, 1, g.h), LINE);
+        }
         let top = self.roster_top();
         if !mini {
             let dy = (top - 52) / 2;

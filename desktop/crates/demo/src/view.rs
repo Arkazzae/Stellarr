@@ -412,10 +412,18 @@ impl ChatScene {
         let x = rail.x;
         let end = x + rail.width as i32;
         let h = g.h as i32;
+        // Both columns are one drawer under 768 px: a shadow in place of the
+        // line at its edge.
+        let drawer = g.w < 768;
+        if drawer {
+            self.drawer_shadow(s, Rect::new(0, 0, end as u32, g.h));
+        }
         s.fill(Rect::new(0, 0, x as u32, g.h), CANVAS);
         s.fill(Rect::new(x, 0, rail.width, g.h), PANEL);
         s.fill(Rect::new(x - 1, 0, 1, g.h), LINE);
-        s.fill(Rect::new(end - 1, 0, 1, g.h), LINE);
+        if !drawer {
+            s.fill(Rect::new(end - 1, 0, 1, g.h), LINE);
+        }
         if self.live.is_none() {
             icon(s, "brand", (x - 32) / 2, 19, 32, INK);
         }
@@ -433,9 +441,10 @@ impl ChatScene {
             |l| (l.server.as_str(), l.me.as_str(), l.status.as_str()),
         );
         label(s, x + 10, 13, self.header_name_end(), server, 20, INK);
+        let inside = rail.width - u32::from(!drawer);
         let rule = self.appearance.tones.line_subtle;
-        s.fill(Rect::new(x, 51, rail.width - 1, 1), rule);
-        s.fill(Rect::new(x, h - 78, rail.width - 1, 1), rule);
+        s.fill(Rect::new(x, 51, inside, 1), rule);
+        s.fill(Rect::new(x, h - 78, inside, 1), rule);
         let member = self.shell.members.iter().find(|m| m.id == self.shell.me_id);
         let status = if let Some(m) = member.filter(|_| status == "Połączono") {
             self.member_avatar(s, x + 12, h - 55, 32, m);
@@ -747,6 +756,8 @@ impl ChatScene {
             }
         }
         self.paint_activity_room(s);
+        // The room's own panel, so the drawers and their dimmer go over it.
+        self.paint_channel_panel(s);
         if !compact {
             self.paint_rail(s, &list)
         }
@@ -759,7 +770,6 @@ impl ChatScene {
         if g.roster.width > 0 {
             self.paint_roster(s)
         }
-        self.paint_channel_panel(s);
         self.paint_suggestions(s);
         self.paint_card(s);
         // The settings draw the grid themselves when the bio opened it.

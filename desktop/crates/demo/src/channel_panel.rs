@@ -297,13 +297,20 @@ impl ChatScene {
         let y = 0;
         let (x, w) = if self.panel.docked(g.w) {
             (g.end(), self.panel.dock_width())
-        } else if self.panel.reading() {
+        } else if self.panel.expanded() {
             (g.view.x, g.view.width)
         } else {
-            let width = PANEL_WIDTH.min(g.view.width);
+            let width = self.panel.dock_width().min(g.view.width);
             (g.end() - width as i32, width)
         };
         Rect::new(x, y, w, g.h.saturating_sub(y as u32))
+    }
+    /// Whether a thread leaves nothing of the conversation in sight: one
+    /// spread over the room, or a drawer as wide as the room itself.
+    pub(super) fn room_covered(&self) -> bool {
+        self.panel.reading()
+            && !self.panel.docked(self.geometry.w)
+            && self.panel_rect().width == self.geometry.view.width
     }
     pub(super) fn open_channel_panel(&mut self, tab: usize) {
         if self.no_text() || self.live.is_none() {
@@ -311,6 +318,10 @@ impl ChatScene {
         }
         if self.panel.reading() {
             self.close_channel_panel()
+        }
+        if self.geometry.w < 1280 {
+            self.shell.drawer = false;
+            self.shell.roster_drawer = false;
         }
         self.shell.search = false;
         self.shell.found = None;

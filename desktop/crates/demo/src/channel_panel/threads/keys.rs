@@ -11,11 +11,7 @@ impl ChatScene {
     /// The reader's stops in the web panel's order. `None` is the field,
     /// which takes the typing.
     fn thread_stops(&self, laid: &ThreadBox) -> Vec<Option<Hit>> {
-        let mut stops = Vec::new();
-        if self.geometry.w >= 1280 {
-            stops.push(Some(Hit::Expand));
-        }
-        stops.push(Some(Hit::Close));
+        let mut stops = vec![Some(Hit::Expand), Some(Hit::Close)];
         // The chips stand over the bar, and the bar over the field, before
         // the plus, as on the web.
         stops.extend(laid.chips.stops().map(|(n, part)| Some(Hit::Chip(n, part))));

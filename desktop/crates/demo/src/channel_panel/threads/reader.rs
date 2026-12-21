@@ -267,7 +267,7 @@ impl ChatScene {
         } else if y < r.y + 52 {
             if x >= end - 42 {
                 Some(Hit::Close)
-            } else if x >= end - 84 && self.geometry.w >= 1280 {
+            } else if x >= end - 84 {
                 Some(Hit::Expand)
             } else {
                 None
@@ -551,19 +551,19 @@ impl ChatScene {
         let b = self.thread_body_over(r, &laid);
         s.with_clip(r, |s| {
             s.fill(r, PANEL);
-            s.fill(Rect::new(x, y, 1, r.height), LINE);
+            if self.geometry.w >= 1280 {
+                s.fill(Rect::new(x, y, 1, r.height), LINE);
+            }
             s.fill(Rect::new(x, y + 51, r.width, 1), LINE);
             stellarr_ui::text::draw_author(s, x + 16, y + 15, web!("room.thread"), INK);
-            if self.geometry.w >= 1280 {
-                icon(
-                    s,
-                    if t.expanded { "collapse" } else { "expand" },
-                    end - 72,
-                    y + 17,
-                    18,
-                    BODY,
-                )
-            }
+            icon(
+                s,
+                if t.expanded { "collapse" } else { "expand" },
+                end - 72,
+                y + 17,
+                18,
+                BODY,
+            );
             icon(s, "x", end - 30, y + 17, 18, BODY);
             if self.panel.error.is_some()
                 && self

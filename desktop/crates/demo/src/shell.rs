@@ -210,7 +210,11 @@ pub(super) struct Shell {
     /// selects the room then open as soon as the action slot is free.
     pub reselect: bool,
     pub wrapped: crate::composer::LineMemo,
-    pub roster: Option<bool>,
+    /// The person's choices for the panels beside the room, and their file.
+    pub layout: stellarr_client::layout::Layout,
+    pub layout_file: Option<std::path::PathBuf>,
+    /// The members list over the room, below 1024 px.
+    pub roster_drawer: bool,
     pub search: bool,
     pub query: Draft,
     pub last_query: String,
@@ -413,7 +417,12 @@ impl ChatScene {
             .map_or_else(|| CHANNELS[i], |l| l.names[i].as_str())
     }
     pub(super) fn expanded(&self, w: u32) -> bool {
-        self.shell.roster.unwrap_or(w >= 1440)
+        if w < 1024 {
+            return self.shell.roster_drawer;
+        }
+        // Between 1024 and 1279 the channel panel over the room leaves the
+        // list its faces only.
+        !(w < 1280 && self.list_panel_open()) && self.shell.layout.roster.unwrap_or(w >= 1440)
     }
     pub(super) fn members_at(&self, w: u32) -> Members {
         if self.expanded(w) {
@@ -424,6 +433,49 @@ impl ChatScene {
     }
     pub(super) fn overlay(&self) -> bool {
         self.geometry.w < 1024 && self.expanded(self.geometry.w)
+    }
+    /// Keeps the panels' arrangement in `file` from now on, starting from
+    /// the one it holds.
+    pub fn kept_layout(&mut self, file: Option<std::path::PathBuf>) {
+        if let Some(path) = &file {
+            self.shell.layout = stellarr_client::layout::read(path);
+            self.relayout();
+        }
+        self.shell.layout_file = file;
+    }
+    fn list_panel_open(&self) -> bool {
+        self.panel.open && !self.panel.reading()
+    }
+    /// Below 1280 px the channel panel lies over the room, in the drawers'
+    /// place: opening one of those puts it away.
+    fn drop_panel_drawer(&mut self) {
+        if self.geometry.w < 1280 && self.list_panel_open() {
+            self.close_channel_panel();
+        }
+    }
+    /// Shows or hides the members: a column the person arranges from 1024 px
+    /// up, a drawer below.
+    pub(super) fn show_roster(&mut self, open: bool) {
+        if open {
+            self.drop_panel_drawer();
+        }
+        if self.geometry.w < 1024 {
+            self.shell.drawer &= !open;
+            self.shell.roster_drawer = open;
+            return;
+        }
+        self.shell.layout.roster = Some(open);
+        if let Some(file) = &self.shell.layout_file {
+            // One that cannot be written still holds until the app quits.
+            let _ = stellarr_client::layout::keep(file, self.shell.layout);
+        }
+    }
+    /// Puts away whatever lies over the room, as opening a channel or a
+    /// window does; the columns beside it stay.
+    pub(super) fn close_drawers(&mut self) {
+        self.shell.drawer = false;
+        self.shell.roster_drawer = false;
+        self.drop_panel_drawer();
     }
     pub(super) fn relayout(&mut self) {
         // The main window's layout waits while the stage's window has the scene.
@@ -921,7 +973,7 @@ impl ChatScene {
         if self.shell.drawer {
             self.shell.drawer = false
         } else if self.overlay() {
-            self.shell.roster = Some(false)
+            self.shell.roster_drawer = false
         } else if self.shell.search {
             self.shell.search = false;
             self.shell.found = None;
@@ -1042,11 +1094,11 @@ impl ChatScene {
                 } else if self.voice.as_ref().is_some_and(|v| v.connected) && !self.shell.media_open
                 {
                     // As on the web, the joined room's row leads to its call view.
-                    self.shell.drawer = false;
+                    self.close_drawers();
                     self.media_action(Media);
                     return self.relayout();
                 }
-                self.shell.drawer = false;
+                self.close_drawers();
                 self.focus.focused = Some(Input);
             }
             Mute | Deafen | Hangup => {
@@ -1059,11 +1111,15 @@ impl ChatScene {
                 }
                 self.focus.focused = Some(Input);
             }
-            Menu => self.shell.drawer = true,
+            Menu => {
+                self.drop_panel_drawer();
+                self.shell.roster_drawer = false;
+                self.shell.drawer = true;
+            }
             Person(i) => self.show_card(i),
             PersonMore(i) => self.raise_row_menu(i, true),
             Roster => {
-                self.shell.roster = Some(!self.expanded(self.geometry.w));
+                self.show_roster(!self.expanded(self.geometry.w));
                 self.shell.roster_y = 0;
             }
             Record => {
@@ -1112,7 +1168,7 @@ impl ChatScene {
             ChannelCog(_) | VoiceCog(_) => self.rail_cog(c),
             RailMenu(k) => self.run_channel_item(k),
             Admin => {
-                self.shell.drawer = false;
+                self.close_drawers();
                 self.open_user_settings();
             }
             Attach => self.open_attach(),
@@ -1172,7 +1228,7 @@ impl ChatScene {
                 } else {
                     self.active = i
                 }
-                self.shell.drawer = false;
+                self.close_drawers();
                 self.shell.search = false;
                 self.shell.found = None;
                 if self.geometry.w < 768 {

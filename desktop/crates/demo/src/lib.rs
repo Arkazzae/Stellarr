@@ -344,9 +344,6 @@ impl ChatScene {
             self.cancel_rail_drag();
             self.shell.menu = None;
         }
-        if (width >= 1024) != (self.geometry.w >= 1024) {
-            self.shell.roster = None;
-        }
         if width >= 768 {
             self.shell.drawer = false;
         }

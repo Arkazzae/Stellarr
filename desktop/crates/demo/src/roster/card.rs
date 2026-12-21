@@ -373,7 +373,7 @@ impl ChatScene {
         self.focus.pressed = None;
         let c = self.shell.card.take().unwrap();
         if click.is_some() && self.overlay() {
-            self.shell.roster = Some(false);
+            self.shell.roster_drawer = false;
             self.relayout()
         }
         match click {

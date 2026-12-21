@@ -832,7 +832,8 @@ impl ChatScene {
 
 impl ChatScene {
     pub(crate) fn channel_panel_event(&mut self, e: &Event, now: u64) -> bool {
-        if !self.panel.open {
+        // A drawer and its dimmer lie over a thread that lies over the room.
+        if !self.panel.open || self.shell.drawer || self.overlay() {
             return false;
         }
         let r = self.panel_rect();
@@ -1043,13 +1044,13 @@ impl ChatScene {
         }
         let p = &self.panel;
         let r = self.panel_rect();
-        if let Some(reader) = &p.reader {
-            self.paint_thread(s, r, reader);
-            return;
-        }
         let docked = p.docked(self.geometry.w);
         if !docked {
             self.drawer_shadow(s, r);
+        }
+        if let Some(reader) = &p.reader {
+            self.paint_thread(s, r, reader);
+            return;
         }
         let hover = p.pointer.and_then(|(x, y)| self.panel_target_at(x, y));
         let ring = |s: &mut Surface, t: Target, rect: Rect, radius: u32| {

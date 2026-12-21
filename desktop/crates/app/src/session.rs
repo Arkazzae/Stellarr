@@ -1453,6 +1453,7 @@ impl Session {
                 chat.voice = Some(*voice);
                 chat.activity_dock(stellarr_client::chat_ops::activities::dock::location());
                 chat.recent_reactions(stellarr_client::recent_reactions::location());
+                chat.kept_layout(stellarr_client::layout::location());
                 let wake = std::sync::Mutex::new(self.wake.clone());
                 chat.activity_pages(move || {
                     if let Ok(wake) = wake.lock() {

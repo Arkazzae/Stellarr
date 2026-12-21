@@ -1,5 +1,14 @@
 use super::*;
 
+fn scene(w: u32) -> ChatScene {
+    ChatScene::connected(
+        w,
+        720,
+        "Klub Nocny".into(),
+        "Ja".into(),
+        vec!["ogólny".into()],
+    )
+}
 fn view(c: &ChatScene) -> (i32, i32, u32, u32) {
     let v = c.geometry.view;
     (v.x, v.y, v.width, v.height)
@@ -8,13 +17,7 @@ fn view(c: &ChatScene) -> (i32, i32, u32, u32) {
 /// breakpoints.
 #[test]
 fn the_view_is_what_the_columns_leave() {
-    let mut c = ChatScene::connected(
-        1280,
-        720,
-        "Klub Nocny".into(),
-        "Ja".into(),
-        vec!["ogólny".into()],
-    );
+    let mut c = scene(1280);
     for (w, folded, open) in [
         (320, 320, 320),
         (767, 767, 767),
@@ -27,19 +30,17 @@ fn the_view_is_what_the_columns_leave() {
         let x = if w < 768 { 0 } else { 316 };
         for (shown, width) in [(false, folded), (true, open)] {
             c.resize(w, 720);
-            c.shell.roster = Some(shown);
+            c.show_roster(shown);
             c.relayout();
             assert_eq!(view(&c), (x, TOP, width, 720 - TOP as u32), "{w} {shown}");
         }
     }
     // A docked panel takes its width from the room; one over it does not.
-    c.shell.roster = Some(false);
+    c.show_roster(false);
     c.open_channel_panel(1);
     assert_eq!(c.geometry.view.width, 1064 - 320);
     assert_eq!(c.panel_rect().x, c.geometry.end());
     c.resize(1279, 720);
-    c.shell.roster = Some(false);
-    c.relayout();
     assert_eq!(c.geometry.view.width, 903);
 }
 #[test]
@@ -47,4 +48,69 @@ fn a_view_without_the_members_has_no_header_and_a_lone_one_no_columns() {
     let g = Geometry::new(1440, 900, Members::Gone, false, false);
     assert_eq!((g.view, g.roster.width), (Rect::new(316, 0, 1124, 900), 0));
     assert_eq!(Geometry::alone(960, 600).view, Rect::new(0, 0, 960, 600));
+}
+
+/// As the web's `usePanels`: a column the person arranges from 1024 px, a
+/// drawer of its own below, and the panels that share the room's edge.
+#[test]
+fn the_members_column_and_the_drawers_keep_apart() {
+    let mut c = scene(1440);
+    let width = |c: &ChatScene| c.geometry.roster.width;
+    assert_eq!(width(&c), 264);
+    c.activate(Control::Roster);
+    // The choice holds at every width beside the room, and the drawer
+    // starts shut whatever it says.
+    for (w, shown) in [(1024, 60), (1023, 0), (1440, 60)] {
+        c.resize(w, 720);
+        assert_eq!(width(&c), shown, "{w}");
+    }
+    c.activate(Control::Roster);
+    c.resize(1100, 720);
+    assert_eq!(width(&c), 264);
+    // The channel panel over the room folds the list to its faces, and the
+    // list asked back takes the panel away.
+    c.open_channel_panel(1);
+    assert_eq!(width(&c), 60);
+    c.activate(Control::Roster);
+    assert_eq!((width(&c), c.panel.open), (264, false));
+    // Beside the room from 1280 they stand together.
+    c.resize(1280, 720);
+    c.open_channel_panel(1);
+    assert_eq!((width(&c), c.panel.open), (264, true));
+    // Below 768 the rail's drawer takes the place of either.
+    c.resize(700, 720);
+    c.activate(Control::Menu);
+    assert!(c.shell.drawer && !c.panel.open);
+    c.show_roster(true);
+    assert!(!c.shell.drawer && c.overlay());
+    c.activate(Control::Menu);
+    assert!(c.shell.drawer && !c.overlay());
+    // Opening a channel puts every drawer away.
+    c.show_roster(true);
+    c.activate(Control::Channel(0));
+    assert!(!c.shell.drawer && !c.overlay());
+    // The column's choice is untouched by the drawer.
+    c.resize(1440, 720);
+    assert_eq!(width(&c), 264);
+}
+#[test]
+fn the_members_choice_outlives_the_app() {
+    let dir = std::env::temp_dir().join(format!("stellarr-layout-{}", std::process::id()));
+    let file = dir.join("layout-v1.json");
+    let start = || {
+        let mut c = scene(1440);
+        c.kept_layout(Some(file.clone()));
+        c
+    };
+    let mut c = start();
+    assert_eq!(c.geometry.roster.width, 264);
+    c.activate(Control::Roster);
+    assert_eq!(start().geometry.roster.width, 60);
+    // The drawer below 1024 is no choice of the column's.
+    c.resize(800, 720);
+    c.activate(Control::Roster);
+    assert_eq!(start().geometry.roster.width, 60);
+    std::fs::write(&file, b"{not json").unwrap();
+    assert_eq!(start().geometry.roster.width, 264);
+    std::fs::remove_dir_all(dir).unwrap();
 }

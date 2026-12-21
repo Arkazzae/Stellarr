@@ -357,7 +357,7 @@ impl ChatScene {
             return;
         }
         let grid = self.gifs.open().then(|| self.gif_grid());
-        let show_room = !self.panel.reading() || self.panel.docked(self.geometry.w);
+        let show_room = !self.room_covered();
         let b = &mut self.gifs;
         let ids: Vec<_> = if let (Some(grid), Some(p)) = (grid.as_ref(), &mut b.picker) {
             if p.due.is_some_and(|t| t <= now) {

@@ -14,6 +14,7 @@ pub mod images;
 mod kept;
 pub use kept::last_instance;
 pub mod language;
+pub mod layout;
 pub mod live;
 pub mod mascot;
 pub mod media;
