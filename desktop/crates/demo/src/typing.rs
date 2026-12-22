@@ -2,7 +2,7 @@
 //! participates in draft persistence, send retries or message snapshots.
 use super::*;
 use stellarr_ui::motion::{BASE, EASE, Keyframes, Pose};
-use stellarr_ui::text::centred;
+use stellarr_ui::text::LineBox;
 
 /// `.typing.show`.
 const HEIGHT: u32 = 22;
@@ -139,7 +139,7 @@ impl ChatScene {
             view::label(
                 s,
                 left + 24,
-                row.y + centred(12, HEIGHT),
+                LineBox::centred(12, row.y, HEIGHT),
                 row.x + row.width as i32 - pad,
                 &sentence,
                 12,

@@ -3,7 +3,7 @@
 //! wash of the entry under it.
 use super::*;
 use crate::view::label_face;
-use stellarr_ui::text::Face;
+use stellarr_ui::text::{Face, LineBox};
 
 /// `.reply-ref b`: the longest name it shows whole.
 const NAME: u32 = 180;
@@ -127,7 +127,8 @@ impl ChatScene {
         let ink = s.ease("reply-ink", key, if hot { BODY } else { DIM }, FAST);
         let end = area.x + area.width as i32 - 4;
         let mut x = area.x + 4;
-        let top = area.y + 3;
+        // A pixel of padding over its line on 1.6.
+        let top = LineBox::below(13, 2080, area.y, 100);
         if let Some((name, wide)) = name {
             let lit = if hot { LILAC } else { BODY };
             label_face(s, x, top, x + wide as i32, &name, name_face(), lit);

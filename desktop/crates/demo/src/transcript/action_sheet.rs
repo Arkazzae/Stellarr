@@ -4,7 +4,7 @@
 //! what the action opens of its own does so on a clear screen.
 use super::*;
 use stellarr_ui::motion::{BASE, Calm, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 /// `.msg-action-layer`'s padding, which the sheet keeps to the window.
 const SIDE: i32 = 12;
@@ -288,7 +288,7 @@ impl ChatScene {
             view::label_face(
                 s,
                 card.x + INSIDE + 10,
-                cross.y + centred(13, HEAD as u32),
+                LineBox::centred(13, cross.y, HEAD as u32),
                 cross.x - 8,
                 web!("message.actions"),
                 Face::new(13, 650),
@@ -319,7 +319,7 @@ impl ChatScene {
                     icon(s, b.sheet_icon(), r.x + 12, r.y + 15, 18, mark);
                     let label = b.sheet_label(row.pinned());
                     let end = r.x + r.width as i32 - 12;
-                    let y = r.y + centred(14, r.height);
+                    let y = LineBox::centred(14, r.y, r.height);
                     view::label(s, r.x + 42, y, end, label, 14, ink);
                     if sheet.focus == n + 1 {
                         self.rail_focus_ring(s, r, 6, 2, false);

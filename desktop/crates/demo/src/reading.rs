@@ -9,7 +9,7 @@ use std::cell::Cell;
 use stellarr_client::chat_ops::ResultView;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::Face;
 
 /// Within this distance of the end the reader counts as reading the latest:
 /// new messages are followed and the way back down is not offered.
@@ -316,8 +316,8 @@ impl ChatScene {
             if missed {
                 s.rounded(r, round, if lit { tones.accent_hover } else { BRAND });
                 let label = web!("message.unread");
-                let y = r.y + centred(13, r.height);
-                jump_face().draw(s, r.x + 14, y, label, ON_BRAND);
+                let line = jump_face().line(r.y, r.height);
+                jump_face().draw(s, r.x + 14, line, label, ON_BRAND);
                 caret(s, r.x + r.width as i32 - 21, 13, ON_BRAND);
             } else {
                 s.rounded(r, round, if lit { OVER } else { tones.surface_pop });

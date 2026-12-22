@@ -5,7 +5,7 @@
 //! again before it runs. Under 768 px it is a sheet at the window's foot.
 use super::*;
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
-use stellarr_ui::text::centred;
+use stellarr_ui::text::LineBox;
 
 pub(crate) struct MessageMenu {
     pub(crate) id: String,
@@ -702,7 +702,7 @@ impl ChatScene {
                     view::label(
                         s,
                         row.x + 34,
-                        row.y + centred(14, row.height),
+                        LineBox::centred(14, row.y, row.height),
                         row.x + row.width as i32 - 9,
                         item.label(),
                         14,
