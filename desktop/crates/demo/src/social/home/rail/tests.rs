@@ -713,21 +713,16 @@ fn the_soundboard_goes_with_the_rail_under_it() {
 }
 
 #[test]
-fn a_failed_call_waits_in_the_rail_with_its_way_back() {
+fn a_failed_call_keeps_its_line_in_the_rail_and_its_way_back() {
     let mut s = in_call(1280, 800);
     s.voice_update(stellarr_client::voice::Update::Failed(
         1,
         "Połączenie głosowe zostało zakończone.",
     ));
     assert!(call(&s).current.is_none() && s.dock_height() > 0);
-    let fix = s
-        .social_buttons()
-        .into_iter()
-        .find(|(b, ..)| matches!(b, Button::Footer(Control::Call(Call::Fix(_)))))
-        .unwrap()
-        .1;
-    click(&mut s, fix);
-    assert!(call(&s).current.is_some() && call(&s).problem.is_none());
+    press(&mut s, Control::Call(Call::Status));
+    assert!(!s.social.open && s.stage_shown());
+    assert!(call(&s).problem.is_some());
 }
 
 #[test]

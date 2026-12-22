@@ -251,11 +251,10 @@ impl ChatScene {
     /// The call's line in the dock: its channel, and what the line says in
     /// place of the clock.
     pub(crate) fn call_words(&self) -> Option<String> {
-        let v = self.voice.as_ref()?;
-        let room = v.rooms.get(v.current?)?;
+        let v = self.kept_call()?;
         let state = super::dock::headline(v)
             .map_or_else(|| language::connection("Połączono"), |(words, _)| words);
-        Some(format!("{}, {state}", room.name))
+        Some(format!("{}, {state}", super::dock::call_name(v)))
     }
     /// The call's problem as its card has it, without the buttons.
     pub(crate) fn call_trouble(&self) -> Option<String> {

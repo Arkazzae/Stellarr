@@ -473,7 +473,7 @@ impl ChatScene {
         if self.shell.pop.popout != self.in_popout() {
             return None;
         }
-        let v = self.live_call()?;
+        let v = self.kept_call()?;
         let trigger = self.pop_trigger(menu);
         let window = self.geometry.h as i32;
         // The web's limit, and never past the window's top.
@@ -556,7 +556,7 @@ impl ChatScene {
             });
         }
         let coarse = self.shell.coarse;
-        let rows = self.menu_rows(self.live_call()?, menu);
+        let rows = self.menu_rows(self.kept_call()?, menu);
         // More has a border and 8 px inside it, the others 4 px and no border.
         let edge = u32::from(menu == Menu::More);
         let pad = if menu == Menu::More { 9 } else { 4 };

@@ -608,8 +608,10 @@ pub(super) mod tests {
             let v = scene.voice.as_ref().unwrap();
             assert!(v.current.is_none() && v.problem.is_some(), "{w}");
             assert!(scene.stage_panel(), "{w}");
-            // Said once: neither the dock nor a toast repeats it.
-            assert_eq!(scene.dock_height(), 0, "{w}");
+            // Said once: the dock keeps the call's line, and no toast repeats
+            // why.
+            let line = if w < 768 { 0 } else { 53 };
+            assert_eq!(scene.dock_height(), line, "{w}");
             let toast = scene.live.as_ref().map(|l| l.notice.as_str());
             assert!(toast.is_none_or(str::is_empty), "{w}");
             let again = stage(&scene, Control::Call(Call::Fix(Fix::Reconnect)));

@@ -6,7 +6,7 @@
 //! footer, painted here too: whichever rail is on screen holds it.
 use super::menus::Menu;
 use super::*;
-use stellarr_client::voice::{Controller, Quality};
+use stellarr_client::voice::{Controller, Quality, problem::Seat};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, LineBox};
@@ -140,7 +140,7 @@ fn mic_title(v: &Controller) -> String {
 pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
     if v.connected && v.sharing() {
         Some((web!("shell.voiceScreen"), Tone::Acc))
-    } else if v.media_lost() {
+    } else if v.media_lost() || v.lost().is_some() {
         Some((web!("shell.voiceFailed"), Tone::Bad))
     } else if !v.connected {
         Some((web!("shell.voiceConnecting"), Tone::Busy))
@@ -150,6 +150,15 @@ pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
         Some((web!("dm.calling"), Tone::Busy))
     } else {
         None
+    }
+}
+
+/// The call's channel, or who a private one is with.
+pub(super) fn call_name(v: &Controller) -> &str {
+    match (v.place(), v.lost()) {
+        (Some(i), _) => &v.rooms[i].name,
+        (None, Some(Seat::Direct { name, .. })) => name,
+        _ => "",
     }
 }
 
@@ -216,6 +225,12 @@ impl ChatScene {
     pub(super) fn live_call(&self) -> Option<&Controller> {
         self.voice.as_ref().filter(|v| v.current.is_some())
     }
+    /// The call the dock and the bar are about: the one running, or the one
+    /// a failure on this side ended, whose controls stay until you leave.
+    pub(super) fn kept_call(&self) -> Option<&Controller> {
+        let kept = |v: &&Controller| v.current.is_some() || v.lost().is_some();
+        self.voice.as_ref().filter(kept)
+    }
     /// Whether the rail holding the footer is on screen at a window width:
     /// the messages rail (`dm`) beside or in its drawer, or the server rail,
     /// in its drawer below 768 px.
@@ -249,7 +264,7 @@ impl ChatScene {
     pub(crate) fn dock_height_at(&self, w: u32, dm: bool) -> u32 {
         if !self.footer_shown_at(w, dm) {
             0
-        } else if self.live_call().is_none() {
+        } else if self.kept_call().is_none() {
             self.problem_height_at(dm)
         } else {
             let call = match (self.stage_shown(), self.shell.coarse) {
@@ -266,8 +281,12 @@ impl ChatScene {
         self.dock_problem_at(self.social.open, y)
     }
     fn dock_problem_at(&self, dm: bool, y: i32) -> Option<super::problem::Notice> {
-        // The call's room has it while it is on screen.
+        // The call's room has it while it is on screen, and has it to itself
+        // where the dock's line says that the call is down and leads there.
         let v = self.voice.as_ref().filter(|_| !self.stage_shown())?;
+        if v.media_lost() || matches!(v.lost(), Some(Seat::Room(_))) {
+            return None;
+        }
         let p = v.problem.as_ref()?;
         let (x, width) = self.footer_span(dm);
         (width > 40).then(|| self.problem_layout(v, p, (x + 8, y + 8), width - 16, true))
@@ -296,7 +315,8 @@ impl ChatScene {
     /// The dock's two groups: what you say and hear, then what you show.
     fn dock_groups(&self, v: &Controller) -> [Vec<Call>; 2] {
         let mut show = vec![Call::Camera, Call::Screen];
-        if v.direct().is_none() && self.live.is_some() {
+        let private = v.direct().is_some() || matches!(v.lost(), Some(Seat::Direct { .. }));
+        if !private && self.live.is_some() {
             show.push(Call::Board);
         }
         [vec![Call::Mic, Call::Menu(Menu::Mic), Call::Sound], show]
@@ -306,7 +326,7 @@ impl ChatScene {
     /// targets take a line each.
     pub(super) fn dock_layout(&self) -> (Vec<(Call, Rect)>, Vec<Rect>) {
         let (mut list, mut pills) = (vec![], vec![]);
-        let Some(v) = self.live_call() else {
+        let Some(v) = self.kept_call() else {
             return (list, pills);
         };
         let mut d = self.dock_rect();
@@ -420,22 +440,36 @@ impl ChatScene {
         if c == Call::Hang {
             return self.leave_voice();
         }
-        let Some(v) = self.voice.as_mut().filter(|v| v.current.is_some()) else {
-            return;
-        };
-        match c {
-            Call::Pick(id) => {
-                let (index, value) = super::menus::pick(id);
-                v.choose(index, value)
+        // So does the line: to the room that says why it failed, or to the
+        // conversation.
+        if c == Call::Status {
+            let lost = self.voice.as_ref().and_then(Controller::lost);
+            if let Some(Seat::Direct { id, .. }) = lost {
+                let id = id.clone();
+                self.go_to_conversation(id);
+            } else if self.kept_call().is_some() {
+                self.open_call_view()
             }
-            Call::Menu(_)
+            return;
+        }
+        let Some(v) = self.voice.as_mut() else { return };
+        if let Call::Pick(id) = c {
+            let (index, value) = super::menus::pick(id);
+            return v.choose(index, value);
+        }
+        if v.current.is_none() {
+            return;
+        }
+        match c {
+            Call::Pick(_)
+            | Call::Menu(_)
             | Call::More(_)
             | Call::Footer
             | Call::Pop
             | Call::Fix(_)
             | Call::Hang
+            | Call::Status
             | Call::Invite => {}
-            Call::Status => self.open_call_view(),
             _ if !v.connected => {}
             Call::Mic => v.mute(),
             Call::Sound => v.deafen(),
@@ -615,7 +649,7 @@ impl ChatScene {
         if self.shell.pop.menu.is_some() || self.focus.pressed.is_some() {
             return None;
         }
-        let (Control::Call(c), v) = (self.shell_hover()?, self.live_call()?) else {
+        let (Control::Call(c), v) = (self.shell_hover()?, self.kept_call()?) else {
             return None;
         };
         let (x, y) = self.pointer?;
@@ -704,8 +738,7 @@ impl ChatScene {
         };
         let title = Face::new(13, 600).and_a_half();
         let tw = time.width(&words) as i32;
-        let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
-        let name = ellipsize_face(name, title, (end - tw - 8 - x).max(0) as u32);
+        let name = ellipsize_face(call_name(v), title, (end - tw - 8 - x).max(0) as u32);
         let y = title.line(r.y, r.height);
         crate::view::label_face(s, x, y, end - tw - 8, &name, title, INK);
         let y = LineBox::centred(12, r.y, r.height);
@@ -728,7 +761,7 @@ impl ChatScene {
             s.fill(top, tones.line_subtle);
             self.paint_problem(s, p, n, self.shell_hover(), self.shell_focus());
         }
-        let Some(v) = self.live_call() else { return };
+        let Some(v) = self.kept_call() else { return };
         // It comes in with the call and with a rail that takes its place. A
         // drawer brings its own along.
         let pose = if self.geometry.w >= 768 {
@@ -924,31 +957,88 @@ pub(super) mod tests {
         assert_eq!(scene.call_frame(), None);
         assert_eq!(clock(scene.shell.clock.seconds), "00:00");
     }
+    const LOST: &str = "Połączenie głosowe zostało zakończone.";
+    /// The web keeps the seat of a call that failed: its line says so, and
+    /// the call's room says why and joins again.
     #[test]
-    fn voice_problem_waits_in_the_dock_with_its_way_back() {
+    fn a_failed_call_keeps_its_dock_and_the_way_to_its_room() {
         use super::super::problem::Fix;
-        let lost = "Połączenie głosowe zostało zakończone.";
         let mut scene = call(1280, 800);
-        scene.voice_update(Update::Failed(1, lost));
-        assert!(scene.live_call().is_none() && scene.dock_height() > 0);
+        let (before, rail) = (scene.dock_layout(), scene.geometry.rail.height);
+        let name = call_name(scene.live_call().unwrap()).to_owned();
+        scene.voice_update(Update::Failed(1, LOST));
+        assert!(scene.live_call().is_none());
+        assert_eq!(scene.dock_layout(), before, "nothing moves");
+        let v = scene.voice.as_ref().unwrap();
+        assert_eq!(headline(v), Some((web!("shell.voiceFailed"), Tone::Bad)));
+        assert_eq!(call_name(v), name);
         assert!(scene.live.as_ref().is_none_or(|l| l.notice.is_empty()));
-        press(&mut scene, Call::Fix(Fix::Reconnect));
+        // Without a call its buttons change nothing. The panels' choices are
+        // for the next one too.
+        press(&mut scene, Call::Mic);
+        assert!(scene.voice.as_ref().unwrap().muted);
+        press(&mut scene, Call::Menu(Menu::Mic));
+        scene.event(Event::Tab { reverse: false }, 0);
+        let was = scene.voice.as_ref().unwrap().choice(3);
+        scene.event(Event::Key(Key::Down), 0);
+        assert_ne!(scene.voice.as_ref().unwrap().choice(3), was);
+        scene.event(Event::Key(Key::Escape), 0);
+        press(&mut scene, Call::Status);
+        assert!(scene.stage_panel(), "in the room that says why");
+        assert_eq!(scene.dock_height(), LINE_ONLY);
+        scene.call_action(Call::Fix(Fix::Reconnect));
         let v = scene.voice.as_ref().unwrap();
         assert!(v.current.is_some() && v.problem.is_none());
-        assert!(scene.stage_panel(), "back in the call's room");
         assert_eq!(scene.dock_height(), LINE_ONLY);
+        // Hanging up leaves a call that failed as well.
         scene.leave_call_view();
+        scene.voice_update(Update::Failed(3, LOST));
         assert_eq!(scene.dock_height(), DOCK);
-        // Put away, the notice gives its room back to the rail.
-        scene.voice_update(Update::Failed(3, lost));
-        let rail = scene.geometry.rail.height;
-        press(&mut scene, Call::Fix(Fix::Close));
+        press(&mut scene, Call::Hang);
         assert_eq!(scene.dock_height(), 0);
-        assert!(scene.geometry.rail.height > rail);
+        assert_eq!(scene.geometry.rail.height, rail + DOCK);
         // Without the rail on screen the toast still says it.
         let mut scene = call(680, 800);
-        scene.voice_update(Update::Failed(1, lost));
+        scene.voice_update(Update::Failed(1, LOST));
         assert_eq!(scene.dock_height(), 0);
+    }
+    /// The server ended it, so there is no seat to go back to: the notice
+    /// alone says why, until it is put away.
+    #[test]
+    fn a_call_the_server_ended_leaves_only_its_notice() {
+        use super::super::problem::{Fix, title};
+        use stellarr_client::voice::problem::Kind;
+        const KICKED: &str = "Moderator rozłączył Cię z kanału głosowego.";
+        let mut scene = call(1280, 800);
+        scene.voice_update(Update::Failed(1, KICKED));
+        assert!(scene.kept_call().is_none() && scene.dock_layout().0.is_empty());
+        assert!(scene.dock_height() > 0);
+        assert!(
+            scene
+                .call_trouble()
+                .is_some_and(|t| t.starts_with(title(Kind::Kicked)))
+        );
+        press(&mut scene, Call::Fix(Fix::Close));
+        assert_eq!(scene.dock_height(), 0);
+    }
+    /// The conversation does not show a private call that failed, so the
+    /// dock says why itself. Its line leads to the conversation.
+    #[test]
+    fn a_failed_private_call_says_why_in_the_dock() {
+        let mut scene = call(1280, 800);
+        let v = scene.voice.as_mut().unwrap();
+        v.call("dm1", "Maja Nowak", "maja", false);
+        let g = 2;
+        scene.voice_update(Update::Connected(g));
+        scene.voice_update(Update::Failed(g, LOST));
+        assert_eq!(call_name(scene.kept_call().unwrap()), "Maja Nowak");
+        assert!(scene.dock_height() > DOCK && scene.dock_problem(0).is_some());
+        assert!(!scene.dock_layout().0.iter().any(|b| b.0 == Call::Board));
+        press(&mut scene, Call::Status);
+        assert!(matches!(
+            scene.take_action(),
+            Some(Action::Social(stellarr_client::social::Op::Read(id, None))) if id == "dm1"
+        ));
     }
     #[test]
     fn voice_status_words_follow_connection_quality_and_sharing() {
@@ -1032,9 +1122,11 @@ pub(super) mod tests {
         let failed = Some((web!("shell.voiceFailed"), Tone::Bad));
         assert_eq!(headline(scene.voice.as_ref().unwrap()), failed);
         assert!(link_words(scene.voice.as_ref().unwrap()).is_none());
-        // Putting the notice away brings no sound back.
-        press(&mut scene, Call::Fix(super::super::problem::Fix::Close));
-        assert_eq!(headline(scene.voice.as_ref().unwrap()), failed);
+        // Its room says why, where the line leads.
+        assert_eq!(scene.dock_height(), DOCK);
+        press(&mut scene, Call::Status);
+        assert!(scene.stage_panel() && scene.dock_height() == LINE_ONLY);
+        scene.leave_call_view();
         scene.voice_update(Update::Connected(1));
         assert_eq!(headline(scene.voice.as_ref().unwrap()), None);
     }

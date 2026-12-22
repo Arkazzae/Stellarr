@@ -64,15 +64,21 @@ impl Controller {
                 }
             })
     }
-    /// The call's room, or the one a failure on this side's took the call
-    /// from: the room keeps its people until you leave it or join again.
+    /// The seat a failure on this side ended. It stays yours, without a
+    /// call, until you leave it or join again.
+    pub fn lost(&self) -> Option<&problem::Seat> {
+        let ended = self.problem.as_ref().filter(|p| !p.server_ended());
+        let seat = ended.filter(|_| self.current.is_none())?.seat.as_ref();
+        seat.filter(|seat| match seat {
+            problem::Seat::Room(id) => self.rooms.iter().any(|r| &r.id == id),
+            problem::Seat::Direct { .. } => true,
+        })
+    }
+    /// The call's room, or the lost seat's, which keeps its people.
     pub fn place(&self) -> Option<usize> {
-        self.current.or_else(|| {
-            let lost = self.problem.as_ref().filter(|p| !p.server_ended())?;
-            match lost.seat.as_ref()? {
-                problem::Seat::Room(id) => self.rooms.iter().position(|r| &r.id == id),
-                problem::Seat::Direct { .. } => None,
-            }
+        self.current.or_else(|| match self.lost()? {
+            problem::Seat::Room(id) => self.rooms.iter().position(|r| &r.id == id),
+            problem::Seat::Direct { .. } => None,
         })
     }
     pub fn participants(&self) -> &[Member] {
