@@ -8,7 +8,7 @@ use crate::accessibility::live::Kind;
 use crate::{
     appearance::{Tones, code_hidden},
     controls::{Button, Kit, Look, State, Well},
-    lines::{balance, pretty, px, tall, text_y},
+    lines::{balance, pretty, px, tall, text_y, words},
 };
 use stellarr_ui::{
     motion::{Calm, Curve, Keyframes, Pose, SLOW, STANDARD, Timing},
@@ -246,7 +246,7 @@ fn flow<'a>(runs: &[Run<'a>], width: u32) -> Vec<Vec<(i32, Run<'a>)>> {
     for &(text, face, color) in runs {
         let mut start = 0;
         let mut end = 0;
-        for word in text.split_inclusive(' ') {
+        for word in words(text) {
             let next = end + word.len();
             let wide = face.width(text[start..next].trim_end()) as i32;
             let full = x + wide > width as i32;

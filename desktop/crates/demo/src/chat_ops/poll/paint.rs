@@ -1,6 +1,7 @@
 //! How a poll looks, after `PollCard.module.css`, and what a reader is told
 //! of it.
 use super::*;
+use crate::lines::words;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Calm, Timing};
 
@@ -29,8 +30,9 @@ fn flow(runs: &[(String, bool)], limit: u32) -> (Vec<Vec<(String, bool)>>, u32) 
     let (mut x, mut widest) = (0, 0);
     for (text, name) in runs {
         let face = run_face(*name);
-        for word in text.split_whitespace() {
-            let space = if x > 0 { " " } else { "" };
+        let parts = text.split_whitespace();
+        for (part, word) in parts.flat_map(|word| words(word).enumerate()) {
+            let space = if x > 0 && part == 0 { " " } else { "" };
             let piece = format!("{space}{word}");
             let mut w = face.width(&piece);
             let mut piece = piece;

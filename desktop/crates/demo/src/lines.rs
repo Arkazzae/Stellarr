@@ -53,6 +53,13 @@ impl Exact {
     }
 }
 
+/// The parts of `text` a line may end after, each with its spaces.
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
+    let mut start = 0;
+    let ends = breaks(text).chain((!text.is_empty()).then_some(text.len()));
+    ends.map(move |end| &text[std::mem::replace(&mut start, end)..end])
+}
+
 fn greedy(face: Face, text: &str, width: u32) -> Vec<&str> {
     face.wrap_strictly(text, width).collect()
 }
@@ -241,6 +248,15 @@ mod tests {
         let foot = "Nie masz konta? Na serwer Stellarr dołącza się z\u{a0}zaproszenia.";
         assert_eq!(face.width(foot), 380);
         assert_eq!([380, 381].map(|w| pretty(face, foot, w).len()), [2, 1]);
+    }
+    #[test]
+    fn words_are_what_a_line_may_end_after() {
+        let words = |text| words(text).collect::<Vec<_>>();
+        assert_eq!(
+            words("e-mail  lub 19:00–22:00 "),
+            ["e-", "mail  ", "lub ", "19:00–", "22:00 "]
+        );
+        assert_eq!((words(""), words("a")), (vec![], vec!["a"]));
     }
     #[test]
     fn boxes_end_where_the_next_begins() {

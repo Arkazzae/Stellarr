@@ -543,7 +543,7 @@ impl Flow {
         self.put(0, (12, 1800, self.y), words, face, DIM);
         let mut x = across(wide(face, &format!("{words} ")));
         let mut line = String::new();
-        for word in code.split_inclusive(' ') {
+        for word in crate::lines::words(code) {
             let long = mono::width(line.trim_end(), 12) + mono::width(word, 12);
             if !line.is_empty() && x + long as i32 + 12 > space as i32 {
                 self.codes.push((x, self.y, std::mem::take(&mut line)));
