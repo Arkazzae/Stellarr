@@ -171,6 +171,58 @@ struct Flow {
     across: bool,
 }
 
+/// How far under the top of its rectangle a tile starts, and how tall it is:
+/// the browser rounds what stands on a tile from these.
+#[derive(Clone, Copy)]
+pub(super) struct Stands {
+    from: f32,
+    tall: f32,
+}
+impl From<Rect> for Stands {
+    fn from(r: Rect) -> Self {
+        Self {
+            from: 0.,
+            tall: r.height as f32,
+        }
+    }
+}
+/// The face in the middle of a person's tile, which scales with it, and
+/// their name under it where the tile has room.
+struct Faced {
+    /// From the top of the tile's rectangle, as `name` is.
+    top: f32,
+    side: f32,
+    name: Option<f32>,
+}
+impl Stands {
+    /// `note` is told how many lines fit under the name, and says how many
+    /// stand there, if there is a note at all.
+    fn face(self, bare: bool, note: impl FnOnce(usize) -> Option<usize>) -> Faced {
+        let inner = if bare { self.tall } else { self.tall - 2. };
+        let side = (inner * 0.34).clamp(36., 104.);
+        let gap = (inner * 0.05).clamp(6., 14.);
+        let block = side + gap + 18.;
+        if block > self.tall {
+            return Faced {
+                top: self.from + (self.tall - side) / 2.,
+                side,
+                name: None,
+            };
+        }
+        // A long note moves the face up, as the web's rows give way.
+        let spare = self.tall - block - 2.;
+        let mut top = (self.tall - block) / 2.;
+        if let Some(lines) = note((spare / NOTE_ROW as f32).max(0.) as usize) {
+            top = top.min(spare - (lines as i32 * NOTE_ROW) as f32);
+        }
+        Faced {
+            top: self.from + top,
+            side,
+            name: Some(self.from + top + side + gap),
+        }
+    }
+}
+
 pub(super) struct StageLayout {
     pub area: Rect,
     /// The part of the room the tiles show and scroll in, the stage's
@@ -179,6 +231,8 @@ pub(super) struct StageLayout {
     /// Index in `tiles()` and rectangle, the focused tile first. The
     /// activity, while it waits in the strip, has the index `tiles().len()`.
     pub tiles: Vec<(usize, Rect)>,
+    /// Each of them before it was rounded to pixels.
+    pub stands: Vec<Stands>,
     pub focused: Option<usize>,
     pub focus: Option<Rect>,
     /// The activity's own part, while it has the stage.
@@ -507,6 +561,11 @@ impl ChatScene {
                 ((y + th).round() - y0).max(0.) as u32,
             )
         };
+        let stands = |&(_, [_, y, _, tall]): &(usize, [f32; 4])| Stands {
+            from: y - y.round(),
+            tall,
+        };
+        let stands = out.iter().map(stands).collect();
         let rects: Vec<_> = out.into_iter().map(|(i, r)| (i, place(r))).collect();
         let seen: Vec<_> = rects
             .iter()
@@ -525,6 +584,7 @@ impl ChatScene {
             focus: focused.and(rects.first().map(|t| t.1)),
             focused,
             tiles: rects,
+            stands,
             activity: activity.map(place),
             max_scroll,
             shown,
@@ -995,7 +1055,7 @@ impl ChatScene {
             if let Some(r) = layout.who {
                 self.paint_who(s, v, r, layout.area.width);
             }
-            for &(i, r) in &layout.tiles {
+            for (&(i, r), &stands) in layout.tiles.iter().zip(&layout.stands) {
                 // Tiles scrolled out of view cost nothing.
                 if r.intersection(layout.port).is_none() {
                     continue;
@@ -1021,7 +1081,7 @@ impl ChatScene {
                         };
                         self.paint_screen(s, v, t, r, look)
                     }
-                    Some(t) => self.paint_person(s, v, t, r, look),
+                    Some(t) => self.paint_person(s, v, t, (r, stands), look),
                 }
                 if self.shell.media_focus == Some(Tile(i)) {
                     // `.tile-hit`: the ring lies 3 px inside the tile.
@@ -1440,7 +1500,14 @@ impl ChatScene {
         s.border(r, 10, 1, self.appearance.tones.line_subtle);
     }
 
-    fn paint_person(&self, s: &mut Surface, v: &Controller, t: &Seat, r: Rect, look: Look) {
+    fn paint_person(
+        &self,
+        s: &mut Surface,
+        v: &Controller,
+        t: &Seat,
+        (r, stands): (Rect, Stands),
+        look: Look,
+    ) {
         let me = t.user == self.shell.me_id;
         let member = v.participants().iter().find(|m| m.user_id == t.user);
         let name = self.tile_name(v, t);
@@ -1460,7 +1527,6 @@ impl ChatScene {
         let note = self.tile_note(v, t);
         let frame = look == Look::Frame;
         s.rounded(r, radius, if frame { CANVAS } else { PANEL });
-        let h = within(r, bare).height as f32;
         // The mark of the activity they are inside, as the web's `.t-act`.
         let act = v
             .activity
@@ -1513,22 +1579,20 @@ impl ChatScene {
         } else {
             // The face scales with the tile, the name and the marks under it.
             // The browser rounds where each of them stands, not their sizes.
-            let (side, gap) = ((h * 0.34).clamp(36., 104.), (h * 0.05).clamp(6., 14.));
-            let block = side + gap + 18.;
-            let named = block <= r.height as f32;
-            let mut top = (r.height as f32 - if named { block } else { side }) / 2.;
             let mut lines = vec![];
-            if let Some(note) = note.as_ref().filter(|_| named) {
-                // A long note moves the face up, as the web's rows give way.
-                let spare = r.height as f32 - block - 2.;
-                let rows = (spare / NOTE_ROW as f32).max(0.) as usize;
+            let Faced {
+                top,
+                side,
+                name: row,
+            } = stands.face(bare, |rows| {
+                let note = note.as_ref()?;
                 lines = note_lines(note, r.width.saturating_sub(48), rows);
-                top = top.min(spare - (lines.len() as i32 * NOTE_ROW) as f32);
-            }
+                Some(lines.len())
+            });
             let x = r.x + ((r.width as f32 - side) / 2.).round() as i32;
             let y = r.y + top.round() as i32;
             self.paint_speaker(s, (x, y, side.round() as u32), &t.user, speaking);
-            if named {
+            if let Some(row) = row {
                 // `.t-name` without a picture: 13 px at 500, 12 in a strip.
                 let face = Face::new(if look == Look::Strip { 12 } else { 13 }, 500);
                 let text = fit_face(name, face, r.width.saturating_sub(16 + marks));
@@ -1536,7 +1600,7 @@ impl ChatScene {
                 // The web's row keeps a gap for the mark where there is none.
                 let kept = if muted { 0 } else { 3 };
                 let lx = r.x + (r.width as i32 - line as i32) / 2 - kept;
-                let ly = r.y + (top + side + gap).round() as i32;
+                let ly = r.y + row.round() as i32;
                 let color = if muted { BODY } else { INK };
                 let end = lx + face.width(&text) as i32;
                 label_face(s, lx, ly + 1, end, &text, face, color);
@@ -2114,6 +2178,20 @@ mod tests {
         let (first, second) = (l.tiles[0].1, l.tiles[1].1);
         assert_eq!((first.x, first.width, second.x), (336, 426, 774));
         assert!((149..=150).contains(&first.y), "{first:?}");
+        // And where the web's pictures of three and of five people have the
+        // faces: from where a tile stands, not from where it is rounded to.
+        for (more, tops, side) in [
+            (1, &[214, 214, 465][..], 81),
+            (3, &[123, 123, 345, 345, 567], 71),
+        ] {
+            let l = layout(&crowd(1280, 800, more, 0));
+            let faces = l.tiles.iter().zip(&l.stands).map(|((_, r), stands)| {
+                let face = stands.face(false, |_| None);
+                (r.y + face.top.round() as i32, face.side.round() as i32)
+            });
+            let web: Vec<_> = tops.iter().map(|top| (*top, side)).collect();
+            assert_eq!(faces.collect::<Vec<_>>(), web);
+        }
         // A phone: square tiles at their floor, one to a row.
         let l = layout(&crowd(320, 600, 13, 0));
         assert!(

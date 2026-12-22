@@ -153,6 +153,7 @@ impl ChatScene {
         StageLayout {
             area,
             port,
+            stands: out.iter().map(|t| t.1.into()).collect(),
             tiles: out,
             focused: middle,
             focus,
