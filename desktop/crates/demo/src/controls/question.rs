@@ -107,12 +107,17 @@ pub(crate) struct Asked {
     /// How much of the body is cut, and how far it is scrolled.
     over: i32,
     scroll: i32,
-    /// From the body's top, in hundredths of a pixel.
+    /// From the body's whole pixel, in hundredths of one.
+    title: i32,
     detail: i32,
     label: i32,
     hint: i32,
     about: Option<Rect>,
+    /// From that part's own whole pixel to its words.
+    words: i32,
     failed: i32,
+    /// How far under their whole pixel the answers begin, in 64ths.
+    rest: i32,
     round: u32,
 }
 
@@ -211,10 +216,11 @@ impl Question<'_> {
         }
         let about = self.about.map(|about| {
             let from = y + 1600;
-            let lead = if about.led() { 48 } else { 0 };
+            let (lead, least) = if about.led() { (48, 3600) } else { (0, 0) };
             let text = about.text(room.saturating_sub(26 + lead));
-            y = from + 2200 + text.max(if about.led() { 3600 } else { 0 });
-            (px(from), (px(y) - px(from)) as u32)
+            y = from + 2200 + text.max(least);
+            // Its text is centred beside the picture.
+            (from, y - from, text)
         });
         let label = y + 1600;
         let mut hint = 0;
@@ -230,63 +236,72 @@ impl Question<'_> {
                 Needs::Pick(_) if !phone => room.min(320),
                 _ => room,
             };
-            (
-                px(from),
-                wide,
-                (px(from + line.tall(screen)) - px(from)) as u32,
-            )
+            (from, wide, line.tall(screen))
         });
-        let whole = y.div_ceil(100);
+        // The card's middle is the window's to a fraction of a pixel, and
+        // everything on it takes the pixel nearest to its own place.
         let told = self.failed.map_or(0, |why| {
             let lines = SMALL.line_count(why, room.saturating_sub(24));
-            16 + (lines * SMALL_LINE).div_ceil(100)
+            1600 + lines * SMALL_LINE
         });
         let (alone, stacked) = (self.yes.is_empty(), w <= 560);
         let tall = if stacked { 46 } else { screen.button(40) };
         let both = tall + if stacked && !alone { tall + 8 } else { 0 };
-        let rest = top + under + told + 24 + both + end;
-        let shown = whole.min(h.saturating_sub(air + rest));
+        let rest = 100 * (top + under + 24 + both + end) + told;
+        let shown = y.min((100 * h).saturating_sub(100 * air + rest));
         let height = shown + rest;
         let left = (w - width) as i32 / 2;
         let above = if phone {
-            h.saturating_sub(12 + height) as i32
+            (100 * h).saturating_sub(1200 + height)
         } else {
-            (h.saturating_sub(height) / 2) as i32
+            (100 * h).saturating_sub(height) / 2
         };
         let x = left + side as i32;
-        let body = Rect::new(x, above + top as i32, room, shown);
-        let below = body.y + (shown + under) as i32;
-        let failed = below + 16;
-        let foot = below + (told + 24) as i32;
+        // From `from` to `tall` under it, on whole pixels.
+        let span = |x: i32, from: u32, width: u32, tall: u32| {
+            Rect::new(x, px(from), width, (px(from + tall) - px(from)) as u32)
+        };
+        let begins = above + 100 * top;
+        let body = span(x, begins, room, shown);
+        let below = begins + shown + 100 * under;
+        let foot = below + told + 2400;
+        let row = |x: i32, down: u32, width: u32| Rect::new(x, px(foot) + down as i32, width, tall);
         let (no, yes) = if alone {
-            (Rect::new(x, foot, room, tall), None)
+            (row(x, 0, room), None)
         } else if stacked {
             // The harmless one nearest the thumb.
-            let no = Rect::new(x, foot + tall as i32 + 8, room, tall);
-            (no, Some(Rect::new(x, foot, room, tall)))
+            (row(x, tall + 8, room), Some(row(x, 0, room)))
         } else {
             let half = room.saturating_sub(10) / 2;
-            let yes = Rect::new(x + (room - half) as i32, foot, half, tall);
-            (Rect::new(x, foot, half, tall), Some(yes))
+            let yes = row(x + (room - half) as i32, 0, half);
+            (row(x, 0, half), Some(yes))
         };
-        let about = about.map(|(y, tall)| Rect::new(x, body.y + y, room, tall));
         let led = self.about.is_some_and(|about| about.led());
+        // A place on the body, from the pixel that the body begins on.
+        let down = |y: u32| (begins + y) as i32 - 100 * body.y;
         let asked = Asked {
-            card: Rect::new(left, above, width, height),
+            card: span(left, above, width, height),
             body,
-            lead: about
-                .filter(|_| led)
-                .map(|r| Rect::new(r.x + 13, r.y + (r.height as i32 - 36) / 2, 36, 36)),
-            field: field.map(|(y, wide, tall)| Rect::new(x, body.y + y, wide, tall)),
+            lead: about.filter(|_| led).map(|(from, tall, _)| {
+                let from = begins + from + (tall - 3600) / 2;
+                Rect::new(x + 13, px(from), 36, 36)
+            }),
+            field: field.map(|(from, wide, tall)| span(x, begins + from, wide, tall)),
             no,
             yes,
-            over: (whole - shown) as i32,
+            over: (y - shown).div_ceil(100) as i32,
             scroll: 0,
-            detail: detail as i32,
-            label: label as i32,
-            hint: hint as i32,
-            about,
-            failed,
+            title: down(0),
+            detail: down(detail),
+            label: down(label),
+            hint: down(hint),
+            about: about.map(|(from, tall, _)| span(x, begins + from, room, tall)),
+            words: about.map_or(0, |(from, tall, text)| {
+                let from = begins + from;
+                (from + (tall - text) / 2) as i32 - 100 * px(from)
+            }),
+            failed: px(below + 1600),
+            rest: (foot as i32 - 100 * px(foot)) * 16 / 25,
             round: if phone { 18 } else { 16 },
         };
         // The field is the body's last part, and stays in sight.
@@ -586,7 +601,11 @@ impl Kit<'_> {
             let mut at = state(stop);
             at.off = q.stopped(stop);
             at.hot &= !q.busy;
-            (Button::new(look, label), at)
+            let button = Button {
+                rest: l.rest,
+                ..Button::new(look, label)
+            };
+            (button, at)
         };
         let (no, at) = button(Stop::No, Look::Plain, q.no);
         self.button(s, l.no, &no, at);
@@ -619,10 +638,10 @@ impl Kit<'_> {
                 face.draw(s, x, face.line_below(line, top, below), words, ink);
             }
         };
-        words(s, TITLE, TITLE_LINE, 0, q.title, INK);
+        words(s, TITLE, TITLE_LINE, l.title, q.title, INK);
         words(s, DETAIL, DETAIL_LINE, l.detail, q.detail, BODY);
         if let (Some(about), Some(r)) = (&q.about, l.about) {
-            self.subject(s, about, r);
+            self.subject(s, about, r, l.words);
             if let Some(r) = l.lead {
                 lead(s, r);
             }
@@ -645,15 +664,14 @@ impl Kit<'_> {
         }
         words(s, SMALL, SMALL_LINE, l.hint, line.hint, DIM);
     }
-    /// `.subject`.
-    fn subject(&self, s: &mut Surface, about: &Subject, r: Rect) {
+    /// `.subject`, whose words begin `from` hundredths of a pixel under the
+    /// top of `r`.
+    fn subject(&self, s: &mut Surface, about: &Subject, r: Rect, from: i32) {
         s.rounded(r, 10, FIELD);
         s.border(r, 10, 1, self.tones.line_subtle);
         let x = r.x + 13 + if about.led() { 48 } else { 0 };
         let end = r.x + r.width as i32 - 13;
         let room = (end - x).max(0) as u32;
-        // Its text is centred beside the picture.
-        let from = (100 * r.height as i32 - about.text(room) as i32) / 2;
         let cut =
             |s: &mut Surface, x: i32, (line, below): (u32, u32), text: &str, face: Face, ink| {
                 let words = crate::shell::ellipsize_face(text, face, (end - x).max(0) as u32);
@@ -760,7 +778,9 @@ mod tests {
             failed: failure,
             ..ASK
         };
-        assert_eq!(told.laid(WIDE).card.height, l.card.height + 16 + 19);
+        // 34.85 px more, half of them over the middle.
+        let high = told.laid(WIDE).card;
+        assert_eq!((high.y, end(high)), (300, 500));
         // Along the foot, the harmless answer nearest the thumb.
         let l = ASK.laid(Screen::of(420, 800));
         let yes = l.yes.unwrap();
@@ -775,6 +795,22 @@ mod tests {
         // A notice has one answer, as wide as the card.
         let l = Question { yes: "", ..ASK }.laid(WIDE);
         assert!(l.yes.is_none() && l.no.width == 390);
+    }
+
+    /// Chrome's places of the question before a server goes: the card is
+    /// 352.25 px tall, so it and what is on it begin between two pixels.
+    #[test]
+    fn a_card_between_two_pixels_puts_each_part_on_its_own() {
+        let mut ask = TYPED;
+        ask.title = "Usunąć ten serwer?";
+        ask.detail = "Kanały, wiadomości, pliki, role i zaproszenia znikną dla wszystkich i nie da się ich przywrócić.";
+        ask.field.as_mut().unwrap().hint = "";
+        let l = ask.laid(WIDE);
+        assert_eq!((l.card.y, end(l.card)), (224, 576));
+        let (about, field) = (l.about.unwrap(), l.field.unwrap());
+        assert_eq!((about.y, field.y, l.no.y), (338, 441, 511));
+        let l = ask.laid(Screen::of(420, 720));
+        assert_eq!((l.card.y, end(l.card), l.no.y), (301, 708, 645));
     }
 
     #[test]
