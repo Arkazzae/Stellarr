@@ -63,6 +63,7 @@
   addEventListener("focus", () => log("focus"));
   addEventListener("blur", () => log("blur"));
   const text = el("text");
+  text.addEventListener("focus", () => log("typing"));
   for (const type of ["keydown", "keyup"]) text.addEventListener(type, e => log(type, [e.key, e.code, e.keyCode]));
   text.addEventListener("input", () => log("input", text.value));
   for (const type of ["compositionstart", "compositionupdate", "compositionend"]) {

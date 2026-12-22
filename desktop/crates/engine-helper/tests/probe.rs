@@ -20,6 +20,11 @@ use stellarr_engine::{FromHelper, Open, ToHelper};
 use support::instance::{Instance, ORIGIN};
 use support::{APP_SANDBOX, Place, Run, native, place};
 
+/// The background of the page's `#pad`.
+const PAD: [u8; 3] = [0x33, 0x44, 0x55];
+/// How long anything the page does at once may take on a slow machine.
+const SOON: Duration = Duration::from_secs(10);
+
 /// Findings the probe logged, in order: `(what, json)`.
 fn findings(run: &Run) -> Vec<(String, String)> {
     run.said
@@ -56,6 +61,18 @@ fn expect(run: &mut Run, what: &str, patience: Duration) -> Option<String> {
         }
         run.idle(Duration::from_millis(50));
     }
+}
+
+/// Waits until `met` holds, looking again after everything that arrives.
+fn until(run: &mut Run, patience: Duration, met: impl Fn(&Run) -> bool) -> bool {
+    let end = Instant::now() + patience;
+    while !met(run) {
+        let Some(left) = end.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        run.wait(left.min(Duration::from_millis(50)), |_| true);
+    }
+    true
 }
 
 /// A press as the app sends it: down, the character, up. The character's
@@ -129,6 +146,20 @@ fn cursors(run: &Run) -> Vec<u32> {
             _ => None,
         })
         .collect()
+}
+
+/// The left channel of everything the page played.
+fn sounded(run: &Run) -> Vec<f32> {
+    let mut left = Vec::new();
+    for e in &run.said {
+        if let FromHelper::Audio {
+            channels, samples, ..
+        } = e
+        {
+            left.extend(samples.iter().copied().step_by((*channels).max(1) as usize));
+        }
+    }
+    left
 }
 
 #[test]
@@ -235,6 +266,10 @@ fn what_reaches_an_activity_through_the_engine() {
     }
     run.idle(Duration::from_millis(500));
     assert_eq!(run.calls("probe-bridge"), 0, "the frame reached the bridge");
+    assert!(
+        run.shows(PAD, Duration::from_secs(30)).is_some(),
+        "the page was not painted"
+    );
 
     // Pointer: moves over the pad, the cursor the page asks for.
     for (x, y) in [(500, 200), (520, 210), (540, 220)] {
@@ -256,7 +291,7 @@ fn what_reaches_an_activity_through_the_engine() {
     let moved = finding(&run, "pointermove");
     note("pointermove", format!("{moved:?}"));
     assert_eq!(moved.as_deref(), Some("[540,220]"));
-    run.idle(Duration::from_millis(200));
+    until(&mut run, SOON, |r| cursors(r).last() == Some(&1));
     note("cursor over pad", format!("{:?}", cursors(&run).last()));
     assert_eq!(cursors(&run).last(), Some(&1), "crosshair");
 
@@ -321,13 +356,17 @@ fn what_reaches_an_activity_through_the_engine() {
     run.idle(Duration::from_millis(200));
     note("cursor over input", format!("{:?}", cursors(&run).last()));
     run.click(100, 160);
-    run.idle(Duration::from_millis(200));
+    assert!(
+        expect(&mut run, "typing", SOON).is_some(),
+        "the click did not reach the text field"
+    );
     press(&run, 0x41, place::A, 'a', 0);
     press(&run, 0x5A, place::Z, 'ż', modifiers::ALT_GR);
     for c in ['ą', 'ę', 'ł', 'Ż'] {
         type_char(&run, c);
     }
-    run.idle(Duration::from_millis(500));
+    let holds = |text: &'static str| move |r: &Run| finding(r, "input").as_deref() == Some(text);
+    until(&mut run, SOON, holds("\"ażąęłŻ\""));
     note(
         "keydown",
         format!(
@@ -350,9 +389,12 @@ fn what_reaches_an_activity_through_the_engine() {
         text: "ź".into(),
         cursor: 1,
     });
-    run.idle(Duration::from_millis(300));
+    until(&mut run, SOON, |r| {
+        finding(r, "compositionupdate").as_deref() == Some("\"ź\"")
+    });
     run.send(ToHelper::Commit { text: "ź".into() });
-    run.idle(Duration::from_millis(500));
+    until(&mut run, SOON, |r| finding(r, "compositionend").is_some());
+    until(&mut run, SOON, holds("\"ażąęłŻź\""));
     let composed: Vec<String> = findings(&run)
         .into_iter()
         .filter(|(w, _)| w.starts_with("composition"))
@@ -377,23 +419,18 @@ fn what_reaches_an_activity_through_the_engine() {
 
     // Sound: a 440 Hz tone at half level, as PCM through the audio handler.
     run.click(110, 40);
-    run.idle(Duration::from_secs(2));
+    // A second and a half of it at 48 kHz.
+    until(&mut run, SOON, |r| sounded(r).len() >= 72_000);
     run.click(110, 40);
-    run.idle(Duration::from_millis(500));
+    until(&mut run, SOON, |r| {
+        finding(r, "tone").as_deref() == Some("\"stopped\"")
+    });
     note("tone", finding(&run, "tone").unwrap_or_default());
     let start = run.said.iter().find_map(|e| match e {
         FromHelper::AudioStart { rate, channels } => Some((*rate, *channels)),
         _ => None,
     });
-    let mut left: Vec<f32> = Vec::new();
-    for e in &run.said {
-        if let FromHelper::Audio {
-            channels, samples, ..
-        } = e
-        {
-            left.extend(samples.iter().copied().step_by((*channels).max(1) as usize));
-        }
-    }
+    let left = sounded(&run);
     let stopped = run.said.contains(&FromHelper::AudioStop);
     let rms = (left.iter().map(|s| s * s).sum::<f32>() / left.len().max(1) as f32).sqrt();
     // Frequency over the part that sounds, without the silence after it.
@@ -492,11 +529,14 @@ fn what_reaches_an_activity_through_the_engine() {
     run.click(110, 100);
     run.idle(Duration::from_secs(1));
     run.click(310, 100);
-    run.idle(Duration::from_millis(500));
+    expect(&mut run, "open", SOON);
     run.click(510, 100);
     run.idle(Duration::from_millis(500));
     run.click(710, 100);
     run.idle(Duration::from_secs(1));
+    for what in ["file", "microphone"] {
+        expect(&mut run, what, SOON);
+    }
     for what in ["download", "clipboard", "open", "nav", "file", "microphone"] {
         note(what, finding(&run, what).unwrap_or_default());
     }
@@ -693,11 +733,10 @@ fn what_reaches_an_activity_through_the_engine() {
     note("pointermove at scale 2", format!("{landed:?}"));
     let before = run.pixel(1220, 620);
     run.click(1220, 620);
-    let end = Instant::now() + Duration::from_secs(2);
-    while run.pixel(1220, 620) == before && Instant::now() < end {
-        run.idle(Duration::from_millis(20));
-    }
-    let changed = run.pixel(1220, 620) != before;
+    let changed = until(&mut run, SOON, |r| r.pixel(1220, 620) != before);
+    until(&mut run, SOON, |r| {
+        finding(r, "click").as_deref() == Some("[610,310,1]")
+    });
     note(
         "click at scale 2",
         format!(
