@@ -1035,6 +1035,10 @@ pub(crate) async fn plain_call(
 /// and are nowhere to be fetched from as they are.
 pub const SEALED: &str = "sealed:";
 
+/// A message or a file on its way was stopped, by hand or with the server
+/// it went over. No words tell so, as on the web.
+pub const STOPPED: &str = "stopped";
+
 /// The largest file of an encrypted message that opens as a picture.
 pub const PICTURE: u64 = crate::images::gallery::MAX_FILE as u64;
 

@@ -39,7 +39,7 @@ use stellarr_client::chat_ops::uploads::{Source, Waiting};
 use stellarr_client::encryption::{
     BACKUP_DELETED, BACKUP_MISSING, Backup, NO_KEPT_KEY, Report, Task, Verification,
 };
-use stellarr_client::social::{Conversation, Message, Op, Page, Secret, State, View};
+use stellarr_client::social::{Conversation, Message, Op, Page, STOPPED, Secret, State, View};
 use stellarr_ui::text::{centred, in_input};
 pub(crate) use talk::{Private, PrivateId};
 use view::label;
@@ -741,6 +741,7 @@ impl ChatScene {
         }
         if !self.social.open
             && matches!(view, View::List(_) | View::Error(_) | View::Invited(..))
+            && !matches!(view, View::Error(STOPPED))
             && self.shell.relation.take().is_some()
         {
             // A friendship change sent from the member menu, panel closed.
@@ -1123,8 +1124,8 @@ impl ChatScene {
                     Some(Security::Compare(code)) if code.is_empty() => {
                         web!("e2ee.safety.failed")
                     }
-                    // Its field says so.
-                    _ if unsent => "",
+                    // Its field says so, or it was stopped by hand.
+                    _ if unsent || msg == STOPPED => "",
                     _ => language::worker_message(msg),
                 };
                 if matches!(p.security, Some(Security::Replacement(..))) {
@@ -2784,11 +2785,11 @@ mod tests {
             scene.take_action(),
             Some(Action::Social(Op::CancelTransfer))
         );
-        scene.social_result(View::Error("Transfer przerwany."));
+        scene.social_result(View::Error(STOPPED));
         assert!(!scene.social.files.is_empty() && !scene.social.pending);
         assert_eq!(scene.social.field.body, "draft");
-        // Stopped by hand, it was not refused.
-        assert_eq!(scene.dm_told(), "");
+        // Stopped by hand, it was not refused, and no line says a word.
+        assert_eq!((scene.dm_told(), scene.social.notice), ("", ""));
     }
     #[test]
     fn backup_replacement_requires_acknowledgement_and_takes_the_password() {

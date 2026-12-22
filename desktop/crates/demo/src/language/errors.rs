@@ -49,7 +49,6 @@ messages! {
     ("Brak uprawnień lub wiadomość już nie istnieje.", "Permission denied or message gone.", "Keine Berechtigung oder Nachricht gelöscht."),
     ("Utracono połączenie. Transfer przerwany.", "Connection lost. Transfer interrupted.", "Verbindung verloren. Übertragung abgebrochen."),
     ("Brak dostępu do pliku.", "File access denied.", "Kein Dateizugriff."),
-    ("Transfer przerwany.", "Transfer interrupted.", "Übertragung abgebrochen."),
     ("Poczekaj na ponowne połączenie.", "Wait for reconnection.", "Warte auf erneute Verbindung."),
     ("Trwa już transfer pliku.", "File transfer already in progress.", "Dateiübertragung läuft bereits."),
     ("Brak dostępu do tej rozmowy.", "Chat access denied.", "Kein Zugriff auf diesen Chat."),

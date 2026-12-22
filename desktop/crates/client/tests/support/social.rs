@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use stellarr_client::chat_ops::uploads::{Source, Waiting};
 use stellarr_client::images::{Photo, PhotoResult, Want, Wants};
 use stellarr_client::media::{Clip, Input, Kind, Source as Opened};
-use stellarr_client::social::{Message as Private, Op, Page, View};
+use stellarr_client::social::{Message as Private, Op, Page, STOPPED, View};
 use stellarr_client::voice::clip;
 
 fn waiting(path: &std::path::Path) -> Waiting {
@@ -530,7 +530,7 @@ async fn exercise(encrypted: bool) {
         })));
         assert!(matches!(
             submit(Op::CancelTransfer).await,
-            View::Error("Transfer przerwany.")
+            View::Error(STOPPED)
         ));
         let reply = submit(Op::Sealed {
             files: vec![waiting(&path), waiting(&photo)],

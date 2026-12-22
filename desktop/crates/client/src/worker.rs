@@ -1548,7 +1548,7 @@ impl Chat<'_> {
                             }
                             if direct.take().is_some() {
                                 self.out
-                                    .emit(Event::Social(View::Error("Transfer przerwany.")))
+                                    .emit(Event::Social(View::Error(social::STOPPED)))
                                     .await;
                             }
                             return Ok(Some(data));
@@ -1606,7 +1606,7 @@ impl Chat<'_> {
                 Some(Command::Social(social::Op::CancelTransfer)) => {
                     if self.held.cancel() || direct.take().is_some() {
                         self.out
-                            .emit(Event::Social(View::Error("Transfer przerwany.")))
+                            .emit(Event::Social(View::Error(social::STOPPED)))
                             .await;
                     }
                 }
