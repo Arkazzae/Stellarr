@@ -6,7 +6,10 @@
 #   bash packaging/macos/check.sh [image]
 #
 # Run from desktop/ on a Mac with Apple silicon that may be thrown away, as CI
-# does: the app starts for a moment, with its smoke test.
+# does: the app starts for a moment, with its smoke test. When that fails,
+# target/failed-start holds what there is to read of it: the app's own words,
+# where it hung, macOS's crash report and, from a runner, the screen and the
+# app's log.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 image=${1:-target/dist/Stellarr-arm64.dmg}
@@ -96,6 +99,43 @@ if [[ -f $contents/MacOS/ffmpeg ]]; then
     bash packaging/ffmpeg.sh check "$contents/MacOS/ffmpeg"
     ok 'the FFmpeg in the app does what the app needs of it'
 fi
-"$contents/MacOS/stellarr-desktop" --smoke-test | tee "$tmp/smoke.txt"
-grep -q '^smoke-test OK' "$tmp/smoke.txt" || fail 'the smoke test presents no frames'
+
+left=$PWD/target/failed-start
+rm -rf "$left"
+mkdir -p "$left"
+touch "$tmp/began"
+"$contents/MacOS/stellarr-desktop" --smoke-test > "$left/output.txt" 2>&1 &
+run=$!
+# The app gives up by itself after a minute without frames, unless it is stuck.
+for second in {1..90}; do
+    kill -0 "$run" 2>/dev/null || break
+    # A good start is over by then.
+    if (( second == 10 )) && [[ -n ${GITHUB_ACTIONS:-} ]]; then
+        screencapture -x "$left/screen.png" || true
+    fi
+    sleep 1
+done
+if kill -0 "$run" 2>/dev/null; then
+    echo 'The app is stuck; stopped after 90 seconds.' | tee -a "$left/output.txt"
+    sample "$run" 3 -file "$left/stuck.txt" > /dev/null 2>&1 || true
+    kill -9 "$run" || true
+fi
+status=0
+wait "$run" || status=$?
+cat "$left/output.txt"
+if (( status != 0 )) || ! grep -q '^smoke-test OK' "$left/output.txt"; then
+    # macOS writes the report of a crash a moment after it.
+    for _ in {1..20}; do
+        (( status > 128 && status != 137 )) || break
+        find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -name 'stellarr-desktop*' \
+            -newer "$tmp/began" -exec cp {} "$left/" \; 2>/dev/null || true
+        [[ -z $(find "$left" -name 'stellarr-desktop*') ]] || break
+        sleep 1
+    done
+    if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+        cp "$HOME/Library/Logs/stellarr/stellarr.log" "$left/" 2>/dev/null || true
+    fi
+    fail "the smoke test ended with status $status and is no good start; see target/failed-start"
+fi
+rm -rf "$left"
 ok 'the smoke test passes from the mounted image'
