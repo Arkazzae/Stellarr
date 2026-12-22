@@ -1695,7 +1695,9 @@ impl ChatScene {
             let pw = face.width(text) + 21 + 2 * pad;
             // Alone in the middle, or 10 px under a mark of 22.
             let middle = r.y as f32 + r.height as f32 / 2.;
-            let top = (middle - if small { 14. } else { 2. }).round() as i32;
+            let from = middle - if small { 14. } else { 2. };
+            let top = from.round() as i32;
+            let mark = (from + (ph - 13) as f32 / 2.).round() as i32 - top;
             let pill = Rect::new(x - pw as i32 / 2, top, pw, ph as u32);
             if !small && r.height >= 96 {
                 icon(s, "screencast", x - 11, pill.y - 32, 22, DIM);
@@ -1707,7 +1709,7 @@ impl ChatScene {
                 let pill = standing(s, &t.user, look.down, (pill, 3, 10), edge);
                 s.rounded(pill, 10, fill);
                 let left = pill.x + pad as i32;
-                icon(s, "play", left, pill.y + (ph - 13) / 2, 13, ON_BRAND);
+                icon(s, "play", left, pill.y + mark, 13, ON_BRAND);
                 let ty = pill.y + centred_in(size, 140 * size, ph as u32);
                 label_face(s, left + 21, ty, pill.x + pw as i32, text, face, ON_BRAND);
             } else {
