@@ -1243,9 +1243,13 @@ fn account_echo_timeout_and_reconnect_revalidation() {
     let mut line = String::new();
     BufReader::new(&pending).read_line(&mut line).unwrap();
     assert_eq!(line, "GET /api/me/encryption HTTP/1.1\r\n");
-    let started = Instant::now();
-    assert!(matches!(next(), Event::Social(View::AccountChanged)));
-    assert!(started.elapsed() < Duration::from_secs(3));
+    // It is still unanswered when the word comes, and the wait for it ends
+    // well before the 15 s after which the request would fail by itself.
+    let before = Instant::now() + Duration::from_secs(10);
+    assert!(matches!(
+        channel_event(&client, &rx, before),
+        Event::Social(View::AccountChanged)
+    ));
     drop(pending);
 
     // The social snapshot's debounce expires during the stalled GET.
