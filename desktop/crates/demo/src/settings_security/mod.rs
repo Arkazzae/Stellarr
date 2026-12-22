@@ -774,6 +774,8 @@ impl ChatScene {
     pub(crate) fn paint_security_step(&self, s: &mut Surface) {
         let a = &self.account;
         if let Some((d, list)) = self.step_pieces().as_ref() {
+            let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
+            s.backdrop(window, 0, crate::dialog::FAR);
             s.fill(
                 Rect::new(0, 0, self.geometry.w, self.geometry.h),
                 self.appearance.tones.scrim_strong,

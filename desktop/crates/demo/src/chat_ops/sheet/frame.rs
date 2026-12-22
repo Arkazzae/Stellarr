@@ -1142,7 +1142,9 @@ impl ChatScene {
             return;
         }
         if scope.dialog() {
-            s.fill(Rect::new(0, 0, s.width(), s.height()), scrim);
+            let window = Rect::new(0, 0, s.width(), s.height());
+            s.backdrop(window, 0, crate::dialog::FAR);
+            s.fill(window, scrim);
             return self.draw_server_sheet(s);
         }
         let id = std::mem::discriminant(scope);

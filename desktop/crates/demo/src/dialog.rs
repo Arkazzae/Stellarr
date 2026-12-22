@@ -3,11 +3,25 @@
 //! closed one goes the same way back before it is gone.
 use std::hash::Hash;
 use stellarr_ui::motion::{BASE, Calm, Keyframes, Pose, SLOW, STANDARD, Timing};
-use stellarr_ui::paint::{Color, Rect, Surface};
+use stellarr_ui::paint::{Backdrop, Color, Rect, Surface};
+
+/// `backdrop-filter` of the settings, `.act-modal` and the new server.
+pub(crate) const FAR: Backdrop = Backdrop {
+    blur: 12.,
+    saturate: 0.9,
+};
+/// The same of `ConfirmDialog.module.css`.
+pub(crate) const NEAR: Backdrop = Backdrop {
+    blur: 8.,
+    saturate: 0.9,
+};
 
 /// The transitions of one of the web's dialog wrappers.
 #[derive(Clone, Copy)]
 pub(crate) struct Entrance {
+    /// `backdrop-filter` of the wrapper: it fades with the scrim, which
+    /// lies on it.
+    behind: Option<Backdrop>,
     /// `opacity` of the wrapper, scrim and card together.
     scrim: Timing,
     /// `opacity` of the card, where it has one of its own.
@@ -43,6 +57,7 @@ impl Entrance {
 
 /// `ConfirmDialog.module.css`: questions, and the panes' small forms.
 pub(crate) const QUESTION: Entrance = Entrance {
+    behind: Some(NEAR),
     scrim: BASE,
     fade: Some(BASE),
     rise: SLOW,
@@ -53,15 +68,18 @@ pub(crate) const QUESTION: Entrance = Entrance {
 /// `.act-modal`: invite, find servers, client download, new channel and
 /// category, encryption, the security steps and the activity picker.
 pub(crate) const SHORT: Entrance = Entrance {
+    behind: Some(FAR),
     scrim: SLOW,
     fade: Some(BASE),
     rise: SLOW,
     closed: (10., 0.98),
     exit: 200,
 };
-/// The sheets of a poll, an event and what is scheduled. They name an exit
-/// on the web, but their screens draw them only while they are open.
+/// The sheets of a poll, an event and what is scheduled, which only darken.
+/// They name an exit on the web, but their screens draw them only while they
+/// are open.
 pub(crate) const SHEET: Entrance = Entrance {
+    behind: None,
     scrim: BASE,
     fade: None,
     rise: SLOW,
@@ -71,6 +89,7 @@ pub(crate) const SHEET: Entrance = Entrance {
 .still();
 /// `ServerCreateModal`, which closes at once.
 pub(crate) const CREATE: Entrance = Entrance {
+    behind: Some(FAR),
     scrim: SLOW,
     fade: None,
     rise: SLOW,
@@ -108,6 +127,9 @@ pub(crate) fn show<T>(
         .scaled(1. - (1. - scale) * away);
     let window = Rect::new(0, 0, s.width(), s.height());
     s.group(Pose::faded(whole), window, |s| {
+        if let Some(behind) = how.behind {
+            s.backdrop(window, 0, behind);
+        }
         s.fill(window, scrim);
         s.group(pose, card, |s| {
             s.again("dialog", name, open, |s| {
@@ -153,6 +175,7 @@ pub(crate) fn settings(
     let whole = s.play("settings", id, &VIEW_IN);
     let card = s.play("settings sheet", id, &ACT_IN);
     s.group(whole, window, |s| {
+        s.backdrop(window, 0, FAR);
         s.fill(window, scrim);
         if card == Pose::REST {
             paint(s)
@@ -168,6 +191,7 @@ mod tests {
     use stellarr_ui::motion::{Reduce, STANDARD};
 
     const CARD: Rect = Rect::new(20, 20, 60, 40);
+    const SCRIM: Color = Color::rgba(0, 0, 0, 150);
 
     /// The opacity of the card's group and of the scrim's in a frame at
     /// `now`, whether the card is drawn, and when the window needs its next
@@ -182,9 +206,8 @@ mod tests {
         s.frame(now, reduce);
         s.reset();
         let red = Color::rgb(255, 0, 0);
-        let scrim = Color::rgba(0, 0, 0, 150);
         let card = open.then_some((CARD, red));
-        show(s, "test", how, scrim, card, |s, red| s.fill(CARD, red));
+        show(s, "test", how, SCRIM, card, |s, red| s.fill(CARD, red));
         let groups = s.layers().iter().map(|l| l.opacity).collect();
         let card = s.commands().iter().any(|c| c.color == red);
         (groups, card, s.next_frame())
@@ -208,6 +231,56 @@ mod tests {
         assert_eq!(at(2070, false), (vec![1. - half; 2], true, Some(2070)));
         assert_eq!(at(2140, false), (vec![], false, Some(2140)));
         assert_eq!(at(2200, false), (vec![], false, None));
+    }
+
+    /// How strong each blur of what lies behind is, how much of it shows
+    /// and what it reads, once it is sure to lie under the scrim.
+    fn blurs(s: &Surface) -> Vec<(f32, f32, Rect)> {
+        let scrim = s.commands().iter().position(|c| c.color == SCRIM);
+        let blurs = s.backdrops().iter().map(|b| {
+            assert!(Some(b.command) < scrim);
+            let shows = b.within.map_or(1., |w| s.layers()[w].opacity);
+            (b.sigma, shows, b.region)
+        });
+        blurs.collect()
+    }
+
+    #[test]
+    fn what_lies_behind_blurs_with_the_scrim() {
+        const WINDOW: Rect = Rect::new(0, 0, 150, 120);
+        let mut s = Surface::scaled_recorder(100, 80, 1.5, 8192);
+        let mut at = |how: &Entrance, now, reduce, open| {
+            frame(&mut s, how, now, reduce, open);
+            blurs(&s)
+        };
+        let half = STANDARD.at(0.5);
+        let mut question = |now, open| at(&QUESTION, now, Reduce::Off, open);
+        assert_eq!(question(0, true), vec![]);
+        assert_eq!(question(70, true), vec![(12., half, WINDOW)]);
+        assert_eq!(question(300, true), vec![(12., 1., WINDOW)]);
+        question(400, false);
+        assert_eq!(question(470, false), vec![(12., 1. - half, WINDOW)]);
+        assert_eq!(question(700, false), vec![]);
+        // With less motion it is there at once, as strong.
+        for (now, how) in [(1000, SHORT), (2000, CREATE)] {
+            let mut still = |now, open| at(&how, now, Reduce::Setting, open);
+            assert_eq!(still(now, true), vec![(18., 1., WINDOW)]);
+            assert_eq!(still(now + 10, false), vec![]);
+        }
+        assert_eq!(at(&SHEET, 3000, Reduce::Setting, true), vec![]);
+        // The settings move in with their blur: the strip above them stays
+        // sharp until they are there.
+        let mut at = |now| {
+            s.frame(now, Reduce::Off);
+            s.reset();
+            settings(&mut s, 0, SCRIM, || CARD, |_| ());
+            blurs(&s)
+        };
+        assert_eq!(at(4000), vec![]);
+        let down = (6. * (1. - half) * 1.5 + 0.5) as i32;
+        let below = Rect::new(0, down, 150, 120 - down as u32);
+        assert_eq!(at(4070), vec![(18., half, below)]);
+        assert_eq!(at(4200), vec![(18., 1., WINDOW)]);
     }
 
     #[test]
@@ -248,12 +321,11 @@ mod tests {
     #[test]
     fn settings_come_in_with_their_scrim() {
         let mut s = Surface::recorder(100, 80);
-        let scrim = Color::rgba(0, 0, 0, 150);
         let mut at = |now, id: u8| {
             s.frame(now, Reduce::Off);
             s.reset();
             let red = Color::rgb(255, 0, 0);
-            settings(&mut s, id, scrim, || CARD, |s| s.fill(CARD, red));
+            settings(&mut s, id, SCRIM, || CARD, |s| s.fill(CARD, red));
             let groups: Vec<f32> = s.layers().iter().map(|l| l.opacity).collect();
             (groups, s.next_frame())
         };
