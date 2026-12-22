@@ -727,7 +727,8 @@ impl ChatScene {
         if hand.code.is_some() {
             return self.paint_code_field(s, r, draft, hand, hint, focused);
         }
-        let command = focused && draft.selection().is_empty() && self.typed_command(draft);
+        // Also under a card that has the keys.
+        let command = draft.selection().is_empty() && self.typed_command(draft);
         let (hand, ink) = if command {
             (hand.strong(), LILAC)
         } else {

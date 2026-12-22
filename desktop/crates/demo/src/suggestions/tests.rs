@@ -564,6 +564,15 @@ fn a_bots_name_beside_its_command_opens_its_card() {
     let (_, name) = c.hinted_bot().expect("the hint has room");
     press(&mut c, name);
     assert_eq!(asked_about(&mut c).as_deref(), Some("a-chmurka"));
+    // Its word keeps the accent while the card has the keys.
+    let mut s = Surface::recorder(1600, 700);
+    c.paint_composer(&mut s, &c.controls());
+    let field = c.geometry.text;
+    let inks = |ink| {
+        let mut all = s.commands().iter();
+        all.any(|d| d.color == ink && field.contains(d.rect.x, d.rect.y))
+    };
+    assert!(c.keys_over_field() && inks(LILAC) && !inks(INK));
     // The name it hangs off closes it, and asks for nothing.
     press(&mut c, name);
     assert!(c.shell.card.is_none() && c.take_action().is_none());
