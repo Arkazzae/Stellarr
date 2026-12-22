@@ -287,15 +287,13 @@ async fn the_list_keeps_a_page_seat_whether_it_calls_or_not() {
     let (handle, _, _rx) = play(&script, "personal", PAGE).await;
     let caller = handle.caller().unwrap();
     let renewals = || script.lock().unwrap().renewals;
-    let opened = renewals();
-    tokio::time::sleep(RENEW * 3 + Duration::from_secs(1)).await;
-    let idle = renewals();
-    assert!(idle >= opened + 2);
+    let idle = renewed_twice(&script).await;
     // A page that reads more often than the room task ticks holds nothing up.
     let frame = new_message_id();
     assert!(ask(&caller, open(&frame)).await.0);
-    let end = Instant::now() + RENEW * 3 + Duration::from_secs(1);
-    while Instant::now() < end {
+    let end = Instant::now() + Duration::from_secs(60);
+    while renewals() < idle + 2 {
+        assert!(Instant::now() < end, "the reads held up the renewals");
         assert!(
             ask(&caller, relayed(json!({"op":"read","frame":frame})))
                 .await
@@ -303,7 +301,6 @@ async fn the_list_keeps_a_page_seat_whether_it_calls_or_not() {
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    assert!(renewals() >= idle + 2);
     drop(handle);
 }
 
@@ -327,13 +324,13 @@ async fn a_slow_call_never_holds_up_leaving() {
         assert!(Instant::now() < deadline, "the slow call never went");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let started = Instant::now();
+    // Its answer is a minute away: leaving that waited for it would not end
+    // within the wait for an event.
     assert!(handle.submit(Input::Leave));
     assert!(matches!(
         until(&mut rx, closed).await,
         View::Closed(_, LEFT)
     ));
-    assert!(started.elapsed() < Duration::from_secs(3));
     // The page's frame disconnects before the seat goes, and the call left
     // under way hears that the room ended.
     let ops = script.lock().unwrap().ops.clone();

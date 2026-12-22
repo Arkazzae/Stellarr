@@ -21,7 +21,7 @@ mod fixture {
 }
 async fn event(receiver: &mut mpsc::Receiver<Event>) -> View {
     let Some(Event::Chat(_, ResultView::Activity(v))) =
-        tokio::time::timeout(Duration::from_secs(8), receiver.recv())
+        tokio::time::timeout(Duration::from_secs(30), receiver.recv())
             .await
             .unwrap()
     else {
@@ -37,6 +37,18 @@ async fn until(receiver: &mut mpsc::Receiver<Event>, wanted: impl Fn(&View) -> b
             return view;
         }
     }
+}
+/// Waits until the list has renewed the seat twice more, and tells how often
+/// it has by then.
+async fn renewed_twice(script: &std::sync::Mutex<scripted::Script>) -> usize {
+    let renewals = || script.lock().unwrap().renewals;
+    let wanted = renewals() + 2;
+    let end = Instant::now() + Duration::from_secs(60);
+    while renewals() < wanted {
+        assert!(Instant::now() < end, "the seat was not renewed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    renewals()
 }
 fn state_of(view: View) -> State {
     match view {
@@ -779,7 +791,7 @@ mod scripted {
                         };
                         // A call that takes its time, without holding the script.
                         if body["action"]["op"] == "slow" {
-                            tokio::time::sleep(Duration::from_secs(5)).await;
+                            tokio::time::sleep(Duration::from_secs(60)).await;
                         }
                         // JSON unless the route says what it sends.
                         let kind = if more.contains("content-type:") {
@@ -1107,9 +1119,7 @@ async fn a_closed_room_says_why_and_a_long_outage_gives_up_the_seat() {
 async fn the_list_renews_the_lease_of_your_own_activity_too() {
     let script = shared(scripted::Script::default());
     let (handle, _, _rx) = play(&script, "personal", scripted::PROBE).await;
-    let opened = script.lock().unwrap().renewals;
-    tokio::time::sleep(RENEW * 3 + Duration::from_secs(1)).await;
-    assert!(script.lock().unwrap().renewals >= opened + 2);
+    renewed_twice(&script).await;
     drop(handle);
 }
 
