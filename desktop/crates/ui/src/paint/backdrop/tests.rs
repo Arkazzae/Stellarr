@@ -158,6 +158,36 @@ fn half_way_in_the_blurred_picture_is_half_of_what_shows() {
 }
 
 #[test]
+fn a_dialog_comes_and_goes_without_a_jump() {
+    for scale in [1., 1.5] {
+        let drawn = |pose: Option<Pose>| {
+            let mut s = Surface::scaled(WINDOW.width, WINDOW.height, scale);
+            room(&mut s);
+            if let Some(pose) = pose {
+                s.group(pose, WINDOW, |s| {
+                    s.backdrop(WINDOW, 0, SHEET);
+                    s.fill(WINDOW, SCRIM);
+                    s.fill(Rect::new(80, 60, 60, 80), Color::rgb(0, 160, 0));
+                });
+            }
+            s
+        };
+        let apart = |a: &Surface, b: &Surface| {
+            let pixels = a.pixels().iter().zip(b.pixels());
+            pixels.map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+        };
+        let (none, open) = (drawn(None), drawn(Some(Pose::REST)));
+        // The last frame of the way in lies in a group, the next one does
+        // not; and the last of the way out is followed by none at all.
+        assert!(apart(&drawn(Some(Pose::faded(0.998))), &open) <= 1);
+        assert!(apart(&drawn(Some(Pose::faded(0.002))), &none) <= 1);
+        // One that also moves is a hundredth of a pixel from its place.
+        let near = Pose::faded(0.998).moved(0., 0.012);
+        assert!(apart(&drawn(Some(near)), &open) <= 4);
+    }
+}
+
+#[test]
 fn a_box_reads_what_is_behind_it_and_nothing_around() {
     let mut s = Surface::new(200, 100);
     s.clear(Color::rgb(255, 255, 255));
