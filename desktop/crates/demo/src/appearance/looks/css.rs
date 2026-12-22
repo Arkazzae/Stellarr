@@ -483,7 +483,7 @@ impl ChatScene {
                 if from < to {
                     s.fill(Rect::new(from, y + 18, (to - from) as u32, 1), BODY);
                 }
-                if writing && i == row {
+                if writing && i == row && self.caret_lit(s) {
                     s.fill(Rect::new(across(editor.words.caret), y + 2, 1, 18), INK);
                 }
             }

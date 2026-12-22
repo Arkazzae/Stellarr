@@ -186,7 +186,7 @@ impl ChatScene {
                 band(s, face, words, p.query.selection(), at);
             }
             face.draw(s, at.0, at.1, words, INK);
-            if typing {
+            if typing && self.caret_lit(s) {
                 s.fill(line.caret, INK)
             }
         });

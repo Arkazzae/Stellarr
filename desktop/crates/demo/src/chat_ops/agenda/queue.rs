@@ -959,7 +959,8 @@ impl ChatScene {
             self.kit(Place::Room, ROOM).ring(s, r, 10);
         }
         let ime = if focused { self.preedit.as_str() } else { "" };
-        Area::new(d, ime, edit_words(r), EDIT_LINE).paint(s, focused);
+        let lit = focused && self.caret_lit(s);
+        Area::new(d, ime, edit_words(r), EDIT_LINE).paint(s, focused, lit);
     }
     /// Sends a change to a row as it was seen.
     fn queue_change(&mut self, i: usize, change: Change) {

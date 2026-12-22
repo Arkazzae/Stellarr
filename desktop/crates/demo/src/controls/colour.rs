@@ -384,15 +384,25 @@ impl Kit<'_> {
             self.ring(s, grown(r, 2), r.width / 2 + 2);
         }
     }
-    /// The open card.
-    pub fn colours(&self, s: &mut Surface, colour: &Colour, at: &Anchor, keyed: bool) {
+    /// The open card. `lit` says whether a caret shows just now.
+    pub fn colours(
+        &self,
+        s: &mut Surface,
+        colour: &Colour,
+        at: &Anchor,
+        keyed: bool,
+        lit: impl FnOnce(&mut Surface) -> bool,
+    ) {
         let laid = at.laid();
         let up = laid.card.y < at.field.y;
         let frames = if up { &FROM_BELOW } else { &FROM_ABOVE };
         let pose = s.play("colour card", s.spot(laid.card), frames);
-        s.group(pose, laid.card, |s| self.card(s, colour, &laid, keyed));
+        s.group(pose, laid.card, |s| {
+            let lit = colour.on == Part::Code && lit(s);
+            self.card(s, colour, &laid, keyed, lit)
+        });
     }
-    fn card(&self, s: &mut Surface, colour: &Colour, laid: &Laid, keyed: bool) {
+    fn card(&self, s: &mut Surface, colour: &Colour, laid: &Laid, keyed: bool, lit: bool) {
         s.shadow(laid.card, 10, 4, 14, self.tones.elev_pop);
         s.rounded(laid.card, 10, PANEL);
         s.border(laid.card, 10, 1, self.tones.line_subtle);
@@ -421,7 +431,7 @@ impl Kit<'_> {
         let (x, y) = (laid.code.x + 14, laid.code.y + in_input(14, CODE));
         s.with_clip(laid.code, |s| {
             face.draw(s, x, y, &colour.code.body, INK);
-            if typing {
+            if lit {
                 let at = face.caret_x(&colour.code.body, colour.code.caret);
                 s.fill(Rect::new(x + at as i32, y - 1, 1, 20), INK);
             }

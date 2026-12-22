@@ -277,7 +277,7 @@ impl ChatScene {
     pub(super) fn draw_role_colour(&self, s: &mut Surface, f: &Frame) {
         if let (Some(at), Some(colour)) = (self.role_colour_at(f), &self.sheet.colour) {
             let kit = self.kit(Place::Sheet, CARD);
-            kit.colours(s, colour, &at, self.keyed(true));
+            kit.colours(s, colour, &at, self.keyed(true), |s| self.caret_lit(s));
         }
     }
 }

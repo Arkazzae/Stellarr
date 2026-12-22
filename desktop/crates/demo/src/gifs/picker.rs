@@ -682,7 +682,7 @@ impl ChatScene {
             if p.query.body.is_empty() && p.preedit.is_empty() {
                 let hint = access::search_name(provider);
                 face.draw(s, input.x, y, &hint, DIM);
-                if typing {
+                if typing && self.caret_lit(s) {
                     s.fill(Rect::new(input.x, y, 1, high), INK)
                 }
                 return;
@@ -699,7 +699,7 @@ impl ChatScene {
                 s.fill(Rect::new(x + a as i32, y, b.saturating_sub(a), high), BRAND)
             }
             face.draw(s, x, y, &format!("{before}{}{after}", p.preedit), INK);
-            if typing {
+            if typing && self.caret_lit(s) {
                 s.fill(Rect::new(x + stands, y, 1, high), INK)
             }
         });

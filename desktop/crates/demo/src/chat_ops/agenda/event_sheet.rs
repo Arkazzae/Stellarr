@@ -842,7 +842,9 @@ impl ChatScene {
                         refused: false,
                     };
                     self.paint_well(s, r, well);
-                    Area::new(&sheet.about, ime, about_words(r), AREA_LINE).paint(s, focused);
+                    let blink = focused && self.caret_lit(s);
+                    let about = Area::new(&sheet.about, ime, about_words(r), AREA_LINE);
+                    about.paint(s, focused, blink);
                 }
                 Field::Kind(voice) => {
                     let on = sheet.voice == voice;

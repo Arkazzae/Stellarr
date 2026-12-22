@@ -971,7 +971,7 @@ impl ChatScene {
         let y = at.y + in_input(13, at.height);
         s.with_clip(at, |s| {
             let caret = |s: &mut Surface, x: i32| {
-                if typing {
+                if typing && self.caret_lit(s) {
                     s.fill(Rect::new(x, y, 1, 17), INK)
                 }
             };

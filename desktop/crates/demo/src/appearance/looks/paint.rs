@@ -383,7 +383,7 @@ impl ChatScene {
                 let under = bar + tall as i32 - 2;
                 s.fill(Rect::new(from, under, (to - from) as u32, 1), ink);
             }
-            if writing && chosen.is_empty() {
+            if writing && chosen.is_empty() && self.caret_lit(s) {
                 s.fill(Rect::new(across(words.caret), bar, 1, tall), INK);
             }
         });
@@ -418,7 +418,9 @@ impl ChatScene {
                 window,
                 pointer: self.pointer,
             };
-            return kit.colours(s, &picker.colour, &at, self.keyed(true));
+            return kit.colours(s, &picker.colour, &at, self.keyed(true), |s| {
+                self.caret_lit(s)
+            });
         }
         let covered = a.pressed.is_some()
             || a.looks.held.is_some()

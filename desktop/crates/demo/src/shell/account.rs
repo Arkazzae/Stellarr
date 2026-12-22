@@ -1260,7 +1260,7 @@ impl ChatScene {
             mark(&w.composing, y + line - 2, 1, INK);
             w.face.draw(s, l.words.x, y + drop, text, INK);
         }
-        if focused {
+        if focused && self.caret_lit(s) {
             let row = w.at(w.caret);
             // A caret is as tall as the font, on the middle of its line.
             let tall = size + (26 * size + 50) / 100;

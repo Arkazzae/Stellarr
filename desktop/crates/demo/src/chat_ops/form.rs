@@ -38,7 +38,15 @@ impl Tools {
         self.error.clear();
         true
     }
-    pub(super) fn field(&self, s: &mut Surface, r: Rect, index: usize, name: &str, active: bool) {
+    /// One field: whether it has the keys, and whether its caret shows now.
+    pub(super) fn field(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        index: usize,
+        name: &str,
+        (active, lit): (bool, bool),
+    ) {
         let Some(f) = self.form.fields.get(index) else {
             return;
         };
@@ -72,7 +80,7 @@ impl Tools {
                 s.fill(Rect::new(x, r.y + 9, w, 19), BRAND)
             }
             draw(s, start, r.y + 9, body, 15, INK);
-            if active {
+            if lit {
                 s.fill(Rect::new(start + caret as i32, r.y + 9, 1, 19), LILAC)
             }
         });

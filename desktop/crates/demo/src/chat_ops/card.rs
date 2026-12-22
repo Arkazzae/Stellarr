@@ -424,7 +424,8 @@ impl<H> Entry<H> {
             self.on_line(&lines, to, x)
         })
     }
-    fn paint(&self, s: &mut Surface, r: Rect, on: bool) {
+    /// `lit` is whether its caret shows just now.
+    fn paint(&self, s: &mut Surface, r: Rect, on: bool, lit: bool) {
         s.with_clip(r, |s| {
             if self.body.is_empty() {
                 let face = self.hint_face;
@@ -433,7 +434,7 @@ impl<H> Entry<H> {
                     None => self.row(face, r),
                 };
                 face.draw(s, r.x, y, &self.shown(&self.hint), DIM);
-                if on {
+                if lit {
                     s.fill(Rect::new(r.x, y - 1, 1, face.size() + 6), INK);
                 }
                 return;
@@ -441,7 +442,7 @@ impl<H> Entry<H> {
             let Some(area) = self.area else {
                 let y = self.row(self.face, r);
                 let left = r.x - self.pushed(on, r.width);
-                return self.paint_line(s, (left, y), 0..self.body.len(), on, on);
+                return self.paint_line(s, (left, y), 0..self.body.len(), on, lit);
             };
             let (lines, most) = self.laid(r, area);
             let caret = self.caret_line(&lines);
@@ -449,7 +450,7 @@ impl<H> Entry<H> {
             for (i, line) in lines.into_iter().enumerate() {
                 let y = top + area.line(self.face, i);
                 if y < r.y + r.height as i32 && y + area.pitch as i32 / 100 > r.y {
-                    self.paint_line(s, (r.x, y), line, on, on && i == caret);
+                    self.paint_line(s, (r.x, y), line, on, lit && i == caret);
                 }
             }
         });
@@ -1460,10 +1461,11 @@ impl ChatScene {
         entry: &Entry<H>,
         on: bool,
     ) {
+        let lit = on && self.caret_lit(s);
         if on && !self.preedit.is_empty() {
-            entry.clone().composing(&self.preedit).paint(s, r, on);
+            entry.clone().composing(&self.preedit).paint(s, r, on, lit);
         } else {
-            entry.paint(s, r, on);
+            entry.paint(s, r, on, lit);
         }
         self.paint_settings_bar(s, entry.bar(r), Scroller::Field, &self.sheet.grip);
     }

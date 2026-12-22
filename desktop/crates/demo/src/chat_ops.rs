@@ -1178,7 +1178,9 @@ impl ChatScene {
                     let caret = caret_x(&t.edit.body, 15, t.edit.caret);
                     let left = x + 10 - caret.saturating_sub(w.saturating_sub(26)) as i32;
                     draw(s, left, r.y + 65, &t.edit.body, 15, INK);
-                    s.fill(Rect::new(left + caret as i32, r.y + 65, 1, 19), LILAC)
+                    if self.caret_lit(s) {
+                        s.fill(Rect::new(left + caret as i32, r.y + 65, 1, 19), LILAC)
+                    }
                 }
             }
             let start = t
@@ -1190,7 +1192,8 @@ impl ChatScene {
                 let y = r.y + top + j as i32 * 40;
                 let active = start + j == t.selected;
                 if let Pick::Field(index) = pick {
-                    t.field(s, Rect::new(x, y, w, 36), *index, name, active);
+                    let lit = active && self.caret_lit(s);
+                    t.field(s, Rect::new(x, y, w, 36), *index, name, (active, lit));
                     continue;
                 }
                 if active {

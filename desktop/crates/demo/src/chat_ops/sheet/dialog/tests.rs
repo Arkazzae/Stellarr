@@ -312,6 +312,28 @@ fn a_failed_read_leaves_the_create_dialogs_as_they_were() {
 }
 
 #[test]
+fn the_caret_in_a_field_blinks_while_it_is_let_be() {
+    let mut s = scoped(ADMIN, |s| s.open_section_create());
+    let mut canvas = Surface::recorder(1280, 800);
+    let mut drawn = |s: &ChatScene, now| {
+        canvas.frame(now, Reduce::Off);
+        canvas.reset();
+        s.draw(&mut canvas);
+        (canvas.commands().len(), canvas.next_frame())
+    };
+    s.event(Event::Text("gry".into()), 1000);
+    drawn(&s, 1000);
+    let (lit, next) = drawn(&s, 1400);
+    assert_eq!(next, Some(1500));
+    assert_eq!(drawn(&s, 1500), (lit - 1, Some(2000)));
+    assert_eq!(drawn(&s, 2000), (lit, Some(2500)));
+    // A key lights it anew, and left alone it stops.
+    s.event(Event::Key(Key::Left), 2600);
+    assert_eq!(drawn(&s, 2600).0, lit);
+    assert_eq!(drawn(&s, 12_600), (lit, None));
+}
+
+#[test]
 fn create_dialogs_are_a_card_or_the_whole_phone() {
     for (w, h) in [(1440, 900), (1000, 700), (768, 900), (767, 900), (390, 844)] {
         for channel in [true, false] {

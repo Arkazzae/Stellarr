@@ -502,7 +502,8 @@ impl Area {
         let i = self.current();
         (self.x(i, self.caret), self.y(i) + px(self.line) + 1)
     }
-    pub fn paint(&self, s: &mut Surface, focused: bool) {
+    /// `lit` is whether the caret of the one in focus shows just now.
+    pub fn paint(&self, s: &mut Surface, focused: bool, lit: bool) {
         // A caret at the end of a full line still shows.
         let clip = Rect::new(self.r.x, self.r.y, self.r.width + 2, self.r.height);
         s.with_clip(clip, |s| {
@@ -528,7 +529,7 @@ impl Area {
                     s.fill(Rect::new(from, mid + 17, (to - from) as u32, 1), LILAC);
                 }
             }
-            if focused {
+            if lit {
                 let i = self.current();
                 let y = self.y(i) + (px(self.line) - 18) / 2;
                 let caret = Rect::new(self.x(i, self.caret), y, 1, 18);

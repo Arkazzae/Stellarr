@@ -704,7 +704,7 @@ impl ChatScene {
             if from < to {
                 s.fill(Rect::new(from, y + 17, (to - from) as u32, 1), INK);
             }
-            if writing && chosen.is_empty() {
+            if writing && chosen.is_empty() && self.caret_lit(s) {
                 s.fill(Rect::new(across(words.caret), y, 1, TALL), INK);
             }
         });
