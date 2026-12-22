@@ -1669,8 +1669,10 @@ impl Session {
             }
             _ if self.signing_out => {}
             Update::Voice(update) => {
-                if let Some(chat) = &mut self.chat {
-                    chat.voice_update(update)
+                if let Some(chat) = &mut self.chat
+                    && !chat.voice_update(update)
+                {
+                    changed = None
                 }
             }
             Update::Language(change, result) => {

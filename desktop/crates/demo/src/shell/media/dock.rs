@@ -444,7 +444,8 @@ impl ChatScene {
         (self.shell.pop.board && !self.stage_shown() && d.height > 0)
             .then(|| (d.x, d.width, d.y + 6))
     }
-    /// Advances the call's clock; true when its second turned over.
+    /// Advances the call's clock; true when it is on screen and its second
+    /// turned over.
     pub(crate) fn call_tick(&mut self, now: u64) -> bool {
         let live = self
             .voice
@@ -458,7 +459,7 @@ impl ChatScene {
         let since = *c.since.get_or_insert(now);
         let seconds = now.saturating_sub(since) / 1000;
         c.next = Some(since + (seconds + 1) * 1000);
-        std::mem::replace(&mut c.seconds, seconds) != seconds
+        std::mem::replace(&mut c.seconds, seconds) != seconds && self.clock_rect().is_some()
     }
     pub(crate) fn call_frame(&self) -> Option<u64> {
         self.shell.clock.next
@@ -576,8 +577,13 @@ impl ChatScene {
     }
     /// What the dock says of the part the pointer is on, and where that is:
     /// what a button does, how the link is on the clock, and where the
-    /// status line leads once it is a way back.
-    fn dock_note(&self) -> Option<(Rect, String)> {
+    /// status line leads once it is a way back. Nothing while a button is
+    /// held or an open panel stands where the words would.
+    pub(crate) fn dock_note(&self) -> Option<(Rect, String)> {
+        let panel = self.shell.pop.menu.is_some() || self.dock_board_open();
+        if panel || self.focus.pressed.is_some() {
+            return None;
+        }
         let (Control::Call(c), v) = (self.shell_hover()?, self.live_call()?) else {
             return None;
         };
@@ -598,14 +604,9 @@ impl ChatScene {
         let at = list.into_iter().find(|b| b.0 == c)?.1;
         at.contains(x, y).then_some((at, words))
     }
-    /// The dock's words on what the pointer rests on, over everything. An
-    /// open panel stands where they would.
+    /// The dock's words on what the pointer rests on, over everything.
     pub(crate) fn paint_dock_note(&self, s: &mut Surface) {
-        let panel = self.shell.pop.menu.is_some() || self.dock_board_open();
-        if !panel
-            && self.focus.pressed.is_none()
-            && let Some((at, words)) = self.dock_note()
-        {
+        if let Some((at, words)) = self.dock_note() {
             self.title_note(s, ("dock", at.x, at.width), at, &words)
         }
     }
@@ -986,6 +987,41 @@ pub(super) mod tests {
         // Your screen's words are not the clock.
         scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
         assert!(scene.clock_rect().is_none() && read(&scene).is_none());
+    }
+    #[test]
+    fn a_link_reading_draws_only_where_it_is_read() {
+        let mut scene = call(1280, 800);
+        let drawn = |scene: &mut ChatScene, rtt| {
+            let mut link = || scene.voice_update(Update::Link(1, Some(rtt), 0.0));
+            (0..3).filter(|_| link()).count()
+        };
+        assert_eq!([40, 45].map(|rtt| drawn(&mut scene, rtt)), [0, 0]);
+        assert!(scene.voice_update(Update::Speakers(1, vec!["Mira Lis".into()])));
+        // The pointer on the clock reads each new number, and the word that
+        // follows it at the second reading.
+        let at = scene.clock_rect().unwrap();
+        scene.event(Event::Move(at.x + 4, at.y + 9), 0);
+        let seen = [50, 60, 420].map(|rtt| drawn(&mut scene, rtt));
+        assert_eq!(seen, [1, 1, 2]);
+        scene.event(Event::Leave, 0);
+        assert_eq!(drawn(&mut scene, 40), 0);
+    }
+    #[test]
+    fn the_clock_draws_only_where_it_is_shown() {
+        let mut scene = call(1280, 800);
+        scene.call_tick(0);
+        assert!(scene.call_tick(1000));
+        scene.voice.as_mut().unwrap().capture(Some(Source::Screen));
+        assert!(!scene.call_tick(2000));
+        scene.voice.as_mut().unwrap().capture(None);
+        assert!(scene.call_tick(3000));
+        // A phone keeps it in the rail's drawer.
+        let mut scene = call(400, 800);
+        scene.call_tick(0);
+        assert!(!scene.call_tick(1000));
+        scene.activate(Menu);
+        assert!(scene.call_tick(2000));
+        assert_eq!(clock(scene.shell.clock.seconds), "00:02");
     }
     /// Writes one frame as a PPM next to the others of this run.
     pub(crate) fn shot(scene: &ChatScene, name: &str) {

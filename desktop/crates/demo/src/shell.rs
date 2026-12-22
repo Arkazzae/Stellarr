@@ -1380,7 +1380,8 @@ impl ChatScene {
         }
         self.relayout();
     }
-    pub fn voice_update(&mut self, update: stellarr_client::voice::Update) {
+    /// Takes in news of the call; false when no window shows any of it.
+    pub fn voice_update(&mut self, update: stellarr_client::voice::Update) -> bool {
         self.incoming_call(&update);
         let frame = matches!(
             update,
@@ -1390,10 +1391,13 @@ impl ChatScene {
                 | stellarr_client::voice::Update::Speakers(..)
                 | stellarr_client::voice::Update::Link(..)
         );
+        // A link is measured every two seconds, for the most part unseen.
+        let link = matches!(update, stellarr_client::voice::Update::Link(..));
+        let told = link.then(|| self.dock_note());
         if let Some(v) = &mut self.voice {
             let error = v.update(update);
             if frame {
-                return;
+                return told.is_none_or(|told| told != self.dock_note());
             }
             if (!v.connected && v.current.is_some()) || error.is_some() {
                 self.shell.media_open = false;
@@ -1418,6 +1422,7 @@ impl ChatScene {
             self.relayout();
             self.sync_stage_tiles();
         }
+        true
     }
 }
 

@@ -1698,8 +1698,13 @@ impl ApplicationHandler<Wake> for App {
                 {
                     s.shots.received += 1;
                 }
-                if let Some(cause) = s.scene.receive(now) {
-                    s.redraw(cause);
+                match s.scene.receive(now) {
+                    Some(cause) => s.redraw(cause),
+                    // What only a reader is told needs no frame.
+                    None => {
+                        s.sync_access(Role::Main);
+                        s.sync_access(Role::Popout)
+                    }
                 }
             }
             Wake::Accessibility(e) => s.access_event(e, self.mode, now),
