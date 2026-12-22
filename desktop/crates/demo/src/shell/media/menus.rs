@@ -28,8 +28,6 @@ const MORE_RISE: Keyframes<Pose> = Keyframes::new(
 );
 /// `0 16px 40px oklch(0 0 0 / 0.55)`, the same in every theme.
 const MORE_SHADOW: Color = Color::rgba(0, 0, 0, 140);
-/// How far a finger moves before it scrolls a panel instead of pressing it.
-pub(crate) const SLOP: i32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Menu {
@@ -55,11 +53,8 @@ pub(crate) struct Pop {
 /// What a press on the panel holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Held {
-    /// A row or the ground between them, from this height and with the rows
-    /// scrolled this far.
-    On(Option<Call>, i32, i32),
-    /// A finger moves the rows, from the same two.
-    Drag(i32, i32),
+    /// A row or the ground between them.
+    On(Option<Call>),
     /// The scrollbar's thumb, this far below its top.
     Thumb(i32),
 }
@@ -658,7 +653,7 @@ impl ChatScene {
             return self.board_cursor();
         }
         let l = self.pop_layout()?;
-        if matches!(self.shell.pop.held, Some(Held::Drag(..) | Held::Thumb(_))) {
+        if matches!(self.shell.pop.held, Some(Held::Thumb(_))) {
             return Some(Cursor::Default);
         }
         self.pop_covers_pointer().then(|| match l.at(self.pointer) {
@@ -696,7 +691,7 @@ impl ChatScene {
             Event::Down if under => self.pop_pressed(l),
             Event::Up => {
                 let held = self.shell.pop.held.take();
-                if let Some(Held::On(Some(c), ..)) = held
+                if let Some(Held::On(Some(c))) = held
                     && l.at(self.pointer) == Some(c)
                 {
                     self.call_action(c)
@@ -738,7 +733,7 @@ impl ChatScene {
         self.pop_take_keys(row.map(Control::Call));
         let pop = &mut self.shell.pop;
         pop.scroll = l.scroll;
-        pop.held = Some(Held::On(row, y, l.scroll));
+        pop.held = Some(Held::On(row));
         if let Some(bar) = bar {
             let thumb = bar.thumb();
             if thumb.contains(x, y) {
@@ -751,19 +746,11 @@ impl ChatScene {
     /// The pointer moved with something held. Nothing held leaves the move
     /// to what lights up under it.
     fn pop_moved(&mut self, l: &Laid, x: i32, y: i32) -> bool {
-        let finger = self.shell.coarse && l.most > 0;
         let pop = &mut self.shell.pop;
-        match pop.held {
-            Some(Held::Thumb(grab)) => {
-                pop.scroll = l.bar.map_or(l.scroll, |bar| bar.under(y - grab));
-            }
-            Some(Held::Drag(from, was)) => pop.scroll = (was + from - y).clamp(0, l.most),
-            Some(Held::On(_, from, was)) if finger && (y - from).abs() >= SLOP => {
-                pop.held = Some(Held::Drag(from, was));
-                pop.scroll = (was + from - y).clamp(0, l.most);
-            }
-            _ => return false,
-        }
+        let Some(Held::Thumb(grab)) = pop.held else {
+            return false;
+        };
+        pop.scroll = l.bar.map_or(l.scroll, |bar| bar.under(y - grab));
         self.pointer = Some((x, y));
         true
     }
@@ -1114,19 +1101,11 @@ mod tests {
         s.relayout();
         let l = open(&mut s, Menu::Mic);
         assert_eq!(l.panel.height, 320);
-        // A finger moves the rows and picks none of them.
-        let (x, y) = (l.panel.x + 60, l.panel.y + 200);
-        let before = (chosen(&s, 3), chosen(&s, 4));
-        for e in [
-            Event::Move(x, y),
-            Event::Down,
-            Event::Move(x, y - 90),
-            Event::Up,
-        ] {
-            s.event(e, 0);
-        }
+        // A finger, which has no scrollbar, moves the rows.
+        assert!(l.bar.is_none());
+        s.event(Event::Move(l.panel.x + 60, l.panel.y + 200), 0);
+        s.event(Event::Scroll(90), 0);
         assert_eq!(s.shell.pop.scroll, 90);
-        assert_eq!((chosen(&s, 3), chosen(&s, 4)), before);
 
         // A mouse has the scrollbar: its thumb and a page at a time.
         let mut s = stage(1600, 420);

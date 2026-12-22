@@ -10,7 +10,7 @@
 //! while they travel (`useTranscriptScroll.ts`).
 use super::*;
 use std::cell::Cell;
-use stellarr_ui::animation::{ScrollCurve, ScrollDuration};
+use stellarr_ui::animation::{FlingCurve, ScrollCurve, ScrollDuration};
 
 thread_local! {
     /// Set by a host that draws frames while something moves; per thread,
@@ -76,7 +76,7 @@ struct Glide {
 }
 
 struct Run {
-    curve: ScrollCurve,
+    curve: Curve,
     /// Whole pixels already scrolled along the curve.
     done: i64,
     by: By,
@@ -84,28 +84,49 @@ struct Run {
     context: Context,
 }
 
+enum Curve {
+    Eased(ScrollCurve),
+    Flung(FlingCurve),
+}
+impl Curve {
+    fn value(&self, now: u64) -> f64 {
+        match self {
+            Self::Eased(curve) => curve.value(now),
+            Self::Flung(curve) => curve.value(now),
+        }
+    }
+    fn done(&self, now: u64) -> bool {
+        match self {
+            Self::Eased(curve) => curve.done(now),
+            Self::Flung(curve) => curve.done(now),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum By {
     /// A wheel scrolls what was under the pointer at its notch, as the
     /// browser keeps a wheel on the box it began over.
     Wheel(Option<(i32, i32)>),
+    /// A finger let go of what was under it.
+    Finger((i32, i32)),
     /// Keys scroll the open room's messages.
     Keys,
 }
 
-type Context = (usize, bool, bool, bool, bool, bool, Option<shell::CallMenu>);
+type Context = (usize, [bool; 6], Option<shell::CallMenu>);
 
 impl ChatScene {
     fn scroll_context(&self) -> Context {
-        (
-            self.active,
+        let open = [
             self.social.open,
             self.appearance.open,
             self.sheet.open,
             self.tools.is_open(),
             self.stage_shown(),
-            self.shell.pop.menu,
-        )
+            self.shell.drawer,
+        ];
+        (self.active, open, self.shell.pop.menu)
     }
 
     fn eased(&self) -> bool {
@@ -203,19 +224,42 @@ impl ChatScene {
         if let Some(run) = &mut self.smooth.run
             && matches!(run.by, By::Wheel(_))
             && run.context == context
+            && let Curve::Eased(curve) = &mut run.curve
         {
-            let to = run.curve.target() + delta as f64;
-            run.curve.retarget(now, to);
+            curve.retarget(now, curve.target() + delta as f64);
             return true;
         }
         self.finish_scroll(now);
         self.smooth.run = Some(Run {
-            curve: ScrollCurve::new(ScrollDuration::Wheel, 0.0, delta as f64, now),
+            curve: Curve::Eased(ScrollCurve::new(
+                ScrollDuration::Wheel,
+                0.0,
+                delta as f64,
+                now,
+            )),
             done: 0,
             by: By::Wheel(self.pointer),
             context,
         });
         true
+    }
+
+    /// What a finger scrolled runs on after it let go at `velocity` pixels a
+    /// second. As in Chrome less motion does not stop it: the hand sent it.
+    pub(crate) fn fling(&mut self, at: (i32, i32), velocity: f64, now: u64) -> bool {
+        self.smooth.run = (SMOOTH.get() && velocity != 0.0).then(|| Run {
+            curve: Curve::Flung(FlingCurve::new(velocity, f64::from(self.geometry.h), now)),
+            done: 0,
+            by: By::Finger(at),
+            context: self.scroll_context(),
+        });
+        self.smooth.run.is_some()
+    }
+
+    /// Whether what a finger let go of still runs.
+    pub fn flung(&self) -> bool {
+        let run = self.smooth.run.as_ref();
+        run.is_some_and(|run| matches!(run.by, By::Finger(_)))
     }
 
     /// A scrolling key's `delta` pixels in the open room, kept within its
@@ -231,11 +275,12 @@ impl ChatScene {
         if let Some(run) = &mut self.smooth.run
             && run.by == By::Keys
             && run.context == context
+            && let Curve::Eased(curve) = &mut run.curve
         {
             // Where the scroll began, and its target from there.
             let start = offset - run.done as f64;
-            let to = (start + run.curve.target() + delta as f64).clamp(0.0, max) - start;
-            run.curve.retarget(now, to);
+            let to = (start + curve.target() + delta as f64).clamp(0.0, max) - start;
+            curve.retarget(now, to);
             return;
         }
         self.finish_scroll(now);
@@ -244,7 +289,7 @@ impl ChatScene {
             return;
         }
         self.smooth.run = Some(Run {
-            curve: ScrollCurve::new(ScrollDuration::Keyboard, 0.0, to, now),
+            curve: Curve::Eased(ScrollCurve::new(ScrollDuration::Keyboard, 0.0, to, now)),
             done: 0,
             by: By::Keys,
             context,
@@ -281,12 +326,15 @@ impl ChatScene {
     }
 
     /// Lands a scroll still under way at its target at once, before another
-    /// kind of scroll starts.
+    /// kind of scroll starts. One that a finger let go of stops where it is.
     fn finish_scroll(&mut self, now: u64) {
         let Some(run) = self.smooth.run.take() else {
             return;
         };
-        let rest = run.curve.target().round() as i64 - run.done;
+        let Curve::Eased(curve) = &run.curve else {
+            return;
+        };
+        let rest = curve.target().round() as i64 - run.done;
         if run.context == self.scroll_context() && rest != 0 {
             self.scroll_step(run.by, rest, now);
         }
@@ -299,6 +347,20 @@ impl ChatScene {
                 let before = self.room().timeline.offset();
                 self.scroll_by(step);
                 before != self.room().timeline.offset()
+            }
+            // The finger is gone, so there is a pointer for the scroll alone.
+            By::Finger((x, y)) => {
+                let here = self.pointer;
+                self.handle_event(Event::Move(x, y), now);
+                let moved = self.handle_event(Event::Scroll(step), now);
+                self.handle_event(
+                    match here {
+                        Some((x, y)) => Event::Move(x, y),
+                        None => Event::Leave,
+                    },
+                    now,
+                );
+                moved
             }
             By::Wheel(at) => {
                 let here = self.pointer;

@@ -15,7 +15,7 @@ use crate::view::label;
 pub(crate) use activity_slot::{ActivityBar, SlotInput, SlotKey};
 pub(crate) use dock::{Call, Clock, ellipsize, ellipsize_face, link_words};
 pub(crate) use menus::{
-    Hung, Menu, POP_RISE, Pop, SLOP, noise_hint, noise_label, opus_ceiling, opus_hint, opus_label,
+    Hung, Menu, POP_RISE, Pop, noise_hint, noise_label, opus_ceiling, opus_hint, opus_label,
 };
 pub use popout::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use popout::{PipView, Popout};

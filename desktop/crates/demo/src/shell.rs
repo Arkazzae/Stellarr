@@ -1640,7 +1640,7 @@ pub(crate) use account::Part as AccountPart;
 #[cfg(test)]
 pub(crate) use media::fixture_picture;
 pub(crate) use media::{
-    ActivityBar, Call, Hung, Menu as CallMenu, POP_RISE, SLOP, SlotInput, SlotKey, StageActivity,
+    ActivityBar, Call, Hung, Menu as CallMenu, POP_RISE, SlotInput, SlotKey, StageActivity,
     ellipsize, ellipsize_face, link_words, noise_hint, noise_label, opus_ceiling, opus_hint,
     opus_label, video,
 };

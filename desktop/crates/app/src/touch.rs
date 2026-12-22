@@ -1,7 +1,8 @@
 //! A finger on the glass, told to the scene as what a pointer does, so that
 //! every surface takes it without knowing of it. A tap is a press and a
 //! release, and the pointer is gone after it: nothing stays lit. What goes
-//! along with a held pointer goes along with a finger.
+//! along with a held pointer goes along with a finger, and anything else
+//! scrolls with it, and on once it lets go.
 //!
 //! The distances and times are the ones Chrome uses on the web client's
 //! systems, ui/events/gesture_detection/gesture_configuration_aura.cc.
@@ -11,6 +12,13 @@ use winit::event::{Touch, TouchPhase};
 /// `max_touch_move_in_pixels_for_click`: a finger that went further than
 /// this is no tap.
 const SLOP: f64 = 6.;
+/// `min_fling_velocity` and `max_fling_velocity`, pixels a second: slower it
+/// stops where the finger leaves it.
+const FLING: (f64, f64) = (30., 17000.);
+/// `VelocityTracker`: how far back the speed is taken from, and after how
+/// long without a move the finger has stopped, in milliseconds.
+const TRAIL: u64 = 100;
+const STOPPED: u64 = 40;
 
 /// What a window shows, as a finger finds it.
 pub trait Glass {
@@ -33,6 +41,10 @@ struct Finger {
     /// Where it landed.
     from: (f64, f64),
     does: Does,
+    /// It landed on what still ran on, which stopped: no tap comes of it.
+    caught: bool,
+    /// Its last heights, and when it was there.
+    trail: Vec<(u64, f64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +53,8 @@ enum Does {
     Rest,
     /// Holds what lies under it, which goes along.
     Hold,
+    /// Scrolls what it landed on: from this height, this far by now.
+    Scroll(f64, i64),
     /// Nothing more until it lifts.
     Over,
 }
@@ -64,18 +78,18 @@ impl Fingers {
     }
 
     /// Follows what the window tells of a finger.
-    pub fn touch(&mut self, t: &Touch, scale: f64, glass: &mut dyn Glass) {
+    pub fn touch(&mut self, t: &Touch, scale: f64, now: u64, glass: &mut dyn Glass) {
         self.told = true;
         let at = t.location.to_logical::<f64>(scale).into();
         match t.phase {
-            TouchPhase::Started => self.land(t.id, at, glass),
-            TouchPhase::Moved => self.slide(t.id, at, glass),
-            TouchPhase::Ended => self.lift(t.id, glass),
+            TouchPhase::Started => self.land(t.id, at, now, glass),
+            TouchPhase::Moved => self.slide(t.id, at, now, glass),
+            TouchPhase::Ended => self.lift(t.id, now, glass),
             TouchPhase::Cancelled => self.cancel(t.id, glass),
         }
     }
 
-    fn land(&mut self, id: u64, at: (f64, f64), glass: &mut dyn Glass) {
+    fn land(&mut self, id: u64, at: (f64, f64), now: u64, glass: &mut dyn Glass) {
         if let Some(first) = &mut self.first {
             if first.does == Does::Rest {
                 first.does = Does::Over;
@@ -90,37 +104,89 @@ impl Fingers {
             glass.send(point(at));
             glass.send(Event::Down);
         }
-        let does = if page { Does::Hold } else { Does::Rest };
-        self.first = Some(Finger { id, from: at, does });
+        let caught = glass.ask(&ChatScene::flung);
+        if caught {
+            glass.send(Event::Fling {
+                at: (x, y),
+                velocity: 0.,
+            });
+        }
+        self.first = Some(Finger {
+            id,
+            from: at,
+            does: if page { Does::Hold } else { Does::Rest },
+            caught,
+            trail: vec![(now, at.1)],
+        });
     }
 
-    fn slide(&mut self, id: u64, at: (f64, f64), glass: &mut dyn Glass) {
+    fn slide(&mut self, id: u64, at: (f64, f64), now: u64, glass: &mut dyn Glass) {
         let Some(finger) = self.first.as_mut().filter(|f| f.id == id) else {
             return;
         };
+        if finger.stopped(now) {
+            finger.trail.clear();
+        }
+        finger.trail.retain(|&(then, _)| then + TRAIL >= now);
+        finger.trail.push((now, at.1));
         if finger.does == Does::Rest {
             let (dx, dy) = (at.0 - finger.from.0, at.1 - finger.from.1);
-            if dx.hypot(dy) <= SLOP {
+            let far = dx.hypot(dy);
+            if far <= SLOP {
                 return;
             }
-            finger.does = take(finger.from, dx.abs() > dy.abs(), glass);
+            finger.does = if take(finger.from, dx.abs() > dy.abs(), glass) {
+                Does::Hold
+            } else if glass.ask(&ChatScene::gallery_open) {
+                // Around the picture a wheel makes it larger, a finger nothing.
+                Does::Over
+            } else {
+                // It scrolls by what it goes past the slop, without a jump.
+                Does::Scroll(finger.from.1 + dy * SLOP / far, 0)
+            };
         }
-        if finger.does == Does::Hold {
-            glass.send(point(at));
+        match &mut finger.does {
+            Does::Hold => glass.send(point(at)),
+            Does::Scroll(start, gone) => {
+                let far = (*start - at.1).round() as i64;
+                let by = far - std::mem::replace(gone, far);
+                // What it landed on scrolls, wherever the finger is by now,
+                // and is not lit for it.
+                if by != 0 {
+                    glass.send(point(finger.from));
+                    glass.send(Event::Scroll(by));
+                    glass.send(Event::Leave);
+                }
+            }
+            Does::Rest | Does::Over => {}
         }
     }
 
-    fn lift(&mut self, id: u64, glass: &mut dyn Glass) {
+    fn lift(&mut self, id: u64, now: u64, glass: &mut dyn Glass) {
         let Some(finger) = self.first.take_if(|f| f.id == id) else {
             return;
         };
         match finger.does {
-            Does::Rest => {
+            Does::Rest if !finger.caught => {
                 glass.send(point(finger.from));
                 glass.send(Event::Down);
             }
             Does::Hold => {}
-            Does::Over => return,
+            Does::Scroll(..) => {
+                let velocity = if finger.stopped(now) {
+                    0.
+                } else {
+                    -speed(&finger.trail)
+                };
+                if velocity.abs() >= FLING.0 {
+                    glass.send(Event::Fling {
+                        at: whole(finger.from),
+                        velocity: velocity.clamp(-FLING.1, FLING.1),
+                    });
+                }
+                return;
+            }
+            Does::Rest | Does::Over => return,
         }
         glass.send(Event::Up);
         glass.send(Event::Leave);
@@ -138,25 +204,68 @@ impl Fingers {
     }
 }
 
-/// A finger set out from `from`. A handle goes along with it whichever way
-/// it went, and a slider sideways only, as `touch-action` has them on the
-/// web: `none` and `pan-y`.
-fn take(from: (f64, f64), sideways: bool, glass: &mut dyn Glass) -> Does {
+impl Finger {
+    /// Whether it has been still for so long that it no longer moves.
+    fn stopped(&self, now: u64) -> bool {
+        let last = self.trail.last();
+        last.is_none_or(|&(then, _)| now.saturating_sub(then) >= STOPPED)
+    }
+}
+
+/// How fast a finger goes at the end of its trail, in pixels a second: the
+/// slope there of the parabola that fits it best, as Chrome's
+/// `VelocityTracker::LSQ2` has it, or of the line, where that one would turn
+/// it back.
+fn speed(trail: &[(u64, f64)]) -> f64 {
+    let Some(&(end, last)) = trail.last() else {
+        return 0.;
+    };
+    let n = trail.len() as f64;
+    // Sums over the trail, its last place being the origin.
+    let [mut t1, mut t2, mut t3, mut t4, mut y1, mut ty, mut tty] = [0.; 7];
+    for &(then, y) in trail {
+        let (t, y) = (then as f64 - end as f64, y - last);
+        t1 += t;
+        t2 += t * t;
+        t3 += t * t * t;
+        t4 += t * t * t * t;
+        y1 += y;
+        ty += t * y;
+        tty += t * t * y;
+    }
+    let (tt, ty) = (t2 - t1 * t1 / n, ty - t1 * y1 / n);
+    if tt <= 0. {
+        return 0.;
+    }
+    let line = ty / tt;
+    let (ttt, tty, tttt) = (t3 - t1 * t2 / n, tty - t2 * y1 / n, t4 - t2 * t2 / n);
+    let spread = tt * tttt - ttt * ttt;
+    let curve = (ty * tttt - tty * ttt) / spread;
+    let bent = trail.len() > 2 && spread > 1e-6 && curve * line > 0.;
+    if bent { curve * 1000. } else { line * 1000. }
+}
+
+/// A finger set out from `from`: true once it holds what lies there. A handle
+/// goes along with it whichever way it went, and a slider sideways only, as
+/// `touch-action` has them on the web: `none` and `pan-y`.
+fn take(from: (f64, f64), sideways: bool, glass: &mut dyn Glass) -> bool {
     let (x, y) = whole(from);
     let grip = glass.ask(&|chat| chat.grip_under(x, y));
     if !grip && !sideways {
-        return Does::Over;
+        return false;
     }
     glass.send(point(from));
     // A press in a field would open it and move its caret.
     if grip || !glass.ask(&ChatScene::field_under) {
         glass.send(Event::Down);
         if grip || glass.ask(&ChatScene::holds_pointer) {
-            return Does::Hold;
+            return true;
         }
     }
+    // Away from where it pressed it lets go of nothing.
     glass.send(Event::Leave);
-    Does::Over
+    glass.send(Event::Up);
+    false
 }
 
 #[cfg(test)]
@@ -179,6 +288,10 @@ mod tests {
     impl Screen {
         fn told(&mut self) -> Vec<String> {
             std::mem::take(&mut self.1)
+        }
+        /// Follows a finger on a screen of two pixels a point.
+        fn follow(&mut self, fingers: &mut Fingers, t: Touch, now: u64) {
+            fingers.touch(&t, 2., now, self);
         }
         /// The middle of the message field.
         fn field(&self) -> (f64, f64) {
@@ -209,12 +322,12 @@ mod tests {
     fn a_tap_presses_what_lies_there_and_leaves_nothing_lit() {
         let (mut fingers, mut s) = (Fingers::default(), screen());
         let at = s.field();
-        fingers.touch(&touch(7, Started, at), 2., &mut s);
+        s.follow(&mut fingers, touch(7, Started, at), 0);
         assert!(fingers.down() && s.told().is_empty());
         // A finger is never quite still.
-        fingers.touch(&touch(7, Moved, (at.0 + 3., at.1 - 4.)), 2., &mut s);
+        s.follow(&mut fingers, touch(7, Moved, (at.0 + 3., at.1 - 4.)), 0);
         assert!(s.told().is_empty() && !s.0.typing());
-        fingers.touch(&touch(7, Ended, (at.0 + 3., at.1 - 4.)), 2., &mut s);
+        s.follow(&mut fingers, touch(7, Ended, (at.0 + 3., at.1 - 4.)), 0);
         let (x, y) = whole(at);
         let there = format!("Move({x}, {y})");
         assert_eq!(s.told(), [there.as_str(), "Down", "Up", "Leave"]);
@@ -227,28 +340,83 @@ mod tests {
         let (mut fingers, mut s) = (Fingers::default(), screen());
         let at = s.field();
         for aside in [(0., 40.), (40., 0.)] {
-            fingers.touch(&touch(1, Started, at), 2., &mut s);
+            s.follow(&mut fingers, touch(1, Started, at), 0);
             let to = (at.0 + aside.0, at.1 + aside.1);
-            fingers.touch(&touch(1, Moved, to), 2., &mut s);
-            fingers.touch(&touch(1, Ended, to), 2., &mut s);
+            s.follow(&mut fingers, touch(1, Moved, to), 0);
+            s.follow(&mut fingers, touch(1, Ended, to), 0);
             assert!(!s.told().iter().any(|event| event == "Down"));
         }
-        fingers.touch(&touch(1, Started, at), 2., &mut s);
-        fingers.touch(&touch(2, Started, at), 2., &mut s);
-        fingers.touch(&touch(2, Ended, at), 2., &mut s);
-        fingers.touch(&touch(1, Ended, at), 2., &mut s);
-        fingers.touch(&touch(1, Started, at), 2., &mut s);
-        fingers.touch(&touch(1, Cancelled, at), 2., &mut s);
+        s.follow(&mut fingers, touch(1, Started, at), 0);
+        s.follow(&mut fingers, touch(2, Started, at), 0);
+        s.follow(&mut fingers, touch(2, Ended, at), 0);
+        s.follow(&mut fingers, touch(1, Ended, at), 0);
+        s.follow(&mut fingers, touch(1, Started, at), 0);
+        s.follow(&mut fingers, touch(1, Cancelled, at), 0);
         assert!(s.told().is_empty() && !fingers.down() && !s.0.typing());
+    }
+
+    #[test]
+    fn a_swipe_scrolls_what_it_landed_on_and_runs_on() {
+        stellarr_demo::smooth_scrolling(true);
+        let (mut fingers, mut s) = (Fingers::default(), screen());
+        let (x, y) = (s.field().0, 300.);
+        let there = format!("Move({}, 300)", x.floor());
+        s.follow(&mut fingers, touch(1, Started, (x, y)), 0);
+        // Down the screen, toward older messages, and without the first
+        // pixels that could still have been a tap.
+        for (now, down) in [(10, 5.), (20, 16.), (30, 26.), (40, 36.)] {
+            s.follow(&mut fingers, touch(1, Moved, (x + 40., y + down)), now);
+        }
+        s.told();
+        s.follow(&mut fingers, touch(1, Moved, (x + 60., y + 46.)), 50);
+        assert_eq!(s.told(), [there.as_str(), "Scroll(-10)", "Leave"]);
+        s.follow(&mut fingers, touch(1, Ended, (x + 60., y + 46.)), 55);
+        let told = s.told();
+        assert!(told.len() == 1 && told[0].starts_with("Fling"), "{told:?}");
+        assert!(s.0.flung() && !s.0.typing());
+        // A finger on it stops it, and does nothing else.
+        s.follow(&mut fingers, touch(1, Started, (x, y)), 60);
+        assert!(!s.0.flung());
+        s.told();
+        s.follow(&mut fingers, touch(1, Ended, (x, y)), 90);
+        assert!(s.told().is_empty() && !fingers.down());
+    }
+
+    #[test]
+    fn a_finger_that_stopped_before_it_lifts_leaves_what_it_scrolled() {
+        let (mut fingers, mut s) = (Fingers::default(), screen());
+        let (x, y) = (s.field().0, 300.);
+        s.follow(&mut fingers, touch(1, Started, (x, y)), 0);
+        for step in 1..6 {
+            let at = (x, y + 10. * step as f64);
+            s.follow(&mut fingers, touch(1, Moved, at), step * 10);
+        }
+        s.told();
+        s.follow(&mut fingers, touch(1, Ended, (x, y + 50.)), 90);
+        assert!(s.told().is_empty() && !fingers.down());
+    }
+
+    #[test]
+    fn the_speed_is_the_one_at_the_end() {
+        let trail = |at: fn(f64) -> f64| -> Vec<(u64, f64)> {
+            (0..6).map(|i| (i * 10, at((i * 10) as f64))).collect()
+        };
+        // Even, slowing down, and one that a parabola would turn around.
+        assert!((speed(&trail(|t| 300. - 2. * t)) + 2000.).abs() < 1e-6);
+        let slowing = trail(|t| 2. * t - t * t / 100.);
+        assert!((speed(&slowing) - 1000.).abs() < 1e-6);
+        assert!(speed(&trail(|t| 2. * t - t * t / 40.)) > 0.);
+        assert_eq!(speed(&[(5, 1.)]), 0.);
+        assert_eq!(speed(&[(5, 1.), (5, 9.)]), 0.);
     }
 
     #[test]
     fn a_pointer_moved_by_a_finger_is_no_mouse() {
         let (mut fingers, mut s) = (Fingers::default(), screen());
         assert!(!fingers.echo());
-        fingers.touch(&touch(1, Started, (5., 5.)), 1., &mut s);
+        s.follow(&mut fingers, touch(1, Started, (5., 5.)), 0);
         assert!(fingers.echo() && fingers.echo());
-        fingers.touch(&touch(1, Ended, (5., 5.)), 1., &mut s);
+        s.follow(&mut fingers, touch(1, Ended, (5., 5.)), 0);
         assert!(fingers.echo() && !fingers.echo());
     }
 }

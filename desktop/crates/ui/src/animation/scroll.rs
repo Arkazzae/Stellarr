@@ -181,6 +181,67 @@ impl ScrollCurve {
     }
 }
 
+/// What a finger let go of in motion goes on to scroll: Chromium's
+/// ui::PhysicsBasedFlingCurve, which it flings with on Windows and Linux.
+#[derive(Clone, Debug)]
+pub struct FlingCurve {
+    timing: Bezier,
+    distance: f64,
+    seconds: f64,
+    origin: u64,
+}
+
+/// `kDefaultPhysicalDeceleration` at `kDefaultPixelsPerInch`, in pixels per
+/// millisecond squared: how far it goes.
+const FLING_DECELERATION: f64 = 2.7559e-5 * 96.0;
+/// `kDefaultPixelDeceleration` in pixels per second squared and
+/// `kMaxCurveDurationForFling` in seconds: how long it takes.
+const FLING_PIXEL_DECELERATION: f64 = 2300.0;
+const FLING_MAX_DURATION: f64 = 2.0;
+/// `kDefaultBoundsMultiplier`: it goes this many views far at most.
+const FLING_VIEWS: f64 = 3.0;
+
+impl FlingCurve {
+    /// From `velocity` pixels a second in a window `view` pixels high.
+    pub fn new(velocity: f64, view: f64, now_ms: u64) -> Self {
+        let speed = velocity.abs();
+        let far = (speed / 1000.0).powi(2) / (2.0 * FLING_DECELERATION);
+        let far = far.min(view * FLING_VIEWS);
+        let seconds = (speed / FLING_PIXEL_DECELERATION).min(FLING_MAX_DURATION);
+        // It starts at the finger's speed: the first point rises to meet it,
+        // and then moves to the left.
+        let [mut x1, mut y1, x2, y2] = [0.2, 1.0, 0.55, 1.0];
+        let slope = speed * seconds / far.max(EPSILON);
+        if slope * x1 < 1.0 {
+            y1 = x1 * slope;
+        } else {
+            x1 = y1 / slope;
+        }
+        Self {
+            timing: Bezier::new([x1, y1, x2, y2]),
+            distance: far.copysign(velocity),
+            seconds,
+            origin: now_ms,
+        }
+    }
+
+    fn seconds(&self, now_ms: u64) -> f64 {
+        now_ms.saturating_sub(self.origin) as f64 / 1000.0
+    }
+
+    pub fn done(&self, now_ms: u64) -> bool {
+        self.seconds(now_ms) >= self.seconds
+    }
+
+    /// How far it has come at `now_ms`.
+    pub fn value(&self, now_ms: u64) -> f64 {
+        if self.done(now_ms) {
+            return self.distance;
+        }
+        self.distance * self.timing.solve(self.seconds(now_ms) / self.seconds)
+    }
+}
+
 /// A cubic Bézier timing curve from (0, 0) to (1, 1), as gfx::CubicBezier
 /// keeps it: polynomial coefficients and the slopes past either end.
 #[derive(Clone, Debug)]
@@ -410,6 +471,23 @@ mod tests {
         // scroll goes on a moment the old way, then turns.
         assert!(c.value(110) > at);
         assert_eq!(c.value(1000), -120.0);
+    }
+
+    #[test]
+    fn a_fling_starts_at_the_fingers_speed_and_dies_down() {
+        // v squared over twice the deceleration, and v over 2300 px/s2.
+        let fling = FlingCurve::new(-1150.0, 800.0, 100);
+        let far = 1.15f64.powi(2) / (2.0 * 0.0026456640);
+        assert_eq!(fling.value(100), 0.0);
+        assert!((fling.value(110) / 0.01 + 1150.0).abs() < 60.0);
+        assert!(!fling.done(599) && fling.done(600));
+        assert!((fling.value(600) + far).abs() < 1e-9);
+        let steps: Vec<f64> = (0..50).map(|i| fling.value(100 + i * 10)).collect();
+        assert!(steps.windows(3).all(|s| s[1] - s[2] <= s[0] - s[1] + 1e-6));
+        // Three views at most, in two seconds.
+        let fling = FlingCurve::new(17000.0, 800.0, 0);
+        assert_eq!(fling.value(2000), 2400.0);
+        assert!(!fling.done(1999));
     }
 
     #[test]

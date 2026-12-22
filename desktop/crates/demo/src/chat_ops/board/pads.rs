@@ -9,7 +9,7 @@ mod access;
 mod range;
 use crate::{
     controls::Range,
-    shell::{Bar, Call, CallMenu, Hung, POP_RISE, SLOP},
+    shell::{Bar, Call, CallMenu, Hung, POP_RISE},
     view::label_face,
 };
 use stellarr_client::voice::Controller;
@@ -43,11 +43,8 @@ pub(crate) enum Part {
 /// What a press holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Held {
-    /// A control or the ground between them, from this height and with the
-    /// pads scrolled this far.
-    On(Option<Part>, i32, i32),
-    /// A finger moves the pads, from the same two.
-    Drag(i32, i32),
+    /// A control or the ground between them.
+    On(Option<Part>),
     /// The scrollbar's thumb, this far below its top.
     Thumb(i32),
 }
@@ -287,7 +284,7 @@ impl ChatScene {
             part => part,
         };
         b.panel.focus = moved(b.panel.focus);
-        if let Some(Held::On(part, ..)) = &mut b.panel.held {
+        if let Some(Held::On(part)) = &mut b.panel.held {
             *part = moved(*part);
         }
         b.sounds = Some(new);
@@ -478,7 +475,7 @@ impl ChatScene {
             }
             Event::Up => {
                 let held = self.shell.board.panel.held.take();
-                if let Some(Held::On(Some(part), ..)) = held
+                if let Some(Held::On(Some(part))) = held
                     && l.part_at(self.pointer) == Some(part)
                 {
                     self.board_activate(part)
@@ -579,7 +576,7 @@ impl ChatScene {
         let p = &mut self.shell.board.panel;
         p.focus = part;
         p.scroll = l.scroll;
-        p.held = Some(Held::On(part, y, l.scroll));
+        p.held = Some(Held::On(part));
         if let Some(bar) = bar {
             let thumb = bar.thumb();
             if thumb.contains(x, y) {
@@ -602,20 +599,13 @@ impl ChatScene {
     /// The pointer moved with something held. Nothing held leaves the move
     /// to what lights up under it, the panel's own ground included.
     fn board_moved(&mut self, l: &Laid, x: i32, y: i32) -> bool {
-        let finger = self.shell.coarse && l.most > 0;
         let caret = self.board_caret(l, x);
         let p = &mut self.shell.board.panel;
         match p.held {
-            Some(Held::On(Some(Part::Volume), ..)) => self.board_slid(l, x),
-            Some(Held::On(Some(Part::Find), ..)) => {
+            Some(Held::On(Some(Part::Volume))) => self.board_slid(l, x),
+            Some(Held::On(Some(Part::Find))) => {
                 p.search.anchor = Some(p.search.anchor.unwrap_or(p.search.caret));
                 p.search.caret = caret;
-            }
-            Some(Held::On(_, from, was) | Held::Drag(from, was))
-                if finger && (y - from).abs() >= SLOP || matches!(p.held, Some(Held::Drag(..))) =>
-            {
-                p.held = Some(Held::Drag(from, was));
-                p.scroll = (was + from - y).clamp(0, l.most);
             }
             Some(Held::Thumb(grab)) => {
                 if let Some(bar) = &l.bar {
@@ -769,13 +759,13 @@ impl ChatScene {
     /// The pointer holds the panel's volume.
     pub(crate) fn board_volume_held(&self) -> bool {
         let held = self.shell.board.panel.held;
-        matches!(held, Some(Held::On(Some(Part::Volume), ..)))
+        held == Some(Held::On(Some(Part::Volume)))
     }
     /// The pointer over the panel; None leaves it to what is under it.
     pub(crate) fn board_cursor(&self) -> Option<Cursor> {
         let l = self.board_layout()?;
         let held = self.shell.board.panel.held;
-        if let Some(Held::On(Some(Part::Find), ..)) = held {
+        if held == Some(Held::On(Some(Part::Find))) {
             return Some(Cursor::Text);
         }
         if !l.under(self.pointer) {
@@ -916,7 +906,7 @@ impl ChatScene {
             DIM,
         );
         let hot = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-        let held = matches!(p.held, Some(Held::On(Some(Part::Volume), ..)));
+        let held = self.board_volume_held();
         let (share, accent) = (f32::from(volume) / 100., self.rail_tone(BRAND));
         range::paint(s, r, share, accent, hot, held);
         // The page's own outline, round the 18 px the web gives the field.

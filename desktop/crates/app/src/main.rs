@@ -905,7 +905,8 @@ impl State {
                     now,
                     changed: false,
                 };
-                win.fingers.touch(t, win.window.scale_factor(), &mut shown);
+                win.fingers
+                    .touch(t, win.window.scale_factor(), now, &mut shown);
                 changed = shown.changed;
                 true
             }

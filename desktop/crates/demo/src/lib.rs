@@ -637,6 +637,9 @@ impl ChatScene {
         if let Event::Wheel(delta) = event {
             return self.wheel(delta, now_ms);
         }
+        if let Event::Fling { at, velocity } = event {
+            return self.fling(at, velocity, now_ms);
+        }
         if matches!(event, Event::Blur) {
             self.blur_memo();
         }

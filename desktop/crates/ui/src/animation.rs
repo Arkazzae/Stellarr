@@ -1,7 +1,7 @@
 //! Finite transitions sampled from the host's monotonic clock.
 mod scroll;
 pub(crate) use scroll::Bezier;
-pub use scroll::{Duration as ScrollDuration, ScrollCurve};
+pub use scroll::{Duration as ScrollDuration, FlingCurve, ScrollCurve};
 #[derive(Clone, Copy, Default)]
 pub struct Fade {
     value: f32,

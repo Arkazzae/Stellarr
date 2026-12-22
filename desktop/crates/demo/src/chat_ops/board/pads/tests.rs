@@ -296,14 +296,8 @@ fn a_finger_scrolls_the_pads_and_a_tap_plays_one() {
     s.pointer_coarse(true);
     open(&mut s, DOCK);
     let (x, y) = middle(part(&s, Part::Pad(8)));
-    for e in [
-        Event::Move(x, y),
-        Event::Down,
-        Event::Move(x, y - 60),
-        Event::Up,
-    ] {
-        s.event(e, 0);
-    }
+    s.event(Event::Move(x, y), 0);
+    s.event(Event::Scroll(60), 0);
     assert!(!waits(&s));
     let now = part(&s, Part::Pad(8));
     assert_eq!(middle(now), (x, y - 60));
