@@ -1431,6 +1431,10 @@ impl ChatScene {
         if self.dm_menu_open() && self.dm_message_menu_event(&event) {
             return;
         }
+        // So does the phone's sheet of a message.
+        if self.dm_sheet_open() && self.action_sheet_event(&event) {
+            return;
+        }
         if self.social.later.menu.is_some() && self.dm_send_menu_event(&event) {
             return;
         }

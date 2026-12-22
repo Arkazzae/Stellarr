@@ -69,6 +69,8 @@ pub(super) enum RowPart {
     Card(usize),
     /// Whose it is, by the name, or by the face.
     Author(bool),
+    /// The dots on a phone, which open the sheet of what it offers.
+    More,
 }
 impl RowPart {
     /// The keyboard stops here.
@@ -406,6 +408,7 @@ impl ChatScene {
             Control::Fetch(i, n) => (i, RowPart::Fetch(n)),
             Control::Clip(i, n, part) => (i, RowPart::Clip(n, part)),
             Control::Preview(i, k) => (i, RowPart::Card(k)),
+            Control::More(i) => (i, RowPart::More),
             _ => return (false, false),
         };
         let p = &self.social;
@@ -435,6 +438,20 @@ impl ChatScene {
     pub(crate) fn save_private_file(&mut self, id: &PrivateId, n: usize) {
         if let Some(op) = self.social.file_op(id, n, false) {
             self.save_private(op);
+        }
+    }
+    /// The row of message `id` and its place, while the message itself is
+    /// there to read and no notice stands for it.
+    pub(crate) fn private_said(&self, id: &PrivateId) -> Option<(usize, &Row)> {
+        let i = self.social.talk.place(id)?;
+        let row = &self.private_front()?.messages[i];
+        row.notice().is_none().then_some((i, row))
+    }
+    /// Gives the keyboard to the dots of message `id`.
+    pub(crate) fn focus_private_more(&mut self, id: PrivateId) {
+        let said = self.private_said(&id);
+        if said.is_some_and(|(_, row)| self.has_dots(row)) {
+            self.focus_on(Button::Row(id, RowPart::More));
         }
     }
     /// Gives the keyboard to a part of the player at file `n`.
@@ -526,9 +543,11 @@ impl ChatScene {
             (bottom - top).max(0) as u32,
         );
         let bar = if bar { shell::BAR } else { 0 };
+        // The phone's dots keep their room beside a call too.
+        let dots = 34 * u32::from(self.geometry.compact_actions);
         let column = view
             .width
-            .saturating_sub(bar + 52 + 2 * pad as u32)
+            .saturating_sub(bar + 52 + 2 * pad as u32 + dots)
             .min(72 * width("0", 15));
         Some(Laid {
             view,
@@ -872,7 +891,11 @@ impl ChatScene {
                     None
                 }
                 // Cards and players draw those of their own parts.
-                RowPart::Fetch(_) | RowPart::Clip(..) | RowPart::Card(_) | RowPart::Text => None,
+                RowPart::Fetch(_)
+                | RowPart::Clip(..)
+                | RowPart::Card(_)
+                | RowPart::More
+                | RowPart::Text => None,
             };
             if let Some((r, radius)) = ring {
                 self.rail_ring(s, r, radius, 0, false);
@@ -995,6 +1018,20 @@ impl ChatScene {
                 push(RowPart::Author(true), face);
                 push(RowPart::Author(false), name);
             }
+            // Short messages stand closer than the dots are tall: each one's
+            // take the pointer over their own row, as in a channel.
+            let (top, end) = (front.row_y(i), front.row_end(i));
+            let own = Rect::new(
+                front.view.x,
+                top,
+                front.view.width,
+                (end - top).max(0) as u32,
+            );
+            if self.has_dots(row)
+                && let Some(r) = front.dots(i).intersection(own)
+            {
+                push(RowPart::More, r);
+            }
             for (stop, boxes) in self.talk_words(i) {
                 if let Some(r) = boxes.iter().find_map(|r| r.intersection(front.view)) {
                     push(RowPart::Word(stop), r);
@@ -1059,6 +1096,7 @@ impl ChatScene {
                 self.social.hover = None;
                 self.show_person(person, roster::Anchor::Social);
             }
+            RowPart::More => self.open_private_more(id.clone()),
             RowPart::Fetch(n) => self.save_private_file(id, n),
             RowPart::Clip(n, part) => {
                 let of = self.social.talk.rows[i].carried(n)?;
@@ -1114,6 +1152,7 @@ impl ChatScene {
                 })
             }
             RowPart::Word(stop) => self.talk_word(id, stop)?.0.word_name(stop),
+            RowPart::More => Some(web!("message.actions").into()),
             RowPart::Picture(n) => {
                 let i = self.social.talk.place(id)?;
                 let file = self.social.talk.rows[i].files().get(n)?;

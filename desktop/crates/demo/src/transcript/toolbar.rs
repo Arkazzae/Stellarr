@@ -185,9 +185,15 @@ impl ChatScene {
         let slots = self.toolbar_slots_for(row, source);
         Some(bar_layout(front.entry_rect(i), &slots))
     }
-    /// Whether `row` has the phone's dots in the toolbar's place.
+    /// Whether `row` has the phone's dots in the toolbar's place. A private
+    /// message has them too, though no toolbar, and a notice does not.
     pub(crate) fn has_dots(&self, row: &Row) -> bool {
-        self.geometry.compact_actions && row.wire().is_some() && !row.outgoing()
+        let there = if row.private().is_some() {
+            row.notice().is_none()
+        } else {
+            row.wire().is_some() && !row.outgoing()
+        };
+        there && self.geometry.compact_actions
     }
     fn toolbar_layout(&self, i: usize) -> Option<(Rect, Vec<(Button, Rect)>)> {
         self.bar_over(&self.channel_front(), i)

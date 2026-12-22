@@ -392,11 +392,10 @@ impl ChatScene {
             msg.paint_body(s, x, top, front.column, msg.body_type(style), look);
         }
         self.draw_extra(s, front, i);
-        if front.private() {
-            return;
+        if !front.private() {
+            self.paint_reaction_chips(s, front, i);
         }
-        self.paint_reaction_chips(s, front, i);
-        if self.geometry.compact_actions && msg.wire().is_some() && !msg.outgoing() {
+        if self.has_dots(msg) {
             self.paint_dots(s, front, i);
         }
     }

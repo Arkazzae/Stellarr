@@ -1,6 +1,7 @@
-//! A right click on a message of the open conversation raises the web's
-//! message menu as `DmChat` has it: with no actions, so only saving a file
-//! and copying a picture and the words.
+//! A right click on a message of the open conversation, or the menu key on
+//! a part of it, raises the web's message menu as `DmChat` has it: with no
+//! actions, so only saving a file and copying a picture and the words.
+use super::talk::RowPart;
 use super::*;
 use crate::chat_ops::parts;
 use crate::transcript::DmTarget;
@@ -12,32 +13,53 @@ impl ChatScene {
         if self.dm_menu_open() && self.message_menu_event(e) {
             return true;
         }
-        if !matches!(e, Event::Secondary) {
-            return false;
+        let found = match e {
+            Event::Secondary => self
+                .pointer
+                .and_then(|at| Some((at, self.dm_message_at(at.0, at.1)?))),
+            Event::Key(Key::Menu) => self.dm_message_keyed(),
+            _ => None,
+        };
+        found.is_some_and(|(at, target)| self.open_dm_menu(at, target))
+    }
+    /// The message whose part has the keyboard, and where its menu goes. The
+    /// face and the name are outside of it.
+    fn dm_message_keyed(&self) -> Option<((i32, i32), DmTarget)> {
+        let Button::Row(id, part) = self.social.home.focus.as_ref()? else {
+            return None;
+        };
+        if matches!(part, RowPart::Author(_)) {
+            return None;
         }
-        let Some((x, y)) = self.pointer else {
-            return false;
-        };
-        let Some(target) = self.dm_message_at(x, y) else {
-            return false;
-        };
-        self.open_dm_menu((x, y), target)
+        let (i, _) = self.private_said(id)?;
+        let r = self.private_front()?.entry_rect(i);
+        Some(((r.x + 24, r.y + 8), self.dm_message(id)?))
     }
     /// What the menu of the message under the pointer works on. A notice and
     /// the line with the author's name are outside of any message.
     fn dm_message_at(&self, x: i32, y: i32) -> Option<DmTarget> {
         let i = self.private_row_at(x, y)?;
         let front = self.private_front()?;
-        let row = &front.messages[i];
-        if row.notice().is_some() || !front.entry_rect(i).contains(x, y) {
+        if !front.entry_rect(i).contains(x, y) {
             return None;
         }
-        let (p, id) = (&self.social, row.private()?.id());
-        let words = &p.private_message(id)?.content;
         // The file under the pointer, else the first, as the web's
         // `downloadTarget` picks it.
         let under = self.placed_files(i).find(|(_, r)| r.contains(x, y));
         let n = under.map_or(0, |(n, _)| n);
+        self.dm_target(front.messages[i].private()?.id(), n)
+    }
+    /// What there is to copy and save of message `id`, its first file as
+    /// from no pointer.
+    pub(crate) fn dm_message(&self, id: &PrivateId) -> Option<DmTarget> {
+        self.dm_target(id, 0)
+    }
+    /// The same with file `n`. A notice has nothing, nor has what stands in
+    /// place of a message that is not open here.
+    fn dm_target(&self, id: &PrivateId, n: usize) -> Option<DmTarget> {
+        self.private_said(id)?;
+        let p = &self.social;
+        let words = &p.private_message(id)?.content;
         let picture = p.private_file(id, n).filter(|f| parts::is_picture(f));
         Some(DmTarget {
             text: (!words.trim().is_empty()).then(|| words.clone()),
@@ -217,5 +239,29 @@ mod tests {
             scene.draw(&mut s);
             assert!(scene.message_menu_nodes().is_none());
         }
+    }
+
+    /// The menu key raises it on the part of a message that has the
+    /// keyboard, and not on the name over it, as on the web.
+    #[test]
+    fn the_menu_key_raises_it_where_the_keyboard_is() {
+        let mut scene = open(false);
+        let on = |scene: &mut ChatScene, wanted: fn(&RowPart) -> bool| {
+            let of = |b: &Button| match b {
+                Button::Row(id, part) => id.text() == "5" && wanted(part),
+                _ => false,
+            };
+            let mut controls = scene.social_buttons().into_iter();
+            let (b, ..) = controls.find(|(b, ..)| of(b)).unwrap();
+            scene.focus_on(b);
+            scene.event(Event::Key(Key::Menu), 0);
+        };
+        on(&mut scene, |part| matches!(part, RowPart::Fetch(0)));
+        let entries = [web!("common.download"), web!("message.action.copyText")];
+        assert_eq!(labels(&scene), entries);
+        scene.event(Event::Key(Key::Menu), 0);
+        assert!(!scene.dm_menu_open());
+        on(&mut scene, |part| matches!(part, RowPart::Author(_)));
+        assert!(!scene.dm_menu_open());
     }
 }

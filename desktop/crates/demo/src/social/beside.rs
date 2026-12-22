@@ -87,6 +87,7 @@ impl ChatScene {
             || p.friends.ask.is_some()
             || p.friends.menu.is_some()
             || self.dm_menu_open()
+            || self.dm_sheet_open()
     }
     /// The conversation on this side whose call is on opens, as its row in
     /// the rail opens it. False while something here has to end first.

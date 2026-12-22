@@ -42,6 +42,7 @@ impl ChatScene {
             && p.friends.ask.is_none()
             && p.friends.menu.is_none()
             && !self.dm_menu_open()
+            && !self.dm_sheet_open()
             && !self.floating()
             && !self.rail_only()
     }

@@ -192,6 +192,104 @@ fn the_keyboard_and_a_reader_reach_what_a_message_holds() {
     assert_eq!(scene.take_action(), Some(there));
 }
 
+/// Where the dots of message `id` take the pointer.
+fn dots(scene: &ChatScene, id: &str) -> Option<Rect> {
+    let mut controls = scene.social_buttons().into_iter();
+    controls
+        .find(|(b, ..)| matches!(b, Button::Row(of, RowPart::More) if of.text() == id))
+        .map(|(_, r, _)| r)
+}
+fn press_dots(scene: &mut ChatScene, id: &str) {
+    let r = dots(scene, id).unwrap();
+    press_at(scene, (r.x + 20, r.y + r.height as i32 / 2));
+}
+/// What the phone's sheet lists, its cross first.
+fn listed(scene: &ChatScene) -> Vec<&'static str> {
+    let (_, stops) = scene.action_sheet_nodes().unwrap_or_default();
+    stops.into_iter().map(|stop| stop.1).collect()
+}
+
+#[test]
+fn a_phones_dots_open_what_a_message_offers() {
+    use accesskit::Role;
+    let mut said = vec![message("1", 0, "Hej"), message("2", 1, "Zobacz")];
+    said[1].attachments = vec![file("p", "image/png")];
+    let mut scene = open(said, None);
+    // They keep 34 px of every message, up to the width a phone ends at.
+    let taken = |scene: &ChatScene| {
+        let f = scene.private_front().unwrap();
+        f.view.width - f.bar - 2 * f.pad as u32 - 52 - f.column
+    };
+    scene.resize(768, 720);
+    assert!(dots(&scene, "1").is_none() && taken(&scene) == 0);
+    scene.resize(420, 720);
+    assert!(taken(&scene) == 34 && dots(&scene, "").is_none());
+    // Short messages stand closer than the dots are tall: no two share a
+    // pixel, and none lies on the words.
+    let (first, second) = (dots(&scene, "1").unwrap(), dots(&scene, "2").unwrap());
+    assert!(first.intersection(second).is_none());
+    let front = scene.private_front().unwrap();
+    assert!(first.x >= front.text() + front.column as i32);
+
+    press_dots(&mut scene, "2");
+    let (close, save) = (web!("common.close"), web!("common.download"));
+    let (picture, link) = (web!("media.copyImage"), web!("media.copyImageLink"));
+    let words = web!("message.action.copyText");
+    assert_eq!(listed(&scene), [close, save, picture, link, words]);
+    // Nothing behind it is read, and nothing is written there.
+    let tree = Snapshot::new(1., None, Some(&scene)).items;
+    let has = |role| tree.iter().any(|i| i.node.role() == role);
+    assert!(has(Role::Dialog) && !has(Role::Log) && !has(Role::MultilineTextInput));
+    scene.event(Event::Text("x".into()), 0);
+    assert!(scene.social.field.body.is_empty());
+    scene.press_sheet_action(words);
+    assert_eq!(scene.take_action(), Some(Action::Copy("Zobacz".into())));
+
+    // The dots have the keyboard again, which opens it and walks it too.
+    let held = |scene: &ChatScene| {
+        let on = Button::Row(PrivateId("2".into()), RowPart::More);
+        listed(scene).is_empty() && scene.social.home.focus == Some(on)
+    };
+    assert!(held(&scene));
+    scene.event(Event::Key(Key::Enter), 0);
+    scene.event(Event::Tab { reverse: false }, 0);
+    scene.event(Event::Key(Key::Enter), 0);
+    let saved = scene.take_action();
+    assert!(matches!(saved, Some(Action::Social(Op::SaveFile(f))) if f.id == "p"));
+    // Escape and a press beside it close it and do nothing else.
+    scene.event(Event::Key(Key::Enter), 0);
+    assert!(!listed(&scene).is_empty());
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(held(&scene) && scene.social.conversation.is_some());
+    press_dots(&mut scene, "2");
+    let mut buttons = scene.social_buttons().into_iter();
+    let (_, menu, _) = buttons.find(|(b, ..)| *b == Button::Drawer).unwrap();
+    press_at(&mut scene, (menu.x + 10, menu.y + 10));
+    assert!(held(&scene) && scene.take_action().is_none());
+    assert!(!scene.social.home.drawer);
+}
+
+#[test]
+fn the_dots_are_a_stop_by_name_and_their_sheet_goes_with_the_message() {
+    use accesskit::HasPopup;
+    let mut scene = open(vec![message("1", 0, "Hej")], None);
+    scene.resize(420, 720);
+    let name = web!("message.actions");
+    let tree = Snapshot::new(1., None, Some(&scene)).items;
+    let named = |i: &&crate::accessibility::Item| i.node.label() == Some(name);
+    let node = &tree.iter().find(named).unwrap().node;
+    assert_eq!(node.has_popup(), Some(HasPopup::Dialog));
+    press_dots(&mut scene, "1");
+    assert_eq!(listed(&scene).len(), 2);
+    // Sealed again, a message has nothing to copy, and its sheet is gone.
+    let mut sealed = message("1", 0, "Hej");
+    sealed.encrypted = Some(Default::default());
+    scene.social_result(plain(vec![sealed], None));
+    assert!(listed(&scene).is_empty() && dots(&scene, "1").is_none());
+    scene.event(Event::Text("x".into()), 0);
+    assert_eq!(scene.social.field.body, "x", "it takes no input either");
+}
+
 #[test]
 fn a_link_opens_at_once_and_asks_only_when_its_words_name_another_place() {
     let words = "[strona](https://example.org/a)";

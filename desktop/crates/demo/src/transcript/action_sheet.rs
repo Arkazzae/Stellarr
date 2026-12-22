@@ -2,7 +2,13 @@
 //! names, in a sheet at the window's foot that the message's dots open. It
 //! takes every input while it is open. An action closes it first, so that
 //! what the action opens of its own does so on a clear screen.
+//!
+//! The web lists the channel's actions over a private message too, where
+//! none of them does anything. Here its sheet holds what the message menu
+//! offers there: saving its file and copying.
+use super::menu::Item;
 use super::*;
+use crate::social::PrivateId;
 use stellarr_ui::motion::{BASE, Calm, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::{Face, LineBox};
 
@@ -26,9 +32,37 @@ const IN: Keyframes<Pose> = Keyframes::new(
 )
 .calm(Calm::None);
 
+/// The message a sheet is about. A private one goes by an id that no action
+/// of the channel's takes.
+#[derive(Clone)]
+enum About {
+    Room(String, Source),
+    Private(PrivateId),
+}
+/// What a row of the sheet does: a button of the toolbar, or an entry of a
+/// private message's menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Act(Button),
+    Offer(Item),
+}
+impl Choice {
+    fn label(self, pinned: bool) -> &'static str {
+        match self {
+            Choice::Act(button) => button.sheet_label(pinned),
+            Choice::Offer(item) => item.label(),
+        }
+    }
+    fn icon(self) -> &'static str {
+        match self {
+            Choice::Act(button) => button.sheet_icon(),
+            Choice::Offer(item) => item.icon(),
+        }
+    }
+}
+
 pub(crate) struct ActionSheet {
-    id: String,
-    source: Source,
+    about: About,
     /// The stop with the keyboard: the cross, then each action.
     focus: usize,
     down: Option<usize>,
@@ -40,7 +74,7 @@ struct Laid {
     list: Rect,
     /// The cross, then each action's row.
     stops: Vec<Rect>,
-    actions: Vec<Button>,
+    actions: Vec<Choice>,
 }
 /// A stop for readers: where it is, its name, whether it is a pressed
 /// toggle and whether it has the keyboard.
@@ -75,24 +109,43 @@ impl ChatScene {
     pub(crate) fn open_more(&mut self, i: usize) {
         if let Some(row) = self.room().messages.get(i) {
             let id = row.id(i);
-            self.raise_action_sheet(id, Source::Channel)
+            self.raise_room_sheet(id, Source::Channel)
         }
     }
     /// The sheet of message `id` of the open thread. It is already in its
     /// thread, which the sheet does not offer to open.
     pub(crate) fn open_thread_more(&mut self, id: &str) {
-        self.raise_action_sheet(id.to_owned(), Source::Thread)
+        self.raise_room_sheet(id.to_owned(), Source::Thread)
     }
-    fn raise_action_sheet(&mut self, id: String, source: Source) {
-        if outgoing::is_outgoing(&id) {
-            return;
+    fn raise_room_sheet(&mut self, id: String, source: Source) {
+        if !outgoing::is_outgoing(&id) {
+            self.raise_action_sheet(About::Room(id, source))
         }
+    }
+    /// The sheet of a message of the open conversation, from its dots.
+    pub(crate) fn open_private_more(&mut self, id: PrivateId) {
+        if !self.private_offers(&id).is_empty() {
+            self.raise_action_sheet(About::Private(id))
+        }
+    }
+    /// What the menu of a private message offers, its first file's entries
+    /// among it.
+    fn private_offers(&self, id: &PrivateId) -> Vec<Item> {
+        let target = self.dm_message(id);
+        let entries = target.map_or_else(Vec::new, |target| self.dm_entries(&target));
+        entries.into_iter().flatten().collect()
+    }
+    /// Whether the open sheet belongs to a message of a conversation.
+    pub(crate) fn dm_sheet_open(&self) -> bool {
+        let sheet = self.entries.sheet.as_ref();
+        sheet.is_some_and(|sheet| matches!(sheet.about, About::Private(_)))
+    }
+    fn raise_action_sheet(&mut self, about: About) {
         self.entries.menu = None;
         self.close_reaction_picker(false);
         self.focus.hovered = None;
         self.entries.sheet = Some(ActionSheet {
-            id,
-            source,
+            about,
             focus: 0,
             down: None,
             scroll: 0,
@@ -101,26 +154,38 @@ impl ChatScene {
     /// The message the sheet is about, while it is still there.
     fn sheet_row(&self) -> Option<(&ActionSheet, &Row)> {
         let sheet = self.entries.sheet.as_ref()?;
-        let row = match sheet.source {
-            Source::Channel => &self.room().messages[self.row_of(&sheet.id)?],
-            Source::Thread => self.thread_message(&sheet.id)?,
+        let row = match &sheet.about {
+            About::Room(id, Source::Channel) => &self.room().messages[self.row_of(id)?],
+            About::Room(id, Source::Thread) => self.thread_message(id)?,
+            About::Private(id) => self.private_said(id)?.1,
         };
         Some((sheet, row))
     }
     /// Whether the open sheet is that of row `i` of `front`.
     pub(super) fn sheet_from(&self, front: &Front, i: usize) -> bool {
-        let sheet = self.entries.sheet.as_ref();
-        let sheet = sheet.filter(|sheet| (sheet.source == Source::Thread) == front.thread());
-        sheet.is_some_and(|sheet| front.messages[i].has_id(&sheet.id))
+        let row = &front.messages[i];
+        match self.entries.sheet.as_ref().map(|sheet| &sheet.about) {
+            Some(About::Room(id, source)) => {
+                let here = (*source == Source::Thread) == front.thread();
+                here && !front.private() && row.has_id(id)
+            }
+            Some(About::Private(id)) => row.private().is_some_and(|p| p.id() == id),
+            None => false,
+        }
     }
     fn action_sheet_layout(&self) -> Option<Laid> {
         let (sheet, row) = self.sheet_row()?;
-        let mut actions: Vec<_> = self
-            .toolbar_slots_for(row, sheet.source)
-            .into_iter()
-            .flatten()
-            .collect();
-        actions.retain(|b| !matches!(b, Button::Quick(_)));
+        let actions: Vec<_> = match &sheet.about {
+            About::Room(_, source) => {
+                let slots = self.toolbar_slots_for(row, *source).into_iter().flatten();
+                let named = slots.filter(|b| !matches!(b, Button::Quick(_)));
+                named.map(Choice::Act).collect()
+            }
+            About::Private(id) => {
+                let offers = self.private_offers(id).into_iter();
+                offers.map(Choice::Offer).collect()
+            }
+        };
         let (vw, vh) = (self.geometry.w as i32, self.geometry.h as i32);
         let w = WIDEST.min(vw - 2 * SIDE).max(2 * INSIDE + HEAD);
         let whole = ITEM * actions.len() as i32 + FOOT;
@@ -154,29 +219,41 @@ impl ChatScene {
             return;
         };
         // The dots take the keyboard back.
-        if sheet.source == Source::Channel
-            && let Some(i) = self.row_of(&sheet.id)
-        {
-            self.focus.focused = Some(Control::More(i));
+        match sheet.about {
+            About::Room(id, Source::Channel) => {
+                if let Some(i) = self.row_of(&id) {
+                    self.focus.focused = Some(Control::More(i));
+                }
+            }
+            About::Room(_, Source::Thread) => {}
+            About::Private(id) => self.focus_private_more(id),
         }
     }
     /// Presses stop `k`: the cross, or the action after it.
     fn press_action_sheet(&mut self, k: usize, laid: &Laid) {
         let sheet = self.entries.sheet.as_ref();
-        let Some((id, source)) = sheet.map(|s| (s.id.clone(), s.source)) else {
+        let Some(about) = sheet.map(|s| s.about.clone()) else {
             return;
         };
         self.close_action_sheet();
-        let Some(&button) = k.checked_sub(1).and_then(|n| laid.actions.get(n)) else {
+        let Some(&choice) = k.checked_sub(1).and_then(|n| laid.actions.get(n)) else {
             return;
         };
-        match source {
-            Source::Thread => self.press_thread_message(&id, button),
-            Source::Channel => {
+        match (about, choice) {
+            (About::Room(id, Source::Thread), Choice::Act(button)) => {
+                self.press_thread_message(&id, button)
+            }
+            (About::Room(id, Source::Channel), Choice::Act(button)) => {
                 if let Some(i) = self.row_of(&id) {
                     self.activate(button.on_row(i))
                 }
             }
+            (About::Private(id), Choice::Offer(item)) => {
+                if let Some(target) = self.dm_message(&id) {
+                    self.run_dm_entry(item, target)
+                }
+            }
+            _ => {}
         }
     }
     /// Puts the keyboard on stop `k` and scrolls it into view.
@@ -200,7 +277,7 @@ impl ChatScene {
     }
     /// While the sheet is open it takes every input. Escape and a press
     /// beside it close it.
-    pub(super) fn action_sheet_event(&mut self, e: &Event) -> bool {
+    pub(crate) fn action_sheet_event(&mut self, e: &Event) -> bool {
         if self.entries.sheet.is_none() {
             return false;
         }
@@ -277,7 +354,11 @@ impl ChatScene {
         let (card, cross) = (laid.card, laid.stops[0]);
         // A finger leaves no pointer behind.
         let under = self.action_stop_at(&laid).filter(|_| !self.shell.coarse);
-        let pose = s.play("msg-actions", sheet.id.as_str(), &IN);
+        let id = match &sheet.about {
+            About::Room(id, _) => id,
+            About::Private(id) => id.text(),
+        };
+        let pose = s.play("msg-actions", id, &IN);
         s.group(pose, card, |s| {
             s.shadow(card, 14, 8, 24, tones.elev_drawer);
             s.rounded(card, 14, tones.surface_pop);
@@ -305,16 +386,16 @@ impl ChatScene {
                     let r = laid.stops[n + 1];
                     let hot = hot(n + 1);
                     let (ground, ink) = match b {
-                        Button::Pin if row.pinned() => (SOFT, LILAC),
-                        Button::Delete if hot => (OVER, RED),
-                        Button::Delete => (Color::default(), RED),
+                        Choice::Act(Button::Pin) if row.pinned() => (SOFT, LILAC),
+                        Choice::Act(Button::Delete) if hot => (OVER, RED),
+                        Choice::Act(Button::Delete) => (Color::default(), RED),
                         _ if hot => (OVER, INK),
                         _ => (Color::default(), BODY),
                     };
                     s.rounded(r, 6, ground);
                     let mark = if hot { ink } else { DIM };
-                    icon(s, b.sheet_icon(), r.x + 12, r.y + 15, 18, mark);
-                    let label = b.sheet_label(row.pinned());
+                    icon(s, b.icon(), r.x + 12, r.y + 15, 18, mark);
+                    let label = b.label(row.pinned());
                     let end = r.x + r.width as i32 - 12;
                     let y = LineBox::centred(14, r.y, r.height);
                     view::label(s, r.x + 42, y, end, label, 14, ink);
@@ -331,9 +412,9 @@ impl ChatScene {
         let (sheet, row) = self.sheet_row()?;
         let pinned = row.pinned();
         let stops = laid.stops.iter().enumerate().map(|(k, &r)| {
-            let button = k.checked_sub(1).map(|n| laid.actions[n]);
-            let name = button.map_or(web!("common.close"), |b| b.sheet_label(pinned));
-            let pressed = (button == Some(Button::Pin)).then_some(pinned);
+            let choice = k.checked_sub(1).map(|n| laid.actions[n]);
+            let name = choice.map_or(web!("common.close"), |c| c.label(pinned));
+            let pressed = (choice == Some(Choice::Act(Button::Pin))).then_some(pinned);
             (r, name, pressed, sheet.focus == k)
         });
         Some((laid.card, stops.collect()))

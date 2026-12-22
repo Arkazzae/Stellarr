@@ -306,6 +306,10 @@ impl ChatScene {
             }
             match b {
                 Button::Row(_, RowPart::Author(_)) => node.set_has_popup(HasPopup::Dialog),
+                Button::Row(_, RowPart::More) => {
+                    node.set_has_popup(HasPopup::Dialog);
+                    node.set_expanded(false);
+                }
                 Button::Row(_, RowPart::Picture(_)) => node.add_action(accesskit::Action::Click),
                 Button::Profile(_) if *label != "channelPanel" => {
                     node.set_has_popup(HasPopup::Dialog)

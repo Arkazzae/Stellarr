@@ -53,7 +53,7 @@ pub(crate) enum Item {
     Delete,
 }
 impl Item {
-    fn icon(self) -> &'static str {
+    pub(super) fn icon(self) -> &'static str {
         match self {
             Item::Reply => "reply",
             Item::Thread => "thread",
@@ -67,7 +67,7 @@ impl Item {
             Item::Delete => "trash",
         }
     }
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Item::Reply => web!("message.action.reply"),
             Item::Thread => web!("message.action.thread"),
@@ -193,7 +193,7 @@ impl ChatScene {
     /// A conversation's message: its file, then copying, in one group as
     /// `messageMenuEntries` lists them without actions. A picture out of an
     /// encrypted message has no address to copy.
-    fn dm_entries(&self, target: &DmTarget) -> Vec<Option<Item>> {
+    pub(super) fn dm_entries(&self, target: &DmTarget) -> Vec<Option<Item>> {
         let picture = target.picture.as_deref();
         let address = picture.filter(|source| source.starts_with('/'));
         [
@@ -654,28 +654,36 @@ impl ChatScene {
         if menu.shown.get(usize::from(k)) != Some(&item) {
             return;
         }
+        if let Some((item, target)) = item.zip(menu.dm) {
+            self.run_dm_entry(item, target)
+        }
+    }
+    /// Does what `item` says to the conversation's message `target`.
+    pub(super) fn run_dm_entry(&mut self, item: Item, target: DmTarget) {
         match item {
-            Some(Item::Download) => {
-                if let Some(op) = menu.dm.and_then(|t| t.file) {
+            Item::Download => {
+                if let Some(op) = target.file {
                     self.save_private(op)
                 }
             }
-            Some(item @ (Item::CopyImage | Item::CopyLink)) => {
-                self.copy_picture_item(item, menu.dm.and_then(|t| t.picture))
-            }
-            Some(Item::CopyText) => {
-                if let Some(text) = menu.dm.and_then(|t| t.text) {
+            Item::CopyImage | Item::CopyLink => self.copy_picture_item(item, target.picture),
+            Item::CopyText => {
+                if let Some(text) = target.text {
                     self.action = Some(Action::Copy(text))
                 }
             }
-            Some(Item::CopyId) => self.action = Some(Action::Copy(menu.id)),
+            // Nothing else is offered for one.
             _ => {}
         }
     }
-    /// The menu of a conversation's message, over the conversation.
+    /// The menu of a conversation's message, or the phone's sheet of one,
+    /// over the conversation.
     pub(crate) fn paint_dm_menu(&self, s: &mut Surface) {
         if self.dm_menu_open() {
             self.paint_message_menu(s)
+        }
+        if self.dm_sheet_open() {
+            self.paint_action_sheet(s)
         }
     }
     /// Whether the open menu belongs to a conversation's message.
