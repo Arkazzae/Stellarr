@@ -893,3 +893,15 @@ fn a_wheel_over_a_long_draft_turns_the_draft_and_not_the_transcript() {
     assert!(rest < -20 && moved == 0, "{rest}");
     assert_eq!(notch(&mut c, 400, 4000), (0, 0));
 }
+
+/// Tab stays in a field of code, so a reader is told the way out.
+#[test]
+fn a_field_of_code_says_how_to_send_and_to_leave() {
+    let mut c = channel(1280, 800);
+    c.activate(Control::CodeMode);
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    let input = crate::accessibility::Target::Shell(Control::Input);
+    let field = tree.items.iter().find(|i| *i.target() == input).unwrap();
+    let told = field.node.description().unwrap();
+    assert!(told.contains("+Enter wysyła") && told.contains("Escape"));
+}

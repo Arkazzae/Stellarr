@@ -273,6 +273,10 @@ impl ChatScene {
                 tree.typed(draft, wrap);
             }
             if *b == Button::Input {
+                if p.as_code() {
+                    let told = crate::code::head::told(&p.field);
+                    tree.items.last_mut().unwrap().node.set_description(told);
+                }
                 tree.leads(picked);
             }
         }
