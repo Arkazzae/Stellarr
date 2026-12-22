@@ -195,6 +195,8 @@ fn a_long_list_scrolls_and_the_pointer_chooses_nothing_by_itself() {
     let (x, y) = (card.x + 30, card.y + 150);
     c.event(Event::Move(x, y), 0);
     assert_eq!(row(&c, (x, y)), Some(3));
+    // What it stands on does not answer meanwhile.
+    assert!(!c.over_transcript(x, y));
     assert_eq!(c.suggestions.people.selected, 0);
     let transcript = c.room().timeline.offset();
     c.event(Event::Scroll(44), 0);
@@ -208,6 +210,7 @@ fn a_long_list_scrolls_and_the_pointer_chooses_nothing_by_itself() {
     assert_eq!(row(&c, (x, card.y + 12)), Some(0));
     c.event(Event::Key(Key::Enter), 0);
     assert_eq!(c.room().draft.body, "@osoba00 ");
+    assert!(c.over_transcript(x, y));
 }
 #[test]
 fn a_low_window_keeps_the_whole_list_in_reach() {

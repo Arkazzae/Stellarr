@@ -70,6 +70,31 @@ impl ChatScene {
         let top = row.frame.y - row.strip - self.dm_waiting_reserve();
         composer::format_bar(row.frame, top, self.compact_composer(&self.geometry))
     }
+    /// Whether what the field has open lies over the messages at `(x, y)`: a
+    /// list, a command's hint or the formatting bar.
+    pub(super) fn under_writing(&self, x: i32, y: i32) -> bool {
+        self.under_list(x, y) || self.on_format_bar(x, y)
+    }
+    fn on_format_bar(&self, x: i32, y: i32) -> bool {
+        if !self.social.format || !self.dm_composing() {
+            return false;
+        }
+        let area = self.social_area();
+        let bar = self.talk_format(&self.dm_row(area.x, area.width));
+        composer::bar_area(&bar).contains(x, y)
+    }
+    /// The control at `(x, y)`: of what the field has open before the
+    /// messages it lies over.
+    pub(super) fn talk_hit(
+        &self,
+        controls: &[(Button, Rect, &'static str)],
+        (x, y): (i32, i32),
+    ) -> Option<Button> {
+        let over = self.talk_pointer().is_some() && self.under_writing(x, y);
+        let mut here = controls.iter().filter(|(_, r, _)| r.contains(x, y));
+        let hit = here.find(|(b, ..)| !over || matches!(b, Button::Write(_)));
+        hit.map(|(b, ..)| b.clone())
+    }
     /// A press on the row's code button, the language, the formatting button
     /// or one of its bar.
     pub(super) fn talk_write_press(&mut self, c: Control) {
@@ -104,21 +129,17 @@ impl ChatScene {
     /// the keys as an editor: Enter starts a line, Tab indents, and Ctrl and
     /// Enter send, as they send words.
     pub(super) fn talk_write_event(&mut self, event: Event) -> Option<Event> {
-        let p = &mut self.social;
-        if p.format {
-            let own = matches!(
-                p.hover,
-                Some(Button::Write(
-                    Control::Format | Control::Style(_) | Control::Spoiler
-                ))
-            );
+        if self.social.format {
+            let at = self.social.home.mouse;
+            let own = self.social.hover == Some(Button::Write(Control::Format))
+                || at.is_some_and(|(x, y)| self.on_format_bar(x, y));
             match event {
                 Event::Key(Key::Escape) => {
                     self.enter_talk();
                     self.social.format = false;
                     return None;
                 }
-                Event::Down if !own => p.format = false,
+                Event::Down if !own => self.social.format = false,
                 _ => {}
             }
         }

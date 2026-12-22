@@ -294,9 +294,9 @@ impl ChatScene {
         self.channel_front().entry_rect(i)
     }
     /// Whether the channel panel lies over the transcript at `(x, y)`, as a
-    /// thread reader covering the channel does.
+    /// thread reader covering the channel does, or a list of the composer's.
     fn under_panel(&self, x: i32, y: i32) -> bool {
-        self.panel.open && self.panel_rect().contains(x, y)
+        self.panel.open && self.panel_rect().contains(x, y) || self.under_list(x, y)
     }
     /// Whether the pointer at `(x, y)` is on the transcript, its scrollbar
     /// included, with nothing over it.

@@ -1434,13 +1434,14 @@ impl ChatScene {
             Some(e) => e,
             None => return self.follow_row(),
         };
+        let hit = match event {
+            Event::Move(x, y) => self.talk_hit(&controls, (x, y)),
+            _ => None,
+        };
         let p = &mut self.social;
         let action = match event {
-            Event::Move(x, y) => {
-                p.hover = controls
-                    .iter()
-                    .find(|(_, r, _)| r.contains(x, y))
-                    .map(|(b, _, _)| b.clone());
+            Event::Move(..) => {
+                p.hover = hit;
                 return;
             }
             Event::Down => {

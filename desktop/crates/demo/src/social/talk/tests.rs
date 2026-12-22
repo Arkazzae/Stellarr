@@ -488,3 +488,42 @@ fn a_press_in_one_world_never_reaches_the_other() {
         scene.shell.card = None;
     }
 }
+
+#[test]
+fn what_the_field_has_open_takes_the_pointer_from_the_messages() {
+    use super::super::composer::dm_press;
+    let mut messages = history("m", 0, 40);
+    let mut last = message("p", 60, "");
+    last.attachments = vec![file("photo", "image/png")];
+    messages.push(last);
+    let mut scene = open(messages, None);
+    scene.resize(768, 720);
+    // The picture reaches down behind the formatting bar.
+    scene.event(Event::Scroll(-60), 0);
+    let bold = Button::Write(Control::Style(Key::Bold));
+    dm_press(&mut scene, Button::Write(Control::Format));
+    let buttons = scene.social_buttons();
+    let (_, r, _) = buttons.iter().find(|(b, ..)| *b == bold).unwrap();
+    let (x, y) = (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+    scene.event(Event::Move(x, y), 0);
+    assert!(scene.social.hover == Some(bold));
+    assert_eq!(scene.washed_private(), [None, None]);
+    // Between its buttons a press reaches nothing and leaves it open.
+    let between = (r.x + r.width as i32, y);
+    press_at(&mut scene, between);
+    assert!(scene.take_action().is_none() && scene.social.format);
+    scene.event(Event::Key(Key::Escape), 0);
+    scene.event(Event::Move(x, y), 0);
+    let picture = |b: &Button| matches!(b, Button::Row(_, RowPart::Picture(0)));
+    assert!(scene.social.hover.as_ref().is_some_and(picture));
+    assert!(scene.washed_private()[1].is_some());
+    // The list of commands covers as much as it stands on.
+    dm_press(&mut scene, Button::Browse);
+    let card = scene.suggestion_rect();
+    let (x, y) = (card.x + 40, card.y + 60);
+    scene.event(Event::Move(x, y), 0);
+    assert_eq!(scene.washed_private(), [None, None]);
+    assert!(scene.private_row_at(x, y).is_none());
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(scene.private_row_at(x, y).is_some());
+}

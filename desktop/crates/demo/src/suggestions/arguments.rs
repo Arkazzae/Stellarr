@@ -732,13 +732,9 @@ impl ChatScene {
     }
     /// What goes in the argument with the keys, over the box: where the list
     /// of people is not.
-    pub(super) fn paint_argument_hint(&self, s: &mut Surface) {
-        let Some(active) = self.command() else {
-            return;
-        };
-        let Some(arg) = active.entry.args.get(active.current) else {
-            return;
-        };
+    pub(super) fn argument_hint(&self) -> Option<(Rect, Flow)> {
+        let active = self.command()?;
+        let arg = active.entry.args.get(active.current)?;
         let (over, tones) = (self.field_box(), &self.appearance.tones);
         let wide = HINT.min(over.width.saturating_sub(2));
         let space = wide.saturating_sub(34);
@@ -753,10 +749,17 @@ impl ChatScene {
         }
         let high = flow.high() + 30;
         let y = (over.y - 7 - high as i32).max(4);
-        let r = Rect::new(over.x + 1, y, wide, high);
+        Some((Rect::new(over.x + 1, y, wide, high), flow))
+    }
+    pub(super) fn paint_argument_hint(&self, s: &mut Surface) {
+        let Some((r, flow)) = self.argument_hint() else {
+            return;
+        };
+        let tones = &self.appearance.tones;
         let pose = s.play("argument.hint", (), &SLIDE);
         s.group(pose, r, |s| {
             people::floating(s, tones, r);
+            let space = r.width.saturating_sub(34);
             flow.paint(s, (r.x + 17, r.y + 15), space, tones.line_subtle)
         });
     }

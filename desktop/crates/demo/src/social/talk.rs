@@ -731,7 +731,7 @@ impl ChatScene {
     /// The conversation's row at `(x, y)`.
     pub(crate) fn private_row_at(&self, x: i32, y: i32) -> Option<usize> {
         let front = self.private_front()?;
-        if !front.view.contains(x, y) || !self.talk_reachable() {
+        if !front.view.contains(x, y) || !self.talk_reachable() || self.under_writing(x, y) {
             return None;
         }
         front.row_at(y)

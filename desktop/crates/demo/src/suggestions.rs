@@ -469,6 +469,14 @@ impl ChatScene {
             self.list_rect()
         }
     }
+    /// Whether an open list, the sheet or a command's hint lies over
+    /// `(x, y)`, so that nothing under it answers the pointer.
+    pub(crate) fn under_list(&self, x: i32, y: i32) -> bool {
+        if self.suggesting() {
+            return self.suggestion_rect().contains(x, y);
+        }
+        (self.argument_hint()).is_some_and(|(r, _)| r.contains(x, y))
+    }
     /// What a press at the pointer would reach in what is open here.
     pub(super) fn spot(&self) -> Option<Spot> {
         let at = self.list_pointer()?;
