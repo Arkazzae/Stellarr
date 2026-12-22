@@ -144,7 +144,7 @@ pub(crate) fn headline(v: &Controller) -> Option<(&'static str, Tone)> {
         Some((web!("shell.voiceFailed"), Tone::Bad))
     } else if !v.connected {
         Some((web!("shell.voiceConnecting"), Tone::Busy))
-    } else if v.unsteady() {
+    } else if v.unsteady() || v.unheard() {
         Some((web!("shell.voiceDegraded"), Tone::Warn))
     } else if v.direct().is_some() && v.participants().len() < 2 {
         Some((web!("dm.calling"), Tone::Busy))

@@ -307,6 +307,48 @@ fn a_failed_seat_keeps_its_problem_until_tried_again() {
     assert!(ui.problem.is_none());
 }
 
+#[test]
+fn sound_that_does_not_arrive_is_told_until_it_does() {
+    use problem::Kind;
+    let (mut ui, _rx) = controls();
+    ui.select(Some(0));
+    ui.update(Update::Connected(1));
+    let kind = |ui: &Controller| ui.problem.as_ref().map(|p| p.kind);
+    ui.update(Update::Unheard(1, true));
+    assert_eq!(kind(&ui), Some(Kind::Unheard));
+    // Joining again is offered, and the call goes on meanwhile.
+    let seat = ui.problem.as_ref().unwrap().seat.clone();
+    assert!(seat == Some(problem::Seat::Room("room".into())) && ui.unheard());
+    ui.update(Update::Unheard(1, false));
+    assert!(kind(&ui).is_none() && !ui.unheard());
+    // Put away, it stays away while it lasts, and comes for the next time.
+    ui.update(Update::Unheard(1, true));
+    ui.dismiss();
+    ui.update(Update::Unheard(1, true));
+    assert!(kind(&ui).is_none() && ui.unheard());
+    ui.update(Update::Unheard(1, false));
+    ui.update(Update::Unheard(1, true));
+    assert_eq!(kind(&ui), Some(Kind::Unheard));
+    ui.update(Update::Unheard(1, false));
+    // A camera's trouble keeps the notice until it is put away, and is not
+    // taken away with this one.
+    let failed = Update::VideoError(1, ui.video_epoch, Source::Camera);
+    ui.update(failed);
+    ui.update(Update::Unheard(1, true));
+    assert_eq!(kind(&ui), Some(Kind::Camera));
+    ui.update(Update::Unheard(1, false));
+    assert_eq!(kind(&ui), Some(Kind::Camera));
+    ui.update(Update::Unheard(1, true));
+    ui.dismiss();
+    ui.update(Update::Unheard(1, true));
+    assert_eq!(kind(&ui), Some(Kind::Unheard));
+    // Another seat starts with nothing said, and hears nothing of the old.
+    ui.rejoin();
+    assert!(kind(&ui).is_none() && !ui.unheard());
+    ui.update(Update::Unheard(1, true));
+    assert!(kind(&ui).is_none() && !ui.unheard());
+}
+
 #[derive(Clone, Copy)]
 enum End {
     Denied,

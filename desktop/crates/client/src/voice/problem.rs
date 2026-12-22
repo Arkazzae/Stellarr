@@ -9,6 +9,8 @@ pub(super) const SWITCHED: &str =
 /// The call could not replace its lost media session, and keeps its seat
 /// (voiceClient.mediaServerLost).
 pub(super) const MEDIA_LOST: &str = "Utracono połączenie z serwerem mediów. Połącz się ponownie.";
+/// The call goes on without somebody's sound (voiceClient.incomingAudioMissing).
+const UNHEARD: &str = "Połączenie z serwerem mediów działa, ale dźwięk od co najmniej jednej osoby do Ciebie nie dociera.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -18,6 +20,8 @@ pub enum Kind {
     Signaling,
     /// The media link dropped.
     Transport,
+    /// The media link stands, but somebody's sound does not come over it.
+    Unheard,
     /// The same account took the call on another device.
     Replaced,
     /// A moderator disconnected or moved you.
@@ -100,6 +104,14 @@ impl Problem {
         Self {
             kind: Kind::Transport,
             message: MEDIA_LOST,
+            seat,
+        }
+    }
+    /// Somebody's sound is not arriving: joining again may bring it.
+    pub(super) fn unheard(seat: Option<Seat>) -> Self {
+        Self {
+            kind: Kind::Unheard,
+            message: UNHEARD,
             seat,
         }
     }

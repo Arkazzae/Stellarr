@@ -1826,6 +1826,7 @@ macro_rules! web {
     ("voiceBar.shareScreen") => { tr!("Udostępnij ekran", "Share screen", "Bildschirm teilen") };
     ("voiceBar.stopSharing") => { tr!("Zatrzymaj ekran", "Stop sharing", "Freigabe beenden") };
     ("voiceBar.unmute") => { tr!("Wyłącz wyciszenie", "Unmute", "Stummschaltung aufheben") };
+    ("voiceClient.incomingAudioMissing") => { tr!("Połączenie z serwerem mediów działa, ale dźwięk od co najmniej jednej osoby do Ciebie nie dociera.", "The media server is connected, but audio from one or more people is not reaching you.", "Der Medienserver ist verbunden, aber Audio von einer oder mehreren Personen erreicht Sie nicht.") };
     ("voiceClient.micGone") => { tr!("Wybrany mikrofon jest niedostępny. Wybierz inny i spróbuj ponownie.", "The selected microphone is unavailable. Choose another one and try again.", "Das ausgewählte Mikrofon ist nicht verfügbar. Wählen Sie eine andere und versuchen Sie es erneut.") };
     ("voiceError.camera") => { tr!("Nie udało się włączyć kamery.", "Could not turn on the camera.", "Ich konnte die Kamera nicht einschalten.") };
     ("voiceError.channelAccessRevoked") => { tr!("Nie masz już dostępu do tego kanału głosowego.", "You no longer have access to this voice channel.", "Sie haben keinen Zugriff mehr auf diesen Sprachkanal.") };

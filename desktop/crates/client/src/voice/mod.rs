@@ -19,6 +19,7 @@ pub use link::Quality;
 pub use settings::{Dial, Switch};
 pub use stage::Tile;
 pub use video::{Picture, Source};
+mod arrivals;
 mod audio;
 pub use audio::level;
 mod cameras;
@@ -122,6 +123,8 @@ pub enum Update {
     /// The call gave up replacing its lost media session, as the web's
     /// after three in a row; the seat stays until you join again.
     MediaLost(u64),
+    /// Whether the sound of somebody who should be heard is not arriving.
+    Unheard(u64, bool),
     /// The plain call followed its conversation into encryption.
     Encrypted(u64),
     /// The call opened another device than the one chosen, or none.
@@ -205,6 +208,10 @@ pub struct Controller {
     unsteady: bool,
     /// The call gave up its media session; see [Update::MediaLost].
     media_lost: bool,
+    /// Somebody's sound is not arriving, and whether the notice of it was
+    /// put away since it began.
+    unheard: bool,
+    put_away: bool,
     opened_mic: bool,
     /// The person muted themselves; a call and voice activity start muted
     /// without them.
@@ -292,6 +299,8 @@ fn fresh_controller(
             link: Default::default(),
             unsteady: false,
             media_lost: false,
+            unheard: false,
+            put_away: false,
             opened_mic: false,
             chose_mute: false,
             held: false,
@@ -547,6 +556,7 @@ impl Controller {
         self.link = Default::default();
         self.unsteady = false;
         self.media_lost = false;
+        (self.unheard, self.put_away) = (false, false);
         self.activity = None;
         self.playing.clear();
         self.plays.clear();
@@ -662,6 +672,16 @@ impl Controller {
             }) => self.call(&id, &name, &peer, encrypted),
             None => {}
         }
+    }
+    /// Puts the notice away. One about sound that is not arriving stays away
+    /// for as long as that lasts.
+    pub fn dismiss(&mut self) {
+        let problem = self.problem.take();
+        self.put_away |= problem.is_some_and(|p| p.kind == problem::Kind::Unheard);
+    }
+    /// Somebody's sound is not arriving, whether or not the notice says so.
+    pub fn unheard(&self) -> bool {
+        self.unheard
     }
     fn solved(&mut self, kind: problem::Kind) {
         if self.problem.as_ref().is_some_and(|p| p.kind == kind) {
@@ -898,6 +918,20 @@ impl Controller {
             Update::MediaLost(g) if g == self.generation => {
                 self.media_lost = true;
                 self.problem = Some(problem::Problem::media_lost(self.seat()))
+            }
+            // Said again each round while it lasts, so it shows once the
+            // notice has room: another trouble goes first, as on the web.
+            Update::Unheard(g, unheard) if g == self.generation => {
+                use problem::{Kind, Problem};
+                self.unheard = unheard;
+                if !unheard {
+                    self.put_away = false;
+                    self.solved(Kind::Unheard)
+                } else if !self.put_away
+                    && (self.problem.as_ref()).is_none_or(|p| p.kind == Kind::Transport)
+                {
+                    self.problem = Some(Problem::unheard(self.seat()))
+                }
             }
             Update::Encrypted(g) if g == self.generation && self.direct => self.encrypted = true,
             Update::Device(g, kind, change) if g == self.generation => self.fell_back(kind, change),

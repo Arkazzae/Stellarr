@@ -662,6 +662,7 @@ pub(super) async fn run(
     let mut voice_tick = Instant::now();
     let mut roster_seq = None;
     let mut activity = None;
+    let mut arrivals = arrivals::Arrivals::default();
     let mut sounds = fx::Player::default();
     let mut chimes = fx::Watch::new(&target.me);
     let mut sounds_seen = target.fx.iter().map(|(n, _)| *n).max().unwrap_or(0);
@@ -697,6 +698,7 @@ pub(super) async fn run(
             relay = turn::Relay::new();
             decoders.clear();
             (ice_lost, session_up) = (None, false);
+            arrivals.forget();
             link.forget_session();
         }
         let broken = active && (!session_up || ice_lost.is_some());
@@ -754,6 +756,12 @@ pub(super) async fn run(
                 lost = true;
                 break Instant::now();
             };
+            // Counted before anything can keep it from being heard here.
+            if let RtcOutput::Event(RtcEvent::MediaData(data)) = &output
+                && data.params.spec().codec == Codec::Opus
+            {
+                arrivals.packet(&data.mid);
+            }
             match output {
                 RtcOutput::Timeout(t) => break peer.due(t),
                 RtcOutput::Transmit(t) => {
@@ -950,7 +958,13 @@ pub(super) async fn run(
             && roster_seq != Some(roster.sequence)
         {
             roster_seq = Some(roster.sequence);
-            let ids = roster.participants.iter().map(|m| m.user_id.as_str());
+            let everyone = || roster.participants.iter();
+            // Before this seat is among them nobody's sound is awaited.
+            let here = everyone().any(|m| m.user_id == current.me);
+            let others = everyone().filter(|m| here && m.user_id != current.me);
+            let others = others.map(|m| (m.user_id.as_str(), m.muted));
+            arrivals.people(Instant::now(), others);
+            let ids = everyone().map(|m| m.user_id.as_str());
             if let Some(sound) = chimes.roster(ids, Instant::now(), current.board.arrivals) {
                 sounds.play(sound)
             }
@@ -1141,6 +1155,11 @@ pub(super) async fn run(
                 // too while it holds the device.
                 let mirrored=shown.tick(&current.routes);
                 if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){lost=true;continue}
+                let carries=session_up && ice_lost.is_none() && (!target.direct || link.directory.ready());
+                let voices=peer.tracks.iter().filter(|(_,(user,stream))|link.directory.voice(user,stream));
+                if let Some(missing)=arrivals.look(Instant::now(),carries,voices.map(|(mid,(user,_))|(mid.as_str(),user.as_str()))){
+                    out.emit(Event::Voice(Update::Unheard(target.generation,missing))).await;
+                }
                 // A call whose first session never comes up ends; the
                 // sessions that replace one have a time of their own.
                 if !active && !replacements.renewing() && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}

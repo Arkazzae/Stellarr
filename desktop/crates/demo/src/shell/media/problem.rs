@@ -54,8 +54,10 @@ pub(crate) fn fixes(v: &Controller, p: &Problem) -> Vec<Fix> {
         Kind::Camera | Kind::Screen => vec![Fix::Retry, Fix::Settings],
         Kind::Mic if p.seat.is_some() => vec![Fix::Rejoin, Fix::Settings],
         Kind::Mic => vec![Fix::Settings],
-        Kind::Signaling | Kind::Transport if p.seat.is_some() => vec![Fix::Reconnect, Fix::Copy],
-        Kind::Signaling | Kind::Transport => vec![Fix::Copy],
+        Kind::Signaling | Kind::Transport | Kind::Unheard if p.seat.is_some() => {
+            vec![Fix::Reconnect, Fix::Copy]
+        }
+        Kind::Signaling | Kind::Transport | Kind::Unheard => vec![Fix::Copy],
         Kind::Replaced | Kind::Kicked | Kind::Revoked | Kind::Encryption => vec![],
     };
     list.push(Fix::Close);
@@ -66,7 +68,7 @@ pub(crate) fn title(kind: Kind) -> &'static str {
     match kind {
         Kind::Mic => web!("voiceError.titleMic"),
         Kind::Signaling => web!("voiceError.titleSignaling"),
-        Kind::Transport => web!("voiceError.titleTransport"),
+        Kind::Transport | Kind::Unheard => web!("voiceError.titleTransport"),
         Kind::Replaced => web!("voiceError.titleSessionReplaced"),
         Kind::Kicked => web!("voiceError.titleChannelKicked"),
         Kind::Revoked => web!("voiceError.titleChannelAccessRevoked"),
@@ -84,6 +86,7 @@ pub(crate) fn message(p: &Problem) -> &'static str {
     match p.kind {
         Kind::Mic => web!("voiceError.micUnavailable"),
         Kind::Transport => web!("voiceError.transport"),
+        Kind::Unheard => web!("voiceClient.incomingAudioMissing"),
         Kind::Replaced => web!("voiceError.sessionReplaced"),
         Kind::Kicked => web!("voiceError.channelKicked"),
         Kind::Revoked => web!("voiceError.channelAccessRevoked"),
@@ -110,6 +113,7 @@ pub(crate) fn diagnostics(v: &Controller, p: &Problem) -> String {
         Kind::Mic => "mic-unavailable",
         Kind::Signaling => "signaling",
         Kind::Transport => "transport",
+        Kind::Unheard => "incoming-audio",
         Kind::Replaced => "session-replaced",
         Kind::Kicked => "channel-kicked",
         Kind::Revoked => "channel-access-revoked",
@@ -343,7 +347,7 @@ impl ChatScene {
         let Some(p) = v.problem.clone() else { return };
         self.shell.pop.copied &= fix == Fix::Copy;
         match fix {
-            Fix::Close => v.problem = None,
+            Fix::Close => v.dismiss(),
             Fix::Rejoin | Fix::Reconnect => {
                 v.rejoin();
                 self.open_call_view();
@@ -393,6 +397,30 @@ mod tests {
         assert_eq!(fixes(v, &camera), [Fix::Retry, Fix::Settings, Fix::Close]);
         let report = diagnostics(v, &p);
         assert!(report.contains("\"problem\": \"transport\"") && report.contains("failed"));
+    }
+
+    #[test]
+    fn missing_sound_reads_as_the_webs_notice() {
+        let mut scene = call(1280, 800);
+        scene.voice_update(Update::Unheard(1, true));
+        let v = scene.voice.as_ref().unwrap();
+        let p = v.problem.clone().unwrap();
+        assert_eq!(fixes(v, &p), [Fix::Reconnect, Fix::Copy, Fix::Close]);
+        assert_eq!(title(p.kind), web!("voiceError.titleTransport"));
+        assert_eq!(message(&p), web!("voiceClient.incomingAudioMissing"));
+        assert_eq!(glyph(p.kind), "wifi");
+        assert!(diagnostics(v, &p).contains("\"problem\": \"incoming-audio\""));
+        // The dock says so too, and goes on once the notice is put away.
+        let degraded = Some(web!("shell.voiceDegraded"));
+        let said = |scene: &ChatScene| {
+            super::super::dock::headline(scene.voice.as_ref().unwrap()).map(|(text, _)| text)
+        };
+        assert_eq!(said(&scene), degraded);
+        scene.problem_action(Fix::Close);
+        scene.voice_update(Update::Unheard(1, true));
+        assert!(scene.voice.as_ref().unwrap().problem.is_none() && said(&scene) == degraded);
+        scene.voice_update(Update::Unheard(1, false));
+        assert_eq!(said(&scene), None);
     }
 
     #[test]

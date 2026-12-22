@@ -237,6 +237,11 @@ impl Directory {
         }
         out
     }
+    /// Whether what `user` sends as `stream` is their voice and not the
+    /// sound of a screen they share.
+    pub fn voice(&self, user: &str, stream: &str) -> bool {
+        (self.roles.get(user)).is_none_or(|r| r.screen_stream_id.as_deref() != Some(stream))
+    }
     pub fn playback(
         &self,
         tracks: &[Value],
