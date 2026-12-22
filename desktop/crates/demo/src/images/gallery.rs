@@ -307,7 +307,7 @@ impl ChatScene {
     }
     /// Picture `n` of row `i`, from the pointer.
     pub(crate) fn channel_picture(&mut self, i: usize, n: usize) {
-        let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() else {
+        let Some(m) = self.front().messages.get(i).and_then(Row::wire).cloned() else {
             return;
         };
         self.message_gallery(&m, n);

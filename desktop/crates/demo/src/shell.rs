@@ -555,14 +555,14 @@ impl ChatScene {
             &mut self.rooms[self.active].draft
         }
     }
+    /// The top of the channel's row `i`.
     pub(super) fn row_y(&self, i: usize) -> i32 {
-        let t = &self.room().timeline;
-        let v = self.geometry.viewport;
-        v.y + t.row_y(i) as i32 + (v.height as i64 - t.row_y(t.len())).max(0) as i32
+        self.channel_front().row_y(i)
     }
     pub(super) fn hover_row(&self) -> Option<usize> {
         let (x, y) = self.pointer?;
-        if !self.geometry.viewport.contains(x, y)
+        let front = self.front();
+        if !front.view.contains(x, y)
             || self.overlay()
             || self.shell.drawer
             || self.room_in_call()
@@ -570,11 +570,7 @@ impl ChatScene {
         {
             return None;
         }
-        let style = self.appearance.style;
-        self.room().timeline.visible().find(|&i| {
-            y >= self.row_y(i) + self.room().messages[i].day_inset(style) as i32
-                && y < self.row_y(i + 1)
-        })
+        front.row_at(y)
     }
     /// The phone's disclosure (`.msg-mobile-more`): 32 px in the entry's
     /// top-right corner, taking presses 6 px around it.

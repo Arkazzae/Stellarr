@@ -12,6 +12,7 @@ pub(crate) mod access;
 mod chips;
 mod confirm;
 mod edit;
+mod front;
 pub(crate) mod jumbo;
 mod menu;
 mod older;
@@ -259,21 +260,9 @@ impl ChatScene {
     fn entries_open(&self) -> bool {
         !self.overlay() && !self.shell.drawer && !self.no_text() && !self.room_in_call()
     }
-    /// The web's `.msg-entry` of row `i`: the message itself, eight pixels
-    /// wider than its column on both sides, under the author line.
+    /// The `.msg-entry` of the channel's row `i`.
     pub(crate) fn entry_rect(&self, i: usize) -> Rect {
-        let g = &self.geometry;
-        let row = &self.room().messages[i];
-        let style = self.appearance.style;
-        let x = g.viewport.x + g.padding() + 52 - 8;
-        let right = g.end() - g.padding() + 8;
-        let top = self.row_y(i) + row.head(style) as i32;
-        let h = self
-            .room()
-            .timeline
-            .height(i)
-            .saturating_sub(row.head(style));
-        Rect::new(x, top, (right - x).max(0) as u32, h)
+        self.channel_front().entry_rect(i)
     }
     /// Whether the channel panel lies over the transcript at `(x, y)`, as a
     /// thread reader covering the channel does.

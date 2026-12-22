@@ -1669,17 +1669,15 @@ impl ChatScene {
     }
     /// Where what lies under row `i`'s text starts, as wide as the column.
     pub(crate) fn material(&self, i: usize) -> Rect {
-        let g = &self.geometry;
-        let (row, style) = (&self.room().messages[i], self.appearance.style);
-        let w = g.column();
-        let y = self.row_y(i) + self.room().timeline.height(i) as i32
-            - style.pad as i32
-            - row.extra_height(w, style) as i32;
+        let front = self.front();
+        let (row, style) = (&front.messages[i], front.style);
+        let w = front.column;
+        let y = front.row_end(i) - style.pad as i32 - row.extra_height(w, style) as i32;
         let h = row.material_height(w, style);
-        Rect::new(g.viewport.x + g.padding() + 52, y, w, h)
+        Rect::new(front.text(), y, w, h)
     }
     pub(super) fn draw_extra(&self, s: &mut Surface, i: usize) {
-        let row = &self.room().messages[i];
+        let row = &self.front().messages[i];
         if row.wire().is_some() {
             self.draw_row_extra(s, row, Some(i), self.material(i))
         }

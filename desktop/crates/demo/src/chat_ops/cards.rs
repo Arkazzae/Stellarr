@@ -35,7 +35,7 @@ pub(crate) enum Hit {
 impl ChatScene {
     /// The download button of file `n` of row `i`.
     pub(crate) fn file_buttons(&self, i: usize) -> Vec<(Control, Rect)> {
-        let Some(m) = self.room().messages[i].wire() else {
+        let Some(m) = self.front().messages[i].wire() else {
             return vec![];
         };
         if m.attachments.iter().all(parts::is_picture) {
@@ -48,7 +48,7 @@ impl ChatScene {
     }
     /// The picture or the download button of row `i` under the pointer.
     pub(crate) fn file_at(&self, i: usize, x: i32, y: i32) -> Option<Control> {
-        let m = self.room().messages[i].wire()?;
+        let m = self.front().messages[i].wire()?;
         if m.attachments.is_empty() {
             return None;
         }
@@ -63,14 +63,14 @@ impl ChatScene {
     }
     /// What a reader hears of the download button of file `n` of row `i`.
     pub(crate) fn fetch_name(&self, i: usize, n: usize) -> Option<String> {
-        let f = self.room().messages.get(i)?.wire()?.attachments.get(n)?;
+        let f = self.front().messages.get(i)?.wire()?.attachments.get(n)?;
         Some(clips::download_label(&f.name))
     }
     /// The pictures of row `i` inside `area`, read by their names as the
     /// web's `alt` is. One that nobody measured takes no room until its file
     /// is in, and has its name all the same.
     pub(crate) fn accessible_pictures(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-        let Some(m) = self.room().messages[i].wire() else {
+        let Some(m) = self.front().messages[i].wire() else {
             return;
         };
         if !m.attachments.iter().any(parts::is_picture) {
@@ -89,10 +89,10 @@ impl ChatScene {
     }
     /// The files of row `i` where they lie in the window.
     pub(crate) fn placed_files(&self, i: usize) -> impl Iterator<Item = (usize, Rect)> + '_ {
-        let (area, style) = (self.material(i), self.appearance.style);
-        self.room().messages[i]
-            .parts(area.width, style)
-            .flat_map(move |p| p.tiles(style))
+        let (front, area) = (self.front(), self.material(i));
+        front.messages[i]
+            .parts(area.width, front.style)
+            .flat_map(move |p| p.tiles(front.style))
             .map(move |(n, r)| (n, Rect::new(area.x + r.x, area.y + r.y, r.width, r.height)))
     }
     /// `.att-file`: the badge with the file's extension, its name over its

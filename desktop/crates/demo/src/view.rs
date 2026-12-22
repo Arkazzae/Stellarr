@@ -252,7 +252,7 @@ impl ChatScene {
     }
     pub fn draw_messages(&self, s: &mut Surface) {
         s.with_palette(self.appearance.colors, |s| {
-            self.paint_region(s, self.geometry.viewport)
+            self.paint_region(s, self.front().view)
         })
     }
     pub fn scroll_and_draw(&mut self, s: &mut Surface, delta: i64) {
@@ -279,28 +279,24 @@ impl ChatScene {
         }
     }
     fn paint_region(&self, s: &mut Surface, region: Rect) {
-        let g = &self.geometry;
-        let v = g.viewport;
-        let room = self.room();
-        let left = v.x + g.padding();
-        let x = left + 52;
+        let front = self.front();
+        let (v, x) = (front.view, front.text());
         let washed = self.washed_entry();
         let wash = self.wash();
         s.with_clip(region, |s| {
             s.fill(v, ROOM);
             self.wallpaper(s, v);
-            for i in room.timeline.visible() {
-                let y = self.row_y(i);
-                let h = room.timeline.height(i);
+            for i in front.timeline.visible() {
+                let y = front.row_y(i);
+                let h = front.timeline.height(i);
                 if y >= region.y + region.height as i32 || y + h as i32 <= region.y {
                     continue;
                 }
-                let msg = &room.messages[i];
-                let style = self.appearance.style;
+                let (msg, style) = (&front.messages[i], front.style);
                 let lead = msg.block_lead(style) as i32;
                 let inset = msg.day_inset(style);
-                day_divider(s, msg, v, y + lead, g.padding());
-                reading::unread_line(s, msg, v, y + lead, g.padding());
+                day_divider(s, msg, v, y + lead, front.pad);
+                reading::unread_line(s, msg, v, y + lead, front.pad);
                 let row_top = y + inset as i32;
                 let h = h.saturating_sub(inset);
                 if let Some((_, wash)) = wash.as_ref().filter(|(rows, _)| rows.contains(&i)) {
@@ -309,7 +305,7 @@ impl ChatScene {
                     s.fill(Rect::new(v.x, row_top, v.width, h), SOFT)
                 } else if washed == Some(i) {
                     // `--surface-hover` is the hover colour at 58 %.
-                    s.rounded(self.entry_rect(i), 6, self.role_tint(10, 148));
+                    s.rounded(front.entry_rect(i), 6, self.role_tint(10, 148));
                 }
                 if !msg.grouped {
                     self.paint_block_head(s, i, y);
@@ -323,7 +319,7 @@ impl ChatScene {
                     self.paint_inline_edit(s, i);
                 } else {
                     let top = y + msg.body_top(style) as i32;
-                    let end = msg.paint_body(s, x, top, g.column(), msg.body_type(style));
+                    let end = msg.paint_body(s, x, top, front.column, msg.body_type(style));
                     if msg.edited {
                         draw(s, x, end + 1, web!("message.edited"), 11, DIM)
                     }
@@ -348,12 +344,10 @@ impl ChatScene {
     /// A block's own lines over its first message: the reply line, the
     /// face, the command a bot answered, the name, its tag and the time.
     fn paint_block_head(&self, s: &mut Surface, i: usize, y: i32) {
-        let g = &self.geometry;
-        let style = self.appearance.style;
-        let msg = &self.room().messages[i];
-        let left = g.viewport.x + g.padding();
-        let x = left + 52;
-        let end = g.end() - g.padding();
+        let front = self.front();
+        let (msg, style) = (&front.messages[i], front.style);
+        let (left, x) = (front.left(), front.text());
+        let end = front.end - front.pad;
         let top = y + msg.head_top(style) as i32;
         if let Some(reply) = &msg.reply {
             // `.reply-elbow`: 26 by 11 px, a 2 px line round a 6 px corner.
@@ -395,8 +389,8 @@ impl ChatScene {
         let tag = msg.tag();
         // `.msg-tag`: 11 px at 600, faint on the overlay, 6 px inside.
         let badge = tag.map_or(0, |name| tag_face().width(name) + 12);
-        let span = g
-            .column()
+        let span = front
+            .column
             .saturating_sub(time_face().width(stamp) + 8 + badge + if badge > 0 { 8 } else { 0 });
         let (name, author) = (name_face(msg), self.author_of(msg));
         let span = name.width(author).min(span);

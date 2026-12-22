@@ -104,15 +104,14 @@ impl Row {
 }
 
 impl ChatScene {
-    /// Channel message `i`, as far as it shows inside `clip`. The first one
+    /// Message `i` on screen, as far as it shows inside `clip`. The first one
     /// on screen says whose it is even deep in a block: the line that names
     /// the author is not on screen to be read.
     pub(crate) fn accessible_message(&self, tree: &mut Snapshot, i: usize, clip: Rect) {
-        let room = self.room();
-        let row = &room.messages[i];
-        let style = self.appearance.style;
+        let front = self.front();
+        let (row, style) = (&front.messages[i], front.style);
         let id = row.id(i);
-        let top = self.row_y(i);
+        let top = front.row_y(i);
         let strip =
             |from: u32, height: u32| Rect::new(clip.x, top + from as i32, clip.width, height);
         row.accessible_dividers(tree, &id, strip(row.block_lead(style), 0), clip);
@@ -141,10 +140,10 @@ impl ChatScene {
                 from = row.author_top(style);
             }
         }
-        let whose = !row.grouped || room.timeline.visible().next() == Some(i);
+        let whose = !row.grouped || front.timeline.visible().next() == Some(i);
         let whose = whose.then(|| self.author_of(row));
         let words = row.spoken(whose, &row.whole(true));
-        let height = room.timeline.height(i).saturating_sub(from);
+        let height = front.timeline.height(i).saturating_sub(from);
         say(tree, Target::Message(id), strip(from, height), clip, &words);
     }
 

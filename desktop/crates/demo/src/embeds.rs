@@ -273,11 +273,11 @@ impl Row {
 impl ChatScene {
     /// A link card's name, as the web labels it.
     pub(super) fn preview_name(&self, i: usize, n: usize) -> Option<String> {
-        let card = self.room().messages.get(i)?.cards().get(n)?;
+        let card = self.front().messages.get(i)?.cards().get(n)?;
         Some(format!("{} ({})", card.title, card.host.to_lowercase()))
     }
     pub(super) fn preview_rects(&self, i: usize) -> impl Iterator<Item = (Control, Rect)> + '_ {
-        let row = &self.room().messages[i];
+        let row = &self.front().messages[i];
         let area = if row.cards().is_empty() {
             Rect::default()
         } else {
@@ -295,7 +295,7 @@ impl ChatScene {
         area: Rect,
     ) {
         for (n, (card, r)) in row.card_rects(area).enumerate() {
-            if channel_index.is_none() || r.intersection(self.geometry.viewport).is_some() {
+            if channel_index.is_none() || r.intersection(self.front().view).is_some() {
                 card.paint(self, s, channel_index.map(|i| Control::Preview(i, n)), r)
             }
         }

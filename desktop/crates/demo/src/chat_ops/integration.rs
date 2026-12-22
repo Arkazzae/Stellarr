@@ -16,29 +16,32 @@ impl ChatScene {
     /// The author name or face under the pointer in row `i`.
     pub(crate) fn author_target(&self, i: usize) -> Option<Rect> {
         let (x, y) = self.pointer?;
-        let row = self.room().messages.get(i)?;
+        let front = self.front();
+        let row = front.messages.get(i)?;
         if row.grouped || row.remote.is_none() || row.system() {
             return None;
         }
-        let style = self.appearance.style;
-        let top = self.row_y(i) + row.author_top(style) as i32;
-        let left = self.geometry.viewport.x + self.geometry.padding();
+        let style = front.style;
+        let top = front.row_y(i) + row.author_top(style) as i32;
         let name = Rect::new(
-            left + 52,
+            front.text(),
             top,
-            view::name_face(row)
-                .width(row.name())
-                .min(self.geometry.column()),
+            view::name_face(row).width(row.name()).min(front.column),
             24,
         );
-        let face = Rect::new(left, self.row_y(i) + row.face_top(style) as i32, 40, 40);
+        let face = Rect::new(
+            front.left(),
+            front.row_y(i) + row.face_top(style) as i32,
+            40,
+            40,
+        );
         [face, name].into_iter().find(|r| r.contains(x, y))
     }
     pub(crate) fn author_card(&mut self, i: usize) -> bool {
         let Some(anchor) = self.author_target(i) else {
             return false;
         };
-        let row = &self.room().messages[i];
+        let row = &self.front().messages[i];
         let Some(meta) = &row.remote else {
             return false;
         };

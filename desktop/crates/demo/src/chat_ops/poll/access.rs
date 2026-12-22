@@ -7,7 +7,7 @@ use accesskit::{Node, Role, Toggled};
 impl ChatScene {
     /// The poll in channel row `i`, inside `area`.
     pub(crate) fn accessible_poll(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-        let row = &self.room().messages[i];
+        let row = &self.front().messages[i];
         let Some((p, c)) = row.poll_state() else {
             return;
         };

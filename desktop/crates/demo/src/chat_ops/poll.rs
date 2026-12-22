@@ -642,8 +642,8 @@ impl ChatScene {
     /// Where row `i` of the channel draws its card, with the keyboard on it
     /// while its focus is visible.
     fn poll_place(&self, i: usize) -> Place {
-        let (row, area) = (&self.room().messages[i], self.material(i));
-        let files = row.files_height(area.width, self.appearance.style);
+        let (front, area) = (self.front(), self.material(i));
+        let files = front.messages[i].files_height(area.width, front.style);
         let part = |c: Option<Control>| match c {
             Some(Control::Poll(j, part)) if i == j => Some(part),
             _ => None,
@@ -659,7 +659,7 @@ impl ChatScene {
     }
     /// The parts of channel row `i`'s card, for the pointer and the keyboard.
     pub(crate) fn poll_controls(&self, i: usize) -> Vec<(Control, Rect)> {
-        let row = &self.room().messages[i];
+        let row = &self.front().messages[i];
         if row.poll_card.is_none() {
             return vec![];
         }

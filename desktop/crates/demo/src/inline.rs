@@ -745,18 +745,18 @@ impl Rich {
 
 impl ChatScene {
     pub(super) fn activate_text(&mut self, i: usize) -> bool {
-        let Some(row) = self.room().messages.get(i) else {
+        let front = self.front();
+        let Some(row) = front.messages.get(i) else {
             return false;
         };
         if row.rich.is_none() || self.pointer.is_none() {
             return false;
         }
-        let g = &self.geometry;
         match row.text_hit(
-            g.viewport.x + g.padding() + 52,
-            self.row_y(i) + row.body_top(self.appearance.style) as i32,
-            g.column(),
-            row.body_type(self.appearance.style),
+            front.text(),
+            front.row_y(i) + row.body_top(front.style) as i32,
+            front.column,
+            row.body_type(front.style),
             self.pointer.unwrap(),
         ) {
             Some(Hit::Spoiler(index)) => self.rooms[self.active].messages[i].toggle_spoiler(index),

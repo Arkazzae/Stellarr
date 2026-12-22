@@ -280,15 +280,16 @@ impl ChatScene {
             None => vec![],
         }
     }
-    /// The cards of the players in channel row `i`, with their attachment.
+    /// The cards of the players in row `i`, with their attachment.
     fn clip_cards(&self, i: usize) -> Vec<(usize, Rect)> {
-        let row = &self.room().messages[i];
+        let front = self.front();
+        let row = &front.messages[i];
         let Some(m) = row.wire() else { return vec![] };
         if !m.attachments.iter().any(|f| plays(f).is_some()) {
             return vec![];
         }
         let area = self.material(i);
-        row.parts(area.width, self.appearance.style)
+        row.parts(area.width, front.style)
             .filter(|p| plays(&m.attachments[p.first]).is_some())
             .map(|p| {
                 let r = p.rect;
@@ -297,10 +298,9 @@ impl ChatScene {
             })
             .collect()
     }
-    /// The players' parts in channel row `i`, for the pointer and the
-    /// keyboard.
+    /// The players' parts in row `i`, for the pointer and the keyboard.
     pub(crate) fn clip_controls(&self, i: usize) -> Vec<(Control, Rect)> {
-        let Some(m) = self.room().messages[i].wire() else {
+        let Some(m) = self.front().messages[i].wire() else {
             return vec![];
         };
         self.clip_cards(i)
@@ -522,7 +522,7 @@ impl ChatScene {
                 else {
                     return false;
                 };
-                let Some(m) = self.room().messages[i].wire().cloned() else {
+                let Some(m) = self.front().messages[i].wire().cloned() else {
                     return false;
                 };
                 let f = &m.attachments[n];
@@ -545,7 +545,7 @@ impl ChatScene {
                 let Some(Control::Clip(i, n, part)) = self.focus.focused else {
                     return false;
                 };
-                let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() else {
+                let Some(m) = self.front().messages.get(i).and_then(Row::wire).cloned() else {
                     return false;
                 };
                 self.clip_key(&m, n, part, *key)
@@ -575,7 +575,7 @@ impl ChatScene {
         }
     }
     fn clip_attachment(&self, id: &str) -> Option<Attachment> {
-        self.room()
+        self.front()
             .messages
             .iter()
             .filter_map(Row::wire)
@@ -643,7 +643,7 @@ impl ChatScene {
     }
     /// A press activated from the keyboard or a click on a part of a row.
     pub(crate) fn clip_activate(&mut self, i: usize, n: usize, part: Part) {
-        let Some(m) = self.room().messages.get(i).and_then(Row::wire).cloned() else {
+        let Some(m) = self.front().messages.get(i).and_then(Row::wire).cloned() else {
             return;
         };
         // A slider takes its point from the pointer; Enter changes nothing.
@@ -841,9 +841,9 @@ mod access {
     }
 
     impl ChatScene {
-        /// The players of channel row `i` inside `area`.
+        /// The players of row `i` inside `area`.
         pub(crate) fn accessible_clips(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-            let Some(m) = self.room().messages[i].wire() else {
+            let Some(m) = self.front().messages[i].wire() else {
                 return;
             };
             for (c, r) in self.clip_controls(i) {
