@@ -9,6 +9,7 @@ mod title;
 mod voice_mark;
 use super::*;
 use Control::*;
+pub(crate) use navigation::slots;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Control {

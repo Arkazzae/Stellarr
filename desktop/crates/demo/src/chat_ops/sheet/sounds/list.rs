@@ -286,6 +286,9 @@ impl Of {
     fn held(&self) -> bool {
         self.away.is_some_and(|a| a.1)
     }
+    fn strays(&self) -> i32 {
+        self.away.map_or(0, |(by, _)| by.abs())
+    }
     /// Whether the pointer is on the row. None answers it while one is
     /// carried.
     fn lit(&self, c: &ChatScene) -> bool {
@@ -314,6 +317,9 @@ struct Body {
 const NAME: Face = Face::regular(14);
 const LENGTH: Face = Face::regular(12).tabular();
 impl Drawn for Body {
+    fn strays(&self) -> i32 {
+        self.of.strays()
+    }
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
         let r = self.of.moved(s, r);
         let tones = &c.appearance.tones;
@@ -357,6 +363,9 @@ struct Grip {
     always: bool,
 }
 impl Drawn for Grip {
+    fn strays(&self) -> i32 {
+        self.of.strays()
+    }
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
         let r = self.of.moved(s, r);
         let shown = self.always || at.focus || self.of.held() || self.of.lit(c);
@@ -394,6 +403,9 @@ struct Tool {
     off: bool,
 }
 impl Drawn for Tool {
+    fn strays(&self) -> i32 {
+        self.of.strays()
+    }
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
         if !(self.shown || self.of.lit(c) || self.of.keyed(c)) {
             return;

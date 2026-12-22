@@ -8,6 +8,7 @@ mod access;
 mod audit;
 mod bans;
 mod bot_pane;
+mod channels;
 mod dialog;
 mod directory;
 mod emoji;
@@ -415,6 +416,8 @@ pub(crate) struct Sheet {
     bots: bot_pane::BotView,
     /// A channel, section or sound carried by its handle.
     drag: Option<sorting::Drag>,
+    /// The channel or section let go of last, on its way to its place.
+    settling: Option<channels::Settling>,
     /// What a reader hears of the last move by hand.
     told: String,
     /// The sound on its own page.
@@ -757,6 +760,7 @@ impl ChatScene {
             c.sheet.copied = None;
             c.sheet.query = Draft::default();
             c.sheet.drag = None;
+            c.sheet.settling = None;
             c.sheet.told.clear();
             c.close_sound();
             c.stop_sound();
@@ -1001,6 +1005,13 @@ impl ChatScene {
             (_, ResultView::Admin(Panel::Bots(list))) => self.bots_read(list),
             (_, ResultView::Admin(Panel::Order(layout))) => self.order_read(layout),
             (_, ResultView::Admin(Panel::Sheet(mut context))) => {
+                // A move on its way still says where everything goes.
+                if s.waiting(Wait::Order)
+                    && let Some(shown) = s.context.take()
+                {
+                    context.menu.channels = shown.menu.channels;
+                    context.menu.sections = shown.menu.sections;
+                }
                 let editing = s.role.clone();
                 s.invites = context.invites.take();
                 s.bans = context.bans.take();
@@ -1011,6 +1022,7 @@ impl ChatScene {
                 s.board = context.board.take().map(Arc::new);
                 s.context = Some(context);
                 self.recheck_sounds();
+                self.recheck_channels();
                 let s = &mut self.sheet;
                 if let Some(gone) = scope::gone(s) {
                     self.close_server_settings();

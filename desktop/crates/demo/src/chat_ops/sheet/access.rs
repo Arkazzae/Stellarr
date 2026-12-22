@@ -176,16 +176,7 @@ impl ChatScene {
                 (Hit::Field(_), _) => (Role::TextInput, title.clone().unwrap_or_default(), false),
                 (Hit::Grip(_), Some(Paint::Own(_, own))) => (Role::Button, own.said().name, false),
                 (Hit::Trim(_), Some(Paint::Own(_, own))) => (Role::Slider, own.said().name, false),
-                (Hit::Grip(_), _) => (
-                    Role::Button,
-                    tr_fmt!(
-                        "Przenieś: {}",
-                        "Move: {}",
-                        "Verschieben: {}",
-                        title.clone().unwrap_or_default()
-                    ),
-                    false,
-                ),
+                (Hit::Grip(_), _) => (Role::Button, String::new(), false),
                 (Hit::Trim(_), _) => (Role::Slider, String::new(), false),
                 (Hit::Back, Some(Paint::Own(_, own))) => (Role::Button, own.said().name, true),
                 (Hit::Back, _) => (Role::Button, web!("activities.back").to_owned(), true),

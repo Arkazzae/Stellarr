@@ -1,5 +1,5 @@
 use super::super::sorting::Sort;
-use super::super::tests::{ADMIN, act, carry, click, full, next, opened, shown, typed};
+use super::super::tests::{ADMIN, act, click, full, next, opened, shown, typed};
 use super::*;
 use stellarr_client::from_json;
 use stellarr_client::voice::board::{
@@ -322,8 +322,8 @@ fn the_symbol_comes_from_the_emoji_grid() {
 fn sounds_move_by_their_handles_and_a_refusal_reads_again() {
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Sounds);
     reread_sounds(&mut s, &["b1", "b2", "b3"], true);
-    let sound = |id: &str| Sort::Sound(id.into());
-    carry(&mut s, sound("b3"), sound("b1"), false);
+    hold(&mut s, "b3", -96);
+    s.event(Event::Up, 0);
     assert!(matches!(
         board_sent(&mut s),
         Some(BoardOp::Order(ids)) if ids == ["b3", "b1", "b2"]

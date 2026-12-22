@@ -426,6 +426,7 @@ macro_rules! web {
     ("common.copyId") => { tr!("Kopiuj identyfikator", "Copy ID", "ID kopieren") };
     ("common.done") => { tr!("Gotowe", "Done", "Fertig") };
     ("common.download") => { tr!("Pobierz", "Download", "Herunterladen") };
+    ("common.edit") => { tr!("Edytuj", "Edit", "Bearbeiten") };
     ("common.inviteFriends") => { tr!("Zaproś znajomych", "Invite friends", "Freunde einladen") };
     ("common.kick") => { tr!("Wyrzuć", "Kick", "Entfernen") };
     ("common.kickFromChannel") => { tr!("Wyrzuć z kanału", "Kick from channel", "Aus dem Kanal entfernen") };
@@ -1473,6 +1474,7 @@ macro_rules! web {
     ("shell.searchServers") => { tr!("Szukaj serwera", "Search servers", "Server durchsuchen") };
     ("shell.searchServersPlaceholder") => { tr!("Nazwa serwera", "Server name", "Servername") };
     ("shell.sectionCancelled") => { tr!("Anulowano przestawianie sekcji.", "Section reordering cancelled.", "Sortieren der Bereiche abgebrochen.") };
+    ("shell.sectionInstructions") => { tr!("Naciśnij spację, aby podnieść sekcję. Strzałkami przesuń ją, spacją upuść, Escape anuluje.", "Press Space to pick up the section. Use the arrows to move it, Space to drop it, Escape to cancel.", "Drücken Sie den Bereich, um den Abschnitt aufzunehmen. Verwenden Sie die Pfeile, um es zu bewegen, Leerzeichen, um es fallen zu lassen, Escape, um es abzubrechen.") };
     ("shell.serverCreateFailed") => { tr!("Nie udało się utworzyć serwera. Sprawdź dane i spróbuj ponownie.", "Could not create the server. Check the details and try again.", "Der Server konnte nicht erstellt werden. Überprüfen Sie die Details und versuchen Sie es erneut.") };
     ("shell.serverDescription") => { tr!("Opis", "Description", "Beschreibung") };
     ("shell.serverDescriptionPlaceholder") => { tr!("Dla kogo jest ten serwer?", "Who is this server for?", "Für wen ist dieser Server?") };
@@ -1623,6 +1625,7 @@ macro_rules! web {
     ("srv.channels.newSection") => { tr!("Nowa sekcja", "New section", "Neuer Bereich") };
     ("srv.channels.note") => { tr!("Przeciągnij za uchwyt, żeby zmienić kolejność albo przenieść kanał do innej sekcji. Zmiany zapisują się od razu.", "Drag by the handle to reorder, or to move a channel into another section. Changes save at once.", "Ziehen Sie über den Griff, um ihn neu anzuordnen, oder verschieben Sie einen Kanal in einen anderen Abschnitt. Änderungen sparen auf einmal.") };
     ("srv.channels.sectionEmpty") => { tr!("W tej sekcji nie ma jeszcze kanałów.", "No channels in this section yet.", "Noch keine Kanäle in diesem Abschnitt.") };
+    ("srv.channels.title") => { tr!("Kanały i sekcje", "Channels and sections", "Kanäle und Bereiche") };
     ("srv.delete.button") => { tr!("Usuń serwer", "Delete server", "Server löschen") };
     ("srv.delete.detail") => { tr!("Kanały, wiadomości, pliki, role i zaproszenia znikną dla wszystkich. Tego nie da się cofnąć.", "Channels, messages, files, roles and invites go for everyone. This cannot be undone.", "Kanäle, Nachrichten, Dateien, Rollen und Einladungen gehen für alle. Das kann nicht rückgängig gemacht werden.") };
     ("srv.delete.field") => { tr!("Wpisz nazwę serwera, aby potwierdzić", "Type the server's name to confirm", "Geben Sie den Namen des Servers ein, um dies zu bestätigen") };
@@ -2090,6 +2093,8 @@ macro_rules! web_form {
     ("settings.copyInvite") => { tr!("Kopiuj zaproszenie {url}", "Copy invite {url}", "Einladungslink {url} kopieren") };
     ("settings.deleteEmoji") => { tr!("Usuń emoji {name}", "Delete emoji {name}", "Emoji {name} löschen") };
     ("settings.deleteSound") => { tr!("Usuń dźwięk {name}", "Delete sound {name}", "Sound {name} löschen") };
+    ("settings.editChannel") => { tr!("Edytuj kanał {name}", "Edit channel {name}", "Kanal {name} bearbeiten") };
+    ("settings.editSection") => { tr!("Edytuj sekcję {name}", "Edit section {name}", "Bereich {name} bearbeiten") };
     ("settings.editSound") => { tr!("Edytuj dźwięk {name}", "Edit sound {name}", "Sound {name} bearbeiten") };
     ("settings.expires") => { tr!("wygasa {time}", "expires {time}", "läuft {time} ab") };
     ("settings.moveSound") => { tr!("Przenieś: {name}", "Move: {name}", "Verschieben: {name}") };
@@ -2105,6 +2110,12 @@ macro_rules! web_form {
     ("settings.stopSound") => { tr!("Zatrzymaj: {name}", "Stop: {name}", "Stopp: {name}") };
     ("share.watchedBy") => { tr!("Oglądają: {names}", "Watching: {names}", "Sehen zu: {names}") };
     ("shell.hideChannelThreads") => { tr!("Ukryj wątki kanału {name}", "Hide threads in {name}", "Threads in {name} ausblenden") };
+    ("shell.reorderDropped") => { tr!("Upuszczono kanał {name} na pozycji {position} z {count} w grupie {group}.", "Dropped channel {name} at position {position} of {count} in {group}.", "Fallenkanal {name} auf Position {position} von {count} in {group}.") };
+    ("shell.reorderLifted") => { tr!("Podniesiono kanał {name}, pozycja {position} z {count} w grupie {group}.", "Picked up channel {name}, position {position} of {count} in {group}.", "Abgeholter Kanal {name}, Position {position} von {count} in {group}.") };
+    ("shell.reorderMoved") => { tr!("Kanał {name}, pozycja {position} z {count} w grupie {group}.", "Channel {name}, position {position} of {count} in {group}.", "Kanal {name}, Position {position} von {count} in {group}.") };
+    ("shell.sectionDropped") => { tr!("Upuszczono sekcję {name} na pozycji {position} z {count}.", "Dropped section {name} at position {position} of {count}.", "Bereich {name} auf Position {position} von {count} abgelegt.") };
+    ("shell.sectionLifted") => { tr!("Podniesiono sekcję {name}, pozycja {position} z {count}.", "Picked up section {name}, position {position} of {count}.", "Bereich {name} ausgewählt, Position {position} von {count}.") };
+    ("shell.sectionMoved") => { tr!("Sekcja {name}, pozycja {position} z {count}.", "Section {name}, position {position} of {count}.", "Bereich {name}, Position {position} von {count}.") };
     ("shell.showChannelThreads") => { tr!("Pokaż wątki kanału {name}", "Show threads in {name}", "Threads in {name} anzeigen") };
     ("srv.audit.a.bot.accept") => { tr!("{actor} przyjął(-ęła) nową wersję bota {target}", "{actor} accepted a new revision of the bot {target}", "{actor} hat eine neue Version des Bots {target} angenommen") };
     ("srv.audit.a.bot.channels") => { tr!("{actor} zmienił(a) kanały bota {target}", "{actor} changed the channels of the bot {target}", "{actor} hat die Kanäle des Bots {target} geändert") };
@@ -2183,6 +2194,8 @@ macro_rules! web_form {
     ("srv.bots.revision.stops") => { tr!("Używasz wersji {version}. Przestaje działać dnia {date}; potem bot nie udostępnia tu poleceń, dopóki nie przyjmiesz nowszej wersji.", "You are on revision {version}. It stops working on {date}; after that the bot exposes no commands here until you accept the newer revision.", "Sie nutzen Version {version}. Sie funktioniert bis zum {date}; danach bietet der Bot hier keine Befehle an, bis Sie die neuere Version annehmen.") };
     ("srv.bots.revision.title") => { tr!("Wersja {version} czeka na przyjęcie", "Revision {version} is waiting", "Version {version} wartet auf Annahme") };
     ("srv.bots.uninstallLabel") => { tr!("Odinstaluj bota {name}", "Uninstall {name}", "Bot {name} deinstallieren") };
+    ("srv.channels.moveChannel") => { tr!("Przenieś #{name}", "Move #{name}", "#{name} verschieben") };
+    ("srv.channels.moveSection") => { tr!("Przenieś sekcję {name}", "Move the section {name}", "Bereich {name} verschieben") };
     ("srv.invites.meta") => { tr!("Utworzył(a) {name} · {uses} · {expiry}", "Made by {name} · {uses} · {expiry}", "Hergestellt von {name} · {uses} · {expiry}") };
     ("srv.invites.uses") => { tr!("{used} z {max} użyć", "{used} of {max} uses", "{used} von {max} Verwendungen") };
     ("srv.invites.usesUnlimited") => { tr!("użyć: {used}", "{used} uses", "{used} Verwendungen") };

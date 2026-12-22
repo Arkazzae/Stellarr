@@ -3,7 +3,7 @@ mod drag;
 mod menu;
 mod moves;
 mod paint;
-mod slots;
+pub(crate) mod slots;
 use super::*;
 use drag::Lift;
 pub(super) use menu::ChannelMenu;

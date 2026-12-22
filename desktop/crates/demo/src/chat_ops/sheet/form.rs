@@ -1,7 +1,7 @@
 //! `.frm-row`: a setting's name with what it says, and its control beside
 //! them or, in a narrow window, under them.
-use super::frame::{Frame, Hit, Paint, row_of};
-use super::panes::Control;
+use super::frame::{Frame, Hit, Paint, row_of, sized};
+use super::panes::{Button, Control};
 use super::*;
 use crate::appearance::rows::{LABEL, SENTENCE, Words, px, snap};
 use crate::controls::{SWITCH, State, select_height};
@@ -70,8 +70,75 @@ impl piece::Drawn for Typed {
         face.draw(s, x, COUNT.at(px(r.y)), &self.0, DIM)
     }
 }
+/// `.ss-foot-note`, whose top is `0` in 64ths of a pixel.
+struct Note(i32, String);
+impl piece::Drawn for Note {
+    fn draw(&self, _: &ChatScene, s: &mut Surface, r: Rect, _: State) {
+        for (y, line) in SENTENCE.lines(&self.1, self.0, r.width) {
+            SENTENCE.face().draw(s, r.x, y, line, DIM)
+        }
+    }
+}
 
 impl ChatScene {
+    /// Lays out `.ss-foot`, a card's last row, as `place_form_row` does its
+    /// own: a note with 240 px at least and buttons after it, 16 px between
+    /// them and on as many lines as that takes. A foot without a note keeps
+    /// the room of one.
+    pub(super) fn place_foot(
+        &self,
+        f: &mut Frame,
+        (x, top, w): (i32, i32, u32),
+        note: String,
+        buttons: Vec<Button>,
+    ) -> i32 {
+        const GAP: u32 = 16;
+        let place = self.place();
+        let mut lines: Vec<Vec<(Button, u32)>> = vec![vec![]];
+        let mut used = 240;
+        for b in buttons {
+            let wide = sized(&b, place);
+            if used + GAP + wide > w {
+                lines.push(vec![]);
+                used = wide;
+            } else {
+                used += GAP + wide;
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push((b, wide));
+            }
+        }
+        let mut note = Some(note);
+        let mut y = top + px(14);
+        for line in lines {
+            let taken: u32 = line.iter().map(|(_, wide)| wide + GAP).sum();
+            let high = |b: &Button| px(place.height(&b.control()) as i32);
+            let mut tall = line.iter().map(|(b, _)| high(b)).max().unwrap_or(0);
+            let mut end = x + w as i32 - taken as i32 + GAP as i32;
+            if let Some(note) = note.take().filter(|note| !note.is_empty()) {
+                let room = w.saturating_sub(taken);
+                let words = SENTENCE.tall(&note, room);
+                tall = tall.max(words);
+                let from = y + (tall - words) / 2;
+                let at = Rect::new(
+                    x,
+                    snap(from),
+                    room,
+                    (snap(from + words) - snap(from)) as u32,
+                );
+                f.paint.push(Paint::Own(at, Box::new(Note(from, note))));
+            }
+            for (b, wide) in line {
+                let from = snap(y + (tall - high(&b)) / 2);
+                let r = Rect::new(end, from, wide, place.height(&b.control()));
+                end += (wide + GAP) as i32;
+                f.targets.push((r, Hit::Act(b.act.clone()), true));
+                f.paint.push(Paint::Button(r, b));
+            }
+            y += tall + px(GAP as i32);
+        }
+        y - px(GAP as i32) + px(14) - top
+    }
     /// Lays out a row `w` wide whose top is `top`, in 64ths of a pixel, and
     /// says how tall it came out.
     pub(super) fn place_form_row(

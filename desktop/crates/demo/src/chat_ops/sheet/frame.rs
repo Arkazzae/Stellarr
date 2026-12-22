@@ -69,13 +69,6 @@ pub(super) enum Paint {
     Rail(Rect, bool, String),
     Glyph(Rect, bool),
     Fresh(Rect),
-    Grip(Rect, bool),
-    /// The row being carried, held in its place.
-    Lifted(Rect),
-    /// Where it lands: a line between rows, or the group it goes into.
-    Landing(Rect, bool),
-    /// Its name under the pointer.
-    Carried(Rect, String, Face),
     Radio(Rect, bool),
     Sticker(Rect, &'static str),
     /// What a pane paints itself.
@@ -120,8 +113,10 @@ pub(super) struct Frame {
     pub tabs: Vec<(Rect, Pane)>,
     pub paint: Vec<Paint>,
     pub max: i32,
-    /// The rows a pane sorts and the places to drop on, top to bottom.
+    /// What a pane sorts, where each of it stands at rest.
     pub sorts: Vec<(Rect, Sort)>,
+    /// The list of channels in their sections.
+    pub tree: Option<Rect>,
     /// The plot of the sound page's waveform.
     pub wave: Option<Rect>,
     /// The create dialog's preview column.
@@ -358,6 +353,7 @@ impl ChatScene {
             paint: vec![],
             max: 0,
             sorts: vec![],
+            tree: None,
             wave: None,
             aside,
             head,
@@ -454,6 +450,7 @@ impl ChatScene {
             paint: vec![],
             max: 0,
             sorts: vec![],
+            tree: None,
             wave: None,
             aside: None,
             head: vec![],
@@ -687,11 +684,6 @@ impl ChatScene {
             *y += edge;
         };
         for block in self.blocks() {
-            let (sort, block) = match block {
-                Block::Sorted(sort, block) => (Some(sort), *block),
-                block => (None, block),
-            };
-            let top = y;
             let rule = |paint: &mut Vec<Paint>, rows: &mut u32, y: i32| {
                 if *rows > 0 {
                     paint.push(Paint::Rule(Rect::new(ix, y, iw, 1)))
@@ -791,6 +783,16 @@ impl ChatScene {
                     f.paint.push(Paint::Sticker(r, name));
                     y += 112;
                 }
+                Block::Foot(note, buttons) if f.shell.is_some() => {
+                    if card.is_none() {
+                        open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
+                    }
+                    let under = i32::from(rows_in_card > 0) * edge;
+                    rule(&mut f.paint, &mut rows_in_card, y);
+                    y += under;
+                    let from = px(y) + rest;
+                    rest += self.place_foot(f, (ix, from, iw), note, buttons);
+                }
                 Block::Foot(note, buttons) => {
                     if card.is_none() {
                         open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
@@ -828,7 +830,6 @@ impl ChatScene {
                     }
                     y += high + 28;
                 }
-                Block::Sorted(..) => {}
                 Block::Head(buttons) => {
                     close(&mut f.paint, &mut card, &mut y);
                     let (rects, h) = row_of(&buttons, x0 + w as i32, x0, y, place);
@@ -1074,23 +1075,12 @@ impl ChatScene {
                         open(&mut f.paint, &mut card, &mut rows_in_card, &mut y);
                     }
                     rule(&mut f.paint, &mut rows_in_card, y);
-                    // A sorted row is carried by the handle at its start.
-                    let mx = match &sort {
-                        Some(grip @ (Sort::Room(_) | Sort::Section(_))) => {
-                            let r = Rect::new(ix - 6, y + 18, 26, 28);
-                            let on = self.sheet.focus.as_ref() == Some(&Hit::Grip(grip.clone()));
-                            f.paint.push(Paint::Grip(r, on));
-                            f.targets.push((r, Hit::Grip(grip.clone()), true));
-                            ix + 26
-                        }
-                        _ => ix,
-                    };
                     let tx = if matches!(mark, Mark::None) {
-                        mx
+                        ix
                     } else {
                         f.paint
-                            .push(Paint::Mark(Rect::new(mx, y + 14, 36, 36), mark));
-                        mx + 48
+                            .push(Paint::Mark(Rect::new(ix, y + 14, 36, 36), mark));
+                        ix + 48
                     };
                     let need: u32 = buttons.iter().map(|b| sized(b, place) + 8).sum();
                     let side = (ix + iw as i32 - tx) as u32;
@@ -1137,13 +1127,8 @@ impl ChatScene {
             let end = px(y) + rest;
             y = snap(end);
             rest = end - px(y);
-            if let Some(sort) = sort {
-                f.sorts
-                    .push((Rect::new(x0, top, w, (y - top).max(0) as u32), sort));
-            }
         }
         close(&mut f.paint, &mut card, &mut y);
-        self.place_drag(f);
         f.max = match &f.shell {
             Some((shell, _)) => shell.most(px(y + s.scroll) + rest, f.save.is_some()),
             None => {
@@ -1505,38 +1490,6 @@ impl ChatScene {
                     Paint::Fresh(r) => {
                         s.rounded(*r, 10, SOFT);
                     }
-                    Paint::Grip(r, on) => {
-                        let hot = *on || hover_at(*r) && f.body.contains(r.x + 1, r.y + 1);
-                        if hot {
-                            s.rounded(*r, 6, OVER);
-                        }
-                        icon(
-                            s,
-                            "grip",
-                            r.x + 5,
-                            r.y + 6,
-                            16,
-                            if hot { BODY } else { DIM },
-                        );
-                    }
-                    Paint::Lifted(r) => {
-                        s.fill(*r, Color::rgba(0, 0, 0, 72));
-                        s.border(*r, 10, 1, BRAND);
-                    }
-                    Paint::Landing(r, into) => {
-                        if *into {
-                            s.rounded(*r, 10, Color::rgba(c[7].r, c[7].g, c[7].b, 36));
-                            s.border(*r, 10, 2, BRAND);
-                        } else {
-                            s.rounded(*r, 1, BRAND);
-                        }
-                    }
-                    Paint::Carried(r, name, face) => {
-                        s.rounded(*r, 10, OVER);
-                        s.border(*r, 10, 1, BRAND);
-                        icon(s, "grip", r.x + 12, r.y + 10, 16, BODY);
-                        s.with_clip(*r, |s| face.draw(s, r.x + 36, r.y + 9, name, INK));
-                    }
                     Paint::Radio(r, on) => {
                         let ring = if *on {
                             BRAND
@@ -1553,7 +1506,10 @@ impl ChatScene {
                     }
                     Paint::Sticker(r, name) => crate::login::sticker(s, name, *r),
                     Paint::Own(r, own) => {
-                        if r.intersection(f.main).is_some() {
+                        // What it paints can stand away from its place.
+                        let far = own.strays();
+                        let reach = Rect::new(r.x, r.y - far, r.width, r.height + 2 * far as u32);
+                        if reach.intersection(f.main).is_some() {
                             let hot = !covered
                                 && self.pointer.is_some_and(|(x, y)| {
                                     r.contains(x, y) && f.hit(x, y).is_some()
@@ -1885,8 +1841,12 @@ impl ChatScene {
         if self.sheet.picks.over || self.sheet.colour.is_some() {
             return Cursor::Pointer;
         }
+        if self.sheet_carries() {
+            return Cursor::Grabbing;
+        }
         match self.pointer.and_then(|(x, y)| self.sheet_frame().hit(x, y)) {
             Some(Hit::Field(_) | Hit::Query | Hit::Typed) => Cursor::Text,
+            Some(Hit::Grip(_)) => Cursor::Grab,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
         }
@@ -1915,7 +1875,7 @@ impl ChatScene {
         if f.card.is_none() && self.sheet_bar_event(e, &f) {
             return;
         }
-        if self.trim_event(e, &f) || self.sort_event(e, &f) {
+        if self.trim_event(e, &f) || self.sort_event(e, &f, now_ms) {
             return;
         }
         match e {

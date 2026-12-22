@@ -5,7 +5,7 @@
 /// One list as it stands: loose channels of a kind, a section's channels of
 /// a kind, or the sections themselves.
 #[derive(Default)]
-pub(super) struct List {
+pub(crate) struct List {
     /// Each item's top and height, the carried one's included.
     pub items: Vec<(i32, i32)>,
     /// Where an item after the last one would start.
@@ -15,14 +15,14 @@ pub(super) struct List {
 }
 /// The carried item: which list it is in, at which index, and where.
 #[derive(Clone, Copy)]
-pub(super) struct Carried {
+pub(crate) struct Carried {
     pub list: usize,
     pub index: usize,
     pub top: i32,
     pub height: i32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Slot {
+pub(crate) struct Slot {
     pub list: usize,
     /// Its place in that list, counted without the carried item.
     pub index: usize,
@@ -37,7 +37,7 @@ pub(super) struct Slot {
 /// Every place in `lists`, in the rail's order. Taking the item out lifts
 /// all below it by its height, so a place further down lands that much
 /// higher than where it goes in.
-pub(super) fn slots(lists: &[List], carried: Carried) -> Vec<Slot> {
+pub(crate) fn slots(lists: &[List], carried: Carried) -> Vec<Slot> {
     let lands = |at: i32| at - if at > carried.top { carried.height } else { 0 };
     let mut out = vec![];
     for (n, list) in lists.iter().enumerate() {
@@ -61,14 +61,14 @@ pub(super) fn slots(lists: &[List], carried: Carried) -> Vec<Slot> {
     out
 }
 /// The place that lands nearest `top`; the first wins a tie.
-pub(super) fn nearest(slots: &[Slot], top: i32) -> usize {
+pub(crate) fn nearest(slots: &[Slot], top: i32) -> usize {
     let near = slots.iter().enumerate();
     near.min_by_key(|(_, slot)| slot.lands.abs_diff(top))
         .map_or(0, |(i, _)| i)
 }
 /// How far what starts at `y` moves while the item is over `slot`: up once
 /// below where it was taken from, down once below where it goes in.
-pub(super) fn shift(y: i32, carried: Carried, slot: Slot) -> i32 {
+pub(crate) fn shift(y: i32, carried: Carried, slot: Slot) -> i32 {
     let up = y >= carried.top + carried.height;
     let down = y >= slot.at;
     i32::from(down) * slot.room - i32::from(up) * carried.height
@@ -76,7 +76,7 @@ pub(super) fn shift(y: i32, carried: Carried, slot: Slot) -> i32 {
 /// How fast a drag scrolls a list `tall` px high with the pointer `y` px
 /// below its top, in pixels a frame: up below zero, nothing outside the
 /// bands along its edges.
-pub(super) fn edge_speed(y: i32, tall: i32) -> i32 {
+pub(crate) fn edge_speed(y: i32, tall: i32) -> i32 {
     const FASTEST: f32 = 14.;
     let band = (tall as f32 * 0.2).min(72.);
     if band <= 0. {

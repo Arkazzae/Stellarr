@@ -34,6 +34,10 @@ pub(super) trait Drawn {
     /// It is `hot` while the pointer is on `r` and nothing covers it there,
     /// and draws its own ring while it has the keyboard.
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State);
+    /// How far over and under `r` it may paint, as when it is carried.
+    fn strays(&self) -> i32 {
+        0
+    }
     /// How a reader meets it, for one that can be pressed.
     fn said(&self) -> Said {
         Said::default()

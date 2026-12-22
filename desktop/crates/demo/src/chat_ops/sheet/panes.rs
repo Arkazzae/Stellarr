@@ -239,9 +239,6 @@ pub(super) enum Block {
     FreshCaption,
     /// The channel or section where it lives, following the draft.
     Preview(Box<super::preview::Preview>),
-    /// A block the channels pane sorts: rows get a handle and every one
-    /// is a place to drop on.
-    Sorted(super::sorting::Sort, Box<Block>),
     /// Ends a card without a heading over the next one.
     Break,
     /// A page's own heading, outside the cards.
@@ -278,9 +275,6 @@ pub(super) fn tint(value: &str) -> Option<Color> {
         .next()
         .is_none()
         .then(|| super::super::oklch(l, c, hue))
-}
-pub(super) fn edit() -> &'static str {
-    web!("settings.permission.edit")
 }
 
 impl ChatScene {
