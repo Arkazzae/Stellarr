@@ -266,6 +266,7 @@ At 100 % the letters are cut from Chrome's page text at the web's sizes and weig
 Known differences:
 
 - The 29 letters Outfit lacks and other scripts come from the system's fonts, and so can look different on each system. On a system with no fonts at all the app still draws Outfit.
+- A soft hyphen lets a line end but is not drawn there. The web shows it as a hyphen.
 
 ## Motion
 
