@@ -831,6 +831,11 @@ impl Login {
         match self.hovered() {
             Some(Id::Field(_)) => Cursor::Text,
             Some(_) => Cursor::Pointer,
+            // On the web a box's label keeps the hand while the box waits.
+            None if self.busy => match self.under(self.all_hits()) {
+                Some(Id::Keep | Id::Remember | Id::Saved) => Cursor::Pointer,
+                _ => Cursor::Default,
+            },
             None => Cursor::Default,
         }
     }
@@ -943,6 +948,10 @@ impl Login {
     /// page moves under a resting pointer too, as when a refusal pushes the
     /// form down.
     fn hovered(&self) -> Option<Id> {
+        self.under(self.hits())
+    }
+    /// The one of `hits` that does.
+    fn under(&self, hits: Vec<Hit>) -> Option<Id> {
         if self.drag.is_some() || self.apps.is_open() {
             return None;
         }
@@ -953,7 +962,7 @@ impl Login {
         let ahead = self.glide.as_ref();
         let ahead = ahead.map_or(0, |run| run.target() as i32 - self.scrolled());
         let (x, y) = self.pointer;
-        let mut hits = self.hits().into_iter().rev();
+        let mut hits = hits.into_iter().rev();
         // A dialog's cross stays where it is, and its page shows only so far.
         let there = |h: &Hit| match h.id {
             Id::Close => h.rect.contains(x, y),

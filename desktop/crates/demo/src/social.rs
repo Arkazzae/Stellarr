@@ -406,6 +406,7 @@ impl Panel {
         Some(match self.hover.as_ref()? {
             Button::Input | Button::Find => Cursor::Text,
             Button::Scrim | Button::Card => Cursor::Default,
+            Button::Saved if self.pending => Cursor::Default,
             Button::Footer(c) if c.rests() => Cursor::Default,
             _ => Cursor::Pointer,
         })

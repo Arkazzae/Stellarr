@@ -247,6 +247,40 @@ fn only_the_chosen_radio_button_has_a_dot() {
 }
 
 #[test]
+fn a_box_that_cannot_be_ticked_is_grey_and_stays_so_under_the_pointer() {
+    let (colors, tones) = crate::appearance::first();
+    let r = Rect::new(20, 20, 17, 17);
+    // `painted` looks 10 px on: inside clear of the mark, and at the line.
+    let (inside, edge) = (Rect::new(14, 23, 1, 1), Rect::new(18, 20, 1, 1));
+    let off = State {
+        off: true,
+        ..State::default()
+    };
+    let held = State {
+        hot: true,
+        down: true,
+        ..off
+    };
+    // Chrome's own greys over what the box stands on.
+    for (light, below, fill, line, mark) in [(true, 255, 248, 209, 209), (false, 24, 48, 98, 117)] {
+        let ground = rgb(below, below, below);
+        let kit = Kit::of(colors, tones, light, Place::Dialog, ground);
+        let look = |at, on, state| painted(at, ground, |s| kit.check(s, r, on, state));
+        for (at, on, grey) in [
+            (inside, false, fill),
+            (edge, false, line),
+            (inside, true, mark),
+        ] {
+            let got = look(at, on, off);
+            let near = got.iter().all(|c| c.abs_diff(grey) <= 2);
+            assert!(near, "light {light}, on {on}: {got:?}, not {grey}");
+            assert_ne!(got, look(at, on, State::default()));
+            assert_eq!(got, look(at, on, held));
+        }
+    }
+}
+
+#[test]
 fn a_text_of_its_own_makes_the_button_wider() {
     let b = Button::new(Look::Primary, "Zapisz się");
     let own = b.face(Face::new(13, 600).and_a_half());

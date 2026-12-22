@@ -1047,6 +1047,14 @@ fn keep_me_signed_in_is_the_webs_tickchecked_at_first() {
     ));
     assert!(login.activate(Id::Keep).is_none());
     assert!(login.keep_signed_in());
+    // The words beside the box keep the hand meanwhile, as on the web.
+    let hits = login.all_hits();
+    let place = |id: Id| hits.iter().find(|h| h.id == id).unwrap().rect;
+    for (id, cursor) in [(Id::Keep, Cursor::Pointer), (Id::Submit, Cursor::Default)] {
+        let r = place(id);
+        login.event(Event::Move(r.x + 40, r.y + 4));
+        assert_eq!(login.cursor(), cursor, "{id:?}");
+    }
     // An account made here is kept; the operator's credential never is.
     login.error("");
     click(&mut login, Id::Keep);

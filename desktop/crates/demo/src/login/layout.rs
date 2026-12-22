@@ -137,16 +137,19 @@ impl Login {
     /// What answers a click, on screen and in tab order. While a request
     /// runs that is only what leaves the page.
     pub(super) fn hits(&self) -> Vec<Hit> {
+        let mut hits = self.all_hits();
+        hits.retain(|h| !self.busy || self.answers(h.id));
+        hits
+    }
+    /// The same with what waits for the request to end.
+    pub(super) fn all_hits(&self) -> Vec<Hit> {
         if self.instead() {
-            let mut hits = self.instead_hits();
-            hits.retain(|h| !self.busy || self.answers(h.id));
-            return hits;
+            return self.instead_hits();
         }
         if self.dialog.is_some() {
             return self.dialog_hits();
         }
         let mut hits = self.frame().hits;
-        hits.retain(|h| !self.busy || self.answers(h.id));
         let scroll = self.scrolled();
         for hit in &mut hits {
             hit.rect.y -= scroll;

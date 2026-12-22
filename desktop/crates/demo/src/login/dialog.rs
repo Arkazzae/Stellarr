@@ -181,7 +181,6 @@ impl Login {
         let mut pen = self.pen(None, sheet.x, sheet.w);
         pen.y = sheet.top;
         self.compose(&mut pen);
-        pen.hits.retain(|h| !self.busy || self.answers(h.id));
         let cross = sheet.card.find(&Id::Close).map(|stop| Hit {
             id: Id::Close,
             rect: stop.at,

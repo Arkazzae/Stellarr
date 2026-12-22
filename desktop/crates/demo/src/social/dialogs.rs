@@ -806,7 +806,10 @@ impl ChatScene {
                 }
             }
             Piece::Tick(lines) => {
-                let at = self.held(&Button::Saved);
+                let at = State {
+                    off: p.pending,
+                    ..self.held(&Button::Saved)
+                };
                 let kit = self.kit(FOOT, ROOM);
                 kit.check(s, Rect::new(x, y + 6, 13, 13), p.saved, at);
                 for (i, t) in lines.iter().enumerate() {
@@ -1495,6 +1498,15 @@ mod tests {
                 if t == "one" && pw.reveal() == "password"
         ));
         assert!(scene.social.field.body.is_empty());
+        // Until the answer the box stays as it was sent.
+        press(&mut scene, Button::Saved);
+        assert!(scene.social.saved && scene.take_action().is_none());
+        assert_eq!(scene.social.cursor(), Some(crate::Cursor::Default));
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(&scene));
+        let mut boxes = tree.items.iter().map(|i| &i.node);
+        let tick = boxes.find(|n| n.role() == accesskit::Role::CheckBox);
+        assert!(tick.unwrap().is_disabled());
+        paint(&scene);
         // A refusal spends the code: the next press makes another.
         scene.social_result(View::Encryption(Report::Error("x")));
         assert!(matches!(scene.social.security, Some(Security::Forgot)));

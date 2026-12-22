@@ -575,6 +575,10 @@ impl Piece for Tick {
 impl Drawn for Tick {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, at: State) {
         let mark = Rect::new(r.x, r.y + 18, 13, 13);
+        let at = State {
+            off: self.off,
+            ..at
+        };
         c.kit(Place::Sheet, CARD).check(s, mark, self.on, at);
         let room = r.width.saturating_sub(29);
         let name = crate::shell::ellipsize_face(&self.name, NAME, room);

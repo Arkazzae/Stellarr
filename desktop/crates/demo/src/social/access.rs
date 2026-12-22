@@ -260,7 +260,11 @@ impl ChatScene {
                 Button::Camera => node.set_toggled(Toggled::from(self.camera_on())),
                 Button::Saved => {
                     node.set_toggled(Toggled::from(p.saved));
-                    node.add_action(accesskit::Action::Click);
+                    if p.pending {
+                        node.set_disabled()
+                    } else {
+                        node.add_action(accesskit::Action::Click)
+                    }
                 }
                 Button::Refused(_) => node.set_description(web!("voiceError.titleEncryption")),
                 Button::Row(id, RowPart::Clip(n, part)) => {

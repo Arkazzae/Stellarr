@@ -983,7 +983,8 @@ impl<'a> Pen<'a> {
         let high = (1960 * lines.len() as i32).max(1800);
         let r = Rect::new(self.x, px(self.y), self.w, tall(self.y, high));
         self.hit(id, r, label);
-        let state = self.state(id, self.busy);
+        // The web shuts every box while it waits but that of the saved codes.
+        let state = self.state(id, self.busy && id != Id::Saved);
         if let Some(p) = &mut self.paper {
             let at = Rect::new(r.x, px(self.y + 100), 17, 17);
             p.kit.check(p.s, at, checked, state);

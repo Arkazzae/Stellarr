@@ -135,3 +135,25 @@ fn bots_install_after_review_and_manage_what_waits() {
     s.event(Event::Key(Key::Escape), 0);
     assert!(!s.sheet.open);
 }
+
+#[test]
+fn a_channel_that_waits_greys_its_box_and_not_its_name() {
+    let s = opened(1280, 800, ADMIN, "owner", Pane::Bots);
+    let [waits, free] = [true, false].map(|off| {
+        let mut paper = Surface::new(300, 50);
+        let row = Tick {
+            id: "c1".into(),
+            name: "#general".into(),
+            on: true,
+            off,
+        };
+        row.draw(&s, &mut paper, Rect::new(0, 0, 300, 50), State::default());
+        paper.pixels().to_vec()
+    });
+    assert_ne!(waits, free);
+    let names = |p: &[u8]| -> Vec<u8> {
+        let rows = p.chunks(4 * 300);
+        rows.flat_map(|row| row[4 * 20..].iter().copied()).collect()
+    };
+    assert_eq!(names(&waits), names(&free));
+}

@@ -566,7 +566,28 @@ impl<'a> Kit<'a> {
         }
     }
     /// The browser's checkbox with the accent as its colour, filling `r`.
+    /// One that cannot be changed is grey whatever the accent, lets what is
+    /// below through and stays so under the pointer. The words beside it keep
+    /// their colour.
     pub fn check(&self, s: &mut Surface, r: Rect, on: bool, at: State) {
+        if at.off {
+            // As Chrome lays them: a veil, the box, then its line or the mark.
+            let grey = |v, a| Color::rgba(v, v, v, a);
+            let (veil, fill, line, mark) = if self.light {
+                (grey(169, 51), grey(255, 153), grey(118, 77), grey(118, 77))
+            } else {
+                (grey(59, 51), grey(59, 153), grey(98, 255), grey(117, 255))
+            };
+            s.rounded(r, 2, veil);
+            s.rounded(r, 2, fill);
+            if on {
+                s.rounded(r, 2, mark);
+                stellarr_ui::icons::tick(s, r, fill);
+            } else {
+                s.border(r, 2, 1, line);
+            }
+            return;
+        }
         let (fill, line) = match (self.light, at.hot) {
             (true, false) => (WHITE, rgb(118, 118, 118)),
             (true, true) => (WHITE, rgb(79, 79, 79)),
