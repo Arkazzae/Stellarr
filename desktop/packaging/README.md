@@ -79,16 +79,22 @@ Activities run the browser engine in Chromium's sandbox. `stellarr-engine-helper
 
 ## Video support
 
-Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb and rpm, in `usr/bin` inside the AppImage) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and Windows' own DLLs, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It decodes H.264 and AAC but cannot encode them, and has no HEVC or AV1. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines, and each release carries the sources themselves in `stellarr-desktop-X.Y.Z-ffmpeg-libfuse-sources.tar`.
+Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb and rpm, in `usr/bin` inside the AppImage) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and Windows' own DLLs, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It also reads the sound files the client does not decode whole itself, such as HE-AAC and AAC with more than two channels in M4A. It decodes H.264 and AAC but cannot encode them, and has no HEVC or AV1. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines, and each release carries the sources themselves in `stellarr-desktop-X.Y.Z-ffmpeg-libfuse-sources.tar`.
 
 | Platform | Capture |
 | --- | --- |
-| Linux | V4L2 camera, default `/dev/video0`. Screen capture on X11, and through the XDG ScreenCast portal on Wayland or X11, which also needs GStreamer with its PipeWire plug-in. |
-| Windows | DirectShow cameras, the selected one or else the first listed, and GDI for the desktop or one window. |
+| Linux | V4L2 cameras, the selected one or else the first listed that takes pictures. Screen capture on X11, and through the XDG ScreenCast portal on Wayland or X11, which also needs GStreamer with its PipeWire plug-in. |
+| Windows | DirectShow cameras, the selected one or else the first listed that takes pictures, and GDI for the desktop or one window. |
 
 The client runs the first FFmpeg it finds: the one beside it, then the file `STELLARR_FFMPEG` names, then `/usr/bin/ffmpeg` or `/usr/local/bin/ffmpeg` on Linux and `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe` on Windows. It does not search PATH. A video in a message that one FFmpeg cannot decode, such as HEVC, is tried with the next, so an FFmpeg of your own adds formats. Calls are tested only with the shipped build. To pick a camera, set `STELLARR_CAMERA` to the Linux device path or the Windows DirectShow name. Check device permissions and capture drivers if video is unavailable.
 
 The [media guide](../docs/media.md) covers the optional Linux GStreamer and PipeWire packages, Windows capture drivers, system audio, and privacy.
+
+## The activity engine
+
+HTML activities run in a browser engine that every package carries: the [Chromium Embedded Framework](https://github.com/chromiumembedded/cef) (CEF) 158.0.7, which holds Chromium 158.0.8127.108. It comes from the project's own [builds](https://cef-builds.spotifycdn.com/index.html); only the debug information of the Linux libraries is left out. [`engine/cef.json`](engine/cef.json) pins the version, the archives and their digests. The sources are CEF's [commit `8900448`](https://github.com/chromiumembedded/cef/commit/8900448) and Chromium's [tag `158.0.8127.108`](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.108).
+
+CEF is under a [BSD licence](https://github.com/chromiumembedded/cef/blob/master/LICENSE.txt), which travels with the packages as `CEF-LICENSE.txt`. `CHROMIUM-CREDITS.html` beside it lists the licences of Chromium and of everything in it. They are in `usr/share/doc/stellarr/` inside the AppImage, with the other licence texts in the deb and the rpm, and beside the application on Windows.
 
 ## Build packages
 
