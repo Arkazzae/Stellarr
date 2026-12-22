@@ -295,6 +295,28 @@ fn another_mail_waits_and_the_button_counts_down() {
 }
 
 #[test]
+fn the_code_stays_in_sight_in_a_low_window() {
+    let mut login = signing_in(1024, 300);
+    login.challenge(vec![way(WayKind::App, "Telefon")]);
+    login.trusted_device(14, false);
+    let code = login.rect(Id::Field(Field::Code)).unwrap();
+    assert!(
+        code.y >= 0 && code.y + code.height as i32 <= 300,
+        "{code:?}"
+    );
+    // Tab takes the page along, and a press where it shows moves nothing.
+    login.event(Event::Tab { reverse: true });
+    let tick = login.rect(Id::Remember).unwrap();
+    assert!(
+        tick.y >= 0 && tick.y + tick.height as i32 <= 300,
+        "{tick:?}"
+    );
+    let at = login.scroll;
+    click(&mut login, Id::Remember);
+    assert_eq!(login.scroll, at);
+}
+
+#[test]
 fn the_step_says_whom_it_is_for_and_leads_back() {
     let mut login = signing_in(680, 900);
     login.challenge(vec![way(WayKind::App, "Phone"), way(WayKind::Recovery, "")]);
@@ -958,7 +980,7 @@ fn operator_recovery_credential_is_readable_and_redeemed() {
 }
 
 #[test]
-fn keep_me_signed_in_is_the_webs_box_checked_at_first() {
+fn keep_me_signed_in_is_the_webs_tickchecked_at_first() {
     let mut login = probed(1280, 800, facts("Nocna ekipa", false, true));
     let order = ids(&login);
     let at = |id: Id| order.iter().position(|&i| i == id).unwrap();

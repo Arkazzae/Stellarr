@@ -490,6 +490,7 @@ impl Login {
             },
             ..Default::default()
         };
+        self.keep_in_sight();
     }
     /// Seconds until another mail may be asked for.
     fn wait(&self) -> u32 {
@@ -918,6 +919,14 @@ impl Login {
             below
         };
         self.scroll = self.scroll.clamp(0, self.max_scroll());
+    }
+
+    /// Scrolls to the field that has the keyboard, when the page opened on it
+    /// or something new stands above it.
+    fn keep_in_sight(&mut self) {
+        if let Some(id @ Id::Field(_)) = self.focus.focused {
+            self.reveal(id);
+        }
     }
 
     pub fn event(&mut self, event: Event) -> Option<LoginAction> {

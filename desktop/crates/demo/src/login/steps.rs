@@ -117,6 +117,7 @@ impl Login {
         if self.page == Page::Challenge {
             self.someone = Some(someone);
             self.access_scope = accessibility::fresh_scope();
+            self.keep_in_sight();
         }
     }
     /// The step on screen may remember this device for `days`; `known` adds
@@ -125,6 +126,7 @@ impl Login {
         if self.second_step() {
             self.trust = Some((days, known));
             self.access_scope = accessibility::fresh_scope();
+            self.keep_in_sight();
         }
     }
     /// A code was mailed, or was asked for too soon; another may be in
