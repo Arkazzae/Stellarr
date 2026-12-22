@@ -67,7 +67,7 @@ impl Card {
     }
 }
 fn title_face() -> Face {
-    Face::new(20, 700)
+    Face::new(20, 700).tracking(-5)
 }
 
 impl ChatScene {
