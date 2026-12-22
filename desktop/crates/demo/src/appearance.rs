@@ -382,6 +382,7 @@ impl ChatScene {
         a.switches.open();
         a.voice.stage = false;
         a.popups.open();
+        a.encryption.open();
         // The sheet covers the composer, so its grid does not wait underneath.
         self.emoji.close();
         let a = &mut self.appearance;

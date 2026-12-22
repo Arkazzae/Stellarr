@@ -15,9 +15,11 @@
 //! `Secret` in `paint_encryption_item`, a typed code or password is drawn as
 //! dots, and both are zeroized when the step ends.
 use super::pane::{Decor, Item, Pane, Target};
+use super::rows::{DETAIL, EMPTY, NAME, NOTE, Rows};
 use super::*;
 use crate::controls::Well;
 use std::borrow::Cow;
+use stellarr_client::chat_ops::agenda::clock;
 use stellarr_client::encryption::{Device, Keeping, Report, Status, Task};
 use stellarr_client::social::{Op as Social, Secret};
 use stellarr_ui::text::{Face, centred, in_input, mono};
@@ -83,10 +85,13 @@ pub(super) struct Encryption {
     /// The status goes out once the action slot is free.
     wanted: bool,
     error: Option<&'static str>,
-    notice: Option<&'static str>,
 }
 
 impl Encryption {
+    /// The sheet was opened: the status is worth a fresh look.
+    pub(super) fn open(&mut self) {
+        self.wanted = !self.waiting;
+    }
     /// Takes what was typed, leaving an empty field with room reserved.
     fn take(&mut self) -> Secret {
         let typed = std::mem::replace(&mut self.field.body, String::with_capacity(LIMIT));
@@ -170,24 +175,21 @@ fn keeping(keeping: Keeping) -> &'static str {
     }
 }
 
-fn day(stamp: &str) -> String {
-    stamp.get(..16).unwrap_or(stamp).replace('T', " ")
-}
-
+/// When a device got its keys, or how long ago it was here.
 fn device_detail(d: &Device) -> String {
     if d.current {
         tr_fmt!(
             "To urządzenie. Klucze od {}.",
             "This device. Keys since {}.",
             "Dieses Gerät. Schlüssel seit {}.",
-            day(&d.created_at)
+            clock::profile_date(&d.created_at).unwrap_or_default()
         )
     } else {
         tr_fmt!(
             "Ostatnio {}.",
             "Last seen {}.",
             "Zuletzt gesehen {}.",
-            day(&d.last_seen_at)
+            clock::ago(&d.last_seen_at).unwrap_or_default()
         )
     }
 }
@@ -292,20 +294,6 @@ fn paragraph(p: &mut Pane, text: impl Into<Cow<'static, str>>, size: u32, color:
         color,
     ));
     p.y += (lines * line) as i32;
-}
-
-/// A line above the sections, as the web's answer above the pane.
-fn message(p: &mut Pane, text: &'static str, color: Color) {
-    let w = p.width.saturating_sub(8);
-    let lines = wrap(text, 13, w).count().max(1) as u32;
-    p.decor.push(Decor::Wrap(
-        Rect::new(p.x + 4, p.y, w, lines * 19),
-        text.into(),
-        Face::regular(13),
-        19,
-        color,
-    ));
-    p.y += (lines * 19) as i32 + 16;
 }
 
 /// A field's name above it, the web's `.fld-lab`: 11 px at 700, 0.09 em.
@@ -503,114 +491,120 @@ impl ChatScene {
         }
     }
 
+    /// The rows stand from the start; what an answer brings fills them in.
     fn status_pane(&self, p: &mut Pane) {
         let e = &self.appearance.encryption;
-        if let Some(error) = e.error {
-            message(p, language::worker_message(error), RED);
-        } else if let Some(notice) = e.notice {
-            message(p, language::worker_message(notice), MINT);
+        let mut rows = Rows::new(p, self.geometry.w);
+        let status = e.status.as_ref();
+        let unread = status.is_some_and(|s| s.has_key && s.devices.is_none());
+        let failed = match e.error {
+            Some(error) => Some(language::worker_message(error)),
+            None => unread.then(|| web!("e2ee.settings.loadFailed")),
+        };
+        if let Some(text) = failed {
+            rows.skip(8);
+            rows.loose(text, NOTE.tint(RED));
         }
-        let Some(s) = &e.status else {
-            let loading = e.waiting || e.wanted;
-            let (text, color) = if self.live.is_none() {
-                (
-                    tr!(
-                        "Szyfrowanie jest dostępne po połączeniu z serwerem.",
-                        "Encryption is available once connected to the server.",
-                        "Verschlüsselung ist nach der Verbindung mit dem Server verfügbar."
-                    ),
-                    DIM,
-                )
-            } else if loading {
-                (
-                    tr!(
-                        "Wczytywanie szyfrowania…",
-                        "Loading encryption…",
-                        "Verschlüsselung wird geladen…"
-                    ),
-                    DIM,
-                )
+        rows.group(web!("e2ee.settings.section"), |rows| {
+            self.recovery_row(rows);
+            rows.rule();
+            let names = self.encrypted_with();
+            let detail: Cow<'static, str> = if names.is_empty() {
+                web!("e2ee.settings.conversationsNone").into()
             } else {
-                (
-                    tr!(
-                        "Nie wczytano ustawień szyfrowania.",
-                        "Encryption settings not loaded.",
-                        "Verschlüsselungseinstellungen nicht geladen."
-                    ),
-                    RED,
+                tr_fmt!(
+                    "{}. Szyfrowanie włączasz w profilu osoby w rozmowie; obie strony muszą je potwierdzić.",
+                    "{}. You turn encryption on in the person's profile beside the conversation; both of you have to confirm it.",
+                    "{}. Sie schalten die Verschlüsselung im Profil der Person neben der Konversation ein; beide müssen sie bestätigen.",
+                    names.join(", ")
                 )
+                .into()
             };
-            p.open();
-            let end = p.end() - 20;
-            p.decor.push(Decor::Text(
-                p.x + 20,
-                p.y + centred(13, 60),
-                end,
-                text.into(),
-                Face::regular(13),
-                color,
-            ));
-            p.y += 60;
-            if self.live.is_some() && !loading {
-                controls(p, &[(RETRY, web!("common.retry"))], false, &e.step);
-                p.y += 20;
+            let title = web!("e2ee.settings.conversations");
+            rows.item(&[(title, NAME), (&detail, DETAIL)], None);
+        });
+        let Some(s) = status.filter(|s| s.has_key) else {
+            rows.done();
+            return;
+        };
+        rows.group(web!("e2ee.settings.devices"), |rows| {
+            // An unread list leaves the box empty, and the line above says why.
+            let list = s.devices.as_deref().unwrap_or_default();
+            if s.devices.is_some() && list.is_empty() {
+                rows.item(&[(web!("e2ee.settings.devicesEmpty"), EMPTY)], None);
             }
-            p.close();
-            return;
-        };
-        p.heading(web!("e2ee.settings.section"));
-        p.open();
-        let (detail, list) = recovery(s);
-        recovery_row(p, detail, &list);
-        p.rule();
-        let names: Vec<_> = self
-            .social
-            .list
-            .conversations
-            .iter()
-            .filter(|c| c.encryption.as_ref().is_some_and(|e| e.state == "on"))
-            .map(|c| c.peer.display_name.as_str())
-            .collect();
-        let conversations: Cow<'static, str> = if names.is_empty() {
-            web!("e2ee.settings.conversationsNone").into()
-        } else {
-            tr_fmt!(
-                "{}. Szyfrowanie włączasz w profilu osoby w rozmowie; obie strony muszą je potwierdzić.",
-                "{}. You turn encryption on in the person's profile beside the conversation; both of you have to confirm it.",
-                "{}. Sie schalten die Verschlüsselung im Profil der Person neben der Konversation ein; beide müssen sie bestätigen.",
-                names.join(", ")
-            )
-            .into()
-        };
-        p.described_face(
-            Face::new(14, 600),
-            web!("e2ee.settings.conversations"),
-            conversations,
-            None,
-            0,
-        );
-        p.close();
-        p.y -= 20;
-        p.note(keeping(s.keeping));
-        p.y += 30;
-        if !s.has_key {
-            return;
-        }
-        p.heading(web!("e2ee.settings.devices"));
-        p.open();
-        match &s.devices {
-            None => empty(p, web!("e2ee.settings.loadFailed"), RED),
-            Some(list) if list.is_empty() => empty(p, web!("e2ee.settings.devicesEmpty"), DIM),
-            Some(list) => {
-                for (i, d) in list.iter().enumerate() {
-                    if i > 0 {
-                        p.rule();
-                    }
-                    device_row(p, i, d);
+            for (i, d) in list.iter().enumerate() {
+                if i > 0 {
+                    rows.rule();
                 }
+                device_row(rows, i, d);
             }
+        });
+        // This app alone can say where it keeps the key; it stands last, so
+        // the web's rows are where the web has them.
+        rows.loose(keeping(s.keeping), NOTE);
+        rows.skip(30);
+        rows.done();
+    }
+    /// The people whose conversations with this account are encrypted.
+    fn encrypted_with(&self) -> Vec<&str> {
+        let all = self.social.list.conversations.iter();
+        all.filter(|c| c.encryption.as_ref().is_some_and(|e| e.state == "on"))
+            .map(|c| c.peer.display_name.as_str())
+            .collect()
+    }
+    /// The recovery row: its sentence, then its controls at the end, or under
+    /// the sentence in a narrow window.
+    fn recovery_row(&self, rows: &mut Rows) {
+        let e = &self.appearance.encryption;
+        let (detail, list) = match &e.status {
+            Some(s) => recovery(s),
+            None if self.live.is_none() => (
+                tr!(
+                    "Szyfrowanie jest dostępne po połączeniu z serwerem.",
+                    "Encryption is available once connected to the server.",
+                    "Verschlüsselung ist nach der Verbindung mit dem Server verfügbar."
+                ),
+                vec![],
+            ),
+            // Which of the sentences is true is not known yet.
+            None if e.waiting || e.wanted => ("", vec![]),
+            None => (
+                tr!(
+                    "Nie wczytano ustawień szyfrowania.",
+                    "Encryption settings not loaded.",
+                    "Verschlüsselungseinstellungen nicht geladen."
+                ),
+                vec![(RETRY, web!("common.retry"))],
+            ),
+        };
+        let wide = |b: &(u16, &'static str)| sheet_width(b.0, b.1);
+        let total = list.iter().map(wide).sum::<u32>() + 8 * list.len().saturating_sub(1) as u32;
+        let title = web!("e2ee.settings.pin");
+        let copy = [(title, NAME), (detail, DETAIL)];
+        let Some(r) = rows.item(&copy, (!list.is_empty()).then_some(total)) else {
+            return;
+        };
+        let mut x = r.x;
+        for (id, label) in list {
+            let w = sheet_width(id, label);
+            rows.control(Rect::new(x, r.y, w, r.height), slot(id), label);
+            x += w as i32 + 8;
         }
-        p.close();
+    }
+    /// Whether the status waits for a free moment to be asked for.
+    pub fn encryption_deadline(&self) -> Option<u64> {
+        let e = &self.appearance.encryption;
+        (e.wanted && !e.waiting && self.live.is_some()).then_some(0)
+    }
+    /// The status as the sheet wants it, once: asked for as the sheet opens,
+    /// it has mostly come by the time the pane is looked at.
+    pub fn poll_encryption(&mut self) -> Option<Social> {
+        self.encryption_deadline()?;
+        let e = &mut self.appearance.encryption;
+        e.wanted = false;
+        e.waiting = true;
+        Some(Social::Encryption(Task::Status))
     }
 
     /// A `Target::Slot` of the encryption pane was pressed. Only controls the
@@ -627,7 +621,6 @@ impl ChatScene {
         let e = &mut self.appearance.encryption;
         if id != INPUT {
             e.error = None;
-            e.notice = None;
         }
         match id {
             SET => self.encryption_task(Task::Prepare),
@@ -699,10 +692,6 @@ impl ChatScene {
         if self.appearance.page != Page::Encryption {
             return false;
         }
-        // A status asked for while the slot was taken goes out now.
-        if self.appearance.encryption.wanted && self.action.is_none() {
-            self.encryption_status();
-        }
         let st = &self.appearance.encryption;
         // Escape leaves a step first, as it closes the web's dialog first.
         // It also stops waiting, so an answer that never comes cannot hold
@@ -753,7 +742,6 @@ impl ChatScene {
         let e = &mut self.appearance.encryption;
         e.back();
         e.error = None;
-        e.notice = None;
         self.encryption_status();
     }
 
@@ -774,7 +762,6 @@ impl ChatScene {
             Report::Status(status) => {
                 if waiting {
                     e.back();
-                    e.notice = status.notice;
                 }
                 e.status = Some(*status);
             }
@@ -997,86 +984,18 @@ impl ChatScene {
     }
 }
 
-/// The recovery row: its sentence, then the controls at its end, or under
-/// the sentence where the column is narrow.
-fn recovery_row(p: &mut Pane, detail: &'static str, list: &[(u16, &'static str)]) {
-    let widths: Vec<u32> = list
-        .iter()
-        .map(|b| Place::Sheet.width(&control(b.0, b.1, &Step::Status)))
-        .collect();
-    let total = widths.iter().sum::<u32>() + 8 * list.len().saturating_sub(1) as u32;
-    let side = p.width >= total + 340;
-    let row = p.described_face(
-        Face::new(14, 600),
-        web!("e2ee.settings.pin"),
-        detail.into(),
-        None,
-        if side { total + 16 } else { 0 },
-    );
-    if side {
-        let mut x = row.x + row.width as i32 - 20 - total as i32;
-        let y = row.y + (row.height as i32 - BUTTON as i32) / 2;
-        for (&(id, label), &w) in list.iter().zip(&widths) {
-            p.item(Rect::new(x, y, w, BUTTON), slot(id), label);
-            x += w as i32 + 8;
-        }
-        return;
-    }
-    p.y -= 4;
-    controls(p, list, false, &Step::Status);
-    p.y += 18;
+/// How wide a small button of the status rows is.
+fn sheet_width(id: u16, label: &'static str) -> u32 {
+    Place::Sheet.width(&control(id, label, &Step::Status))
 }
 
-fn device_row(p: &mut Pane, i: usize, d: &Device) {
+fn device_row(rows: &mut Rows, i: usize, d: &Device) {
     let label = web!("e2ee.settings.remove");
-    let w = Place::Sheet.width(&control(DEVICE, label, &Step::Status));
-    let end = p.end() - 20;
-    let side = p.width >= w + 340;
-    let text = if side && !d.current {
-        end - w as i32 - 12
-    } else {
-        end
-    };
-    p.decor.push(Decor::Text(
-        p.x + 20,
-        p.y + 13,
-        text,
-        d.label.clone().into(),
-        Face::new(14, 600),
-        INK,
-    ));
-    p.decor.push(Decor::Text(
-        p.x + 20,
-        p.y + 33,
-        text,
-        device_detail(d).into(),
-        Face::regular(13),
-        DIM,
-    ));
-    let id = slot(DEVICE + i as u16);
-    if d.current {
-        p.y += 60;
-    } else if side {
-        p.item(Rect::new(end - w as i32, p.y + 14, w, BUTTON), id, label);
-        p.y += 60;
-    } else {
-        p.item(Rect::new(p.x + 20, p.y + 58, w, BUTTON), id, label);
-        p.y += 104;
+    let id = DEVICE + i as u16;
+    let copy = [(d.label.as_str(), NAME), (&device_detail(d), DETAIL)];
+    if let Some(r) = rows.item(&copy, (!d.current).then(|| sheet_width(id, label))) {
+        rows.control(r, slot(id), label);
     }
-}
-
-/// The only line of an empty or failed list.
-fn empty(p: &mut Pane, text: &'static str, color: Color) {
-    let w = p.width.saturating_sub(40);
-    let lines = wrap(text, 13, w).count().max(1) as u32;
-    p.decor.push(Decor::Wrap(
-        Rect::new(p.x + 20, p.y + 16, w, lines * 19),
-        text.into(),
-        Face::regular(13),
-        19,
-        color,
-    ));
-    p.y += 32 + (lines * 19) as i32;
 }
 
 fn unlock_pane(p: &mut Pane, pin: bool, e: &Encryption) {

@@ -44,13 +44,15 @@ fn code(ticket: Option<&str>, reset: bool) -> Report {
 fn scene(w: u32, h: u32) -> ChatScene {
     let mut c = ChatScene::connected(w, h, "Klub".into(), "Ada".into(), vec!["ogólny".into()]);
     c.open_settings(Some(Page::Encryption));
-    // The profile is asked for first; the status goes with the next event.
+    // The profile is asked for first; the status goes with the next tick.
     assert_eq!(
         c.take_action(),
         Some(Action::Chat(0, Op::Admin(Request::Account)))
     );
-    c.appearance_event(Event::Move(1, 1));
-    assert_eq!(sent(&mut c), Some(Task::Status));
+    assert!(matches!(
+        c.poll_encryption(),
+        Some(Social::Encryption(Task::Status))
+    ));
     c
 }
 
@@ -104,7 +106,8 @@ fn text(c: &ChatScene) -> String {
         })
         .collect();
     out.extend(l.items.iter().map(|i| i.label.to_owned()));
-    out.join("\n")
+    // Every line of a wrapped sentence is a text of its own.
+    out.join(" ")
 }
 
 fn step(c: &ChatScene) -> &Step {
@@ -115,7 +118,7 @@ fn step(c: &ChatScene) -> &Step {
 fn removing_another_device_needs_its_own_confirmation() {
     let mut c = pane(status(true, false));
     let t = text(&c);
-    assert!(t.contains("Stellarr Desktop") && t.contains("2026-12-01 10:00"));
+    assert!(t.contains("Stellarr Desktop") && t.contains("Klucze od 1 grudnia 2026."));
     assert!(t.contains(keeping(Keeping::Missing)));
     // The current device has no removal button.
     assert!(!ids(&c).contains(&DEVICE) && ids(&c).contains(&(DEVICE + 1)));
@@ -208,13 +211,9 @@ fn a_new_code_is_drawn_from_the_secret_and_never_laid_out() {
                 assert!(!ids(&c).contains(&INPUT));
                 press(&mut c, SUBMIT);
                 assert_eq!(sent(&mut c), Some(Task::Setup(Secret::new(PHRASE.into()))));
-                let mut done = status(true, true);
-                done.notice = Some("Zapisano kopię klucza konta.");
-                answer(&mut c, Report::Status(Box::new(done)));
+                answer(&mut c, Report::Status(Box::new(status(true, true))));
                 assert!(matches!(step(&c), Step::Status) && !c.encryption_dirty());
-                assert!(
-                    text(&c).contains(language::worker_message("Zapisano kopię klucza konta."))
-                );
+                assert!(ids(&c).contains(&CHANGE));
             }
             Some(ticket) => {
                 // A replacement also needs the account password.
@@ -509,4 +508,72 @@ fn picture(c: &ChatScene, w: u32, h: u32) -> Surface {
     let mut s = Surface::new(w, h);
     c.draw(&mut s);
     s
+}
+
+/// The heights and tops of Chrome's rows, in the pane at 1440 and 390 px.
+#[test]
+fn the_rows_stand_where_the_browser_has_them() {
+    for (window, width, tall, button) in [(1440, 778, 224, (564, 47)), (390, 350, 268, (17, 122))] {
+        let mut c = pane(status(false, false));
+        c.resize(window, 900);
+        let mut p = Pane::new(0, 0, width);
+        c.status_pane(&mut p);
+        let heading = p.decor.iter().find_map(|d| match d {
+            Decor::Group(r) => Some(r.y - 30),
+            _ => None,
+        });
+        assert!((p.y - 30 - heading.unwrap() - tall).abs() <= 1, "{}", p.y);
+        let r = p.items[0].rect;
+        assert!((r.x - button.0).abs() <= 1 && r.height == 32, "{r:?}");
+        assert!((r.y - heading.unwrap() - button.1).abs() <= 1, "{r:?}");
+    }
+}
+
+#[test]
+fn rows_stand_before_the_status_and_say_nothing_untrue() {
+    let mut c = scene(1280, 800);
+    let t = text(&c);
+    assert!(
+        t.contains(web!("e2ee.settings.pin")) && t.contains(web!("e2ee.settings.conversations"))
+    );
+    assert!(!t.contains(web!("e2ee.settings.pinNone")) && ids(&c).is_empty());
+    answer(&mut c, Report::Error("Brak połączenia."));
+    assert!(text(&c).contains("Brak połączenia."));
+    press(&mut c, RETRY);
+    assert_eq!(sent(&mut c), Some(Task::Status));
+    // An unread list of devices leaves their box empty and says so above.
+    let mut unread = status(true, true);
+    unread.devices = None;
+    answer(&mut c, Report::Status(Box::new(unread)));
+    let t = text(&c);
+    let at = |s: &str| t.find(s).unwrap();
+    assert!(at(web!("e2ee.settings.loadFailed")) < at(web!("e2ee.settings.section")));
+    assert!(ids(&c) == [CHANGE]);
+    // The key store's line, this app's own, stands under everything else.
+    assert!(at(keeping(Keeping::Missing)) > at(web!("e2ee.settings.devices")));
+}
+
+#[test]
+fn the_status_is_asked_for_as_the_sheet_opens() {
+    let mut c = ChatScene::connected(
+        1280,
+        800,
+        "Klub".into(),
+        "Ada".into(),
+        vec!["ogólny".into()],
+    );
+    c.open_settings(None);
+    assert_eq!(c.encryption_deadline(), Some(0));
+    assert!(matches!(
+        c.poll_encryption(),
+        Some(Social::Encryption(Task::Status))
+    ));
+    assert_eq!(c.encryption_deadline(), None);
+    assert!(c.poll_encryption().is_none());
+    // The pane does not ask a second time while the answer is out.
+    c.take_action();
+    c.activate_setting(Target::Nav(Page::Encryption));
+    assert_eq!(sent(&mut c), None);
+    answer(&mut c, Report::Status(Box::new(status(true, true))));
+    assert!(ids(&c).contains(&CHANGE));
 }

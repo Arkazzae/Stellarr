@@ -521,6 +521,7 @@ impl Session {
             .chain(chat.import_deadline())
             .chain(chat.search_deadline())
             .chain(chat.security_deadline())
+            .chain(chat.encryption_deadline())
             .min()
     }
     pub fn advance(&mut self, now: u64) -> Advance {
@@ -565,6 +566,18 @@ impl Session {
             ))
         {
             chat.chat_result(i, stellarr_client::chat_ops::ResultView::Error(busy()));
+        }
+        // The settings ask where the account's keys stand as they open.
+        if !self.switching
+            && !self.signing_out
+            && self.login.is_none()
+            && let (Some(chat), Some(client)) = (&mut self.chat, &self.client)
+            && let Some(op) = chat.poll_encryption()
+            && !client.command(Command::Social(op))
+        {
+            chat.social_result(stellarr_client::social::View::Encryption(
+                stellarr_client::encryption::Report::Error(busy()),
+            ));
         }
         self.chat
             .as_mut()
