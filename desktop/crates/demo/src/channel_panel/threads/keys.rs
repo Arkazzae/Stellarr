@@ -413,6 +413,7 @@ impl ChatScene {
                 tree.offers(listed);
             }
         }
+        self.accessible_field_emoji(tree, true);
         let told = self.thread_told();
         if !told.is_empty() {
             tree.live(Line::Thread, told, accesskit::Live::Assertive);

@@ -7,7 +7,7 @@ pub(crate) use beside::Beside;
 #[cfg(test)]
 pub(crate) use beside::tests::{call as in_call, row as call_row};
 mod composer;
-pub(crate) use composer::{EmojiPicker, EmojiPlace, foot_of};
+pub(crate) use composer::{EmojiPicker, EmojiPlace, EmojiStop, foot_of};
 mod dialogs;
 mod drafts;
 mod emoji;

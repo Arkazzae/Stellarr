@@ -61,10 +61,11 @@ impl ChatScene {
     /// activity alone or in the room) leave the tree empty, as they do over
     /// a channel.
     fn social_readable(&self) -> bool {
-        let p = &self.social;
-        p.open
+        self.social_in_front() && !self.social.extra.open()
+    }
+    fn social_in_front(&self) -> bool {
+        self.social.open
             && !self.appearance.open
-            && !p.extra.open()
             && self.shell.card.is_none()
             && !self.gallery_open()
             && !self.shell.share_warning
@@ -76,6 +77,10 @@ impl ChatScene {
     }
 
     pub(crate) fn accessible_social(&self, tree: &mut Snapshot) {
+        // The grid over the field takes every key.
+        if self.social_in_front() && self.accessible_dm_emoji(tree) {
+            return;
+        }
         if !self.social_readable() {
             return;
         }
@@ -842,11 +847,11 @@ mod tests {
         assert!(t.items.iter().any(|i| {
             i.node.role() == Role::Status && i.node.label() == Some(web!("e2ee.safety.mismatch"))
         }));
-        // The emoji picker is not described yet: nothing is read, and a
-        // stale focus request is refused.
+        // The question before a screen is shared is not described yet: nothing
+        // is read, and a stale focus request is refused.
         scene.social.security = None;
         let before = tree(&scene);
-        scene.social.extra.emoji(vec![]);
+        scene.shell.share_warning = true;
         assert!(tree(&scene).items.is_empty());
         assert!(!before.items[0].focus(None, Some(&mut scene)));
     }

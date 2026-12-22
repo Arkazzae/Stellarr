@@ -23,6 +23,15 @@ impl ChatScene {
             && self.activity_layer() != crate::chat_ops::ActivityLayer::Alone
     }
 
+    pub(crate) fn sound_emoji_place(&self) -> Option<crate::social::EmojiPlace> {
+        let picking = self.sheet.sound.as_ref().is_some_and(|d| d.picking);
+        if !picking || !self.emoji.is_open() {
+            return None;
+        }
+        let area = self.sound_picker_area(&self.sheet_frame())?;
+        Some(self.emoji_place(area, false))
+    }
+
     /// The controls a reader reaches, in the order Tab walks them: only the
     /// items of an open menu.
     fn sheet_stops(f: &Frame) -> Vec<(Rect, Hit, bool)> {
@@ -70,6 +79,11 @@ impl ChatScene {
         }
         if self.accessible_sheet_question(tree) {
             return;
+        }
+        // The grid of a sound's symbol takes every key.
+        if let Some(place) = self.sound_emoji_place() {
+            let name = web!("settings.chooseSoundEmoji");
+            return self.emoji.read(tree, place, name);
         }
         let f = self.sheet_frame();
         let s = &self.sheet;

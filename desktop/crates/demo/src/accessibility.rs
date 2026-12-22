@@ -76,8 +76,9 @@ pub(super) enum Target {
     Part(parts::Part),
     /// A row of the list dialog.
     Tool(usize),
-    /// A place in the panel of GIFs.
+    /// A place in the panel of GIFs, and one in the grid of emoji.
     Gif(gifs::GifStop),
+    Emoji(social::EmojiStop),
     /// A place in the inbox, and one in the list of scheduled messages.
     Notice(chat_ops::agenda::NoticeStop),
     Scheduled(chat_ops::agenda::ScheduledStop),
@@ -322,6 +323,7 @@ impl Item {
             (Target::Ring(decline), None, Some(chat)) => return chat.take_ring(*decline),
             (Target::SheetStop(k), None, Some(chat)) => return chat.server_sheet_focus(*k),
             (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
+            (Target::Emoji(stop), None, Some(chat)) => return chat.focus_emoji(stop),
             // Nothing behind the sheet takes a reader's focus, or the click
             // that follows it, while the sheet holds the input.
             (_, None, Some(chat)) if chat.server_sheet_in_front() => return false,
@@ -377,6 +379,7 @@ impl Item {
                     && chat.preedit.is_empty()
                     && chat.shell.menu.is_none() =>
             {
+                chat.emoji.rest();
                 chat.blur_panel();
                 chat.blur_activity();
                 chat.drop_stage_keys();
@@ -392,6 +395,7 @@ impl Item {
             (Target::Thread(i), None, Some(chat))
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
             {
+                chat.emoji.rest();
                 chat.blur_activity();
                 return chat.focus_thread_stop(*i);
             }
@@ -520,6 +524,7 @@ impl ChatScene {
             }
         }
         tree.leave(outer);
+        self.accessible_status_emoji(tree);
     }
     fn accessible_drag(&self, tree: &mut Snapshot) {
         let mut node = Node::new(Role::Status);
@@ -708,7 +713,7 @@ impl ChatScene {
         }
         // The question before a deletion and the message menu lie over
         // everything and take every key, so they are all there is.
-        if self.accessible_entry_layers(tree) {
+        if self.accessible_entry_layers(tree) || self.accessible_reaction_emoji(tree) {
             return;
         }
         // The stage's own window holds the stage alone. Of the call's panels
@@ -752,6 +757,9 @@ impl ChatScene {
         {
             return self.accessible_settings(tree);
         }
+        if self.appearance.open && self.accessible_bio_emoji(tree) {
+            return;
+        }
         // Server, channel and section settings and their dialogs are all
         // there is while their events reach them.
         if self.server_sheet_in_front() {
@@ -782,11 +790,7 @@ impl ChatScene {
             self.accessible_social(tree);
             return self.accessible_call(tree);
         }
-        if self.shell.share_warning
-            || self.gallery_open()
-            || self.shell.card.is_some()
-            || self.reaction_picker_open()
-        {
+        if self.shell.share_warning || self.gallery_open() || self.shell.card.is_some() {
             return;
         }
         // The panel of GIFs and the list dialog take every key, so either is
@@ -1213,6 +1217,7 @@ impl ChatScene {
             return;
         }
         tree.inside = room;
+        self.accessible_field_emoji(tree, false);
         tree.inside = log.or_else(|| Some(self.accessible_part(tree, Part::Log, g.viewport)));
         let (front, v) = (self.channel_front(), g.viewport);
         let mut rows = front.timeline.visible().peekable();

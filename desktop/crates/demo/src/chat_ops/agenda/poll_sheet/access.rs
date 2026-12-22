@@ -6,6 +6,7 @@ use super::*;
 use crate::accessibility::live::Line;
 use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target as Access};
+use crate::social::EmojiStop;
 use accesskit::{Action as Request, HasPopup, Invalid, Live, Node, Role, Toggled};
 use inbox::say;
 
@@ -55,15 +56,16 @@ impl ChatScene {
         let (Some(sheet), Some(paper)) = (self.poll_sheet(), self.poll_paper()) else {
             return false;
         };
+        // The emoji lie over the sheet and take every key.
+        if let Some(grid) = self.poll_grid(&paper) {
+            let place = self.emoji_place(grid.grid, false);
+            let name = web!("composer.poll.answerEmoji");
+            sheet.picker.read(tree, place, name);
+            return true;
+        }
         let t = &self.tools;
         let mut card = Node::new(Role::Dialog);
         card.set_modal();
-        // The emoji lie over the sheet and take every key.
-        if let Some(grid) = self.poll_grid(&paper) {
-            card.set_label(web!("composer.poll.answerEmoji"));
-            tree.push(Access::Read, grid.card, card, true);
-            return true;
-        }
         card.set_label(web!("composer.poll.title"));
         tree.plain(Access::Read, paper.card, card);
         tree.enter();
@@ -138,6 +140,13 @@ impl ChatScene {
             tree.live(Line::Refused, t.error.as_str(), Live::Assertive);
         }
         true
+    }
+    /// A reader moved the focus to a place in the grid of emoji over the
+    /// form; None without one.
+    pub(crate) fn focus_poll_emoji(&mut self, stop: &EmojiStop) -> Option<bool> {
+        let grid = self.poll_grid(&self.poll_paper()?)?;
+        let place = self.emoji_place(grid.grid, false);
+        Some(self.poll_sheet_mut()?.picker.take(stop, place))
     }
     /// A reader moved the focus to a place in the form.
     pub(crate) fn focus_poll_form(&mut self, Stop(part): Stop) -> bool {

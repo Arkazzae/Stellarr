@@ -2,7 +2,7 @@ mod grid;
 use super::emoji::EMOJI;
 use super::*;
 use crate::composer::chips;
-pub(crate) use grid::Place as EmojiPlace;
+pub(crate) use grid::{EmojiStop, Place as EmojiPlace};
 use grid::{Grid, Ink};
 const GROUPS: [&str; 10] = ["🧩", "😀", "👋", "🐾", "🍔", "⚽", "✈️", "💡", "💠", "🏳️"];
 /// The one section of a search.

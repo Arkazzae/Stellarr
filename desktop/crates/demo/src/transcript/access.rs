@@ -7,6 +7,7 @@ use crate::chat_ops::{parts::Stands, plays};
 use crate::embeds::Card;
 use crate::inline::access::headed;
 use crate::inline::stops::Stop;
+use crate::social::{EmojiPlace, EmojiStop};
 use accesskit::{Action as Request, HasPopup, Node, Role, Toggled};
 use stellarr_client::chat_ops::Attachment;
 
@@ -71,6 +72,24 @@ pub(crate) fn word(
     }
 }
 
+impl ChatScene {
+    fn reaction_place(&self) -> Option<EmojiPlace> {
+        Some(self.emoji_place(self.reaction_picker_rect()?, true))
+    }
+    /// The grid that picks a reaction. It takes every key.
+    pub(crate) fn accessible_reaction_emoji(&self, tree: &mut Snapshot) -> bool {
+        let place = self.reaction_place();
+        if let Some(place) = place {
+            let name = web!("message.action.chooseReaction");
+            self.entries.picker.read(tree, place, name);
+        }
+        place.is_some()
+    }
+    pub(crate) fn focus_reaction_emoji(&mut self, stop: &EmojiStop) -> bool {
+        let place = self.reaction_place();
+        place.is_some_and(|place| self.entries.picker.take(stop, place))
+    }
+}
 impl Row {
     /// What a reader's node for row `i`, or for a line over it, is known by.
     fn target(&self, i: usize, line: Option<Line>) -> Target {

@@ -1,6 +1,8 @@
+mod access;
 use super::*;
 use crate::appearance::Tones;
 use crate::composer::POP_IN;
+pub(crate) use access::EmojiStop;
 use stellarr_client::images::emoji::Catalog;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
@@ -442,18 +444,19 @@ impl Grid {
         let next = stops.swap_remove((at + if reverse { n - 1 } else { 1 }) % n);
         match next {
             Some(Button::Item(_)) => self.mark(p, p.extra.cursor.min(self.cells.len() - 1)),
-            Some(Button::Category(g)) => {
-                // Brought into the rail's sight.
-                if let Some(k) = self.marks.iter().position(|m| m.0 == g) {
-                    let r = self.category(k);
-                    let below = r.y + r.height as i32 - self.rail.y - self.rail.height as i32;
-                    let by = below.max(0) - (self.rail.y - r.y).max(0);
-                    p.extra.rail = self.rail_offset + by;
-                }
-                p.home.focus = Some(Button::Category(g));
-            }
+            Some(Button::Category(g)) => self.go_to(p, g),
             other => p.home.focus = other,
         }
+    }
+    /// The keys on a category, brought into the rail's sight.
+    fn go_to(&self, p: &mut Panel, group: usize) {
+        if let Some(k) = self.marks.iter().position(|m| m.0 == group) {
+            let r = self.category(k);
+            let below = r.y + r.height as i32 - self.rail.y - self.rail.height as i32;
+            let by = below.max(0) - (self.rail.y - r.y).max(0);
+            p.extra.rail = self.rail_offset + by;
+        }
+        p.home.focus = Some(Button::Category(group));
     }
     /// Carries out what the grid does itself; the rest is the host's.
     fn press(&self, p: &mut Panel, b: Button) -> Option<Button> {
@@ -823,17 +826,8 @@ impl Grid {
             return label(s, r.x + 12, words, end, text, 13, DIM);
         };
         let own = self.cell(i);
-        let (code, wide) = match EMOJI.get(own) {
-            Some(row) => (format!(":{}:", row.1), width(row.0, 22)),
-            None => (
-                p.extra
-                    .emoji
-                    .get(own - EMOJI.len())
-                    .cloned()
-                    .unwrap_or_default(),
-                24,
-            ),
-        };
+        let code = self.code(p, i);
+        let wide = EMOJI.get(own).map_or(24, |row| width(row.0, 22));
         self.glyph(s, p, i, 22, Rect::new(r.x + 12, y, wide, h), icons);
         let mut limit = end;
         if own >= EMOJI.len() {

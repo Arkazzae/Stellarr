@@ -915,7 +915,9 @@ macro_rules! web {
     ("e2ee.unlock.title") => { tr!("Odblokuj szyfrowane rozmowy", "Unlock encrypted conversations", "Verschlüsselte Unterhaltungen entsperren") };
     ("e2ee.unlock.working") => { tr!("Sprawdzam…", "Checking…", "Wird geprüft…") };
     ("emoji.activity") => { tr!("Aktywność", "Activity", "Aktivität") };
+    ("emoji.categories") => { tr!("Kategorie emoji", "Emoji categories", "Emoji Kategorien") };
     ("emoji.choose") => { tr!("Wybierz emoji", "Choose an emoji", "Wählen Sie ein Emoji") };
+    ("emoji.clearSearch") => { tr!("Wyczyść wyszukiwanie", "Clear search", "Suche zurücksetzen") };
     ("emoji.flags") => { tr!("Flagi", "Flags", "Flaggen") };
     ("emoji.food") => { tr!("Jedzenie i picie", "Food & drink", "Essen & Trinken") };
     ("emoji.fromServer") => { tr!("z serwera", "from server", "vom Server") };

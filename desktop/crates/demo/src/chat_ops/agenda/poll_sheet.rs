@@ -1262,6 +1262,16 @@ mod tests {
         c.event(Event::Up, 0);
         assert_eq!(sheet(&c).answers[1].emoji, None);
         assert!(!sheet(&c).picker.is_open());
+        // A reader has the grid by what it is for, and takes one from it.
+        press(&mut c, Part::Emoji(1));
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(&c)).items;
+        let name = tree[0].node.label();
+        assert_eq!(name, Some(web!("composer.poll.answerEmoji")));
+        let option = accesskit::Role::ListBoxOption;
+        let one = tree.iter().rfind(|i| i.node.role() == option).unwrap();
+        assert!(one.focus(None, Some(&mut c)));
+        key(&mut c, Key::Enter);
+        assert!(sheet(&c).answers[1].emoji.is_some() && !sheet(&c).picker.is_open());
     }
     #[test]
     fn a_refusal_stands_under_its_field_until_it_changes() {

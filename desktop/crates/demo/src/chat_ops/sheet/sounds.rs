@@ -656,7 +656,7 @@ impl ChatScene {
     }
     /// Where the symbol's grid sits: under the symbol, or above it when the
     /// sheet has more room there, inside the dialog.
-    fn sound_picker_area(&self, f: &Frame) -> Option<Rect> {
+    pub(super) fn sound_picker_area(&self, f: &Frame) -> Option<Rect> {
         let (glyph, _) = f.rect(&Hit::Act(Act::SoundGlyph))?;
         let d = f.dialog;
         let (w, side) = (392u32, 12);

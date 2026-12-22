@@ -3,6 +3,7 @@
 //! the row opens over itself, with your status line, your availability and
 //! signing out. Both rails have the row. The panel takes what lands on it;
 //! a press beside it closes it and still counts where it landed.
+mod access;
 use super::*;
 use crate::{
     face,

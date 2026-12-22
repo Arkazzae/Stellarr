@@ -9,6 +9,19 @@ use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Live, Role, Toggled};
 
 impl ChatScene {
+    /// The bio's emoji grid, which takes every key while it is open.
+    pub(crate) fn accessible_bio_emoji(&self, tree: &mut Snapshot) -> bool {
+        let place = self.bio_emoji_place();
+        if let Some(place) = place {
+            self.emoji.read(tree, place, web!("account.chooseEmoji"));
+        }
+        place.is_some()
+    }
+    pub(crate) fn bio_emoji_place(&self) -> Option<crate::social::EmojiPlace> {
+        let open = self.appearance.profile.emoji && self.emoji.is_open();
+        let area = self.bio_picker_area().filter(|_| open)?;
+        Some(self.emoji_place(area, false))
+    }
     pub(crate) fn accessible_settings(&self, tree: &mut Snapshot) {
         // A question, a step of a security change, a picture being framed or
         // an encryption dialog holds the sheet; only that is read.

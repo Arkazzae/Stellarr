@@ -529,7 +529,7 @@ impl ChatScene {
     }
     /// The grid on screen. A phone's stands at the foot of the sheet, and no
     /// other leaves the sheet, however far its toolbar is scrolled.
-    fn bio_picker_area(&self) -> Option<Rect> {
+    pub(super) fn bio_picker_area(&self) -> Option<Rect> {
         let d = self.settings_layout().dialog;
         let Some(g) = self.bio_grid() else {
             return Some(social::foot_of(d));

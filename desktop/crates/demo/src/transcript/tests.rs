@@ -684,17 +684,20 @@ fn a_composer_pick_is_a_recent_the_reaction_picker_offers_first() {
 /// would react with whatever is picked in it.
 #[test]
 fn a_reader_reaches_nothing_under_the_reaction_picker() {
+    use crate::accessibility::{Item, Snapshot, Target};
     let mut c = scene(1280, 800);
     sync(&mut c, &[wire("a", "emil", "Hej")]);
-    let stops = |c: &ChatScene| {
-        let tree = crate::accessibility::Snapshot::new(1., None, Some(c));
-        let stop =
-            |i: &&crate::accessibility::Item| i.node.supports_action(accesskit::Action::Focus);
+    let under = |c: &ChatScene| {
+        let tree = Snapshot::new(1., None, Some(c));
+        let stop = |i: &&Item| {
+            i.node.supports_action(accesskit::Action::Focus)
+                && !matches!(i.target(), Target::Emoji(_))
+        };
         tree.items.iter().filter(stop).count()
     };
-    assert!(stops(&c) > 0);
+    assert!(under(&c) > 0);
     c.open_reaction_picker(0, None);
-    assert_eq!(stops(&c), 0);
+    assert_eq!(under(&c), 0);
 }
 
 #[test]
