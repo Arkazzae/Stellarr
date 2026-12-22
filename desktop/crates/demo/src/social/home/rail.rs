@@ -32,7 +32,7 @@ impl ChatScene {
     }
     /// Where the shared footer ends: on this rail's own footer row.
     pub(crate) fn dm_footer_bottom(&self) -> i32 {
-        self.geometry.h.saturating_sub(self.voice_inset()) as i32 - 78
+        self.geometry.h as i32 - 78
     }
     /// Whether something covers the rail and the call in its footer: a
     /// step's card, a composer tool, the scheduled list, an open picture or
@@ -236,7 +236,7 @@ impl ChatScene {
         if let Some(now) = s.now() {
             s.wake(now + 60_000)
         }
-        let h = self.geometry.h.saturating_sub(self.voice_inset());
+        let h = self.geometry.h;
         let (x, width) = self.dm_rail_span();
         let end = x + width as i32;
         // Both columns are one drawer under 768 px: a shadow in place of the

@@ -486,7 +486,7 @@ impl ChatScene {
         }
         self.fit_room();
         // A taller window, or the column of faces, may end the list sooner.
-        self.shell.roster_y = self.shell.roster_y.min(self.roster_most());
+        self.shell.roster_y = self.shell.roster_y.min(self.roster_limit());
         self.reflow_thread();
         self.reflow_panel();
 
@@ -499,17 +499,6 @@ impl ChatScene {
         self.scrolled();
     }
 
-    /// The voice strip's height. The messages side has the call in its
-    /// rail's footer, as the server side has it in the dock; there the strip
-    /// stands in only over what covers that rail.
-    fn voice_inset(&self) -> u32 {
-        let call = self.voice.as_ref().is_some_and(|v| v.current.is_some());
-        if call && (!self.social.open || self.dm_rail_covered()) {
-            42
-        } else {
-            0
-        }
-    }
     /// The messages side is on screen, with no settings over it.
     fn direct_in_front(&self) -> bool {
         self.social.open && !self.appearance.open

@@ -493,7 +493,7 @@ impl ChatScene {
     }
     pub(super) fn draw_home(&self, s: &mut Surface) -> bool {
         let p = &self.social;
-        let h = self.geometry.h.saturating_sub(self.voice_inset());
+        let h = self.geometry.h;
         if self.side_width() > 0 {
             self.paint_dm_rail(s);
         }

@@ -76,7 +76,7 @@ impl ChatScene {
     pub(in crate::social) fn page_view(&self) -> Rect {
         let (x, end) = self.room_span();
         let top = self.head_height();
-        let foot = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
+        let foot = self.geometry.h as i32;
         Rect::new(x, top, (end - x).max(0) as u32, (foot - top).max(0) as u32)
     }
     /// The body's own top and its sides inside the padding. A scroll bar

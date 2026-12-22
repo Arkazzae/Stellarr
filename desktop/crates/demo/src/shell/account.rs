@@ -284,8 +284,7 @@ impl ChatScene {
     fn account_band(&self) -> Rect {
         let dm = self.social.open;
         let (x, width) = self.footer_span(dm);
-        let covered = if dm { self.voice_inset() } else { 0 };
-        let bottom = self.geometry.h.saturating_sub(covered) as i32;
+        let bottom = self.geometry.h as i32;
         // Beside the room a line runs down the rail's edge; the drawer has
         // a shadow there.
         let edge = u32::from(self.geometry.w >= 768);

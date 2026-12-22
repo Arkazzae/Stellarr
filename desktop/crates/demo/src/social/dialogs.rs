@@ -330,7 +330,7 @@ impl ChatScene {
         if self.social.security.is_none() {
             return;
         }
-        let h = self.geometry.h.saturating_sub(self.voice_inset());
+        let h = self.geometry.h;
         s.fill(Rect::new(0, 0, self.geometry.w, h), SCRIM);
         self.dialog_block(Some(s));
     }
@@ -340,7 +340,7 @@ impl ChatScene {
             return vec![];
         };
         let measured = self.card_layout(&card, 0, None).0;
-        let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
+        let h = self.geometry.h as i32;
         let top = ((h - measured) / 2).max(12);
         if let Some(s) = paint.as_mut() {
             let w = self.card_width();

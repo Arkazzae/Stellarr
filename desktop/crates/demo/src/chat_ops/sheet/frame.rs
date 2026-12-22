@@ -273,8 +273,7 @@ impl ChatScene {
     }
     pub(super) fn sheet_frame(&self) -> Frame {
         let g = &self.geometry;
-        let inset = self.voice_inset();
-        let (w, h) = (g.w, g.h.saturating_sub(inset));
+        let (w, h) = (g.w, g.h);
         let create = self.sheet.scope.dialog();
         // The server's create dialog is wider, with its preview beside it.
         let making = self.sheet.scope == Scope::NewServer;
@@ -286,32 +285,18 @@ impl ChatScene {
                 (520.min(w - 32), h.saturating_sub(48).min(680))
             };
             (
-                Rect::new(
-                    ((w - dw) / 2) as i32,
-                    inset as i32 + ((h - dh) / 2) as i32,
-                    dw,
-                    dh,
-                ),
+                Rect::new(((w - dw) / 2) as i32, ((h - dh) / 2) as i32, dw, dh),
                 0,
                 28,
             )
         } else if full {
-            (Rect::new(0, inset as i32, w, h), 0, 16)
+            (Rect::new(0, 0, w, h), 0, 16)
         } else if w < 1024 {
-            (
-                Rect::new(16, inset as i32 + 16, w - 32, h.saturating_sub(32)),
-                220,
-                24,
-            )
+            (Rect::new(16, 16, w - 32, h.saturating_sub(32)), 220, 24)
         } else {
             let (dw, dh) = ((w - 48).min(1120), h.saturating_sub(48).min(800));
             (
-                Rect::new(
-                    ((w - dw) / 2) as i32,
-                    inset as i32 + ((h - dh) / 2) as i32,
-                    dw,
-                    dh,
-                ),
+                Rect::new(((w - dw) / 2) as i32, ((h - dh) / 2) as i32, dw, dh),
                 252,
                 40,
             )

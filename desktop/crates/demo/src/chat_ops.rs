@@ -1082,8 +1082,7 @@ impl ChatScene {
         let g = &self.geometry;
         let w = g.w.saturating_sub(24).min(540);
         let top = if self.tools.hint.is_empty() { 56 } else { 108 };
-        let inset = self.voice_inset();
-        let available = g.h.saturating_sub(inset);
+        let available = g.h;
         let count = ((available.saturating_sub(top + 72) / 40) as usize)
             .max(1)
             .min(self.tools.choices.len());
@@ -1091,7 +1090,7 @@ impl ChatScene {
         (
             Rect::new(
                 ((g.w - w) / 2) as i32,
-                (inset + available.saturating_sub(h) / 2) as i32,
+                (available.saturating_sub(h) / 2) as i32,
                 w,
                 h,
             ),

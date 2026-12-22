@@ -987,7 +987,7 @@ impl ChatScene {
         };
         let g = &self.geometry;
         let server_height = self.server_clip().height;
-        let roster_max = self.roster_most();
+        let roster_max = self.roster_limit();
         let covered = self.shell.drawer || self.overlay();
         let people = if self.overlay() { g.roster.x } else { g.end() };
         let (y, max) = if !self.shell.drawer && x >= people {
@@ -1462,68 +1462,20 @@ impl ChatScene {
 }
 
 impl ChatScene {
-    /// Keep a separate hit area above busy dialogs and outside the DM editor.
-    pub(super) fn voice_overlay(&self) -> Option<Rect> {
-        let h = self.voice_inset();
-        // The soundboard over the dock leaves the dock's own controls in view.
-        if h == 0 || self.board_anchor().is_some() && self.tools.is_open() {
-            return None;
-        }
-        let g = &self.geometry;
-        let y = if self.direct_in_front() {
-            g.h.saturating_sub(h)
-        } else if self.appearance.open || self.tools.is_open() {
-            0
-        } else if self.overlay() && !self.rail_shown() {
-            g.h.saturating_sub(h)
-        } else {
-            return None;
-        };
-        Some(Rect::new(0, y as i32, g.w, h))
+    /// The answer under the pointer to the question before a share.
+    pub(super) fn share_question_hit(&self) -> Option<Control> {
+        let (x, y) = self.pointer.filter(|_| self.shell.share_warning)?;
+        let mut answers = self.media_buttons().into_iter();
+        answers.find(|(_, r, _)| r.contains(x, y)).map(|b| b.0)
     }
-    pub(super) fn voice_safety_buttons(&self, r: Rect) -> impl Iterator<Item = (Control, Rect)> {
-        let mut x = r.width as i32 - 8;
-        let mut buttons = vec![];
-        let mut add = |c, w: u32| {
-            x -= w as i32;
-            buttons.push((c, Rect::new(x, r.y + 4, w, 34)));
-            x -= 4;
-        };
-        add(Hangup, 72);
-        if let Some(v) = self.voice.as_ref().filter(|v| v.connected) {
-            if !v.muted {
-                add(Mute, 64);
-            }
-            if v.source().is_some() {
-                add(StopVideo, 54);
-            }
-            if self.social.open {
-                add(Media, 48);
-            }
-        }
-        buttons.into_iter()
-    }
-    pub(super) fn voice_overlay_hit(&self) -> Option<Control> {
-        let (x, y) = self.pointer?;
-        if self.shell.share_warning {
-            return self
-                .media_buttons()
-                .into_iter()
-                .find(|(_, r, _)| r.contains(x, y))
-                .map(|(c, _, _)| c);
-        }
-        self.voice_safety_buttons(self.voice_overlay()?)
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(c, _)| c)
-    }
-    /// The call's control under the pointer: of what lies over the window,
+    /// The call's control under the pointer: of the question over the window,
     /// or of the stage.
     pub(super) fn call_hit(&self) -> Option<Control> {
-        self.voice_overlay_hit().or_else(|| self.stage_hit())
+        self.share_question_hit().or_else(|| self.stage_hit())
     }
-    /// The call's keys, which work wherever the keyboard is, and what of the
-    /// call lies over the window: its strip and the question before a share.
-    /// The stage in its room has `call_view_event`.
+    /// The call's keys, which work wherever the keyboard is, and the question
+    /// before a share, which lies over the window. The stage in its room has
+    /// `call_view_event`.
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
         // An open panel closes on Escape and on a press elsewhere, which
         // still goes on to whatever is under the pointer, as on the web.
@@ -1601,18 +1553,15 @@ impl ChatScene {
                 return false;
             }
             Event::Move(x, y) => {
-                if asked || self.voice_overlay().is_some() {
+                if asked {
                     self.pointer = Some((*x, *y));
-                    if asked {
-                        self.shell.media_focus = None;
-                        return true;
-                    }
+                    self.shell.media_focus = None;
                 }
-                return false;
+                return asked;
             }
             Event::Down => {
-                self.voice_press = self.voice_overlay_hit();
-                return asked || self.voice_press.is_some();
+                self.voice_press = self.share_question_hit();
+                return asked;
             }
             Event::Up if self.voice_press.is_some() => {
                 let pressed = self.voice_press.take();

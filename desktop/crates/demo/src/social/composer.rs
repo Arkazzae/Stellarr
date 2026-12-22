@@ -131,7 +131,7 @@ impl ChatScene {
         // It stands on the row, however tall the draft is; on a phone the
         // sheet takes the row's place.
         let foot = if self.phone() && under == 12 {
-            self.geometry.h.saturating_sub(self.voice_inset())
+            self.geometry.h
         } else {
             (self.dm_row(a.x, a.width).base().y + under).max(0) as u32
         };

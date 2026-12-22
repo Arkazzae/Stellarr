@@ -810,13 +810,10 @@ impl ChatScene {
             s.loading = loading.then_some(now);
         }
     }
-    /// The call banner and the voice bar are drawn over everything, the
-    /// activity included: the pointer over them is theirs.
+    /// The call banner is drawn over everything, the activity included: the
+    /// pointer over it is the banner's.
     fn under_banner(&self, at: Option<(i32, i32)>) -> bool {
-        at.is_some_and(|(x, y)| {
-            self.banner().is_some_and(|(r, ..)| r.contains(x, y))
-                || self.voice_overlay().is_some_and(|r| r.contains(x, y))
-        })
+        at.is_some_and(|(x, y)| self.banner().is_some_and(|(r, ..)| r.contains(x, y)))
     }
     /// The gallery and the social screen replace the scene the picker sits on.
     fn picker_shown(&self) -> bool {

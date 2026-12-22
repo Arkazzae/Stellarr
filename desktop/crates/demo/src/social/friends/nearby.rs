@@ -16,7 +16,7 @@ impl ChatScene {
                 self.geometry.w as i32 - width,
                 0,
                 width as u32,
-                self.geometry.h.saturating_sub(self.voice_inset()),
+                self.geometry.h,
             )
         })
     }

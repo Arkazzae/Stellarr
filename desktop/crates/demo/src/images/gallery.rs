@@ -358,13 +358,7 @@ impl ChatScene {
         }
     }
     fn gallery_area(&self) -> Rect {
-        let inset = self.voice_inset();
-        Rect::new(
-            0,
-            50 + inset as i32,
-            self.geometry.w,
-            self.geometry.h.saturating_sub(102 + inset),
-        )
+        Rect::new(0, 50, self.geometry.w, self.geometry.h.saturating_sub(102))
     }
     pub(crate) fn gallery_event(&mut self, event: &Event, now: u64) -> bool {
         use Tool::*;

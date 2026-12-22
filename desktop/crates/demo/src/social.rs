@@ -1213,10 +1213,7 @@ impl ChatScene {
             x,
             width: w,
             end: x + w as i32,
-            bottom: self.geometry.h.saturating_sub(self.voice_inset()) as i32
-                - 57
-                - self.field_foot()
-                - lift,
+            bottom: self.geometry.h as i32 - 57 - self.field_foot() - lift,
         }
     }
     fn social_buttons(&self) -> Vec<(Button, Rect, &'static str)> {
@@ -2867,33 +2864,19 @@ mod tests {
     }
 
     #[test]
-    fn voice_safety_controls_preempt_busy_tools() {
+    fn the_calls_keys_work_over_a_busy_tool() {
         let mut scene = live_voice(420, 640);
         scene.panel_reply("thread".into());
         scene.event(Event::Text("tekst".into()), 0);
         scene.event(Event::Key(Key::Enter), 0);
         assert!(matches!(scene.take_action(), Some(Action::Chat(..))));
-        let bar = scene.voice_overlay().unwrap();
-        assert_eq!(bar, Rect::new(0, 0, 420, 42));
-        let button = |s: &ChatScene, target| {
-            s.voice_safety_buttons(bar)
-                .find(|(c, _)| *c == target)
-                .unwrap()
-                .1
-        };
-        let mut surface = Surface::new(420, 640);
-        scene.draw(&mut surface);
-        assert_eq!(&surface.pixels()[..4], &[24, 24, 27, 255]);
-        let mute = button(&scene, Control::Mute);
-        click(&mut scene, mute);
+        scene.event(Event::Key(Key::VoiceMute), 0);
         assert!(scene.voice.as_ref().unwrap().muted);
-        click(&mut scene, mute);
-        for key in [Key::VoiceMute, Key::VoiceDeafen, Key::VoiceDeafen] {
+        for key in [Key::VoiceDeafen, Key::VoiceDeafen, Key::VoiceDeafen] {
             scene.event(Event::Key(key), 0);
         }
         assert!(scene.voice.as_ref().is_some_and(|v| v.muted && v.deaf));
-        let leave = button(&scene, Control::Hangup);
-        click(&mut scene, leave);
+        scene.event(Event::Key(Key::VoiceLeave), 0);
         assert!(scene.voice.as_ref().unwrap().current.is_none());
         assert!(scene.tools.is_open());
         assert!(scene.take_action().is_none());
@@ -2904,9 +2887,7 @@ mod tests {
         let mut scene = live_voice(320, 300);
         scene.activate(Control::Social);
         assert!(!scene.voice.as_ref().unwrap().muted);
-        // The call waits in the rail's drawer, as on the server side, and
-        // no strip covers the side.
-        assert_eq!(scene.voice_overlay(), None);
+        // The call waits in the rail's drawer, as on the server side.
         scene.social_result(View::List(state()));
         if scene.side_width() == 0 {
             let drawer = scene

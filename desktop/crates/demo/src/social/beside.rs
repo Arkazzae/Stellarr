@@ -169,7 +169,7 @@ impl ChatScene {
         } else {
             CHAT
         };
-        let h = self.geometry.h.saturating_sub(self.voice_inset());
+        let h = self.geometry.h;
         Rect::new(w - width, 0, width as u32, h)
     }
     /// The messages' and the field's left edge and width.

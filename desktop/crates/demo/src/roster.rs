@@ -68,7 +68,7 @@ impl ChatScene {
         }
         self.drop_stale_menu();
         self.account_heard();
-        self.shell.roster_y = self.shell.roster_y.min(self.roster_most());
+        self.shell.roster_y = self.shell.roster_y.min(self.roster_limit());
     }
     /// The list is a drawer over the room, open or not.
     fn over_room(&self) -> bool {
@@ -130,16 +130,6 @@ impl ChatScene {
         // 12 px over the list, 16 between its groups and under them.
         let tall = 12. + groups as f32 * (CAPTION + 16.) + (44 * n) as f32;
         (tall.ceil() as i32 + self.roster_top() - h).max(0)
-    }
-    /// How far the list scrolls: clear of the call's strip too, where that
-    /// lies over the drawer.
-    pub(super) fn roster_most(&self) -> i32 {
-        let strip = if self.overlay() && !self.rail_shown() {
-            self.voice_inset()
-        } else {
-            0
-        };
-        self.roster_limit() + strip as i32
     }
     /// The part of the list that scrolls, under its header.
     fn roster_view(&self) -> Rect {
@@ -314,7 +304,7 @@ impl ChatScene {
                 Some(Control::Person(_) | Control::PersonMore(_))
             );
             if r.width != 60 && (within || self.over_people()) {
-                let high = list.height as i32 + self.roster_most();
+                let high = list.height as i32 + self.roster_limit();
                 scroll_mark(s, list, high, self.shell.roster_y);
             }
         });

@@ -780,7 +780,6 @@ pub(super) mod tests {
                 );
                 scene.activate(Menu);
                 assert_eq!(scene.dock_height(), DOCK);
-                assert!(scene.voice_overlay().is_none());
             }
             let list = scene.controls();
             for (c, r) in &list {

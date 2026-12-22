@@ -657,11 +657,11 @@ impl ChatScene {
             return;
         }
         if self.paint_gallery(s) {
-            self.paint_voice_overlay(s);
+            self.paint_share_question(s);
             return;
         }
         if self.paint_clip_viewer(s) {
-            self.paint_voice_overlay(s);
+            self.paint_share_question(s);
             return;
         }
         if self.social.open {
@@ -682,7 +682,7 @@ impl ChatScene {
                 self.paint_security_step(s);
                 self.draw_tools(s);
             }
-            self.paint_voice_overlay(s);
+            self.paint_share_question(s);
             self.paint_card(s);
             self.paint_activity_top(s);
             return;
@@ -750,103 +750,6 @@ impl ChatScene {
             self.paint_security_step(s);
         }
         self.draw_tools(s);
-        self.paint_voice_overlay(s);
-    }
-}
-
-impl ChatScene {
-    fn paint_voice_status(&self, s: &mut Surface, r: Rect, right: i32) {
-        let Some(v) = &self.voice else { return };
-        let Some(i) = v.current else { return };
-        let status = if !v.connected {
-            tr!("Łączenie…", "Connecting…", "Verbinde…")
-        } else if v.deaf {
-            tr!("Dźwięk wyłączony", "Deafened", "Ton aus")
-        } else if v.muted {
-            web!("shell.micOff")
-        } else {
-            tr!("Mikrofon włączony", "Mic on", "Mikrofon an")
-        };
-        let color = if v.muted { BODY } else { MINT };
-        s.fill(r, PANEL);
-        icon(
-            s,
-            if v.muted { "micSlash" } else { "mic" },
-            r.x + 12,
-            r.y + 12,
-            18,
-            color,
-        );
-        let (name, accent) = match v.source() {
-            Some(stellarr_client::voice::Source::Camera) => {
-                (web!("voiceBar.cameraDrawerTitle"), RED)
-            }
-            Some(stellarr_client::voice::Source::Screen) if v.camera() && v.sharing_audio() => (
-                tr!(
-                    "Kamera + ekran + audio",
-                    "Camera + screen + audio",
-                    "Kamera + Bildschirm + Ton"
-                ),
-                RED,
-            ),
-            Some(stellarr_client::voice::Source::Screen) if v.camera() => (
-                tr!("Kamera + ekran", "Camera + screen", "Kamera + Bildschirm"),
-                RED,
-            ),
-            Some(stellarr_client::voice::Source::Screen) if v.sharing_audio() => (
-                tr!("Ekran + audio", "Screen + audio", "Bildschirm + Ton"),
-                RED,
-            ),
-            Some(stellarr_client::voice::Source::Screen) => {
-                (tr!("Ekran", "Screen", "Bildschirm"), RED)
-            }
-            None => (v.rooms[i].name.as_str(), color),
-        };
-        let space = (right - r.x - 36).max(0) as u32;
-        let size = if width(name, 13) > space { 11 } else { 13 };
-        if space >= width(status, 12) {
-            label(s, r.x + 36, r.y + 4, right, name, size, accent);
-            label(s, r.x + 36, r.y + 22, right, status, 12, color);
-        } else if width(name, size) <= space {
-            label(s, r.x + 36, r.y + 13, right, name, size, accent);
-        }
-    }
-    fn paint_voice_overlay(&self, s: &mut Surface) {
-        if self.shell.share_warning {
-            return self.paint_share_question(s);
-        }
-        let Some(r) = self.voice_overlay() else {
-            return;
-        };
-        let right = self
-            .voice_safety_buttons(r)
-            .map(|(_, b)| b.x)
-            .min()
-            .unwrap_or_default()
-            - 4;
-        self.paint_voice_status(s, r, right);
-        for (c, b) in self.voice_safety_buttons(r) {
-            let (name, bg) = if c == Media {
-                ("A/V", SOFT)
-            } else if c == StopVideo {
-                ("STOP", rgb(160, 44, 55))
-            } else if c == Mute {
-                (tr!("Wycisz", "Mute", "Stumm"), SOFT)
-            } else {
-                (tr!("Rozłącz", "Leave", "Ende"), rgb(142, 47, 51))
-            };
-            s.rounded(b, 9, bg);
-            if self.voice_overlay_hit() == Some(c) {
-                s.border(b, 9, 1, LILAC);
-            }
-            draw(
-                s,
-                b.x + (b.width as i32 - width(name, 14) as i32) / 2,
-                b.y + centred(14, b.height),
-                name,
-                14,
-                INK,
-            );
-        }
+        self.paint_share_question(s);
     }
 }

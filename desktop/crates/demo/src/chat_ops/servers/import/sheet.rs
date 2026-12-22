@@ -405,8 +405,7 @@ impl Sheet {
         let g = &scene.geometry;
         let compact = g.w <= 520;
         let pad = if compact { 17 } else { 25 };
-        let inset = scene.voice_inset();
-        let available = g.h.saturating_sub(inset);
+        let available = g.h;
         let max = available.saturating_sub(if compact { 24 } else { 48 });
         let w = if compact {
             g.w
@@ -431,7 +430,7 @@ impl Sheet {
         } else {
             max.min(natural as u32 + head + foot)
         };
-        let y = (inset + if compact { 0 } else { (available - h) / 2 }) as i32;
+        let y = if compact { 0 } else { (available - h) / 2 } as i32;
         s.frame = Rect::new(x, y, w, h);
         s.body = Rect::new(x, y + head as i32, w, h.saturating_sub(head + foot));
         s.limit = (natural as u32).saturating_sub(s.body.height);

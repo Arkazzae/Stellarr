@@ -803,12 +803,11 @@ impl ChatScene {
         y += BUTTON as i32;
         let reach = calendar.map_or(0, |r| r.y + r.height as i32 + 10);
         let content = y.max(reach).max(0) as u32;
-        let inset = self.voice_inset();
-        let available = g.h.saturating_sub(inset + 24);
+        let available = g.h.saturating_sub(24);
         let h = (content + 2 * pad).min(available.max(120));
         let frame = Rect::new(
             ((g.w - w) / 2) as i32,
-            (inset + 12 + available.saturating_sub(h) / 2) as i32,
+            (12 + available.saturating_sub(h) / 2) as i32,
             w,
             h,
         );

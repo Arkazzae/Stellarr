@@ -87,7 +87,6 @@ impl Layout {
             .clamp(0, 100) as u8
     }
     fn new(scene: &ChatScene, b: &Board, p: &Pads) -> Self {
-        let inset = scene.voice_inset();
         let anchor = scene.board_anchor();
         // The web offers a search from 13 sounds; the sheet always has one.
         let search = anchor.is_none() || b.sounds.len() >= 13;
@@ -137,7 +136,7 @@ impl Layout {
             let w = board_w;
             let cols = ((w - 16) / 122).clamp(2, 4) as usize;
             let visible = b.sounds.len().div_ceil(cols).clamp(1, 4);
-            let h = scene.geometry.h.saturating_sub(inset + 12).clamp(
+            let h = scene.geometry.h.saturating_sub(12).clamp(
                 181 + manage + noted.max(43),
                 (181 + manage + visible as u32 * 88).min(512 + manage),
             );
@@ -146,7 +145,7 @@ impl Layout {
             (
                 Rect::new(
                     (scene.geometry.w as i32 - w as i32) / 2,
-                    (inset + scene.geometry.h.saturating_sub(inset + h) / 2) as i32,
+                    (scene.geometry.h.saturating_sub(h) / 2) as i32,
                     w,
                     h,
                 ),
@@ -676,7 +675,6 @@ mod tests {
             assert!(l.items.iter().all(|(_, r)| l.r.contains(r.x, r.y)));
             assert_eq!(l.indices.len(), n);
         }
-        assert!(s.voice_overlay().is_none());
         let v = s.geometry.viewport;
         s.event(Event::Move(v.x + 200, v.y + 200), 0);
         s.event(Event::Down, 0);

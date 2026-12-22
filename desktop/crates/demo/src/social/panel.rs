@@ -70,7 +70,7 @@ impl ChatScene {
     }
     fn side_rect(&self) -> Rect {
         let w = self.geometry.w as i32;
-        let h = self.geometry.h.saturating_sub(self.voice_inset());
+        let h = self.geometry.h;
         let width = if self.floating() {
             self.drawer_width()
         } else {
@@ -404,7 +404,7 @@ impl ChatScene {
         let Some(controls) = self.overlay_controls() else {
             return;
         };
-        let h = self.geometry.h.saturating_sub(self.voice_inset());
+        let h = self.geometry.h;
         if p.friends.ask.is_none() && self.chat_drawer() {
             return;
         }

@@ -290,7 +290,7 @@ impl ChatScene {
                 _ => ROOM,
             };
             s.rounded(b, 8, bg);
-            if self.voice_overlay_hit() == Some(c) || self.shell.media_focus == Some(c) {
+            if self.share_question_hit() == Some(c) || self.shell.media_focus == Some(c) {
                 s.border(b, 8, 1, LILAC);
             }
             let offset = b.width.saturating_sub(width(name, 13)) / 2;

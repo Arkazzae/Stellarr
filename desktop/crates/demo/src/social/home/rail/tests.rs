@@ -590,8 +590,6 @@ fn the_dock_and_your_activity_stand_over_the_rails_own_footer() {
     let hang = footer(&s, Control::Call(Call::Hang)).unwrap();
     assert!(row.y > end(s.rail_view()) && end(row) <= status.y);
     assert!(end(hang) <= footer(&s, Control::AccountMenu).unwrap().y);
-    // No strip over the side: the call is in the rail, as on the web.
-    assert!(s.voice_overlay().is_none());
     // Each ends, and the list has its height back.
     press(&mut s, Control::Call(Call::Hang));
     assert_eq!(s.rail_view().height, view.height - 47);
@@ -737,19 +735,6 @@ fn the_soundboard_stays_when_the_rail_under_it_goes() {
     s.draw(&mut surface);
     s.event(Event::Key(Key::Escape), 0);
     assert!(!s.tools.is_open() && s.social.open);
-}
-
-#[test]
-fn an_open_picture_brings_the_strip_back_over_the_rail() {
-    let mut s = in_call(1280, 800);
-    assert!(s.voice_overlay().is_none());
-    // The picture covers the rail, so the call's way out is the strip.
-    let url = "/assets/p1".to_string();
-    s.gallery(vec![(url.clone(), "zdjęcie.png".into())], &url);
-    assert!(s.gallery_open() && s.voice_overlay().is_some());
-    s.event(Event::Key(Key::Escape), 0);
-    assert!(!s.gallery_open() && s.social.open);
-    assert!(s.voice_overlay().is_none());
 }
 
 #[test]

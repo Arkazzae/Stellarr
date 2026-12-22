@@ -110,7 +110,7 @@ impl ChatScene {
             )
         };
         let foot = self.field_foot();
-        let bottom = self.geometry.h.saturating_sub(self.voice_inset()) as i32 - foot;
+        let bottom = self.geometry.h as i32 - foot;
         let room = (bottom - 54 - 95 - 120).max(0) as u32;
         let text = narrowed(probe.text).width;
         let count = if p.field.body.is_empty() && text > 0 && text < 220 {

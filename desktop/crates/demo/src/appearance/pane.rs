@@ -292,7 +292,6 @@ impl ChatScene {
         let g = &self.geometry;
         let a = &self.appearance;
         let live = self.live.is_some();
-        let inset = self.voice_inset();
         // The web's three frames: a full-window sheet with tabs below 768 px,
         // a 220 px rail below 1024 px and the 1120 × 800 dialog above.
         let narrow = g.w < 768 || g.h < 396;
@@ -305,11 +304,11 @@ impl ChatScene {
             48
         };
         let w = g.w.saturating_sub(margin).min(1120);
-        let h = g.h.saturating_sub(inset + margin);
+        let h = g.h.saturating_sub(margin);
         let h = if narrow || medium { h } else { h.min(800) };
         let r = Rect::new(
             ((g.w - w) / 2) as i32,
-            ((g.h.saturating_sub(h) + inset) / 2) as i32,
+            (g.h.saturating_sub(h) / 2) as i32,
             w,
             h,
         );
