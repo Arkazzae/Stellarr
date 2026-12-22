@@ -109,7 +109,9 @@ COMMON=(
     # Decoding with nothing written, for checks and probes.
     --enable-muxer=null
     # Video files in messages: MP4 and MOV, WebM and Matroska, Ogg (the
-    # server's video types), as pictures in PAM and mono sound in f32le.
+    # server's video types), as pictures in PAM and sound in f32le: left,
+    # right, and a centre that holds mono sound. Sound files that the client
+    # does not decode itself come out the same way.
     --enable-demuxer=mov,matroska,ogg,mp3,wav,image2pipe
     --enable-decoder=theora,opus,vorbis,mp3float,flac
     --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_f32be,pcm_u8,pcm_alaw,pcm_mulaw
@@ -444,8 +446,12 @@ check() {
         -shortest -pix_fmt yuv420p -c:v libvpx -deadline realtime -cpu-used 8 -c:a pcm_s16le "$tmp/clip.mkv"
     run -nostdin -loglevel error -ss 1.000 -i "$tmp/clip.mkv" -map 0:v:0 -an -sn -dn -vf 'fps=30' \
         -pix_fmt rgba -c:v pam -f image2pipe "$tmp/clip.pam"
-    run -nostdin -loglevel error -ss 1.000 -i "$tmp/clip.mkv" -map '0:a:0?' -vn -sn -dn -ac 1 -ar 48000 -f f32le "$tmp/clip.f32"
-    [[ -s $tmp/clip.pam && $(wc -c <"$tmp/clip.f32") -gt 100000 ]] || die 'the clip did not decode'
+    # The client's own chain (SIDES in crates/client/src/voice/video/clip.rs).
+    run -nostdin -loglevel error -ss 1.000 -i "$tmp/clip.mkv" -map '0:a:0?' -vn -sn -dn \
+        -af 'aresample=48000:lfe_mix_level=1,aformat=sample_fmts=flt:channel_layouts=mono|stereo,aresample,aformat=channel_layouts=3.0' \
+        -f f32le "$tmp/clip.f32"
+    # A second of three channels is 576,000 bytes.
+    [[ -s $tmp/clip.pam && $(wc -c <"$tmp/clip.f32") -gt 300000 ]] || die 'the clip did not decode'
     echo "ok: clip pictures and sound"
     echo "ok: $exe"
 }
