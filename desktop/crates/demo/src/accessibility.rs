@@ -906,6 +906,7 @@ impl ChatScene {
                 Send if self.channel_later_at().is_some() => web!("composer.schedule.send"),
                 Send => web!("composer.send"),
                 DropTime => web!("composer.schedule.remove"),
+                Attach if self.code_box().is_some() => web!("composer.addAttachment"),
                 Attach => web!("composer.commands.open"),
                 Record => web!("composer.recordVoice"),
                 Tape(knob) => self.tape_name(knob),
@@ -968,10 +969,11 @@ impl ChatScene {
                     }
                 }
                 Menu => node.set_expanded(self.shell.drawer),
-                Attach => {
+                Attach if self.code_box().is_none() => {
                     node.set_has_popup(HasPopup::Listbox);
                     node.set_expanded(self.plus_open());
                 }
+                Attach | CodeMode | Language => self.code_state(c, node),
                 AccountMenu | Call(shell::Call::Board) => {
                     node.set_has_popup(HasPopup::Dialog);
                     node.set_expanded(self.popover_open(c) == Some(true));
@@ -1012,6 +1014,10 @@ impl ChatScene {
             match c {
                 Input => {
                     let room = self.room();
+                    if room.draft.is_code() {
+                        let told = code::head::told(&room.draft);
+                        tree.items.last_mut().unwrap().node.set_description(told);
+                    }
                     let hand = self.channel_hand(g.w);
                     tree.typed(&room.draft, typed::Wrap::Message(g.text, hand));
                     tree.leads(picked);

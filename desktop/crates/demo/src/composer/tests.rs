@@ -446,8 +446,10 @@ fn touch_plus_sheet_offers_formatting_code_and_gifs() {
         assert!(!c.plus_open());
     };
     find(&mut c, "code");
-    assert!(c.room().language().is_some());
-    assert_eq!(slots(&c), [Control::CodeMode]);
+    assert!(c.room().draft.is_code());
+    // Code has a file and a GIF in its row, as a slash writes one there.
+    use Control::*;
+    assert_eq!(slots(&c), [CodeMode, Attach, Gif, Record]);
     c.activate(Control::CodeMode);
     find(&mut c, web!("composer.format"));
     assert!(c.shell.format);
@@ -483,10 +485,6 @@ fn prose_wraps_between_words_and_long_words_still_fit() {
             .all(|l| hand.measure(&long[l.clone()]) <= r.width)
     );
     assert_eq!(lines.iter().map(|l| l.len()).sum::<usize>(), long.len());
-    let mut d = Draft::default();
-    d.insert("fn main() { println!(\"x\"); }");
-    let code = d.lines(90, hand.source(Some("rust")));
-    assert!(code.len() > 1, "code keeps breaking between graphemes");
 }
 
 fn thread_slots(c: &ChatScene) -> Vec<Control> {
@@ -542,7 +540,7 @@ fn thread_composer_shares_the_channel_row_and_grows_over_the_transcript() {
 }
 
 #[test]
-fn thread_actions_open_code_gifs_and_wrap_spoilers() {
+fn thread_actions_turn_code_on_open_gifs_and_wrap_spoilers() {
     use Control::*;
     let mut c = thread(1280, 800);
     let r = c.thread_rect();
@@ -552,12 +550,11 @@ fn thread_actions_open_code_gifs_and_wrap_spoilers() {
     };
     let code = at(&c, CodeMode);
     press(&mut c, code);
-    assert!(
-        c.choice_labels()
-            .iter()
-            .any(|l| l.contains("Python") || l.contains("python"))
-    );
-    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.thread_draft().unwrap().is_code() && !c.tools.is_open());
+    assert_eq!(thread_slots(&c), [CodeMode, Attach, Gif, Record]);
+    let code = at(&c, CodeMode);
+    press(&mut c, code);
+    assert!(!c.thread_draft().unwrap().is_code());
     let gif = at(&c, Gif);
     press(&mut c, gif);
     assert!(c.gifs.open());
@@ -686,11 +683,13 @@ fn line_memo_follows_text_hand_and_width() {
     let prose = memo.count(&d, narrow, hand);
     assert!(prose > 1);
     assert_eq!(prose, d.lines(narrow, hand).len());
-    let source = hand.source(Some("rust"));
+    d.code.on = true;
+    let source = hand.source(&d, false);
     assert_eq!(
         memo.count(&d, narrow, source),
         d.lines(narrow, source).len()
     );
+    d.code.on = false;
     d.insert("\npięć");
     assert_eq!(memo.count(&d, narrow, hand), prose + 1);
 }

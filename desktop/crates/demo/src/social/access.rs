@@ -181,20 +181,8 @@ impl ChatScene {
                 }
                 Button::Drawer => node.set_expanded(p.home.drawer),
                 Button::Write(Control::Format) => node.set_expanded(p.format),
-                Button::Write(Control::CodeMode) => {
-                    node.set_toggled(Toggled::from(p.language().is_some()))
-                }
-                Button::Write(Control::Language) => {
-                    if let Some(language) = p.language().filter(|l| !l.is_empty()) {
-                        node.set_value(language)
-                    }
-                }
-                Button::Browse if p.language().is_some() => {
-                    if let Some(Err(why)) = self.talk_files() {
-                        node.set_disabled();
-                        node.set_description(why)
-                    }
-                }
+                Button::Write(c) => self.code_state(*c, node),
+                Button::Browse if p.as_code() => self.code_state(Control::Attach, node),
                 Button::Browse => {
                     node.set_has_popup(if self.phone_row() {
                         HasPopup::Dialog
@@ -404,7 +392,7 @@ impl ChatScene {
             Button::Emoji => web!("emoji.open").into(),
             Button::Write(c) => crate::composer::writing_name(*c)?.into(),
             Button::ShowScheduled => web!("scheduled.bar.show").into(),
-            Button::Browse if p.language().is_some() => web!("composer.addAttachment").into(),
+            Button::Browse if p.as_code() => web!("composer.addAttachment").into(),
             Button::Browse => web!("composer.commands.open").into(),
             Button::Drawer => web!("dm.showConversations").into(),
             Button::Who => peer(),

@@ -1,7 +1,7 @@
 //! What each command is for. The draft is what the command found by the
 //! time it runs, so a command that asks about the draft asks about that.
 use super::commands::Base;
-use super::registry::{What, language_named, read_time};
+use super::registry::{What, read_time};
 use super::*;
 
 /// A bar in the words of a spoiler is escaped instead of closing it early.
@@ -70,7 +70,7 @@ impl ChatScene {
                 Ok(at) => self.choose_later_time(at),
                 Err(_) => self.open_later_when(),
             },
-            What::Code => self.enter_code(language_named(given(0))),
+            What::Code => self.enter_code(given(0)),
             What::Spoiler => {
                 let mut draft = base.draft();
                 spoiler(&mut draft, given(0));
@@ -82,21 +82,6 @@ impl ChatScene {
             What::Ban => self.ask_removal(true, given(0), given(1)),
             What::Bot(_) => {}
         }
-    }
-    /// The channel's field turns into the code editor. A thread's puts the
-    /// draft in a block, in the language named or the one picked then.
-    fn enter_code(&mut self, language: Option<usize>) {
-        if self.social.open {
-            return self.talk_code(Some(language.unwrap_or(0)));
-        }
-        if self.panel.reading() {
-            return match language {
-                Some(language) => self.thread_code(language),
-                None => self.thread_code_menu(),
-            };
-        }
-        self.rooms[self.active].code = Some(language.unwrap_or(0));
-        self.relayout();
     }
 }
 

@@ -36,7 +36,7 @@ impl ChatScene {
         self.chat_open()
     }
     /// Nothing lies over the conversation or its field.
-    fn talk_clear(&self) -> bool {
+    pub(super) fn talk_clear(&self) -> bool {
         let p = &self.social;
         !p.extra.open()
             && p.later.when.is_none()

@@ -1,5 +1,7 @@
 use super::*;
 use crate::chat_ops::agenda::when;
+use crate::code::head::{self, Space};
+use crate::code::keys::Typed;
 use crate::composer::chips::{self, Strip};
 use crate::composer::{self, Go, Look, Site};
 use crate::select::List;
@@ -69,8 +71,19 @@ impl ChatScene {
         let words = draft.is_some_and(|d| !d.body.trim().is_empty());
         let payload = command.is_none() && (words || !list.is_empty());
         let touch = self.compact_composer(&self.geometry);
+        let code = command.is_none() && draft.is_some_and(Draft::is_code);
         let slots: Vec<_> = if command.is_some() {
             Vec::new()
+        } else if code {
+            [
+                Some(CodeMode),
+                Some(Attach),
+                self.gif_offered().then_some(Gif),
+                Some(Record),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
         } else if touch {
             [Some(Emoji), (!payload).then_some(Record)]
                 .into_iter()
@@ -122,9 +135,10 @@ impl ChatScene {
             payload,
         );
         // A time takes room from the words, as on the channel's field: the
-        // chip where the row has room for it, and the wider send button.
+        // chip where the row has room for it, and the wider send button. Over
+        // code it always waits over the box.
         let time = self.thread_time_label();
-        let inline = width >= when::ROOM_FOR_TIME;
+        let inline = width >= when::ROOM_FOR_TIME && !code;
         let shift = match &time {
             Some((_, label)) if inline => {
                 when::chip_width(label, self.shell.coarse) + when::BESIDE_CHIP
@@ -149,10 +163,11 @@ impl ChatScene {
         } else {
             0
         };
-        let hand = self.message_hand(self.geometry.w);
         let empty = Draft::new();
+        let draft = draft.unwrap_or(&empty);
+        let hand = self.draft_hand(draft, self.geometry.w);
         let lines = self.field_lines(
-            draft.unwrap_or(&empty),
+            draft,
             web!("room.threadPlaceholder"),
             narrowed(probe.text).width,
             hand,
@@ -163,26 +178,39 @@ impl ChatScene {
         let room = r.height.saturating_sub(
             52 + 24 + 88 + self.thread_waiting_reserve() as u32 + strip_over + lifted + told,
         );
-        let field = hand.grown(lines, self.geometry.h, room + hand.tall(1));
-        let height = command.unwrap_or_else(|| composer::box_height(field, fit));
-        let frame = Rect::new(x, bottom - height as i32, width, height);
-        let mut row = composer::row(frame, field, fit, true, slots.len(), payload);
+        let (frame, row) = if code {
+            let space = Space {
+                x,
+                bottom,
+                width,
+                window: self.geometry.h,
+                most: room + 54,
+            };
+            let send = payload.then_some(probe.send.width + grow);
+            head::lay(space, (draft, hand), fit, slots.len(), send)
+        } else {
+            let field = hand.grown(lines, self.geometry.h, room + hand.tall(1));
+            let height = command.unwrap_or_else(|| composer::box_height(field, fit));
+            let frame = Rect::new(x, bottom - height as i32, width, height);
+            let mut row = composer::row(frame, field, fit, true, slots.len(), payload);
+            row.text = narrowed(row.text);
+            // The send button widens to the left to say it schedules.
+            row.send = Rect::new(
+                row.send.x - grow as i32,
+                row.send.y,
+                row.send.width + grow,
+                row.send.height,
+            );
+            for a in &mut row.actions {
+                a.x -= grow as i32;
+            }
+            (frame, row)
+        };
         let shown = time.as_ref().filter(|_| command.is_none() || !inline);
         let chip = shown.map(|(_, label)| {
-            let words = inline.then_some(row.text.x);
+            let words = inline.then_some(row.text.x - shift as i32);
             when::chip_rects(frame, words, label, self.shell.coarse)
         });
-        row.text = narrowed(row.text);
-        // The send button widens to the left to say it schedules.
-        row.send = Rect::new(
-            row.send.x - grow as i32,
-            row.send.y,
-            row.send.width + grow,
-            row.send.height,
-        );
-        for a in &mut row.actions {
-            a.x -= grow as i32;
-        }
         ThreadBox {
             frame,
             lead: row.lead,
@@ -245,10 +273,20 @@ impl ChatScene {
         } else {
             Vec::new()
         };
-        list.push((Control::Attach, laid.lead));
+        if let Some((picker, close)) = self.code_buttons() {
+            list.push((Control::Language, picker));
+            list.extend(close.map(|r| (Control::CodeOff, r)));
+        } else {
+            list.push((Control::Attach, laid.lead));
+        }
         list.extend(laid.time.map(|(_, remove)| (Control::DropTime, remove)));
         list.extend(laid.slots);
         list.into_iter().find(|(_, r)| r.contains(x, y))
+    }
+    pub(crate) fn show_thread_format(&mut self, open: bool) {
+        if let Some(t) = self.panel.reader.as_mut() {
+            t.format = open
+        }
     }
     /// Opens the formatting bar from the touch plus menu.
     pub(crate) fn open_thread_format(&mut self) {
@@ -295,6 +333,21 @@ impl ChatScene {
             self.fit_thread();
             return true;
         }
+        let typed;
+        let e = match self.type_thread_code(e) {
+            None | Some(Typed::On) => e,
+            Some(Typed::Line) => {
+                typed = Event::Text("\n".into());
+                &typed
+            }
+            Some(sends) => {
+                if sends == Typed::Send {
+                    self.send_thread()
+                }
+                self.fit_thread();
+                return true;
+            }
+        };
         if let Some(spent) = self.thread_keys(e, r) {
             return spent;
         }
@@ -324,8 +377,11 @@ impl ChatScene {
             Vec::new()
         };
         let taping = self.taping_thread();
-        let hand = self.message_hand(self.geometry.w);
         let turned = matches!(e, Event::Scroll(d) if self.roll_thread_edit(*d));
+        let code = self.code_buttons();
+        let empty = Draft::new();
+        let draft = self.thread_draft().unwrap_or(&empty);
+        let hand = self.draft_hand(draft, self.geometry.w);
         let p = &mut self.panel;
         if !matches!(e, Event::Move(..)) {
             p.selecting = false
@@ -375,6 +431,10 @@ impl ChatScene {
             Some(Hit::ShowScheduled)
         } else if laid.time.is_some_and(|(_, remove)| remove.contains(x, y)) {
             Some(Hit::DropTime)
+        } else if code.is_some_and(|(picker, _)| picker.contains(x, y)) {
+            Some(Hit::Tool(Control::Language))
+        } else if code.is_some_and(|(_, close)| close.is_some_and(|r| r.contains(x, y))) {
+            Some(Hit::Tool(Control::CodeOff))
         } else if laid.lead.contains(x, y) {
             Some(Hit::Extras)
         } else if laid.send.is_some_and(|s| s.contains(x, y)) {
@@ -497,10 +557,10 @@ impl ChatScene {
                             current.format = false;
                             self.open_gifs()
                         }
-                        Some(Hit::Tool(Control::CodeMode)) => {
-                            current.format = false;
-                            self.thread_code_menu()
-                        }
+                        Some(Hit::Tool(Control::CodeMode)) => self.toggle_code(),
+                        Some(Hit::Tool(Control::CodeOff)) => self.write_code(false),
+                        Some(Hit::Tool(Control::Language)) => self.ask_language(),
+                        Some(Hit::Tool(Control::Attach)) => self.code_file(),
                         Some(Hit::Tool(Control::Record)) => {
                             current.format = false;
                             self.open_recorder()
@@ -526,13 +586,11 @@ impl ChatScene {
                 }
             }
             // A draft that does not fit its field turns under the wheel.
-            Event::Scroll(d)
+            Event::Scroll(d) | Event::Aside(d)
                 if laid.text.contains(x, y)
-                    && self
-                        .threads
-                        .drafts
-                        .get(key)
-                        .is_some_and(|draft| draft.roll(laid.text, hand, *d)) =>
+                    && self.threads.drafts.get(key).is_some_and(|draft| {
+                        draft.roll(laid.text, hand, *d, matches!(e, Event::Aside(_)))
+                    }) =>
             {
                 return true;
             }
@@ -554,7 +612,7 @@ impl ChatScene {
                 current.hover = None;
                 return false;
             }
-            Event::Up | Event::Scroll(_) => return false,
+            Event::Up | Event::Scroll(_) | Event::Aside(_) => return false,
             _ if !p.focused => return false,
             // There is no field to write in meanwhile.
             Event::Text(_) | Event::Preedit(_) | Event::Extend(_) if taping => {}
@@ -568,7 +626,7 @@ impl ChatScene {
                                 .threads
                                 .drafts
                                 .get(key)
-                                .is_none_or(|d| d.body.is_empty())) =>
+                                .is_none_or(|d| d.body.is_empty() && !d.is_code())) =>
             {
                 let n = match current.selected {
                     None => current.timeline.visible().end.saturating_sub(1),
@@ -610,16 +668,9 @@ impl ChatScene {
                     Event::Text(text) => {
                         current.selected = None;
                         self.preedit.clear();
-                        let value = text
-                            .replace("\r\n", "\n")
-                            .replace('\r', "\n")
-                            .replace('\t', " ");
-                        let value: String = value
-                            .chars()
-                            .filter(|c| !c.is_control() || *c == '\n')
-                            .collect();
+                        let value = d.taken(text);
                         if !value.is_empty() {
-                            d.insert(&value)
+                            d.write(&value)
                         }
                     }
                     _ => {}
@@ -635,6 +686,18 @@ impl ChatScene {
             self.rehover_thread();
         }
         true
+    }
+    /// What the thread's field makes of a key while it holds code and has
+    /// the keyboard.
+    fn type_thread_code(&mut self, e: &Event) -> Option<Typed> {
+        let field = self.thread_field_keys() && self.panel.stop.is_none();
+        if !field || !self.preedit.is_empty() || self.taping_thread() {
+            return None;
+        }
+        let target = &self.panel.reader.as_ref()?.target;
+        let draft = self.threads.drafts.get_mut(target)?;
+        let code = draft.is_code();
+        code.then(|| draft.type_code(e, &mut self.shell.release_tab))
     }
     /// The thread strip's drag, ahead of the buttons under the pointer.
     fn carry_thread_chip(&mut self, e: &Event, r: Rect) -> bool {
@@ -743,6 +806,7 @@ impl ChatScene {
         let empty = Draft::default();
         let draft = self.thread_draft().unwrap_or(&empty);
         let focused = self.panel.focused;
+        let code = self.code_box().is_some();
         // The editor over a message has the keys, not the field.
         let typing = focused && !t.edit_keys;
         let pending = self
@@ -773,12 +837,25 @@ impl ChatScene {
             let ring = focused && self.panel.stop == Some(Hit::ShowScheduled);
             self.paint_thread_waiting(s, laid.base(), (look(show).hover, ring));
         }
-        self.paint_box(s, laid.frame, Site::Thread, typing);
-        let lead = Look {
-            active: self.plus_open(),
-            ..look(laid.lead)
+        self.paint_box(s, laid.frame, Site::Thread, typing, code);
+        // The look of a button that Tab may have come to.
+        let tool = |c: Control, r: Rect| Look {
+            focus: code && focused && self.panel.stop == Some(Hit::Tool(c)),
+            square: code && laid.touch,
+            ..look(r)
         };
-        self.paint_lead(s, laid.lead, lead, focused);
+        if let Some((picker, close)) = self.code_buttons() {
+            self.paint_code_head(s, Site::Thread, |c| match (c, close) {
+                (CodeOff, Some(close)) => tool(c, close),
+                _ => tool(c, picker),
+            })
+        } else {
+            let lead = Look {
+                active: self.plus_open(),
+                ..look(laid.lead)
+            };
+            self.paint_lead(s, laid.lead, lead, focused);
+        }
         if self.commanding() {
             self.paint_thread_time(s, laid);
             return self.paint_arguments(s);
@@ -806,7 +883,8 @@ impl ChatScene {
             self.send_slide(s, Site::Thread, go != Go::Away)
         };
         for &(c, r) in &laid.slots {
-            let l = look(r);
+            let l = tool(c, r);
+            let slide = if l.square { 0 } else { slide };
             let r = Rect::new(r.x + slide, r.y, r.width, r.height);
             match c {
                 Format => self.paint_round(
@@ -818,7 +896,12 @@ impl ChatScene {
                         ..l
                     },
                 ),
+                CodeMode if code => self.paint_code_on(s, r, l),
                 CodeMode => self.paint_round(s, r, "code", l),
+                Attach => {
+                    let disabled = self.file_told().is_some();
+                    self.paint_round(s, r, "plus", Look { disabled, ..l })
+                }
                 Gif => self.paint_round(
                     s,
                     r,
@@ -849,8 +932,12 @@ impl ChatScene {
                 _ => {}
             }
         }
-        let hand = self.message_hand(self.geometry.w);
-        let hint = web!("room.threadPlaceholder");
+        let hand = self.draft_hand(draft, self.geometry.w);
+        let hint = if code {
+            web!("composer.codePlaceholder")
+        } else {
+            web!("room.threadPlaceholder")
+        };
         let typing = typing && !self.keys_over_field();
         self.paint_draft(s, laid.text, draft, hand, hint, typing);
         if t.format {

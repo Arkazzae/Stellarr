@@ -736,7 +736,7 @@ fn escape_in_code_mode_lets_the_next_tab_leave_the_field() {
     use Control::*;
     let mut scene = ChatScene::new(1280, 800, 8);
     let active = scene.active;
-    scene.rooms[active].code = Some(0);
+    scene.rooms[active].draft.code.on = true;
     scene.focus.focused = Some(Input);
     scene.event(Event::Tab { reverse: false }, 0);
     assert_eq!(scene.room().draft.body, "  ");

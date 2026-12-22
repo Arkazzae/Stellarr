@@ -153,7 +153,10 @@ fn only_visible_drafts_survive_scope_replacement() {
     s.rooms[1].draft.body = "Continue".into();
     let at = stellarr_client::chat_ops::agenda::clock::parse("2026-12-24T18:00:00Z");
     s.rooms[1].send_at = at;
-    assert!(s.threads.put_draft(&(1, "root".into()), "Reply"));
+    assert!(
+        s.threads
+            .put_draft(&(1, "root".into()), || Draft::kept("Reply"))
+    );
     s.timing.threads.insert((1, "root".into()), at.unwrap());
     let mut new = scene();
     new.restore_drafts(

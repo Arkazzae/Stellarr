@@ -345,6 +345,7 @@ impl ChatScene {
                 .is_some_and(|r| r.contains(x, y))
             || self.message_menu_card().is_some_and(|r| r.contains(x, y))
             || self.code_menu_card().is_some_and(|r| r.contains(x, y))
+            || self.code_list_card().is_some_and(|r| r.contains(x, y))
             || self.menu_raised_at(x, y)
     }
     /// Where a message's actions start from the pointer: an entry, or the
@@ -717,6 +718,7 @@ impl ChatScene {
         self.paint_reaction_picker(s);
         self.paint_message_menu(s);
         self.paint_code_menu(s);
+        self.paint_code_list(s);
         self.paint_action_sheet(s);
         self.paint_delete_question(s);
     }
@@ -727,5 +729,6 @@ impl ChatScene {
             || self.reaction_picker_event(e)
             || self.message_menu_event(e)
             || self.code_menu_event(e, now_ms)
+            || self.code_list_event(e, now_ms)
     }
 }

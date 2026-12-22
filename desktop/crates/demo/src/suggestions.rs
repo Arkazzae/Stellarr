@@ -253,7 +253,7 @@ impl ChatScene {
             self.focus.focused == Some(Control::Input)
         }
     }
-    fn enter_keys(&mut self) {
+    pub(crate) fn enter_keys(&mut self) {
         if self.social.open {
             self.enter_talk();
         } else if self.panel.reading() {
@@ -264,7 +264,7 @@ impl ChatScene {
     }
     /// Lays the composer out again once it holds something else. A private
     /// conversation's is laid out as it is drawn.
-    fn refit(&mut self) {
+    pub(crate) fn refit(&mut self) {
         if self.social.open {
             return;
         }
@@ -275,7 +275,7 @@ impl ChatScene {
         }
     }
     /// The pointer, over the thread and a private conversation too.
-    fn list_pointer(&self) -> Option<(i32, i32)> {
+    pub(crate) fn list_pointer(&self) -> Option<(i32, i32)> {
         if self.social.open {
             return self.talk_pointer();
         }
@@ -294,7 +294,11 @@ impl ChatScene {
             Some(&self.room().draft)
         }
     }
-    fn write_desk(&mut self, draft: Draft) {
+    fn write_desk(&mut self, mut draft: Draft) {
+        // A language that was picked stays for the next code.
+        if let Some(was) = self.desk_draft() {
+            draft.code = was.code.again(draft.code.on);
+        }
         if self.social.open {
             self.talk_write(draft)
         } else if self.panel.reading() {
@@ -318,10 +322,8 @@ impl ChatScene {
     /// The composer on screen takes no plain words: there is no channel, or
     /// it holds code.
     fn wordless(&self) -> bool {
-        if self.social.open {
-            return self.social.language().is_some();
-        }
-        self.no_text() || !self.panel.reading() && self.room().language().is_some()
+        let code = self.desk_draft().is_some_and(Draft::is_code);
+        code || !self.social.open && self.no_text()
     }
     /// Whether the keys are still in the field the list was opened for.
     fn in_place(&self) -> bool {

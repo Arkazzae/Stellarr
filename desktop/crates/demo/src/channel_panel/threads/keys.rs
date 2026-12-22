@@ -42,6 +42,11 @@ impl ChatScene {
         let cross = laid.time.map(|_| Some(Hit::DropTime));
         if self.taping_thread() {
             // A recording has the box to itself.
+        } else if let Some((_, close)) = self.code_buttons() {
+            stops.extend(cross);
+            stops.push(Some(Hit::Tool(Control::Language)));
+            stops.extend(close.map(|_| Some(Hit::Tool(Control::CodeOff))));
+            stops.push(None);
         } else if laid.strip > 0 {
             stops.extend(cross);
             stops.extend([Some(Hit::Extras), None]);
@@ -74,6 +79,8 @@ impl ChatScene {
             Some(Hit::Send) => laid.send,
             Some(Hit::Format) => slot(Control::Format),
             Some(Hit::Emoji) => slot(Control::Emoji),
+            Some(Hit::Tool(Control::Language)) => self.code_buttons().map(|(picker, _)| picker),
+            Some(Hit::Tool(Control::CodeOff)) => self.code_buttons()?.1,
             Some(Hit::Tool(c)) => slot(c),
             Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.base()),
             Some(Hit::Chip(n, part)) => laid.chips.at(n, part),
@@ -166,6 +173,10 @@ impl ChatScene {
         self.panel.pointer = pointer;
         Some(true)
     }
+    /// The keyboard is on the button `c` of the thread's box.
+    pub(crate) fn thread_tool_keyed(&self, c: Control) -> bool {
+        self.panel.focused && self.panel.stop == Some(Hit::Tool(c))
+    }
     /// Keeps the keys in the row of a recording whose button left.
     pub(crate) fn keep_thread_tape(&mut self, gone: impl Fn(Knob) -> bool, next: Knob) {
         if matches!(self.panel.stop, Some(Hit::Tool(Control::Tape(k))) if gone(k)) {
@@ -184,9 +195,12 @@ impl ChatScene {
     }
     /// The ring on the button the keyboard is on.
     pub(super) fn paint_thread_stop(&self, s: &mut Surface, r: Rect, laid: &ThreadBox) {
-        // The way back down, the bar's button, the chips', the time's × and
-        // the wide Zaplanuj draw their rings as the channel's do.
+        // The way back down, the bar's button, the chips', the time's ×, the
+        // wide Zaplanuj and the buttons round code draw their rings as the
+        // channel's do.
+        let code = matches!(self.panel.stop, Some(Hit::Tool(_))) && self.code_box().is_some();
         if !self.panel.focused
+            || code
             || matches!(
                 self.panel.stop,
                 None | Some(
@@ -316,7 +330,10 @@ impl ChatScene {
                 Some(Hit::Extras) => web!("composer.commands.open"),
                 Some(Hit::Format) => web!("composer.format"),
                 Some(Hit::Emoji) => web!("emoji.open"),
-                Some(Hit::Tool(Control::CodeMode)) => web!("composer.sendAsCode"),
+                Some(Hit::Tool(Control::Attach)) => web!("composer.addAttachment"),
+                Some(Hit::Tool(c @ (Control::CodeMode | Control::CodeOff | Control::Language))) => {
+                    crate::composer::writing_name(c).unwrap_or_default()
+                }
                 Some(Hit::Tool(Control::Gif)) => web!("gif.browse"),
                 Some(Hit::Tool(Control::Record)) => web!("composer.recordVoice"),
                 Some(Hit::Tool(Control::Tape(knob))) => self.tape_name(knob),
@@ -345,6 +362,9 @@ impl ChatScene {
             if stop == Some(Hit::Format) {
                 node.set_expanded(reader.format)
             }
+            if let Some(Hit::Tool(c)) = stop {
+                self.code_state(c, node)
+            }
             if stop == Some(Hit::Extras) {
                 node.set_has_popup(accesskit::HasPopup::Listbox);
                 node.set_expanded(self.plus_open());
@@ -367,7 +387,10 @@ impl ChatScene {
             if stop.is_none() {
                 let empty = Draft::default();
                 let draft = self.thread_draft().unwrap_or(&empty);
-                let hand = self.message_hand(self.geometry.w);
+                if draft.is_code() {
+                    node.set_description(crate::code::head::told(draft))
+                }
+                let hand = self.draft_hand(draft, self.geometry.w);
                 tree.typed(draft, Wrap::Message(at, hand));
                 tree.leads(picked);
             }

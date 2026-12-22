@@ -9,15 +9,14 @@ use stellarr_client::chat_ops::agenda::clock::Timestamp;
 use stellarr_client::drafts::Draft as Kept;
 
 /// A conversation's draft while another one, or none, is open: its words,
-/// its files, the key its send goes out with again, the time it was given to
-/// go out at and the language it is in if it is code.
+/// its files, the key its send goes out with again and the time it was given
+/// to go out at.
 #[derive(Default)]
 pub(super) struct Parked {
     field: Draft,
     files: Vec<Waiting>,
     retry: Option<String>,
     at: Option<Timestamp>,
-    source: Option<usize>,
 }
 
 /// A message on its way: what the draft it came from held when it left.
@@ -54,8 +53,8 @@ impl Panel {
         let field = std::mem::take(&mut self.field);
         let retry = self.retry.take();
         let at = self.later.at.take();
-        let source = self.source.take();
-        if !field.body.is_empty() || !files.is_empty() || at.is_some() || source.is_some() {
+        let code = field.code.on || field.code.language.is_some();
+        if !field.body.is_empty() || !files.is_empty() || at.is_some() || code {
             self.parked.insert(
                 id,
                 Parked {
@@ -63,7 +62,6 @@ impl Panel {
                     files,
                     retry,
                     at,
-                    source,
                 },
             );
         }
@@ -86,7 +84,6 @@ impl Panel {
             self.files = parked.files;
             self.retry = parked.retry;
             self.later.at = parked.at;
-            self.source = parked.source;
             self.files_return();
         }
     }
@@ -155,7 +152,6 @@ impl Panel {
                 self.field.consume(out.text.reveal());
                 self.retry = None;
                 self.later.at = None;
-                self.source = None;
             }
         }
         if let Some(d) = self.parked.get_mut(conversation) {
@@ -163,7 +159,6 @@ impl Panel {
             d.field.consume(out.text.reveal());
             d.retry = None;
             d.at = None;
-            d.source = None;
             if d.files.is_empty() && d.field.body.is_empty() {
                 self.parked.remove(conversation);
             }
@@ -184,21 +179,20 @@ impl Panel {
         for id in ids.chain(open.filter(|id| !self.parked.contains_key(*id))) {
             let parked = self.parked.get(id);
             let mut words = parked.map_or(("", None, None), |p| {
-                (p.field.body.as_str(), p.at, p.source)
+                (p.field.body.as_str(), p.at, p.field.kept_code())
             });
             let mut files: Vec<_> = parked.iter().flat_map(|p| &p.files).collect();
             if Some(id) == open {
                 if !self.backup_input() && !self.field.body.is_empty() {
-                    words = (&self.field.body, self.later.at, self.source);
+                    words = (&self.field.body, self.later.at, self.field.kept_code());
                 }
                 files.extend(&self.files);
             }
-            let (text, at, source) = words;
+            let (text, at, code) = words;
             if !text.is_empty() || !files.is_empty() {
-                let source = source.filter(|_| !text.is_empty());
                 let held = Held {
                     text,
-                    code: source.map(|i| crate::code::LANGUAGES[i]),
+                    code,
                     at: at.filter(|_| !text.is_empty()),
                     files,
                 };
@@ -216,32 +210,19 @@ impl Panel {
         let used = !self.field.body.is_empty() || !self.files.is_empty();
         let takes = self.security.is_none() && self.editable();
         let own = open && !self.backup_input() && (used || takes);
-        let (field, files, retry, at, source) = if own {
-            let (at, source) = (&mut self.later.at, &mut self.source);
-            (
-                &mut self.field,
-                &mut self.files,
-                &mut self.retry,
-                at,
-                source,
-            )
+        let (field, files, retry, at) = if own {
+            let at = &mut self.later.at;
+            (&mut self.field, &mut self.files, &mut self.retry, at)
         } else {
             let d = self.parked.entry(id.to_owned()).or_default();
-            (
-                &mut d.field,
-                &mut d.files,
-                &mut d.retry,
-                &mut d.at,
-                &mut d.source,
-            )
+            (&mut d.field, &mut d.files, &mut d.retry, &mut d.at)
         };
         let before = files.len();
         put_before(files, kept.files.clone());
         let words = field.body.is_empty() && !kept.text.is_empty();
         if words {
-            *field = Draft::kept(&kept.text);
+            *field = Draft::put_back(&kept.text, kept.code.as_deref());
             *at = kept.at.or(*at);
-            *source = kept.code.as_deref().map(crate::code::kept);
         }
         if words || files.len() > before {
             *retry = None;
@@ -707,7 +688,12 @@ mod tests {
         let mut scene = chat();
         social(&mut scene);
         open(&mut scene, "a");
-        scene.talk_code(Some(1));
+        scene.enter_code("rust");
+        let language = |scene: &ChatScene| {
+            let field = &scene.social.field;
+            let id = || field.code.language.map_or("", |language| language.id());
+            scene.social.as_code().then(id)
+        };
         let code = |scene: &ChatScene| {
             let mut all = vec![];
             scene.held_drafts(|_, words| all.push(words.code));
@@ -716,10 +702,10 @@ mod tests {
         assert!(code(&scene).is_empty());
         scene.event(Event::Text("fn a() {}".into()), 0);
         open(&mut scene, "b");
-        assert_eq!(scene.social.language(), None);
+        assert_eq!(language(&scene), None);
         assert_eq!(code(&scene), [Some("rust")]);
         open(&mut scene, "a");
-        assert_eq!(scene.social.language(), Some("rust"));
+        assert_eq!(language(&scene), Some("rust"));
         assert_eq!(code(&scene), [Some("rust")]);
         let mut next = chat();
         let kept = Kept {
@@ -729,10 +715,10 @@ mod tests {
         next.put_draft(Spot::Direct("a"), &kept);
         social(&mut next);
         open(&mut next, "a");
-        assert_eq!(next.social.language(), Some("rust"));
+        assert_eq!(language(&next), Some("rust"));
         // A step's code is a code of another kind.
         next.social.security = Some(Security::Unlock);
-        assert_eq!(next.social.language(), None);
+        assert_eq!(language(&next), None);
     }
 
     #[test]

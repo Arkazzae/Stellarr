@@ -49,9 +49,13 @@ impl ChatScene {
             return;
         };
         // An emoji is not code.
-        let shut = self.no_text() || self.room().language().is_some();
+        let shut = if field.thread.is_some() {
+            self.thread_draft().is_some_and(Draft::is_code)
+        } else {
+            self.no_text() || self.room().draft.is_code()
+        };
         if *field != self.emoji_field()
-            || field.thread.is_none() && shut
+            || shut
             || self.panel.open && !self.panel.reading() && !self.panel.docked(self.geometry.w)
             || self.shell.drawer
             || self.shell.card.is_some()

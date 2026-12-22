@@ -1,5 +1,6 @@
 //! How a field sets what is written in it, and where that puts its lines.
 use super::*;
+use crate::inline::{bits, px, reach};
 use stellarr_client::chat_ops::appearance::Theme;
 use stellarr_ui::text::{Face, LineBox};
 
@@ -9,18 +10,23 @@ pub(crate) struct Hand {
     pub face: Face,
     /// The face's size in whole pixels, a half rounded up: the browser rounds
     /// its ascent so.
-    own: u32,
+    pub(super) own: u32,
     /// A line in hundredths of a pixel.
     line: u32,
     /// What the field leaves over its first line and under its last.
     pad: u32,
     /// The field holds one line, which moves under the caret.
     pub one: bool,
-    /// Written as source in this language.
-    pub code: Option<&'static str>,
+    /// Written as code: how far right of the field's edge its letters begin,
+    /// in 1/64 px, which is less than one.
+    pub code: Option<i64>,
 }
 /// Rows a message field grows to.
 const ROWS: u32 = 8;
+/// What a field of code grows to: `CODE_MAX_HEIGHT`.
+const CODE_TALL: u32 = 250;
+/// What the head over the code takes of a third of the window.
+const HEAD: u32 = 40;
 
 impl Hand {
     /// A field of several lines in a settings page.
@@ -77,15 +83,19 @@ impl Hand {
             ..Self::PLAIN
         }
     }
-    /// The same words as source.
-    pub fn source(self, language: Option<&'static str>) -> Self {
-        match language {
-            Some(_) => Self {
-                code: language,
-                pad: self.pad,
-                ..Self::PLAIN
-            },
-            None => self,
+    /// How `draft` is written where words are in this hand: `.field` of the
+    /// code editor once it is code, whose placeholder keeps the page's face.
+    pub fn source(self, draft: &Draft, compact: bool) -> Self {
+        if !draft.is_code() {
+            return self;
+        }
+        let own = if compact { 16 } else { 13 };
+        Self {
+            face: Face::new(14, 400),
+            own,
+            line: 160 * own,
+            code: Some(draft.read().gutter(own) % 64),
+            ..Self::PLAIN
         }
     }
     /// The same for a command's name, which stands out as it is typed.
@@ -105,6 +115,13 @@ impl Hand {
     pub fn top(self, i: usize) -> i32 {
         ((i as u64 * u64::from(self.line) + 50) / 100) as i32
     }
+    /// Which of `lines` are in view in `port` px once `scroll` are past.
+    pub(super) fn shown(self, scroll: i32, port: u32, lines: usize) -> Range<usize> {
+        let line = |y: i32| (100 * i64::from(y.max(0)) / i64::from(self.line)) as usize;
+        let from = line(scroll - self.pad()).min(lines);
+        let to = line(scroll - self.pad() + port as i32) + 1;
+        from..to.clamp(from, lines)
+    }
     /// What `lines` take with the padding round them.
     pub fn tall(self, lines: usize) -> u32 {
         self.top(lines.max(1)) as u32 + 2 * self.pad
@@ -120,6 +137,28 @@ impl Hand {
             .min((window * 33 / 100).max(one))
             .min(most.max(one))
     }
+    /// How high a field of code stands: its lines, and the bar under them
+    /// where one is too long for `width`, up to a third of the window with
+    /// the head over them.
+    pub fn grown_code(self, draft: &Draft, width: u32, window: u32, most: u32) -> u32 {
+        let read = draft.read();
+        let bar = if self.widest(&read) > width { BAR } else { 0 };
+        let one = self.tall(1);
+        (self.tall(read.lines.len()) + bar)
+            .min(CODE_TALL)
+            .min((window * 33 / 100).saturating_sub(HEAD).max(one))
+            .min(most.max(one))
+    }
+    /// The whole pixels that the numbers beside code take before its field.
+    pub fn gutter(self, draft: &Draft) -> i32 {
+        (draft.read().gutter(self.own) / 64) as i32
+    }
+    /// How wide the longest line of code is.
+    pub(super) fn widest(self, read: &Read) -> u32 {
+        let ahead = self.code.unwrap_or_default();
+        // The caret after the last letter has a pixel of its own.
+        px(ahead + read.widest(self.own)) as u32 + 1
+    }
     /// The line `i` of a field whose first line begins at `y`.
     pub(super) fn line_box(self, y: i32, i: usize) -> LineBox {
         let below = (i as u32 * self.line) as i32;
@@ -128,7 +167,11 @@ impl Hand {
     /// The first pixel and the height of the caret, and of what an input
     /// method underlines, in line `i`.
     pub(super) fn caret(self, y: i32, i: usize, scale: f32) -> (i32, u32) {
-        (self.line_box(y, i).top(self.own, scale), self.own + 4)
+        let line = self.line_box(y, i);
+        if self.code.is_some() {
+            return mono::caret(line, self.own, scale);
+        }
+        (line.top(self.own, scale), self.own + 4)
     }
     pub(crate) fn measure(self, text: &str) -> u32 {
         if self.code.is_some() {
@@ -138,17 +181,32 @@ impl Hand {
         }
     }
     pub(super) fn index(self, text: &str, x: u32) -> usize {
-        if self.code.is_some() {
-            mono::caret_at(text, self.own, x)
-        } else {
-            self.face.caret_at(text, x)
+        let Some(ahead) = self.code else {
+            return self.face.caret_at(text, x);
+        };
+        let x = 64 * i64::from(x) - ahead;
+        for bit in bits(text, self.own) {
+            if x >= bit.x + bit.width {
+                continue;
+            }
+            let words = &text[bit.range.clone()];
+            let into = (x - bit.x).max(0);
+            return bit.range.start
+                + match words {
+                    "\t" if 2 * into < bit.width => 0,
+                    "\t" => 1,
+                    _ => mono::caret_at(words, self.own, (into / 64) as u32),
+                };
         }
+        text.len()
     }
-    /// How far into `text` the caret before `at` stands.
+    /// How far into `text`, a line from its start, the caret before `at`
+    /// stands.
     pub(crate) fn reach(self, text: &str, at: usize) -> i32 {
-        (if self.code.is_some() {
-            mono::width(&text[..at], self.own)
-        } else if bidi::directional(text) {
+        if let Some(ahead) = self.code {
+            return px(ahead + reach(&text[..at], self.own));
+        }
+        (if bidi::directional(text) {
             bidi::caret_x(text, self.face.size(), at)
         } else {
             self.face.caret_x(text, at)
@@ -160,12 +218,12 @@ impl Hand {
     }
 
     /// Breaks one paragraph of `text`, whose first byte is `offset`, into
-    /// lines at most `width` wide. Prose breaks after the last space that
+    /// lines at most `width` wide. They break after the last space that
     /// fits, as in a textarea, whose spaces may hang past the edge. Longer
-    /// words, and source, break between letters.
+    /// words break between letters.
     pub(super) fn wrap(self, text: &str, offset: usize, width: u32, out: &mut Vec<Range<usize>>) {
         let mut start = 0;
-        if self.code.is_none() && bidi::directional(text) {
+        if bidi::directional(text) {
             while start < text.len() {
                 let end = start + bidi::fitting_prefix(&text[start..], self.size(), width);
                 out.push(offset + start..offset + end);
@@ -177,7 +235,7 @@ impl Hand {
         let mut pen = 0;
         let mut space = None;
         let mut put = |i: usize, letter: &str, step: i64| {
-            let blank = self.code.is_none() && letter.chars().all(char::is_whitespace);
+            let blank = letter.chars().all(char::is_whitespace);
             if i > start && !blank && pen + step >= limit {
                 if let Some((at, before)) = space.take() {
                     out.push(offset + start..offset + at);
@@ -195,14 +253,8 @@ impl Hand {
                 space = Some((i + letter.len(), pen));
             }
         };
-        if self.code.is_some() {
-            for (i, letter) in text.grapheme_indices(true) {
-                put(i, letter, i64::from(mono::width(letter, self.own)) * 64)
-            }
-        } else {
-            for (i, letter, step) in self.face.steps(text) {
-                put(i, letter, step)
-            }
+        for (i, letter, step) in self.face.steps(text) {
+            put(i, letter, step)
         }
         out.push(offset + start..offset + text.len());
     }

@@ -71,7 +71,7 @@ impl ChatScene {
     /// Whether the time stands in the row of a box `wide`, before the words:
     /// not in a narrow one, and never beside code.
     fn channel_time_inline(&self, wide: u32) -> bool {
-        wide >= when::ROOM_FOR_TIME && self.room().language().is_none()
+        wide >= when::ROOM_FOR_TIME && !self.room().draft.is_code()
     }
     /// The chip's strip over a box `field`, while the time is not in it.
     pub(crate) fn channel_time_strip_at(&self, field: Rect) -> u32 {
@@ -348,7 +348,8 @@ impl ChatScene {
         {
             return;
         }
-        let words = self.room().draft.body.clone();
+        let draft = &self.room().draft;
+        let (words, content) = (draft.body.clone(), draft.content());
         let files = if self.chips_go() {
             match self.chips.ready(room) {
                 Some(ready) => ready,
@@ -360,20 +361,15 @@ impl ChatScene {
         if words.trim().is_empty() && files.is_empty() {
             return;
         }
-        let content = if words.trim().is_empty() {
-            String::new()
-        } else {
-            self.room().content()
-        };
-        if self.room().language().is_some() && content.encode_utf16().count() > live::CODE_LIMIT {
-            return self.refuse(room, live::too_much_code());
-        }
         if let Some(problem) = clock::problem(at, Timestamp::now()) {
             let why = if matches!(problem, clock::Problem::TooFar) {
                 web!("composer.schedule.tooFar")
             } else {
                 web!("composer.schedule.passed")
             };
+            return self.refuse(room, why);
+        }
+        if let Some(why) = Draft::refused(&content) {
             return self.refuse(room, why);
         }
         let (chips, ids): (Vec<u64>, Vec<String>) = files.into_iter().unzip();
@@ -404,9 +400,10 @@ impl ChatScene {
             room,
             thread: Some(root.clone()),
         };
-        let words = self
-            .thread_draft()
-            .map_or_else(String::new, |d| d.body.clone());
+        let draft = self.thread_draft();
+        let (words, content) = draft.map_or_else(Default::default, |draft| {
+            (draft.body.clone(), draft.content())
+        });
         if words.trim().is_empty() && !self.chips.any(&place) {
             return;
         }
@@ -421,8 +418,11 @@ impl ChatScene {
             };
             return self.field_notice(&place, said);
         }
+        if let Some(why) = Draft::refused(&content) {
+            return self.field_notice(&place, why);
+        }
         let (chips, ids): (Vec<u64>, Vec<String>) = files.into_iter().unzip();
-        let request = later_request(ids, words.trim().to_owned(), at);
+        let request = later_request(ids, content, at);
         let op = Op::ThreadPost(root, Box::new(Op::Agenda(request)));
         self.field_notice(&place, "");
         self.send_later(place, chips, words, op);
@@ -933,7 +933,7 @@ mod tests {
         assert_eq!(over, scene.geometry.field.y);
         scene.activate(Control::CodeMode);
         let g = &scene.geometry;
-        assert!(scene.room().language().is_some());
+        assert!(scene.room().draft.is_code());
         let (chip, _) = scene.channel_time_chip().expect("the chip");
         assert_eq!((chip.x, chip.y), (g.field.x, g.field.y - when::STRIP));
         assert_eq!(scene.over_field(), chip.y);

@@ -403,13 +403,25 @@ fn line_after(text: &str, end: usize) -> usize {
 /// end. A fence that never closes is prose and ends the search, as no later
 /// one could close either.
 pub(super) fn segments(text: &str) -> Vec<Segment<'_>> {
-    fn prose<'a>(text: &'a str, out: &mut Vec<Segment<'a>>) {
-        let text = text.trim_matches(space);
-        if !text.is_empty() {
-            out.push(Segment::Prose(text));
-        }
-    }
     let mut out = vec![];
+    cut(text, |before, code| {
+        let before = before.trim_matches(space);
+        if !before.is_empty() {
+            out.push(Segment::Prose(before));
+        }
+        out.extend(code);
+    });
+    out
+}
+/// How much of `text` stands outside its fenced blocks, in UTF-16 units.
+pub(crate) fn outside_fences(text: &str) -> usize {
+    let mut units = 0;
+    cut(text, |before, _| units += before.encode_utf16().count());
+    units
+}
+/// Gives `each` what stands before every fenced block, with the block, and
+/// what stands after the last.
+fn cut<'a>(text: &'a str, mut each: impl FnMut(&'a str, Option<Segment<'a>>)) {
     let alone = |r: Range<usize>| text[r].trim_matches([' ', '\t']).is_empty();
     // Where the last line of each longer run alone is.
     let mut closings: Option<HashMap<usize, usize>> = None;
@@ -458,18 +470,17 @@ pub(super) fn segments(text: &str) -> Vec<Segment<'_>> {
                 break 'body;
             }
         };
-        prose(&text[cursor..line], &mut out);
         // The line break before the closing fence is on neither side.
         let source = &text[start..closing];
-        out.push(Segment::Code {
+        let code = Segment::Code {
             info: text[line + length..info_end].trim_matches(space),
             source: source.strip_suffix('\n').unwrap_or(source),
-        });
+        };
+        each(&text[cursor..line], Some(code));
         cursor = end;
         line = line_after(text, end);
     }
-    prose(&text[cursor..], &mut out);
-    out
+    each(&text[cursor..], None)
 }
 
 /// Whether the body calls on `username` as the transcript would show it: a

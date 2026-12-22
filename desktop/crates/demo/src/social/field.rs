@@ -9,9 +9,9 @@
 //! the accent edge and the send button says **Zaplanuj**. A command being
 //! told its arguments has the row to itself, between the plus and its run.
 //! Code has a head in the box, and its plus stands on the right.
-use super::writing::HEAD;
 use super::*;
 use crate::chat_ops::agenda::{picker, when};
+use crate::code::head::{self, Space};
 use crate::composer::{self, Go, Look, Site};
 use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
 
@@ -21,8 +21,6 @@ pub(super) const FOOT: i32 = 12;
 pub(super) struct Row {
     pub frame: Rect,
     pub lead: Rect,
-    /// The language over the code, where the draft is code.
-    pub language: Option<Rect>,
     pub text: Rect,
     /// `None` is the microphone: shown, never active.
     pub slots: Vec<(Option<Button>, Rect)>,
@@ -76,7 +74,7 @@ impl ChatScene {
         let alone = command.is_some();
         let payload = !alone && (!p.field.body.trim().is_empty() || !p.files.is_empty());
         let touch = self.compact_composer(&self.geometry);
-        let code = !alone && p.language().is_some();
+        let code = !alone && p.as_code();
         // Beside a call the row is the phone's, at any window width.
         let phone = touch || self.chat_open();
         let write = |c: Control| Some(Button::Write(c));
@@ -85,13 +83,12 @@ impl ChatScene {
             (!phone || code).then(|| write(Control::CodeMode)),
             Some(Some(if code { Button::Browse } else { Button::Emoji })),
             // The microphone, which gives way to send in the phone's row.
-            (!phone || !payload && !code).then_some(None),
+            (!phone || !payload || code).then_some(None),
         ]
         .into_iter()
         .flatten()
         .filter(|_| !alone)
         .collect();
-        let tray = if code { HEAD } else { 0 };
         let fit = self.fit();
         let probe = composer::row(
             Rect::new(x, 0, width, 54),
@@ -127,38 +124,48 @@ impl ChatScene {
             )
         };
         let bottom = self.geometry.h as i32 - FOOT;
-        let room = (bottom - 54 - 95 - 120 - tray as i32).max(0) as u32;
+        let room = (bottom - 54 - 95 - 120).max(0) as u32;
         let hand = self.dm_hand();
-        let words = narrowed(probe.text).width;
-        let lines = self.field_lines(&p.field, &self.dm_hint(), words, hand);
-        let field = hand.grown(lines, self.geometry.h, room + hand.tall(1));
-        let height = command.unwrap_or_else(|| composer::box_height(field, fit) + tray);
-        let frame = Rect::new(x, bottom - height as i32, width, height);
-        let under = Rect::new(x, frame.y + tray as i32, width, height - tray);
-        let mut row = composer::row(under, field, fit, !code, slots.len(), payload);
-        // The send button widens to the left to say it schedules.
-        row.send = Rect::new(
-            row.send.x - grow as i32,
-            row.send.y,
-            row.send.width + grow,
-            row.send.height,
-        );
-        for r in &mut row.actions {
-            r.x -= grow as i32;
-        }
-        let words = row.text;
-        row.text = narrowed(words);
+        let (frame, row) = if code {
+            let space = Space {
+                x,
+                bottom,
+                width,
+                window: self.geometry.h,
+                most: room + 54,
+            };
+            let send = payload.then_some(probe.send.width + grow);
+            head::lay(space, (&p.field, hand), fit, slots.len(), send)
+        } else {
+            let words = narrowed(probe.text).width;
+            let lines = self.field_lines(&p.field, &self.dm_hint(), words, hand);
+            let field = hand.grown(lines, self.geometry.h, room + hand.tall(1));
+            let height = command.unwrap_or_else(|| composer::box_height(field, fit));
+            let frame = Rect::new(x, bottom - height as i32, width, height);
+            let mut row = composer::row(frame, field, fit, true, slots.len(), payload);
+            // The send button widens to the left to say it schedules.
+            row.send = Rect::new(
+                row.send.x - grow as i32,
+                row.send.y,
+                row.send.width + grow,
+                row.send.height,
+            );
+            for r in &mut row.actions {
+                r.x -= grow as i32;
+            }
+            row.text = narrowed(row.text);
+            (frame, row)
+        };
         let strip = if label.is_some() && !inline {
             when::STRIP
         } else {
             0
         };
-        let beside = inline.then_some(words.x);
+        let beside = inline.then_some(row.text.x - shift as i32);
         let chip = label.map(|label| when::chip_rects(frame, beside, &label, coarse));
         Row {
             frame,
             lead: row.lead,
-            language: code.then(|| Rect::new(x + 10, frame.y + 6, 86, 26)),
             text: row.text,
             slots: slots.into_iter().zip(row.actions).collect(),
             send: payload.then_some(row.send),
@@ -185,7 +192,8 @@ impl ChatScene {
             .map_or(keys, |b| matches!(b, Button::Input | Button::Submit));
         let bar = Button::ShowScheduled;
         self.paint_dm_waiting(s, row.base(), look(&bar).hover, look(&bar).focus);
-        self.paint_box(s, row.frame, Site::Private, within);
+        let code = self.code_box().is_some();
+        self.paint_box(s, row.frame, Site::Private, within, code);
         // A box that will schedule rather than send says so at its edge.
         if self.dm_later_at().is_some() {
             self.paint_scheduled_edge(s, row.frame);
@@ -193,11 +201,8 @@ impl ChatScene {
         if let (Some(chip), Some(at)) = (row.chip, self.dm_later_at()) {
             self.paint_time_chip(s, chip, at, look(&Button::DropTime));
         }
-        if let Some(r) = row.language {
-            self.paint_code_header(s, r, row.frame.x + row.frame.width as i32 - 10);
-            if look(&Button::Write(Control::Language)).focus {
-                s.border(r, 7, 2, LILAC)
-            }
+        if code {
+            self.paint_code_head(s, Site::Private, |c| look(&Button::Write(c)));
         } else {
             let lead = Look {
                 active: self.plus_open(),
@@ -226,6 +231,9 @@ impl ChatScene {
         } else {
             self.send_slide(s, Site::Private, go != Go::Away)
         };
+        let square = code && self.fit().compact;
+        let slide = if square { 0 } else { slide };
+        let look = |b: &Button| Look { square, ..look(b) };
         for (button, r) in &row.slots {
             let r = Rect::new(r.x + slide, r.y, r.width, r.height);
             match button {
@@ -233,12 +241,10 @@ impl ChatScene {
                     let active = p.format;
                     self.paint_round(s, r, "textFormat", Look { active, ..look(b) })
                 }
-                Some(b @ Button::Write(_)) if p.language().is_some() => {
-                    self.paint_code_on(s, r, look(b).focus)
-                }
+                Some(b @ Button::Write(_)) if code => self.paint_code_on(s, r, look(b)),
                 Some(b @ Button::Write(_)) => self.paint_round(s, r, "code", look(b)),
                 Some(b @ Button::Browse) => {
-                    let disabled = !matches!(self.talk_files(), Some(Ok(())));
+                    let disabled = self.file_told().is_some();
                     let look = Look {
                         disabled,
                         ..look(b)
@@ -256,6 +262,7 @@ impl ChatScene {
                     Look {
                         site: Site::Private,
                         disabled: true,
+                        square,
                         ..Look::default()
                     },
                 ),
@@ -276,11 +283,14 @@ impl ChatScene {
     pub(crate) fn dm_hand(&self) -> Hand {
         let compact = self.fit().compact;
         let words = Hand::message(self.appearance.theme(), compact, self.chat_open());
-        words.source(self.social.language())
+        if self.social.as_code() {
+            return words.source(&self.social.field, compact);
+        }
+        words
     }
     /// Web `dm.writeTo`, or what code asks for.
     fn dm_hint(&self) -> String {
-        if self.social.language().is_some() {
+        if self.social.as_code() {
             return web!("composer.codePlaceholder").to_owned();
         }
         let name = self

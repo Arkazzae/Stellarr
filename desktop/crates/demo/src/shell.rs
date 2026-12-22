@@ -84,6 +84,8 @@ pub(super) enum Control {
     Spoiler,
     CodeMode,
     Language,
+    /// The × over code: words again.
+    CodeOff,
     Record,
     Format,
     Style(Key),
@@ -245,6 +247,8 @@ pub(super) struct Shell {
     /// Escape in code mode, where Tab indents, arms the next Tab to leave
     /// the field instead, as the web's composer does.
     pub release_tab: bool,
+    /// The list the language of a draft is picked from.
+    pub code_list: crate::controls::Select,
     /// The open room was lost and the scene moved to another: the app
     /// selects the room then open as soon as the action slot is free.
     pub reselect: bool,
@@ -818,15 +822,17 @@ impl ChatScene {
             list.extend(g.slots.iter().copied())
         } else if field {
             list.push((Input, g.field));
-            if self.live.is_some() && self.room().language().is_none() {
+            let code = self.code_buttons();
+            if self.live.is_some() && code.is_none() {
                 list.push((Attach, g.lead));
             }
             self.channel_time_controls(list);
             list.extend(g.slots.iter().copied());
-            if self.commanding() {
+            if let Some((picker, close)) = code {
+                list.push((Language, picker));
+                list.extend(close.map(|r| (CodeOff, r)));
+            } else if self.commanding() {
                 // The command's box has its own buttons.
-            } else if self.room().language().is_some() {
-                list.push((Language, Rect::new(g.field.x + 10, g.field.y + 6, 86, 26)));
             } else if self.shell.format {
                 list.extend(self.format_rects());
             }
@@ -850,6 +856,7 @@ impl ChatScene {
                         | Emoji
                         | Spoiler
                         | CodeMode
+                        | CodeOff
                         | Language
                 )
             });
@@ -952,6 +959,7 @@ impl ChatScene {
             || self.timing_open()
             || self.shell.channel_menu.is_some()
             || self.entries.menu.is_some()
+            || self.shell.code_list.is_open()
             || self.delete_question_open()
             || self.shell.card.is_some()
             || self.tools.is_open()
@@ -1101,6 +1109,7 @@ impl ChatScene {
             || self.commanding()
             || self.panel.open
             || self.emoji.is_open()
+            || self.shell.code_list.is_open()
             || self.shell.format
             || self.appearance.open
             || self.sheet.open
@@ -1281,12 +1290,8 @@ impl ChatScene {
                 self.insert_spoiler()
             }
             CodeMode => self.toggle_code(),
-            Language => {
-                if let Some(i) = room.code.as_mut() {
-                    *i = (*i + 1) % code::LANGUAGES.len()
-                }
-                self.focus.focused = Some(Input);
-            }
+            CodeOff => self.write_code(false),
+            Language => self.ask_language(),
             Format => {
                 self.shell.format = !self.shell.format;
                 self.focus.focused = Some(Input);
@@ -1310,7 +1315,13 @@ impl ChatScene {
             VoiceMark(i) => self.press_voice_mark(i),
             RailMenu(k) => self.run_channel_item(k),
             Admin => self.open_user_settings(),
-            Attach => self.open_commands(),
+            Attach => {
+                if self.code_box().is_some() {
+                    self.code_file()
+                } else {
+                    self.open_commands()
+                }
+            }
             More(i) => self.open_more(i),
             History => {
                 if self.panel.open && !self.panel.reading() {
@@ -1412,11 +1423,11 @@ impl ChatScene {
                 if self.live.is_some() {
                     self.activate_live()
                 } else {
-                    let body = room.content();
-                    if room.language().is_some() {
-                        room.code = None;
-                    }
-                    room.draft = Draft::default();
+                    let body = room.draft.content();
+                    room.draft = Draft {
+                        code: room.draft.code.again(false),
+                        ..Draft::default()
+                    };
                     let reply = match &room.mode {
                         Some(Mode::Reply(_, excerpt)) => Some(excerpt.clone()),
                         _ => None,

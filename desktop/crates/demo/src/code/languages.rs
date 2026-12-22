@@ -126,6 +126,50 @@ impl Language {
             _ => LANGUAGES[self as usize].label,
         }
     }
+    /// What a fence calls it, and a kept draft: the web's id.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Plain => "plaintext",
+            JavaScript => "javascript",
+            TypeScript => "typescript",
+            Jsx => "jsx",
+            Tsx => "tsx",
+            Json => "json",
+            Html => "html",
+            Css => "css",
+            Scss => "scss",
+            Bash => "bash",
+            PowerShell => "powershell",
+            Python => "python",
+            CSharp => "csharp",
+            C => "c",
+            Cpp => "cpp",
+            Java => "java",
+            Kotlin => "kotlin",
+            Go => "go",
+            Rust => "rust",
+            Swift => "swift",
+            Ruby => "ruby",
+            Php => "php",
+            Sql => "sql",
+            Yaml => "yaml",
+            Markdown => "markdown",
+            Dockerfile => "dockerfile",
+            Lua => "lua",
+        }
+    }
+    /// The language a person or a kept draft names, by its id, its label or
+    /// what it is commonly called: `codeLanguageNamed`.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let name = name.trim().to_lowercase();
+        let mut all = LANGUAGES.iter();
+        let alias = all.find(|entry| listed(entry.aliases, &name));
+        let alias = alias.map(|entry| entry.language);
+        alias.or_else(|| {
+            Self::all()
+                .find(|language| language.id() == name || language.label().to_lowercase() == name)
+        })
+    }
     /// The language the words after a fence's backticks name: by one of its
     /// names, as in `ts`, `{.py}` and `language-js`, or by a file, as in
     /// `worker.ts` and `Dockerfile`. Only the first word counts. Without a

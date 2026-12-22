@@ -144,12 +144,12 @@ fn flipped(r: Rect) -> Rect {
 
 /// `text` between its tabs, and the tabs, each with where it starts on the
 /// line and how far it goes, in 1/64 px.
-pub(super) struct Bit {
+pub(crate) struct Bit {
     pub range: Range<usize>,
     pub x: i64,
     pub width: i64,
 }
-pub(super) fn bits(line: &str, size: u32) -> Vec<Bit> {
+pub(crate) fn bits(line: &str, size: u32) -> Vec<Bit> {
     let stop = TAB * mono::run_advance(" ", size) as i64;
     let (mut x, mut at) = (0, 0);
     let mut out = vec![];
@@ -175,11 +175,89 @@ pub(super) fn bits(line: &str, size: u32) -> Vec<Bit> {
     }
     out
 }
-fn reach(line: &str, size: u32) -> i64 {
+/// How far `line` goes, in 1/64 px.
+pub(crate) fn reach(line: &str, size: u32) -> i64 {
     bits(line, size).last().map_or(0, |bit| bit.x + bit.width)
 }
+/// How a line of code is set: its line box and size, the baseline its
+/// comments lean about, and the top and the height of its row.
+pub(crate) struct Row {
+    pub y: LineBox,
+    pub size: u32,
+    pub base: i32,
+    pub band: (i32, u32),
+}
+/// A part of a line in one colour, from where it starts, in 1/64 px.
+pub(crate) struct Inked<'a> {
+    kind: Option<Kind>,
+    words: &'a str,
+    x: i64,
+    place: Rect,
+}
+/// The coloured parts of the line `range` of `source` that are in `view`,
+/// from the line's `start` in 1/64 px.
+pub(crate) fn inked<'a>(
+    source: &'a str,
+    range: Range<usize>,
+    colours: &[(Kind, Range<usize>)],
+    start: i64,
+    row: &Row,
+    view: Rect,
+) -> Vec<Inked<'a>> {
+    let line = &source[range.clone()];
+    let (top, height) = row.band;
+    let mut next = colours.partition_point(|(_, r)| r.end <= range.start);
+    let mut parts = vec![];
+    let bits = bits(line, row.size).into_iter();
+    for bit in bits.filter(|bit| line[bit.range.clone()] != *"\t") {
+        let (mut at, end) = (range.start + bit.range.start, range.start + bit.range.end);
+        let mut x = start + bit.x;
+        while at < end {
+            while colours.get(next).is_some_and(|(_, r)| r.end <= at) {
+                next += 1;
+            }
+            let colour = colours.get(next).filter(|(_, r)| r.start < end);
+            let (kind, to) = match colour {
+                Some((kind, r)) if r.start <= at => (Some(*kind), r.end.min(end)),
+                Some((_, r)) => (None, r.start),
+                None => (None, end),
+            };
+            let words = &source[at..to];
+            let width = mono::run_advance(words, row.size) as i64;
+            let place = Rect::new(px(x), top, px(width).max(0) as u32, height);
+            if place.x < view.x + view.width as i32 && place.x + place.width as i32 >= view.x {
+                parts.push(Inked {
+                    kind,
+                    words,
+                    x,
+                    place,
+                });
+            }
+            (at, x) = (to, x + width);
+        }
+    }
+    parts
+}
+pub(crate) fn draw_inked(
+    s: &mut Surface,
+    parts: &[Inked],
+    row: &Row,
+    ink: impl Fn(Option<Kind>) -> Color,
+) {
+    for part in parts {
+        let ink = ink(part.kind);
+        let draw = |s: &mut Surface, x| mono::draw_run(s, x, row.y, part.words, row.size, ink);
+        if part.kind == Some(Kind::Comment) {
+            canvas::lean(s, part.place, row.base, (12, 3), |s, by| {
+                draw(s, part.x + by)
+            });
+        } else {
+            draw(s, part.x);
+        }
+    }
+}
 /// The pixel nearest to `at` 1/64 px.
-pub(super) fn px(at: i64) -> i32 {
+pub(crate) fn px(at: i64) -> i32 {
     ((at + 32) >> 6) as i32
 }
 
@@ -524,44 +602,17 @@ impl Listing {
             let y = below(n);
             let range = self.line(source, n);
             let line = &source[range.clone()];
-            let bits = bits(line, size);
-            // Slanted comments lean about the letters' baseline.
-            let base = top + (height as i32 + 9) / 2;
-            let mut next = tokens.partition_point(|(_, r)| r.end <= range.start);
-            let mut parts = vec![];
-            for bit in bits.iter().filter(|bit| line[bit.range.clone()] != *"\t") {
-                let (mut at, end) = (range.start + bit.range.start, range.start + bit.range.end);
-                let mut x = start + bit.x;
-                while at < end {
-                    while tokens.get(next).is_some_and(|(_, r)| r.end <= at) {
-                        next += 1;
-                    }
-                    let token = tokens.get(next).filter(|(_, r)| r.start < end);
-                    let (kind, to) = match token {
-                        Some((kind, r)) if r.start <= at => (Some(*kind), r.end.min(end)),
-                        Some((_, r)) => (None, r.start),
-                        None => (None, end),
-                    };
-                    let value = &source[at..to];
-                    let width = mono::run_advance(value, size) as i64;
-                    let r = Rect::new(px(x), top, px(width).max(0) as u32, height);
-                    if r.x < view.x + view.width as i32 && r.x + r.width as i32 >= view.x {
-                        parts.push((kind, value, x, r));
-                    }
-                    (at, x) = (to, x + width);
-                }
-            }
+            let set = Row {
+                y,
+                size,
+                // Slanted comments lean about the letters' baseline.
+                base: top + (height as i32 + 9) / 2,
+                band: (top, height),
+            };
+            let parts = inked(source, range.clone(), tokens, start, &set, view);
             let letters = |s: &mut Surface, on: Option<Color>| {
-                for &(kind, value, x, r) in &parts {
-                    let ink = on.unwrap_or_else(|| look.tones.syntax(kind));
-                    if kind == Some(Kind::Comment) {
-                        canvas::lean(s, r, base, (12, 3), |s, by| {
-                            mono::draw_run(s, x + by, y, value, size, ink)
-                        });
-                    } else {
-                        mono::draw_run(s, x, y, value, size, ink);
-                    }
-                }
+                let ink = |kind| on.unwrap_or_else(|| look.tones.syntax(kind));
+                draw_inked(s, &parts, &set, ink)
             };
             let picked = look
                 .part

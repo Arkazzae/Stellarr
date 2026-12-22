@@ -127,11 +127,11 @@ impl Threads {
         drafts.any(|((i, id), draft)| *i == room && id == root && !draft.body.is_empty())
     }
     /// Puts a kept draft back. False when words wait there already.
-    pub(crate) fn put_draft(&mut self, key: &Target, text: &str) -> bool {
+    pub(crate) fn put_draft(&mut self, key: &Target, kept: impl FnOnce() -> Draft) -> bool {
         let draft = self.drafts.entry(key.clone()).or_default();
         let empty = draft.body.is_empty();
         if empty {
-            *draft = Draft::kept(text)
+            *draft = kept()
         }
         empty
     }
@@ -493,35 +493,12 @@ impl ChatScene {
             .and_then(|r| self.threads.drafts.get(&r.target))
             .map_or("", |d| d.body.as_str())
     }
-    pub(crate) fn thread_code(&mut self, language: usize) {
-        let Some(target) = self.panel.reply_target() else {
-            return;
-        };
-        let d = self.threads.drafts.entry(target).or_default();
-        let selection = d.selection();
-        let range = if selection.is_empty() {
-            0..d.body.len()
-        } else {
-            selection
-        };
-        let block = code::fenced(code::LANGUAGES[language], &d.body[range.clone()]);
-        if d.body.len() - range.len() + block.len() > 32768 {
-            return;
-        }
-        d.anchor = Some(range.start);
-        d.caret = range.end;
-        d.insert(&block);
-        if range.is_empty() {
-            d.caret = block.find('\n').unwrap() + 1;
-        }
-        self.fit_thread();
-    }
     pub(crate) fn confirm_thread_post(&mut self, key: (usize, String), sent: Option<&str>) {
         if sent.is_some_and(|text| {
             self.threads
                 .drafts
                 .get(&key)
-                .is_some_and(|d| d.body.trim() == text)
+                .is_some_and(|d| d.content() == text)
         }) {
             self.threads.drafts.remove(&key);
             self.fit_thread();
@@ -569,11 +546,11 @@ impl ChatScene {
         }
     }
     /// The words a confirmed post took leave the thread's field; a field
-    /// left empty is forgotten.
+    /// left empty is forgotten, unless a language was picked in it.
     pub(crate) fn thread_sent(&mut self, key: (usize, String), words: &str) {
         if let Some(draft) = self.threads.drafts.get_mut(&key) {
             draft.consume(words);
-            if draft.body.is_empty() {
+            if draft.body.is_empty() && draft.code.language.is_none() {
                 self.threads.drafts.remove(&key);
             }
         }
@@ -593,11 +570,8 @@ impl ChatScene {
             return self.schedule_thread_draft();
         }
         let r = self.panel.reader.as_mut().unwrap();
-        let words = self
-            .threads
-            .drafts
-            .get(&r.target)
-            .map_or("", |d| d.body.as_str());
+        let draft = self.threads.drafts.get(&r.target);
+        let words = draft.map_or("", |d| d.body.as_str());
         let pending = &mut self.live.as_mut().unwrap().pending[self.active];
         if pending.is_some()
             || r.rows.is_empty()
@@ -609,8 +583,11 @@ impl ChatScene {
         let Some(files) = self.chips.ready(&place) else {
             return;
         };
-        r.error = None;
-        let content = words.trim().to_owned();
+        let content = draft.map_or_else(String::new, Draft::content);
+        r.error = Draft::refused(&content).map(Into::into);
+        if r.error.is_some() {
+            return self.fit_thread();
+        }
         *pending = Some(words.to_owned());
         let root = r.target.1.clone();
         self.threads.pending.insert(self.active, root.clone());

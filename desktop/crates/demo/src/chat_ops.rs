@@ -99,7 +99,6 @@ fn reaction(emoji: &str) -> &str {
 enum Pick {
     ConfirmEnd(String),
     Giphy(bool),
-    ThreadCode(usize),
     OpenWeb(String),
     Memo(memo::Step),
     Asset(Box<admin::assets::Step>),
@@ -120,20 +119,6 @@ enum Pick {
 }
 type Choice = (String, Pick);
 
-fn code_languages() -> Vec<Choice> {
-    code::LANGUAGES
-        .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            let label = if name.is_empty() {
-                tr!("Bez języka", "Plain text", "Klartext")
-            } else {
-                name
-            };
-            (label.into(), Pick::ThreadCode(i))
-        })
-        .collect()
-}
 fn run(name: impl Into<String>, op: Op) -> Choice {
     (name.into(), Pick::Run(op))
 }
@@ -447,19 +432,6 @@ impl ChatScene {
         if self.tools.thread.is_some() || self.tools.thread_row.is_some() {
             self.tools = Tools::default()
         }
-    }
-    /// The code button in the thread composer: pick a language, then the
-    /// draft or selection becomes a fenced block.
-    pub(crate) fn thread_code_menu(&mut self) {
-        let Some(key) = self.panel.reply_target() else {
-            return;
-        };
-        self.tools.thread = Some(key);
-        self.tools.show(
-            tr!("Język kodu", "Language", "Sprache"),
-            "",
-            code_languages(),
-        )
     }
     #[cfg(test)]
     pub(super) fn choice_labels(&self) -> Vec<&str> {
@@ -799,11 +771,6 @@ impl ChatScene {
         let nonce = self.tools.nonce.clone();
         let op = match pick {
             Pick::ConfirmEnd(id) => return self.ask_poll_end(id, None),
-            Pick::ThreadCode(n) => {
-                self.tools = Tools::default();
-                self.thread_code(n);
-                return;
-            }
             Pick::Giphy(on) => {
                 self.tools = Tools::default();
                 self.set_giphy(on);

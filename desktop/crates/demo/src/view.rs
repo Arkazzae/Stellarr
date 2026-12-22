@@ -726,6 +726,7 @@ impl ChatScene {
             self.draw_social(s);
             self.paint_words_note(s, select::List::Private);
             self.paint_code_menu(s);
+            self.paint_code_list(s);
             // The dock in the messages rail opens its panels as the server
             // rail's does.
             self.paint_dock_note(s);

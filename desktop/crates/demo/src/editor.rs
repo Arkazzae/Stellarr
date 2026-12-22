@@ -1,4 +1,5 @@
 use super::*;
+use crate::code::Read;
 use crate::suggestions::people::scroll_mark;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::Relaxed};
 use std::{borrow::Cow, ops::Range};
@@ -8,6 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 mod hand;
 mod history;
 mod markers;
+mod source;
 pub(crate) use hand::Hand;
 pub(crate) use history::Past;
 
@@ -184,8 +186,12 @@ impl Draft {
         self.change(head..self.body.len() - tail, &text[head..text.len() - tail]);
         self.leave(picked);
     }
-    /// The body's lines in a field `width` wide.
+    /// The body's lines in a field `width` wide. Code is not broken: the
+    /// field turns aside instead.
     pub(super) fn lines(&self, width: u32, hand: Hand) -> Vec<Range<usize>> {
+        if hand.code.is_some() {
+            return self.read().lines.clone();
+        }
         let mut lines = Vec::new();
         let mut offset = 0;
         for paragraph in self.body.split('\n') {
@@ -202,15 +208,17 @@ impl Draft {
             .map(|(i, line)| (line, l.left(r, i, l.x), l.first(r) + hand.top(i)))
             .collect()
     }
-    /// Scrolls the field in `r` by the wheel. False when all of it shows.
-    pub(crate) fn roll(&self, r: Rect, hand: Hand, delta: i64) -> bool {
+    /// Scrolls the field in `r` down, or `aside`, by the wheel. False when
+    /// all of it shows that way.
+    pub(crate) fn roll(&self, r: Rect, hand: Hand, delta: i64, aside: bool) -> bool {
         let l = self.layout(r, hand);
-        let most = l.high - r.height as i32;
+        let most = l.most(aside);
         if most <= 0 {
             return false;
         }
-        let to = i64::from(l.scroll).saturating_add(delta);
-        self.view.put(to.clamp(0, i64::from(most)) as i32);
+        let was = if aside { l.aside } else { l.scroll };
+        let to = i64::from(was).saturating_add(delta);
+        self.view.put(aside, to.clamp(0, i64::from(most)) as i32);
         true
     }
     fn layout(&self, r: Rect, hand: Hand) -> Lines {
@@ -220,66 +228,88 @@ impl Draft {
             self.lines(r.width, hand)
         };
         let mut high = hand.tall(lines.len()) as i32;
-        let port = r.height as i32;
-        if !hand.one && high > port {
-            lines = self.lines(r.width.saturating_sub(BAR), hand);
+        let (mut room, mut port) = (r.width as i32, r.height as i32);
+        let mut wide = 0;
+        if hand.code.is_some() {
+            wide = hand.widest(&self.read()) as i32;
+            // Each bar takes its room from the other way.
+            let bar = BAR as i32;
+            let across = wide > room;
+            let down = high > port - if across { bar } else { 0 };
+            if down {
+                room -= bar;
+            }
+            if wide > room {
+                port -= bar;
+            }
+        } else if !hand.one && high > port {
+            room -= BAR as i32;
+            lines = self.lines(room.max(0) as u32, hand);
             high = hand.tall(lines.len()) as i32;
         }
         let current = lines.partition_point(|range| range.start <= self.caret) - 1;
         let range = lines[current].clone();
         let x = hand.reach(&self.body[range.clone()], self.caret - range.start);
-        let scroll = if hand.one || high <= port {
-            0
-        } else {
-            // The browser shows the caret after a change and a move, and
-            // leaves the field where the wheel put it otherwise.
-            let (top, tall) = hand.caret(hand.pad(), current, 1.);
-            self.view
-                .settle((self.caret, self.body.len()), top..top + tall as i32, port)
-                .clamp(0, high - port)
-        };
-        self.view.put(scroll);
-        Lines {
+        let mut l = Lines {
             hand,
             lines,
             current,
-            scroll,
+            scroll: 0,
             high,
+            aside: 0,
+            wide,
+            port: (room, port),
             x,
+        };
+        if !hand.one {
+            // The browser shows the caret after a change and a move, and
+            // leaves the field where the wheel put it otherwise.
+            let (top, tall) = hand.caret(hand.pad(), current, 1.);
+            let caret = [top..top + tall as i32, x..x + 1];
+            let now = (self.caret, self.body.len());
+            let [down, right] = self.view.settle(now, caret, [port, room]);
+            l.scroll = down.clamp(0, l.most(false).max(0));
+            l.aside = right.clamp(0, l.most(true).max(0));
         }
+        self.view.put(false, l.scroll);
+        self.view.put(true, l.aside);
+        l
     }
 }
 /// What the web's scrollbar takes of a field that needs one.
 const BAR: u32 = 8;
 
-/// Where a field is scrolled to, and the caret and the text it was last
-/// brought to show. Atomic only for a draft that is a `static`.
+/// Where a field is scrolled to, down and aside, and the caret and the text
+/// it was last brought to show. Atomic only for a draft that is a `static`.
 #[derive(Default)]
 pub(crate) struct View {
-    top: AtomicI32,
+    at: [AtomicI32; 2],
     seen: [AtomicUsize; 2],
 }
 impl View {
     pub const fn new() -> Self {
         Self {
-            top: AtomicI32::new(0),
+            at: [AtomicI32::new(0), AtomicI32::new(0)],
             seen: [AtomicUsize::new(0), AtomicUsize::new(0)],
         }
     }
-    fn put(&self, top: i32) {
-        self.top.store(top, Relaxed)
+    fn put(&self, aside: bool, at: i32) {
+        self.at[usize::from(aside)].store(at, Relaxed)
     }
-    /// How far down the field shows the caret's rows, `caret`, in `port`
-    /// pixels, moved no further than that takes.
-    fn settle(&self, now: (usize, usize), caret: Range<i32>, port: i32) -> i32 {
-        let top = self.top.load(Relaxed);
+    /// How far down and aside the field shows the caret's rows and columns,
+    /// `caret`, in the pixels of `port`, moved no further than that takes.
+    fn settle(&self, now: (usize, usize), caret: [Range<i32>; 2], port: [i32; 2]) -> [i32; 2] {
+        let at = [0, 1].map(|way| self.at[way].load(Relaxed));
         let was = (self.seen[0].load(Relaxed), self.seen[1].load(Relaxed));
         if was == now {
-            return top;
+            return at;
         }
         self.seen[0].store(now.0, Relaxed);
         self.seen[1].store(now.1, Relaxed);
-        top.max(caret.end - port).min(caret.start)
+        [0, 1].map(|way| {
+            let caret = &caret[way];
+            at[way].max(caret.end - port[way]).min(caret.start)
+        })
     }
 }
 
@@ -301,8 +331,24 @@ struct Lines {
     /// How far down the field is scrolled, and the height of all in it.
     scroll: i32,
     high: i32,
+    /// How far aside code is, and how wide its longest line.
+    aside: i32,
+    wide: i32,
+    /// What the bars leave of the field to see it through: its width and
+    /// its height.
+    port: (i32, i32),
 }
 impl Lines {
+    /// How far the field can be scrolled down, or `aside`.
+    fn most(&self, aside: bool) -> i32 {
+        if self.hand.one {
+            0
+        } else if aside {
+            self.wide - self.port.0
+        } else {
+            self.high - self.port.1
+        }
+    }
     /// The top of the first line, scrolled along, in the field in `r`.
     fn first(&self, r: Rect) -> i32 {
         r.y + self.hand.pad() - self.scroll
@@ -321,7 +367,7 @@ impl Lines {
         if self.hand.one && i == self.current {
             r.x - (caret + 2 - r.width as i32).max(0)
         } else {
-            r.x
+            r.x - self.aside
         }
     }
     // Shape the entire composition so joining letters on either side of
@@ -362,7 +408,7 @@ impl ChatScene {
         if self.no_text() || !self.room().draft.body.is_empty() {
             return String::new();
         }
-        if self.room().language().is_some() {
+        if self.room().draft.is_code() {
             return web!("composer.codePlaceholder").to_owned();
         }
         self.composer_name()
@@ -423,11 +469,12 @@ impl ChatScene {
         }
         let empty = Draft::default();
         let (r, draft, hand) = if let Some((r, d)) = self.thread_editor() {
+            let draft = d.unwrap_or(&empty);
             let hand = match self.thread_edit_keys() {
                 Some((_, edit)) => edit.hand(),
-                None => self.message_hand(self.geometry.w),
+                None => self.draft_hand(draft, self.geometry.w),
             };
-            (r, d.unwrap_or(&empty), hand)
+            (r, draft, hand)
         } else if let Some((r, edit)) = self.inline_editor() {
             (r, &edit.draft, edit.hand())
         } else {
@@ -452,9 +499,14 @@ impl ChatScene {
     pub(super) fn message_hand(&self, w: u32) -> Hand {
         Hand::message(self.appearance.theme(), self.fit_at(w).compact, false)
     }
+    /// How a channel's or a thread's `draft` is, as words or as code.
+    pub(super) fn draft_hand(&self, draft: &Draft, w: u32) -> Hand {
+        let compact = self.fit_at(w).compact;
+        self.message_hand(w).source(draft, compact)
+    }
     /// How the channel's field is.
     pub(super) fn channel_hand(&self, w: u32) -> Hand {
-        self.message_hand(w).source(self.room().language())
+        self.draft_hand(&self.room().draft, w)
     }
     /// How the field with the keys is: the channel's or the search over it.
     fn editor_hand(&self) -> Hand {
@@ -580,6 +632,9 @@ impl ChatScene {
         hint: &str,
         focused: bool,
     ) {
+        if hand.code.is_some() {
+            return self.paint_code_field(s, r, draft, hand, hint, focused);
+        }
         let command = focused && draft.selection().is_empty() && self.typed_command(draft);
         let (hand, ink) = if command {
             (hand.strong(), LILAC)
@@ -615,7 +670,7 @@ impl ChatScene {
                 }
                 let x = l.left(r, i, caret);
                 let line = &draft.body[range.clone()];
-                let directional = hand.code.is_none() && bidi::directional(line);
+                let directional = bidi::directional(line);
                 if focused && !sel.is_empty() {
                     let at = |p: usize| p.clamp(range.start, range.end) - range.start;
                     let mark = at(sel.start)..at(sel.end);
@@ -633,18 +688,6 @@ impl ChatScene {
                 }
                 let split = (i == l.current && !ime.is_empty())
                     .then(|| line.split_at(draft.caret - range.start));
-                if let Some(language) = hand.code {
-                    let Some((a, b)) = split else {
-                        code::highlight(s, x, y + 1, line, hand.size(), language);
-                        continue;
-                    };
-                    let mut pen = x;
-                    for (part, ink) in [(a, INK), (ime, LILAC), (b, INK)] {
-                        mono::draw(s, pen, y + 1, part, hand.size(), ink);
-                        pen += hand.measure(part) as i32;
-                    }
-                    continue;
-                }
                 let line_box = hand.line_box(first, i);
                 let Some((a, b)) = split else {
                     hand.face.draw(s, x, line_box, line, ink);
@@ -728,8 +771,11 @@ fn code_pointer_grid_and_copy_use_the_same_source_boundaries() {
     scene.activate(Control::CodeMode);
     scene.event(Event::Text("iW界a\u{301}👋🏽".into()), 0);
     let r = scene.geometry.text;
-    // A cell is as wide as the letters of the system's own face.
-    let cells = |n| r.x + mono::width(&"0".repeat(n), 15) as i32;
+    // Every letter takes whole cells of the system's own face, counted from
+    // where the numbers beside the code end.
+    let ahead = scene.channel_hand(320).code.unwrap();
+    let cell = i64::from(mono::run_advance("0", 16) as u32);
+    let cells = |n| r.x + inline::px(ahead + n * cell);
     assert_eq!(scene.ime_position().unwrap().0, cells(7));
     scene.point_editor(cells(2), r.y, false);
     scene.point_editor(cells(5), r.y, true);

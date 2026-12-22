@@ -3,58 +3,41 @@
 //! goes with the message. Formatting is for words, so code shuts its bar.
 use super::field::Row;
 use super::*;
-use crate::{code, composer};
-
-/// What the code's head takes of the box.
-pub(super) const HEAD: u32 = 32;
+use crate::code::keys::Typed;
+use crate::composer;
 
 impl Panel {
-    /// The language the open conversation's draft is written in, if it is
-    /// code. A step's field takes a code of another kind.
-    pub(crate) fn language(&self) -> Option<&'static str> {
-        let source = self.source.filter(|_| !self.backup_input())?;
-        Some(code::LANGUAGES[source])
+    /// The open conversation's draft is written as code. A step's field
+    /// takes a code of another kind.
+    pub(crate) fn as_code(&self) -> bool {
+        !self.backup_input() && self.field.is_code()
     }
     /// What the draft sends: its words, or a block of its code. Refused when
-    /// the block is longer than a message may be.
+    /// that is longer than a message may be.
     pub(super) fn content(&self) -> Result<String, &'static str> {
-        let words = self.field.body.trim();
-        let Some(language) = self.language().filter(|_| !words.is_empty()) else {
-            return Ok(words.to_owned());
-        };
-        let block = code::fenced(language, &self.field.body);
-        if block.encode_utf16().count() > 100_000 {
-            return Err(tr!(
-                "Kod przekracza limit 100 000 znaków.",
-                "Code exceeds 100,000 characters.",
-                "Code überschreitet 100.000 Zeichen."
-            ));
+        let content = self.field.content();
+        match Draft::refused(&content) {
+            Some(why) => Err(why),
+            None => Ok(content),
         }
-        Ok(block)
     }
-    /// Writes in the field, up to what a message of words or of code holds.
+    /// Writes in the field, up to what a message holds.
     pub(super) fn write(&mut self, text: &str) {
-        let most = if self.language().is_some() {
-            300_000
-        } else {
-            32_768
-        };
-        self.field.insert_limited(text, most);
+        self.field.write(text);
         self.retry = None;
         self.notice = "";
     }
 }
 
 impl ChatScene {
-    /// Turns the field to code in `language`, or back to words.
-    pub(crate) fn talk_code(&mut self, language: Option<usize>) {
-        self.enter_talk();
-        let p = &mut self.social;
-        p.source = language;
-        p.format = false;
-        // The same words are another message now.
-        p.retry = None;
-        p.notice = "";
+    /// The same words are another message now.
+    pub(crate) fn talk_rewritten(&mut self) {
+        self.social.retry = None;
+        self.social.notice = "";
+    }
+    /// The keyboard is on the language over the code.
+    pub(crate) fn language_focused(&self) -> bool {
+        self.social.home.focus == Some(Button::Write(Control::Language)) && self.talk_clear()
     }
     /// Opens the bar from the phone's sheet.
     pub(crate) fn open_talk_format(&mut self) {
@@ -64,7 +47,7 @@ impl ChatScene {
     /// The formatting bar's buttons, over all that stands on the box.
     pub(super) fn talk_format(&self, row: &Row) -> Vec<(Control, Rect)> {
         let p = &self.social;
-        if !p.format || p.language().is_some() || self.commanding() {
+        if !p.format || p.as_code() || self.commanding() {
             return vec![];
         }
         let top = row.frame.y - row.strip - self.dm_waiting_reserve();
@@ -100,16 +83,13 @@ impl ChatScene {
         let hit = here.find(|(b, ..)| !over || matches!(b, Button::Write(_)));
         hit.map(|(b, ..)| b.clone())
     }
-    /// A press on the row's code button, the language, the formatting button
-    /// or one of its bar.
+    /// A press on the row's code button, one of the head over code, the
+    /// formatting button or one of its bar.
     pub(super) fn talk_write_press(&mut self, c: Control) {
-        let source = self.social.source;
         match c {
-            Control::CodeMode => self.talk_code(source.is_none().then_some(0)),
-            Control::Language => {
-                let next = source.map(|i| (i + 1) % code::LANGUAGES.len());
-                self.talk_code(next)
-            }
+            Control::CodeMode => self.toggle_code(),
+            Control::CodeOff => self.write_code(false),
+            Control::Language => self.ask_language(),
             Control::Format => {
                 let open = !self.social.format;
                 self.enter_talk();
@@ -152,41 +132,24 @@ impl ChatScene {
         if !self.dm_composing() || !self.talk_keys() || !self.preedit.is_empty() {
             return Some(event);
         }
-        if self.social.language().is_none() {
+        if !self.social.as_code() {
             return Some(match event {
                 Event::Key(Key::Submit) => Event::Key(Key::Enter),
                 event => event,
             });
         }
-        // Escape arms the way out, so the keyboard is never trapped here.
-        let release = std::mem::take(&mut self.shell.release_tab);
-        match event {
-            Event::Key(Key::Submit) => Some(Event::Key(Key::Enter)),
-            Event::Key(Key::Enter) => Some(Event::Text("\n".into())),
-            Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code) => None,
-            Event::Tab { reverse } if !release => {
-                let p = &mut self.social;
-                p.field.indent(reverse);
-                p.retry = None;
-                None
-            }
-            Event::Key(Key::Escape) => {
-                self.shell.release_tab = true;
-                Some(event)
-            }
-            Event::Tab { .. } | Event::Key(_) | Event::Extend(_) | Event::Text(_) => Some(event),
-            // A move of the pointer or a redraw keeps the way out armed.
-            other => {
-                self.shell.release_tab = release;
-                Some(other)
-            }
+        let field = &mut self.social.field;
+        let long = field.body.len();
+        let typed = field.type_code(&event, &mut self.shell.release_tab);
+        if field.body.len() != long {
+            self.talk_rewritten()
         }
-    }
-    /// The plus while the draft is code adds files: a slash there is code.
-    pub(super) fn talk_browse(&mut self) {
-        if let Some(Ok(())) = self.talk_files() {
-            self.action = Some(Action::Browse)
-        }
+        Some(match typed {
+            Typed::Spent => return None,
+            Typed::On => event,
+            Typed::Line => Event::Text("\n".into()),
+            Typed::Send => Event::Key(Key::Enter),
+        })
     }
 }
 
@@ -208,6 +171,13 @@ mod tests {
     fn tab(scene: &mut ChatScene) {
         scene.event(Event::Tab { reverse: false }, 0);
     }
+    /// The language picked for the code in the field, "" while it is
+    /// "Automatic", and None for words.
+    fn language(scene: &ChatScene) -> Option<&'static str> {
+        let field = &scene.social.field;
+        let id = || field.code.language.map_or("", |language| language.id());
+        scene.social.as_code().then(id)
+    }
     fn shown(scene: &ChatScene, b: &Button) -> bool {
         scene.social_buttons().iter().any(|(c, ..)| c == b)
     }
@@ -216,7 +186,7 @@ mod tests {
     fn code_is_edited_as_code_and_goes_out_in_a_fence() {
         let mut scene = dm_plain(1280, 800);
         dm_press(&mut scene, Button::Write(CodeMode));
-        dm_press(&mut scene, Button::Write(Language));
+        scene.social.field.code.language = Some(code::languages::Language::Rust);
         // A slash and an "at" are code, and so is Enter.
         write(&mut scene, "/** @x */");
         assert!(!scene.suggesting());
@@ -239,7 +209,7 @@ mod tests {
         sent.channel_id = "dm".into();
         scene.social_result(View::Sent(sent));
         assert_eq!(scene.social.field.body, "gotowe");
-        assert_eq!(scene.social.language(), None);
+        assert_eq!(language(&scene), None);
     }
 
     #[test]
@@ -250,11 +220,13 @@ mod tests {
         key(&mut scene, Key::Escape);
         tab(&mut scene);
         assert_eq!(scene.social.field.body, "a");
-        // The web's order: the language, the field and what stands after it.
+        // The web's order: the language, the ×, the field and what stands after it.
         assert!(scene.social.home.focus == Some(Button::Write(CodeMode)));
         scene.event(Event::Tab { reverse: true }, 0);
         assert!(scene.social.home.focus == Some(Button::Input));
         key(&mut scene, Key::Escape);
+        scene.event(Event::Tab { reverse: true }, 0);
+        assert!(scene.social.home.focus == Some(Button::Write(CodeOff)));
         scene.event(Event::Tab { reverse: true }, 0);
         assert!(scene.social.home.focus == Some(Button::Write(Language)));
     }
@@ -270,7 +242,7 @@ mod tests {
             assert_eq!(scene.sheet_open(), w == 360);
             key(&mut scene, Key::Escape);
             scene.run_named("code");
-            assert_eq!(scene.social.language(), Some(""));
+            assert_eq!(language(&scene), Some(""));
             assert_eq!(scene.social.field.body, "Zobacz");
             assert!(!shown(&scene, &Button::Emoji));
             let tree = Snapshot::new(1., None, Some(&scene));
@@ -286,7 +258,7 @@ mod tests {
             assert_eq!(scene.take_action(), Some(Action::Browse));
             // The button again: the words are as they were.
             dm_press(&mut scene, Button::Write(CodeMode));
-            assert_eq!(scene.social.language(), None);
+            assert_eq!(language(&scene), None);
             assert_eq!(scene.social.field.body, "Zobacz");
         }
     }
@@ -298,7 +270,7 @@ mod tests {
         write(&mut scene, "/kod ");
         write(&mut scene, "python");
         key(&mut scene, Key::Enter);
-        assert_eq!(scene.social.language(), Some("python"));
+        assert_eq!(language(&scene), Some("python"));
         assert_eq!(scene.social.field.body, "");
     }
 

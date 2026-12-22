@@ -450,31 +450,6 @@ pub(super) fn read_time(typed: &str) -> Result<Timestamp, &'static str> {
     })
 }
 
-/// The language a person named among those the field knows, by its name or
-/// by what it is commonly called.
-pub(super) fn language_named(name: &str) -> Option<usize> {
-    let name = name.trim().to_lowercase();
-    let id = match name.as_str() {
-        "" => return None,
-        "typescript" | "tsx" => "ts",
-        "javascript" | "jsx" | "node" | "mjs" | "cjs" => "js",
-        "py" => "python",
-        "jsonc" => "json",
-        "xml" | "svg" | "vue" | "svelte" => "html",
-        "scss" | "sass" => "css",
-        "sh" | "shell" | "zsh" | "fish" | "console" => "bash",
-        "golang" => "go",
-        "c++" | "cc" | "cplusplus" => "cpp",
-        "cs" | "c#" | "dotnet" => "csharp",
-        "rs" => "rust",
-        "kt" => "kotlin",
-        "rb" => "ruby",
-        "yml" => "yaml",
-        other => other,
-    };
-    code::LANGUAGES.iter().position(|l| *l == id)
-}
-
 impl ChatScene {
     /// The command as the open field offers it over a draft of `base`, or
     /// nothing where what it opens is missing or not allowed.

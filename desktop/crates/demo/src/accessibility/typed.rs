@@ -243,6 +243,9 @@ mod tests {
     fn a_reader_finds_the_caret_where_the_field_has_it() {
         let zalgo = format!("a{}", "\u{301}".repeat(200));
         let long = "słowo ".repeat(120);
+        let mut code = Draft::default();
+        code.code.on = true;
+        let code = Hand::PLAIN.source(&code, false);
         for body in [
             "",
             "Zażółć 👋🏽 gęślą jaźń, a potem jeszcze dalej i dalej",
@@ -255,7 +258,7 @@ mod tests {
                 Wrap::One,
                 Wrap::Paragraphs,
                 Wrap::Message(Rect::new(10, 10, 120, 44), Hand::PLAIN),
-                Wrap::Message(Rect::new(10, 10, 120, 44), Hand::PLAIN.source(Some("rust"))),
+                Wrap::Message(Rect::new(10, 10, 120, 44), code),
             ] {
                 if matches!(wrap, Wrap::One) && body.contains('\n') {
                     continue;

@@ -58,7 +58,7 @@ pub(super) struct Panel {
     calls: std::collections::HashMap<String, Vec<String>>,
     pub(super) list: State,
     conversation: Option<(String, Page)>,
-    field: Draft,
+    pub(super) field: Draft,
     /// The drafts of conversations not open now, by conversation, as the
     /// web keeps one per conversation. A field that holds a code or a
     /// password is never kept here.
@@ -92,10 +92,8 @@ pub(super) struct Panel {
     pending: bool,
     transferring: bool,
     retry: Option<String>,
-    /// The draft is code, in this one of `code::LANGUAGES`.
-    source: Option<usize>,
     /// The formatting bar is open over the field.
-    format: bool,
+    pub(super) format: bool,
     /// The message that waits for the server's answer.
     out: Option<Outgoing>,
     notice: &'static str,
@@ -393,7 +391,6 @@ impl Panel {
         self.extra = Default::default();
         self.later = Default::default();
         self.field = Draft::default();
-        self.source = None;
         self.format = false;
         self.retry = None;
         self.files.clear();
@@ -1194,7 +1191,6 @@ impl ChatScene {
                 p.kept = None;
                 p.changed = false;
                 p.field = Draft::default();
-                p.source = None;
                 p.format = false;
                 p.later = Default::default();
                 p.retry = None;
@@ -1334,14 +1330,16 @@ impl ChatScene {
                 controls.push((Button::ShowScheduled, r, web!("scheduled.bar.show")));
             }
             self.dm_chip_controls(&row, controls);
-            if row.language.is_none() {
+            let code = self.code_buttons();
+            if code.is_none() {
                 controls.push((Button::Browse, row.lead, "plus"));
             }
             if let Some((_, remove)) = row.chip {
                 controls.push((Button::DropTime, remove, "x"));
             }
-            if let Some(r) = row.language {
-                controls.push((Button::Write(Control::Language), r, ""));
+            if let Some((picker, close)) = code {
+                controls.push((Button::Write(Control::Language), picker, ""));
+                controls.extend(close.map(|r| (Button::Write(Control::CodeOff), r, "")));
             }
             let bar = self.talk_format(&row);
             let slots = row.slots.into_iter();
@@ -1442,6 +1440,7 @@ impl ChatScene {
             _ => None,
         };
         let extend = matches!(event, Event::Extend(_));
+        let aside = matches!(event, Event::Aside(_));
         let p = &mut self.social;
         let action = match event {
             Event::Move(x, y) => {
@@ -1513,9 +1512,9 @@ impl ChatScene {
                 })
                 .unwrap_or(Button::Submit),
             // A draft that does not fit its field turns under the wheel.
-            Event::Scroll(delta)
+            Event::Scroll(delta) | Event::Aside(delta)
                 if text.zip(self.pointer).is_some_and(|((r, hand), (x, y))| {
-                    r.contains(x, y) && p.field.roll(r, hand, delta)
+                    r.contains(x, y) && p.field.roll(r, hand, delta, aside)
                 }) =>
             {
                 return;
@@ -1541,7 +1540,7 @@ impl ChatScene {
                         .collect()
                 } else if composing {
                     // Shift+Enter and pasted lines stay in a message, as on web.
-                    text.replace("\r\n", "\n").replace('\r', "\n")
+                    p.field.taken(&text)
                 } else {
                     text.replace(['\n', '\r'], " ")
                 };
@@ -1637,8 +1636,8 @@ impl ChatScene {
         // The commands are there while a message is on its way, and so are
         // the ways to write the next.
         if action == Button::Browse {
-            if self.social.language().is_some() {
-                self.talk_browse()
+            if self.social.as_code() {
+                self.code_file()
             } else {
                 self.open_commands()
             }

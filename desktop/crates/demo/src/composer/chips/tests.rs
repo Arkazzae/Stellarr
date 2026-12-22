@@ -283,7 +283,7 @@ fn a_refused_send_keeps_the_words_and_the_files() {
     // Files alone are a message, as on the web, with no empty code block
     // even in code mode.
     // Code mode sends with the submit chord; Enter breaks the line there.
-    scene.rooms[0].code = Some(0);
+    scene.rooms[0].draft.code.on = true;
     scene.event(Event::Key(Key::Submit), 0);
     assert!(matches!(
         scene.take_action(),

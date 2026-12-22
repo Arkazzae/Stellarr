@@ -225,8 +225,10 @@ impl Draft {
     /// Takes the delivered words off the front once the server confirms a
     /// send, as the web's composer does: a slow answer must not erase what
     /// was typed after the send began, and a draft changed in place stays
-    /// whole.
+    /// whole. What is left is words again, and the next code is in the same
+    /// language.
     pub(crate) fn consume(&mut self, sent: &str) {
+        self.code.on = false;
         let Some(rest) = self.body.strip_prefix(sent) else {
             return;
         };
@@ -236,6 +238,7 @@ impl Draft {
             caret: self.caret.saturating_sub(used),
             body: rest,
             unsaved: self.unsaved,
+            code: self.code.again(false),
             ..Draft::default()
         };
     }
@@ -281,7 +284,6 @@ impl ChatScene {
         let mut scene = Self::new(w, h, 0);
         scene.rooms = (0..count)
             .map(|_| Room {
-                code: None,
                 messages: Vec::new(),
                 timeline: Timeline::new(&[], 0),
                 draft: Draft::default(),
@@ -353,7 +355,6 @@ impl ChatScene {
         let Some(l) = &mut self.live else { return };
         if index == self.rooms.len() {
             self.rooms.push(Room {
-                code: None,
                 messages: vec![],
                 timeline: Timeline::new(&[], self.geometry.viewport.height)
                     .padded(self.geometry.around(self.appearance.style)),
@@ -449,10 +450,6 @@ impl ChatScene {
         let room = &mut self.rooms[index];
         if !gif {
             room.draft.consume(&content);
-            // The web drops a chosen code mode with every confirmed send.
-            if room.language().is_some() {
-                room.code = None;
-            }
         }
         room.cancel();
         if index == self.active {
@@ -726,11 +723,7 @@ impl ChatScene {
             {
                 room.refusal.clear();
                 // Files alone go without words: the web fences only typed code.
-                let content = if room.draft.body.trim().is_empty() {
-                    String::new()
-                } else {
-                    room.content()
-                };
+                let content = room.draft.content();
                 // The files go with a post or a reply once all are up, as
                 // the web's send waits.
                 let files = match self.chips.ready(self.active) {
@@ -743,8 +736,8 @@ impl ChatScene {
                 if files.is_none() && room.draft.body.trim().is_empty() {
                     return;
                 }
-                if room.language().is_some() && content.encode_utf16().count() > CODE_LIMIT {
-                    return self.refuse(self.active, too_much_code());
+                if let Some(why) = Draft::refused(&content) {
+                    return self.refuse(self.active, why);
                 }
                 // The words as typed, so the answer can take exactly them.
                 l.pending[self.active] = Some(room.draft.body.clone());
@@ -776,15 +769,7 @@ pub(super) fn full_stamp(at: &str) -> String {
     let local = stellarr_client::chat_ops::agenda::clock::stamp(at);
     localized_stamp(&local).unwrap_or(local)
 }
-/// `CODE_MESSAGE_MAX_LENGTH`.
-pub(super) const CODE_LIMIT: usize = 100_000;
-pub(super) fn too_much_code() -> &'static str {
-    tr!(
-        "Blok kodu może mieć maksymalnie 100 000 znaków.",
-        "A code block can contain at most 100,000 characters.",
-        "Ein Codeblock kann höchstens 100.000 Zeichen enthalten."
-    )
-}
+
 /// What the web says about a message, or a GIF, that did not go.
 pub(super) fn unsent(gif: bool) -> &'static str {
     if gif {

@@ -215,7 +215,7 @@ impl Editing {
     }
     /// The wheel turns words that do not fit. False when all of them show.
     pub(crate) fn roll(&self, field: Rect, delta: i64) -> bool {
-        self.draft.roll(field, self.hand(), delta)
+        self.draft.roll(field, self.hand(), delta, false)
     }
     fn button(&self) -> u32 {
         if self.touch { TOUCH_BUTTON } else { BUTTON }

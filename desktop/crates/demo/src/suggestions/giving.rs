@@ -165,7 +165,7 @@ impl ChatScene {
             return;
         }
         self.given.returned(&id);
-        let code = self.room().language().is_some();
+        let code = self.room().draft.is_code();
         let Some(command) = found.filter(|_| !code) else {
             return;
         };

@@ -586,8 +586,9 @@ fn thread_files_schedule_code_and_cancel_keep_their_destination() {
     c.drop_thread_time();
     click(&mut c, 36, 655);
     find(&mut c, web!("composer.command.code.label"));
-    select(&mut c, 1);
-    assert_eq!(c.thread_caption(), code::fenced("rust", "sample"));
+    let draft = c.thread_draft().unwrap();
+    assert_eq!((draft.is_code(), draft.body.as_str()), (true, "sample"));
+    assert!(!c.room().draft.is_code());
     c.event(Event::Drop("file.png".into()), 0);
     c.thread_changed(0, ThreadChange::Removed("0".into()));
     assert!(!c.tools.is_open() && !c.panel.open);

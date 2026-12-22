@@ -36,7 +36,7 @@ impl ChatScene {
             if !text.is_empty() || !files.is_empty() {
                 let held = Held {
                     text,
-                    code: room.language().filter(|_| !text.is_empty()),
+                    code: room.draft.kept_code(),
                     at: room.send_at.filter(|_| !text.is_empty()),
                     files,
                 };
@@ -51,7 +51,7 @@ impl ChatScene {
                 };
                 let held = Held {
                     text: &draft.body,
-                    code: None,
+                    code: draft.kept_code(),
                     at: self.timing.threads.get(key).copied(),
                     files: self.chips.files(place),
                 };
@@ -83,8 +83,7 @@ impl ChatScene {
                     return;
                 };
                 if room.draft.body.is_empty() && !kept.text.is_empty() {
-                    room.draft = Draft::kept(&kept.text);
-                    room.code = kept.code.as_deref().map(code::kept);
+                    room.draft = Draft::put_back(&kept.text, kept.code.as_deref());
                     room.send_at = kept.at.or(room.send_at);
                 }
                 self.chips.restore(i, &kept.files);
@@ -94,8 +93,9 @@ impl ChatScene {
             }
             Spot::Thread(room, root) => {
                 let key = (room, root.to_owned());
+                let draft = || Draft::put_back(&kept.text, kept.code.as_deref());
                 if !kept.text.is_empty()
-                    && self.threads.put_draft(&key, &kept.text)
+                    && self.threads.put_draft(&key, draft)
                     && let Some(at) = kept.at
                 {
                     self.timing.threads.insert(key, at);

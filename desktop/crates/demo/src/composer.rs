@@ -4,6 +4,7 @@
 //! send. Narrow windows and touch use 44 px targets. The box grows to eight
 //! rows or a third of the window, as `useAutosizedField` does.
 use super::*;
+use code::head::Space;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Calm, FAST, Keyframes, Pose};
 use stellarr_ui::text::{Face, LineBox};
@@ -39,7 +40,7 @@ pub(crate) struct Fit {
 }
 impl Fit {
     /// The width and height of the round buttons, and of send.
-    fn buttons(self) -> (u32, u32) {
+    pub(crate) fn buttons(self) -> (u32, u32) {
         let size = |large| if large { 44 } else { 34 };
         (size(self.compact), size(self.coarse))
     }
@@ -161,7 +162,8 @@ pub(crate) fn writing_name(c: Control) -> Option<&'static str> {
     Some(match c {
         Format => web!("composer.format"),
         CodeMode => web!("composer.sendAsCode"),
-        Language => tr!("Język", "Language", "Sprache"),
+        Language => web!("composer.codeLanguage"),
+        CodeOff => web!("composer.disableCode"),
         Spoiler => web!("composer.formatSpoiler"),
         Style(Key::Bold) => web!("composer.formatBold"),
         Style(Key::Italic) => web!("composer.formatItalic"),
@@ -202,6 +204,18 @@ pub(crate) struct Look {
     /// What it opens is open.
     pub active: bool,
     pub disabled: bool,
+    /// It has square corners, as in a phone's row under code.
+    pub square: bool,
+}
+impl Look {
+    /// The ground of a button in `r`, and how round it is.
+    fn ground(self, r: Rect) -> (Rect, u32) {
+        if self.square {
+            return (r, 6);
+        }
+        let c = circle(r);
+        (c, c.width / 2)
+    }
 }
 /// What the send button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,12 +247,22 @@ impl ChatScene {
         Color::rgba(c.r, c.g, c.b, alpha)
     }
     /// The field: `line-subtle` at rest, `line` and the hover surface while
-    /// anything inside it has focus. There is no separate ring.
-    pub(crate) fn paint_box(&self, s: &mut Surface, r: Rect, site: Site, focused: bool) {
-        let (back, edge) = if focused && !self.choosing_time() {
-            (OVER, LINE)
+    /// anything inside it has focus. There is no separate ring. Over `code`
+    /// the edge is always lit.
+    pub(crate) fn paint_box(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        site: Site,
+        focused: bool,
+        code: bool,
+    ) {
+        let focused = focused && !self.choosing_time();
+        let back = if focused { OVER } else { FIELD };
+        let edge = if focused || code {
+            LINE
         } else {
-            (FIELD, self.appearance.tones.line_subtle)
+            self.appearance.tones.line_subtle
         };
         let back = s.ease("composer.box.back", site, back, FAST);
         s.rounded(r, 16, back);
@@ -259,7 +283,7 @@ impl ChatScene {
     /// A round action: faint at rest, full ink with the hover surface when
     /// pointed at, and at 55 % while it can do nothing.
     pub(crate) fn paint_round(&self, s: &mut Surface, r: Rect, name: &'static str, look: Look) {
-        let c = circle(r);
+        let (c, radius) = look.ground(r);
         // In a wide row only GIF shows that what it opens is open.
         let open = look.active && (name == "GIF" || self.fit().compact);
         let tint = |role| self.role_tint(role, if look.disabled { 140 } else { 255 });
@@ -272,10 +296,8 @@ impl ChatScene {
         let back = s.ease("composer.act.back", (look.site, name), back, FAST);
         let color = tint(if lit { 4 } else { 6 });
         let color = s.ease("composer.act.ink", (look.site, name), color, FAST);
-        s.rounded(c, c.width / 2, back);
-        if look.focus {
-            self.ring(s, r)
-        }
+        s.rounded(c, radius, back);
+        self.paint_focus(s, r, look);
         if name == "GIF" {
             // `.gif-trigger`: 10 px at 700, 0.01 em apart.
             let face = Face::new(10, 700).tracking(10);
@@ -297,13 +319,19 @@ impl ChatScene {
             )
         }
     }
-    /// The code button while the draft is code.
-    pub(crate) fn paint_code_on(&self, s: &mut Surface, r: Rect, focus: bool) {
-        let c = circle(r);
-        s.rounded(c, c.width / 2, self.appearance.tones.accent_soft);
-        if focus {
+    /// The ring of a round action, or of a square one.
+    fn paint_focus(&self, s: &mut Surface, r: Rect, look: Look) {
+        if look.focus && look.square {
+            self.rail_ring(s, r, 6, 2, false)
+        } else if look.focus {
             self.ring(s, r)
         }
+    }
+    /// The code button while the draft is code.
+    pub(crate) fn paint_code_on(&self, s: &mut Surface, r: Rect, look: Look) {
+        let (c, radius) = look.ground(r);
+        s.rounded(c, radius, self.appearance.tones.accent_soft);
+        self.paint_focus(s, r, look);
         let (x, y) = (
             c.x + (c.width as i32 - 18) / 2,
             c.y + (c.height as i32 - 18) / 2,
@@ -547,10 +575,19 @@ impl ChatScene {
     pub(super) fn composer_slots(&self, g: &Geometry) -> Vec<Control> {
         use Control::*;
         let room = self.room();
-        if room.language().is_some() {
-            return vec![CodeMode];
-        }
         let record = self.live.is_some();
+        // The plus stays for files only: a slash there is code.
+        if room.draft.is_code() {
+            return [
+                Some(CodeMode),
+                record.then_some(Attach),
+                self.gif_offered().then_some(Gif),
+                record.then_some(Record),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+        }
         if self.compact_composer(g) {
             let payload = !room.draft.body.trim().is_empty() || self.chips_go();
             return [Some(Emoji), (record && !payload).then_some(Record)]
@@ -581,20 +618,18 @@ impl ChatScene {
         }
     }
     /// The wheel over the channel's field turns a draft that does not fit.
-    pub(super) fn roll_field(&mut self, delta: i64) -> bool {
+    pub(super) fn roll_field(&mut self, delta: i64, aside: bool) -> bool {
         let text = self.geometry.text;
         self.hit() == Some(Control::Input)
             && self.pointer.is_some_and(|(x, y)| text.contains(x, y))
             && self
                 .room()
                 .draft
-                .roll(text, self.channel_hand(self.geometry.w), delta)
+                .roll(text, self.channel_hand(self.geometry.w), delta, aside)
     }
     pub(super) fn grow_field(&self, g: &mut Geometry) {
         let fit = self.fit_at(g.w);
-        let code = self.room().language().is_some();
-        // The code's own bar stands in the plus's place.
-        let lead = self.live.is_some() && !code;
+        let lead = self.live.is_some();
         let slots = self.composer_slots(g);
         let send = self.show_send();
         let told = refusal_height(self.field_told(), g.field.width);
@@ -627,6 +662,24 @@ impl ChatScene {
         // row has room for it, and the wider send button.
         let size = fit.buttons().1;
         let (shift, grow) = self.channel_time_room(g.field, send.then_some(size));
+        let (draft, hand) = (&self.room().draft, self.channel_hand(g.w));
+        if draft.is_code() {
+            let space = Space {
+                x: g.field.x,
+                bottom,
+                width: g.field.width,
+                window: g.h,
+                most: g.viewport.height.saturating_sub(40) + 54,
+            };
+            let send = send.then_some(size + grow);
+            let (frame, laid) = code::head::lay(space, (draft, hand), fit, slots.len(), send);
+            g.field = frame;
+            let more = frame.height.saturating_sub(low as u32 + 54);
+            g.viewport.height = g.viewport.height.saturating_sub(more);
+            (g.lead, g.text, g.send) = (laid.lead, laid.text, laid.send);
+            g.slots = slots.into_iter().zip(laid.actions).collect();
+            return;
+        }
         let narrowed = |t: Rect| {
             Rect::new(
                 t.x + shift as i32,
@@ -636,22 +689,13 @@ impl ChatScene {
             )
         };
         let probe = narrowed(row(g.field, 1, fit, lead, slots.len(), send).text);
-        let hand = self.channel_hand(g.w);
-        let (draft, hint) = (&self.room().draft, self.composer_hint());
-        let lines = self.field_lines(draft, &hint, probe.width, hand);
+        let lines = self.field_lines(draft, &self.composer_hint(), probe.width, hand);
         let most = g.viewport.height.saturating_sub(40) + hand.tall(1);
         let field = hand.grown(lines, g.h, most);
-        let tray = if code { 32 } else { 0 };
-        let height = box_height(field, fit) + tray;
+        let height = box_height(field, fit);
         g.field = Rect::new(g.field.x, bottom - height as i32, g.field.width, height);
         g.viewport.height = g.viewport.height.saturating_sub(height - low as u32 - 54);
-        let inner = Rect::new(
-            g.field.x,
-            g.field.y + tray as i32,
-            g.field.width,
-            height - tray,
-        );
-        let mut r = row(inner, field, fit, lead, slots.len(), send);
+        let mut r = row(g.field, field, fit, lead, slots.len(), send);
         // The send button widens to the left to say it schedules.
         r.send = Rect::new(
             r.send.x - grow as i32,
@@ -674,7 +718,7 @@ impl ChatScene {
     }
     /// The open formatting bar, padding included.
     pub(super) fn format_pop(&self) -> Option<Rect> {
-        if !self.shell.format || self.room().language().is_some() {
+        if !self.shell.format || self.room().draft.is_code() {
             return None;
         }
         Some(bar_area(&self.format_rects()))
@@ -711,7 +755,7 @@ impl ChatScene {
         let room = self.room();
         if !room.draft.body.is_empty()
             || room.mode.is_some()
-            || room.language().is_some()
+            || room.draft.is_code()
             || self
                 .live
                 .as_ref()
@@ -731,16 +775,16 @@ impl ChatScene {
         true
     }
     /// Tab order of the composer, as in the web DOM: the time's strip over
-    /// a narrow box, plus, the time in the row, field, code language,
+    /// a narrow box, plus, the time in the row or the head over code, field,
     /// actions, send, then the formatting bar.
     pub(super) fn tab_rank(&self, c: Control) -> usize {
         use Control::*;
         match c {
             DropTime if self.channel_time_strip_at(self.geometry.field) > 0 => 0,
-            Attach => 1,
-            DropTime => 2,
+            Attach if !self.room().draft.is_code() => 1,
+            Language => 1,
+            DropTime | CodeOff => 2,
             Input => 3,
-            Language => 4,
             Send => 5 + self.geometry.slots.len(),
             Style(Key::Bold) => 20,
             Style(Key::Italic) => 21,
@@ -769,6 +813,7 @@ impl ChatScene {
                     | Record
                     | Send
                     | Language
+                    | CodeOff
                     | DropTime
             )
         )
@@ -811,15 +856,18 @@ impl ChatScene {
             return self.paint_refusal(s, g.field, self.field_told());
         }
         self.paint_waiting(s, list);
-        self.paint_box(s, g.field, Site::Channel, self.composer_focused());
+        let within = self.composer_focused();
+        let code = self.code_box().is_some();
+        self.paint_box(s, g.field, Site::Channel, within, code);
         self.paint_refusal(s, g.field, self.field_told());
         if self.commanding() {
             self.paint_channel_time(s);
             if let Some(r) = control(Attach) {
-                self.paint_lead(s, r, self.look(Attach), self.composer_focused());
+                self.paint_lead(s, r, self.look(Attach), within);
             }
             return self.paint_arguments(s);
         }
+        self.paint_code_head(s, Site::Channel, |c| self.look(c));
         self.paint_draft(
             s,
             g.text,
@@ -857,18 +905,26 @@ impl ChatScene {
             self.send_slide(s, Site::Channel, go != Go::Away)
         };
         for &(c, r) in list {
-            let look = self.look(c);
+            let square = code && self.fit().compact;
+            let look = Look {
+                square,
+                ..self.look(c)
+            };
             let r = match c {
-                Format | CodeMode | Gif | Emoji | Record => {
+                Attach if !code => r,
+                Attach | Format | CodeMode | Gif | Emoji | Record if !square => {
                     Rect::new(r.x + slide, r.y, r.width, r.height)
                 }
                 _ => r,
             };
             match c {
+                Attach if code => {
+                    let disabled = self.file_told().is_some();
+                    self.paint_round(s, r, "plus", Look { disabled, ..look })
+                }
                 Attach => {
                     let active = self.plus_open();
-                    let look = Look { active, ..look };
-                    self.paint_lead(s, r, look, self.composer_focused())
+                    self.paint_lead(s, r, Look { active, ..look }, within)
                 }
                 Format => self.paint_round(
                     s,
@@ -879,9 +935,7 @@ impl ChatScene {
                         ..look
                     },
                 ),
-                CodeMode if self.room().language().is_some() => {
-                    self.paint_code_on(s, r, look.focus)
-                }
+                CodeMode if code => self.paint_code_on(s, r, look),
                 CodeMode => self.paint_round(s, r, "code", look),
                 Gif => self.paint_round(
                     s,
@@ -910,7 +964,6 @@ impl ChatScene {
                         ..look
                     },
                 ),
-                Language => self.paint_code_header(s, r, g.field.x + g.field.width as i32 - 10),
                 _ => {}
             }
         }
@@ -971,5 +1024,7 @@ impl ChatScene {
     }
 }
 
+#[cfg(test)]
+mod code_tests;
 #[cfg(test)]
 mod tests;

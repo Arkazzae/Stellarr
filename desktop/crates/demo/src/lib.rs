@@ -270,6 +270,8 @@ struct Draft {
     unsaved: bool,
     view: editor::View,
     past: Option<Box<editor::Past>>,
+    /// Whether it is written as code, and in which language.
+    code: code::AsCode,
 }
 impl Draft {
     const fn new() -> Self {
@@ -280,6 +282,7 @@ impl Draft {
             unsaved: false,
             view: editor::View::new(),
             past: None,
+            code: code::AsCode::new(),
         }
     }
     /// Words brought back, to write on at their end.
@@ -303,7 +306,6 @@ impl Draft {
 }
 
 struct Room {
-    code: Option<usize>,
     messages: Vec<Row>,
     timeline: Timeline,
     draft: Draft,
@@ -439,7 +441,6 @@ impl ChatScene {
                     .map(|r| r.height(geometry.column(), Type::default()))
                     .collect();
                 Room {
-                    code: None,
                     messages,
                     timeline: Timeline::new(&heights, geometry.viewport.height)
                         .padded(geometry.around(Type::default())),
@@ -784,7 +785,10 @@ impl ChatScene {
             return true;
         }
         if self.direct_in_front() {
-            if self.code_bar_drag(&event) || self.code_menu_event(&event, now_ms) {
+            if self.code_bar_drag(&event)
+                || self.code_menu_event(&event, now_ms)
+                || self.code_list_event(&event, now_ms)
+            {
                 return true;
             }
             // A dialog this side opened lies over it and takes its input:
@@ -872,32 +876,13 @@ impl ChatScene {
             return true;
         }
         let event = if self.focus.focused == Some(Input)
-            && self.room().language().is_some()
+            && self.room().draft.is_code()
             && self.preedit.is_empty()
         {
-            // Escape arms the way out: the next Tab moves on instead of
-            // indenting, so the keyboard is never trapped in the field.
-            let release = std::mem::take(&mut self.shell.release_tab);
-            match event {
-                Event::Key(Key::Escape) => {
-                    self.shell.release_tab = true;
-                    event
-                }
-                Event::Tab { .. } if release => event,
-                Event::Key(Key::Enter) => Event::Text("\n".into()),
-                Event::Tab { reverse } => {
-                    self.indent(reverse);
-                    self.relayout();
-                    return true;
-                }
-                Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code) => return true,
-                Event::Key(_) | Event::Text(_) | Event::Extend(_) => event,
-                other => {
-                    // A move of the pointer or a redraw keeps the way out armed.
-                    self.shell.release_tab = release;
-                    other
-                }
-            }
+            let Some(event) = self.code_typed(event) else {
+                return true;
+            };
+            event
         } else {
             event
         };
@@ -1008,7 +993,7 @@ impl ChatScene {
                 }
             }
             Event::Scroll(delta) => {
-                if self.roll_field(delta) || self.roll_inline_edit(delta) {
+                if self.roll_field(delta, false) || self.roll_inline_edit(delta) {
                     return true;
                 }
                 if self.scroll_panel(delta) {
@@ -1021,26 +1006,22 @@ impl ChatScene {
                 self.refresh();
                 return before != self.room().timeline.offset();
             }
+            Event::Aside(delta) => return self.roll_field(delta, true),
             Event::Preedit(value) if editing => self.preedit = value,
             Event::Text(mut value) if editing => {
                 self.preedit.clear();
-                value = value
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n")
-                    .replace('\t', " ");
-                if focused == Some(Query) {
+                let field = focused == Some(Input);
+                value = self.editor().taken(&value);
+                if !field {
                     value = value.replace('\n', " ");
                 }
-                value.retain(|c| !c.is_control() || c == '\n');
                 if !value.is_empty() {
-                    let field = focused == Some(Input);
-                    let code = field && self.room().language().is_some();
                     let pos = self.editor().selection().start;
                     let draft = self.editor_mut();
                     if field {
                         draft.remember()
                     }
-                    draft.insert_limited(&value, if code { 300_000 } else { 32768 });
+                    draft.write(&value);
                     if focused == Some(Input)
                         && self.editor().caret == pos + value.len()
                         && self.editor().anchor.is_none()

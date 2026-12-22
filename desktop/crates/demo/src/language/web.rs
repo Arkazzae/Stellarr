@@ -434,6 +434,8 @@ macro_rules! web {
     ("channel.unlimited") => { tr!("Bez limitu", "No limit", "Keine Begrenzung") };
     ("channel.unmuteNotifications") => { tr!("Włącz powiadomienia kanału", "Enable channel notifications", "Kanalbenachrichtigungen aktivieren") };
     ("channel.voice") => { tr!("Kanał głosowy", "Voice channel", "Sprachkanal") };
+    ("code.automatic") => { tr!("Automatycznie", "Automatic", "Automatisch") };
+    ("code.languages") => { tr!("Języki", "Languages", "Sprachen") };
     ("code.plaintext") => { tr!("Zwykły tekst", "Plain text", "Klartext") };
     ("common.addFriend") => { tr!("Dodaj do znajomych", "Add friend", "Freund hinzufügen") };
     ("common.and") => { tr!("i", "and", "und") };
@@ -473,6 +475,9 @@ macro_rules! web {
     ("composer.attachmentLimit") => { tr!("Wiadomość może zawierać maksymalnie 10 załączników", "A message can contain up to 10 attachments", "Eine Nachricht kann bis zu 10 Anhänge enthalten") };
     ("composer.attachmentUploadFailed") => { tr!("Nie udało się przesłać załącznika. Spróbuj ponownie.", "The attachment could not be uploaded. Try again.", "Der Anhang konnte nicht hochgeladen werden. Versuchen Sie es noch einmal.") };
     ("composer.cancelReply") => { tr!("Anuluj odpowiedź", "Cancel reply", "Antwort abbrechen") };
+    ("composer.codeKeysNewLine") => { tr!("nowa linia", "new line", "neue Zeile") };
+    ("composer.codeKeysSend") => { tr!("wysyła", "sends", "sendet") };
+    ("composer.codeLanguage") => { tr!("Język kodu wiadomości", "Message code language", "Programmiersprache des Codeblocks") };
     ("composer.codePlaceholder") => { tr!("Wklej albo wpisz kod", "Paste or type code", "Code eingeben oder einfügen") };
     ("composer.command.ban.arg.person") => { tr!("osoba", "person", "Person") };
     ("composer.command.ban.arg.person.hint") => { tr!("Wybierz z tej samej listy co po @.", "Pick from the same list as after @.", "Aus derselben Liste wie nach @ auswählen.") };
@@ -583,6 +588,7 @@ macro_rules! web {
     ("composer.commands.optional") => { tr!("opcjonalnie", "optional", "optional") };
     ("composer.commands.run") => { tr!("Dalej", "Next", "Weiter") };
     ("composer.commands.search") => { tr!("Szukaj komendy", "Search commands", "Befehl suchen") };
+    ("composer.disableCode") => { tr!("Wyłącz tryb kodu", "Disable code mode", "Codemodus deaktivieren") };
     ("composer.event.announce") => { tr!("Ogłoś na kanale", "Announce in a channel", "In einem Kanal ankündigen") };
     ("composer.event.announceNone") => { tr!("Nie ogłaszaj", "Do not announce", "Nicht ankündigen") };
     ("composer.event.create") => { tr!("Utwórz wydarzenie", "Create event", "Veranstaltung erstellen") };
@@ -636,6 +642,7 @@ macro_rules! web {
     ("composer.groupMention.everyone") => { tr!("Powiadom wszystkich na kanale", "Notify everyone in this channel", "Alle in diesem Kanal benachrichtigen") };
     ("composer.groupMention.here") => { tr!("Powiadom osoby online na kanale", "Notify everyone online in this channel", "Alle benachrichtigen, die in diesem Kanal gerade online sind") };
     ("composer.mentionPeople") => { tr!("Oznacz osobę lub bota", "Mention a person or bot", "Erwähnen Sie eine Person oder einen Bot") };
+    ("composer.noPrivateAttachments") => { tr!("Załączniki w wiadomościach prywatnych nie są jeszcze dostępne", "Attachments in private messages are not available yet", "Anhänge in privaten Nachrichten sind noch nicht verfügbar") };
     ("composer.poll.addAnswer") => { tr!("Dodaj odpowiedź", "Add answer", "Antwort hinzufügen") };
     ("composer.poll.answers") => { tr!("Odpowiedzi", "Answers", "Antworten") };
     ("composer.poll.duration") => { tr!("Czas na głosowanie", "Voting time", "Abstimmungsdauer") };
@@ -2270,6 +2277,13 @@ macro_rules! web_form {
     ("auth.login.inviteOnlyNamed") => { tr!("Nie masz konta? Na serwer {instance} dołącza się z zaproszenia.", "No account? You join {instance} with an invite.", "Noch kein Konto? Für {instance} benötigen Sie eine Einladung.") };
     ("auth.setup.ownerDescription") => { tr!("To pierwsze konto pod adresem {host}. Będzie mieć pełny dostęp do instancji i panelu Cockpit.", "The first account on {host}. It gets full access to the instance and to Cockpit.", "Das erste Konto auf {host}. Es erhält vollen Zugriff auf die Instanz und auf Cockpit.") };
     ("common.moreActions") => { tr!("Więcej działań: {name}", "More actions: {name}", "Weitere Aktionen: {name}") };
+    ("composer.codeKeysHelp") => { tr!("Enter dodaje nową linię, {send}+Enter wysyła. Tab wcina wiersze, Shift+Tab je cofa. Aby wyjść z pola, naciśnij Escape, a potem Tab.", "Enter adds a new line and {send}+Enter sends. Tab indents lines and Shift+Tab outdents them. To leave the field, press Escape and then Tab.", "Enter fügt eine neue Zeile hinzu und {send} +Enter sendet. Tab-Einrückungen und Shift+Tab übertrefft sie. Um das Feld zu verlassen, drücken Sie Escape und dann Tab.") };
+    ("composer.codeLeft.few") => { tr!("Zostały {count} znaki", "{count} characters left", "{count} Zeichen übrig") };
+    ("composer.codeLeft.many") => { tr!("Zostało {count} znaków", "{count} characters left", "{count} Zeichen übrig") };
+    ("composer.codeLeft.one") => { tr!("Został {count} znak", "{count} character left", "{count} Zeichen übrig") };
+    ("composer.codeOver.few") => { tr!("{count} znaki za dużo", "{count} characters too many", "{count} Zeichen zu viel") };
+    ("composer.codeOver.many") => { tr!("{count} znaków za dużo", "{count} characters too many", "{count} Zeichen zu viel") };
+    ("composer.codeOver.one") => { tr!("{count} znak za dużo", "{count} character too many", "{count} Zeichen zu viel") };
     ("confirm.textChannelIn") => { tr!("Kanał tekstowy w sekcji {section}", "Text channel in {section}", "Textkanal in {section}") };
     ("confirm.voiceChannelIn") => { tr!("Kanał głosowy w sekcji {section}", "Voice channel in {section}", "Sprachkanal in {section}") };
     ("dm.callWith") => { tr!("Rozmowa z {name}", "Call with {name}", "Anruf mit {name}") };

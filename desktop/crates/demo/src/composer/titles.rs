@@ -13,6 +13,9 @@ impl ChatScene {
     pub(crate) fn box_title(&self, c: Control) -> Option<String> {
         use Control::*;
         let words = match c {
+            Attach if self.code_box().is_some() => {
+                self.file_told().unwrap_or(web!("composer.addAttachment"))
+            }
             Attach => web!("composer.commands.open"),
             Format => web!("composer.format"),
             Style(Key::Bold) => return Some(web!("composer.formatBold").to_owned() + BOLD),
@@ -21,6 +24,7 @@ impl ChatScene {
             Style(_) => web!("composer.formatCode"),
             Spoiler => web!("composer.formatSpoiler"),
             CodeMode => web!("composer.sendAsCode"),
+            CodeOff => web!("composer.disableCode"),
             Record => self.recorder_off()?,
             DropTime => web!("composer.schedule.remove"),
             Cancel if self.room().mode.is_some() => web!("composer.cancelReply"),

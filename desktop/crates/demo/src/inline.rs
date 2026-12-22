@@ -20,10 +20,10 @@ pub(crate) use canvas::{Look, Touch};
 use grammar::Kind;
 pub(crate) use grammar::space;
 use layout::Laid;
-pub(crate) use listing::Button;
 use listing::Listing;
-pub(crate) use nodes::People;
+pub(crate) use listing::{Button, Row as CodeRow, bits, draw_inked, inked, px, reach};
 use nodes::{Node, Segment, Words};
+pub(crate) use nodes::{People, outside_fences};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -1034,7 +1034,8 @@ mod tests {
                     }
                     "kod" => {
                         c.activate(Control::CodeMode);
-                        c.activate(Control::Language);
+                        let rust = crate::code::languages::Language::Rust;
+                        c.rooms[0].draft.code.language = Some(rust);
                         c.event(Event::Text("let czas = \"20:30\";".into()), 0);
                     }
                     _ => {

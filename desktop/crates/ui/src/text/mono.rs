@@ -1,7 +1,7 @@
 //! System monospace for source code. Wide grapheme clusters occupy multiple
 //! cells. One grid, of the face's own advance as on the page, drives the
 //! caret, selection, wrapping and ink.
-use super::{Color, LineBox, Stand, Surface, fallback, units};
+use super::{Color, LineBox, Stand, Surface, baseline, fallback, units};
 use unicode_width::UnicodeWidthStr;
 
 /// How wide a cell is, in 1/64 px.
@@ -44,6 +44,16 @@ pub fn caret_at(text: &str, size: u32, x: u32) -> usize {
         at += w;
     }
     text.len()
+}
+/// The first pixel and the height of a caret beside text of `size` px on
+/// `line` at `scale`: from the face's ascent to its descent.
+pub fn caret(line: LineBox, size: u32, scale: f32) -> (i32, u32) {
+    let face = fallback::fixed();
+    let Stand { y, nudge } = line.stand_fixed(size, scale, (face.ascent, face.descent));
+    let round = |em: f64| (em * f64::from(size) + 0.5).floor() as i32;
+    let (up, down) = (round(face.ascent), round(face.descent));
+    let nudge = (nudge as f32 / scale).round() as i32;
+    (y + baseline(size) + nudge - up, (up + down) as u32)
 }
 /// Draws from `x` on the line `y`: a [LineBox], where the face stands as in
 /// a line of its own on the page, or the top of one size + 4 px tall.

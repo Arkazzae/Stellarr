@@ -85,7 +85,6 @@ impl ChatScene {
             {
                 room.cancel();
                 new.draft = room.draft;
-                new.code = room.code;
                 new.send_at = room.send_at;
             }
         }
