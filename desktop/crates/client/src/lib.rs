@@ -2,6 +2,7 @@
 //! UI calls never block on a queue, network request or disk operation.
 pub mod attention;
 mod auth;
+pub mod awake;
 pub use auth::{Access, Enroll, Enrollment, Qr, Recovery, Someone, Way, WayKind};
 pub mod badge;
 mod beside;

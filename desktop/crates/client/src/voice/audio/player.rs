@@ -174,6 +174,10 @@ impl Feed {
     pub fn level(&self, level: f32) {
         self.shared.level.store(level.to_bits(), Ordering::Release)
     }
+    /// Whether there is more of it to come.
+    pub fn sounds(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| !job.is_finished())
+    }
     /// Done: played to its end, or failed.
     pub fn poll(&mut self) -> Option<ResultWire<()>> {
         if !self.job.as_ref()?.is_finished() {

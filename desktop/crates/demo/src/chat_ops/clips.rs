@@ -8,6 +8,7 @@ use super::*;
 use crate::channel_panel::Keys;
 use crate::social::PrivateId;
 use crate::transcript::Front;
+use stellarr_client::awake::Video;
 use stellarr_client::chat_ops::Attachment;
 use stellarr_client::media::{self, Clip, Kind, Route, clock};
 use stellarr_ui::text::Face;
@@ -706,6 +707,55 @@ impl ChatScene {
             .chain(self.panel.visible_thread_rows())
             .any(moved)
             || self.sounds_beside(0).any(new)
+    }
+    /// Whether anything in a message plays aloud.
+    pub fn clip_heard(&self) -> bool {
+        self.clips.players.values().any(|p| p.clip.heard())
+    }
+    /// The videos that play, in a window that is `visible` or not.
+    pub(crate) fn clip_videos(&self, visible: bool) -> impl Iterator<Item = Video> {
+        let plays = |c: &Clip| c.kind == Kind::Video && c.state.playing && c.picture.is_some();
+        let players = self.clips.players.iter();
+        players
+            .filter(move |(_, p)| plays(&p.clip))
+            .map(move |(id, p)| {
+                let heard = p.clip.heard();
+                // Only a silent one has to be looked for.
+                let place = (visible && !heard).then(|| self.clip_place(id)).flatten();
+                let (in_sight, fills) = place.unwrap_or_default();
+                Video {
+                    visible,
+                    heard,
+                    in_sight,
+                    fills,
+                    ..Video::default()
+                }
+            })
+    }
+    /// How much of a video can be seen, and how much of the window that is,
+    /// both from 0 to 1.
+    fn clip_place(&self, id: &str) -> Option<(f32, f32)> {
+        let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
+        let screen = self.clip_screen().filter(|s| s.file().id == id);
+        let (stage, view) = match screen {
+            Some(_) => (self.clip_screen_stage()?, window),
+            None => {
+                let thread = self.thread_front();
+                std::iter::once(self.front())
+                    .chain(thread)
+                    .find_map(|front| {
+                        front.timeline.visible().find_map(|i| {
+                            let files = front.messages[i].files();
+                            let cards = self.clip_cards(&front, i);
+                            let (_, card) = cards.into_iter().find(|(n, _)| files[*n].id == id)?;
+                            Some((inner(card), front.view))
+                        })
+                    })?
+            }
+        };
+        let area = |r: Rect| r.width as f32 * r.height as f32;
+        let seen = stage.intersection(view).map_or(0., area);
+        Some((seen / area(stage).max(1.), seen / area(window).max(1.)))
     }
     /// Stops what plays out of an encrypted message and lets go of its
     /// bytes.

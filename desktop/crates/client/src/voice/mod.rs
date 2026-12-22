@@ -754,6 +754,10 @@ impl Controller {
     pub fn unsteady(&self) -> bool {
         self.unsteady
     }
+    /// Whether the call's connection is up.
+    pub fn stands(&self) -> bool {
+        self.connected && !self.unsteady && !self.media_lost
+    }
     /// Whether the seat stands without sound, until the call is joined again.
     pub fn media_lost(&self) -> bool {
         self.media_lost

@@ -354,6 +354,13 @@ impl Controller {
         self.check_speaker(false);
         self.check_camera(false);
     }
+    /// Whether the check of the camera shows its picture.
+    pub fn camera_checked(&self) -> bool {
+        match &self.checks.camera {
+            Some(camera) => matches!(*camera.0.state.lock().unwrap(), Check::On(Some(_))),
+            None => self.checks.mirror && matches!(self.lent_camera(), Some(Some(_))),
+        }
+    }
     /// What the checks show now.
     pub fn checks(&self) -> Shown {
         #[cfg(feature = "fixtures")]

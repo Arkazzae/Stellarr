@@ -24,6 +24,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use stellarr_client::awake::Awake;
 use stellarr_demo::{
     Advance, ChatScene, Cursor, Edge, Event, PIP_SIZE, POPOUT_SIZE, PipInput,
     accessibility::Snapshot,
@@ -477,9 +478,14 @@ impl Win {
         self.window.scale_factor() * self.zoom
     }
 
+    /// Whether it is on screen, neither covered nor minimized.
+    fn shows(&self) -> bool {
+        self.drawable && !self.hidden
+    }
+
     fn sync_access(&mut self, scene: &mut Session) {
         let scale = self.scale();
-        let visible = self.drawable && !self.hidden;
+        let visible = self.shows();
         let role = self.role;
         if let Some(update) = self.access.update(|| match role {
             Role::Main => scene.snapshot(scale, visible),
@@ -664,6 +670,8 @@ struct State {
     /// Whether a finger was the main pointer when last looked.
     coarse: bool,
     place: place::Keeper,
+    /// What keeps the computer and its display on.
+    awake: Awake,
     wake: EventLoopProxy<crate::Wake>,
     #[cfg(feature = "shots")]
     shots: shots::Control,
@@ -729,6 +737,7 @@ impl State {
             },
             coarse: mode.live() && stellarr_client::system::coarse_pointer(),
             place,
+            awake: Awake::default(),
             #[cfg(feature = "shots")]
             shots: Default::default(),
             wake,
@@ -1506,6 +1515,12 @@ impl State {
         }
     }
 
+    /// Keeps the computer and its display on for what goes on now.
+    fn keep_awake(&mut self) {
+        let popout = self.popout.as_ref().is_some_and(Win::shows);
+        self.awake.keep(self.scene.awake(self.main.shows(), popout));
+    }
+
     /// Redraws the windows whose next change is due while they show, with
     /// the focus or without: a browser tab in a window behind another one
     /// keeps its clock and its typing line moving.
@@ -1576,6 +1591,12 @@ impl State {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         if let Some(at) = self.place.due() {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
+        // A window that does not show does not follow what plays, whose end
+        // lets the computer sleep.
+        if !shown && self.scene.heard() {
+            let at = now + Duration::from_secs(1);
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         if let Some(deadline) = next {
@@ -2078,6 +2099,8 @@ impl ApplicationHandler<Wake> for App {
             if self.mode.live() {
                 s.sync_stage();
                 s.schedule(events);
+                // Last, as what played may have ended just now.
+                s.keep_awake();
             }
             if self.mode == Mode::Idle && !s.idle(events, self.mode) {
                 events.exit();

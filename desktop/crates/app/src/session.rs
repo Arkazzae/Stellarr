@@ -2,6 +2,7 @@ use crate::drafts::{Mirror, Rooms};
 use crate::notices::Place;
 use crate::{Cause, both};
 use std::env;
+use stellarr_client::awake::Need;
 use stellarr_client::chat_ops::appearance::{Theme, better_discord::Ask};
 use stellarr_client::images::{Frame, PhotoResult};
 use stellarr_client::live::{Page, Read, Target};
@@ -410,6 +411,23 @@ impl Session {
             return None;
         }
         self.chat.as_mut()
+    }
+
+    /// What has to stay on, given whether the main window and the stage's own
+    /// one show.
+    pub fn awake(&self, main: bool, popout: bool) -> Need {
+        let chat = self.chat.as_ref().filter(|_| !self.signing_out);
+        let need = chat.map(|chat| chat.awake(main, popout));
+        let need = need.unwrap_or_default();
+        // A call goes on under the account screens, without its pictures.
+        Need {
+            display: need.display && self.login.is_none(),
+            ..need
+        }
+    }
+    /// Whether anything in a message plays aloud.
+    pub fn heard(&self) -> bool {
+        self.chat.as_ref().is_some_and(ChatScene::clip_heard)
     }
 
     /// The windows the call wants besides the main one: none while the

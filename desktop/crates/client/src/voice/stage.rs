@@ -390,6 +390,16 @@ impl Controller {
         self.stage.pictures.retain(|(t, _)| wanted.contains(t));
         self.send()
     }
+    /// Whether the stage shows somebody's camera or screen, yours included.
+    pub fn pictured(&self) -> bool {
+        let own = [&self.preview, &self.share_picture];
+        !self.stage.hidden
+            && (!self.stage.pictures.is_empty() || own.into_iter().any(Option::is_some))
+    }
+    /// Whether the screen in a window of its own has a picture.
+    pub fn pinned_pictured(&self) -> bool {
+        self.pinned().is_some_and(|t| self.frame(t).is_some())
+    }
     /// The tile's newest picture, at its stream's own size.
     pub fn frame(&self, tile: &Tile) -> Option<&Arc<Picture>> {
         if tile.user == self.stage.me {

@@ -290,6 +290,10 @@ impl Player {
             sound.level(level)
         }
     }
+    /// Whether it has a sound that goes on.
+    pub fn sounds(&self) -> bool {
+        self.sound.as_ref().is_some_and(Feed::sounds)
+    }
     /// The length FFmpeg read from the file, once it has.
     pub fn duration(&self) -> Option<f64> {
         *self.duration.lock().unwrap()

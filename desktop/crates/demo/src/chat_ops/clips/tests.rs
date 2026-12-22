@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 use stellarr_client::{
+    awake::Need,
     images::Wants,
     media::{Fetched, MAX_WAVE, Picture, Source, Wave},
 };
@@ -580,6 +581,76 @@ fn a_sound_out_of_sight_plays_without_drawing() {
     assert!(!draws(&mut c));
     c.scroll_by(i64::MIN);
     assert!(draws(&mut c));
+}
+
+#[test]
+fn a_sound_keeps_the_computer_on_until_its_end() {
+    let mut c = scene(1280, 800);
+    let queue = held(&mut c);
+    post(&mut c, vec![vec![upload("a", "audio/wav", true)]]);
+    let heard = Need {
+        computer: true,
+        display: false,
+    };
+    assert_eq!(c.awake(true, false), Need::default());
+    press(&mut c, 0, 0, Part::Play);
+    c.take_action();
+    assert_eq!(c.awake(true, false), Need::default());
+    arrive(&mut c, "a", Ok(Source::Sound(wave(0.2))));
+    assert_eq!(c.awake(true, false), heard);
+    // It is heard from a window that does not show, too.
+    assert_eq!(c.awake(false, false), heard);
+    let f = c.clip_attachment("a").unwrap();
+    c.clip_player(&f).clip.toggle_mute();
+    assert_eq!(c.awake(true, false), Need::default());
+    c.clip_player(&f).clip.toggle_mute();
+    assert_eq!(c.awake(true, false), heard);
+    // Nobody follows the player here, as in a window that does not show.
+    let started = Instant::now();
+    while c.awake(false, false) == heard {
+        assert!(started.elapsed() < Duration::from_secs(10), "timed out");
+        queue.lock().unwrap().clear();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(c.awake(false, false), Need::default());
+}
+
+#[test]
+fn a_silent_video_keeps_the_display_on_when_large_and_in_sight() {
+    let watched = |c: &ChatScene| c.awake(true, false).display;
+    let playing = |w, h| {
+        let mut c = scene(w, h);
+        let mut files = vec![vec![]; 60];
+        files[59].push(video("v", 1280, 720, 9.));
+        post(&mut c, files);
+        c.scroll_by(i64::MAX);
+        let p = c.clip_player(&c.clip_attachment("v").unwrap());
+        p.clip.state.playing = true;
+        assert!(!watched(&c));
+        let p = c.clip_player(&c.clip_attachment("v").unwrap());
+        p.clip.fixture(Some(picture(64, 36)), None);
+        c
+    };
+    // A message's card is large in a small window only.
+    assert!(!watched(&playing(1280, 800)));
+    let mut c = playing(760, 480);
+    assert!(watched(&c));
+    assert!(!c.awake(false, false).display);
+    c.scroll_by(i64::MIN);
+    assert!(!watched(&c));
+    c.scroll_by(i64::MAX);
+    assert!(watched(&c));
+    let state = |c: &mut ChatScene, playing| {
+        let p = c.clip_player(&c.clip_attachment("v").unwrap());
+        p.clip.state.playing = playing;
+    };
+    state(&mut c, false);
+    assert!(!watched(&c));
+    // Over the whole window it is large in any.
+    let mut c = playing(1280, 800);
+    let row = c.front().messages.len() - 1;
+    c.clip_activate(row, 0, Part::Full);
+    assert!(c.clip_fullscreen() && watched(&c));
 }
 
 #[test]

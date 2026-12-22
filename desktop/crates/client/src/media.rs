@@ -66,6 +66,12 @@ impl Engine {
             Self::Video(video) => video.level(level),
         }
     }
+    fn sounds(&self) -> bool {
+        match self {
+            Self::Sound(feed) => feed.sounds(),
+            Self::Video(video) => video.sounds(),
+        }
+    }
     fn poll(&mut self) -> Option<ResultWire<()>> {
         match self {
             Self::Sound(feed) => feed.poll(),
@@ -177,6 +183,13 @@ impl Clip {
     /// waiting for the picture at a new point.
     pub fn busy(&self) -> bool {
         self.state.playing || self.state.loading || self.measure.is_some() || self.awaiting
+    }
+    /// Whether it plays aloud. Unlike the state, which follows only a window
+    /// that shows, this knows of the end at once.
+    pub fn heard(&self) -> bool {
+        self.state.playing
+            && self.state.volume() > 0.
+            && self.engine.as_ref().is_some_and(Engine::sounds)
     }
     fn apply(&mut self, step: Step, route: Option<Route>) {
         match step {
