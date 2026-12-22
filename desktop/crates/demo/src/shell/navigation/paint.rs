@@ -221,7 +221,7 @@ impl ChatScene {
         open: &mut dyn FnMut(Fold) -> (f32, f32),
         visit: &mut dyn FnMut(Spot),
     ) -> i32 {
-        let count = self.threads.of(i).len();
+        let count = self.thread_count(i);
         if count == 0 {
             return 0;
         }

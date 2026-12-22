@@ -774,17 +774,15 @@ impl ChatScene {
                     &item
                 }
                 ThreadRow(i, n) => {
-                    let Some(thread) = self.threads.of(i).get(n) else {
+                    let Some((preview, about)) = self.thread_words(i, n) else {
                         continue;
                     };
-                    identity = Some(thread.root.id.clone());
-                    let preview = crate::channel_panel::snippet(&thread.root.preview);
-                    let author = &thread.root.author_name;
-                    let replies = crate::channel_panel::replies(thread.reply_count);
+                    identity = self.thread_root(i, n).map(str::to_owned);
+                    let about = about.join(", ");
                     item = tr_fmt!(
-                        "Otwórz wątek „{preview}”, {author}, {replies}",
-                        "Open thread “{preview}”, {author}, {replies}",
-                        "Thread „{preview}“ öffnen, {author}, {replies}"
+                        "Otwórz wątek „{preview}”, {about}",
+                        "Open thread “{preview}”, {about}",
+                        "Thread „{preview}“ öffnen, {about}"
                     );
                     &item
                 }
@@ -903,12 +901,14 @@ impl ChatScene {
                 Server(i) => node.set_selected(self.shell.server == i),
                 Channel(i) => node.set_selected(self.channel_shown(i)),
                 ThreadList(i) => node.set_expanded(self.listed_threads(i) > 0),
-                ThreadRow(i, n) => node.set_selected(
-                    self.threads
-                        .of(i)
-                        .get(n)
-                        .is_some_and(|t| self.shows_thread(i, &t.root.id) == Some(true)),
-                ),
+                ThreadRow(i, n) => {
+                    let root = self.thread_root(i, n);
+                    let shown = root.and_then(|id| self.shows_thread(i, id));
+                    node.set_selected(shown == Some(true));
+                    if shown == Some(false) {
+                        node.set_busy()
+                    }
+                }
                 Menu => node.set_expanded(self.shell.drawer),
                 Attach => {
                     node.set_has_popup(HasPopup::Listbox);

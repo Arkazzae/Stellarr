@@ -582,7 +582,7 @@ fn emoji_thread_picker_keeps_the_channel_draft() {
         let mut c =
             ChatScene::connected(w, 700, "Home".into(), "Me".into(), vec!["general".into()]);
         c.event(Event::Text("channel".into()), 0);
-        c.open_thread(0, "root".into(), false);
+        c.open_read_thread(0, "root", false);
         c.emoji.open();
         c.channel_emoji(&[":sun:".into()]);
         c.event(Event::Key(Key::Enter), 0);

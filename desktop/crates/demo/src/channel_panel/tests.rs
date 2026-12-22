@@ -227,8 +227,7 @@ fn toolbar_reopens_the_last_tab_and_keeps_the_query() {
     // A thread reader gives way to the panel instead of closing everything.
     c.panel_activate(Target::Tab(4));
     let t = token(&mut c);
-    c.open_thread(0, "root".into(), false);
-    c.take_action();
+    c.open_read_thread(0, "root", false);
     assert!(!c.panel_pressed());
     c.activate(Control::History);
     assert!(c.panel.open && !c.panel.reading());

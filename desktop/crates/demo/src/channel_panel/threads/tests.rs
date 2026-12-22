@@ -1,7 +1,7 @@
 use super::reader::ThreadBox;
 use super::*;
 use crate::chat_ops::PollPart;
-fn scene(w: u32, h: u32) -> ChatScene {
+pub(super) fn scene(w: u32, h: u32) -> ChatScene {
     let mut c = ChatScene::connected(
         w,
         h,
@@ -99,7 +99,7 @@ fn scene(w: u32, h: u32) -> ChatScene {
     c.navigation(std::sync::Arc::new(Layout { rooms, sections }), &ids);
     c
 }
-fn rows(count: usize) -> Vec<Wire> {
+pub(super) fn rows(count: usize) -> Vec<Wire> {
     (0..count)
         .map(|i| {
             let mut m = Wire {
@@ -126,7 +126,7 @@ fn rows(count: usize) -> Vec<Wire> {
         })
         .collect()
 }
-fn load(c: &mut ChatScene, expanded: bool, count: usize) {
+pub(super) fn load(c: &mut ChatScene, expanded: bool, count: usize) {
     c.open_thread(0, "0".into(), expanded);
     let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = c.take_action() else {
         panic!()
@@ -203,7 +203,13 @@ fn a_thread_of_another_channel_opens_there_and_revocation_discards_results() {
     c.choose_thread(1, 0);
     assert!(matches!(c.take_action(), Some(Action::Select(1))));
     assert_eq!(c.active, 1);
-    assert!(c.panel.reader.as_ref().unwrap().dirty);
+    // Its read goes out once the channel is there, and only once.
+    assert!(c.shows_thread(1, "0") == Some(false) && !c.panel.open);
+    let Some(Action::Lookup(1, token, Some(Op::Thread(id)))) = c.thread_read_due() else {
+        panic!()
+    };
+    assert!(c.thread_read_due().is_none());
+    c.lookup_result(1, token, ResultView::Thread(id, rows(3)));
     c.event(Event::Text("private".into()), 0);
     c.shell.order = vec![0];
     c.retain_threads();
@@ -215,7 +221,7 @@ fn a_thread_of_another_channel_opens_there_and_revocation_discards_results() {
 }
 /// Threads as the server lists them, by id and replies, the last one
 /// answered first.
-fn threads(list: &[(&str, u32)]) -> Vec<Thread> {
+pub(super) fn threads(list: &[(&str, u32)]) -> Vec<Thread> {
     let mut out = vec![];
     for (id, replies) in list.iter().rev() {
         for n in 0..*replies {
@@ -367,7 +373,7 @@ fn preview_threads() {
     }
 }
 
-fn click(c: &mut ChatScene, x: i32, y: i32) {
+pub(super) fn click(c: &mut ChatScene, x: i32, y: i32) {
     for e in [Event::Move(x, y), Event::Down, Event::Up] {
         c.event(e, 0);
     }
@@ -422,25 +428,24 @@ fn picker_and_formatting_route_only_to_the_reader() {
 #[test]
 fn closed_root_deletion_invalidates_old_request_and_leaves_draft_recoverable() {
     let mut c = scene(320, 700);
-    c.open_thread(0, "0".into(), false);
-    let stale = c.panel.token;
+    let read = |c: &mut ChatScene| match c.take_action() {
+        Some(Action::Lookup(0, token, Some(Op::Thread(_)))) => token,
+        _ => panic!("the thread is read"),
+    };
+    load(&mut c, false, 3);
     c.event(Event::Text("draft".into()), 0);
+    c.open_thread(0, "0".into(), false);
+    let stale = read(&mut c);
     c.close_channel_panel();
     c.thread_changed(0, ThreadChange::Removed("0".into()));
-    // The rail lists what the server has; the panel's list keeps the draft.
-    assert!(c.threads.of(0).is_empty());
-    let cards = c.threads.cards(0, vec![]);
-    assert_eq!(cards.len(), 1);
-    assert!(!cards[0].preview.contains("draft"));
-    c.open_thread(0, cards[0].id.clone(), true);
+    // The server lists nothing any more; the draft keeps its row in the rail.
+    assert!(c.threads.of(0).is_empty() && c.thread_count(0) == 1);
+    c.choose_thread(0, 0);
+    let token = read(&mut c);
     c.lookup_result(0, stale, ResultView::Thread("0".into(), rows(3)));
-    assert!(c.panel.busy && c.panel.reader.as_ref().unwrap().rows.is_empty());
-    c.lookup_result(
-        0,
-        c.panel.token,
-        ResultView::Error("Brak dostępu do kanału."),
-    );
-    assert!(c.has_drafts());
+    assert!(!c.panel.open);
+    c.lookup_result(0, token, ResultView::Error("Brak dostępu do kanału."));
+    assert!(c.panel.open && c.has_drafts());
     // Files waiting in the thread's field go with its draft.
     let file = stellarr_client::chat_ops::uploads::Source::Path("a.png".into());
     assert!(c.chips.add(thread_place(), file));

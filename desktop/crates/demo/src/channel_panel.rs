@@ -14,7 +14,7 @@ use stellarr_client::{
 };
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, LineBox, centred, in_input};
-pub(super) use threads::{RowTarget, Threads, replies};
+pub(super) use threads::{RowTarget, Threads};
 use view::label;
 
 /// The web tabs in their order, then the native thread catalogue.
@@ -185,6 +185,8 @@ pub(super) struct ChannelPanel {
     rows: Vec<Card>,
     items: Vec<materials::Item>,
     reader: Option<threads::Reader>,
+    /// A thread to show once it is read.
+    opening: Option<threads::Opening>,
     next: Option<Op>,
     error: Option<&'static str>,
     pin_error: Option<&'static str>,
@@ -265,6 +267,7 @@ impl ChannelPanel {
         self.items.clear();
         self.next = None;
         self.reader = None;
+        self.opening = None;
         self.down = None;
         self.searched = if tab == 0 {
             self.query
@@ -445,6 +448,9 @@ impl ChatScene {
             self.older_result(result);
             return;
         }
+        let Some(result) = self.thread_opens(i, token, result) else {
+            return;
+        };
         let p = &mut self.panel;
         if !p.open || !p.busy || i != self.active || token != p.token {
             return;

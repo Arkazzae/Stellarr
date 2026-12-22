@@ -1302,7 +1302,7 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
                 assert!(c.suggesting());
             }
             Over::ReaderEmoji => {
-                c.open_thread(0, "0".into(), false);
+                c.open_read_thread(0, "0", false);
                 assert!(c.panel.docked(c.geometry.w));
                 c.emoji.open();
             }

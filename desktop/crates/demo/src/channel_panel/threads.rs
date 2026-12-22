@@ -8,12 +8,14 @@ mod entries;
 mod head;
 mod keys;
 mod later;
+mod opening;
 mod outgoing;
 mod reader;
 mod transcript;
 use super::*;
 use Control::*;
 use entries::Part;
+pub(super) use opening::Opening;
 use reader::column;
 use std::collections::{HashMap, HashSet};
 use stellarr_client::{
@@ -34,6 +36,8 @@ pub(crate) struct Threads {
     stale: HashSet<usize>,
     /// Channels whose toggle is open.
     open: HashSet<usize>,
+    /// How many threads were asked for to be opened, for their tokens.
+    asked: u64,
 }
 
 pub(super) struct Reader {
@@ -45,6 +49,8 @@ pub(super) struct Reader {
     /// The editor over one of the messages takes the keys, not the field.
     edit_keys: bool,
     expanded: bool,
+    /// Opened from its row in the rail, which stays while it is shown.
+    from_rail: bool,
     format: bool,
     confirming: bool,
     rows: Vec<Row>,
@@ -176,29 +182,28 @@ impl ChatScene {
         t.lists.retain(|i, _| allowed.contains(i));
         t.open.retain(|i| allowed.contains(i));
         t.stale.retain(|i| allowed.contains(i));
-        if self.panel.open && !allowed.contains(&self.active) {
-            self.close_channel_panel()
+        if !allowed.contains(&self.active) {
+            self.panel.stop_opening();
+            if self.panel.open {
+                self.close_channel_panel()
+            }
         }
     }
     /// The room shows a thread, so its row in the rail is the current one and
     /// its channel's is not. One still being read is not shown yet.
     pub(crate) fn in_thread(&self) -> bool {
-        let reader = self.panel.reader.as_ref();
-        reader.is_some_and(|r| !r.rows.is_empty())
-    }
-    /// Whether the room shows this thread, or only started to open it.
-    pub(crate) fn shows_thread(&self, i: usize, id: &str) -> Option<bool> {
-        let r = self.panel.reader.as_ref()?;
-        (r.target.0 == i && r.target.1 == id).then_some(!r.rows.is_empty())
+        self.panel.reading()
     }
     /// How many threads the rail lists under a channel: all of them while its
     /// toggle is open, or while the room shows one, which may have been
     /// opened from its message.
     pub(crate) fn listed_threads(&self, i: usize) -> usize {
-        let list = self.threads.of(i);
-        let shown = |t: &Thread| self.shows_thread(i, &t.root.id) == Some(true);
-        if self.threads.open.contains(&i) || list.iter().any(shown) {
-            list.len()
+        let count = self.thread_count(i);
+        let reader = self.panel.reader.as_ref().filter(|r| r.target.0 == i);
+        let shown =
+            |r: &Reader| (0..count).any(|n| self.thread_root(i, n) == Some(r.target.1.as_str()));
+        if self.threads.open.contains(&i) || reader.is_some_and(shown) {
+            count
         } else {
             0
         }
@@ -219,15 +224,15 @@ impl ChatScene {
     /// Changes one channel's threads and keeps the pointer's and keyboard's
     /// place on the thread they were on.
     fn change_threads(&mut self, i: usize, change: impl FnOnce(&mut Vec<Thread>)) {
-        let list = self.threads.lists.entry(i).or_default();
         let held = [self.focus.pressed, self.focus.focused].map(|c| match c {
-            Some(ThreadRow(j, n)) if j == i => list.get(n).map(|t| t.root.id.clone()),
+            Some(ThreadRow(j, n)) if j == i => self.thread_root(i, n).map(str::to_owned),
             _ => None,
         });
-        change(list);
+        change(self.threads.lists.entry(i).or_default());
         let [pressed, focused] = held.map(|id| {
             id.map(|id| {
-                let at = list.iter().position(|t| t.root.id == id);
+                let mut rows = 0..self.thread_count(i);
+                let at = rows.find(|&n| self.thread_root(i, n) == Some(id.as_str()));
                 at.map(|n| ThreadRow(i, n))
             })
         });
@@ -239,50 +244,6 @@ impl ChatScene {
         }
         self.clamp_rail_scroll();
         self.refresh();
-    }
-    pub(crate) fn choose_thread(&mut self, i: usize, n: usize) {
-        if let Some(t) = self.threads.of(i).get(n) {
-            self.open_thread(i, t.root.id.clone(), true)
-        }
-    }
-    pub(crate) fn open_thread(&mut self, i: usize, id: String, expanded: bool) {
-        if self.live.is_none() || self.no_text() {
-            return;
-        }
-        self.leave_call_view();
-        let switching = i != self.active;
-        if switching {
-            self.focus.focused = Some(Channel(i));
-            self.activate(Channel(i));
-        }
-        self.shell.drawer = false;
-        self.shell.search = false;
-        self.shell.found = None;
-        self.focus = Focus::default();
-        self.preedit.clear();
-        self.panel.clear();
-        self.panel.open = true;
-        self.panel.focused = true;
-        self.panel.tab = 4;
-        self.panel.reader = Some(Reader {
-            down: None,
-            selected: None,
-            hover: None,
-            edit_keys: false,
-            target: (i, id.clone()),
-            expanded,
-            format: false,
-            confirming: false,
-            rows: vec![],
-            timeline: Timeline::new(&[], 0),
-            dirty: switching,
-            error: None,
-        });
-        // Keep the Select action intact until the worker confirms the new subscription.
-        if !switching {
-            self.action = Some(self.panel.request(i, Some(Op::Thread(id))))
-        }
-        self.relayout();
     }
     // Metadata does not change the catalogue. Many events during a request
     // require at most one follow-up read of the viewer-specific thread.
@@ -389,6 +350,9 @@ impl ChatScene {
         {
             send(self, client, ids, action)
         }
+        if let Some(action) = self.thread_read_due() {
+            send(self, client, ids, action)
+        }
         if !self.panel.busy
             && let Some(reader) = &mut self.panel.reader
             && reader.dirty
@@ -407,6 +371,10 @@ impl ChatScene {
     pub(super) fn thread_result(&mut self, result: ResultView) {
         let body = self.thread_body();
         let r = self.panel.reader.as_mut().unwrap();
+        // What is there stays when reading it again fails.
+        if matches!(result, ResultView::Error(_)) && !r.rows.is_empty() {
+            return;
+        }
         let anchor = r
             .timeline
             .visible()

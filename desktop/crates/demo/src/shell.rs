@@ -1144,6 +1144,9 @@ impl ChatScene {
         if matches!(c, Channel(_) | Voice(_) | Social | Server(_)) {
             self.activity_gives_way();
         }
+        if matches!(c, Channel(_) | Server(_) | Social) {
+            self.panel.stop_opening()
+        }
         match c {
             Channel(i) if docked && i != self.active => self.switch_panel_channel(i),
             Reply(_) | Edit(_) | Delete(_) if docked => {}

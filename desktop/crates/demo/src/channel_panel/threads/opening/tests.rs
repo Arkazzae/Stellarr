@@ -1,0 +1,145 @@
+use super::super::tests::{click, load, rows, scene, threads};
+use super::*;
+
+/// The read a thread waits for.
+fn asked(c: &mut ChatScene) -> (u64, String) {
+    let Some(Action::Lookup(_, token, Some(Op::Thread(id)))) = c.take_action() else {
+        panic!("a thread is read")
+    };
+    (token, id)
+}
+fn held(c: &ChatScene) -> usize {
+    c.panel.reader.as_ref().map_or(0, |r| r.rows.len())
+}
+fn first(id: &str) -> Vec<Wire> {
+    let mut rows = rows(1);
+    rows[0].id = id.into();
+    rows
+}
+fn has(c: &ChatScene, want: Control) -> bool {
+    c.controls().iter().any(|(at, _)| *at == want)
+}
+
+#[test]
+fn a_message_opens_its_thread_with_what_the_room_has() {
+    let mut c = scene(1440, 900);
+    let posts: Vec<_> = rows(3).into_iter().map(Arc::new).collect();
+    let post = posts.iter().map(|m| Message {
+        raw: Some(m),
+        id: &m.id,
+        name: &m.author.display_name,
+        created_at: &m.created_at,
+        content: &m.content,
+        edited: false,
+        own: false,
+        author_id: &m.author.id,
+        reply: None,
+        likes: 0,
+        liked: false,
+    });
+    c.snapshot(0, post, false);
+    c.open_thread(0, "0".into(), false);
+    assert!(c.in_thread() && held(&c) == 3);
+    assert!(c.panel.reply_target().is_some());
+    // The rest of it follows, and what is there stays if that fails.
+    let (token, id) = asked(&mut c);
+    c.lookup_result(0, token, ResultView::Thread(id, rows(5)));
+    assert_eq!(held(&c), 5);
+    c.thread_result(ResultView::Error("offline"));
+    assert_eq!(held(&c), 5);
+    // A thread whose first message is older than the room opens once read.
+    c.close_channel_panel();
+    c.open_thread(0, "older".into(), false);
+    assert!(!c.in_thread());
+    let (token, id) = asked(&mut c);
+    c.lookup_result(0, token, ResultView::Thread(id, first("older")));
+    assert!(c.in_thread() && !c.panel.expanded());
+}
+
+#[test]
+fn the_room_stays_until_a_thread_from_the_rail_is_read() {
+    let mut c = scene(1440, 900);
+    c.channel_threads(0, threads(&[("0", 2), ("b", 1)]));
+    load(&mut c, false, 3);
+    c.choose_thread(0, 1);
+    assert_eq!(held(&c), 3);
+    assert_eq!(c.shows_thread(0, "0"), Some(true));
+    assert_eq!(c.shows_thread(0, "b"), Some(false));
+    let (token, id) = asked(&mut c);
+    c.lookup_result(0, token, ResultView::Thread(id, first("b")));
+    assert_eq!(c.shows_thread(0, "b"), Some(true));
+    assert!(c.shows_thread(0, "0").is_none() && c.panel.expanded());
+    // One that cannot be read changes nothing.
+    c.choose_thread(0, 0);
+    let (token, _) = asked(&mut c);
+    c.lookup_result(0, token, ResultView::Error("offline"));
+    assert_eq!(c.shows_thread(0, "b"), Some(true));
+    assert!(c.panel.opening.is_none());
+    // The channel's own row leads out of both, and a late answer is nothing.
+    c.choose_thread(0, 0);
+    let (token, id) = asked(&mut c);
+    c.focus.focused = Some(Channel(0));
+    c.activate(Channel(0));
+    c.lookup_result(0, token, ResultView::Thread(id, rows(3)));
+    assert!(!c.panel.open);
+    // A list beside the room goes at once.
+    c.open_channel_panel(1);
+    c.take_action();
+    c.choose_thread(0, 0);
+    assert!(!c.panel.open && c.panel.opening.is_some());
+}
+
+#[test]
+fn an_unsent_reply_to_a_message_without_answers_waits_in_the_rail() {
+    let mut c = scene(1440, 900);
+    // Beside its message nothing moves in the rail while words are typed.
+    load(&mut c, false, 1);
+    c.event(Event::Text("secret".into()), 0);
+    assert!(c.thread_count(0) == 0 && !has(&c, ThreadList(0)));
+    c.close_channel_panel();
+    assert!(c.thread_count(0) == 1 && has(&c, ThreadList(0)));
+    let (words, about) = c.thread_words(0, 0).unwrap();
+    assert!(!words.contains("secret") && about.len() == 1);
+    c.toggle_threads(0);
+    assert!(has(&c, ThreadRow(0, 0)));
+    // Opened from there it keeps its row, also when it cannot be read: then
+    // the words can be dropped.
+    c.choose_thread(0, 0);
+    let (token, _) = asked(&mut c);
+    c.lookup_result(0, token, ResultView::Error("Brak dostępu do kanału."));
+    assert!(c.in_thread() && c.panel.error.is_some());
+    assert!(c.thread_count(0) == 1 && c.shows_thread(0, "0") == Some(true));
+    let r = c.panel_rect();
+    for _ in 0..2 {
+        click(&mut c, r.x + 60, r.y + 110);
+    }
+    assert!(!c.panel.open && !c.has_drafts());
+    assert!(c.thread_count(0) == 0 && !has(&c, ThreadList(0)));
+    // A file alone waits there too; an answer makes it an ordinary thread.
+    let place = Place {
+        room: 0,
+        thread: Some("0".into()),
+    };
+    let file = stellarr_client::chat_ops::uploads::Source::Path("a.png".into());
+    assert!(c.chips.add(place, file));
+    assert_eq!(c.thread_count(0), 1);
+    c.focus.focused = Some(ThreadRow(0, 0));
+    c.channel_threads(0, threads(&[("b", 1)]));
+    assert_eq!(c.focus.focused, Some(ThreadRow(0, 1)));
+    c.channel_threads(0, threads(&[("0", 1), ("b", 1)]));
+    assert_eq!(c.thread_count(0), 2);
+}
+
+#[test]
+fn the_rail_holds_every_thread_of_a_channel_with_hundreds() {
+    let mut c = scene(1440, 900);
+    let names: Vec<String> = (0..300).map(|n| format!("t{n:03}")).collect();
+    let list: Vec<_> = names.iter().map(|n| (n.as_str(), 1)).collect();
+    c.channel_threads(0, threads(&list));
+    c.toggle_threads(0);
+    assert_eq!(c.listed_threads(0), 300);
+    assert!(has(&c, ThreadRow(0, 0)) && !has(&c, ThreadRow(0, 299)));
+    c.shell.rail_y = i32::MAX / 2;
+    c.clamp_rail_scroll();
+    assert!(has(&c, ThreadRow(0, 299)));
+}

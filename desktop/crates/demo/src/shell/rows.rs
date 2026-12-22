@@ -2,7 +2,6 @@
 //! their carets, channel rows with unread weight, mute mark and the managers'
 //! cog, and voice rooms with who is speaking, muted, on camera or live.
 use super::*;
-use crate::channel_panel::{replies, snippet};
 use navigation::{LIFTED, Look};
 use stellarr_client::voice::{Member, Source};
 use stellarr_ui::icons::draw as icon;
@@ -86,7 +85,7 @@ impl ChatScene {
     /// The toggle of a channel that has threads, at the row's right edge or
     /// before the cog.
     pub(super) fn thread_toggle(&self, i: usize, r: Rect) -> Option<Rect> {
-        if self.threads.of(i).is_empty() {
+        if self.thread_count(i) == 0 {
             return None;
         }
         let cog = self.row_cog(Channel(i), r).map_or(0, |_| 20);
@@ -296,11 +295,12 @@ impl ChatScene {
     /// `.channel-thread`: the first message's words over who wrote it and how
     /// many answers it has.
     pub(crate) fn paint_thread_row(&self, s: &mut Surface, r: Rect, i: usize, n: usize) {
-        let Some(thread) = self.threads.of(i).get(n) else {
+        let Some((words, about)) = self.thread_words(i, n) else {
             return;
         };
         let hover = self.rail_hover(ThreadRow(i, n));
-        let shown = self.shows_thread(i, &thread.root.id);
+        let root = self.thread_root(i, n);
+        let shown = root.and_then(|id| self.shows_thread(i, id));
         if shown == Some(true) {
             s.rounded(r, 6, ROOM);
         } else {
@@ -314,18 +314,12 @@ impl ChatScene {
         };
         let end = r.x + r.width as i32 - 8;
         icon(s, "thread", r.x + 28, r.y + 7, 13, ink(DIM, DIM));
-        let words = snippet(&thread.root.preview);
         let face = Face::new(12, 550);
         // Two lines, 16.2 px and 14.3 px tall, 1 px apart from 5 px down.
         let y = LineBox::below(12, 1620, r.y, 500);
         label_face(s, r.x + 50, y, end, &words, face, ink(BODY, INK));
-        let about = format!(
-            "{} · {}",
-            thread.root.author_name,
-            replies(thread.reply_count)
-        );
         let y = LineBox::below(11, 1430, r.y, 2220);
-        view::label(s, r.x + 50, y, end, &about, 11, ink(DIM, BODY));
+        view::label(s, r.x + 50, y, end, &about.join(" · "), 11, ink(DIM, BODY));
     }
     /// What a seat's row marks, as the web's `VoiceOccupantRow`: someone in
     /// this client's call is drawn from their seat, anyone else from what
