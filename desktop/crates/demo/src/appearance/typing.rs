@@ -45,8 +45,8 @@ impl ChatScene {
         match item.target {
             Target::Field(i) if a.profile.takes(i) => {
                 let (r, words) = (item.rect, &a.profile.fields[i as usize]);
-                let r = profile::text_rect(item.target, r);
-                Some(self.draft_foot(r, words, profile::hand(i)))
+                let hand = self.profile_hand(i);
+                Some(self.draft_foot(profile::text_rect(hand, r), words, hand))
             }
             Target::Looks(knob) => self.look_ime(knob, item.rect),
             Target::Slot(..) => self.security_form_ime(item.rect),

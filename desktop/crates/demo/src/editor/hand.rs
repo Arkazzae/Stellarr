@@ -29,7 +29,7 @@ const CODE_TALL: u32 = 250;
 const HEAD: u32 = 40;
 
 impl Hand {
-    /// A field of several lines in a settings page.
+    /// A field of several lines.
     pub const PLAIN: Self = Self {
         face: Face::new(15, 400),
         own: 15,
@@ -43,6 +43,26 @@ impl Hand {
         one: true,
         ..Self::PLAIN
     };
+    /// `.set-input`, and `large` on a phone or under a finger.
+    pub const fn setting(large: bool) -> Self {
+        let (own, line) = if large { (16, 2560) } else { (14, 2240) };
+        Self {
+            face: Face::new(own, 400),
+            own,
+            line,
+            ..Self::ONE
+        }
+    }
+    /// `.pf-bio-editor textarea`, and `large` where the others are.
+    pub const fn bio(large: bool) -> Self {
+        let (own, line) = if large { (16, 2480) } else { (14, 2170) };
+        Self {
+            face: Face::new(own, 400),
+            own,
+            line,
+            ..Self::PLAIN
+        }
+    }
     /// `.mp-send input`: smaller words, and at 16 px on a phone or under a
     /// finger.
     pub const fn card(touch: bool) -> Self {

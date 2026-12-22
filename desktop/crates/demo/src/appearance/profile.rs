@@ -172,14 +172,10 @@ fn fit(d: &mut Draft, text: &str, limit: usize) {
         d.insert(&text[..end])
     }
 }
-/// How field `i` is written in.
-pub(super) fn hand(i: u8) -> Hand {
-    if i == 2 { Hand::PLAIN } else { Hand::ONE }
-}
 /// Where a field's text sits inside its box: 12 px in from the bio's, and
 /// 14 from the line of the others.
-pub(super) fn text_rect(target: Target, r: Rect) -> Rect {
-    if target == Target::Field(2) {
+pub(super) fn text_rect(hand: Hand, r: Rect) -> Rect {
+    if !hand.one {
         Rect::new(
             r.x + 12,
             r.y + 12,
@@ -187,11 +183,12 @@ pub(super) fn text_rect(target: Target, r: Rect) -> Rect {
             r.height.saturating_sub(24),
         )
     } else {
+        let tall = hand.tall(1);
         Rect::new(
             r.x + 15,
-            r.y + (r.height as i32 - 22) / 2,
+            r.y + (r.height as i32 - tall as i32) / 2,
             r.width.saturating_sub(30),
-            22,
+            tall,
         )
     }
 }
@@ -681,6 +678,15 @@ impl ChatScene {
             Some(_) => Cursor::Pointer,
         })
     }
+    /// How field `i` is written in.
+    pub(super) fn profile_hand(&self, i: u8) -> Hand {
+        let large = self.screen().large();
+        if i == 2 {
+            Hand::bio(large)
+        } else {
+            Hand::setting(large)
+        }
+    }
     /// Typing in a field. Handled before focus moves, so arrows move the caret.
     pub(super) fn profile_key(&mut self, e: &Event) -> bool {
         let Some(Target::Field(i)) = self.appearance.focus else {
@@ -705,7 +711,8 @@ impl ChatScene {
         let target = Target::Field(i as u8);
         let l = self.settings_layout();
         let item = l.items.iter().find(|it| it.target == target);
-        let r = item.map_or(Rect::default(), |it| text_rect(target, it.rect));
+        let hand = self.profile_hand(i as u8);
+        let r = item.map_or(Rect::default(), |it| text_rect(hand, it.rect));
         let p = &mut self.appearance.profile;
         let d = p.field(i);
         let before = d.body.clone();
@@ -741,7 +748,7 @@ impl ChatScene {
             | Event::Extend(k) => {
                 let k = if bio { *k } else { in_line(*k) };
                 let extend = matches!(e, Event::Extend(_));
-                if let Some(copied) = d.key_at(r, hand(i as u8), k, extend) {
+                if let Some(copied) = d.key_at(r, hand, k, extend) {
                     self.action = Some(Action::Copy(copied))
                 }
             }
@@ -762,9 +769,10 @@ impl ChatScene {
         let Target::Field(i) = item.target else {
             return;
         };
-        let r = text_rect(item.target, item.rect);
+        let hand = self.profile_hand(i);
+        let r = text_rect(hand, item.rect);
         let words = &mut self.appearance.profile.fields[i as usize];
-        let under = words.under(r, hand(i), at);
+        let under = words.under(r, hand, at);
         let to = self.clicks.point(&under, extend);
         words.pick(to)
     }
@@ -1099,11 +1107,12 @@ impl ChatScene {
                     let kit = self.kit(Place::Sheet, ROOM);
                     kit.field(s, r, Well::Set, at, false);
                 }
+                let hand = self.profile_hand(i);
                 self.paint_draft(
                     s,
-                    text_rect(item.target, r),
+                    text_rect(hand, r),
                     &p.fields[i as usize],
-                    hand(i),
+                    hand,
                     hint,
                     focus,
                 );
@@ -1504,7 +1513,15 @@ mod tests {
         let field = rect(&c, Target::Field(0)).height;
         let small = rect(&c, Target::Format(0));
         let lead = small.x - rect(&c, Target::Field(2)).x;
+        // `rows={6}`: six lines fill the bio, in either size.
+        let six = |c: &ChatScene| {
+            let hand = c.profile_hand(2);
+            let room = text_rect(hand, rect(c, Target::Field(2))).height;
+            assert!(room.abs_diff(hand.tall(6)) <= 1, "{room} for {hand:?}");
+        };
+        six(&c);
         c.pointer_coarse(true);
+        six(&c);
         assert!(rect(&c, Target::Field(0)).height >= field + 3);
         let tools = [0, 1, 2, 3, 4].map(|k| rect(&c, Target::Format(k)));
         assert!(tools.iter().all(|r| (r.width, r.height) == (44, 44)));
