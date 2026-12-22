@@ -793,14 +793,33 @@ impl ChatScene {
     pub(crate) fn paint_board(&self, s: &mut Surface) {
         let Some(l) = self.board_layout() else { return };
         if l.hung.inside {
-            return self.paint_more(s, l.panel, |s| self.paint_board_panel(s, &l));
+            self.paint_more(s, l.panel, |s| self.paint_board_panel(s, &l));
+        } else {
+            let pose = s.play("board.panel", (), &POP_RISE);
+            s.group(pose, l.panel, |s| {
+                s.shadow(l.panel, 14, 8, 24, self.appearance.tones.elev_drawer);
+                s.rounded(l.panel, 14, PANEL);
+                self.paint_board_panel(s, &l);
+            });
         }
-        let pose = s.play("board.panel", (), &POP_RISE);
-        s.group(pose, l.panel, |s| {
-            s.shadow(l.panel, 14, 8, 24, self.appearance.tones.elev_drawer);
-            s.rounded(l.panel, 14, PANEL);
-            self.paint_board_panel(s, &l);
-        });
+        if let Some((part, at, words)) = self.board_title(&l) {
+            self.title_note(s, ("board", part), at, words)
+        }
+    }
+    /// What a resting mouse is told: a sound's whole name, which its pad may
+    /// cut, and what the speaker in the head does.
+    fn board_title(&self, l: &Laid) -> Option<(Part, Rect, &str)> {
+        let b = &self.shell.board;
+        if self.shell.coarse || b.panel.held.is_some() {
+            return None;
+        }
+        let part = l.part_at(self.pointer)?;
+        let words = match part {
+            Part::Level => web!("voice.soundboardVolume"),
+            Part::Pad(i) => b.sounds.as_ref()?.sounds.get(i)?.name.as_str(),
+            _ => return None,
+        };
+        Some((part, l.seen(part, l.rect(part)?)?, words))
     }
     fn paint_board_panel(&self, s: &mut Surface, l: &Laid) {
         let Some(v) = self.voice.as_ref() else { return };

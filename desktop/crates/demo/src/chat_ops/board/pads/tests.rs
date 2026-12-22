@@ -307,6 +307,28 @@ fn a_finger_scrolls_the_pads_and_a_tap_plays_one() {
 }
 
 #[test]
+fn a_resting_mouse_is_told_the_whole_name_of_a_cut_pad() {
+    let mut sounds = board(3);
+    let name = "Bardzo długa nazwa dźwięku, której pad nie mieści";
+    sounds.sounds[1].name = name.into();
+    let mut s = call(1280, 800, sounds);
+    open(&mut s, DOCK);
+    let told = |s: &ChatScene| {
+        let l = s.board_layout().unwrap();
+        s.board_title(&l).map(|(.., words)| words.to_owned())
+    };
+    let (x, y) = middle(part(&s, Part::Pad(1)));
+    s.event(Event::Move(x, y), 0);
+    assert_eq!(told(&s).as_deref(), Some(name));
+    // Not over a press, and not to a finger.
+    s.event(Event::Down, 0);
+    assert_eq!(told(&s), None);
+    s.event(Event::Up, 0);
+    s.pointer_coarse(true);
+    assert_eq!(told(&s), None);
+}
+
+#[test]
 fn it_opens_in_the_window_its_button_is_in() {
     let mut s = stage(1600, 900, board(3));
     s.media_action(Control::PopOut);
