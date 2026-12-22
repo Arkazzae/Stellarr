@@ -11,6 +11,7 @@ use crate::controls::{Look, Place, Screen};
 use crate::settings_frame::Scroller;
 use accesskit::{Node, Role};
 use pen::Paper;
+use std::cell::Cell;
 
 /// `.act-modal .dlg-body` in `.sec-step`: the gap between its parts in a
 /// window `w` wide.
@@ -31,6 +32,9 @@ pub(super) struct Dialog {
     linking: Option<String>,
     /// A press began beside the card.
     beside: bool,
+    /// The screen is shared. Set each time the step is drawn or read, as a
+    /// share starts and ends without a word to it.
+    shared: Cell<bool>,
 }
 
 /// The card laid out, and where the page is in it.
@@ -118,6 +122,16 @@ impl Login {
         } else {
             typed.to_owned()
         })
+    }
+    /// Whether others see the screen the step is on: it then keeps to itself
+    /// what would let them into the account.
+    pub(crate) fn share(&self, shared: bool) {
+        if let Some(dialog) = &self.dialog {
+            dialog.shared.set(shared)
+        }
+    }
+    pub(super) fn shared(&self) -> bool {
+        self.dialog.as_ref().is_some_and(|d| d.shared.get())
     }
     /// The recovery codes are on screen, which are shown only once.
     pub(crate) fn shows_codes(&self) -> bool {
@@ -352,7 +366,6 @@ impl Login {
             };
             let mut pen = self.pen(Some(paper), x, w);
             pen.hover = self.hovered();
-            pen.shared = chat.sharing();
             pen.y = top;
             self.compose(&mut pen);
         });
@@ -360,8 +373,8 @@ impl Login {
         self.keep_moving(s);
     }
     /// The dialog for a screen reader: its title and sentence, then the
-    /// page's words and controls. `shared` says that the screen is.
-    pub(crate) fn read_dialog(&self, tree: &mut Snapshot, shared: bool) {
+    /// page's words and controls.
+    pub(crate) fn read_dialog(&self, tree: &mut Snapshot) {
         let card = self.sheet().card;
         let mut whole = Node::new(Role::Dialog);
         whole.set_modal();
@@ -372,7 +385,7 @@ impl Login {
         }
         tree.plain(Target::SecurityStep, card.at, whole);
         tree.enter();
-        self.read(tree, Target::SecurityStepControl, shared);
+        self.read(tree, Target::SecurityStepControl);
     }
 }
 

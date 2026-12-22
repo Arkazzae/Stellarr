@@ -156,7 +156,7 @@ Known differences:
 
 - The account's key stays on the device between runs in a file sealed under a key that the system's key store holds, where a browser keeps it in its own storage. Without a key store it stays in memory until sign-out or quitting.
 - A record of confirmed codes that does not read is never written over: every contact counts as reported different until a code is confirmed, every conversation asks before plaintext, and a consent given meanwhile holds only until the app quits.
-- A new recovery code is never shown on a shared screen: the settings hold it back, as they do new backup codes, and the messages side stops the share before it shows a recovery code or a safety code.
+- A new recovery code is never shown on a shared screen: the settings hold it back, as they do new backup codes and an authenticator's QR code and key, which can still be copied. A password or a backup code typed there to confirm a change is dots meanwhile, whatever its button says. The messages side stops the share before it shows a recovery code or a safety code.
 
 ## Voice, video and sharing
 

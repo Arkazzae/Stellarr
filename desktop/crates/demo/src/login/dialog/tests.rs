@@ -183,7 +183,7 @@ fn a_provider_that_did_not_confirm_is_asked_again() {
     login.challenge_message("Zalogowano na inne konto.");
     assert!(!login.busy && login.problem.is_some());
     assert!(foot(&login) > before, "no room for the words");
-    let words = login.reading(false).1;
+    let words = login.reading().1;
     assert!(words.iter().any(|w| w.words == "Zalogowano na inne konto."));
     assert!(provider(click(&mut login, Id::Provider(0))));
     assert!(login.problem.is_none());

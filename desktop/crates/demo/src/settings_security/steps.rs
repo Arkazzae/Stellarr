@@ -334,6 +334,7 @@ impl ChatScene {
         let scrim = self.appearance.tones.scrim_strong;
         let steps = self.account.steps.as_deref();
         let card = steps.map(|steps| {
+            steps.share(self.sharing());
             let sheet = steps.sheet();
             (sheet.at(), (steps, sheet))
         });
@@ -368,9 +369,12 @@ impl ChatScene {
             q.read(tree, &l, asking.at, Access::SecurityQuestion, |_| {});
             return true;
         }
-        let steps = self.account.steps.as_ref();
-        let shared = self.sharing();
-        steps.map(|steps| steps.read_dialog(tree, shared)).is_some()
+        let steps = self.account.steps.as_deref();
+        let read = |steps: &Login| {
+            steps.share(self.sharing());
+            steps.read_dialog(tree)
+        };
+        steps.map(read).is_some()
     }
     /// Moves the keyboard to the step's `k`-th control, as assistive
     /// technology asks.

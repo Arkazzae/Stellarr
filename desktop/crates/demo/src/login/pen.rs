@@ -6,7 +6,7 @@
 use super::*;
 use crate::accessibility::live::Kind;
 use crate::{
-    appearance::Tones,
+    appearance::{Tones, code_hidden},
     controls::{Button, Kit, Look, State, Well},
     lines::{balance, pretty, px, tall, text_y},
 };
@@ -169,6 +169,11 @@ pub(super) fn tick(label: Rect) -> Rect {
 pub(super) fn plate_room(w: u32) -> u32 {
     w.saturating_sub(34)
 }
+/// The height of a plate of `n` lines a `gap` apart.
+fn plate_height(n: usize, gap: i32) -> i32 {
+    let n = n as i32;
+    3000 + n * body(13) + (n - 1).max(0) * gap
+}
 /// The colour the server names for a person, or the one the app gives them.
 pub(super) fn face_color(css: &str, id: &str) -> Color {
     match stellarr_client::chat_ops::appearance::color::css(css) {
@@ -219,7 +224,8 @@ pub(super) struct Pen<'a> {
     pub keyed: bool,
     /// A request runs: what the web disables meanwhile is faded.
     pub busy: bool,
-    /// The screen is shared, so no code to write down is shown or said.
+    /// The screen is shared, so no key and no code to write down is shown
+    /// or said.
     pub shared: bool,
 }
 
@@ -1027,12 +1033,19 @@ impl<'a> Pen<'a> {
 
     /// A QR code on light paper, which a scanner needs whatever the theme,
     /// with four light modules around. It fills the paper: each edge between
-    /// modules is on the nearest pixel, so some are a pixel wider.
-    pub fn qr(&mut self, qr: &stellarr_client::Qr) {
+    /// modules is on the nearest pixel, so some are a pixel wider. A reader
+    /// has its `name`.
+    pub fn qr(&mut self, qr: &stellarr_client::Qr, name: &str) {
         const SIDE: u32 = 176;
+        let top = self.y;
         let mut r = self.block(SIDE as i32);
         r.x += (r.width as i32 - SIDE as i32).max(0) / 2;
         r.width = SIDE;
+        if self.shared {
+            self.withheld(r);
+            return self.say(top, Kind::Copy, code_hidden());
+        }
+        self.say(top, Kind::Copy, name);
         let Some(p) = &mut self.paper else { return };
         p.s.rounded(r, 6, rgb(255, 255, 255));
         let n = qr.size();
@@ -1060,6 +1073,23 @@ impl<'a> Pen<'a> {
         }
     }
 
+    /// The box `r` of a secret while the screen is shared: why it is empty.
+    fn withheld(&mut self, r: Rect) {
+        const LINE_HEIGHT: i32 = 2015;
+        let Some(p) = &mut self.paper else { return };
+        p.s.rounded(r, 10, FIELD);
+        p.s.border(r, 10, 1, LINE);
+        let (face, room) = (Face::new(13, 400), r.width.saturating_sub(26));
+        let lines: Vec<&str> = face.wrap_strictly(code_hidden(), room).collect();
+        let spare = 100 * r.height as i32 - LINE_HEIGHT * lines.len() as i32;
+        let mut y = 100 * r.y + spare / 2;
+        for text in lines {
+            let x = r.x + (r.width as i32 - face.width(text.trim_end()) as i32) / 2;
+            face.draw(p.s, x, text_y(13, y, LINE_HEIGHT), text, BODY);
+            y += LINE_HEIGHT;
+        }
+    }
+
     /// Lines to compare or to write down in a box, a `gap` apart.
     pub fn plate(&mut self, lines: &[&str], gap: i32) {
         self.plate_tracked(lines, gap, 0)
@@ -1071,19 +1101,16 @@ impl<'a> Pen<'a> {
         const EDGE: i32 = 1500;
         let room = plate_room(self.w);
         let lines = |code| mono::wrap_tracked(code, 13, TRACKING, room);
-        let mut all: Vec<&str> = codes.iter().copied().flat_map(lines).collect();
+        let all: Vec<&str> = codes.iter().copied().flat_map(lines).collect();
+        let top = self.y;
         if self.shared {
-            all.fill("");
+            let high = plate_height(all.len(), GAP);
+            self.withheld(Rect::new(self.x, px(top), self.w, tall(top, high)));
+            self.y += high;
+            return self.say(top, Kind::Copy, code_hidden());
         }
-        let (top, x, w) = (self.y, self.x, self.w);
         self.plate_tracked(&all, GAP, TRACKING);
         let end = self.y;
-        if self.shared {
-            (self.x, self.w, self.y) = (x + 17, room, top + EDGE);
-            self.note(crate::appearance::code_hidden());
-            (self.x, self.w, self.y) = (x, w, end);
-            return;
-        }
         self.say(top, Kind::List, name);
         let mut at = top + EDGE;
         for &code in codes {
@@ -1097,8 +1124,7 @@ impl<'a> Pen<'a> {
     /// A plate with the letters' `tracking`.
     fn plate_tracked(&mut self, lines: &[&str], gap: i32, tracking: u32) {
         let line = body(13);
-        let n = lines.len() as i32;
-        let high = 3000 + n * line + (n - 1).max(0) * gap;
+        let high = plate_height(lines.len(), gap);
         if let Some(p) = &mut self.paper {
             let r = Rect::new(self.x, px(self.y), self.w, tall(self.y, high));
             p.s.rounded(r, 10, FIELD);
@@ -1111,7 +1137,8 @@ impl<'a> Pen<'a> {
         self.y += high;
     }
     /// The groups of a key to type by hand, under `label`, with its Copy
-    /// beside it, which works while the page waits.
+    /// beside it, which works while the page waits and on a shared screen. A
+    /// reader never has the key.
     pub fn key(&mut self, label: &str, groups: &[&str], id: Id, copy: &str) {
         self.label(label, None, None);
         let b = Button::new(Look::Plain, copy);
@@ -1121,9 +1148,14 @@ impl<'a> Pen<'a> {
         let line = body(13);
         let text = 2200 + line * lines.len() as i32;
         let high = text.max(100 * CONTROL);
-        let top = self.y + (high - text) / 2;
-        if let Some(p) = &mut self.paper {
-            let r = Rect::new(self.x, px(top), boxed, tall(top, text));
+        let start = self.y;
+        let top = start + (high - text) / 2;
+        let r = Rect::new(self.x, px(top), boxed, tall(top, text));
+        self.y += high;
+        if self.shared {
+            self.withheld(r);
+            self.say(start, Kind::Copy, &format!("{label}: {}", code_hidden()));
+        } else if let Some(p) = &mut self.paper {
             p.s.rounded(r, 10, FIELD);
             p.s.border(r, 10, 1, LINE);
             for (i, text) in lines.iter().enumerate() {
@@ -1131,10 +1163,9 @@ impl<'a> Pen<'a> {
                 mono::draw_tracked(p.s, (r.x + 13, y), text, 13, KEY, INK);
             }
         }
-        let y = px(self.y + (high - 100 * CONTROL) / 2);
+        let y = px(start + (high - 100 * CONTROL) / 2);
         let at = Rect::new(self.x + boxed as i32 + 8, y, wide, CONTROL as u32);
         self.button_at(id, at, &b, false);
-        self.y += high;
     }
 
     /// The row under a page: the language on the left and on the right a

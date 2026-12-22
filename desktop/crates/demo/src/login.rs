@@ -888,6 +888,7 @@ impl Login {
     }
     fn input<'a>(&self, f: Field, shown: &'a (String, usize), placeholder: &'a str) -> Input<'a> {
         let id = Id::Field(f);
+        let bare = self.shown && !self.shared();
         Input {
             id,
             value: &shown.0,
@@ -904,13 +905,13 @@ impl Login {
                 _ => Lead::None,
             },
             toggle: (f == Field::Password).then(|| {
-                if self.shown {
+                if bare {
                     web!("auth.password.hideShort")
                 } else {
                     web!("auth.password.showShort")
                 }
             }),
-            reveal: if self.shown {
+            reveal: if bare {
                 web!("auth.password.hide")
             } else {
                 web!("auth.password.show")
@@ -1278,6 +1279,8 @@ impl Login {
                 Some(LoginAction::Language(locale))
             }
             Id::Demo => Some(LoginAction::Demo),
+            // A password does not come out on a shared screen.
+            Id::Show if self.shared() => None,
             Id::Show => {
                 self.shown = !self.shown;
                 if !self.shown {
@@ -1607,19 +1610,13 @@ impl Login {
     /// as they are shown this once to be written down.
     pub(super) fn accessible_login(&self, tree: &mut accessibility::Snapshot) {
         self.accessible_instead(tree);
-        self.read(tree, accessibility::Target::Login, false);
+        self.read(tree, accessibility::Target::Login);
     }
     /// Reads the page with each control as the target `at` its place.
-    /// `shared` says that the screen is.
-    fn read(
-        &self,
-        tree: &mut accessibility::Snapshot,
-        at: fn(usize) -> accessibility::Target,
-        shared: bool,
-    ) {
+    fn read(&self, tree: &mut accessibility::Snapshot, at: fn(usize) -> accessibility::Target) {
         use accessibility::live::Kind;
         use accesskit::{Action, Invalid, Live, Role, Toggled};
-        let (hits, said) = self.reading(shared);
+        let (hits, said) = self.reading();
         let speak = |tree: &mut accessibility::Snapshot, after: usize| {
             let mut outer = None;
             for (n, words) in said.iter().enumerate().filter(|(_, w)| w.after == after) {

@@ -74,10 +74,13 @@ fn choose(email: bool, passkey: bool) -> Enrollment {
 
 /// A new authenticator key with the server's address for it.
 fn enter() -> Enrollment {
-    let address = format!("otpauth://totp/Stellarr:maja?secret={SECRET}&issuer=Stellarr");
+    enter_with(SECRET)
+}
+fn enter_with(secret: &str) -> Enrollment {
+    let address = format!("otpauth://totp/Stellarr:maja?secret={secret}&issuer=Stellarr");
     Enrollment::Enter(
-        Secret::new(SECRET.into()),
-        stellarr_client::Qr::otpauth(&address, SECRET),
+        Secret::new(secret.into()),
+        stellarr_client::Qr::otpauth(&address, secret),
     )
 }
 
@@ -1278,6 +1281,20 @@ fn a_step_is_read_as_a_dialog_without_the_key_and_with_new_codes() {
     named(&t, web!("security.codesDone"));
 }
 
+/// Others see the screen from here on.
+fn share(c: &mut ChatScene) {
+    let mut voice = stellarr_client::voice::fixture();
+    voice.connected = true;
+    voice.capture(Some(stellarr_client::voice::Source::Screen));
+    c.voice = Some(voice);
+}
+/// The picture of the open step.
+fn picture(c: &ChatScene) -> Vec<u8> {
+    let mut s = Surface::new(1280, 800);
+    c.paint_security_step(&mut s);
+    s.pixels().to_vec()
+}
+
 /// A share that starts while the codes are up hides them from the screen and
 /// from what may read it aloud there, and moves nothing.
 #[test]
@@ -1286,16 +1303,11 @@ fn new_codes_are_neither_shown_nor_read_on_a_shared_screen() {
         let mut c = scene(1280, 800, Page::Login);
         c.security_told(Told::Step(Enrollment::Save(vec![Secret::new(code.into())])));
         if shared {
-            let mut voice = stellarr_client::voice::fixture();
-            voice.connected = true;
-            voice.capture(Some(stellarr_client::voice::Source::Screen));
-            c.voice = Some(voice);
+            share(&mut c);
         }
-        let mut s = Surface::new(1280, 800);
-        c.paint_security_step(&mut s);
         let t = tree(&c);
         let saved = named(&t, web!("auth.codes.saved")).node.bounds();
-        (s.pixels().to_vec(), said(&t), saved)
+        (picture(&c), said(&t), saved)
     };
     let (one, words, saved) = shot(false, "AAAA-1111");
     assert!(words.contains("AAAA-1111"));
@@ -1305,6 +1317,67 @@ fn new_codes_are_neither_shown_nor_read_on_a_shared_screen() {
     assert!(words.contains(crate::appearance::code_hidden()));
     assert!(one == shot(true, "BBBB-2222").0);
     assert_eq!(saved, shared);
+}
+
+/// Whoever has the key makes the account's codes for good: a shared screen
+/// has neither it nor its QR code, though it can still be copied.
+#[test]
+fn a_new_key_and_its_qr_code_stay_off_a_shared_screen() {
+    let shot = |shared: bool, secret: &str| {
+        let mut c = scene(1280, 800, Page::Login);
+        c.security_told(Told::Step(choose(true, true)));
+        c.security_told(Told::Step(enter_with(secret)));
+        if shared {
+            share(&mut c);
+        }
+        let code = named(&tree(&c), web!("auth.mfa.code")).node.bounds();
+        (picture(&c), code, c)
+    };
+    let (one, code, _) = shot(false, "AAAABBBBCCCCDDDD");
+    assert!(one != shot(false, "EEEEFFFFGGGGHHHH").0);
+    let (one, shared, mut c) = shot(true, "AAAABBBBCCCCDDDD");
+    assert!(one == shot(true, "EEEEFFFFGGGGHHHH").0);
+    assert_eq!(code, shared);
+    let words = said(&tree(&c));
+    assert!(!words.contains("AAAA") && !words.contains(web!("auth.enroll.qrLabel")));
+    assert_eq!(words.matches(crate::appearance::code_hidden()).count(), 2);
+    press(&mut c, web!("auth.enroll.copy"));
+    let Some(Action::CopySecret(key)) = c.take_action() else {
+        panic!("the key was not copied")
+    };
+    assert_eq!(key.reveal(), "AAAABBBBCCCCDDDD");
+}
+
+/// What is typed to confirm a change is dots there, a password shown by its
+/// button before the share included.
+#[test]
+fn a_password_and_a_backup_code_are_dots_on_a_shared_screen() {
+    let show = web!("auth.password.show");
+    let steps: [fn() -> (Told, bool); 2] = [
+        || (Told::Password(None), true),
+        || (Told::Ways(vec![way(WayKind::Recovery, "")], false), false),
+    ];
+    for step in steps {
+        let shots = ["sample-1", "sample-2"].map(|typed| {
+            let (told, button) = step();
+            let mut c = scene(1280, 800, Page::Login);
+            c.security_told(told);
+            c.event(Event::Text(typed.into()), 0);
+            if button {
+                press(&mut c, show);
+            }
+            let open = picture(&c);
+            share(&mut c);
+            let shared = picture(&c);
+            if button {
+                press(&mut c, show);
+                assert!(picture(&c) == shared, "the button shows it");
+            }
+            (open, shared)
+        });
+        let [one, two] = shots;
+        assert!(one.0 != two.0 && one.1 == two.1);
+    }
 }
 
 #[test]

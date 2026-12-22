@@ -12,9 +12,12 @@ impl Login {
     pub(super) fn in_cells(&self, f: Field) -> bool {
         f == Field::Code && !self.code_is_text()
     }
-    /// Whether what is typed in `f` shows as dots now.
+    /// Whether what is typed in `f` shows as dots now. On a shared screen a
+    /// password does whatever its button says, and a backup code too.
     fn dotted(&self, f: Field) -> bool {
-        f.masked() && !(f == Field::Password && self.shown)
+        let bare = f == Field::Password && self.shown;
+        let written = f.secret() || f == Field::Code && self.code_is_text();
+        f.masked() && !bare || written && self.shared()
     }
     /// The text shown in a field and the caret's byte index in it.
     pub(super) fn shown_value(&self, f: Field) -> (String, usize) {
