@@ -60,7 +60,11 @@ async fn split_frames_and_shutdown() {
     };
     tcp.send(send(), false);
     assert!(tcp.tasks.is_empty());
-    tcp.authorize(&answer(addr));
+    assert_eq!(tcp.authorize(&answer(addr)), [addr]);
+    // Only the first answer opens a way out; a later one adds none.
+    let later = SocketAddr::new(addr.ip(), addr.port() ^ 1);
+    assert!(tcp.authorize(&answer(later)).is_empty());
+    assert_eq!(tcp.paths, [addr]);
     tcp.send(send(), false);
     assert!(tcp.tasks.is_empty());
     tcp.after = Some(Instant::now());
@@ -194,10 +198,14 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
                     .signal(&side.directory, kind, payload.clone())
                     .unwrap();
                 if kind == "answer" {
+                    // The camera is offered once the first answer is in, so
+                    // with one a second answer follows.
+                    let first = side.tcp.after.is_none();
                     let hosts = side.tcp.authorize(payload["sdp"].as_str().unwrap());
-                    assert!(hosts.contains(&server.media_addr()));
+                    assert_eq!(hosts.contains(&server.media_addr()), first);
+                    assert!(first || hosts.is_empty(), "{hosts:?}");
                     assert_eq!(side.tcp.paths, [server.media_addr()]);
-                    if let Some(mode) = mode {
+                    if let Some(mode) = mode.filter(|_| first) {
                         let (route, task) = turn::fixture::launch(server.media_addr(), mode).await;
                         servers.push(task);
                         side.relay
@@ -333,6 +341,17 @@ async fn exchange(udp: bool, frame: Option<Vec<u8>>, mode: Option<Mode>) {
 async fn udp_preferred_and_tcp_fallback() {
     exchange(true, None, None).await;
     exchange(false, None, None).await;
+}
+/// What starts as a VP8 key frame does.
+fn picture() -> Vec<u8> {
+    let mut data = vec![0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x01, 0xb4, 0x00];
+    data.resize(3_000, 0x55);
+    data
+}
+#[tokio::test]
+async fn a_camera_goes_over_tcp_and_through_a_relay() {
+    exchange(false, Some(picture()), None).await;
+    exchange(false, Some(picture()), Some(Mode::Tcp)).await;
 }
 #[tokio::test]
 #[ignore = "optional system FFmpeg; generated frames only"]
