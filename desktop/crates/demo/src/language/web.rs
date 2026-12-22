@@ -668,6 +668,7 @@ macro_rules! web {
     ("e2ee.line.enabled") => { tr!("Szyfrowanie end-to-end włączone. Wiadomości od tego miejsca odczytacie tylko Wy.", "End-to-end encryption is on. From here on, only the two of you can read the messages.", "Die Ende-zu-Ende-Verschlüsselung ist eingeschaltet. Von hier an können nur noch Sie beide die Nachrichten lesen.") };
     ("e2ee.line.requestedSelfPast") => { tr!("Prośba o szyfrowanie wysłana.", "Encryption request sent.", "Verschlüsselungsanfrage gesendet.") };
     ("e2ee.line.resetSelf") => { tr!("Kod bezpieczeństwa się zmienił: masz nowe klucze.", "The safety code changed: you have new keys.", "Der Sicherheitscode wurde geändert: Sie haben neue Schlüssel.") };
+    ("e2ee.lock") => { tr!("Szyfrowana end-to-end", "End-to-end encrypted", "Ende-zu-Ende verschlüsselt") };
     ("e2ee.migrate.detail") => { tr!("Zapisz kod, żeby zastąpić kopię chronioną PIN-em. Zachowasz historię. Nowe wiadomości będą korzystać z nowego klucza konta. Porównaj nowy kod bezpieczeństwa z rozmówcami.", "Save this code to replace your old PIN backup. Your history is kept. New messages will use a new account key. Compare the new safety code with your contacts.", "Sichern Sie diesen Code, um die alte PIN-Sicherung zu ersetzen. Ihr Verlauf bleibt erhalten. Neue Nachrichten verwenden einen neuen Kontoschlüssel. Vergleichen Sie den neuen Sicherheitscode mit Ihren Kontakten.") };
     ("e2ee.migrate.unlock") => { tr!("Wpisz dotychczasowy sześciocyfrowy PIN, żeby przenieść historię do kopii chronionej kodem odzyskiwania.", "Enter your old six-digit PIN once to move your history to a recovery code.", "Geben Sie Ihre bisherige sechsstellige PIN ein, um Ihren Verlauf auf einen Wiederherstellungscode umzustellen.") };
     ("e2ee.password.label") => { tr!("Obecne hasło", "Current password", "Aktuelles Passwort") };
@@ -756,6 +757,7 @@ macro_rules! web {
     ("format.agoJustNow") => { tr!("przed chwilą", "just now", "gerade eben") };
     ("format.agoYesterday") => { tr!("wczoraj", "yesterday", "gestern") };
     ("format.attachmentPreview") => { tr!("Kliknij, aby zobaczyć załącznik", "Open to view the attachment", "Öffnen Sie, um den Anhang anzuzeigen") };
+    ("friends.accept") => { tr!("Przyjmij", "Accept", "Akzeptieren") };
     ("friends.activeNow") => { tr!("Aktywni teraz", "Active now", "Jetzt aktiv") };
     ("friends.activityEmpty") => { tr!("Gdy znajomi pojawią się w sieci, zobaczysz ich tutaj.", "When friends come online, they will appear here.", "Wenn Freunde online gehen, werden sie hier erscheinen.") };
     ("friends.addFriend") => { tr!("Dodaj znajomego", "Add friend", "Freund hinzufügen") };
@@ -768,6 +770,7 @@ macro_rules! web {
     ("friends.blockedEmptyTitle") => { tr!("Nikt nie jest zablokowany", "Nobody is blocked", "Niemand ist blockiert") };
     ("friends.cancel") => { tr!("Anuluj", "Cancel", "Abbrechen") };
     ("friends.clearSearch") => { tr!("Wyczyść wyszukiwanie", "Clear the search", "Suche zurücksetzen") };
+    ("friends.decline") => { tr!("Odrzuć", "Decline", "Ablehnen") };
     ("friends.incoming") => { tr!("Zaproszenie przychodzące", "Incoming invite", "Eingehende Einladung") };
     ("friends.onlineEmpty") => { tr!("Gdy ktoś ze znajomych pojawi się w sieci, zobaczysz go na tej liście.", "When a friend comes online, they show up on this list.", "Wenn ein Freund online geht, erscheint er auf dieser Liste.") };
     ("friends.onlineEmptyTitle") => { tr!("Nikogo teraz nie ma", "Nobody is around", "Niemand ist da") };
@@ -1266,6 +1269,7 @@ macro_rules! web {
     ("share.stopWatching") => { tr!("Przestań oglądać", "Stop watching", "Wiedergabe beenden") };
     ("share.watch") => { tr!("Oglądaj", "Watch", "Ansehen") };
     ("share.yourScreen") => { tr!("Twój ekran", "Your screen", "Ihr Bildschirm") };
+    ("shell.activeCall") => { tr!("Trwa rozmowa", "Call in progress", "Anruf läuft") };
     ("shell.addServerMore") => { tr!("Dodaj serwer i więcej", "Add a server and more", "Einen Server und mehr hinzufügen") };
     ("shell.browsePublic") => { tr!("Przeglądaj publiczne serwery", "Browse public servers", "Durchsuchen Sie öffentliche Server") };
     ("shell.createServer") => { tr!("Utwórz serwer", "Create a server", "Server erstellen") };
@@ -1790,6 +1794,7 @@ macro_rules! web {
     ("voiceBar.lessOften") => { tr!("Rzadziej używane podczas połączenia", "Used less often during a call", "Weniger häufig während eines Anrufs verwendet") };
     ("voiceBar.micDrawerTitle") => { tr!("Mikrofon", "Microphone", "Mikrofon") };
     ("voiceBar.micQualityMenu") => { tr!("Jakość i ustawienia mikrofonu", "Microphone quality and settings", "Mikrofonqualität und Einstellungen") };
+    ("voiceBar.more") => { tr!("Więcej", "More", "Mehr") };
     ("voiceBar.moreCallOptions") => { tr!("Więcej opcji rozmowy", "More call options", "Mehr Anrufoptionen") };
     ("voiceBar.moreSoundSettings") => { tr!("Więcej ustawień dźwięku", "More sound settings", "Mehr Soundeinstellungen") };
     ("voiceBar.moreVideoSettings") => { tr!("Więcej ustawień obrazu", "More video settings", "Mehr Videoeinstellungen") };

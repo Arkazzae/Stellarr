@@ -120,6 +120,12 @@ impl ChatScene {
         }
         custom(u).unwrap_or(presence(u)).into()
     }
+    /// That line in full, and its box, which cuts a long one.
+    pub(in crate::social) fn nearby_words(&self, u: &User) -> Option<(Rect, String)> {
+        let r = self.nearby_place(&Button::Near(u.id.clone()))?;
+        let at = Rect::new(r.x + 52, r.y + 24, r.width - 60, 16);
+        Some((at, self.nearby_line(u)))
+    }
     pub(in crate::social) fn draw_nearby(&self, s: &mut Surface) {
         let (Some(r), Some(view)) = (self.nearby_column(), self.nearby_view()) else {
             return;

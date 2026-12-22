@@ -332,7 +332,7 @@ impl ChatScene {
     /// The name a control is read by: its label, or for an icon button the
     /// web client's name for it. None leaves the control out: the scrim, a
     /// face that only enlarges and anything with nothing to call it.
-    fn social_name(&self, b: &Button, label: &'static str) -> Option<String> {
+    pub(super) fn social_name(&self, b: &Button, label: &'static str) -> Option<String> {
         let p = &self.social;
         let person = |id: &str| -> String {
             p.user(id)

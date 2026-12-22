@@ -17,6 +17,18 @@ const ROW_STEP: i32 = ROW + 2;
 /// The room under the last row.
 const FOOT: i32 = 12;
 
+/// The face in a conversation's row, the lock before its name, which the
+/// taller line of an unread row lifts, and the call at the end of its line.
+pub(super) fn row_face(r: Rect) -> Rect {
+    Rect::new(r.x + 8, r.y + 6, 32, 32)
+}
+pub(super) fn lock_mark(r: Rect, unread: bool) -> Rect {
+    Rect::new(r.x + 52, r.y + if unread { 6 } else { 7 }, 13, 13)
+}
+pub(super) fn call_mark(r: Rect) -> Rect {
+    Rect::new(r.x + r.width as i32 - 22, r.y + 25, 14, 14)
+}
+
 /// A button of the server column as the server side has it.
 fn column_tile(b: &Button) -> Option<Control> {
     match b {
@@ -453,7 +465,7 @@ impl ChatScene {
         }
     }
     /// Whether somebody is in a conversation's call, you among them.
-    fn dm_in_call(&self, id: &str) -> bool {
+    pub(super) fn dm_in_call(&self, id: &str) -> bool {
         let here = self.voice.as_ref().and_then(|v| v.direct());
         here == Some(id) || self.social.calls.contains_key(id)
     }
@@ -518,7 +530,7 @@ impl ChatScene {
             self.rail_wash(s, r, 6, OVER, hot);
             self.rail_lit(PANEL, OVER, hot)
         };
-        let face = Rect::new(r.x + 8, r.y + 6, 32, 32);
+        let face = row_face(r);
         self.person_face(s, face, &user.id, Some(&user.presence), ground);
         let unread = c.unread > 0;
         let call = self.dm_in_call(id);
@@ -542,7 +554,8 @@ impl ChatScene {
         }
         let mut name_x = x;
         if c.encryption.as_ref().is_some_and(|e| e.state == "on") {
-            icon(s, "lock", x, r.y + if unread { 6 } else { 7 }, 13, DIM);
+            let at = lock_mark(r, unread);
+            icon(s, "lock", at.x, at.y, at.width, DIM);
             name_x += 21;
         }
         // `.dm-name`: 14 px at 500, or 600 while unread.
@@ -557,7 +570,8 @@ impl ChatScene {
             friends::pill(s, line_end, r.y + 23, c.unread, 130);
             line_end -= 4;
         } else if call {
-            icon(s, "phone", right - 14, r.y + 25, 14, MINT);
+            let at = call_mark(r);
+            icon(s, "phone", at.x, at.y, at.width, MINT);
             line_end = right - 18;
         }
         let preview = self.preview(c, call);

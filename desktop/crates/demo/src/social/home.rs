@@ -5,6 +5,7 @@ use stellarr_ui::motion::{BASE, FAST, Pose};
 use stellarr_ui::text::Face;
 mod bars;
 mod rail;
+mod title;
 pub(super) use bars::List;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
