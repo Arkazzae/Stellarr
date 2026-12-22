@@ -3,7 +3,7 @@
 use super::*;
 use crate::composer::POP_IN;
 use crate::shell::ellipsize_face;
-use crate::suggestions::people::scroll_mark;
+use crate::suggestions::people::{pen_amid, scroll_mark};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
 use stellarr_ui::text::{Face, centred, centred_in, in_input};
@@ -612,8 +612,8 @@ impl ChatScene {
                 self.paint_gif(s, r, item, 0.);
                 s.rounded(r, 6, VEIL);
                 let (text, face) = (web!("gif.sending"), Face::new(12, 600));
-                let x = r.x + (r.width as i32 - face.width(text) as i32) / 2;
-                face.draw(s, x, r.y + centred(12, r.height), text, ON_HANG);
+                let left = pen_amid(r, face, text);
+                face.draw_run(s, left, r.y + centred(12, r.height), text, ON_HANG);
             }
             if p.failed {
                 let (r, on) = (g.again(p), hover == Some(Target::Again));
@@ -627,9 +627,9 @@ impl ChatScene {
                 };
                 s.border(r, 6, 1, edge);
                 let (text, face) = (web!("gif.retry"), Face::new(12, 400));
-                let x = r.x + (r.width as i32 - face.width(text) as i32) / 2;
                 let y = r.y + centred(12, r.height);
-                face.draw(s, x, y, text, if on { INK } else { BODY });
+                let color = if on { INK } else { BODY };
+                face.draw_run(s, pen_amid(r, face, text), y, text, color);
                 ring(s, Target::Again, r, 6);
             }
         });
@@ -720,8 +720,8 @@ impl ChatScene {
             Some(_) => {
                 let face = Face::new(12, 400);
                 let text = ellipsize_face(&item.alt, face, r.width.saturating_sub(12));
-                let x = r.x + (r.width as i32 - face.width(&text) as i32) / 2;
-                face.draw(s, x, r.y + centred(12, r.height), &text, BODY);
+                let left = pen_amid(r, face, &text);
+                face.draw_run(s, left, r.y + centred(12, r.height), &text, BODY);
             }
             None => {}
         }
@@ -745,8 +745,7 @@ impl ChatScene {
     fn paint_gif_state(&self, s: &mut Surface, g: &Grid, p: &Picker, hover: bool) {
         let top = g.area.y - p.scroll as i32;
         let line = |s: &mut Surface, y: i32, face: Face, text: &str, color: Color| {
-            let x = g.area.x + (g.area.width as i32 - face.width(text) as i32) / 2;
-            face.draw(s, x, y, text, color);
+            face.draw_run(s, pen_amid(g.area, face, text), y, text, color);
         };
         if p.failed {
             let r = g.again(p);

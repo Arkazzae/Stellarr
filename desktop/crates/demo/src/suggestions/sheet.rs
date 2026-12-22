@@ -5,7 +5,7 @@
 //! to itself.
 use super::arguments::{Typed, one_line};
 use super::commands::{Base, icon_tile};
-use super::people::{RISE, scroll_mark};
+use super::people::{RISE, pen_amid, scroll_mark};
 use super::registry::{Entry, Group, What};
 use super::*;
 use crate::accessibility::typed::Wrap;
@@ -599,8 +599,8 @@ impl ChatScene {
             if laid.items.is_empty() {
                 let face = Face::new(13, 400);
                 let words = web!("composer.commands.none");
-                let x = view.x + (view.width as i32 - face.width(words) as i32) / 2;
-                face.draw(s, x, view.y + 20 + centred(13, 21), words, DIM);
+                let y = view.y + 20 + centred(13, 21);
+                face.draw_run(s, pen_amid(view, face, words), y, words, DIM);
             }
         });
         scroll_mark(s, view, laid.max() + view.height as i32, scroll);
@@ -616,8 +616,8 @@ impl ChatScene {
         icon_tile(s, tile, item.icon(), OVER, BODY);
         y += 42;
         for line in lines {
-            let x = r.x + (r.width as i32 - TILE_FACE.width(line) as i32) / 2;
-            TILE_FACE.draw(s, x, y + centred(13, 21), line, INK);
+            let left = pen_amid(r, TILE_FACE, line);
+            TILE_FACE.draw_run(s, left, y + centred(13, 21), line, INK);
             y += 21;
         }
     }
@@ -635,8 +635,8 @@ impl Item {
         let end = r.x + r.width as i32 - 10;
         let label = shell::ellipsize_face(self.label(), title, (end - x).max(0) as u32);
         title.draw(s, x, r.y + centred(15, r.height), &label, INK);
-        let x = x + title.width(&label) as i32 + 12;
-        let detail = shell::ellipsize_face(&self.detail(), small, (end - x).max(0) as u32);
-        small.draw(s, x, r.y + centred(13, r.height), &detail, DIM);
+        let left = 64 * i64::from(x + 12) + title.run_advance(&label) as i64;
+        let y = r.y + centred(13, r.height);
+        view::label_run(s, left, y, end, &self.detail(), small, DIM);
     }
 }

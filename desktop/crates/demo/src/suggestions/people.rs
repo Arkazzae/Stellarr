@@ -171,13 +171,8 @@ impl Candidate {
             first.to_uppercase()
         };
         let small = Face::new(10, 700);
-        small.draw(
-            s,
-            face.x + (30 - small.width(&mark) as i32) / 2,
-            face.y + centred(10, 30),
-            &mark,
-            LILAC,
-        );
+        let left = pen_amid(face, small, &mark);
+        small.draw_run(s, left, face.y + centred(10, 30), &mark, LILAC);
         let word = format!("@{}", self.word);
         let (over, under) = if self.id.is_empty() {
             (&word, &self.name)
@@ -199,6 +194,12 @@ impl Candidate {
             DIM,
         );
     }
+}
+
+/// Where the pen of `text` stands, in 64ths of a pixel, for the text to be in
+/// the middle of `r`: the browser does not round the room beside it.
+pub(crate) fn pen_amid(r: Rect, face: Face, text: &str) -> i64 {
+    64 * i64::from(r.x) + (64 * i64::from(r.width) - face.run_advance(text) as i64) / 2
 }
 
 /// A list's inside, in its edge of one pixel.
