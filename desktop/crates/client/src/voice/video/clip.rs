@@ -376,6 +376,62 @@ impl Player {
     }
 }
 
+/// The pictures of the video at `path`, [`RATE`] a second and at most `side`
+/// px along either edge, over and over until `each` returns false. They come
+/// from the first FFmpeg here that reads the file.
+pub(crate) fn turns(path: &Path, side: u32, mut each: impl FnMut(u32, u32, Vec<u8>) -> bool) {
+    for program in programs() {
+        let mut cmd = command_at(&program);
+        cmd.args([
+            "-max_alloc",
+            "67108864",
+            "-max_pixels",
+            "8847360",
+            "-threads",
+            "1",
+            // A playlist under a video's name opens nothing else.
+            "-protocol_whitelist",
+            "file,pipe",
+            "-stream_loop",
+            "-1",
+            "-i",
+        ]);
+        cmd.arg(path).args([
+            "-map",
+            "0:v:0",
+            "-vf",
+            &format!(
+                "fps={RATE},scale=w='min({side},iw)':h='min({side},ih)':force_original_aspect_ratio=decrease"
+            ),
+            "-pix_fmt",
+            "rgba",
+            "-c:v",
+            "pam",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ]);
+        let Ok(mut child) = cmd.spawn() else {
+            continue;
+        };
+        let out = child.stdout.take();
+        let _process = Process(Some(child));
+        let Some(mut out) = out.map(BufReader::new) else {
+            continue;
+        };
+        let mut any = false;
+        while let Ok(Some((w, h, rgba))) = read_pam(&mut out) {
+            if !each(w, h, rgba) {
+                return;
+            }
+            any = true;
+        }
+        if any {
+            return;
+        }
+    }
+}
+
 /// What FFmpeg says of a file about to be uploaded, and of a video its
 /// first picture, at most 960 by 540 px.
 #[derive(Default)]
@@ -748,6 +804,27 @@ mod tests {
         let words = Spool::create().unwrap().0;
         std::fs::write(words.path(), "nothing to play").unwrap();
         assert!(describe(words.path(), true, patience).is_none());
+    }
+
+    /// Needs FFmpeg, which the test machine lacks; CI has it.
+    #[test]
+    #[ignore = "optional system FFmpeg; synthetic file only"]
+    fn a_silent_video_goes_round_until_nobody_looks() {
+        let file = Spool::adopt(synthetic(&std::env::temp_dir(), 1).unwrap());
+        let (mut seen, mut first) = (0, vec![]);
+        turns(file.path(), 160, |w, h, rgba| {
+            assert_eq!((w, h, rgba.len()), (160, 90, 160 * 90 * 4));
+            if seen == 0 {
+                first = rgba;
+            }
+            seen += 1;
+            seen < 45
+        });
+        assert!(seen == 45 && !first.is_empty(), "one round has 30");
+        turns(file.path(), 160, |_, _, rgba| {
+            assert!(rgba == first);
+            false
+        });
     }
 
     #[test]

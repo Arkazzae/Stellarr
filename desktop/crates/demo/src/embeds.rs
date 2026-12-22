@@ -275,13 +275,11 @@ impl Card {
         let host = host.to_lowercase();
         let host = host.strip_prefix("www.").unwrap_or(&host).to_owned();
         let video = e.kind == "video" && e.provider_id.is_some();
-        let thumb = e
-            .thumbnail_url
-            .as_ref()
-            .filter(|s| images::valid(s))
-            .cloned();
-        let moves = e.animation_url.as_deref().is_some_and(images::valid);
-        if !video && e.title.is_none() && e.description.is_none() && thumb.is_none() && !moves {
+        let copy = |url: &Option<String>| url.clone().filter(|url| images::valid(url));
+        let animation = copy(&e.animation_url);
+        let moves = animation.is_some();
+        let thumb = animation.or_else(|| copy(&e.thumbnail_url));
+        if !video && e.title.is_none() && e.description.is_none() && thumb.is_none() {
             return None;
         }
         let kind = if video {
@@ -1311,6 +1309,14 @@ mod tests {
         assert_eq!(c.take_action(), Some(Action::OpenWeb(card().url)));
     }
     #[test]
+    fn a_silent_video_stands_for_a_cards_picture() {
+        let mut e = card();
+        e.animation_url = Some("/assets/animation".into());
+        assert_eq!(Card::new(&e).unwrap().thumb(), Some("/assets/animation"));
+        e.animation_url = Some("https://remote.test/film.mp4".into());
+        assert_eq!(Card::new(&e).unwrap().thumb(), Some("/assets/thumbnail"));
+    }
+    #[test]
     fn unsafe_thumbnails_links_and_spoilers_are_not_disclosed() {
         let mut e = card();
         e.thumbnail_url = Some("https://remote.test/pixel".into());
@@ -1391,7 +1397,17 @@ mod tests {
                     rgba.push(255)
                 }
             }
-            c.image("/assets/thumbnail".into(), 280, 168, rgba.clone());
+            let frame = stellarr_client::images::Frame {
+                width: 280,
+                height: 168,
+                rgba: rgba.clone(),
+                delay_ms: 0,
+            };
+            let picture = stellarr_client::images::Picture {
+                frames: vec![frame],
+                ..Default::default()
+            };
+            c.still("/assets/thumbnail".into(), Some(picture));
             sync(&mut c, &rows);
             let name = if std::env::var_os("STELLARR_GIF_PREVIEW").is_some() {
                 c.fixture_gifs(rgba);

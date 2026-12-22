@@ -625,11 +625,8 @@ impl ChatScene {
                 }],
                 ..Default::default()
             };
-            let shown = Shown {
-                clip: Clip::new(Some(picture)),
-                item: Some(item.clone()),
-            };
-            self.gifs.visible.insert(item.id.clone(), shown);
+            let clip = Clip::new(Some(picture));
+            self.gifs.tiles.insert(item.id.clone(), clip);
         }
         self.tick_gifs(1)
     }

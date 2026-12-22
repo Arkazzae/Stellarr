@@ -1,11 +1,15 @@
-//! A moving picture too long to keep unpacked. Its file stays packed, and
-//! while somebody draws it a thread unpacks it a little ahead of what is on
-//! show, one round after another.
-use super::gallery::{self, Frame};
+//! A moving picture too long to keep unpacked, or one that is a silent
+//! video. Its file stays packed, and while somebody draws it a thread
+//! unpacks it a little ahead of what is on show, one round after another.
+use super::gallery::{self, Frame, Picture};
+use crate::voice::clip::{self, Spool};
 use image::ImageFormat;
-use std::sync::{
-    Arc,
-    mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
+use std::{
+    io::Write,
+    sync::{
+        Arc,
+        mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
+    },
 };
 
 /// Frames unpacked ahead of the one on show.
@@ -13,21 +17,29 @@ const AHEAD: usize = 2;
 
 #[derive(Clone)]
 pub struct Film {
-    data: Arc<[u8]>,
-    format: ImageFormat,
+    file: File,
     side: u32,
+}
+#[derive(Clone)]
+enum File {
+    Picture(Arc<[u8]>, ImageFormat),
+    /// Written out, as FFmpeg reads it.
+    Video(Arc<Spool>),
 }
 impl Film {
     /// `data`, whose frames are shown at most `side` px along either edge.
     pub(super) fn new(data: &[u8], format: ImageFormat, side: u32) -> Self {
         Self {
-            data: data.into(),
-            format,
+            file: File::Picture(data.into(), format),
             side,
         }
     }
+    /// What it takes in memory.
     pub(super) fn size(&self) -> usize {
-        self.data.len()
+        match &self.file {
+            File::Picture(data, _) => data.len(),
+            File::Video(_) => 0,
+        }
     }
     /// Starts from the first frame. The thread behind it ends with the reel.
     pub fn play(&self) -> Reel {
@@ -42,7 +54,16 @@ impl Film {
     /// One time through. False once nobody takes the frames, or when there
     /// are none.
     fn round(&self, send: &SyncSender<Frame>) -> bool {
-        let Some((frames, whole)) = gallery::composed(&self.data, self.format) else {
+        let (data, format) = match &self.file {
+            File::Picture(data, format) => (data, *format),
+            File::Video(file) => {
+                clip::turns(file.path(), self.side, |w, h, rgba| {
+                    send.send(turned(w, h, rgba)).is_ok()
+                });
+                return false;
+            }
+        };
+        let Some((frames, whole)) = gallery::composed(data, format) else {
             return false;
         };
         let mut any = false;
@@ -55,6 +76,39 @@ impl Film {
         }
         any
     }
+}
+fn turned(width: u32, height: u32, rgba: Vec<u8>) -> Frame {
+    Frame {
+        width,
+        height,
+        rgba,
+        delay_ms: (1000. / clip::RATE) as u32,
+    }
+}
+/// The silent video a link's card shows for a picture: its first frame and
+/// the film. FFmpeg reads it from a file, so nothing private comes this way.
+pub(super) fn video(data: &[u8], side: u32) -> Option<Picture> {
+    // `ftyp`, which every MP4 file starts with.
+    if data.get(4..8) != Some(b"ftyp") {
+        return None;
+    }
+    let (spool, mut out) = Spool::create().ok()?;
+    out.write_all(data).ok()?;
+    drop(out);
+    let mut first = None;
+    clip::turns(spool.path(), side, |w, h, rgba| {
+        first = Some(turned(w, h, rgba));
+        false
+    });
+    let first = first?;
+    Some(Picture {
+        whole: (first.width, first.height),
+        frames: vec![first],
+        film: Some(Film {
+            file: File::Video(Arc::new(spool)),
+            side,
+        }),
+    })
 }
 /// A film as it plays.
 pub struct Reel(Receiver<Frame>);

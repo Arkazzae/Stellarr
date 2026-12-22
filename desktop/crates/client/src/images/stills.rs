@@ -30,7 +30,7 @@ async fn fetch(api: &Api, path: String) -> Option<Picture> {
         return None;
     }
     let bytes = download(api, &path, gallery::MAX_FILE).await?;
-    let read = move || gallery::message_picture(&bytes);
+    let read = move || gallery::message_picture(&bytes).or_else(|| film::video(&bytes, 480));
     tokio::task::spawn_blocking(read).await.ok()?
 }
 pub(crate) async fn serve(api: Api, wanted: watch::Receiver<Vec<String>>, out: &Output) {
