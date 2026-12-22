@@ -37,7 +37,7 @@ fn name_face() -> Face {
 impl ChatScene {
     /// The part of a row under the pointer.
     pub(crate) fn row_spot(&self) -> Option<Spot> {
-        if self.front().private {
+        if self.front().private() {
             return self.private_row_spot();
         }
         if let Some(i) = self.pointed_entry() {
@@ -83,8 +83,7 @@ impl ChatScene {
     }
 
     /// The answered message over row `i` and the room it takes.
-    fn reply_ref(&self, i: usize) -> Option<ReplyRef> {
-        let front = self.front();
+    fn reply_ref(&self, front: &Front, i: usize) -> Option<ReplyRef> {
         let row = front.messages.get(i).filter(|row| !row.grouped)?;
         let reply = row.reply.as_ref()?;
         let x = front.text();
@@ -110,17 +109,17 @@ impl ChatScene {
     }
     /// Whether `(x, y)` is on the answered message over row `i`.
     pub(crate) fn answers_at(&self, i: usize, x: i32, y: i32) -> bool {
-        self.reply_ref(i)
+        self.reply_ref(&self.front(), i)
             .is_some_and(|r| r.name.is_some() && r.area.contains(x, y))
     }
     /// `.reply-line` over row `i`: the elbow down to the author's face,
     /// then the answered message, lit under the pointer.
-    pub(crate) fn paint_reply_line(&self, s: &mut Surface, i: usize, hot: bool) {
-        let Some(ReplyRef { area, name, words }) = self.reply_ref(i) else {
+    pub(crate) fn paint_reply_line(&self, s: &mut Surface, front: &Front, i: usize, hot: bool) {
+        let Some(ReplyRef { area, name, words }) = self.reply_ref(front, i) else {
             return;
         };
         let tones = &self.appearance.tones;
-        let key = self.front().messages[i].key(Source::Channel, self.active, i);
+        let key = front.key(self.active, i);
         // `.reply-elbow`: 26 by 11 px, a 2 px line round a 6 px corner.
         let foot = area.y + area.height as i32;
         let elbow = Rect::new(area.x - 34, foot - 11, 26, 11);

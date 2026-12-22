@@ -1317,11 +1317,18 @@ impl ChatScene {
                     s.border(at, 6, 2, LILAC)
                 }
             }
-            Kind::Row(i) => self.paint_row(s, slot, at, i, hover),
+            Kind::Row(i) => self.paint_list_entry(s, slot, at, i, hover),
             Kind::Item(i) => self.paint_panel_item(s, at, i, hover),
         }
     }
-    fn paint_row(&self, s: &mut Surface, slot: &Slot, at: Rect, i: usize, hover: Option<Target>) {
+    fn paint_list_entry(
+        &self,
+        s: &mut Surface,
+        slot: &Slot,
+        at: Rect,
+        i: usize,
+        hover: Option<Target>,
+    ) {
         let p = &self.panel;
         let Some(card) = p.rows.get(i) else { return };
         let keyboard = p.keyboard && p.focused;

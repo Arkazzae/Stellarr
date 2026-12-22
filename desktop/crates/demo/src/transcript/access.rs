@@ -201,7 +201,7 @@ impl ChatScene {
         let height = front.timeline.height(i).saturating_sub(from);
         say(tree, row.target(i, None), strip(from, height), clip, &words);
         // A conversation's own controls bring the words of its rows.
-        if front.private {
+        if front.private() {
             return;
         }
         for (stop, boxes) in self.row_words(i) {

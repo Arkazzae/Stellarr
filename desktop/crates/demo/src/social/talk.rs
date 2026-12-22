@@ -15,7 +15,7 @@ use crate::chat_ops::ClipPart;
 use crate::inline::stops::Stop;
 use crate::reading::{AT_BOTTOM, OLDER_MARGIN};
 use crate::shell::Bar;
-use crate::transcript::{Front, OLDER_BAND, Spot};
+use crate::transcript::{Front, OLDER_BAND, Origin, Spot};
 use std::collections::HashMap;
 use stellarr_client::chat_ops::Attachment;
 use stellarr_client::social::{PICTURE, SEALED};
@@ -396,7 +396,7 @@ impl ChatScene {
             column: laid.column,
             end: laid.view.x + laid.view.width as i32 - laid.bar as i32,
             style: laid.style,
-            private: true,
+            origin: Origin::Private,
         })
     }
     /// Whether the pointer and the keyboard are on part `c` of a

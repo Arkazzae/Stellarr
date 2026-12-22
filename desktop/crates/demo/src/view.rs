@@ -3,7 +3,7 @@ use Control::*;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
 use stellarr_ui::text::{Face, LineBox, centred, centred_in};
-use transcript::Spot;
+use transcript::{Front, Marks, Spot};
 
 /// `viewIn`: how the room comes in after a call or the private messages.
 const VIEW_IN: Keyframes<Pose> = Keyframes::new(
@@ -296,22 +296,18 @@ impl ChatScene {
     }
     fn paint_region(&self, s: &mut Surface, region: Rect) {
         let front = self.front();
-        let (view, v, x) = (front.view, front.strip(), front.text());
-        let washed = if front.private {
+        let (view, v) = (front.view, front.strip());
+        let washed = if front.private() {
             self.washed_private()
         } else {
             self.washed_entries()
         };
         self.note_spot();
-        let tones = &self.appearance.tones;
         // What marks a message in the channel's own list, and what stands
         // over its rows, has no place over a conversation's.
-        let channel = !front.private;
+        let channel = !front.private();
         let wash = channel.then(|| self.wash(s)).flatten();
-        let list = front.list();
-        let chosen = self.pick_chosen(list);
-        let lit = self.lit_words(list);
-        let asks = self.asked_code(list);
+        let marks = self.marks(front.list());
         s.with_clip(region, |s| {
             // The ground is behind the whole app once there is a wallpaper.
             if channel && !self.wallpapered() {
@@ -323,53 +319,14 @@ impl ChatScene {
                 if y >= region.y + region.height as i32 || y + h as i32 <= region.y {
                     continue;
                 }
-                let (msg, style) = (&front.messages[i], front.style);
-                let lead = msg.block_lead(style) as i32;
-                let inset = msg.day_inset(style);
-                day_divider(s, msg, v, y + lead, front.inset(), tones.line_subtle);
-                reading::unread_line(s, msg, v, y + lead, front.pad, tones.accent_quiet);
-                if msg.notice().is_some() {
-                    self.paint_talk_notice(s, i);
-                    continue;
-                }
-                let row_top = y + inset as i32;
-                let h = h.saturating_sub(inset);
+                let inset = front.messages[i].day_inset(front.style);
+                let under = Rect::new(v.x, y + inset as i32, v.width, h.saturating_sub(inset));
                 if let Some((_, wash)) = wash.as_ref().filter(|(rows, _)| rows.contains(&i)) {
-                    s.fill(Rect::new(v.x, row_top, v.width, h), *wash)
+                    s.fill(under, *wash)
                 } else if channel && self.shell.found == Some(i) {
-                    s.fill(Rect::new(v.x, row_top, v.width, h), SOFT)
+                    s.fill(under, SOFT)
                 }
-                let key = msg.key(transcript::Source::Channel, self.active, i);
-                self.paint_entry_wash(s, front.entry_rect(i), key, washed.contains(&Some(i)));
-                if !msg.grouped {
-                    self.paint_block_head(s, i, y);
-                }
-                if msg.pinned() {
-                    let top = y + msg.head(style) as i32 + 2;
-                    stellarr_ui::icons::draw(s, "pin", x, top + 3, 12, LILAC);
-                    draw(s, x + 16, top + 1, web!("message.pinned"), 11, LILAC);
-                }
-                if msg.edit.is_some() {
-                    self.paint_inline_edit(s, i);
-                } else {
-                    let top = y + msg.body_top(style) as i32;
-                    let look = inline::Look {
-                        tones,
-                        key: msg.key(transcript::Source::Channel, self.active, i),
-                        part: chosen.as_ref().and_then(|c| c.part(i, msg)),
-                        lit: lit.and_then(|(row, touch)| (row == i).then_some(touch)),
-                        asks: asks.and_then(|(row, block)| (row == i).then_some(block)),
-                    };
-                    msg.paint_body(s, x, top, front.column, msg.body_type(style), look);
-                }
-                self.draw_extra(s, i);
-                if !channel {
-                    continue;
-                }
-                self.paint_reaction_chips(s, i);
-                if let Some(r) = self.more_rect(i) {
-                    self.paint_dots(s, i, r);
-                }
+                self.paint_row(s, &front, i, &marks, washed.contains(&Some(i)));
             }
             if channel {
                 self.paint_given(s);
@@ -381,16 +338,54 @@ impl ChatScene {
             }
         });
     }
+    /// Row `i` of `front`, all that scrolls with it: the day and the unread
+    /// line over it, the wash while it is `lit`, the lines of its block, its
+    /// words with their `marks` and what lies under them.
+    fn paint_row(&self, s: &mut Surface, front: &Front, i: usize, marks: &Marks, lit: bool) {
+        let (v, x, y) = (front.strip(), front.text(), front.row_y(i));
+        let (msg, style) = (&front.messages[i], front.style);
+        let tones = &self.appearance.tones;
+        let top = y + msg.block_lead(style) as i32;
+        day_divider(s, msg, v, top, front.inset(), tones.line_subtle);
+        reading::unread_line(s, msg, v, top, front.pad, tones.accent_quiet);
+        if msg.notice().is_some() {
+            return self.paint_talk_notice(s, i);
+        }
+        let key = front.key(self.active, i);
+        self.paint_entry_wash(s, front.entry_rect(i), key, lit);
+        if !msg.grouped {
+            self.paint_block_head(s, front, i);
+        }
+        if msg.pinned() {
+            let top = y + msg.head(style) as i32 + 2;
+            stellarr_ui::icons::draw(s, "pin", x, top + 3, 12, LILAC);
+            draw(s, x + 16, top + 1, web!("message.pinned"), 11, LILAC);
+        }
+        if msg.edit.is_some() {
+            self.paint_inline_edit(s, front, i);
+        } else {
+            let (_, top) = front.words(i);
+            let look = marks.look(tones, key, i, msg);
+            msg.paint_body(s, x, top, front.column, msg.body_type(style), look);
+        }
+        self.draw_extra(s, front, i);
+        if front.private() {
+            return;
+        }
+        self.paint_reaction_chips(s, front, i);
+        if self.geometry.compact_actions && msg.wire().is_some() && !msg.outgoing() {
+            self.paint_dots(s, front, i);
+        }
+    }
     /// A block's own lines over its first message: the reply line, the
     /// face, the command a bot answered, the name, its tag and the time.
-    fn paint_block_head(&self, s: &mut Surface, i: usize, y: i32) {
-        let front = self.front();
+    fn paint_block_head(&self, s: &mut Surface, front: &Front, i: usize) {
         let spot = self.shown_spot();
-        let (msg, style) = (&front.messages[i], front.style);
+        let (msg, style, y) = (&front.messages[i], front.style, front.row_y(i));
         let (left, x) = (front.left(), front.text());
         let end = front.end - front.pad;
         let top = y + msg.head_top(style) as i32;
-        self.paint_reply_line(s, i, spot == Some(Spot::Reply(i)));
+        self.paint_reply_line(s, front, i, spot == Some(Spot::Reply(i)));
         self.author_face(s, left, y + msg.face_top(style) as i32, msg);
         if let Some(used) = msg.used_command() {
             let at = top + msg.reply_line(style) as i32;

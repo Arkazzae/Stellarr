@@ -27,7 +27,7 @@ use action_sheet::ActionSheet;
 pub(crate) use chips::{Pop, popped};
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
-pub(crate) use front::Front;
+pub(crate) use front::{Front, Marks, Origin};
 pub(crate) use head::Spot;
 pub(crate) use jumbo::pictographic;
 #[cfg(test)]
@@ -691,13 +691,14 @@ impl ChatScene {
         self.paint_words_ring(s);
         self.paint_toolbar(s);
     }
-    /// The phone's dots over row `i` at `r`, which takes presses around
-    /// them: lit under the pointer and while their sheet is open.
-    pub(crate) fn paint_dots(&self, s: &mut Surface, i: usize, r: Rect) {
+    /// The phone's dots over row `i` of `front`: lit under the pointer and
+    /// while their sheet is open.
+    pub(crate) fn paint_dots(&self, s: &mut Surface, front: &Front, i: usize) {
+        let r = front.dots(i);
         let dots = Rect::new(r.x + 6, r.y + 6, 32, 32);
-        let key = self.room().messages[i].key(Source::Channel, self.active, i);
-        let c = Control::More(i);
-        let (ground, ink) = if self.focus.hovered == Some(c) || self.sheet_from(i) {
+        let key = front.key(self.active, i);
+        let (hot, ring) = self.lit_part(front, Control::More(i));
+        let (ground, ink) = if hot || self.sheet_from(i) {
             (OVER, INK)
         } else {
             (Color::default(), DIM)
@@ -705,7 +706,7 @@ impl ChatScene {
         let ground = s.ease("dots-ground", key, ground, FAST);
         let ink = s.ease("dots-ink", key, ink, FAST);
         s.rounded(dots, 16, ground);
-        if self.focus.focused == Some(c) {
+        if ring {
             self.rail_focus_ring(s, dots, 16, 2, false);
         }
         icon(s, "dots", dots.x + 7, dots.y + 7, 18, ink);

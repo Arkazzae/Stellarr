@@ -78,45 +78,23 @@ impl Row {
 }
 
 impl ChatScene {
-    /// Row `i`'s chips where they are drawn, under everything else in the
-    /// entry.
+    /// The chips of the channel's row `i` where they are drawn.
     pub(crate) fn chip_rects(&self, i: usize) -> Vec<(Control, Rect)> {
-        let Some(row) = self.room().messages.get(i) else {
-            return vec![];
-        };
-        let g = &self.geometry;
-        let (column, style) = (g.column(), self.appearance.style);
-        let h = row.chip_height(column, style);
-        if h == 0 {
-            return vec![];
-        }
-        let x = g.viewport.x + g.padding() + 52;
-        let top =
-            self.row_y(i) + self.room().timeline.height(i) as i32 - style.pad as i32 - h as i32
-                + GAP;
-        row.chip_layout(column, style)
-            .into_iter()
-            .enumerate()
-            .map(|(n, r)| {
-                (
-                    Control::ReactionChip(i, n as u8),
-                    Rect::new(x + r.x, top + r.y, r.width, r.height),
-                )
-            })
+        let chips = self.channel_front().chips(i).into_iter().enumerate();
+        chips
+            .map(|(n, r)| (Control::ReactionChip(i, n as u8), r))
             .collect()
     }
     /// `.react-chip`: raised, or tinted and edged with the accent when one
     /// is yours; the pointer brings the others a stronger line and lifts
     /// any of them a pixel.
-    pub(crate) fn paint_reaction_chips(&self, s: &mut Surface, i: usize) {
-        let Some(row) = self.room().messages.get(i) else {
-            return;
-        };
-        let chips = self.chip_rects(i).into_iter().map(|(c, r)| {
-            let hot = self.focus.hovered == Some(c);
-            (r, hot, self.focus.focused == Some(c))
+    pub(crate) fn paint_reaction_chips(&self, s: &mut Surface, front: &Front, i: usize) {
+        let chips = front.chips(i).into_iter().enumerate();
+        let chips = chips.map(|(n, r)| {
+            let (hot, ring) = self.lit_part(front, Control::ReactionChip(i, n as u8));
+            (r, hot, ring)
         });
-        self.paint_chips_of(s, row, row.key(Source::Channel, self.active, i), chips)
+        self.paint_chips_of(s, &front.messages[i], front.key(self.active, i), chips)
     }
     /// `row`'s chips at their places, each with whether the pointer and
     /// the keyboard are on it, in either transcript.

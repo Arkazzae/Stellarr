@@ -262,12 +262,7 @@ fn button_width(label: &str) -> u32 {
 impl ChatScene {
     /// Where row `i`'s editor starts: the message's text would start there.
     fn edit_origin(&self, i: usize) -> (i32, i32) {
-        let g = &self.geometry;
-        let row = &self.room().messages[i];
-        (
-            g.viewport.x + g.padding() + 52,
-            self.row_y(i) + row.body_top(self.appearance.style) as i32,
-        )
+        self.channel_front().words(i)
     }
     /// The field, Cancel and Save of row `i`'s editor.
     pub(crate) fn inline_edit_controls(&self, i: usize) -> Vec<(Control, Rect)> {
@@ -476,9 +471,9 @@ impl ChatScene {
         edit.zip(field)
             .is_some_and(|(edit, field)| edit.roll(field, delta))
     }
-    /// Row `i`'s editor in the channel.
-    pub(crate) fn paint_inline_edit(&self, s: &mut Surface, i: usize) {
-        let Some(edit) = self.room().messages.get(i).and_then(|r| r.edit.as_ref()) else {
+    /// The editor over row `i` of `front`.
+    pub(crate) fn paint_inline_edit(&self, s: &mut Surface, front: &Front, i: usize) {
+        let Some(edit) = &front.messages[i].edit else {
             return;
         };
         let look = |part: EditPart| {
@@ -490,7 +485,7 @@ impl ChatScene {
                 off: false,
             }
         };
-        self.paint_editor(s, edit, self.edit_origin(i), &look);
+        self.paint_editor(s, edit, front.words(i), &look);
     }
     /// `.msg-edit`: the field's surface with its line, the keys in the
     /// quietest voice, Cancel as a word and Save on its edge. `look` says

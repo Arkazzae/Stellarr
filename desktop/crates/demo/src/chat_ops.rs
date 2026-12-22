@@ -1303,11 +1303,10 @@ impl ChatScene {
     pub(crate) fn material(&self, i: usize) -> Rect {
         self.front().material(i)
     }
-    pub(super) fn draw_extra(&self, s: &mut Surface, i: usize) {
-        let front = self.front();
+    pub(super) fn draw_extra(&self, s: &mut Surface, front: &Front, i: usize) {
         let row = &front.messages[i];
         if row.wire().is_some() || row.private().is_some() {
-            self.draw_row_extra(s, row, Some(i), self.material(i), front.style)
+            self.draw_row_extra(s, row, Some(i), front.material(i), front.style)
         }
     }
     pub(super) fn draw_row_extra(

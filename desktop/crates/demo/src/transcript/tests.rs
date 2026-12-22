@@ -674,7 +674,7 @@ fn a_chip_pops_when_its_count_changes_where_it_is_seen() {
     let mut s = Surface::new(1280, 800);
     let mut moves = |c: &ChatScene, now| {
         s.frame(now, Reduce::Off);
-        c.paint_reaction_chips(&mut s, 0);
+        c.paint_reaction_chips(&mut s, &c.channel_front(), 0);
         s.next_frame().is_some()
     };
     let mut m = wire("a", "emil", "Hej");

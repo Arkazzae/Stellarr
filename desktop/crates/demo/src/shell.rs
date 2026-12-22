@@ -630,7 +630,7 @@ impl ChatScene {
     pub(super) fn hover_row(&self) -> Option<usize> {
         let (x, y) = self.pointer?;
         let front = self.front();
-        if front.private {
+        if front.private() {
             return self.private_row_at(x, y);
         }
         if !front.strip().contains(x, y)
@@ -643,15 +643,13 @@ impl ChatScene {
         }
         front.row_at(y)
     }
-    /// The phone's disclosure (`.msg-mobile-more`): 32 px in the entry's
-    /// top-right corner, taking presses 6 px around it.
+    /// The phone's dots on the channel's row `i`.
     pub(super) fn more_rect(&self, i: usize) -> Option<Rect> {
         let row = &self.room().messages[i];
         if !self.geometry.compact_actions || row.wire().is_none() || row.outgoing() {
             return None;
         }
-        let e = self.entry_rect(i);
-        Some(Rect::new(e.x + e.width as i32 - 38, e.y - 6, 44, 44))
+        Some(self.channel_front().dots(i))
     }
     pub(super) fn group(&self, i: usize) -> &str {
         if let Some(nav) = &self.shell.navigation {

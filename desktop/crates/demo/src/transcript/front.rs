@@ -6,6 +6,16 @@ use super::*;
 /// The face and the gap beside it, which a message's text starts after.
 const FACE: i32 = 52;
 
+/// Whose rows they are. Nothing that belongs to a channel, its toolbar and
+/// reactions, its marks, its older-history button, is drawn over the rows of
+/// another or answers for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Channel,
+    /// A private conversation, in the channel's place.
+    Private,
+}
+
 /// Borrowed for one question or one frame.
 #[derive(Clone, Copy)]
 pub(crate) struct Front<'a> {
@@ -23,20 +33,53 @@ pub(crate) struct Front<'a> {
     pub end: i32,
     /// The rows' text size and the air around them.
     pub style: Type,
-    /// A private conversation's rows. Nothing that belongs to a channel, its
-    /// toolbar and reactions, its marks, its older-history button, is drawn
-    /// over them or answers for them.
-    pub private: bool,
+    pub origin: Origin,
 }
 
-impl Front<'_> {
+/// What is marked in the words of a list, asked for once a frame: what is
+/// selected, what the pointer is on, and the block of code whose languages
+/// are listed.
+pub(crate) struct Marks {
+    chosen: Option<select::Chosen>,
+    lit: Option<(usize, inline::Touch)>,
+    asks: Option<(usize, usize)>,
+}
+impl Marks {
+    /// How the words of row `i` are drawn, whose message goes by `key`.
+    pub(crate) fn look<'a>(
+        &self,
+        tones: &'a appearance::Tones,
+        key: EntryKey<'a>,
+        i: usize,
+        row: &Row,
+    ) -> inline::Look<'a> {
+        fn at<T>(mark: Option<(usize, T)>, i: usize) -> Option<T> {
+            mark.and_then(|(row, what)| (row == i).then_some(what))
+        }
+        inline::Look {
+            tones,
+            key,
+            part: self.chosen.as_ref().and_then(|c| c.part(i, row)),
+            lit: at(self.lit, i),
+            asks: at(self.asks, i),
+        }
+    }
+}
+
+impl<'a> Front<'a> {
+    pub(crate) fn private(&self) -> bool {
+        self.origin == Origin::Private
+    }
     /// The list its words are selected in and pressed by.
     pub(crate) fn list(&self) -> select::List {
-        if self.private {
-            select::List::Private
-        } else {
-            select::List::Front
+        match self.origin {
+            Origin::Channel => select::List::Front,
+            Origin::Private => select::List::Private,
         }
+    }
+    /// What moves on row `i`, whose room is `room`, is known by.
+    pub(crate) fn key(&self, room: usize, i: usize) -> EntryKey<'a> {
+        self.messages[i].key(Source::Channel, room, i)
     }
     /// The strip the rows lie in, beside the scrollbar.
     pub(crate) fn strip(&self) -> Rect {
@@ -56,7 +99,7 @@ impl Front<'_> {
     /// How far the day headings keep from both sides: `.day-sep` stays
     /// 20 px in beside a call too, where the messages stand closer.
     pub(crate) fn inset(&self) -> i32 {
-        if self.private && !self.style.narrow {
+        if self.private() && !self.style.narrow {
             20
         } else {
             self.pad
@@ -101,16 +144,39 @@ impl Front<'_> {
         let y = self.row_end(i) - style.pad as i32 - row.extra_height(w, style) as i32;
         Rect::new(self.text(), y, w, row.material_height(w, style))
     }
+    /// Where row `i`'s words start, which its editor takes over.
+    pub(crate) fn words(&self, i: usize) -> (i32, i32) {
+        let top = self.row_y(i) + self.messages[i].body_top(self.style) as i32;
+        (self.text(), top)
+    }
+    /// Row `i`'s reaction chips, under everything else in the entry.
+    pub(crate) fn chips(&self, i: usize) -> Vec<Rect> {
+        let Some(row) = self.messages.get(i) else {
+            return vec![];
+        };
+        let (column, style) = (self.column, self.style);
+        let chips = row.chip_layout(column, style);
+        let Some(last) = chips.last() else {
+            return chips;
+        };
+        let foot = self.row_end(i) - style.pad as i32;
+        let (x, top) = (self.text(), foot - last.y - last.height as i32);
+        let chips = chips.into_iter();
+        chips
+            .map(|r| Rect::new(x + r.x, top + r.y, r.width, r.height))
+            .collect()
+    }
+    /// The phone's dots (`.msg-mobile-more`): 32 px in the entry's top-right
+    /// corner, taking presses 6 px around it.
+    pub(crate) fn dots(&self, i: usize) -> Rect {
+        let e = self.entry_rect(i);
+        Rect::new(e.x + e.width as i32 - 38, e.y - 6, 44, 44)
+    }
     /// What the words of row `i` have under `(x, y)`.
     pub(crate) fn text_hit(&self, i: usize, at: (i32, i32)) -> Option<inline::Hit> {
         let row = self.messages.get(i)?;
-        row.text_hit(
-            self.text(),
-            self.row_y(i) + row.body_top(self.style) as i32,
-            self.column,
-            row.body_type(self.style),
-            at,
-        )
+        let (x, y) = self.words(i);
+        row.text_hit(x, y, self.column, row.body_type(self.style), at)
     }
     /// The row whose message, without what is drawn over it, holds `y`.
     pub(crate) fn row_at(&self, y: i32) -> Option<usize> {
@@ -134,7 +200,7 @@ impl ChatScene {
             column: g.column(),
             end: g.end() - g.bar as i32,
             style: self.appearance.style,
-            private: false,
+            origin: Origin::Channel,
         }
     }
     /// Takes the scrollbar's 8 px from the open room's messages once they
@@ -192,12 +258,24 @@ impl ChatScene {
     pub(crate) fn front(&self) -> Front<'_> {
         self.private_front().unwrap_or_else(|| self.channel_front())
     }
+    /// What is marked in the words of `list`.
+    pub(crate) fn marks(&self, list: select::List) -> Marks {
+        Marks {
+            chosen: self.pick_chosen(list),
+            lit: self.lit_words(list),
+            asks: self.asked_code(list),
+        }
+    }
     /// Whether the pointer and the keyboard are on part `c` of a row on
     /// screen.
     pub(crate) fn on_row(&self, c: Control) -> (bool, bool) {
-        if self.front().private {
-            return self.on_private_row(c);
+        self.lit_part(&self.front(), c)
+    }
+    /// The same of a row of `front`.
+    pub(crate) fn lit_part(&self, front: &Front, c: Control) -> (bool, bool) {
+        match front.origin {
+            Origin::Channel => (self.focus.hovered == Some(c), self.focus.focused == Some(c)),
+            Origin::Private => self.on_private_row(c),
         }
-        (self.focus.hovered == Some(c), self.focus.focused == Some(c))
     }
 }
