@@ -81,6 +81,10 @@ fn plain_state(from: &str) -> Value {
 /// is given.
 struct Pair {
     call: Call,
+    channel: &'static str,
+    /// What the hub was asked, by name, and whether it refuses new sessions.
+    asked: Vec<String>,
+    refuses: bool,
     ws: Ws,
     media: Media,
     mine: String,
@@ -95,7 +99,11 @@ impl Pair {
         let media = Media::start().await;
         let mut ws = call.greet().await;
         say(&mut ws, json!({"type":"ready"})).await;
-        assert_eq!(answer(&mut ws, "JoinVoice", Value::Null).await, "dm");
+        let channel = call.ui.direct().map_or("room", |_| "dm");
+        if channel == "room" {
+            answer(&mut ws, "GetRtcClock", json!(board::now_ms())).await;
+        }
+        assert_eq!(answer(&mut ws, "JoinVoice", Value::Null).await, channel);
         let mine = media.session(ME).await;
         answer(&mut ws, "OpenMediaSession", json!({"sessionId":mine})).await;
         answer(&mut ws, "SendVoiceSignal", Value::Null).await;
@@ -109,6 +117,9 @@ impl Pair {
         directory.receive(&plain_state(ME)).unwrap();
         Self {
             call,
+            channel,
+            asked: Vec::new(),
+            refuses: false,
             ws,
             media,
             mine,
@@ -122,10 +133,20 @@ impl Pair {
     async fn say(&mut self, frame: Value) {
         say(&mut self.ws, frame).await
     }
+    fn note(&mut self, frame: &Message) -> Option<Value> {
+        let Message::Text(text) = frame else {
+            return None;
+        };
+        let asked: Value = serde_json::from_str(text).unwrap();
+        let name = asked["method"].as_str().unwrap();
+        self.asked.push(name.to_owned());
+        Some(asked)
+    }
     /// What the hub is asked goes to the media server, and its events back.
     async fn request(&mut self, frame: Message) {
-        let Message::Text(text) = frame else { return };
-        let asked: Value = serde_json::from_str(&text).unwrap();
+        let Some(asked) = self.note(&frame) else {
+            return;
+        };
         if asked["method"] == "SendMediaSignal" {
             let signal = &asked["args"][0];
             let kind = signal["kind"].as_str().unwrap();
@@ -136,6 +157,10 @@ impl Pair {
         }
         let mut value = Value::Null;
         if asked["method"] == "OpenMediaSession" {
+            if self.refuses {
+                let refused = json!({"type":"error","id":asked["id"],"code":"refused","message":"Voice is not available."});
+                return self.say(refused).await;
+            }
             self.mine = self.media.session(ME).await;
             value = json!({"sessionId":self.mine});
         }
@@ -148,7 +173,7 @@ impl Pair {
             let kind = event["kind"].as_str().unwrap();
             if event["sessionId"] == self.mine {
                 let payload = event["payload"].to_string();
-                self.say(json!({"type":"event","name":"MediaSignal","data":{"channelId":"dm","sessionId":self.mine,"protocolVersion":1,"kind":kind,"payload":payload}})).await;
+                self.say(json!({"type":"event","name":"MediaSignal","data":{"channelId":self.channel,"sessionId":self.mine,"protocolVersion":1,"kind":kind,"payload":payload}})).await;
             } else {
                 let payload = event["payload"].clone();
                 let replies = self.peer.signal(&self.directory, kind, payload).unwrap();
@@ -223,7 +248,6 @@ impl Pair {
 
 #[tokio::test]
 async fn a_private_call_waits_for_the_other_person_and_sends_nothing_meanwhile() {
-    let dial = |ui: &mut Controller| ui.call("dm", "Mira", THEM, false);
     against(dial, no_keys, |call, _ends, _| async move {
         let mut pair = Pair::begin(call).await;
         pair.say(seated(1, &[ME])).await;
@@ -255,9 +279,15 @@ async fn a_private_call_waits_for_the_other_person_and_sends_nothing_meanwhile()
     .await
 }
 
+fn dial(ui: &mut Controller) {
+    ui.call("dm", "Mira", THEM, false)
+}
+fn room(ui: &mut Controller) {
+    ui.select(Some(0))
+}
+
 #[tokio::test]
 async fn a_goodbye_from_the_media_server_costs_the_session_and_not_the_call() {
-    let dial = |ui: &mut Controller| ui.call("dm", "Mira", THEM, false);
     against(dial, no_keys, |call, _ends, _| async move {
         let mut pair = Pair::begin(call).await;
         pair.say(seated(1, &[ME, THEM])).await;
@@ -266,12 +296,85 @@ async fn a_goodbye_from_the_media_server_costs_the_session_and_not_the_call() {
         assert!(pair.run(4_000, up).await);
         pair.call.ui.mute();
         assert!(pair.hears().await);
+        pair.asked.clear();
         // The hub says nothing of it, as while it is away or still on its way.
         let ended = pair.mine.clone();
         pair.media.end(&ended).await;
         assert!(pair.run(4_000, |pair| pair.mine != ended).await);
         pair.heard = 0;
         assert!(pair.run(10_000, |pair| pair.heard > 0).await);
+        // On the seat it has: only taking one is a join, with its sound and
+        // its line for the others.
+        assert!(!pair.asked.iter().any(|name| name == "JoinVoice"));
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_goodbye_ahead_of_the_servers_word_brings_nobody_back() {
+    // The server ends a seat's media and says why, in either order. The next
+    // session waits its pause, 2 to 3 s outside the tests, and the word that
+    // comes meanwhile ends the call as if it had come first.
+    const HOUR: Duration = Duration::from_secs(3600);
+    TEST_PAUSE.set(Some(HOUR));
+    let word = |name: &str, data: Value| json!({"type":"event","name":name,"data":data});
+    let kicked = json!({"channelId":"room"});
+    let revoked = json!({"channelId":"room","reason":"access-revoked"});
+    let moved = json!({"fromChannelId":"room","toChannelId":"other"});
+    let declined = json!({"channelId":"dm","byUserId":THEM});
+    type Joins = fn(&mut Controller);
+    let ends: [(Joins, Value, &str); 5] = [
+        (room, word("VoiceChannelKicked", kicked.clone()), KICKED),
+        (room, word("VoiceChannelKicked", revoked), REVOKED),
+        (room, word("VoiceChannelMoved", moved), MOVED),
+        (room, word("VoiceSessionReplaced", kicked), REPLACED),
+        (dial, word("DirectCallDeclined", declined), LOST),
+    ];
+    for (join, word, why) in ends {
+        against(join, no_keys, |call, _ends, _| async move {
+            let mut pair = Pair::begin(call).await;
+            assert!(pair.run(4_000, |pair| pair.call.ui.connected).await);
+            // With its microphone open, whose next packet finds no way out.
+            pair.call.ui.mute();
+            pair.run(200, |_| false).await;
+            pair.asked.clear();
+            let ended = pair.mine.clone();
+            pair.media.end(&ended).await;
+            assert!(pair.run(4_000, |pair| pair.call.ui.unsteady()).await);
+            assert!(GIVEN_PAUSE.get() >= HOUR);
+            pair.run(200, |_| false).await;
+            pair.say(word).await;
+            assert_eq!(pair.call.ended().await, why);
+            pair.call.stays_away().await;
+            // Nor did it ask for anything on its way out.
+            while let Some(Ok(frame)) = pair.ws.next().await {
+                pair.note(&frame);
+            }
+            assert!(pair.asked.is_empty(), "{:?}", pair.asked);
+        })
+        .await
+    }
+    TEST_PAUSE.set(None);
+}
+
+#[tokio::test]
+async fn a_goodbye_and_no_session_after_it_is_told_and_not_tried_for_ever() {
+    against(room, no_keys, |call, _ends, _| async move {
+        let mut pair = Pair::begin(call).await;
+        assert!(pair.run(4_000, |pair| pair.call.ui.connected).await);
+        // What it asks for once it is up goes to the session that still is.
+        pair.run(200, |_| false).await;
+        (pair.refuses, pair.asked) = (true, Vec::new());
+        let ended = pair.mine.clone();
+        pair.media.end(&ended).await;
+        // Three openings in a row, as on the web, whose notice then offers
+        // to join again while the seat stays.
+        assert!(pair.run(10_000, |pair| pair.call.ui.media_lost()).await);
+        pair.run(1_000, |_| false).await;
+        assert_eq!(pair.asked, ["OpenMediaSession"; 3]);
+        let problem = pair.call.ui.problem.clone().unwrap();
+        assert_eq!(problem.message, crate::voice::problem::MEDIA_LOST);
+        assert_eq!(pair.call.ui.current, Some(0));
     })
     .await
 }

@@ -46,7 +46,7 @@ impl Call {
         }
     }
     /// The call has ended and tries nothing more.
-    async fn stays_away(&self) {
+    pub async fn stays_away(&self) {
         let next = timeout(Duration::from_millis(200), self.hub.accept()).await;
         assert!(next.is_err(), "it came back");
     }
