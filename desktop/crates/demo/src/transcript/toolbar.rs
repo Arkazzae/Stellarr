@@ -432,6 +432,10 @@ impl ChatScene {
         });
     }
 
+    /// The picker is up and takes every key.
+    pub(crate) fn reaction_picker_open(&self) -> bool {
+        self.entries.picking.is_some()
+    }
     /// The picker's panel: right-aligned to the toolbar, 6 px under it, or
     /// over it when the window's bottom is close (`placeReactionPopover`).
     fn reaction_picker_rect(&self) -> Option<Rect> {

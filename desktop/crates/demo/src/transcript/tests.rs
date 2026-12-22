@@ -357,6 +357,23 @@ fn a_composer_pick_is_a_recent_the_reaction_picker_offers_first() {
     ));
 }
 
+/// The picker takes every key, so a click a reader still had on the channel
+/// would react with whatever is picked in it.
+#[test]
+fn a_reader_reaches_nothing_under_the_reaction_picker() {
+    let mut c = scene(1280, 800);
+    sync(&mut c, &[wire("a", "emil", "Hej")]);
+    let stops = |c: &ChatScene| {
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(c));
+        let stop =
+            |i: &&crate::accessibility::Item| i.node.supports_action(accesskit::Action::Focus);
+        tree.items.iter().filter(stop).count()
+    };
+    assert!(stops(&c) > 0);
+    c.open_reaction_picker(0, None);
+    assert_eq!(stops(&c), 0);
+}
+
 #[test]
 fn reduced_motion_shows_and_hides_the_toolbar_at_once() {
     let mut c = scene(1280, 800);

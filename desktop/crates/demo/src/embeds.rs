@@ -271,6 +271,11 @@ impl Row {
     }
 }
 impl ChatScene {
+    /// A link card's name, as the web labels it.
+    pub(super) fn preview_name(&self, i: usize, n: usize) -> Option<String> {
+        let card = self.room().messages.get(i)?.cards().get(n)?;
+        Some(format!("{} ({})", card.title, card.host.to_lowercase()))
+    }
     pub(super) fn preview_rects(&self, i: usize) -> impl Iterator<Item = (Control, Rect)> + '_ {
         let row = &self.room().messages[i];
         let g = &self.geometry;
@@ -537,6 +542,18 @@ mod tests {
             c.pointer_coarse(false);
             assert_eq!(c.compact_composer(&c.geometry), w < 768);
         }
+    }
+    #[test]
+    fn a_readers_click_on_a_named_card_asks_before_it_opens() {
+        let mut c = scene(1280, 700);
+        sync(&mut c, &[linked(1)]);
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+        let name = Some("Nocna wyprawa do obserwatorium (mapy.example)");
+        let card = tree.items.iter().find(|i| i.node.label() == name).unwrap();
+        assert!(card.node.supports_action(accesskit::Action::Click));
+        assert!(card.focus(None, Some(&mut c)));
+        c.event(Event::Key(Key::Enter), 0);
+        assert!(c.tools.is_open());
     }
     #[test]
     fn unsafe_thumbnails_links_and_spoilers_are_not_disclosed() {

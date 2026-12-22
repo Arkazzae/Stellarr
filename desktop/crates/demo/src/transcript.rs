@@ -589,6 +589,7 @@ impl ChatScene {
             Control::EditCancel(_) => Some(web!("common.cancel").into()),
             Control::EditSave(_) => Some(web!("common.save").into()),
             Control::More(_) => Some(web!("message.actions").into()),
+            Control::Preview(i, n) => self.preview_name(i, n),
             c => self.toolbar_label(c),
         }
     }

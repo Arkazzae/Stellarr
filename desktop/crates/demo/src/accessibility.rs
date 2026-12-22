@@ -557,6 +557,7 @@ impl ChatScene {
             || self.gallery_open()
             || self.shell.card.is_some()
             || self.emoji.is_open()
+            || self.reaction_picker_open()
             || self.gifs.open()
             || self.banner().is_some()
         {
@@ -772,6 +773,9 @@ impl ChatScene {
                 }
                 Cancel => tr!("Anuluj", "Cancel", "Abbrechen"),
                 ShowScheduled => web!("scheduled.bar.show"),
+                // A server without a text channel offers these two.
+                Welcome(true) => web!("srv.audit.kind.server"),
+                Welcome(false) => web!("friends.title"),
                 Chip(i, part) => {
                     item = self.waiting_name(i, part);
                     about = self.chip_words(i);
@@ -887,13 +891,16 @@ impl ChatScene {
             };
             let field = r;
             let Some(r) = r.intersection(v) else { continue };
-            let role = if matches!(c, EditField(_)) {
-                Role::MultilineTextInput
-            } else {
-                Role::Button
+            let role = match c {
+                EditField(_) => Role::MultilineTextInput,
+                Preview(..) => Role::Link,
+                _ => Role::Button,
             };
             let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
-            tree.control(Target::Shell(c), r, role, &name, focused);
+            let node = tree.control(Target::Shell(c), r, role, &name, focused);
+            if role == Role::Link {
+                node.add_action(Request::Click);
+            }
             if let EditField(i) = c
                 && let Some(edit) = &room.messages[i].edit
             {
