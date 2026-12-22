@@ -75,7 +75,6 @@ impl Recheck {
     }
     pub fn settled(&mut self) {
         self.delay = 0;
-        self.sure = None;
     }
 
     /// The hub told of a change that leaves only `sure` beyond doubt.

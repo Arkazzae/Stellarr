@@ -648,6 +648,11 @@ pub(crate) struct Vault {
     locked_in: Option<(String, Option<crate::social::Encryption>)>,
     locker: Locker,
     reading: Option<String>,
+    // The keys `reading` was opened under.
+    read_under: Value,
+    // The connection was lost and the account is yet to be read again:
+    // nothing is sealed meanwhile.
+    away: bool,
     protected: HashSet<String>,
     confirmed_plain: HashSet<String>,
     /// What opens the files of the messages read here, while they are open.
@@ -765,8 +770,8 @@ impl Vault {
         let changed = open.or_else(|| self.reading.clone().map(|id| (id, None)));
         self.device = None;
         self.lock();
-        // Keep pins and the plaintext interlock across outages. A new
-        // identity must still pass explicit safety-code review.
+        // Pins and the plaintext interlock stay. A new identity must still
+        // pass explicit safety-code review.
         if let Some((id, state)) = changed {
             self.protect(&id);
             View::Changed(id, state)
@@ -775,12 +780,72 @@ impl Vault {
         }
     }
 
-    /// Sign-out, an account change or a lost connection: every key goes,
-    /// transfers stop and an encrypted call ends.
+    /// Sign-out or an account change: every key goes, transfers stop and an
+    /// encrypted call ends.
     pub fn lock(&mut self) {
         self.shut();
         self.newest = Default::default();
         self.ends.send_replace(());
+    }
+    /// The connection is lost. The keys stay and a call goes on with the
+    /// one it has, as on the web, while transfers stop and nothing more is
+    /// sealed until `returned` and `back`.
+    pub(crate) fn away(&mut self) {
+        self.away = true;
+        self.stops.send_replace(());
+    }
+    pub(crate) fn is_away(&self) -> bool {
+        self.away
+    }
+    /// Everything that may have changed during an outage was read again.
+    pub(crate) fn back(&mut self) {
+        self.away = false;
+    }
+    /// After an outage. The hub does not repeat what it said meanwhile, so
+    /// the account and this device are read again, as on the web
+    /// (adapters/encryption.ts), and so are the keys of the conversation
+    /// open here. What changed closes as its own event would have closed it,
+    /// with the view that says so. This decides whether an encrypted call
+    /// goes on: `ends` is signalled for a changed account or device, and for
+    /// nothing else. A lost answer changes nothing and is asked for again.
+    pub(crate) async fn returned(&mut self, api: &Api) -> ResultWire<Option<crate::social::View>> {
+        if self.tracked() {
+            match self.sync_account(api).await {
+                Ok(false) => {}
+                Err(error) if error == crate::SESSION || http::lost(error) => return Err(error),
+                _ => return Ok(Some(self.invalidate())),
+            }
+        }
+        let Some((id, me, peer, known)) = self.open_here() else {
+            return Ok(None);
+        };
+        let state = match directory(api, &id).await {
+            Ok(keys) => {
+                let same = ["state", "enabledAt", "requestedById"]
+                    .iter()
+                    .all(|k| keys["encryption"][k] == known["encryption"][k]);
+                if same && self.follows(&id, &me, &peer, &known, &keys) {
+                    return Ok(None);
+                }
+                state_of(&keys["encryption"])
+            }
+            Err(error) if error == crate::SESSION || http::lost(error) => return Err(error),
+            Err(_) => None,
+        };
+        self.shut();
+        self.protect(&id);
+        Ok(Some(crate::social::View::Changed(id, state)))
+    }
+    // The conversation open here, for sending or only for reading, with the
+    // person here, the other one and the keys it was opened under.
+    fn open_here(&self) -> Option<(String, String, String, Value)> {
+        if let Some(open) = &self.unlocked {
+            let (me, peer) = (open.me.clone(), open.peer.clone());
+            return Some((open.conversation.clone(), me, peer, open.directory.clone()));
+        }
+        let epoch = self.older.values().next()?;
+        let (me, peer) = (epoch.me.clone(), epoch.peer.clone());
+        Some((self.reading.clone()?, me, peer, self.read_under.clone()))
     }
     // A conversation's keys or switch changed: what is open goes and the
     // transfers stop, while a call goes on with the epoch it has.
@@ -989,25 +1054,30 @@ impl Vault {
         let Ok(Ok(keys)) = read.await else {
             return None;
         };
+        self.follows(id, me, peer, known, &keys).then_some(keys)
+    }
+    fn follows(&mut self, id: &str, me: &str, peer: &str, known: &Value, keys: &Value) -> bool {
         if keys["conversationId"] != id
             || keys["self"]["userId"] != me
             || keys["peer"]["userId"] != peer
             || keys["self"]["accountKey"] != known["self"]["accountKey"]
+            || self.keys_read(peer, keys).is_err()
         {
-            return None;
+            return false;
         }
-        self.keys_read(peer, &keys).ok()?;
-        let pin = setup::safety(&keys).ok()?;
+        let Ok(pin) = setup::safety(keys) else {
+            return false;
+        };
         if self.pins.get(peer) != Some(&pin) {
             if self.verified(peer) {
-                return None;
+                return false;
             }
-            self.remember(peer, pin, &keys);
+            self.remember(peer, pin, keys);
             if let Some(open) = self.unlocked.as_mut().filter(|o| o.conversation == id) {
                 open.directory = keys.clone();
             }
         }
-        Some(keys)
+        true
     }
     // Whether this person's safety code was compared here: confirmed, or
     // said to differ. Only then does a changed key wait for a review.
@@ -1275,6 +1345,7 @@ impl Vault {
             }
             self.older = history;
             self.reading = Some(id.into());
+            self.read_under = keys.clone();
             self.remember(peer, pin, &keys);
             return Ok(false);
         }
@@ -1421,6 +1492,9 @@ impl Vault {
         id: &str,
         peer: &str,
     ) -> ResultWire<std::sync::Arc<Epoch>> {
+        if self.away {
+            return Err(NETWORK);
+        }
         self.ready(id, peer)?;
         // As the web's send (client.ts): a conversation this device
         // bound to someone else refuses as a changed code and locks nothing.

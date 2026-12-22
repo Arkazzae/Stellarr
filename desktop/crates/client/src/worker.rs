@@ -307,6 +307,16 @@ pub(crate) async fn answer_call(
     ask: crate::e2ee::CallKeys,
 ) -> ResultWire<Option<crate::social::View>> {
     use crate::e2ee::CallKeys;
+    if vault.is_away() {
+        // The call goes on with what it has and asks again.
+        match ask {
+            CallKeys::Epoch(_, _, reply)
+            | CallKeys::Follow(_, _, reply)
+            | CallKeys::Lookup(.., reply) => _ = reply.send(Err(NETWORK)),
+            CallKeys::Plain(_, _, reply) => _ = reply.send(Err(NETWORK)),
+        }
+        return Ok(None);
+    }
     let (id, peer, reply, follow) = match ask {
         CallKeys::Epoch(id, peer, reply) => (id, peer, reply, false),
         CallKeys::Follow(id, peer, reply) => (id, peer, reply, true),
@@ -915,42 +925,40 @@ impl Chat<'_> {
         Ok(())
     }
 
-    // Hub events aren't replayed. Never reuse consent to send plaintext
-    // when a previously protected conversation was disabled during a gap.
+    /// Asks for what an outage may have changed in private messages, as the
+    /// hub does not repeat its events: the account and the open
+    /// conversation's keys, then the lists. Nothing private is sent, sealed
+    /// or not, before all of it came, and consent to send plaintext is never
+    /// reused when a protected conversation was switched off meanwhile.
     async fn resume_direct(&mut self) -> ResultWire<()> {
         use crate::social::{self, View};
-        if self.vault.tracked()
-            && let Err(SESSION) = self.vault.sync_account(&self.api).await
-        {
-            return Err(SESSION);
+        if let Some(view) = self.vault.returned(&self.api).await? {
+            self.out.emit(Event::Social(view)).await;
         }
-        let Some(id) = self.vault.opened.clone() else {
-            return Ok(());
-        };
-        let mut list = match social::state(&self.api).await {
-            Ok(list) => list,
-            Err(SESSION) => return Err(SESSION),
-            Err(_) => {
-                self.vault.protect(&id);
-                self.out.emit(Event::Social(View::Changed(id, None))).await;
-                return Ok(());
-            }
-        };
-        if let Some(c) = list.conversations.iter_mut().find(|c| c.id == id)
-            && (!c.plain() || !self.vault.plain_for(&id, &c.peer.id))
-        {
-            if c.plain() {
-                c.encryption = None;
-            }
-            self.vault.protect(&id);
-            self.out
-                .emit(Event::Social(View::Changed(id, c.encryption.clone())))
-                .await;
+        if let Some(id) = self.vault.opened.clone() {
+            let view = match social::state(&self.api).await {
+                Ok(mut list) => {
+                    if let Some(c) = list.conversations.iter_mut().find(|c| c.id == id)
+                        && (!c.plain() || !self.vault.plain_for(&id, &c.peer.id))
+                    {
+                        if c.plain() {
+                            c.encryption = None;
+                        }
+                        self.vault.protect(&id);
+                    }
+                    self.vault.present_last(&mut list);
+                    View::Back(list)
+                }
+                Err(error) if error == SESSION || crate::http::lost(error) => return Err(error),
+                Err(_) => {
+                    self.vault.protect(&id);
+                    View::Changed(id, None)
+                }
+            };
+            view.queue_images(&self.images);
+            self.out.emit(Event::Social(view)).await;
         }
-        self.vault.present_last(&mut list);
-        let view = View::Sync(list);
-        view.queue_images(&self.images);
-        self.out.emit(Event::Social(view)).await;
+        self.vault.back();
         Ok(())
     }
 
@@ -1087,13 +1095,20 @@ impl Chat<'_> {
                             continue;
                         }
                     };
-                    self.recheck.settled();
+                    self.recheck.sure = None;
                     if self.refresh_layout(&mut data).await? { return Ok(Some(data)); }
-                    let back = std::mem::take(&mut self.offline);
+                    let back = self.offline;
                     if back {
-                        missed = true;
-                        self.resume_direct().await?;
+                        match self.resume_direct().await {
+                            Ok(()) => (self.offline, missed) = (false, true),
+                            Err(SESSION) => return Err(SESSION),
+                            Err(_) => {
+                                replay = Some(self.recheck.lost());
+                                continue;
+                            }
+                        }
                     }
+                    self.recheck.settled();
                     if self.leave_lost_room(&select)? {
                         // The empty subscription's own answer goes on from here.
                         transfer = None;
@@ -1153,9 +1168,7 @@ impl Chat<'_> {
                             social_dirty = false;
                             badge = None;
                             badge_due = false;
-                            if !self.offline && (self.vault.tracked() || self.vault.opened.is_some()) {
-                                self.out.emit(Event::Social(self.vault.invalidate())).await;
-                            }
+                            self.vault.away();
                             self.offline = true;
                             if !hub { own.disconnected(); }
                             if direct.take().is_some() {
@@ -1180,9 +1193,10 @@ impl Chat<'_> {
                             }
                         }
                         // Everything is read anew after the next answer. Only
-                        // the end of the viewer's access does not wait.
+                        // the end of the viewer's access or of this device's
+                        // keys does not wait.
                         Update::Event(name, _) if self.recheck.waiting()
-                            && !matches!(name.as_str(), "SessionEnded" | "ServerAccessRevoked" | "ServerMemberRemoved") => {}
+                            && !matches!(name.as_str(), "SessionEnded" | "ServerAccessRevoked" | "ServerMemberRemoved" | "EncryptionAccountChanged") => {}
                         Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
                         Update::Event(name,data) if name=="PresenceChanged"
                             && data["userId"]==self.cache.scope().user_id

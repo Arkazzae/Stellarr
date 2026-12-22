@@ -1,6 +1,7 @@
 //! Epochs decided when a message is sent or a call starts, as on the web,
 //! against a stand-in server that keeps the conversation's keys and epochs
 //! and can refuse a new epoch or a message as the real one does.
+mod outage;
 use super::*;
 use crate::social::{self, Op, View};
 use std::collections::{HashSet, VecDeque};
@@ -1088,7 +1089,7 @@ async fn navigation_stops_neither_a_call_nor_a_transfer() {
     assert!(!stops.has_changed().unwrap() && !ends.has_changed().unwrap());
     let waited = tokio::time::timeout(Duration::from_millis(50), transfer.as_mut());
     assert!(waited.await.is_err());
-    // A lost connection still ends both.
+    // A changed account ends both.
     chat.vault.invalidate();
     assert!(stops.has_changed().unwrap() && ends.has_changed().unwrap());
     assert_eq!(transfer.await, Err(LOCKED));

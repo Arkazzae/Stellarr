@@ -215,6 +215,9 @@ pub enum View {
     Emoji(Vec<String>),
     Queued(String),
     Sync(State),
+    /// The lists as they stand after an outage, when the hub may have left
+    /// something out.
+    Back(State),
     Invited(String, Invite, State),
     Changed(String, Option<Encryption>),
     AccountChanged,
@@ -948,7 +951,11 @@ impl Message {
 
 impl View {
     pub(crate) fn queue_images(&self, queue: &crate::images::Sender) {
-        if let View::Sync(list) | View::List(list) | View::Conversation(list, ..) = self {
+        if let View::Sync(list)
+        | View::Back(list)
+        | View::List(list)
+        | View::Conversation(list, ..) = self
+        {
             for u in list
                 .conversations
                 .iter()

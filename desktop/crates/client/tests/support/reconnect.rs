@@ -305,3 +305,106 @@ fn a_lost_connection_hides_what_a_change_may_have_taken_until_it_is_back() {
     ));
     assert!(live.kept(OTHER));
 }
+
+/// The lists with one conversation, protected as `state` says.
+fn social(state: &str) -> Value {
+    let peer = json!({"id":"them","username":"them","displayName":"Them"});
+    json!({"friends":[],"requests":[],"blocked":[],"conversations":[
+        {"id":"dm","peer":peer,"unread":0,"encryption":{"state":state}}]})
+}
+
+/// What the other person changed meanwhile is known before a word goes out.
+#[test]
+fn private_messages_wait_until_the_conversation_was_asked_for_again() {
+    use stellarr_client::social::{Op, View};
+    const LISTS: &str = "GET /api/social";
+    let mut live = Live::new();
+    let answer = |live: &Live, path: &str, data: Value| {
+        let asked = live.server.accept_foreground(path);
+        live.server.reply(asked, path, data);
+    };
+    let heard = |live: &Live| loop {
+        match live.next() {
+            Event::Social(view) => return view,
+            Event::Ended(reason) | Event::Error(reason) => panic!("{reason}"),
+            _ => {}
+        }
+    };
+    let send = |live: &Live| {
+        let op = Op::Send {
+            conversation: "dm".into(),
+            peer: "them".into(),
+            text: "tajne".into(),
+            key: new_message_id(),
+        };
+        assert!(live.client.command(Command::Social(op)));
+    };
+    let read = Command::Social(Op::Read("dm".into(), None));
+    assert!(live.client.command(read));
+    let page = json!({"messages":[],"nextCursor":null});
+    answer(&live, "GET /api/social/conversations/dm/messages", page);
+    answer(&live, LISTS, social("off"));
+    let view = heard(&live);
+    assert!(matches!(&view, View::Conversation(list, ..) if list.conversations[0].plain()));
+
+    live.reconnect();
+    live.answer(seen(&["general", OTHER]));
+    assert!(matches!(live.next(), Event::ChannelLayout { .. }));
+    // Who may be written to how is lost: everything is asked for again.
+    let asked = live.server.accept_foreground(LISTS);
+    live.server.respond_nothing(asked, LISTS);
+    live.reconnecting();
+    send(&live);
+    assert!(matches!(
+        heard(&live),
+        View::Error("Poczekaj na ponowne połączenie.")
+    ));
+    live.answer(seen(&["general", OTHER]));
+    answer(&live, LISTS, social("on"));
+    let view = heard(&live);
+    assert!(matches!(&view, View::Back(list) if !list.conversations[0].plain()));
+    live.read_again(quiet("1"));
+    live.wait_live();
+    // They switched encryption on: plaintext no longer goes there.
+    send(&live);
+    assert!(matches!(heard(&live), View::Error(_)));
+}
+
+/// A file on its way into the downloads folder needs no hub.
+#[test]
+fn a_file_being_saved_goes_on_while_away_and_ends_with_the_session() {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset};
+    use stellarr_client::chat_ops::{Op, saves::Step};
+    let mut live = Live::new();
+    let mut row = message("2");
+    row["createdAt"] = json!("2025-01-01T10:00:01Z");
+    row["attachments"] = json!([{"id":"asset","name":"a.bin","size":10,
+        "contentType":"application/octet-stream"}]);
+    live.say("MessageCreated", row);
+    while !matches!(live.next(), Event::Snapshot { messages, .. } if messages.len() == 2) {}
+    let save = Op::Download("2".into(), "asset".into());
+    assert!(live.client.command(Command::Chat("general".into(), save)));
+    let mut asked = BufReader::new(live.server.accept());
+    let mut head = String::new();
+    while asked.read_line(&mut head).unwrap() > 0 && !head.ends_with("\r\n\r\n") {}
+    assert!(head.starts_with("GET /assets/asset HTTP/1.1\r\n"));
+
+    drop(live.ws.take());
+    while !matches!(live.next(), Event::Status("Reconnecting")) {}
+    live.ws = Some(live.server.join(live.server.accept()));
+    live.refuse("502 Bad Gateway");
+    live.reconnecting();
+    let part = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\npart";
+    asked.get_mut().write_all(part).unwrap();
+    let event = live.next();
+    assert!(
+        matches!(&event, Event::Saving(id, Step::Got { got: 4, size: 10 }) if id == "asset"),
+        "{event:?}"
+    );
+    live.refuse("401 Unauthorized");
+    assert!(matches!(live.next(), Event::Ended(_)));
+    // Nobody reads the rest.
+    if let Err(e) = asked.read_to_end(&mut Vec::new()) {
+        assert!(matches!(e.kind(), ConnectionReset | ConnectionAborted));
+    }
+}

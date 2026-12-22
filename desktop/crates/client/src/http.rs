@@ -73,11 +73,18 @@ pub(crate) fn origin(input: &str) -> ResultWire<String> {
 }
 
 const OUTDATED: &str = "Wymagana aktualizacja aplikacji.";
+const LIMITED: &str = "Zbyt wiele żądań. Spróbuj ponownie później.";
 
 /// The server's own refusal, which asking again does not change. Everything
 /// else may be the way to it: a lost connection, a proxy, a server starting.
 pub(crate) fn refusal(error: &str) -> bool {
     matches!(error, SESSION | ACCESS | OUTDATED)
+}
+
+/// No answer, or one that says to ask later: it tells nothing of what was
+/// asked for.
+pub(crate) fn lost(error: &str) -> bool {
+    matches!(error, NETWORK | LIMITED)
 }
 
 pub(crate) fn status(code: u16) -> ResultWire<()> {
@@ -86,7 +93,7 @@ pub(crate) fn status(code: u16) -> ResultWire<()> {
         401 => Err(SESSION),
         403 | 404 => Err(ACCESS),
         426 => Err(OUTDATED),
-        429 => Err("Zbyt wiele żądań. Spróbuj ponownie później."),
+        429 => Err(LIMITED),
         500..=599 => Err(NETWORK),
         _ => Err("Serwer odrzucił żądanie."),
     }

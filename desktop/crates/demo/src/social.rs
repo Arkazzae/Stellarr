@@ -1,4 +1,5 @@
 mod access;
+mod back;
 mod beside;
 pub(crate) use beside::Beside;
 #[cfg(test)]
@@ -76,6 +77,8 @@ pub(super) struct Panel {
     /// The open conversation's unlock or send was refused because its
     /// safety code changed: it is compared before anything else.
     changed: bool,
+    /// The connection was away: the open conversation may lack messages.
+    behind: bool,
     profile: Option<profile::Pending>,
     profile_send: Option<Op>,
     pending: bool,
@@ -579,6 +582,9 @@ impl ChatScene {
         read
     }
     fn social_view(&mut self, mut view: View) -> Option<String> {
+        if let View::Back(list) = view {
+            return self.social_back(list);
+        }
         if let View::Profile(id, _, facts) = view {
             self.profile_facts(&id, facts);
             return None;
@@ -776,6 +782,7 @@ impl ChatScene {
             p.home.waiting = false;
             p.pressed = None;
             self.friends_synced();
+            self.read_missed();
             return seen;
         }
         if matches!(view, View::AccountChanged) {
@@ -899,6 +906,7 @@ impl ChatScene {
             | View::Changed(..)
             | View::Sync(_)
             | View::Newest(_)
+            | View::Back(_)
             | View::Profile(..)
             | View::Encryption(_)
             | View::BackupState(_)

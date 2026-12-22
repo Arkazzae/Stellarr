@@ -1261,7 +1261,6 @@ fn account_echo_timeout_and_reconnect_revalidation() {
         json!({"friends":[],"requests":[],"blocked":[],"conversations":[]}),
     );
     drop(ws);
-    assert!(matches!(next(), Event::Social(View::AccountChanged)));
     assert!(matches!(next(), Event::Status("Reconnecting")));
     assert!(client.command(Command::Social(Op::Prepare)));
     assert!(matches!(next(), Event::Social(View::Error(_))));
@@ -1279,13 +1278,18 @@ fn account_echo_timeout_and_reconnect_revalidation() {
     server.answer(server.accept(), devices, "409 Conflict", Some(full));
     server.reply(server.accept(), "GET /api/channels/general/messages", page);
     server.reply(server.accept(), sync, journal);
+    // The lost connection itself changed nothing. The account read after it
+    // did, and is said once, before the client counts as connected.
+    let mut changed = 0;
     loop {
         match next() {
             Event::Status("Live") => break,
+            Event::Social(View::AccountChanged) => changed += 1,
             Event::ChannelLayout { .. } | Event::Status(_) | Event::Snapshot { .. } => {}
             other => panic!("unexpected {other:?}"),
         }
     }
+    assert_eq!(changed, 1);
 }
 
 #[test]
