@@ -185,8 +185,10 @@ pub(super) fn text_rect(hand: Hand, r: Rect) -> Rect {
     } else {
         let tall = hand.tall(1);
         Rect::new(
+            // Its line begins under the field's edge and 11 px of padding,
+            // however the field's own fraction of a pixel is rounded.
             r.x + 15,
-            r.y + (r.height as i32 - tall as i32) / 2,
+            r.y + 12,
             r.width.saturating_sub(30),
             tall,
         )
@@ -1290,6 +1292,17 @@ mod tests {
         c.draw(&mut Surface::recorder(w, h));
         c.chat_result(0, ResultView::Admin(Panel::Account(ada())));
         c
+    }
+    /// A phone's field is 49.6 px tall, which is 49 or 50 whole ones by
+    /// where it begins. Its line is 12 px down it either way.
+    #[test]
+    fn a_fields_words_do_not_move_with_its_rounding() {
+        for (large, heights) in [(false, [46, 47]), (true, [49, 50])] {
+            for high in heights {
+                let field = Rect::new(0, 100, 300, high);
+                assert_eq!(text_rect(Hand::setting(large), field).y, 112, "{high}");
+            }
+        }
     }
     #[test]
     fn a_pane_opens_with_the_account_known_from_the_connection() {
