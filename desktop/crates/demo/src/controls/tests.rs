@@ -29,6 +29,26 @@ fn painted(r: Rect, ground: Color, draw: impl FnOnce(&mut Surface)) -> [u8; 3] {
     [s.pixels()[i], s.pixels()[i + 1], s.pixels()[i + 2]]
 }
 
+/// In Chrome, a message's new time and an event's end.
+#[test]
+fn the_clock_of_a_time_stands_where_the_browser_has_it() {
+    let scene = ChatScene::connected(400, 300, "S".into(), "Me".into(), vec!["a".into()]);
+    let mut kit = scene.kit(Place::Room, ROOM);
+    for (field, pad, at) in [
+        (Rect::new(495, 501, 196, 38), 13, (660, 512)),
+        (Rect::new(734, 404, 113, 42), 11, (818, 417)),
+    ] {
+        for (light, ink) in [(false, WHITE), (true, rgb(0, 0, 0))] {
+            kit.light = light;
+            let mut s = Surface::recorder(1280, 720);
+            kit.clock(&mut s, field, pad, 14);
+            let drawn: Vec<_> = s.commands().iter().map(|c| (c.rect, c.color)).collect();
+            let clock = Rect::new(at.0, at.1, FIELD_CLOCK, FIELD_CLOCK);
+            assert_eq!(drawn, [(clock, ink)]);
+        }
+    }
+}
+
 #[test]
 fn a_slider_gives_back_the_value_its_thumb_stands_on() {
     let r = Rect::new(40, 0, 173, 20);

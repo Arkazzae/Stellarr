@@ -182,6 +182,37 @@ fn list_mask(size: u32, w: u32, h: u32) -> Vec<u8> {
     mask
 }
 
+/// The clock a browser draws at the end of a field for a time, a square.
+pub const FIELD_CLOCK: u32 = 15;
+/// Tells its mask from an icon's.
+const CLOCK: u64 = 1 << 51;
+
+/// The clock of [`FIELD_CLOCK`], whatever the look of the app's own icons.
+pub fn field_clock(s: &mut Surface, x: i32, y: i32, color: Color) {
+    let r = s.device(Rect::new(x, y, FIELD_CLOCK, FIELD_CLOCK));
+    let side = r.width.min(r.height);
+    if side == 0 {
+        return;
+    }
+    let color = s.resolve(color);
+    let key = (TAG, CLOCK | u64::from(side));
+    s.device_mask(Rect::new(r.x, r.y, side, side), key, color, || clock(side));
+}
+/// Its mask: a ring and the two hands, in a 24-unit box.
+fn clock(side: u32) -> Vec<u8> {
+    use swash::zeno::{Mask, Transform};
+    let k = side as f32 / 24.;
+    Mask::new(
+        "M12 2C6.48 2 2 6.48 2 12C2 17.52 6.48 22 12 22C17.52 22 22 17.52 22 12C22 6.48 17.52 2 12 2Z\
+         M12 20C7.58 20 4 16.42 4 12C4 7.58 7.58 4 12 4C16.42 4 20 7.58 20 12C20 16.42 16.42 20 12 20Z\
+         M12.5 7H11V13L16.25 16.15L17 14.92L12.5 12.25Z",
+    )
+    .transform(Some(Transform::scale(k, k)))
+    .size(side, side)
+    .render()
+    .0
+}
+
 /// A square mask turned a quarter against the clock.
 fn quarter_back(mask: &[u8], side: usize) -> Vec<u8> {
     (0..side * side)
@@ -351,6 +382,35 @@ mod tests {
         for (row, covered) in ours.chunks(w as usize).zip(chrome) {
             let sum: u32 = row.iter().map(|&a| u32::from(a)).sum();
             assert!((sum * 100 / 255).abs_diff(covered) <= 12, "{sum} {covered}");
+        }
+    }
+    #[test]
+    fn a_time_fields_clock_is_the_browsers() {
+        // As Chrome paints it, in white on black. Our mask lays its curves in
+        // straight pieces, so where a pixel is half covered it is a shade off.
+        let chrome: [[u8; 15]; 15] = [
+            [0; 15],
+            [0, 0, 0, 0, 13, 84, 140, 181, 139, 82, 10, 0, 0, 0, 0],
+            [0, 0, 0, 93, 240, 244, 141, 128, 141, 242, 237, 82, 0, 0, 0],
+            [0, 0, 84, 255, 116, 9, 0, 0, 0, 9, 123, 255, 68, 0, 0],
+            [0, 18, 239, 131, 0, 0, 16, 104, 0, 0, 0, 147, 230, 8, 0],
+            [0, 115, 221, 0, 0, 0, 31, 206, 0, 0, 0, 0, 236, 90, 0],
+            [0, 173, 143, 0, 0, 0, 31, 206, 0, 0, 0, 0, 165, 151, 0],
+            [0, 186, 131, 0, 0, 0, 32, 217, 0, 0, 0, 0, 135, 181, 0],
+            [0, 163, 156, 0, 0, 0, 8, 150, 215, 89, 0, 0, 161, 159, 0],
+            [0, 104, 228, 0, 0, 0, 0, 0, 34, 166, 98, 8, 232, 97, 0],
+            [0, 15, 236, 135, 0, 0, 0, 0, 0, 0, 0, 153, 230, 9, 0],
+            [0, 0, 82, 255, 117, 8, 0, 0, 0, 11, 134, 255, 69, 0, 0],
+            [0, 0, 0, 92, 242, 241, 140, 128, 148, 247, 235, 80, 0, 0, 0],
+            [0, 0, 0, 0, 15, 85, 142, 181, 138, 82, 8, 0, 0, 0, 0],
+            [0; 15],
+        ];
+        for (i, (a, b)) in clock(FIELD_CLOCK)
+            .iter()
+            .zip(chrome.as_flattened())
+            .enumerate()
+        {
+            assert!(a.abs_diff(*b) <= 44, "{i}: {a} {b}");
         }
     }
     #[test]

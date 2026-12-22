@@ -828,8 +828,7 @@ impl ChatScene {
                     let blink = focused && self.caret_lit(s);
                     typed(draft, ime).paint(s, words, hint, focused, blink);
                     if matches!(field, Field::Start | Field::End) {
-                        let y = r.y + (r.height as i32 - 16) / 2;
-                        icon(s, "clock", r.x + r.width as i32 - 30, y, 16, INK);
+                        kit.clock(s, r, 11, TEXT.size());
                     }
                     if field == Field::End {
                         let until = web!("composer.event.until");

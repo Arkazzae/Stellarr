@@ -5,6 +5,7 @@ use stellarr_client::chat_ops::{
     agenda::{Destination, Failure, Inbox as Page},
 };
 use stellarr_client::live::{Changes, Page as Read, Queued, Target};
+use stellarr_ui::icons::FIELD_CLOCK;
 
 const NOW: &str = "2026-11-26T12:00:00Z";
 const TODAY: &str = "2026-11-26T18:00:00Z";
@@ -314,6 +315,16 @@ fn new_words_and_a_new_time_go_one_at_a_time() {
     assert_eq!((card.frame.x, card.frame.width), (480, 320));
     assert!(l.hit(l.list.x + 4, l.list.y + 4).is_none());
     let confirm = card.confirm;
+    // The time has the browser's clock at its end.
+    let clocks = |c: &ChatScene| {
+        let mut s = Surface::recorder(1280, 800);
+        c.draw(&mut s);
+        let square = (FIELD_CLOCK, FIELD_CLOCK);
+        let all = s.commands().iter();
+        all.filter(|c| (c.rect.width, c.rect.height) == square && c.color == WHITE)
+            .count()
+    };
+    assert_eq!(clocks(&c), 1);
     c.event(Event::Key(Key::Right), 0);
     c.draw(&mut Surface::new(1280, 800));
     for e in [

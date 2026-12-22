@@ -5,6 +5,7 @@
 //! The note says when a message goes out or why it cannot.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
+use crate::controls::Place;
 use crate::lines::{Exact, px, text_y};
 use accesskit::{Action, AriaCurrent, Node, Role, Toggled};
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Timestamp};
@@ -618,6 +619,7 @@ impl ChatScene {
             1,
             size + 6,
         );
+        self.kit(Place::Room, ROOM).clock(s, field, 13, size);
         s.with_clip(field, |s| {
             if focused && time.anchor.is_some() && !time.body.is_empty() {
                 let all = Rect::new(bar.x, bar.y, face.width(&time.body), bar.height);

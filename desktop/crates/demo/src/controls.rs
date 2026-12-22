@@ -10,7 +10,7 @@
 use super::*;
 use crate::appearance::{Tones, blend};
 use crate::settings_frame::FINGER;
-use stellarr_ui::icons::draw as icon;
+use stellarr_ui::icons::{FIELD_CLOCK, draw as icon, field_clock};
 use stellarr_ui::motion::{BASE, Calm, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, LineBox, baseline, centred, centred_in};
 mod colour;
@@ -671,6 +671,15 @@ impl<'a> Kit<'a> {
         if at.focus {
             self.ring(s, r, round);
         }
+    }
+    /// The clock the browser draws at the end of `r`, a field for a time:
+    /// white, or black in the light, in the middle of the one and a half
+    /// `size`s of its words that end `pad` px from the field's edge.
+    pub fn clock(&self, s: &mut Surface, r: Rect, pad: u32, size: u32) {
+        let ink = if self.light { rgb(0, 0, 0) } else { WHITE };
+        let from_edge = pad + (size * 3 / 2 + FIELD_CLOCK) / 2;
+        let x = r.x + r.width as i32 - from_edge as i32;
+        field_clock(s, x, r.y + (r.height - FIELD_CLOCK) as i32 / 2, ink);
     }
     /// The box of a text field, empty: the caller paints the text, 14 px in.
     /// `at.focus` is that it has the caret, however it got it.
