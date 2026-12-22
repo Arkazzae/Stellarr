@@ -133,7 +133,7 @@ impl ChatScene {
         let w = MENU.min((end - from).max(120) as u32);
         let row = self.menu_row_height();
         // The note: 6 px over it, 8 beside it, 4 under it.
-        let note = line_count(&self.handover(), 12, w - 30) * 17;
+        let note = line_count(&Self::handover(s), 12, w - 30) * 17;
         let h = 2 * MENU_PAD as u32 + 2 * row + 6 + note + 4;
         let r = Rect::new(end - w as i32, more.y - 8 - h as i32, w, h);
         let mut y = r.y + MENU_PAD;
@@ -268,6 +268,7 @@ impl ChatScene {
         let more = at(Target::More);
         // One pill, and over it a share of the same red under the pointer.
         let soft = self.appearance.tones.danger_soft;
+        let side = session.side();
         let red = |a: u8| Color::rgba(soft.r, soft.g, soft.b, a);
         let pill = Rect::new(
             leave.x,
@@ -278,7 +279,7 @@ impl ChatScene {
         s.rounded(pill, 14, soft);
         let mut lit = |t: Target, r: Rect, on: bool| {
             let wash = red(if on { 41 } else { 0 });
-            let wash = s.ease("activity way out", t, wash, FAST);
+            let wash = s.ease("activity way out", (side, t), wash, FAST);
             if wash.a > 0 {
                 s.with_clip(r, |s| s.rounded(pill, 14, wash));
             }
@@ -334,7 +335,7 @@ impl ChatScene {
             }
             let (x, inner) = (m.x + MENU_PAD + 8, m.width - 30);
             let mut y = m.y + MENU_PAD + 2 * self.menu_row_height() as i32 + 6;
-            for line in wrap(&self.handover(), 12, inner) {
+            for line in wrap(&Self::handover(session), 12, inner) {
                 draw(s, x, y, line, 12, DIM);
                 y += 17;
             }

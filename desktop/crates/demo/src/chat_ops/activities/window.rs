@@ -207,9 +207,9 @@ impl ChatScene {
         let (w, h) = (r.width.saturating_sub(16), r.height.saturating_sub(16));
         Rect::new(r.x + 8, r.y + 8, w, h)
     }
-    pub(super) fn session_parts(&self) -> Option<Parts> {
-        let mode = self.activity_mode()?;
-        let s = self.activity.session.as_ref()?;
+    pub(super) fn parts_on(&self, side: Side) -> Option<Parts> {
+        let mode = self.mode_on(side)?;
+        let s = self.activity.sessions.on(side)?;
         let g = &self.geometry;
         let mut parts = match mode {
             // In the background nothing of it is on screen; the rail's row
@@ -271,7 +271,7 @@ impl ChatScene {
                 let frame = Rect::new(0, 0, g.w, g.h);
                 let mut parts = Parts::new(frame, frame);
                 if s.dock {
-                    let (r, buttons) = self.dock_box();
+                    let (r, buttons) = self.dock_on(side);
                     parts.dock = Some(r);
                     parts.targets = buttons;
                 } else if s.held {
@@ -320,8 +320,7 @@ impl ChatScene {
         parts.card = Some((r, lines));
     }
     /// What happens to the hosting when you leave.
-    pub(super) fn handover(&self) -> String {
-        let s = self.activity.session.as_ref().unwrap();
+    pub(super) fn handover(s: &Session) -> String {
         let b = &s.presence;
         let title = &s.handle.title;
         if !b.successor.is_empty() {
@@ -383,12 +382,10 @@ impl ChatScene {
                 .map(|w| ("warning", language::worker_message(w)))
         }
     }
-    pub(super) fn session_cursor(&self) -> Option<Cursor> {
-        let s = self.activity.session.as_ref()?;
-        if let Some((words, asking)) = self.end_asked() {
-            return Some(words.cursor(&asking, self.window_size(), self.pointer));
-        }
-        if self.activity_covered(self.activity_mode()?) {
+    pub(super) fn session_cursor(&self, side: Side) -> Option<Cursor> {
+        let s = self.activity.sessions.on(side)?;
+        let mode = self.mode_on(side)?;
+        if self.activity_covered(mode) {
             return None;
         }
         if let Some((t, ..)) = s.drag {
@@ -399,7 +396,7 @@ impl ChatScene {
             });
         }
         let xy = self.pointer?;
-        let parts = self.session_parts()?;
+        let parts = self.parts_on(side)?;
         let hit = self.session_hit(&parts, xy);
         let inside = parts.frame.contains(xy.0, xy.1) || Self::activity_popup(&parts, xy);
         match hit {
@@ -407,9 +404,19 @@ impl ChatScene {
             Some(Target::Grab) => Some(Cursor::Grab),
             Some(Target::Size) => Some(Cursor::ResizeCorner),
             Some(_) => Some(Cursor::Pointer),
-            None if inside || self.activity_mode() == Some(Mode::Full) => Some(Cursor::Default),
+            None if inside || mode == Mode::Full => Some(Cursor::Default),
             None => None,
         }
+    }
+    /// Your own activity lies at this point, over the call's stage.
+    pub(crate) fn own_over(&self, at: (i32, i32)) -> bool {
+        let Some(mode) = self.mode_on(Side::Own) else {
+            return false;
+        };
+        let over = |p: Parts| p.frame.contains(at.0, at.1) || Self::activity_popup(&p, at);
+        mode != Mode::Hidden
+            && !self.activity_covered(mode)
+            && self.parts_on(Side::Own).is_some_and(over)
     }
     /// Over the host's menu or the settings, which stand out of the frame.
     pub(super) fn activity_popup(parts: &Parts, (x, y): (i32, i32)) -> bool {
@@ -435,17 +442,18 @@ impl ChatScene {
         }
         Some(Target::Body)
     }
-    /// What of the activity's window or its full screen is there, when
-    /// nothing lies over it.
+    /// What of an activity's window or its full screen is there, when nothing
+    /// lies over it. Your own window hides what is under it.
     fn window_target_at(&self, at: (i32, i32)) -> Option<Target> {
-        let mode = self.activity_mode()?;
+        let own = self.own_over(at);
+        let side = if own { Side::Own } else { Side::Call };
+        let mode = self.mode_on(side)?;
         let covered = mode == Mode::Stage || self.activity_covered(mode) || self.picker_shown();
-        let session = self.activity.session.as_ref();
-        let asked = session.is_some_and(|s| s.end.is_some() || s.consent.is_some());
-        if covered || asked {
+        let mut sessions = self.activity.sessions.both();
+        if covered || sessions.any(|s| s.end.is_some() || s.consent.is_some()) {
             return None;
         }
-        self.session_hit(&self.session_parts()?, at)
+        self.session_hit(&self.parts_on(side)?, at)
     }
     pub(crate) fn window_page_at(&self, x: i32, y: i32) -> bool {
         self.window_target_at((x, y)) == Some(Target::Body)
@@ -458,11 +466,10 @@ impl ChatScene {
     /// The pointer moves or sizes the window, or holds a volume in its
     /// settings.
     pub(crate) fn window_held(&self) -> bool {
-        let session = self.activity.session.as_ref();
-        session.is_some_and(|s| s.drag.is_some())
+        self.activity.sessions.both().any(|s| s.drag.is_some())
     }
     /// The stops in the order Tab visits them: the body, then the app's.
-    pub(super) fn session_order(&self, parts: &Parts) -> Vec<Target> {
+    pub(super) fn session_order(&self, side: Side, parts: &Parts) -> Vec<Target> {
         let mut order = vec![];
         if parts.open() {
             order.push(Target::Body);
@@ -470,24 +477,15 @@ impl ChatScene {
         let all = parts.all().into_iter().map(|(t, _)| t);
         order.extend(all.filter(|t| *t != Target::Size));
         // The dock is there for the keyboard while it is down, and comes up.
-        if self.activity_mode() == Some(Mode::Full) && parts.dock.is_none() {
-            order.extend(self.dock_box().1.into_iter().map(|(t, _)| t));
+        if self.mode_on(side) == Some(Mode::Full) && parts.dock.is_none() {
+            order.extend(self.dock_on(side).1.into_iter().map(|(t, _)| t));
         }
         order
     }
-    pub(super) fn session_event(&mut self, event: &Event) -> bool {
-        let Some(mode) = self.activity_mode() else {
+    pub(super) fn session_event(&mut self, side: Side, event: &Event) -> bool {
+        let Some(mode) = self.mode_on(side) else {
             return false;
         };
-        if self
-            .activity
-            .session
-            .as_ref()
-            .is_some_and(|s| s.end.is_some())
-        {
-            self.end_event(event);
-            return true;
-        }
         if self.activity_covered(mode) {
             return false;
         }
@@ -496,7 +494,7 @@ impl ChatScene {
         if mode == Mode::Stage {
             return self.stage_controls_event(event);
         }
-        let Some(parts) = self.session_parts() else {
+        let Some(parts) = self.parts_on(side) else {
             return false;
         };
         let pointer = match event {
@@ -504,11 +502,13 @@ impl ChatScene {
             _ => self.pointer,
         };
         let hit = pointer.and_then(|xy| self.session_hit(&parts, xy));
-        let order = self.session_order(&parts);
+        let order = self.session_order(side, &parts);
         let area = self.window_area();
         let g_h = self.geometry.h as i32;
         let track = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
-        let s = self.activity.session.as_mut().unwrap();
+        let Some(s) = self.activity.sessions.on_mut(side) else {
+            return false;
+        };
         let content = parts.page();
         let within = |xy: Option<(i32, i32)>| {
             xy.is_some_and(|xy| {
@@ -639,7 +639,7 @@ impl ChatScene {
                         self.keep_window();
                     }
                     if t == Target::Grab && twice {
-                        self.session_fire(Target::Maximize);
+                        self.fire_on(side, Target::Maximize);
                     }
                     return true;
                 }
@@ -693,7 +693,7 @@ impl ChatScene {
             }
             Event::Tab { reverse } if !order.is_empty() => {
                 tab(s, &order, content, *reverse);
-                self.reveal_setting();
+                self.reveal_setting(side);
             }
             Event::Key(Key::Enter | Key::Submit) if s.focus.is_some_and(|f| f != Target::Body) => {
                 fire = s.focus
@@ -745,11 +745,11 @@ impl ChatScene {
             _ => {}
         }
         if let Some(t) = fire {
-            self.session_fire(t)
+            self.fire_on(side, t)
         }
         true
     }
-    pub(super) fn session_fire(&mut self, t: Target) {
+    pub(super) fn fire_on(&mut self, side: Side, t: Target) {
         if t == Target::Change {
             self.change_activity();
             return;
@@ -757,7 +757,7 @@ impl ChatScene {
         // The call's sound settings take the stage, as from the call's own
         // panels; the activity runs on out of sight. Full screen ends first.
         if t == Target::VoiceSettings {
-            if let Some(s) = self.activity.session.as_mut() {
+            if let Some(s) = self.activity.sessions.on_mut(side) {
                 s.settings = false;
                 if s.mode == Mode::Full {
                     s.mode = s.before;
@@ -769,14 +769,12 @@ impl ChatScene {
         }
         // A call's activity is full screen with the stage, which the window
         // follows; the web's call bar asks it of the activity's panel.
-        if matches!(t, Target::Full | Target::Exit)
-            && self.activity.session.as_ref().is_some_and(|s| s.voice())
-        {
+        if side == Side::Call && matches!(t, Target::Full | Target::Exit) {
             self.activity_full_screen(t == Target::Full);
             return;
         }
         let always = self.activity.dock_always;
-        let Some(s) = self.activity.session.as_mut() else {
+        let Some(s) = self.activity.sessions.on_mut(side) else {
             return;
         };
         if !matches!(t, Target::More | Target::End) {
@@ -811,9 +809,7 @@ impl ChatScene {
             Target::Minimize => {
                 s.mode = Mode::Hidden;
                 s.windowed = false;
-                s.focused = false;
-                s.focus = None;
-                s.body.blur();
+                s.let_keys_go();
             }
             Target::Maximize => {
                 s.mode = Mode::Room;
@@ -826,7 +822,7 @@ impl ChatScene {
                 s.mode = Mode::Full;
             }
             Target::Exit => s.mode = s.before,
-            Target::Close | Target::Leave | Target::Quit => self.leave_activity(),
+            Target::Close | Target::Leave | Target::Quit => self.leave_on(side),
             Target::More => s.menu = !s.menu,
             Target::Settings => {
                 s.settings = !s.settings;
@@ -871,28 +867,27 @@ impl ChatScene {
         }
     }
 
-    pub(super) fn paint_session(&self, s: &mut Surface) {
-        let Some(parts) = self.session_parts() else {
+    pub(super) fn paint_session(&self, s: &mut Surface, side: Side) {
+        let running = self.activity.sessions.on(side);
+        let (Some(parts), Some(session)) = (self.parts_on(side), running) else {
             return;
         };
-        let session = self.activity.session.as_ref().unwrap();
         let hover = self.pointer.and_then(|xy| self.session_hit(&parts, xy));
         let f = parts.frame;
-        let mode = self.activity_mode();
-        if mode == Some(Mode::Full) {
+        if self.mode_on(side) == Some(Mode::Full) {
             s.fill(f, CANVAS);
-            self.paint_content(s, &parts, hover);
+            self.paint_content(s, &parts, session, hover);
             self.paint_full_dock(s, session, hover);
             self.paint_settings(s, &parts, session, hover);
             return;
         }
         if let Some(bar) = parts.bar {
             self.paint_window(s, &parts, session, bar);
-            self.paint_space(s, &parts, hover);
+            self.paint_space(s, &parts, session, hover);
             self.paint_tools(s, &parts, session, hover);
         } else {
             s.fill(f, ROOM);
-            self.paint_space(s, &parts, hover);
+            self.paint_space(s, &parts, session, hover);
             let second = self.geometry.w > 640;
             self.paint_foot(s, &parts, session, hover, second);
         }
@@ -1003,8 +998,9 @@ impl ChatScene {
         };
         let window = matches!(t, Target::Minimize | Target::Maximize | Target::Close);
         let radius = if window || t == Target::Rail { 6 } else { 12 };
-        let ground = s.ease("activity button", t, ground, FAST);
-        let ink = s.ease("activity button ink", t, ink, FAST);
+        let at = (session.side(), t);
+        let ground = s.ease("activity button", at, ground, FAST);
+        let ink = s.ease("activity button ink", at, ink, FAST);
         s.rounded(r, radius, ground);
         let x = r.x + (r.width as i32 - size) / 2;
         let y = r.y + (r.height as i32 - size) / 2;
@@ -1028,18 +1024,29 @@ impl ChatScene {
     }
     /// `.activity-viewport`: the activity in the middle of its space, whose
     /// round corners cut it too.
-    pub(super) fn paint_space(&self, s: &mut Surface, parts: &Parts, hover: Option<Target>) {
+    pub(super) fn paint_space(
+        &self,
+        s: &mut Surface,
+        parts: &Parts,
+        session: &Session,
+        hover: Option<Target>,
+    ) {
         let r = parts.content;
         s.rounded(r, SPACE_RADIUS, self.appearance.tones.surface_stage);
-        s.with_clip(r, |s| self.paint_content(s, parts, hover));
+        s.with_clip(r, |s| self.paint_content(s, parts, session, hover));
         s.outside_corners(r, SPACE_RADIUS, ROOM);
     }
     /// What fills the content: the body, or the card over loading or a
     /// failure, and the line about the room over either. The window, the
     /// bar, the dock and the stage know nothing of what is inside; only the
     /// body draws it, and only once it can be used.
-    pub(super) fn paint_content(&self, s: &mut Surface, parts: &Parts, hover: Option<Target>) {
-        let session = self.activity.session.as_ref().unwrap();
+    pub(super) fn paint_content(
+        &self,
+        s: &mut Surface,
+        parts: &Parts,
+        session: &Session,
+        hover: Option<Target>,
+    ) {
         match &parts.card {
             None if parts.loading => {}
             None => {
@@ -1048,7 +1055,7 @@ impl ChatScene {
                 let page = parts.page();
                 s.with_clip(page, |s| session.body.paint(s, page, over, keyed));
             }
-            Some((r, lines)) => self.paint_content_card(s, *r, lines, parts, hover),
+            Some((r, lines)) => self.paint_content_card(s, (*r, lines), parts, session, hover),
         }
         if let Some((name, text)) = Self::status_line(session) {
             paint_status(s, parts.content, name, text);
@@ -1057,12 +1064,11 @@ impl ChatScene {
     fn paint_content_card(
         &self,
         s: &mut Surface,
-        r: Rect,
-        lines: &[String],
+        (r, lines): (Rect, &[String]),
         parts: &Parts,
+        session: &Session,
         hover: Option<Target>,
     ) {
-        let session = self.activity.session.as_ref().unwrap();
         s.rounded(r, 14, ROOM);
         s.border(r, 14, 1, LINE);
         icon(s, "warning", r.x + 20, r.y + 20, 24, RED);

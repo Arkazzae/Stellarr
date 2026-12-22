@@ -49,7 +49,7 @@ const WINDOWS_FIT: u32 = 768;
 #[derive(Default)]
 pub(crate) struct Activities {
     picker: Option<Box<picker::Picker>>,
-    session: Option<Box<Session>>,
+    sessions: Sessions,
     /// A launch the worker has not answered yet: place and install.
     launching: Option<(String, String)>,
     /// The room a swap ends; it goes without a word.
@@ -79,12 +79,71 @@ pub(crate) struct Activities {
     dock_file: Option<std::path::PathBuf>,
     /// The stage's activity is the session's, put there by this view.
     staged: bool,
+    /// Whose page the app keeps the pointer for.
+    locked: Option<Side>,
     /// The rail's footer keeps a row for your own activity, as laid out.
     rail_row: bool,
     /// The engine package pages run in, and how they wake the app.
     pages: page::Pages,
     /// What the pointer rests on.
     hinted: hint::Hinted,
+}
+/// Whose activity: your own, in its window or in the room, or the one of the
+/// call you are in, on its stage. The two run side by side, as the web's
+/// `personal` and `voice` sessions do.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Side {
+    Own,
+    Call,
+}
+impl Side {
+    /// In the order they take the input: your own window lies over the stage.
+    pub(super) const BOTH: [Self; 2] = [Self::Own, Self::Call];
+    pub(super) fn of(place: &str) -> Self {
+        if place == PERSONAL {
+            Self::Own
+        } else {
+            Self::Call
+        }
+    }
+}
+/// What runs on either side.
+#[derive(Default)]
+struct Sessions {
+    own: Option<Box<Session>>,
+    call: Option<Box<Session>>,
+}
+impl Sessions {
+    fn on(&self, side: Side) -> Option<&Session> {
+        match side {
+            Side::Own => self.own.as_deref(),
+            Side::Call => self.call.as_deref(),
+        }
+    }
+    fn on_mut(&mut self, side: Side) -> Option<&mut Session> {
+        self.kept(side).as_deref_mut()
+    }
+    fn kept(&mut self, side: Side) -> &mut Option<Box<Session>> {
+        match side {
+            Side::Own => &mut self.own,
+            Side::Call => &mut self.call,
+        }
+    }
+    /// What runs in this place, [PERSONAL] or a voice channel.
+    fn at(&self, place: &str) -> Option<&Session> {
+        self.on(Side::of(place)).filter(|s| s.place == place)
+    }
+    fn both(&self) -> impl Iterator<Item = &Session> {
+        self.own.as_deref().into_iter().chain(self.call.as_deref())
+    }
+    fn both_mut(&mut self) -> impl Iterator<Item = &mut Session> {
+        let own = self.own.as_deref_mut();
+        own.into_iter().chain(self.call.as_deref_mut())
+    }
+    /// The side the room with this id runs on.
+    fn side(&self, id: &str) -> Option<Side> {
+        self.both().find(|s| s.handle.id == id).map(Session::side)
+    }
 }
 /// A line that stays for [NOTICE_MS] from the first tick that sees it.
 struct Notice {
@@ -163,6 +222,15 @@ impl Activities {
     }
 }
 
+/// Where an activity's body stands, and the pixels its picture asks for.
+#[derive(Clone, Copy)]
+struct Stand {
+    full: bool,
+    shown: bool,
+    area: Rect,
+    scale: f32,
+    pixels: f64,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Mode {
     /// Your own activity in a window over the app.
@@ -232,8 +300,17 @@ pub(super) struct Session {
     near: bool,
 }
 impl Session {
+    pub(super) fn side(&self) -> Side {
+        Side::of(&self.place)
+    }
     pub(super) fn voice(&self) -> bool {
-        self.place != PERSONAL
+        self.side() == Side::Call
+    }
+    /// The keyboard is somebody else's now.
+    fn let_keys_go(&mut self) {
+        self.focused = false;
+        self.focus = None;
+        self.body.blur();
     }
     /// The sound the body plays at.
     fn level(&self) -> f32 {
@@ -461,12 +538,7 @@ impl ChatScene {
         let Some((room, name)) = self.voice_place() else {
             return;
         };
-        if self
-            .activity
-            .session
-            .as_ref()
-            .is_some_and(|s| s.place == room)
-        {
+        if self.activity.sessions.at(&room).is_some() {
             return;
         }
         if let Some(v) = self.voice.as_mut() {
@@ -522,7 +594,8 @@ impl ChatScene {
             }
             View::Playing(place, handle, state) => self.play(place, handle, *state),
             View::Update(id, mut state) => {
-                if let Some(s) = self.activity.session.as_mut().filter(|s| s.handle.id == id) {
+                let running = &mut self.activity.sessions;
+                if let Some(s) = running.both_mut().find(|s| s.handle.id == id) {
                     if let Some(end) = &mut s.end {
                         end.heard(&mut state.presence);
                     }
@@ -536,14 +609,11 @@ impl ChatScene {
             }
             View::Closed(id, _) => {
                 let a = &mut self.activity;
+                let side = a.sessions.side(&id);
+                let gone = side.and_then(|side| a.sessions.kept(side).take());
                 if a.replacing.as_ref() == Some(&id) {
                     a.replacing = None;
-                    if a.session.as_ref().is_some_and(|s| s.handle.id == id) {
-                        a.session = None;
-                    }
-                } else if a.session.as_ref().is_some_and(|s| s.handle.id == id)
-                    && let Some(s) = a.session.take()
-                {
+                } else if let Some(s) = gone {
                     a.ended(&s)
                 }
                 // One left on purpose goes without a word.
@@ -564,10 +634,12 @@ impl ChatScene {
         a.picker = None;
         a.notice = None;
         a.call.started();
-        if let Some(old) = a.session.take() {
+        let side = Side::of(&place);
+        // The other side's goes on beside it.
+        if let Some(old) = a.sessions.kept(side).take() {
             old.handle.submit(Input::Leave);
         }
-        let voice = place != PERSONAL;
+        let voice = side == Side::Call;
         let mode = match () {
             _ if voice => Mode::Stage,
             _ if window => Mode::Window,
@@ -576,7 +648,11 @@ impl ChatScene {
         let mut body = body::body(state.content, &handle, &a.pages);
         body.presence(&state.presence);
         body.volume(1.0);
-        a.session = Some(Box::new(Session {
+        // The keyboard is the new one's.
+        for s in a.sessions.both_mut() {
+            s.let_keys_go()
+        }
+        *a.sessions.kept(side) = Some(Box::new(Session {
             place,
             channel,
             handle,
@@ -613,8 +689,11 @@ impl ChatScene {
             // back to the channel once the activity plays.
             self.sync_stage_activity();
             self.open_call_view();
-        } else if !window {
-            self.fill_room();
+        } else {
+            self.stage_lets_go();
+            if !window {
+                self.fill_room();
+            }
         }
         self.sync_body();
     }
@@ -673,9 +752,7 @@ impl ChatScene {
     }
     /// The hub says an activity changed: the room checks who hosts now.
     pub(super) fn activity_changed(&mut self) {
-        if let Some(s) = &self.activity.session
-            && s.voice()
-        {
+        if let Some(s) = self.activity.sessions.on(Side::Call) {
             s.handle.submit(Input::Check);
         }
     }
@@ -710,19 +787,11 @@ impl ChatScene {
             .chain(counting.then(|| a.clock + 1000 - a.clock % 1000))
             .chain(a.notices().map(|n| n.until.unwrap_or(a.clock)))
             .chain(a.toward.as_ref().map(|t| t.until))
-            .chain(
-                a.session
-                    .as_ref()
-                    .filter(|s| (1..u64::MAX).contains(&s.dock_until))
-                    .map(|s| s.dock_until),
-            )
-            .chain(
-                a.session
-                    .as_ref()
-                    .and_then(|s| s.loading)
-                    .map(|t| t + LOAD_MS)
-                    .filter(|t| *t > a.clock),
-            )
+            .chain(a.sessions.both().flat_map(|s| {
+                let dock = Some(s.dock_until).filter(|t| (1..u64::MAX).contains(t));
+                let load = s.loading.map(|t| t + LOAD_MS);
+                dock.into_iter().chain(load.filter(|t| *t > a.clock))
+            }))
             .min()
     }
     pub(crate) fn activity_tick(&mut self, now: u64) -> bool {
@@ -742,22 +811,24 @@ impl ChatScene {
             redraw |= p.failure.is_some() && second;
         }
         redraw |= Notice::tick(&mut a.notice, now) | a.call.tick(now);
-        let up = a.session.as_ref().is_some_and(|s| s.dock);
-        // Nothing of the dock was in use since its time began.
-        if let Some(s) = a.session.as_mut()
-            && (1..=now).contains(&s.dock_until)
-        {
-            s.dock = false;
-            s.dock_until = 0;
+        let up = self.docks_up();
+        for s in self.activity.sessions.both_mut() {
+            // Nothing of the dock was in use since its time began.
+            if (1..=now).contains(&s.dock_until) {
+                s.dock = false;
+                s.dock_until = 0;
+            }
+            // The loading timeout passed since the last tick: the failure
+            // shows.
+            let late = |t: u64| (before..=now).contains(&(t + LOAD_MS));
+            redraw |= s.loading.is_some_and(late);
         }
-        // The loading timeout passed since the last tick: the failure shows.
-        redraw |= a
-            .session
-            .as_ref()
-            .and_then(|s| s.loading)
-            .is_some_and(|t| (before..=now).contains(&(t + LOAD_MS)));
         self.sync_body();
-        redraw | (self.activity.session.as_ref().is_some_and(|s| s.dock) != up)
+        redraw | (self.docks_up() != up)
+    }
+    /// Which full-screen docks are up.
+    fn docks_up(&self) -> [bool; 2] {
+        Side::BOTH.map(|side| self.activity.sessions.on(side).is_some_and(|s| s.dock))
     }
     /// Where the player's answer about the full-screen dock is kept, read
     /// once; none keeps it only while the app runs.
@@ -773,7 +844,7 @@ impl ChatScene {
         self.activity.frame_file = frame;
         self.activity.dock_file = file;
     }
-    /// Whatever changed around a running activity, it hears where it is
+    /// Whatever changed around the running activities, each hears where it is
     /// now: after each input, and when the window shows or hides.
     pub(crate) fn place_activity(&mut self) {
         self.sync_body();
@@ -785,8 +856,8 @@ impl ChatScene {
             self.sync_body();
         }
     }
-    /// Tells the body what changed around it: its box, the scale, whether it
-    /// shows. Starts and stops the loading timeout. On the call's stage the
+    /// Tells the bodies what changed around them: the box, the scale, whether
+    /// it shows. Starts and stops the loading timeout. On the call's stage the
     /// stage says all three, and which activity it holds is kept here.
     pub(super) fn sync_body(&mut self) {
         self.sync_stage_activity();
@@ -796,27 +867,76 @@ impl ChatScene {
         self.follow_toward();
         self.follow_stage_keys();
         self.follow_rail_row();
-        if self.activity.session.is_none() {
-            return;
+        let stands = Side::BOTH.map(|side| self.stand_on(side));
+        let shares = page::shares(stands.map(|k| k.map_or(0., |k| k.pixels)));
+        for (side, share) in Side::BOTH.into_iter().zip(shares) {
+            if let Some(stand) = stands[side as usize] {
+                self.place_side(side, stand, share)
+            }
         }
-        let mode = self.activity_mode();
-        let area = self.session_parts().map(|p| p.page()).unwrap_or_default();
-        let slot = self.activity.staged.then(|| self.activity_slot()).flatten();
-        let shown = mode.is_some_and(|m| m != Mode::Hidden) && !slot.is_some_and(|k| k.hidden);
+    }
+    /// How the activity on a side stands on the screen now.
+    fn stand_on(&self, side: Side) -> Option<Stand> {
+        let s = self.activity.sessions.on(side)?;
+        let mode = self.mode_on(side);
+        let area = self.parts_on(side).map(|p| p.page()).unwrap_or_default();
+        let staged = side == Side::Call && self.activity.staged;
+        let slot = staged.then(|| self.activity_slot()).flatten();
+        let shown = mode.is_some_and(|m| m != Mode::Hidden)
+            && !slot.is_some_and(|k| k.hidden)
+            && !(side == Side::Call && self.call_page_covered());
         let scale = slot.map_or(self.activity.scale.unwrap_or(1.0), |k| k.scale);
+        let pixels = if shown && s.body.pictured() {
+            page::asked(area, scale)
+        } else {
+            0.
+        };
+        Some(Stand {
+            full: mode == Some(Mode::Full),
+            shown,
+            area,
+            scale,
+            pixels,
+        })
+    }
+    /// Your own activity lies over all of the call's, in full screen or in
+    /// its window: that one goes on, but nothing of it is drawn, so that
+    /// yours has the pixels of the frame to itself.
+    pub(super) fn call_page_covered(&self) -> bool {
+        match self.mode_on(Side::Own) {
+            Some(Mode::Full) => true,
+            Some(Mode::Window) if !self.window_under_panel() => {
+                let sides = Side::BOTH.map(|side| self.parts_on(side));
+                let [Some(own), Some(call)] = sides else {
+                    return false;
+                };
+                let page = call.page();
+                own.frame.intersection(page) == Some(page)
+            }
+            _ => false,
+        }
+    }
+    fn place_side(&mut self, side: Side, stand: Stand, share: f64) {
+        let Stand {
+            full,
+            shown,
+            area,
+            scale,
+            ..
+        } = stand;
         let now = self.activity.clock;
-        let full = mode == Some(Mode::Full);
-        self.follow_dock(full);
+        self.follow_dock(side, full);
         let dock_height = if full {
-            (self.geometry.h as i32 - self.dock_box().0.y).max(0) as u32
+            (self.geometry.h as i32 - self.dock_on(side).0.y).max(0) as u32
         } else {
             0
         };
         let always = self.activity.dock_always;
-        let Some(s) = self.activity.session.as_mut() else {
+        let Some(s) = self.activity.sessions.on_mut(side) else {
             return;
         };
         let before = s.placed;
+        s.body.share(share);
         if shown && before.is_none_or(|(r, k, _)| (r, k) != (area, scale)) {
             s.body.resize(area, scale);
         }
@@ -903,7 +1023,11 @@ impl ChatScene {
         if self.picker_shown() {
             return Some(self.picker_cursor());
         }
-        self.session_cursor()
+        if let Some((words, asking)) = self.end_asked() {
+            return Some(words.cursor(&asking, self.window_size(), self.pointer));
+        }
+        let mut sides = Side::BOTH.into_iter();
+        sides.find_map(|side| self.session_cursor(side))
     }
     pub(crate) fn activity_event(&mut self, event: &Event, now: u64) -> bool {
         self.activity.clock = now;
@@ -912,11 +1036,7 @@ impl ChatScene {
             Event::Down | Event::Up | Event::Scroll(_) => self.pointer,
             _ => None,
         };
-        let dragging = self
-            .activity
-            .session
-            .as_ref()
-            .is_some_and(|s| s.drag.is_some());
+        let dragging = self.activity.sessions.both().any(|s| s.drag.is_some());
         if !dragging && self.under_banner(at) {
             return false;
         }
@@ -925,14 +1045,34 @@ impl ChatScene {
             self.sync_body();
             return true;
         }
-        let used = self.activity.session.is_some() && self.session_event(event);
+        let used = if self.end_asked().is_some() {
+            self.end_event(event);
+            true
+        } else {
+            self.sides_event(event)
+        };
         self.sync_body();
         used
     }
+    /// Your own window lies over the stage, so it is asked first, but for a
+    /// pointer that a press on the stage still holds.
+    fn sides_event(&mut self, event: &Event) -> bool {
+        let slides = |s: &Session| s.drag.is_some();
+        let held = self.slot_held() || self.activity.sessions.on(Side::Call).is_some_and(slides);
+        let moves = matches!(event, Event::Move(..) | Event::Up);
+        if !(held && moves) && self.session_event(Side::Own, event) {
+            match event {
+                Event::Move(..) => self.slot_pointer_left(),
+                Event::Down => self.stage_lets_go(),
+                _ => {}
+            }
+            return true;
+        }
+        self.session_event(Side::Call, event)
+    }
     /// Leave on purpose: the activity goes at once, its outcome follows.
-    pub(super) fn leave_activity(&mut self) {
-        let a = &mut self.activity;
-        if let Some(s) = a.session.take() {
+    pub(super) fn leave_on(&mut self, side: Side) {
+        if let Some(s) = self.activity.sessions.kept(side).take() {
             s.handle.submit(Input::Leave);
         }
     }
@@ -951,11 +1091,7 @@ impl ChatScene {
         a.launching = Some((place.clone(), entry.install.clone()));
         let entry = Box::new(entry.clone());
         let request = if replace {
-            a.replacing = a
-                .session
-                .as_ref()
-                .filter(|s| s.place == place)
-                .map(|s| s.handle.id.clone());
+            a.replacing = a.sessions.at(&place).map(|s| s.handle.id.clone());
             Request::Replace(place, entry)
         } else {
             Request::Launch(place, entry)
@@ -964,10 +1100,10 @@ impl ChatScene {
     }
     /// The host's "Change activity": the picker, to swap what runs here.
     pub(super) fn change_activity(&mut self) {
-        let Some(s) = self.activity.session.as_mut() else {
+        let Some(s) = self.activity.sessions.on_mut(Side::Call) else {
             return;
         };
-        if !(s.voice() && s.presence.host) {
+        if !s.presence.host {
             return;
         }
         s.menu = false;
@@ -980,12 +1116,7 @@ impl ChatScene {
     /// The names of the others inside the activity that runs where the
     /// picker is, as the channel list has them.
     fn others_inside(&self, p: &picker::Picker) -> Vec<String> {
-        let Some(s) = self
-            .activity
-            .session
-            .as_ref()
-            .filter(|s| s.place == p.place)
-        else {
+        let Some(s) = self.activity.sessions.at(&p.place) else {
             return vec![];
         };
         let me = &self.shell.me_id;
@@ -1033,7 +1164,7 @@ impl ChatScene {
     pub(super) fn show_window(&mut self) {
         let fits = self.geometry.w >= WINDOWS_FIT;
         let place = self.own_window_box();
-        if let Some(s) = self.activity.session.as_mut() {
+        if let Some(s) = self.activity.sessions.on_mut(Side::Own) {
             if fits && s.mode != Mode::Window {
                 s.frame = place;
             }
@@ -1059,8 +1190,7 @@ impl ChatScene {
     pub(crate) fn activity_gives_way(&mut self) {
         let fits = self.geometry.w >= WINDOWS_FIT;
         let place = self.own_window_box();
-        let own = self.activity.session.as_mut().filter(|s| !s.voice());
-        let Some(s) = own else {
+        let Some(s) = self.activity.sessions.on_mut(Side::Own) else {
             return;
         };
         let behind = if s.windowed && fits {
@@ -1075,9 +1205,7 @@ impl ChatScene {
             s.frame = place;
             s.mode = behind;
             s.settings = false;
-            s.focused = false;
-            s.focus = None;
-            s.body.blur();
+            s.let_keys_go();
         }
     }
     /// Which room stands behind the activity, as one number.
@@ -1098,8 +1226,7 @@ impl ChatScene {
     /// opened takes it out of the room, and a window grown too narrow for
     /// windows takes it in for good.
     fn follow_room(&mut self) {
-        let own = self.activity.session.as_ref().filter(|s| !s.voice());
-        let Some(mode) = own.map(|s| s.mode) else {
+        let Some(mode) = self.activity.sessions.on(Side::Own).map(|s| s.mode) else {
             return;
         };
         if mode == Mode::Window {
@@ -1109,7 +1236,7 @@ impl ChatScene {
             // A column that narrowed moves the window in, and it stays there
             // when the column widens; only a hand's move is remembered.
             let area = self.window_area();
-            if let Some(s) = self.activity.session.as_mut() {
+            if let Some(s) = self.activity.sessions.on_mut(Side::Own) {
                 s.frame = window::fit_box(s.frame, area);
             }
         }
@@ -1121,7 +1248,7 @@ impl ChatScene {
     /// The window stands here now, and the next one of it starts here.
     pub(super) fn keep_window(&mut self) {
         let a = &mut self.activity;
-        let Some(r) = a.session.as_ref().map(|s| s.frame) else {
+        let Some(r) = a.sessions.on(Side::Own).map(|s| s.frame) else {
             return;
         };
         a.frame = Some(r);
@@ -1146,14 +1273,14 @@ impl ChatScene {
             h,
         )
     }
-    /// How the running activity shows now, if it shows at all.
-    pub(super) fn activity_mode(&self) -> Option<Mode> {
-        let s = self.activity.session.as_ref()?;
+    /// How the activity on a side shows now, if it shows at all.
+    pub(super) fn mode_on(&self, side: Side) -> Option<Mode> {
+        let s = self.activity.sessions.on(side)?;
         // A call's activity shows only on the call's stage, as the web's
         // `CallStage` keeps a place for it there. The stage's full screen
         // is then the activity's alone, as the web's call bar asks it of
         // the activity's panel.
-        if s.voice() {
+        if side == Side::Call {
             self.activity_rect()?;
             let full = self.activity_slot()?.full;
             return Some(if full { Mode::Full } else { Mode::Stage });
@@ -1161,6 +1288,11 @@ impl ChatScene {
         // The gallery replaces the whole scene, full screen included; the
         // stage's own window has only the stage.
         if self.gallery_open() || self.in_popout() {
+            return None;
+        }
+        // The call's activity in full screen is alone, as the browser leaves
+        // out all but the one panel.
+        if self.mode_on(Side::Call) == Some(Mode::Full) {
             return None;
         }
         match s.mode {
@@ -1173,7 +1305,7 @@ impl ChatScene {
     /// The channel's panel as a drawer slides over the window, as on the
     /// web, where the window floats lower than the drawers.
     fn window_under_panel(&self) -> bool {
-        self.activity_mode() == Some(Mode::Window)
+        self.mode_on(Side::Own) == Some(Mode::Window)
             && self.panel.open
             && !self.panel.docked(self.geometry.w)
             && !self.social.open
@@ -1182,18 +1314,21 @@ impl ChatScene {
     /// The picker and everything over the app: the window, full screen and
     /// the notice.
     pub(crate) fn paint_activity_overlay(&self, s: &mut Surface) {
-        let over = matches!(self.activity_mode(), Some(Mode::Window | Mode::Full));
-        if over && !self.window_under_panel() {
-            self.paint_session(s)
+        if self.mode_on(Side::Call) == Some(Mode::Full) {
+            self.paint_session(s, Side::Call)
+        }
+        let own = self.mode_on(Side::Own);
+        if matches!(own, Some(Mode::Window | Mode::Full)) && !self.window_under_panel() {
+            self.paint_session(s, Side::Own)
         }
         self.paint_activity_top(s);
     }
-    /// On the messages side the activity stands under the dialogs of that
-    /// side, in its window or in the room.
+    /// On the messages side your own stands under the dialogs of that side,
+    /// in its window or in the room.
     pub(crate) fn paint_dm_activity(&self, s: &mut Surface) {
         let drawer = self.geometry.w < 768 && self.dm_rail_shown();
-        if self.activity_mode().is_some_and(|m| m != Mode::Stage) && !drawer {
-            self.paint_session(s)
+        if self.mode_on(Side::Own).is_some() && !drawer {
+            self.paint_session(s, Side::Own)
         }
     }
     /// The notice, the picker and the question before ending, over all.
@@ -1208,13 +1343,13 @@ impl ChatScene {
     }
     /// An enlarged activity has the room, and the column beside it.
     pub(crate) fn activity_enlarged(&self) -> bool {
-        self.activity_mode() == Some(Mode::Room)
+        self.mode_on(Side::Own) == Some(Mode::Room)
     }
     /// The activity in the room column, under the rails and drawers, and a
     /// window that a drawer covers.
     pub(crate) fn paint_activity_room(&self, s: &mut Surface) {
         if self.activity_enlarged() || self.window_under_panel() {
-            self.paint_session(s)
+            self.paint_session(s, Side::Own)
         }
     }
     /// `.act-personal-ended`, over the foot of the window.

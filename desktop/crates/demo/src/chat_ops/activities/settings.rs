@@ -65,7 +65,7 @@ impl ChatScene {
         let button = parts.targets[opener].1;
         let g = &self.geometry;
         // On a narrow bar they hang from the bar, inside the screen.
-        let hung = match self.activity_mode() {
+        let hung = match self.mode_on(s.side()) {
             Some(Mode::Room) if g.w <= 640 => parts
                 .foot
                 .map(|f| (f.x + 10, f.width.saturating_sub(20), f.y - 2)),
@@ -158,11 +158,11 @@ impl ChatScene {
         parts.settings = Some(r);
     }
     /// Brings the row the keyboard is on into sight.
-    pub(super) fn reveal_setting(&mut self) {
-        let Some(parts) = self.session_parts() else {
+    pub(super) fn reveal_setting(&mut self, side: Side) {
+        let Some(parts) = self.parts_on(side) else {
             return;
         };
-        let (Some(r), Some(s)) = (parts.settings, self.activity.session.as_mut()) else {
+        let (Some(r), Some(s)) = (parts.settings, self.activity.sessions.on_mut(side)) else {
             return;
         };
         let Some((_, row)) = parts.rows.iter().find(|(t, _)| s.focus == Some(*t)) else {
@@ -184,7 +184,7 @@ impl ChatScene {
         let Some(r) = parts.settings else {
             return;
         };
-        let pose = s.play("activity settings", (), &RISE);
+        let pose = s.play("activity settings", session.side(), &RISE);
         s.group(pose, r, |s| {
             s.shadow(r, 14, 8, 24, self.appearance.tones.elev_drawer);
             s.rounded(r, 14, PANEL);

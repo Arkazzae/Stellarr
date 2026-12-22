@@ -35,6 +35,7 @@
 //! and coming up before what a press means, but never Esc, Tab, a paste or
 //! the call's shortcuts.
 use super::*;
+use std::sync::mpsc::Receiver;
 use stellarr_client::chat_ops::activities::Device;
 use stellarr_client::voice::Cameras;
 use stellarr_client::voice::level::Meter;
@@ -86,6 +87,13 @@ pub(crate) trait Body: Send {
     fn presence(&mut self, presence: &Presence);
     /// The box it fills, in logical pixels, and the display scale.
     fn resize(&mut self, _area: Rect, _scale: f32) {}
+    /// It is a picture made for its box, and one frame of the app draws only
+    /// so many pixels of pictures.
+    fn pictured(&self) -> bool {
+        false
+    }
+    /// The most pixels its picture may have now.
+    fn share(&mut self, _most: f64) {}
     /// False while the app does not show it. It keeps running and keeps its
     /// sound, as a parked frame does on the web.
     fn shown(&mut self, _shown: bool) {}
@@ -205,9 +213,12 @@ pub(crate) trait Body: Send {
     }
     /// The voice side was told of `cameras`; false where there is none.
     fn filmed(&mut self, _heard: bool) {}
-    /// Stops what runs for it, waiting up to `patience`: for the app's exit.
-    /// Dropping a body stops it without waiting.
-    fn stop(&mut self, _patience: std::time::Duration) {}
+    /// Stops what runs for it, which has `patience` to close: for the app's
+    /// exit. What it gives back hears once that is gone. Dropping a body
+    /// stops it too, and nobody waits.
+    fn stop(&mut self, _patience: std::time::Duration) -> Option<Receiver<()>> {
+        None
+    }
 }
 
 /// The body for what the room task runs.

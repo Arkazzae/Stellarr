@@ -474,7 +474,7 @@ fn a_camera_ends_with_the_calls_own_and_with_what_showed_it() {
     // Out of sight it follows whose cameras the page has.
     places(&mut c, &[("ola", [20, 20, 160, 120])]);
     watching(&mut c, &["ola"]);
-    c.activity.session.as_mut().unwrap().body.shown(false);
+    c.one_mut().unwrap().body.shown(false);
     places(
         &mut c,
         &[("ada", [20, 20, 160, 120]), ("ola", [0, 0, 9, 9])],

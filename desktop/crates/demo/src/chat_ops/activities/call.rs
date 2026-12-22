@@ -91,7 +91,7 @@ impl ChatScene {
     /// out again, asks for its list anew.
     pub(super) fn follow_call(&mut self) {
         let room = self.voice_channel().map(|r| r.id.as_str());
-        let inside = (self.activity.session.as_ref()).is_some_and(|s| Some(&*s.place) == room);
+        let inside = room.is_some_and(|room| self.activity.sessions.at(room).is_some());
         let c = &self.activity.call;
         if (c.room.as_deref(), c.inside) != (room, inside) {
             let moved = c.room.as_deref() != room;
@@ -120,8 +120,7 @@ impl ChatScene {
         if a.launching.is_some() || a.toward.is_some() {
             return;
         }
-        let inside = |s: &Session| s.voice() && s.place == channel;
-        if a.session.as_ref().is_some_and(|s| inside(s)) {
+        if a.sessions.at(channel).is_some() {
             return self.open_call_view();
         }
         if self.voice_channel().is_some_and(|r| r.id == channel) {

@@ -46,10 +46,10 @@ impl ChatScene {
     /// Where the dock shows when it shows: the call's microphone and
     /// headphones, the Stop of each device in use and the settings, then the
     /// way back and out. A line parts the groups, and GIPHY's mark stands before the last while it is owed.
-    pub(super) fn dock_box(&self) -> (Rect, Vec<(Target, Rect)>) {
+    pub(super) fn dock_on(&self, side: Side) -> (Rect, Vec<(Target, Rect)>) {
         let g = &self.geometry;
-        let session = self.activity.session.as_deref();
-        let call = self.voice.is_some() && session.is_some_and(Session::voice);
+        let session = self.activity.sessions.on(side);
+        let call = self.voice.is_some() && side == Side::Call;
         let mark = if session.is_some_and(|s| s.body.giphy()) {
             MARK_GAP
         } else {
@@ -96,12 +96,12 @@ impl ChatScene {
     /// way in, stays while the pointer, the keyboard or its settings use it,
     /// and drops a moment after. An activity that takes the edge takes it
     /// down at once, unless it is in use, and a finger always finds it.
-    pub(super) fn follow_dock(&mut self, full: bool) {
-        let over = |(x, y): (i32, i32)| self.dock_box().0.contains(x, y);
+    pub(super) fn follow_dock(&mut self, side: Side, full: bool) {
+        let over = |(x, y): (i32, i32)| self.dock_on(side).0.contains(x, y);
         let over = full && self.pointer.is_some_and(over);
         let (now, touch) = (self.activity.clock, self.shell.coarse);
         let always = self.activity.dock_always;
-        let Some(s) = self.activity.session.as_mut() else {
+        let Some(s) = self.activity.sessions.on_mut(side) else {
             return;
         };
         let held = full && s.body.holds_edge() && !always;
@@ -142,9 +142,9 @@ impl ChatScene {
     ) {
         let tones = &self.appearance.tones;
         let line = fade(WHITE, 26);
-        let (r, buttons) = self.dock_box();
+        let (r, buttons) = self.dock_on(session.side());
         let up = if session.dock { 1. } else { 0. };
-        let up = s.ease_in("activity dock", (), 0., up, SLIDE);
+        let up = s.ease_in("activity dock", session.side(), 0., up, SLIDE);
         if up > 0. {
             let away = (DOCK + 24) as f32 * (1. - up);
             s.group(Pose::faded(up).moved(0., away), r, |s| {

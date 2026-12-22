@@ -191,7 +191,7 @@ impl ChatScene {
             return why.to_owned();
         }
         let a = &self.activity;
-        let here = a.session.as_ref().filter(|s| s.place == p.place);
+        let here = a.sessions.at(&p.place);
         if a.launching.as_ref().is_some_and(|(_, i)| *i == e.install) {
             web!("activities.launching").to_owned()
         } else if here.is_some_and(|s| s.handle.install == e.install) {

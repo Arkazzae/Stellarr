@@ -85,24 +85,16 @@ impl ChatScene {
     /// call's activity is left once you are no longer in its call.
     pub(super) fn sync_stage_activity(&mut self) {
         let room = self.call_room().map(str::to_owned);
-        if self
-            .activity
-            .session
-            .as_ref()
-            .is_some_and(|s| s.voice() && room.as_deref() != Some(s.place.as_str()))
-        {
-            self.leave_activity();
+        let inside = self.activity.sessions.on(Side::Call);
+        if inside.is_some_and(|s| room.as_deref() != Some(s.place.as_str())) {
+            self.leave_on(Side::Call);
         }
-        let want = self
-            .activity
-            .session
-            .as_ref()
-            .filter(|s| s.voice())
-            .map(|s| StageActivity {
-                key: s.handle.id.clone(),
-                install: s.handle.install.clone(),
-                name: s.handle.title.clone(),
-            });
+        let inside = self.activity.sessions.on(Side::Call);
+        let want = inside.map(|s| StageActivity {
+            key: s.handle.id.clone(),
+            install: s.handle.install.clone(),
+            name: s.handle.title.clone(),
+        });
         let Some(want) = want else {
             if std::mem::take(&mut self.activity.staged) {
                 self.shell.stage.activity = None;
@@ -121,7 +113,7 @@ impl ChatScene {
 
     /// The activity is on the stage now, in its part of it.
     pub(super) fn on_stage(&self) -> bool {
-        self.activity.staged && self.activity_mode() == Some(Mode::Stage)
+        self.activity.staged && self.mode_on(Side::Call) == Some(Mode::Stage)
     }
 
     /// The parts of a call's activity on the stage: its content is the part
@@ -182,10 +174,11 @@ impl ChatScene {
     /// call's controls, and those after them.
     pub(crate) fn activity_stops(&self) -> (Vec<Stop>, Vec<Stop>) {
         let (mut first, mut after) = (vec![], vec![]);
-        if self.activity_mode() != Some(Mode::Stage) || !self.activity.staged {
+        if !self.on_stage() {
             return (first, after);
         }
-        let (Some(parts), Some(s)) = (self.session_parts(), self.activity.session.as_ref()) else {
+        let running = self.activity.sessions.on(Side::Call);
+        let (Some(parts), Some(s)) = (self.parts_on(Side::Call), running) else {
             return (first, after);
         };
         for (t, r) in parts.all() {
@@ -207,23 +200,24 @@ impl ChatScene {
     /// A control of the activity pressed through the stage.
     pub(crate) fn press_activity_part(&mut self, ActivityPart(t): ActivityPart) {
         if self.on_stage() {
-            self.session_fire(t);
+            self.fire_on(Side::Call, t);
         }
     }
 
     /// The call's activity runs on out of view: its name, for the dock's
     /// way back to it.
     pub(crate) fn activity_away(&self) -> Option<&str> {
-        let s = self.activity.session.as_ref()?;
+        let s = self.activity.sessions.on(Side::Call)?;
         (self.activity.staged && !self.stage_shown()).then_some(s.handle.title.as_str())
     }
 
     /// What of the activity is under the pointer among its own controls,
-    /// unless an open call panel covers it there.
+    /// unless an open call panel or your own activity covers it there.
     fn stage_hover(&self, parts: &Parts) -> Option<Target> {
         let covered = self.shell.pop.menu.is_some() && self.pop_covers_pointer();
         self.pointer
             .filter(|_| !covered && !self.call_covered())
+            .filter(|xy| !self.own_over(*xy))
             .and_then(|xy| self.session_hit(parts, xy))
     }
 
@@ -233,8 +227,8 @@ impl ChatScene {
         if !self.on_stage() {
             return;
         }
-        let (Some(parts), Some(session)) = (self.session_parts(), self.activity.session.as_ref())
-        else {
+        let running = self.activity.sessions.on(Side::Call);
+        let (Some(parts), Some(session)) = (self.parts_on(Side::Call), running) else {
             return;
         };
         let Some(bar) = self.activity_bar() else {
@@ -256,11 +250,14 @@ impl ChatScene {
         if !self.on_stage() {
             return false;
         }
-        let Some(parts) = self.session_parts() else {
+        let running = self.activity.sessions.on(Side::Call);
+        let (Some(parts), Some(session)) = (self.parts_on(Side::Call), running) else {
             return false;
         };
-        let hover = self.stage_hover(&parts);
-        self.paint_space(s, &parts, hover);
+        if !self.call_page_covered() {
+            let hover = self.stage_hover(&parts);
+            self.paint_space(s, &parts, session, hover);
+        }
         true
     }
 
@@ -271,7 +268,7 @@ impl ChatScene {
         if !self.on_stage() {
             return None;
         }
-        let parts = self.session_parts()?;
+        let parts = self.parts_on(Side::Call)?;
         // It is loading, or a failure's card has the place.
         if !parts.open() {
             return Some(false);
@@ -279,7 +276,7 @@ impl ChatScene {
         // The stage counts from its part's corner; the page stands in it.
         let (area, slot) = (parts.page(), parts.content);
         let pointer = self.pointer;
-        let s = self.activity.session.as_mut()?;
+        let s = self.activity.sessions.on_mut(Side::Call)?;
         let at = |x: i32, y: i32| Some((slot.x + x, slot.y + y));
         let (event, pointer) = match input {
             SlotInput::Move { x, y } => (Event::Move(slot.x + x, slot.y + y), at(*x, *y)),
@@ -304,7 +301,7 @@ impl ChatScene {
     /// one the stage's keyboard is on. True when used; the rest goes on to
     /// the stage, which hands the body its share.
     pub(super) fn stage_controls_event(&mut self, event: &Event) -> bool {
-        let Some(parts) = self.session_parts() else {
+        let Some(parts) = self.parts_on(Side::Call) else {
             return false;
         };
         let at = match event {
@@ -324,7 +321,7 @@ impl ChatScene {
         };
         let held = self.slot_held();
         let track = |t: Target| parts.targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
-        let Some(s) = self.activity.session.as_mut() else {
+        let Some(s) = self.activity.sessions.on_mut(Side::Call) else {
             return false;
         };
         let fire = match event {
@@ -433,9 +430,15 @@ impl ChatScene {
             _ => return false,
         };
         if let Some(t) = fire {
-            self.session_fire(t)
+            self.fire_on(Side::Call, t)
         }
         true
+    }
+
+    /// The keyboard goes from the stage to your own activity over it.
+    pub(super) fn stage_lets_go(&mut self) {
+        self.shell.stage.slot.keys = false;
+        self.shell.media_focus = None;
     }
 
     /// The body has the keyboard exactly while the stage gives it to the
@@ -452,20 +455,16 @@ impl ChatScene {
         if let Some(t) = keyed
             && !(on
                 && self
-                    .session_parts()
+                    .parts_on(Side::Call)
                     .is_some_and(|p| p.targets.iter().any(|(k, _)| *k == t)))
         {
             self.shell.media_focus = None;
             keyed = None;
         }
         let keys = self.shell.stage.slot.keys && on;
-        let full = self.activity_mode() == Some(Mode::Full);
-        let Some(s) = self
-            .activity
-            .session
-            .as_mut()
-            .filter(|s| s.voice() && s.end.is_none() && s.consent.is_none())
-        else {
+        let full = self.mode_on(Side::Call) == Some(Mode::Full);
+        let running = self.activity.sessions.on_mut(Side::Call);
+        let Some(s) = running.filter(|s| s.end.is_none() && s.consent.is_none()) else {
             return;
         };
         if keys {
@@ -481,7 +480,7 @@ impl ChatScene {
             }
             s.focused = true;
             if s.focus.replace(t) != Some(t) {
-                self.reveal_setting();
+                self.reveal_setting(Side::Call);
             }
         } else if !full && s.focus.is_some() {
             if s.focus == Some(Target::Body) {

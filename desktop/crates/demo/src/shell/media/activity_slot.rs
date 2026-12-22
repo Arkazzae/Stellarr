@@ -263,6 +263,7 @@ impl ChatScene {
         self.shell.stage.activity.is_some()
             && !self.call_covered()
             && !self.pop_covers(x, y)
+            && !self.own_over((x, y))
             && self.activity_rect().is_some_and(|r| r.contains(x, y))
     }
     /// The slot while the activity shows on the stage.

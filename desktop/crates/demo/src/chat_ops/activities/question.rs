@@ -83,8 +83,11 @@ impl ChatScene {
     /// The keyboard and the press in that question.
     pub(super) fn asking(&mut self) -> Option<&mut Asking> {
         let a = &mut self.activity;
-        let session = a.session.as_deref_mut();
-        let (consent, end) = session.map_or((None, None), |s| (s.consent.as_mut(), s.end.as_mut()));
+        let (mut consent, mut end) = (None, None);
+        for s in a.sessions.both_mut() {
+            consent = consent.or(s.consent.as_mut());
+            end = end.or(s.end.as_mut());
+        }
         let swap = a.picker.as_deref_mut().and_then(|p| p.swap.as_mut());
         let swap = swap.map(|w| &mut w.asking);
         let consent = consent.map(|c| &mut c.asking);

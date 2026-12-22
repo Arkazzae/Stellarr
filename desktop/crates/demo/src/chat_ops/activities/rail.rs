@@ -15,7 +15,7 @@ const ROW: u32 = 47;
 impl ChatScene {
     /// Your own activity, while it runs.
     fn own_activity(&self) -> Option<&Session> {
-        self.activity.session.as_deref().filter(|s| !s.voice())
+        self.activity.sessions.on(Side::Own)
     }
     /// The row's height now, nothing while its rail is out of sight.
     pub(crate) fn rail_activity_height(&self) -> u32 {
@@ -95,16 +95,17 @@ impl ChatScene {
             return;
         };
         let (_, windowed) = self.rail_activity_place(s);
-        self.session_fire(if windowed {
+        let press = if windowed {
             Target::Minimize
         } else {
             Target::Show
-        });
+        };
+        self.fire_on(Side::Own, press);
     }
     /// The cross pressed: the activity closes.
     pub(crate) fn rail_activity_close(&mut self) {
         if self.own_activity().is_some() {
-            self.session_fire(Target::Close);
+            self.fire_on(Side::Own, Target::Close);
         }
     }
     /// The rail keeps room for the row while your own activity runs, and

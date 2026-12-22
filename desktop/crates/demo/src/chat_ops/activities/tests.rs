@@ -72,6 +72,33 @@ pub(super) fn library(live: Option<Live>) -> Library {
         viewer_is_owner: false,
     }
 }
+/// Most tests run one activity, your own or the call's. These speak of it.
+impl ChatScene {
+    pub(super) fn one(&self) -> Option<&Session> {
+        self.activity.sessions.both().next()
+    }
+    pub(super) fn one_mut(&mut self) -> Option<&mut Session> {
+        self.activity.sessions.both_mut().next()
+    }
+    pub(super) fn one_side(&self) -> Side {
+        self.one().map_or(Side::Own, Session::side)
+    }
+    pub(super) fn activity_mode(&self) -> Option<Mode> {
+        self.mode_on(self.one_side())
+    }
+    pub(super) fn session_parts(&self) -> Option<window::Parts> {
+        self.parts_on(self.one_side())
+    }
+    pub(super) fn session_fire(&mut self, t: window::Target) {
+        self.fire_on(self.one_side(), t)
+    }
+    pub(super) fn dock_box(&self) -> (Rect, Vec<(window::Target, Rect)>) {
+        self.dock_on(self.one_side())
+    }
+    pub(super) fn leave_activity(&mut self) {
+        self.leave_on(self.one_side())
+    }
+}
 fn live(install: &str, participants: &[&str], host: &str) -> Live {
     Live {
         install: install.into(),
@@ -140,7 +167,7 @@ fn away(c: &mut ChatScene) {
 }
 /// Your own activity enlarged into the room column.
 fn enlarge(c: &mut ChatScene) {
-    c.activity.session.as_mut().unwrap().mode = Mode::Room;
+    c.one_mut().unwrap().mode = Mode::Room;
     c.sync_body();
 }
 pub(super) fn deliver(c: &mut ChatScene, view: View) {
@@ -176,7 +203,7 @@ fn rail_control(c: &ChatScene, k: Control) -> Option<Rect> {
 /// A stop inside the running body: a quiz's answer.
 fn choice(c: &ChatScene, i: usize) -> Rect {
     let parts = c.session_parts().unwrap();
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     s.body.stops(parts.page())[i].0
 }
 /// Draws the scene, and with STELLARR_ACTIVITY_PPM set writes it there.
@@ -400,7 +427,7 @@ fn your_own_activity_moves_between_window_room_full_screen_and_background() {
     let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     assert!(c.activity.picker.is_none());
-    let mode = |c: &ChatScene| c.activity.session.as_ref().unwrap().mode;
+    let mode = |c: &ChatScene| c.one().unwrap().mode;
     assert_eq!(mode(&c), Mode::Window);
     shot(&c, "window-1280");
     // Carry the window by its bar; it stays in the room's column.
@@ -417,7 +444,7 @@ fn your_own_activity_moves_between_window_room_full_screen_and_background() {
     c.event(Event::Move(-5000, -5000), 0);
     c.event(Event::Up, 0);
     assert!(!c.holds_pointer());
-    let frame = c.activity.session.as_ref().unwrap().frame;
+    let frame = c.one().unwrap().frame;
     assert_eq!((frame.x, frame.y), (c.geometry.viewport.x + 8, 8));
     let choice = choice(&c, 2);
     click(&mut c, choice);
@@ -453,7 +480,7 @@ fn your_own_activity_moves_between_window_room_full_screen_and_background() {
     let close = session_target(&c, window::Target::Close).unwrap();
     click(&mut c, close);
     assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
     // Leaving on purpose says nothing.
     deliver(&mut c, View::Closed("room-1".into(), LEFT));
     assert!(c.activity.notice.is_none());
@@ -483,7 +510,7 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
     assert_eq!(c.activity_mode(), Some(Mode::Stage));
     let more = session_target(&c, window::Target::More).unwrap();
     click(&mut c, more);
-    assert!(c.handover().contains("Ola"));
+    assert!(ChatScene::handover(c.one().unwrap()).contains("Ola"));
     shot(&c, "stage-voice-menu-1280");
     let end = session_target(&c, window::Target::End).unwrap();
     click(&mut c, end);
@@ -520,7 +547,7 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
     shot(&c, "confirm-failed-1280");
     c.event(Event::Key(Key::Escape), 0);
     assert!(c.activity_question_card().is_none());
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     assert!(ChatScene::status_line(s).is_none());
     assert!(session_target(&c, window::Target::More).is_none());
     assert!(ChatScene::identity_line(s).contains("Ola"));
@@ -529,7 +556,7 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
     assert!(session_target(&c, window::Target::More).is_some());
     deliver(&mut c, View::Closed("room-1".into(), FINISHED));
     // The call's stage says what ended, for a moment.
-    assert!(c.activity.session.is_none() && c.activity.notice.is_none());
+    assert!(c.one().is_none() && c.activity.notice.is_none());
     let ended = "Aktywność Orbita się zakończyła.";
     assert_eq!(c.call_activity_ended(), Some(ended));
     c.tick(100);
@@ -542,24 +569,22 @@ fn the_host_ends_for_everyone_and_others_see_who_hosts() {
 #[test]
 fn the_end_question_leaves_even_after_the_activity_is_gone() {
     use stellarr_ui::motion::Reduce;
-    let mut c = scene(1280);
+    let mut c = in_call(1280);
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     let hosting = Presence {
         host: true,
         ..people()
     };
     let playing = state(hosting, board());
-    deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing));
+    deliver(&mut c, View::Playing(VOICE.into(), handle, playing));
     let mut window = Surface::recorder(1280, 760);
     // How many groups are moving, and when the window needs its next frame.
     let mut frame = |c: &ChatScene, now| {
         window.frame(now, Reduce::Off);
         window.reset();
-        c.draw(&mut window);
+        c.paint_activity_top(&mut window);
         (window.layers().len(), window.next_frame())
     };
-    // The room and the column of faces come in first.
-    frame(&c, 500);
     assert_eq!(frame(&c, 1000), (0, None));
     c.session_fire(window::Target::End);
     assert_eq!(frame(&c, 1000), (0, Some(1000)));
@@ -568,7 +593,7 @@ fn the_end_question_leaves_even_after_the_activity_is_gone() {
     assert_eq!(frame(&c, 1200), (0, None));
     // The server ended it: the question fades with what it said.
     deliver(&mut c, View::Closed("room-1".into(), FINISHED));
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
     assert_eq!(frame(&c, 2000), (0, Some(2000)));
     assert_eq!(frame(&c, 2050), (2, Some(2050)));
     assert_eq!(frame(&c, 2200), (0, None));
@@ -604,7 +629,7 @@ fn an_activity_taken_elsewhere_ends_by_its_name() {
     });
     assert!(matches!(rx.try_recv(), Ok(Input::Check)));
     deliver(&mut c, View::Closed("room-1".into(), TAKEN));
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
     let ended = "Aktywność Orbita się zakończyła.";
     assert_eq!(c.call_activity_ended(), Some(ended));
     // A close for a session that is gone shows nothing new, and your own
@@ -825,7 +850,7 @@ fn the_quiz_restarts_and_answers_from_the_keyboard() {
         },
     );
     deliver(&mut c, View::Update("room-1".into(), done));
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     let parts = c.session_parts().unwrap();
     assert_eq!(s.body.stops(parts.page()).len(), 1);
     shot(&c, "room-finished-680");
@@ -970,7 +995,7 @@ fn the_host_swaps_the_activity_after_a_question() {
     let p = c.activity.picker.as_deref().unwrap();
     assert_eq!(p.refused, [(KOMETA.to_string(), refusal)]);
     assert!(c.activity.replacing.is_none());
-    assert!(c.activity.session.is_some());
+    assert!(c.one().is_some());
     swap(&mut c);
     // The new room takes the old one's place; the old one ends silently.
     let (next, _next_rx) = Handle::fixture("room-2", KOMETA, "Kometa");
@@ -979,13 +1004,13 @@ fn the_host_swaps_the_activity_after_a_question() {
     deliver(&mut c, View::Closed("room-1".into(), STOPPED));
     assert!(c.activity.notice.is_none());
     assert!(c.activity.picker.is_none());
-    assert_eq!(c.activity.session.as_ref().unwrap().handle.title, "Kometa");
+    assert_eq!(c.one().unwrap().handle.title, "Kometa");
     // The old room may close before the new one opens: still no word.
     let (handle, _rx) = Handle::fixture("room-3", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
     c.activity.replacing = Some("room-3".into());
     deliver(&mut c, View::Closed("room-3".into(), STOPPED));
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
     assert!(c.activity.notice.is_none());
 }
 
@@ -1055,7 +1080,7 @@ fn own(w: u32) -> ChatScene {
 
 #[test]
 fn another_place_takes_the_room_back_from_an_enlarged_activity() {
-    let mode = |c: &ChatScene| c.activity.session.as_ref().unwrap().mode;
+    let mode = |c: &ChatScene| c.one().unwrap().mode;
     // Channels, the messages side and the call's view take the room back,
     // even the channel that is open already.
     let away: [fn(&mut ChatScene); 4] = [
@@ -1302,7 +1327,7 @@ fn surfaces_cover_only_a_room_activity_they_reach_into() {
             }
             Over::Gifs => c.fixture_gifs(vec![0; 280 * 168 * 4]),
             Over::Suggestions => {
-                c.activity.session.as_mut().unwrap().focused = false;
+                c.one_mut().unwrap().focused = false;
                 c.focus.focused = Some(Control::Input);
                 c.event(Event::Text("/ban".into()), 0);
                 c.composer_permissions(vec!["manageBans".into()]);
@@ -1483,7 +1508,7 @@ impl Body for Probe {
 /// Puts a stand-in body into the running session, as if it had launched so.
 fn install(c: &mut ChatScene, stops: usize, ready: bool) -> Log {
     let log = Log::default();
-    let s = c.activity.session.as_mut().unwrap();
+    let s = c.one_mut().unwrap();
     s.body = Box::new(Probe {
         log: log.clone(),
         stops,
@@ -1538,7 +1563,7 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     c.event(Event::Key(Key::Right), 0);
     assert_eq!(log.last("volume"), Some("volume 0.51".into()));
     c.event(Event::Key(Key::Escape), 0);
-    assert!(!c.activity.session.as_ref().unwrap().settings);
+    assert!(!c.one().unwrap().settings);
     // A new host is pushed in.
     let hosting = Presence {
         host: true,
@@ -1551,7 +1576,7 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     assert!(log.has("presence host=true offline=false"));
     // Tab goes in at the first stop, through the body, and out to the bar;
     // going back enters at the last stop.
-    let s = c.activity.session.as_mut().unwrap();
+    let s = c.one_mut().unwrap();
     s.focus = None;
     s.focused = true;
     c.event(Event::Tab { reverse: false }, 0);
@@ -1560,14 +1585,11 @@ fn a_body_hears_its_box_its_visibility_its_sound_and_the_host() {
     c.event(Event::Text("x".into()), 0);
     assert!(log.has("input Text(\"x\")"));
     c.event(Event::Tab { reverse: false }, 0);
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     assert!(s.focus.is_some_and(|f| f != window::Target::Body));
     c.event(Event::Tab { reverse: true }, 0);
     assert_eq!(log.last("focus"), Some("focus Some(1)".into()));
-    assert_eq!(
-        c.activity.session.as_ref().unwrap().focus,
-        Some(window::Target::Body)
-    );
+    assert_eq!(c.one().unwrap().focus, Some(window::Target::Body));
     // Esc is the app's: it leaves full screen and never reaches the body.
     let full = session_target(&c, window::Target::Full).unwrap();
     click(&mut c, full);
@@ -1629,7 +1651,7 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
     assert_eq!(c.voice.as_ref().unwrap().volume(), 50);
     c.event(Event::Key(Key::Right), 0);
     assert_eq!(c.voice.as_ref().unwrap().volume(), 51);
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     assert!(s.settings && s.volume == 100 && !s.muted);
     let tree = read(&c);
     let call = tree
@@ -1642,14 +1664,14 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
     // The dock's rule is a box to tick, and the settings stay open.
     let rule = session_target(&c, T::DockAlways).unwrap();
     click(&mut c, rule);
-    assert!(c.activity.dock_always && c.activity.session.as_ref().unwrap().settings);
+    assert!(c.activity.dock_always && c.one().unwrap().settings);
     press(&mut c, "Zawsze wysuwaj dok przy krawędzi");
     assert!(!c.activity.dock_always);
     // The voice settings open over the call's room, as from the call's own
     // panels, and the activity runs on under them.
     let voice = session_target(&c, T::VoiceSettings).unwrap();
     click(&mut c, voice);
-    assert!(c.appearance.open && !c.activity.session.as_ref().unwrap().settings);
+    assert!(c.appearance.open && !c.one().unwrap().settings);
     assert!(c.call_covered() && !c.activity_slot().unwrap().hidden);
     c.event(Event::Key(Key::Escape), 0);
     c.sync_body();
@@ -1720,9 +1742,9 @@ fn full_screen_leaves_a_held_edge_unless_the_dock_always_comes() {
     let bottom = c.geometry.h as i32 - 3;
     let edge = |c: &mut ChatScene| {
         c.event(Event::Move(640, bottom), 0);
-        c.activity.session.as_ref().unwrap().dock
+        c.one().unwrap().dock
     };
-    let dock = |c: &ChatScene| c.activity.session.as_ref().unwrap().dock;
+    let dock = |c: &ChatScene| c.one().unwrap().dock;
     // Full screen shows the dock a moment; an activity that holds the edge
     // ends it at once, and the pointer there does not bring it back.
     let full = session_target(&c, window::Target::Full).unwrap();
@@ -1773,7 +1795,7 @@ fn the_dock_stays_while_it_is_used_and_a_held_edge_has_a_handle() {
     let log = install(&mut c, 1, true);
     let full = session_target(&c, window::Target::Full).unwrap();
     click(&mut c, full);
-    let dock = |c: &ChatScene| c.activity.session.as_ref().unwrap().dock;
+    let dock = |c: &ChatScene| c.one().unwrap().dock;
     let (rect, _) = c.dock_box();
     let (x, h) = (640, c.geometry.h as i32);
     // Under the pointer it outlives its moment, and off it drops soon after.
@@ -1796,10 +1818,10 @@ fn the_dock_stays_while_it_is_used_and_a_held_edge_has_a_handle() {
     click(&mut c, settings);
     c.event(Event::Move(x, 300), 7000);
     c.tick(9000);
-    assert!(dock(&c) && c.activity.session.as_ref().unwrap().settings);
+    assert!(dock(&c) && c.one().unwrap().settings);
     c.event(Event::Blur, 9000);
     c.tick(9400);
-    assert!(!dock(&c) && !c.activity.session.as_ref().unwrap().settings);
+    assert!(!dock(&c) && !c.one().unwrap().settings);
     // A held edge leaves a handle, which shows the dock until it was used.
     log.hold(true);
     c.tick(9500);
@@ -1827,12 +1849,15 @@ fn loading_waits_for_the_body_then_a_failure_offers_a_reload() {
     assert!(named(&c, "Wczytywanie…"));
     assert!(session_target(&c, window::Target::Retry).is_none());
     // Nothing inside takes the keyboard or the pointer while it loads.
-    assert!(!c.session_order(&parts).contains(&window::Target::Body));
+    assert!(
+        !c.session_order(c.one_side(), &parts)
+            .contains(&window::Target::Body)
+    );
     shot(&c, "loading-1280");
     assert_eq!(c.activity_deadline(), Some(1000 + LOAD_MS));
     let now = 1000 + LOAD_MS;
     c.tick(now);
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     assert!(matches!(s.state(c.activity.clock), Some(Err(_))));
     shot(&c, "failed-1280");
     let press = |c: &mut ChatScene, r: Rect| {
@@ -1848,7 +1873,7 @@ fn loading_waits_for_the_body_then_a_failure_offers_a_reload() {
     let mut failed = playing();
     failed.phase = Phase::Failed("Brak połączenia z serwerem.");
     deliver(&mut c, View::Update("room-1".into(), failed));
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     assert_eq!(
         s.state(c.activity.clock),
         Some(Err(
@@ -1858,7 +1883,7 @@ fn loading_waits_for_the_body_then_a_failure_offers_a_reload() {
     let quit = session_target(&c, window::Target::Quit).unwrap();
     press(&mut c, quit);
     assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
 }
 
 #[test]
@@ -1875,7 +1900,7 @@ fn the_app_says_when_the_room_is_out_of_reach_over_any_body() {
         &mut c,
         View::Update("room-1".into(), state(offline, board())),
     );
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     assert_eq!(
         ChatScene::status_line(s),
         Some(("wifi", web!("activities.reconnecting")))
@@ -1892,7 +1917,7 @@ fn the_app_says_when_the_room_is_out_of_reach_over_any_body() {
         &mut c,
         View::Update("room-1".into(), state(warned, board())),
     );
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     assert_eq!(
         ChatScene::status_line(s).map(|(_, t)| t),
         Some(language::worker_message("Ktoś odpowiedział wcześniej."))
@@ -2063,7 +2088,7 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
     assert!(!c.shell.stage.slot.keys);
     assert_eq!(focused(&c).as_deref(), Some("Więcej"));
     assert!(named(&c, "Zmień aktywność"));
-    assert!(says(&c, &c.handover()));
+    assert!(says(&c, &ChatScene::handover(c.one().unwrap())));
     press(&mut c, "Zakończ dla wszystkich");
     let tree = read(&c);
     assert_eq!(roles(&tree), QUESTION);
@@ -2077,7 +2102,7 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
     let slider = tree.items.iter().find(|i| i.node.role() == Role::Slider);
     assert_eq!(slider.unwrap().node.numeric_value(), Some(100.));
     press(&mut c, "Wycisz dźwięk gry");
-    assert!(c.activity.session.as_ref().unwrap().muted);
+    assert!(c.one().unwrap().muted);
     assert!(named(&c, "Zawsze wysuwaj dok przy krawędzi"));
     assert!(named(&c, "Ustawienia głosu i wideo"));
     assert!(named(&c, "Głośność rozmowy"));
@@ -2109,9 +2134,9 @@ fn screen_readers_read_a_window_the_rail_row_and_full_screen() {
         .unwrap();
     // The chat takes the keyboard back from the window.
     press(&mut c, "Dźwięk gry");
-    assert!(c.activity.session.as_ref().unwrap().focused);
+    assert!(c.one().unwrap().focused);
     assert!(input.focus(None, Some(&mut c)));
-    assert!(!c.activity.session.as_ref().unwrap().focused);
+    assert!(!c.one().unwrap().focused);
     // The rail's row is named by what it shows, as the web's button, and
     // says what pressing it does; the keyboard stays on it.
     assert_eq!(
@@ -2128,11 +2153,11 @@ fn screen_readers_read_a_window_the_rail_row_and_full_screen() {
     press(&mut c, "Orbita, W tle");
     assert_eq!(c.activity_mode(), Some(Mode::Window));
     assert_eq!(focused(&c).as_deref(), Some("Orbita, W oknie"));
-    assert!(!c.activity.session.as_ref().unwrap().focused);
+    assert!(!c.one().unwrap().focused);
     // Full screen: the dock is reached even while it is down.
     press(&mut c, "Aktywność na pełnym ekranie");
     assert_eq!(c.activity_mode(), Some(Mode::Full));
-    c.activity.session.as_mut().unwrap().dock = false;
+    c.one_mut().unwrap().dock = false;
     let tree = read(&c);
     assert!(
         tree.items
@@ -2267,7 +2292,7 @@ fn a_call_activity_runs_on_out_of_sight_and_leaves_with_the_call() {
     assert_eq!(log.last("shown"), Some("shown true".into()));
     // Off the call's view it goes on, and the dock's line leads back.
     away(&mut c);
-    assert!(!c.stage_panel() && c.activity.session.is_some());
+    assert!(!c.stage_panel() && c.one().is_some());
     assert_eq!(log.last("shown"), Some("shown false".into()));
     assert_eq!(c.activity_away(), Some("Orbita"));
     assert!(named(&c, "Wróć do Orbita"));
@@ -2278,7 +2303,7 @@ fn a_call_activity_runs_on_out_of_sight_and_leaves_with_the_call() {
     assert_eq!(log.last("shown"), Some("shown true".into()));
     // Leaving the call leaves its activity.
     c.event(Event::Key(Key::VoiceLeave), 0);
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
     assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
     assert!(c.shell.stage.activity.is_none());
 }
@@ -2339,11 +2364,11 @@ fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
     // the keyboard back on the slot's stop.
     c.event(Event::Tab { reverse: false }, 0);
     assert_eq!(log.last("focus"), Some("focus Some(0)".into()));
-    assert_eq!(c.activity.session.as_ref().unwrap().focus, Some(T::Body));
+    assert_eq!(c.one().unwrap().focus, Some(T::Body));
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.shell.stage.slot.keys && c.shell.media_focus == Some(Control::Slot));
     assert!(!log.has("input Key(Escape)") && c.stage_panel());
-    assert_ne!(c.activity.session.as_ref().unwrap().focus, Some(T::Body));
+    assert_ne!(c.one().unwrap().focus, Some(T::Body));
     // From the slot Tab reaches its tools before the call's controls, and
     // its way out after them.
     let order: Vec<_> = c.media_buttons().into_iter().map(|b| b.0).collect();
@@ -2361,26 +2386,26 @@ fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
     c.event(Event::Tab { reverse: false }, 0);
     assert_eq!(c.shell.media_focus, Some(part(T::Sound)));
     c.event(Event::Key(Key::Enter), 0);
-    assert!(c.activity.session.as_ref().unwrap().muted);
+    assert!(c.one().unwrap().muted);
     assert_eq!(log.last("volume"), Some("volume 0".into()));
     c.event(Event::Tab { reverse: false }, 0);
     c.event(Event::Text(" ".into()), 0);
-    assert!(c.activity.session.as_ref().unwrap().settings);
+    assert!(c.one().unwrap().settings);
     // The settings' rows follow it; the arrows set the game's level.
     c.event(Event::Tab { reverse: false }, 0);
     assert_eq!(c.shell.media_focus, Some(part(T::Volume)));
     c.event(Event::Key(Key::Left), 0);
-    assert_eq!(c.activity.session.as_ref().unwrap().volume, 99);
+    assert_eq!(c.one().unwrap().volume, 99);
     shot(&c, "stage-settings-1280");
     // Escape closes them first, back on their button.
     c.event(Event::Key(Key::Escape), 0);
-    let s = c.activity.session.as_ref().unwrap();
+    let s = c.one().unwrap();
     assert!(!s.settings && c.stage_panel());
     assert_eq!(c.shell.media_focus, Some(part(T::Settings)));
     // The way out, by the pointer.
     let leave = session_target(&c, T::Leave).unwrap();
     click(&mut c, leave);
-    assert!(c.activity.session.is_none() && c.stage_panel());
+    assert!(c.one().is_none() && c.stage_panel());
     assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
 }
 
@@ -2441,7 +2466,7 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     assert!(c.stage_fullscreen());
     let page = page_rect(Rect::new(0, 0, c.geometry.w, c.geometry.h));
     assert!(log.has(&format!("resize {}x{} @1", page.width, page.height)));
-    assert!(c.activity.session.as_ref().unwrap().dock);
+    assert!(c.one().unwrap().dock);
     shot(&c, "stage-full-1600");
     // In a call the dock has its microphone and headphones too.
     let order: Vec<_> = c.dock_box().1.into_iter().map(|(t, _)| t).collect();
@@ -2531,7 +2556,7 @@ fn your_own_activity_has_a_row_in_the_rail_footer() {
     assert_eq!(c.activity_mode(), Some(Mode::Window));
     // The cross closes it, and the rail has its room back.
     click(&mut c, cross);
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
     assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
     assert_eq!(c.geometry.rail, rail);
     assert!(rail_control(&c, Control::RailActivity).is_none());
@@ -2540,7 +2565,7 @@ fn your_own_activity_has_a_row_in_the_rail_footer() {
     deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
     assert!(named(&c, "Kometa, W oknie"));
     deliver(&mut c, View::Closed("room-2".into(), STOPPED));
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
     assert_eq!(c.geometry.rail, rail);
     assert!(!named(&c, "Kometa, W oknie"));
     // In the background the cross is the one close on screen, and a
@@ -2551,8 +2576,109 @@ fn your_own_activity_has_a_row_in_the_rail_footer() {
     click(&mut c, row);
     assert_eq!(c.activity_mode(), Some(Mode::Hidden));
     press(&mut c, "Zamknij Gwiazda");
-    assert!(c.activity.session.is_none());
+    assert!(c.one().is_none());
     assert!(matches!(rx.try_recv(), Ok(Input::Leave)));
+}
+
+#[test]
+fn your_own_activity_and_the_calls_run_side_by_side() {
+    use window::Target as T;
+    let mut c = in_call(1280);
+    let (own, mut mine) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), own, playing()));
+    let (call, mut ours) = Handle::fixture("room-2", QUIZ, "Kometa");
+    deliver(&mut c, View::Playing(VOICE.into(), call, playing()));
+    // The call's leaves your own where it was, in its window over the stage.
+    let modes = |c: &ChatScene| Side::BOTH.map(|side| c.mode_on(side));
+    let both = [Some(Mode::Window), Some(Mode::Stage)];
+    assert_eq!(modes(&c), both);
+    assert!(mine.try_recv().is_err() && ours.try_recv().is_err());
+    assert!(named(
+        &c,
+        "Przesuń Orbita: przeciągnij albo użyj strzałek, ze Shiftem zmieniają rozmiar"
+    ));
+    assert!(named(&c, web!("activities.leave")));
+    shot(&c, "both-1280");
+    // A finger on your window's bar carries it, whatever page is under it.
+    let slot = c.parts_on(Side::Call).unwrap().page();
+    let list = c.parts_on(Side::Own).unwrap().targets;
+    let bar = list.iter().find(|(t, _)| *t == T::Grab).unwrap().1;
+    let ((x, y), free) = ((bar.x + 10, bar.y + 10), (slot.x + 8, slot.y + 8));
+    assert!(slot.contains(x, y) && c.grip_under(x, y) && !c.page_under(x, y));
+    assert!(c.page_under(free.0, free.1));
+    // The keyboard is where the last press was, in one of them.
+    let answer = |c: &ChatScene, side| {
+        let area = c.parts_on(side).unwrap().page();
+        c.activity.sessions.on(side).unwrap().body.stops(area)[1].0
+    };
+    // The next question lets each answer again.
+    let next = |c: &mut ChatScene| {
+        for id in ["room-1", "room-2"] {
+            deliver(c, View::Update(id.into(), playing()))
+        }
+    };
+    let choice = answer(&c, Side::Own);
+    click(&mut c, choice);
+    assert!(matches!(mine.try_recv(), Ok(Input::Quiz(_))));
+    next(&mut c);
+    c.event(Event::Text("3".into()), 0);
+    assert!(matches!(mine.try_recv(), Ok(Input::Quiz(_))));
+    assert!(ours.try_recv().is_err());
+    // Out of the way of the stage, whose answer is then pressed.
+    c.fire_on(Side::Own, T::Minimize);
+    c.sync_body();
+    let choice = answer(&c, Side::Call);
+    click(&mut c, choice);
+    assert!(matches!(ours.try_recv(), Ok(Input::Quiz(_))));
+    c.fire_on(Side::Own, T::Show);
+    c.sync_body();
+    assert_eq!(modes(&c), both);
+    next(&mut c);
+    c.event(Event::Text("3".into()), 0);
+    assert!(matches!(ours.try_recv(), Ok(Input::Quiz(_))));
+    assert!(mine.try_recv().is_err());
+    // In full screen the call's is alone; your own is back after it.
+    c.fire_on(Side::Call, T::Full);
+    c.sync_body();
+    assert_eq!(modes(&c), [None, Some(Mode::Full)]);
+    c.fire_on(Side::Call, T::Exit);
+    c.sync_body();
+    assert_eq!(modes(&c), both);
+    // Each is left by itself, and another of its kind takes its place alone.
+    c.fire_on(Side::Call, T::Leave);
+    c.sync_body();
+    assert!(matches!(ours.try_recv(), Ok(Input::Leave)));
+    assert!(mine.try_recv().is_err());
+    let (call, mut ours) = Handle::fixture("room-3", QUIZ, "Kometa");
+    deliver(&mut c, View::Playing(VOICE.into(), call, playing()));
+    let (own, _mine) = Handle::fixture("room-4", QUIZ, "Gwiazda");
+    deliver(&mut c, View::Playing(PERSONAL.into(), own, playing()));
+    assert!(matches!(mine.try_recv(), Ok(Input::Leave)));
+    assert!(ours.try_recv().is_err());
+    // One that ends elsewhere takes only itself away.
+    deliver(&mut c, View::Closed("room-3".into(), STOPPED));
+    assert!(c.call_activity_ended().is_some() && c.activity.notice.is_none());
+    assert_eq!(c.one().map(|s| s.handle.id.as_str()), Some("room-4"));
+}
+
+#[test]
+fn the_calls_activity_ends_with_the_call_and_your_own_goes_on() {
+    let mut c = in_call(1280);
+    let (own, mut mine) = Handle::fixture("room-1", QUIZ, "Orbita");
+    deliver(&mut c, View::Playing(PERSONAL.into(), own, playing()));
+    let (call, mut ours) = Handle::fixture("room-2", QUIZ, "Kometa");
+    deliver(&mut c, View::Playing(VOICE.into(), call, playing()));
+    c.voice.as_mut().unwrap().select(None);
+    c.sync_body();
+    assert!(matches!(ours.try_recv(), Ok(Input::Leave)));
+    assert!(mine.try_recv().is_err());
+    let modes = Side::BOTH.map(|side| c.mode_on(side));
+    assert_eq!(modes, [Some(Mode::Window), None]);
+    let area = c.parts_on(Side::Own).unwrap().page();
+    let own = c.activity.sessions.on(Side::Own).unwrap();
+    let choice = own.body.stops(area)[1].0;
+    click(&mut c, choice);
+    assert!(matches!(mine.try_recv(), Ok(Input::Quiz(_))));
 }
 
 #[test]
@@ -2565,7 +2691,7 @@ fn the_rail_row_stands_over_the_call_dock_and_only_for_your_own_activity() {
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
     away(&mut c);
-    assert!(!c.stage_panel() && c.activity.session.is_some());
+    assert!(!c.stage_panel() && c.one().is_some());
     assert!(rail_control(&c, Control::RailActivity).is_none());
     assert_eq!(c.footer_height(), footer);
     // Your own activity in a call: its row over the call's dock.

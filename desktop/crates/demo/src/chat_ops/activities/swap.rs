@@ -23,11 +23,7 @@ impl ChatScene {
     pub(super) fn swap_asked(&self) -> Option<(Words, Asking)> {
         let p = self.activity.picker.as_deref()?;
         let swap = p.swap.as_ref()?;
-        let s = self
-            .activity
-            .session
-            .as_ref()
-            .filter(|s| s.place == p.place)?;
+        let s = self.activity.sessions.at(&p.place)?;
         let channel = if s.channel.is_empty() {
             &p.channel
         } else {

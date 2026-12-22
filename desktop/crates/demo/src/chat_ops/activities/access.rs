@@ -10,9 +10,24 @@ use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Press, Live, Node, Role, Toggled};
 use stellarr_client::voice::Controller;
 
-/// A place in an activity that a screen reader names, or moves to.
+/// A place in an activity that a screen reader names, or moves to, and in
+/// which of the two that can run. The picker and the questions have no side.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Stop(pub(super) At);
+pub(crate) struct Stop {
+    side: Option<Side>,
+    at: At,
+}
+impl From<At> for Stop {
+    fn from(at: At) -> Self {
+        Self { side: None, at }
+    }
+}
+impl From<(Side, At)> for Stop {
+    fn from((side, at): (Side, At)) -> Self {
+        let side = Some(side);
+        Self { side, at }
+    }
+}
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum At {
     /// What holds the rest: the picker's sheet, a question, the activity's
@@ -43,56 +58,66 @@ pub(crate) enum Layer {
     Off,
     /// The picker, a question or full screen: nothing else is read.
     Alone,
-    /// In the room column, where the room's rows and controls were; the
-    /// rails stay.
+    /// Your own in the room column, where the room's rows and controls were;
+    /// the rails stay.
     Room,
-    /// A window over the chat, read with it.
+    /// Your own in its window over the chat, read with it.
     Beside,
-    /// On the call's stage, read after the stage, whose stop names it.
-    Stage,
 }
 
 /// A node that names what lies in it and is not a stop itself.
 pub(super) fn holder<'a>(
     tree: &'a mut Snapshot,
-    at: At,
+    at: impl Into<Stop>,
     r: Rect,
     role: Role,
     label: &str,
 ) -> &'a mut Node {
     let mut node = Node::new(role);
     node.set_label(label);
-    tree.push(Access::Activity(Stop(at)), r, node, false)
+    tree.push(Access::Activity(at.into()), r, node, false)
 }
 /// A line read out when it changes.
-pub(super) fn status(tree: &mut Snapshot, at: At, r: Rect, label: &str, live: Live) {
+pub(super) fn status(tree: &mut Snapshot, at: impl Into<Stop>, r: Rect, label: &str, live: Live) {
     let mut node = Node::new(Role::Status);
     node.set_live(live);
     node.set_live_atomic();
     node.set_label(label);
-    tree.push(Access::Activity(Stop(at)), r, node, false);
+    tree.push(Access::Activity(at.into()), r, node, false);
 }
 /// Words that are read and not pressed, each under its own number.
 #[derive(Default)]
-pub(super) struct Lines(usize);
+pub(super) struct Lines {
+    side: Option<Side>,
+    said: usize,
+}
 impl Lines {
+    fn on(side: Side) -> Self {
+        let side = Some(side);
+        Self { side, said: 0 }
+    }
     pub(super) fn say(&mut self, tree: &mut Snapshot, r: Rect, words: &str) {
         let mut node = Node::new(Role::Label);
         node.set_value(words);
-        tree.push(Access::Activity(Stop(At::Text(self.0))), r, node, false);
-        self.0 += 1;
+        let at = At::Text(self.said);
+        let stop = Stop {
+            side: self.side,
+            at,
+        };
+        tree.push(Access::Activity(stop), r, node, false);
+        self.said += 1;
     }
 }
 /// A stop the keyboard reaches, which Enter or Space then presses.
 pub(super) fn stop<'a>(
     tree: &'a mut Snapshot,
-    at: At,
+    at: impl Into<Stop>,
     r: Rect,
     role: Role,
     label: &str,
     focused: bool,
 ) -> &'a mut Node {
-    let node = tree.control(Access::Activity(Stop(at)), r, role, label, focused);
+    let node = tree.control(Access::Activity(at.into()), r, role, label, focused);
     if matches!(role, Role::MenuItem | Role::CheckBox) {
         node.add_action(Press::Click);
     }
@@ -113,24 +138,39 @@ impl ChatScene {
         {
             return Layer::Off;
         }
-        if self.picker_shown() {
+        let full = |side| self.mode_on(side) == Some(Mode::Full);
+        let asked = self.picker_shown() || self.end_asked().is_some();
+        if asked || Side::BOTH.into_iter().any(full) {
             return Layer::Alone;
         }
-        let (Some(mode), Some(s)) = (self.activity_mode(), self.activity.session.as_ref()) else {
-            return Layer::Off;
-        };
-        if s.end.is_some() || mode == Mode::Full {
-            Layer::Alone
-        } else if mode == Mode::Hidden || self.activity_covered(mode) {
+        match self.mode_on(Side::Own) {
+            Some(mode) if self.activity_covered(mode) => Layer::Off,
+            Some(Mode::Room) => Layer::Room,
+            Some(Mode::Window) => Layer::Beside,
             // In the background nothing of it is on screen.
-            Layer::Off
-        } else if mode == Mode::Stage {
-            Layer::Stage
-        } else if mode == Mode::Room {
-            Layer::Room
-        } else {
-            Layer::Beside
+            _ => Layer::Off,
         }
+    }
+    /// The side in front of the rest: the one in full screen, or your own
+    /// where it shows.
+    pub(super) fn front_side(&self) -> Option<Side> {
+        if self.activity_layer() == Layer::Off {
+            None
+        } else if self.mode_on(Side::Call) == Some(Mode::Full) {
+            Some(Side::Call)
+        } else {
+            Some(Side::Own)
+        }
+    }
+    /// The call's activity can be reached on the stage, whose stop names it.
+    fn stage_reached(&self) -> bool {
+        self.on_stage()
+            && !self.call_covered()
+            && !self.appearance.open
+            && !self.tools.is_open()
+            && self.shell.menu.is_none()
+            && self.banner().is_none()
+            && self.activity_layer() != Layer::Alone
     }
     /// The room column while an activity fills it: the room's rows and
     /// controls there lie under it, covered or not.
@@ -144,20 +184,36 @@ impl ChatScene {
         if self.picker_shown() {
             return self.accessible_picker(tree);
         }
-        let Some(s) = self.activity.session.as_deref() else {
-            return;
-        };
-        if s.end.is_some() {
+        if self.end_asked().is_some() {
             return self.accessible_activity_question(tree);
         }
-        if let (Some(mode), Some(parts)) = (self.activity_mode(), self.session_parts()) {
+        if let Some(side) = self.front_side() {
+            self.accessible_side(tree, side)
+        }
+    }
+    /// The call's activity on the stage, read after the stage's own stops.
+    pub(crate) fn accessible_stage_activity(&self, tree: &mut Snapshot) {
+        if self.stage_reached() {
+            self.accessible_side(tree, Side::Call)
+        }
+    }
+    fn accessible_side(&self, tree: &mut Snapshot, side: Side) {
+        let running = self.activity.sessions.on(side);
+        let shown = (running, self.mode_on(side), self.parts_on(side));
+        if let (Some(s), Some(mode), Some(parts)) = shown {
             self.accessible_session(tree, s, mode, &parts)
         }
     }
     /// Moves the keyboard to a place in the activity, as Tab would, so that
     /// Enter presses it. False for a place that is not there now.
-    pub(crate) fn focus_activity(&mut self, Stop(at): Stop) -> bool {
-        if self.activity_layer() == Layer::Off {
+    pub(crate) fn focus_activity(&mut self, Stop { side, at }: Stop) -> bool {
+        // On the stage, or in front.
+        let reached = match side {
+            Some(Side::Call) if self.stage_reached() => true,
+            Some(side) => self.front_side() == Some(side),
+            None => self.activity_layer() != Layer::Off,
+        };
+        if !reached {
             return false;
         }
         let consent = self.consent_open();
@@ -168,8 +224,8 @@ impl ChatScene {
             }
             _ if consent => false,
             At::Picker(t) => self.focus_picker(t),
-            At::Bar(t) => self.focus_bar(t),
-            At::Inside(k) => self.focus_inside(k),
+            At::Bar(t) => side.is_some_and(|side| self.focus_bar(side, t)),
+            At::Inside(k) => side.is_some_and(|side| self.focus_inside(side, k)),
             _ => false,
         };
         // The question about a device leaves the keyboard's place as it was.
@@ -182,21 +238,29 @@ impl ChatScene {
     }
     /// The keyboard went to the chat: the activity lets it go.
     pub(crate) fn blur_activity(&mut self) {
-        if let Some(s) = self.activity.session.as_mut() {
-            s.focused = false;
-            s.focus = None;
-            s.body.blur();
+        for s in self.activity.sessions.both_mut() {
+            s.let_keys_go()
         }
     }
-    fn focus_bar(&mut self, t: Bar) -> bool {
+    /// The keyboard goes to the activity on this side, away from the other.
+    fn keys_to(&mut self, side: Side) {
+        if side == Side::Own {
+            self.stage_lets_go()
+        } else if let Some(s) = self.activity.sessions.on_mut(Side::Own) {
+            s.let_keys_go()
+        }
+    }
+    fn focus_bar(&mut self, side: Side, t: Bar) -> bool {
         if self.picker_shown() {
             return false;
         }
-        let (Some(mode), Some(parts)) = (self.activity_mode(), self.session_parts()) else {
+        let (Some(mode), Some(parts)) = (self.mode_on(side), self.parts_on(side)) else {
             return false;
         };
-        let docked = mode == Mode::Full && self.dock_box().1.iter().any(|(k, _)| *k == t);
-        let s = self.activity.session.as_mut().unwrap();
+        let docked = mode == Mode::Full && self.dock_on(side).1.iter().any(|(k, _)| *k == t);
+        let Some(s) = self.activity.sessions.on_mut(side) else {
+            return false;
+        };
         // Full screen's dock comes up for the keyboard, as it does for Tab.
         let there = s.end.is_none()
             && !matches!(t, Bar::Body | Bar::Size)
@@ -208,6 +272,7 @@ impl ChatScene {
         s.focus = Some(t);
         s.body.blur();
         s.dock |= docked;
+        self.keys_to(side);
         // On the stage the stage's keyboard is on the control's stop.
         if mode == Mode::Stage {
             self.shell.media_focus = Some(Control::Act(super::ActivityPart(t)));
@@ -215,21 +280,24 @@ impl ChatScene {
         }
         true
     }
-    fn focus_inside(&mut self, k: usize) -> bool {
+    fn focus_inside(&mut self, side: Side, k: usize) -> bool {
         if self.picker_shown() {
             return false;
         }
-        let Some(parts) = self.session_parts() else {
+        let Some(parts) = self.parts_on(side) else {
             return false;
         };
-        let s = self.activity.session.as_mut().unwrap();
+        let Some(s) = self.activity.sessions.on_mut(side) else {
+            return false;
+        };
         if s.end.is_some() || !parts.open() || !s.body.focus_stop(k) {
             return false;
         }
         s.focused = true;
         s.focus = Some(Bar::Body);
+        self.keys_to(side);
         // On the stage the stage gives the activity the keyboard.
-        if self.activity_mode() == Some(Mode::Stage) {
+        if self.mode_on(side) == Some(Mode::Stage) {
             self.shell.stage.slot.keys = true;
             self.shell.media_focus = None;
         }
@@ -238,25 +306,28 @@ impl ChatScene {
 
     fn accessible_session(&self, tree: &mut Snapshot, s: &Session, mode: Mode, parts: &Parts) {
         let title = s.handle.title.as_str();
-        let mut lines = Lines::default();
+        let side = s.side();
+        let mut lines = Lines::on(side);
         // On the stage the stage's own stop names the activity's part.
         if mode != Mode::Stage {
-            let frame = holder(tree, At::Frame, parts.frame, Role::Region, title);
+            let frame = holder(tree, (side, At::Frame), parts.frame, Role::Region, title);
             if mode == Mode::Room {
                 frame.set_description(Self::identity_line(s));
             }
         }
         if let Some((_, words)) = Self::status_line(s) {
-            status(tree, At::Status, parts.content, words, Live::Polite);
+            status(tree, (side, At::Status), parts.content, words, Live::Polite);
         }
         match &parts.card {
             Some((r, words)) => {
-                status(tree, At::Notice, *r, &words.join(" "), Live::Assertive);
+                let words = words.join(" ");
+                status(tree, (side, At::Notice), *r, &words, Live::Assertive);
             }
             // Its space stands empty meanwhile; a reader is told why.
             None if parts.loading => {
                 let words = web!("common.loading");
-                status(tree, At::Notice, parts.content, words, Live::Polite);
+                let at = (side, At::Notice);
+                status(tree, at, parts.content, words, Live::Polite);
             }
             None => {
                 let area = parts.page();
@@ -271,7 +342,7 @@ impl ChatScene {
                     .filter(|_| (s.focused || mode == Mode::Full) && s.focus == Some(Bar::Body));
                 for (k, (r, name)) in s.body.stops(area).into_iter().enumerate() {
                     if let Some(r) = r.intersection(area) {
-                        let at = At::Inside(k);
+                        let at = (side, At::Inside(k));
                         stop(tree, at, r, Role::Button, &name, current == Some(k));
                     }
                 }
@@ -285,20 +356,21 @@ impl ChatScene {
         let focus = s.focus.filter(|_| s.focused || mode == Mode::Full);
         let mut targets = parts.all();
         if mode == Mode::Full && parts.dock.is_none() {
-            targets.extend(self.dock_box().1);
+            targets.extend(self.dock_on(side).1);
         }
         for (t, r) in targets {
             if t == Bar::Change
                 && let Some(m) = parts.menu
             {
-                holder(tree, At::Menu, m, Role::Menu, web!("activities.more"));
+                let at = (side, At::Menu);
+                holder(tree, at, m, Role::Menu, web!("activities.more"));
             }
             if t == Bar::Volume
                 && let Some(box_) = parts.settings
             {
                 holder(
                     tree,
-                    At::Settings,
+                    (side, At::Settings),
                     box_,
                     Role::Group,
                     web!("activities.settings"),
@@ -308,7 +380,7 @@ impl ChatScene {
             let Some((role, label)) = bar_label(s, t, title, self.social.open) else {
                 continue;
             };
-            let node = stop(tree, At::Bar(t), r, role, &label, focus == Some(t));
+            let node = stop(tree, (side, At::Bar(t)), r, role, &label, focus == Some(t));
             match t {
                 Bar::More => node.set_expanded(s.menu),
                 Bar::Settings => node.set_expanded(s.settings),
@@ -341,7 +413,7 @@ impl ChatScene {
                 && let Some(m) = parts.menu
             {
                 let note = Rect::new(m.x + 8, r.y + r.height as i32 + 6, r.width, 17);
-                lines.say(tree, note, &self.handover());
+                lines.say(tree, note, &Self::handover(s));
             }
         }
     }
@@ -354,7 +426,7 @@ impl ChatScene {
         let question = words.question();
         let card = asking.laid(&question, self.window_size());
         let place = |stop: Option<crate::controls::Stop>| {
-            Access::Activity(Stop(stop.map_or(At::Question, At::Answer)))
+            Access::Activity(stop.map_or(At::Question, At::Answer).into())
         };
         question.read(tree, &card, asking.at, place, |_| {});
     }

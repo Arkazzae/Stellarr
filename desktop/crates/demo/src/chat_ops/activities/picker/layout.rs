@@ -572,7 +572,7 @@ impl ChatScene {
     /// host to go back to, or your own activity in the background.
     fn top_row(&self, p: &Picker, x: i32, cw: u32, small: bool, flow: &mut Flow) -> Option<Top> {
         let a = &self.activity;
-        let here = a.session.as_ref().filter(|s| s.place == p.place);
+        let here = a.sessions.at(&p.place);
         let running = Some(web!("activities.runningHere"));
         let back = web!("activities.back");
         let (caption, install, name, detail, buttons, note) =
@@ -613,7 +613,7 @@ impl ChatScene {
                 let detail = inside(live.participants.len());
                 (running, live.install.clone(), name, detail, buttons, note)
             } else {
-                let s = a.session.as_ref().filter(|s| !s.voice())?;
+                let s = a.sessions.on(Side::Own)?;
                 let detail = web!("activities.runningBackground").to_owned();
                 let buttons = vec![
                     (Target::Stop, web!("activities.close"), Look::Plain),

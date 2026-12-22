@@ -32,7 +32,11 @@ impl End {
 
 impl ChatScene {
     pub(super) fn end_asked(&self) -> Option<(Words, Asking)> {
-        let s = self.activity.session.as_deref()?;
+        // The stage's own window draws no question of an activity.
+        if self.in_popout() {
+            return None;
+        }
+        let s = self.activity.sessions.on(Side::Call)?;
         let end = s.end.as_ref()?;
         let title = tr_fmt!(
             "Zakończyć {} dla wszystkich?",
@@ -84,7 +88,7 @@ impl ChatScene {
         let Some((words, _)) = self.end_asked() else {
             return;
         };
-        let Some(s) = self.activity.session.as_deref_mut() else {
+        let Some(s) = self.activity.sessions.on_mut(Side::Call) else {
             return;
         };
         let Some(end) = s.end.as_mut() else { return };

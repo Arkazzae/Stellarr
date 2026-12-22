@@ -582,14 +582,12 @@ impl ChatScene {
 
     /// The stage where it stands, unless something lies over it or it is not
     /// on screen.
-    fn accessible_call(&self, tree: &mut Snapshot, layer: ActivityLayer) {
+    fn accessible_call(&self, tree: &mut Snapshot) {
         if !self.stage_panel() || self.call_covered() {
             return;
         }
         self.accessible_stage(tree);
-        if layer == ActivityLayer::Stage {
-            self.accessible_activity(tree);
-        }
+        self.accessible_stage_activity(tree);
     }
 
     fn accessible_chat(&self, tree: &mut Snapshot) {
@@ -623,7 +621,7 @@ impl ChatScene {
         // In full screen the stage is drawn over everything but an incoming
         // call and your own activity's window.
         if self.stage_fullscreen() && self.banner().is_none() {
-            self.accessible_call(tree, layer);
+            self.accessible_call(tree);
             if layer == ActivityLayer::Beside {
                 self.accessible_activity(tree);
             }
@@ -667,7 +665,7 @@ impl ChatScene {
         // A dialog opened on the messages side lies over it.
         if self.direct_in_front() && !self.tools.is_open() {
             self.accessible_social(tree);
-            return self.accessible_call(tree, layer);
+            return self.accessible_call(tree);
         }
         if self.shell.share_warning
             || self.appearance.open
@@ -999,7 +997,7 @@ impl ChatScene {
             self.accessible_drag(tree);
         }
         if call {
-            return self.accessible_call(tree, layer);
+            return self.accessible_call(tree);
         }
         self.accessible_panel(tree);
         if self.overlay() || self.shell.drawer || self.no_text() || under.is_some() {

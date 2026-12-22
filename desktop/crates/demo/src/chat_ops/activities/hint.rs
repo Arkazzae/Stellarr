@@ -23,18 +23,15 @@ impl ChatScene {
         if let Some(row) = self.rail_hint() {
             return Some(row);
         }
-        let mode = self.activity_mode()?;
-        let s = self.activity.session.as_deref()?;
-        if s.end.is_some()
-            || s.consent.is_some()
-            || s.drag.is_some()
-            || mode == Mode::Stage
-            || self.activity_layer() == Layer::Off
-            || self.under_banner(self.pointer)
-        {
+        if self.consent_open() || self.end_asked().is_some() || self.under_banner(self.pointer) {
             return None;
         }
-        let parts = self.session_parts()?;
+        let side = self.front_side()?;
+        let s = self.activity.sessions.on(side)?;
+        if s.drag.is_some() {
+            return None;
+        }
+        let parts = self.parts_on(side)?;
         if let Some(t) = self.session_hit(&parts, (x, y)) {
             let (_, r) = parts.targets.iter().find(|(k, _)| *k == t)?;
             return Some((*r, self.bar_hint(s, t)?));

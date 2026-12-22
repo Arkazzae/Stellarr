@@ -14,60 +14,68 @@ impl ChatScene {
             wake: Some(Arc::new(wake)),
         };
     }
-    /// Takes in what the running activity raised since the last call: a
+    /// Takes in what the running activities raised since the last call: a
     /// new picture, its focus leaving past an edge, a dock peek, a notice,
     /// its own full screen, a copy.
     /// True when the screen changed. The app calls it whenever it is woken.
     pub fn receive_activity(&mut self, now: u64) -> bool {
-        let Some(s) = self.activity.session.as_mut() else {
-            return false;
-        };
-        let asks = s.body.asks();
-        if asks.is_empty() {
+        let asks = Side::BOTH.map(|side| {
+            let s = self.activity.sessions.on_mut(side);
+            s.map_or_else(Vec::new, |s| s.body.asks())
+        });
+        if asks.iter().all(Vec::is_empty) {
             return false;
         }
         let mut redraw = false;
-        for ask in asks {
-            redraw |= match ask {
-                Ask::Redraw => true,
-                Ask::Left { next } => self.focus_left(next),
-                Ask::Peek => self.peek_dock(now),
-                Ask::Notice(text) => {
-                    self.activity.say(&text);
-                    true
-                }
-                Ask::Full(full) => self.page_full_screen(full),
-                // The app's loop hands it to the system's clipboard. A
-                // request the app has not sent yet keeps its turn.
-                Ask::Copy(text) => {
-                    let free = self.action.is_none();
-                    if free {
-                        self.action = Some(Action::Copy(text));
-                    }
-                    free
-                }
-            };
+        for (side, asks) in Side::BOTH.into_iter().zip(asks) {
+            for ask in asks {
+                redraw |= self.grant(side, ask, now)
+            }
         }
-        let up = |c: &Self| c.activity.session.as_ref().is_some_and(|s| s.dock);
-        let was = up(self);
+        self.one_pointer();
+        let was = self.docks_up();
         self.sync_body();
-        redraw | (up(self) != was)
+        redraw | (self.docks_up() != was)
+    }
+    /// Does what one of the activities raised. True when the screen changed.
+    fn grant(&mut self, side: Side, ask: Ask, now: u64) -> bool {
+        match ask {
+            Ask::Redraw => true,
+            Ask::Left { next } => self.focus_left(side, next),
+            Ask::Peek => self.peek_dock(side, now),
+            Ask::Notice(text) => {
+                self.activity.say(&text);
+                true
+            }
+            Ask::Full(full) => self.page_full_screen(side, full),
+            // The app's loop hands it to the system's clipboard. A request
+            // the app has not sent yet keeps its turn.
+            Ask::Copy(text) => {
+                let free = self.action.is_none();
+                if free {
+                    self.action = Some(Action::Copy(text));
+                }
+                free
+            }
+        }
     }
     /// A page has the keyboard and takes keys as they are, so the app's
     /// input sends each key going down and coming up. Asked for every key.
     pub fn wants_raw_keys(&self) -> bool {
-        let Some(s) = self.activity.session.as_ref() else {
+        let menu = self.shell.menu.is_some();
+        !menu && Side::BOTH.into_iter().any(|side| self.raw_keys_on(side))
+    }
+    fn raw_keys_on(&self, side: Side) -> bool {
+        let running = self.activity.sessions.on(side);
+        let Some(s) = running.filter(|s| s.body.raw_keys()) else {
             return false;
         };
-        if !s.body.raw_keys() || self.shell.menu.is_some() {
-            return false;
-        }
-        if self.on_stage() {
+        if side == Side::Call && self.on_stage() {
             return self.shell.stage.slot.keys;
         }
         // Not while a card covers it or one of the app's own controls has
         // the keyboard, where Enter and Space are theirs.
-        let full = self.activity_mode() == Some(Mode::Full);
+        let full = self.mode_on(side) == Some(Mode::Full);
         (s.focused || full)
             && s.focus.is_none_or(|t| t == Target::Body)
             && s.state(self.activity.clock).is_none()
@@ -75,21 +83,34 @@ impl ChatScene {
     /// The running page holds the pointer or asks to: the app keeps the
     /// system's pointer hidden in the window and hands on how it moves.
     pub fn pointer_lock(&self) -> bool {
-        self.activity
-            .session
-            .as_ref()
-            .is_some_and(|s| s.body.pointer_lock())
+        self.activity.sessions.both().any(|s| s.body.pointer_lock())
     }
     /// Whether the app keeps the pointer for the page: its answer when the
     /// page asked, false when it let go.
     pub fn pointer_held(&mut self, held: bool) {
-        if let Some(s) = self.activity.session.as_mut() {
-            s.body.hold_pointer(held)
+        let a = &mut self.activity;
+        let asks = |s: &&Session| s.body.pointer_lock();
+        let one = a.sessions.both().find(asks).map(Session::side);
+        a.locked = one.filter(|_| held);
+        for s in a.sessions.both_mut() {
+            s.body.hold_pointer(a.locked == Some(s.side()))
+        }
+    }
+    /// While one page has the pointer the other's ask for it is refused.
+    fn one_pointer(&mut self) {
+        let a = &mut self.activity;
+        let locks = |s: &&Session| s.body.pointer_lock();
+        a.locked = a
+            .locked
+            .filter(|side| a.sessions.on(*side).filter(locks).is_some());
+        let Some(side) = a.locked else { return };
+        for s in a.sessions.both_mut().filter(|s| s.side() != side) {
+            s.body.hold_pointer(false)
         }
     }
     /// The held pointer moved by this much, in logical pixels.
     pub fn pointer_motion(&mut self, dx: f32, dy: f32) {
-        if let Some(s) = self.activity.session.as_mut() {
+        for s in self.activity.sessions.both_mut() {
             s.body.motion(dx, dy)
         }
     }
@@ -104,11 +125,16 @@ impl ChatScene {
         self.pointer_held(false);
         escape
     }
-    /// Stops what the running activity runs, waiting up to `patience`: for
+    /// Stops what the running activities run, waiting up to `patience`: for
     /// the app's exit, when a helper left to stop by itself would be cut off.
     pub fn stop_activities(&mut self, patience: Duration) {
-        if let Some(s) = self.activity.session.as_mut() {
-            s.body.stop(patience)
+        // Both are told before either is waited for, a little longer than
+        // the helpers have.
+        let running = self.activity.sessions.both_mut();
+        let ends: Vec<_> = running.filter_map(|s| s.body.stop(patience)).collect();
+        let until = Instant::now() + patience + Duration::from_millis(500);
+        for end in ends {
+            let _ = end.recv_timeout(until.saturating_duration_since(Instant::now()));
         }
     }
     /// Waits up to `patience` for the helper of every activity page in the
@@ -131,19 +157,19 @@ impl ChatScene {
     }
     /// The page gave its focus away past its edge: the app's next or
     /// previous stop takes it, never the page again.
-    fn focus_left(&mut self, next: bool) -> bool {
+    fn focus_left(&mut self, side: Side, next: bool) -> bool {
         // On the call's stage the stage keeps the order and the keyboard.
-        if self.on_stage() {
+        if side == Side::Call && self.on_stage() {
             return self.slot_left(next);
         }
-        let Some(parts) = self.session_parts() else {
+        let Some(parts) = self.parts_on(side) else {
             return false;
         };
-        let order = self.session_order(&parts);
-        let s = self.activity.session.as_mut().unwrap();
-        if s.focus != Some(Target::Body) {
+        let order = self.session_order(side, &parts);
+        let running = self.activity.sessions.on_mut(side);
+        let Some(s) = running.filter(|s| s.focus == Some(Target::Body)) else {
             return false;
-        }
+        };
         let n = order.len();
         let at = order.iter().position(|t| *t == Target::Body).unwrap_or(0);
         s.focus = (1..n)
@@ -152,23 +178,28 @@ impl ChatScene {
         true
     }
     /// The page asked to show the full-screen dock a moment.
-    fn peek_dock(&mut self, now: u64) -> bool {
-        if self.activity_mode() != Some(Mode::Full) {
+    fn peek_dock(&mut self, side: Side, now: u64) -> bool {
+        if self.mode_on(side) != Some(Mode::Full) {
             return false;
         }
-        let s = self.activity.session.as_mut().unwrap();
+        let Some(s) = self.activity.sessions.on_mut(side) else {
+            return false;
+        };
         s.dock = true;
         s.dock_until = now + PEEK.as_millis() as u64;
         true
     }
     /// The page went into its own full screen, or left the one it asked
     /// for. Only an activity in sight goes in.
-    fn page_full_screen(&mut self, full: bool) -> bool {
-        let mode = self.activity_mode();
-        if (mode == Some(Mode::Full)) == full || (full && mode.is_none_or(|m| m == Mode::Hidden)) {
+    fn page_full_screen(&mut self, side: Side, full: bool) -> bool {
+        let mode = self.mode_on(side);
+        // Your own in full screen lies over the stage.
+        let under = side == Side::Call && self.mode_on(Side::Own) == Some(Mode::Full);
+        let unseen = under || mode.is_none_or(|m| m == Mode::Hidden);
+        if (mode == Some(Mode::Full)) == full || (full && unseen) {
             return false;
         }
-        self.session_fire(if full { Target::Full } else { Target::Exit });
+        self.fire_on(side, if full { Target::Full } else { Target::Exit });
         true
     }
 }

@@ -10,6 +10,7 @@ use super::*;
 use devices::Devices;
 use pump::{Failure, Note, Run, Size, Waker};
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use stellarr_client::chat_ops::activities::{
     Caller, Device, DockState, Lease, Page, Tile, dock_push, volume_push,
@@ -37,7 +38,8 @@ pub(crate) use setup::Setup;
 
 /// The most pixels a picture has; a bigger box gets a smaller picture,
 /// stretched. Three quarters of the pictures one frame of the app may
-/// draw, so the rest of the screen keeps room for its own.
+/// draw, so the rest of the screen keeps room for its own. Two pages on
+/// the screen share it.
 const AREA: f64 = 2048.0 * 1536.0;
 /// How long the full-screen dock shows when the page asks to see it, and
 /// how long it then waits before it may ask again, as on the web.
@@ -77,12 +79,33 @@ pub(crate) struct Pages {
     pub(super) wake: Option<Waker>,
 }
 
+/// The pixels a page on this box asks for.
+pub(super) fn asked(area: Rect, scale: f32) -> f64 {
+    let scale = f64::from(scale);
+    f64::from(area.width) * f64::from(area.height) * scale * scale
+}
+/// The most pixels each of two pages' pictures has, by what they ask for:
+/// `AREA` while they fit in it together or one asks for none, else what the
+/// other leaves of it, and half at least. Counted in eighths, so that sizing
+/// the window of one does not draw the other anew at every step.
+pub(super) fn shares([a, b]: [f64; 2]) -> [f64; 2] {
+    if a + b <= AREA || a.min(b) <= 0. {
+        return [AREA; 2];
+    }
+    let beside = |other: f64| AREA * (1. - (other / AREA * 8.).ceil().min(4.) / 8.);
+    [beside(b), beside(a)]
+}
+
 /// The picture the helper paints for a box of logical pixels on a display
 /// of this scale: the box at the display's own pixels, so the page is as
 /// sharp as the app around it. Past 2048 a side or `AREA` in all the
 /// picture is smaller, at a matching scale, and the page's own box stays
 /// the same.
 pub(super) fn picture_size(width: u32, height: u32, scale: f32) -> Size {
+    picture_within(width, height, scale, AREA)
+}
+/// [picture_size] with at most `area` pixels in all.
+fn picture_within(width: u32, height: u32, scale: f32, area: f64) -> Size {
     let (width, height) = (width.max(1), height.max(1));
     let (w, h) = (f64::from(width), f64::from(height));
     let scale = if scale.is_finite() && scale > 0.0 {
@@ -94,7 +117,7 @@ pub(super) fn picture_size(width: u32, height: u32, scale: f32) -> Size {
     let k = scale
         .min(most / w)
         .min(most / h)
-        .min((AREA / (w * h)).sqrt());
+        .min((area / (w * h)).sqrt());
     // Whole pixels, never past the limits; the scale follows the width.
     let pw = ((w * k + 1e-6).floor() as u32).clamp(1, setup::MOST);
     let k = f64::from(pw) / w;
@@ -102,16 +125,17 @@ pub(super) fn picture_size(width: u32, height: u32, scale: f32) -> Size {
     (pw, ph, k as f32)
 }
 
-/// The picture for a box placed at `area`. Within the budget it is the
-/// size the box's edges snap to on the display, a pixel more than
-/// [picture_size] gives at some places, so the picture lands one to one
-/// on the display's pixels rather than stretched by a column or a row.
-pub(super) fn placed_size(area: Rect, scale: f32) -> Size {
+/// The picture for a box placed at `area`, of at most `share` pixels.
+/// Within those it is the size the box's edges snap to on the display, a
+/// pixel more than [picture_size] gives at some places, so the picture
+/// lands one to one on the display's pixels rather than stretched by a
+/// column or a row.
+pub(super) fn placed_size(area: Rect, scale: f32, share: f64) -> Size {
     let device = stellarr_ui::paint::device_rect(area, scale);
     let (dw, dh) = (device.width.max(1), device.height.max(1));
-    let fits = dw <= setup::MOST && dh <= setup::MOST && f64::from(dw) * f64::from(dh) <= AREA;
+    let fits = dw <= setup::MOST && dh <= setup::MOST && f64::from(dw) * f64::from(dh) <= share;
     if !fits || area.width == 0 || area.height == 0 {
-        return picture_size(area.width, area.height, scale);
+        return picture_within(area.width, area.height, scale, share);
     }
     (dw, dh, dw as f32 / area.width as f32)
 }
@@ -141,8 +165,11 @@ pub(super) struct PageBody {
     caller: Option<Caller>,
     pages: Pages,
     run: Option<Run>,
-    /// The picture the helper was last told to paint.
+    /// The picture the helper was last told to paint, the box it is for and
+    /// the most pixels it may have.
     size: Size,
+    at: Option<(Rect, f32)>,
+    share: f64,
     /// The app placed the page, so its helper may start.
     placed: bool,
     /// A reload: the helper starts again with the room's next load.
@@ -204,6 +231,8 @@ impl PageBody {
             pages: pages.clone(),
             run: None,
             size: picture_size(FIRST.0, FIRST.1, 1.0),
+            at: None,
+            share: AREA,
             placed: false,
             waiting: false,
             shown: true,
@@ -530,11 +559,21 @@ impl Body for PageBody {
     }
     fn presence(&mut self, _presence: &Presence) {}
     fn resize(&mut self, area: Rect, scale: f32) {
-        self.size = placed_size(area, scale);
+        self.at = Some((area, scale));
+        self.size = placed_size(area, scale, self.share);
         if let Some(run) = &self.run {
             run.resize(self.size)
         }
         self.want()
+    }
+    fn pictured(&self) -> bool {
+        true
+    }
+    fn share(&mut self, most: f64) {
+        let before = std::mem::replace(&mut self.share, most);
+        if let Some((area, scale)) = self.at.filter(|_| before != most) {
+            self.resize(area, scale)
+        }
     }
     fn shown(&mut self, shown: bool) {
         if !shown {
@@ -1034,11 +1073,9 @@ impl Body for PageBody {
         };
         self.push(word)
     }
-    fn stop(&mut self, patience: Duration) {
+    fn stop(&mut self, patience: Duration) -> Option<Receiver<()>> {
         self.let_devices_go();
-        if let Some(run) = self.run.take() {
-            run.stop(patience)
-        }
+        self.run.take().map(|run| run.stop(patience))
     }
 }
 

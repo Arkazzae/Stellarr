@@ -9,8 +9,8 @@
 mod instance;
 
 use super::tests::{
-    CALL, click, content, deliver, folder, in_call, own, playing, scene, session, setup, shared,
-    shot, target, until_for,
+    CALL, click, content, deliver, folder, in_call, own, playing, profiles, scene, session, setup,
+    shared, shot, shot_at, target, until_for,
 };
 use super::*;
 use instance::{Instance, Launch, ORIGIN};
@@ -56,15 +56,6 @@ fn engine(dir: &Path, instance: &Instance) -> Setup {
     setup.pinned = Arc::new(move |origin: &str| key.clone().filter(|_| origin == ORIGIN));
     setup.log = Some(dir.join("helper.log"));
     setup
-}
-
-/// The profiles of the helpers that run in `dir`.
-fn profiles(dir: &Path) -> usize {
-    let Ok(entries) = std::fs::read_dir(dir.join("runtime")) else {
-        return 0;
-    };
-    let profile = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().starts_with("profile-");
-    entries.flatten().filter(profile).count()
 }
 
 fn examples() -> PathBuf {
@@ -129,9 +120,14 @@ fn find(c: &ChatScene, rgb: [u8; 3]) -> Option<(u32, u32)> {
 
 /// Whether a drawn surface shows a colour inside `r`.
 fn shows(s: &Surface, r: Rect, rgb: [u8; 3]) -> bool {
-    let w = s.width() as usize;
-    (r.y..r.y + r.height as i32).any(|y| {
-        (r.x..r.x + r.width as i32).any(|x| {
+    shows_at(s, r, rgb, 1)
+}
+/// [shows] on a surface with `scale` pixels to each of the scene's.
+fn shows_at(s: &Surface, r: Rect, rgb: [u8; 3], scale: i32) -> bool {
+    let w = s.width() as usize * scale as usize;
+    let (right, foot) = (r.x + r.width as i32, r.y + r.height as i32);
+    (r.y * scale..foot * scale).any(|y| {
+        (r.x * scale..right * scale).any(|x| {
             let i = 4 * (y as usize * w + x as usize);
             s.pixels()[i..i + 3] == rgb
         })
@@ -183,7 +179,9 @@ fn orbita_runs_as_a_page_on_the_stage_in_the_room_and_in_full_screen() {
     let s = shot(&c, "orbita-stage");
     assert!(shows(&s, area, OPTION), "the stage shows no answers");
 
-    // Your own page, in the room column; the call's is left for it.
+    // Your own page, in the room column, once the call's is left.
+    c.leave_activity();
+    assert!(c.one().is_none());
     let (handle, mut rx, mut calls) = Handle::page_fixture("room-2", &install, "Orbita");
     let created = Instant::now();
     own(&mut c, handle, page_of(&launch, 0));
@@ -737,6 +735,299 @@ fn a_page_that_repaints_every_frame_costs_this_much() {
     while profiles(&dir) > 0 {
         assert!(Instant::now() < end, "profiles left behind");
         std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Your own page in its window at the right of the app, and the call's on
+/// the stage, started one after the other in a scene of `size` at `scale`.
+struct Two {
+    c: ChatScene,
+    watch: Arc<setup::Watch>,
+    calls: Vec<Calls>,
+    /// Kept only so that the rooms' queues stay open.
+    inputs: Vec<Box<dyn std::any::Any>>,
+    pids: Vec<u32>,
+}
+impl Two {
+    fn new((w, h): (u32, u32), scale: u32, setup: Setup) -> Two {
+        let (mut c, _) = scene(w, h, Some(setup));
+        c.rescale(scale as f32);
+        c.stage_visibility(false, f64::from(scale));
+        in_call(&mut c);
+        let watch = super::tests::setup(&c).watch.clone();
+        Two {
+            c,
+            watch,
+            calls: vec![],
+            inputs: vec![],
+            pids: vec![],
+        }
+    }
+    fn start(&mut self, place: &str, install: &str, launch: &Launch) {
+        let room = format!("room-{}", self.calls.len() + 1);
+        let (handle, input, calls) = Handle::page_fixture(&room, install, "Orbita");
+        self.calls.push(calls);
+        self.inputs.push(Box::new(input));
+        *self.watch.pid.lock().unwrap() = None;
+        let play = View::Playing(place.into(), handle, playing(page_of(launch, 0)));
+        deliver(&mut self.c, play);
+        let (w, h) = (self.c.geometry.w, self.c.geometry.h);
+        if let Some(own) = self.c.activity.sessions.on_mut(Side::Own) {
+            own.frame = Rect::new(w as i32 * 3 / 5, 80, w * 2 / 5 - 24, h - 260)
+        }
+        self.c.sync_body();
+        let watch = self.watch.clone();
+        until_for(&mut self.c, "a helper process", START, |_| {
+            watch.pid.lock().unwrap().is_some()
+        });
+        self.pids.extend(*self.watch.pid.lock().unwrap());
+    }
+    /// Answers both pages until `done`, which gets the scene and what each
+    /// start shares, in order.
+    fn until(
+        &mut self,
+        what: &str,
+        instance: &Instance,
+        launch: &Launch,
+        mut done: impl FnMut(&mut ChatScene, &[Arc<pump::Shared>]) -> bool,
+    ) {
+        let (watch, calls) = (self.watch.clone(), &mut self.calls);
+        until_for(&mut self.c, what, START, |c| {
+            for calls in calls.iter_mut() {
+                answer(instance, launch, calls)
+            }
+            let runs = watch.runs.lock().unwrap().clone();
+            done(c, &runs)
+        })
+    }
+    fn rest(&mut self, time: Duration, instance: &Instance, launch: &Launch) {
+        let end = Instant::now() + time;
+        self.until("a rest", instance, launch, |_, _| Instant::now() >= end)
+    }
+    fn page(&self, side: Side) -> Rect {
+        self.c.parts_on(side).unwrap().page()
+    }
+    /// The proportional memory of each helper with what it started, in MB.
+    fn trees(&self) -> Vec<u64> {
+        let tree = |pid: &u32| family(*pid).into_iter().map(pss).sum::<u64>() / 1024;
+        self.pids.iter().map(tree).collect()
+    }
+    fn pictures(&self) -> Vec<String> {
+        let runs = self.watch.runs.lock().unwrap();
+        let size = |run: &Arc<pump::Shared>| {
+            let p = run.picture.lock().unwrap();
+            format!("{}x{}", p.width, p.height)
+        };
+        runs.iter().map(size).collect()
+    }
+}
+fn has(run: &pump::Shared, rgb: [u8; 3]) -> bool {
+    let p = run.picture.lock().unwrap();
+    p.rgba.as_chunks::<4>().0.iter().any(|px| px[..3] == rgb)
+}
+fn alive(pid: u32) -> bool {
+    // One that ended and is not waited for yet is no longer running.
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|s| s.rfind(')').is_some_and(|at| !s[at..].starts_with(") Z")))
+}
+
+/// Both drawn in one frame, what the second adds to the memory of the first
+/// while both rest, one of them killed beside the other, and both closed
+/// with the app.
+#[test]
+#[ignore = "a measurement; needs the helper, the engine pack, STELLARR_API_BIN and sqlite3"]
+fn two_pages_rest_side_by_side_and_end_apart_and_together() {
+    let instance = Instance::start();
+    let dir = folder("two");
+    let install = instance.install(&as_page(&examples().join("orbita"), &dir), "orbita");
+    let launch = instance.launch(&install);
+    for (size, scale) in [((1280, 760), 1), ((1920, 1080), 1), ((2560, 1440), 2)] {
+        let (w, h) = size;
+        let app = pss(std::process::id()) / 1024;
+        let mut two = Two::new(size, scale, engine(&dir, &instance));
+        for place in [CALL, PERSONAL] {
+            two.start(place, &install, &launch);
+            let n = two.pids.len();
+            two.until("every page's answers", &instance, &launch, |c, runs| {
+                let trouble = c.activity.sessions.both().find_map(|s| s.body.trouble());
+                assert!(trouble.is_none(), "{}", helper_log(&dir));
+                runs.len() == n && runs.iter().all(|r| has(r, OPTION))
+            });
+            two.rest(Duration::from_secs(8), &instance, &launch);
+            let trees = two.trees();
+            eprintln!(
+                "REPORT rest {w}x{h} at {scale}: {n} page(s), engine trees {trees:?} = {} MB, app {app} -> {} MB, pictures {:?}",
+                trees.iter().sum::<u64>(),
+                pss(std::process::id()) / 1024,
+                two.pictures()
+            );
+            assert!(trees.iter().all(|mb| *mb > 0));
+        }
+        let modes = Side::BOTH.map(|side| two.c.mode_on(side));
+        assert_eq!(modes, [Some(Mode::Window), Some(Mode::Stage)]);
+        // One frame draws both: your own whole, and of the call's what the
+        // window leaves in sight.
+        let s = shot_at(&two.c, &format!("two-{w}"), scale);
+        let shows = |r: Rect| shows_at(&s, r, OPTION, scale as i32);
+        assert!(shows(two.page(Side::Own)), "your own page is not drawn");
+        let mut beside = two.page(Side::Call);
+        beside.width = (two.c.activity.sessions.own.as_ref().unwrap().frame.x - beside.x) as u32;
+        assert!(shows(beside), "the call's page is not drawn");
+        if w == 1280 {
+            // Your own helper is gone from one moment to the next: its card
+            // says so, and the call's page goes on and answers a press.
+            let killed = std::process::Command::new("kill")
+                .args(["-9", &two.pids[1].to_string()])
+                .status();
+            assert!(killed.unwrap().success());
+            two.until("your own page's failure", &instance, &launch, |c, _| {
+                c.activity
+                    .sessions
+                    .own
+                    .as_ref()
+                    .unwrap()
+                    .body
+                    .trouble()
+                    .is_some()
+            });
+            let call = two.c.activity.sessions.on(Side::Call).unwrap();
+            assert!(call.state(0).is_none(), "the call's page went with it");
+            let before = two.watch.frames.load(Ordering::SeqCst);
+            let area = two.page(Side::Call);
+            click(
+                &mut two.c,
+                Rect::new(
+                    area.x + area.width as i32 / 5,
+                    area.y + area.height as i32 / 2,
+                    1,
+                    1,
+                ),
+            );
+            let watch = two.watch.clone();
+            two.until("the call's next picture", &instance, &launch, |_, _| {
+                watch.frames.load(Ordering::SeqCst) > before
+            });
+            shot_at(&two.c, "two-one-killed", scale);
+            assert!(alive(two.pids[0]) && !alive(two.pids[1]));
+        }
+        // Both close with the app, in the time it gives them.
+        let families: Vec<u32> = two.pids.iter().flat_map(|pid| family(*pid)).collect();
+        let asked = Instant::now();
+        two.c.stop_activities(Duration::from_millis(1500));
+        let took = asked.elapsed();
+        while families.iter().any(|pid| alive(*pid)) {
+            assert!(
+                asked.elapsed() < Duration::from_secs(5),
+                "a helper outlived the app"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        eprintln!(
+            "REPORT exit {w}x{h}: {} processes of {} helpers gone {} ms after the app asked, which waited {} ms",
+            families.len(),
+            two.pids.len(),
+            asked.elapsed().as_millis(),
+            took.as_millis()
+        );
+        assert_eq!(profiles(&dir), 0, "profiles left behind");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same two while every frame of theirs is new, as in a game.
+#[test]
+#[ignore = "a measurement; needs the helper, the engine pack, STELLARR_API_BIN and sqlite3"]
+fn two_pages_that_play_side_by_side_cost_this_much() {
+    let instance = Instance::start();
+    let dir = folder("play");
+    let motion = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine-helper/tests/motion");
+    let install = instance.install(&motion, "motion");
+    let launch = instance.launch(&install);
+    for (size, scale) in [((1280, 760), 1), ((1920, 1080), 1), ((2560, 1440), 2)] {
+        let (w, h) = size;
+        let mut two = Two::new(size, scale, engine(&dir, &instance));
+        for (place, side) in [(CALL, Side::Call), (PERSONAL, Side::Own)] {
+            two.start(place, &install, &launch);
+            let n = two.pids.len();
+            let watch = two.watch.clone();
+            two.until("the motion page", &instance, &launch, |c, runs| {
+                let ready = c.activity.sessions.on(side).unwrap().state(0).is_none();
+                let drawn = runs.last().unwrap().picture.lock().unwrap().width > 0;
+                ready && drawn && watch.said(n, "motion ready")
+            });
+            // A press in the left third repaints the whole page every frame.
+            let area = two.page(side);
+            let left = Rect::new(
+                area.x + area.width as i32 / 6,
+                area.y + area.height as i32 / 2,
+                1,
+                1,
+            );
+            for _ in 0..5 {
+                click(&mut two.c, left);
+                two.rest(Duration::from_secs(1), &instance, &launch);
+                if watch.said(n, "motion full") {
+                    break;
+                }
+            }
+            assert!(
+                watch.said(n, "motion full"),
+                "page {n} did not start moving"
+            );
+            // Every new picture is drawn as the app's loop would, for ten
+            // seconds; a new colour in a page's middle is a new picture.
+            let runs = watch.runs.lock().unwrap().clone();
+            let middle = |run: &Arc<pump::Shared>| {
+                let p = run.picture.lock().unwrap();
+                let i = 4 * ((p.height / 2) * p.width + p.width / 2) as usize;
+                p.rgba.get(i..i + 3).map(|px| [px[0], px[1], px[2]])
+            };
+            let used = |pids: &[u32]| {
+                let all = pids.iter().flat_map(|pid| family(*pid));
+                all.map(|pid| ticks(&pid.to_string())).sum::<u64>()
+            };
+            let mut recorder = Surface::scaled_recorder(w, h, scale as f32, 8192);
+            let (cpu, engines) = (ticks("self"), used(&two.pids));
+            let mut colours: Vec<_> = runs.iter().map(middle).collect();
+            let mut changes = vec![0u32; runs.len()];
+            let (mut paints, mut drawn) = (vec![], 0);
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(10) {
+                for calls in &mut two.calls {
+                    answer(&instance, &launch, calls)
+                }
+                let now = watch.frames.load(Ordering::SeqCst);
+                if now == drawn {
+                    std::thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                drawn = now;
+                let painted = Instant::now();
+                two.c.receive_activity(0);
+                recorder.reset();
+                two.c.draw(&mut recorder);
+                paints.push(painted.elapsed().as_secs_f64() * 1000.0);
+                for (k, run) in runs.iter().enumerate() {
+                    let now = middle(run);
+                    changes[k] += u32::from(std::mem::replace(&mut colours[k], now) != now);
+                }
+            }
+            let seconds = start.elapsed().as_secs_f64();
+            let rate = |ticks: u64| ticks as f64 / seconds;
+            let (paint, paint_95) = spread(paints);
+            let trees = two.trees();
+            let new: Vec<_> = changes.iter().map(|n| f64::from(*n) / seconds).collect();
+            eprintln!(
+                "REPORT play {w}x{h} at {scale}: {n} page(s), engine trees {trees:?} = {} MB, new pictures {new:.1?}/s, engines' CPU {:.0}% and the app's {:.0}% of a core, a scene recorded in {paint:.2} ms, p95 {paint_95:.2} ms, pictures {:?}",
+                trees.iter().sum::<u64>(),
+                rate(used(&two.pids) - engines),
+                rate(ticks("self") - cpu),
+                two.pictures()
+            );
+            assert!(new.iter().all(|n| *n > 5.), "a page stood still: {new:?}");
+        }
+        two.c.stop_activities(Duration::from_millis(1500));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

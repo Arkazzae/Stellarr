@@ -457,8 +457,11 @@ impl ChatScene {
                 self.activity.picker = None;
                 self.join_live_activity();
             }
-            Target::Stop => self.leave_activity(),
-            Target::Show => self.show_activity(),
+            Target::Stop => self.leave_on(Side::Own),
+            Target::Show => {
+                let side = Side::of(&p.place);
+                self.show_activity(side)
+            }
             Target::Card(i) => self.choose_card(i, false),
             Target::Solo(i) => self.choose_card(i, true),
         }
@@ -488,9 +491,9 @@ impl ChatScene {
         } else {
             p.place.clone()
         };
-        let here = self.activity.session.as_ref().filter(|s| s.place == place);
+        let here = self.activity.sessions.at(&place);
         if here.is_some_and(|s| s.handle.install == entry.install) {
-            self.show_activity();
+            self.show_activity(Side::of(&place));
             return;
         }
         if p.change && !solo && here.is_some() {
@@ -499,14 +502,14 @@ impl ChatScene {
         }
         self.launch(place, &entry)
     }
-    /// Bring the running activity back and close the picker.
-    pub(super) fn show_activity(&mut self) {
+    /// Bring the activity on a side back and close the picker.
+    pub(super) fn show_activity(&mut self, side: Side) {
         self.activity.picker = None;
-        let own = self.activity.session.as_ref().filter(|s| !s.voice());
-        if own.is_some_and(|s| s.mode == Mode::Hidden) {
+        let own = self.activity.sessions.on(Side::Own);
+        if side == Side::Own && own.is_some_and(|s| s.mode == Mode::Hidden) {
             self.show_window();
         }
-        if let Some(s) = self.activity.session.as_mut() {
+        if let Some(s) = self.activity.sessions.on_mut(side) {
             s.focused = true;
         }
         self.focus.focused = None;

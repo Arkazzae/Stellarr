@@ -38,6 +38,15 @@ pub(super) fn scene(w: u32, h: u32, setup: Option<Setup>) -> (ChatScene, Arc<Ato
     (c, woken)
 }
 
+/// The profiles of the helpers that run in `dir`.
+pub(super) fn profiles(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir.join("runtime")) else {
+        return 0;
+    };
+    let profile = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().starts_with("profile-");
+    entries.flatten().filter(profile).count()
+}
+
 pub(super) fn page(load: u32) -> Page {
     Page {
         src: "https://chat.test/_stellarr/activities/launch/key/index.html".into(),
@@ -66,7 +75,7 @@ pub(super) fn deliver(c: &mut ChatScene, view: View) {
 /// Your own page, enlarged into the room column.
 pub(super) fn own(c: &mut ChatScene, handle: Handle, page: Page) {
     deliver(c, View::Playing(PERSONAL.into(), handle, playing(page)));
-    c.activity.session.as_mut().unwrap().mode = Mode::Room;
+    c.one_mut().unwrap().mode = Mode::Room;
     c.sync_body();
 }
 
@@ -97,14 +106,19 @@ pub(super) fn content(c: &ChatScene) -> Rect {
 }
 
 pub(super) fn session(c: &ChatScene) -> &Session {
-    c.activity.session.as_ref().unwrap()
+    c.one().unwrap()
 }
 
 /// Draws the scene, and with `STELLARR_ACTIVITY_PPM` set keeps it there.
 pub(super) fn shot(c: &ChatScene, name: &str) -> Surface {
+    shot_at(c, name, 1)
+}
+/// [shot] on a display with `scale` pixels to each of the scene's.
+pub(super) fn shot_at(c: &ChatScene, name: &str, scale: u32) -> Surface {
     let (w, h) = (c.geometry.w, c.geometry.h);
-    let mut s = Surface::new(w, h);
+    let mut s = Surface::scaled(w, h, scale as f32);
     c.draw(&mut s);
+    let (w, h) = (w * scale, h * scale);
     if let Some(dir) = std::env::var_os("STELLARR_ACTIVITY_PPM") {
         let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
         for px in s.pixels().as_chunks::<4>().0 {
@@ -217,12 +231,42 @@ fn a_box_past_the_budget_gets_a_smaller_picture_at_the_same_page_size() {
 }
 
 #[test]
+fn two_pages_share_what_one_frame_may_draw() {
+    // Together within it each is as sharp as alone.
+    assert_eq!(shares([0., 9e9]), [AREA, AREA]);
+    assert_eq!(shares([AREA * 0.4, AREA * 0.5]), [AREA, AREA]);
+    let large = [
+        Rect::new(0, 0, 780, 488),
+        Rect::new(0, 0, 1280, 800),
+        Rect::new(0, 0, 2400, 1500),
+        Rect::new(0, 0, 420, 900),
+    ];
+    for a in large {
+        for b in large {
+            for scale in [1., 1.5, 2.] {
+                let [one, other] = shares([asked(a, scale), asked(b, scale)]);
+                let pixels = |r, share| {
+                    let (w, h, _) = placed_size(r, scale, share);
+                    f64::from(w) * f64::from(h)
+                };
+                let both = pixels(a, one) + pixels(b, other);
+                assert!(both <= AREA, "{a:?} {b:?} at {scale}: {both}");
+                assert!(one >= AREA / 2. && other >= AREA / 2.);
+            }
+        }
+    }
+    // A small window beside a large stage leaves it most of the pixels.
+    let [small, stage] = shares([AREA * 0.2, AREA]);
+    assert_eq!((small, stage), (AREA / 2., AREA * 0.75));
+}
+
+#[test]
 fn a_placed_page_lands_one_to_one_on_the_display_pixels() {
     for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
         for (x, width) in [(0, 800), (1, 801), (3, 333), (7, 641), (290, 990)] {
             let area = Rect::new(x, x / 2 + 1, width, 451);
             let device = stellarr_ui::paint::device_rect(area, scale);
-            let (w, h, k) = placed_size(area, scale);
+            let (w, h, k) = placed_size(area, scale, AREA);
             assert_eq!((w, h), (device.width, device.height), "{area:?} at {scale}");
             // The page's own box stays what the app gave it.
             assert!(
@@ -234,8 +278,8 @@ fn a_placed_page_lands_one_to_one_on_the_display_pixels() {
     }
     // Past the budget the picture is the smaller one.
     let area = Rect::new(5, 0, 1920, 1080);
-    assert_eq!(placed_size(area, 2.0), picture_size(1920, 1080, 2.0));
-    assert_eq!(placed_size(Rect::new(0, 0, 0, 0), 1.5), (1, 1, 1.0));
+    assert_eq!(placed_size(area, 2.0, AREA), picture_size(1920, 1080, 2.0));
+    assert_eq!(placed_size(Rect::new(0, 0, 0, 0), 1.5, AREA), (1, 1, 1.0));
 }
 
 #[test]
@@ -827,7 +871,7 @@ fn a_hidden_page_keeps_its_picture_and_wakes_the_app_only_to_load() {
     let (handle, _rx, _calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
     own(&mut c, handle, page(0));
     assert_eq!(c.activity_mode(), None);
-    c.activity.session.as_mut().unwrap().body.volume(0.0);
+    c.one_mut().unwrap().body.volume(0.0);
     let watch = setup(&c).watch.clone();
     let start = Instant::now();
     let ready = |c: &ChatScene| {
@@ -892,6 +936,149 @@ fn a_crashed_page_offers_a_reload_that_brings_it_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// In a call with your own page running, and the call's started after it,
+/// which the stand-in runs as `second`.
+fn two(dir: &Path, second: Fake, [mine, theirs]: [Handle; 2]) -> ChatScene {
+    let patience = Duration::from_secs(2);
+    let (mut c, _) = scene(1280, 760, Some(Setup::fake(Fake::Normal, dir, patience)));
+    in_call(&mut c);
+    let mine = View::Playing(PERSONAL.into(), mine, playing(page(0)));
+    deliver(&mut c, mine);
+    c.sync_body();
+    until(&mut c, "your own page", |c| runs(c, Side::Own));
+    *setup(&c).fake.as_ref().unwrap().lock().unwrap() = second;
+    let theirs = View::Playing(CALL.into(), theirs.seated(), playing(page(0)));
+    deliver(&mut c, theirs);
+    c.sync_body();
+    c
+}
+
+/// The page on a side is there and nothing failed.
+fn runs(c: &ChatScene, side: Side) -> bool {
+    let s = c.activity.sessions.on(side);
+    s.is_some_and(|s| s.state(c.activity.clock).is_none())
+}
+
+/// The page of a start still does what it is told.
+fn answers(c: &mut ChatScene, start: usize) {
+    let watch = setup(c).watch.clone();
+    let run = watch.runs.lock().unwrap()[start - 1].clone();
+    let text = "ping".into();
+    let _ = run.tx.send(pump::Msg::Send(ToHelper::Commit { text }));
+    until(c, "an answer", |_| watch.said(start, "commit ping"));
+}
+
+#[test]
+fn a_page_that_fails_beside_another_is_reloaded_alone() {
+    let failed = |c: &ChatScene, side| {
+        let s = c.activity.sessions.on(side).unwrap();
+        matches!(s.state(c.activity.clock), Some(Err(_)))
+    };
+    // One that never starts, and one that goes away right after.
+    for second in [Fake::Silent, Fake::Crash] {
+        let dir = folder(&format!("beside-{second:?}"));
+        let (mine, mut own, _own_calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+        let (theirs, mut call, _calls) = Handle::page_fixture("room-2", PAGE, "Orbita");
+        let mut c = two(&dir, second, [mine, theirs.seated()]);
+        until(&mut c, "the failure", |c| failed(c, Side::Call));
+        assert!(runs(&c, Side::Own));
+        answers(&mut c, 1);
+        shot(&c, &format!("beside-{second:?}").to_lowercase());
+        *setup(&c).fake.as_ref().unwrap().lock().unwrap() = Fake::Normal;
+        c.fire_on(Side::Call, window::Target::Retry);
+        assert!(matches!(call.try_recv(), Ok(Input::Reload)));
+        deliver(&mut c, View::Update("room-2".into(), playing(page(1))));
+        until(&mut c, "the call's page", |c| runs(c, Side::Call));
+        // Your own ran all the while, and goes the same way without the
+        // call's noticing.
+        assert!(own.try_recv().is_err());
+        let started = setup(&c).watch.runs.lock().unwrap().clone();
+        assert_eq!(started.len(), 3);
+        let first = &started[0];
+        let _ = first.tx.send(pump::Msg::Send(ToHelper::Close));
+        until(&mut c, "your own to fail", |c| failed(c, Side::Own));
+        assert!(runs(&c, Side::Call));
+        answers(&mut c, 3);
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_page_out_of_sight_leaves_the_other_the_whole_frame() {
+    let dir = folder("sight");
+    let (mine, _own, _own_calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    let (theirs, _call, _calls) = Handle::page_fixture("room-2", PAGE, "Orbita");
+    let mut c = two(&dir, Fake::Normal, [mine, theirs.seated()]);
+    c.resize(1920, 1080);
+    c.rescale(2.);
+    c.stage_visibility(false, 2.);
+    // The pixels of both pictures, none before a page has started, and how
+    // many your own has without the other.
+    let both = |c: &ChatScene| {
+        let runs = setup(c).watch.runs.lock().unwrap().clone();
+        let pixels = |run: &Arc<Shared>| {
+            let p = run.picture.lock().unwrap();
+            f64::from(p.width) * f64::from(p.height)
+        };
+        [0, 1].map(|i| runs.get(i).map_or(0., pixels))
+    };
+    let alone = |c: &ChatScene| {
+        let area = c.parts_on(Side::Own).unwrap().page();
+        let (w, h, _) = placed_size(area, 2., AREA);
+        f64::from(w) * f64::from(h)
+    };
+    let drawn = |c: &ChatScene| {
+        let call = c.activity.sessions.on(Side::Call).unwrap();
+        call.placed.unwrap().2
+    };
+    let place = |c: &mut ChatScene, frame: Rect| {
+        c.activity.sessions.on_mut(Side::Own).unwrap().frame = frame;
+        c.sync_body();
+    };
+    // Large enough to ask for more than half of a frame, beside a stage that
+    // asks for all of one.
+    let half = Rect::new(900, 120, 900, 640);
+    place(&mut c, half);
+    until(&mut c, "a part for each", |c| {
+        let [own, call] = both(c);
+        call > AREA / 4. && own + call <= AREA && own < alone(c)
+    });
+    assert!(drawn(&c));
+    // Over all of the stage's page, and in full screen.
+    let whole = c.window_area();
+    place(&mut c, whole);
+    assert!(!drawn(&c));
+    until(&mut c, "all of it", |c| both(c)[0] == alone(c));
+    place(&mut c, half);
+    until(&mut c, "a part again", |c| {
+        both(c).iter().sum::<f64>() <= AREA
+    });
+    assert!(drawn(&c));
+    c.fire_on(Side::Own, window::Target::Full);
+    c.sync_body();
+    assert!(!drawn(&c));
+    until(&mut c, "the whole screen", |c| both(c)[0] == alone(c));
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn both_pages_close_with_the_app_in_the_time_of_one() {
+    let dir = folder("both-close");
+    let (mine, _own, _own_calls) = Handle::page_fixture("room-1", PAGE, "Tablica");
+    let (theirs, _call, _calls) = Handle::page_fixture("room-2", PAGE, "Orbita");
+    let mut c = two(&dir, Fake::Normal, [mine, theirs.seated()]);
+    until(&mut c, "the call's page", |c| runs(c, Side::Call));
+    let watch = setup(&c).watch.clone();
+    c.stop_activities(WAIT);
+    // Neither has only what the other left of the time, and both are gone.
+    assert_eq!(*watch.stops.lock().unwrap(), [WAIT, WAIT]);
+    assert_eq!(profiles(&dir), 0);
+    drop(c);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_scene_gone_with_a_panic_gives_its_page_little_time_to_close() {
     for panicking in [false, true] {
@@ -946,7 +1133,7 @@ fn a_helper_that_never_says_hello_fails_within_its_patience() {
     assert!(matches!(session(&c).state(0), Some(Err(_))));
     assert!(target(&c, window::Target::Retry).is_some());
     let area = content(&c);
-    let s = c.activity.session.as_mut().unwrap();
+    let s = c.one_mut().unwrap();
     assert_eq!(s.body.tab(area, false), Tab::Left);
     drop(c);
     let _ = std::fs::remove_dir_all(&dir);

@@ -266,13 +266,11 @@ impl Run {
     pub(super) fn show(&self, shown: bool) {
         self.shared.shown.store(shown, Ordering::Relaxed);
     }
-    /// Closes the helper and waits for it to be gone and its profile
-    /// removed, up to `patience` and a little more.
-    pub(super) fn stop(self, patience: Duration) {
+    /// Closes the helper within `patience`. What it gives back hears once the
+    /// helper is gone and its profile removed.
+    pub(super) fn stop(mut self, patience: Duration) -> Receiver<()> {
         let _ = self.tx.send(Msg::Stop(patience));
-        let _ = self
-            .done
-            .recv_timeout(patience + Duration::from_millis(500));
+        std::mem::replace(&mut self.done, channel().1)
     }
 }
 
@@ -478,8 +476,11 @@ impl Pump {
             FromHelper::Closed if !self.stopping => self.shared.fail(Failure::Stopped),
             #[cfg(test)]
             FromHelper::Console { text, .. } => {
-                let start = self.setup.watch.starts.load(Ordering::Relaxed);
-                self.setup.watch.console.lock().unwrap().push((start, text));
+                let watch = &self.setup.watch;
+                let runs = watch.runs.lock().unwrap();
+                let at = runs.iter().position(|r| Arc::ptr_eq(r, &self.shared));
+                let start = at.map_or(0, |at| at + 1);
+                watch.console.lock().unwrap().push((start, text));
             }
             FromHelper::AudioStart { rate, .. } => {
                 let tap = self.tap();
