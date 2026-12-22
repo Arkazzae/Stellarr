@@ -1,4 +1,4 @@
-mod reseat;
+pub(super) mod reseat;
 use super::*;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -822,8 +822,6 @@ fn direct_calls_have_a_temporary_seat_and_wait_for_plain_peer() {
     for encrypted in [false, true] {
         d.receive(&json!({"name":"VoiceSignal","data":{"fromUserId":"b","kind":"state","protocolVersion":1,"payload":json!({"encrypted":encrypted}).to_string()}})).unwrap();
         assert_eq!(d.ready(), !encrypted);
-        // An encrypting peer waits, and the call goes on.
-        assert_eq!(d.disagrees(), encrypted);
         assert_eq!(d.peer_encrypts(), encrypted);
         assert!(!d.mismatch());
     }
@@ -842,7 +840,7 @@ fn encrypted_seat_requires_exact_participants_and_stable_mids() {
     d.receive(&state(true)).unwrap();
     assert!(d.ready() && !d.mismatch() && d.playback(&tracks, None).contains_key("1"));
     d.receive(&state(false)).unwrap();
-    assert!(!d.ready() && d.disagrees() && d.playback(&tracks, None).is_empty());
+    assert!(!d.ready() && d.playback(&tracks, None).is_empty());
     // Only someone other than the person called is a mismatch.
     assert!(!d.mismatch());
     let mut other = state(true);

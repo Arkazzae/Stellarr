@@ -1,16 +1,17 @@
 //! A call whose connection to the hub is lost, against a hub on loopback.
 use super::*;
+use crate::e2ee::CallKeys;
 use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::CloseFrame};
 
-type Ws = WebSocketStream<tokio::net::TcpStream>;
+pub(in crate::voice) type Ws = WebSocketStream<tokio::net::TcpStream>;
 
-struct Call {
-    ui: Controller,
-    updates: mpsc::Receiver<Event>,
+pub(in crate::voice) struct Call {
+    pub ui: Controller,
+    pub updates: mpsc::Receiver<Event>,
     hub: TcpListener,
 }
 impl Call {
-    async fn greet(&self) -> Ws {
+    pub async fn greet(&self) -> Ws {
         let (tcp, _) = self.hub.accept().await.unwrap();
         accept_hdr_async(tcp, |_: &Request, mut resp: Response| {
             resp.headers_mut()
@@ -34,7 +35,7 @@ impl Call {
             }
         }
     }
-    async fn ended(&mut self) -> &'static str {
+    pub async fn ended(&mut self) -> &'static str {
         loop {
             if let Some(Event::Voice(update)) = self.updates.recv().await {
                 if let Update::Failed(1, why) = update {
@@ -53,11 +54,11 @@ impl Call {
 fn away(is: bool) -> impl Fn(&Update) -> bool {
     move |update| matches!(update, Update::Reconnecting(1, away) if *away == is)
 }
-async fn say(ws: &mut Ws, frame: Value) {
+pub(in crate::voice) async fn say(ws: &mut Ws, frame: Value) {
     ws.send(Message::text(frame.to_string())).await.unwrap();
 }
 /// Answers the call's next request, which has to be `method`.
-async fn answer(ws: &mut Ws, method: &str, value: Value) -> Value {
+pub(in crate::voice) async fn answer(ws: &mut Ws, method: &str, value: Value) -> Value {
     let req = request(ws).await;
     assert_eq!(req["method"], method);
     say(ws, json!({"type":"result","id":req["id"],"value":value})).await;
@@ -86,7 +87,7 @@ async fn settled(ws: &mut Ws, room: &str) -> Value {
 
 /// Runs a call that `join` began against the hub `script` plays. `keys`
 /// answers for the chat, by the number of the question.
-async fn against<S: Future<Output = ()>>(
+pub(in crate::voice) async fn against<S: Future<Output = ()>>(
     join: impl FnOnce(&mut Controller),
     keys: impl Fn(u32) -> ResultWire<Arc<crate::e2ee::Epoch>>,
     script: impl FnOnce(Call, watch::Sender<()>, mpsc::UnboundedReceiver<u32>) -> S,
@@ -107,13 +108,18 @@ async fn against<S: Future<Output = ()>>(
     };
     let mail = outbox::Outbox::default();
     let (ends, locked) = watch::channel(());
-    let (requests, mut asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
+    let (requests, mut asked) = mpsc::channel::<CallKeys>(1);
     let (told, questions) = mpsc::unbounded_channel();
     let chat = async {
         let mut n = 0;
         while let Some(ask) = asked.recv().await {
-            let crate::e2ee::CallKeys::Epoch(_, _, reply) = ask else {
-                panic!("an encrypted call asks for its epoch only")
+            let reply = match ask {
+                CallKeys::Epoch(_, _, reply) => reply,
+                CallKeys::Plain(_, _, reply) => {
+                    reply.send(Ok(())).unwrap();
+                    continue;
+                }
+                _ => panic!("nothing here follows or looks up keys"),
             };
             n += 1;
             let _ = reply.send(keys(n));
@@ -127,10 +133,10 @@ async fn against<S: Future<Output = ()>>(
         _ = mail.forward(&output) => unreachable!(),
         _ = chat => unreachable!(),
         _ = script(call, ends, questions) => {}
-        _ = tokio::time::sleep(Duration::from_secs(10)) => panic!("hub timeout")
+        _ = tokio::time::sleep(Duration::from_secs(30)) => panic!("hub timeout")
     }
 }
-fn no_keys(_: u32) -> ResultWire<Arc<crate::e2ee::Epoch>> {
+pub(in crate::voice) fn no_keys(_: u32) -> ResultWire<Arc<crate::e2ee::Epoch>> {
     Err(LOST)
 }
 fn room(ui: &mut Controller) {

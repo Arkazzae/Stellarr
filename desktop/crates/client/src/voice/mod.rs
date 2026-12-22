@@ -1081,9 +1081,6 @@ struct Link {
     // A plain call's conversation was switched on, or the other side
     // encrypts: the call asks for an epoch to follow them with.
     follow: bool,
-    // The other side agreed on how the call is protected at least once, so
-    // a later disagreement waits rather than ends it.
-    agreed: bool,
     ws: Hub,
     /// How the call stands with the hub, and what just became of that.
     line: reseat::Line,
@@ -1172,20 +1169,15 @@ impl Link {
                             return Err(MOVED);
                         }
                         if v["data"]["channelId"] == self.channel {
-                            let paired = self.directory.paired();
-                            let ready = self.directory.ready();
                             self.directory.receive(&v)?;
-                            // The other side encrypting or not ends nothing,
-                            // as on the web: their media waits until both
-                            // agree, and a plain call follows one that
-                            // encrypts (webrtc.ts 880–884).
+                            // As on the web, the other side leaving ends
+                            // nothing, however long they stay away, and
+                            // neither does whether they encrypt: the media
+                            // waits until they are here and both agree, and a
+                            // plain call follows one that encrypts
+                            // (webrtc.ts 851–853, 880–884).
                             if self.direct
-                                && (name == Some("DirectCallDeclined")
-                                    || paired && !self.directory.paired()
-                                    || ready
-                                        && !self.directory.ready()
-                                        && !self.directory.disagrees()
-                                    || self.directory.mismatch())
+                                && (name == Some("DirectCallDeclined") || self.directory.mismatch())
                             {
                                 return Err(LOST);
                             }
@@ -1379,7 +1371,6 @@ async fn join(
             epochs: Vec::new(),
             rekey: false,
             follow: false,
-            agreed: false,
             ws: socket::open(api).await?,
             line: Default::default(),
             turn: None,

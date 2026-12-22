@@ -681,6 +681,14 @@ impl ChatScene {
         | View::Sync(list)
         | View::Invited(_, _, list) = &mut view
         {
+            // As on the web (FriendsProvider.tsx 198–205): a private call ends
+            // once its conversation is gone, as after a block, whatever is
+            // open here. Someone who only left the call does not end it.
+            if let Some(v) = self.voice.as_mut()
+                && (v.direct()).is_some_and(|id| list.conversations.iter().all(|c| c.id != id))
+            {
+                v.select(None);
+            }
             // The keys at hand open one conversation at a time. What was read
             // before stays readable until the keys go.
             for c in &mut list.conversations {
@@ -762,13 +770,6 @@ impl ChatScene {
                     // waits for it to come back. Never reinterpret private
                     // input as a username or another DM.
                     stellarr_ui::text::clear_cache();
-                    if let Some(v) = self
-                        .voice
-                        .as_mut()
-                        .filter(|v| v.direct() == Some(current.id.as_str()))
-                    {
-                        v.select(None)
-                    }
                     p.park_dm_draft();
                     drop(Secret::new(std::mem::take(&mut p.field).body));
                     self.images.gallery = None;
@@ -3113,6 +3114,33 @@ mod tests {
         scene.social_result(View::Sync(State::default()));
         assert!(scene.social.field.body.is_empty());
         assert!(scene.social.current().is_none());
+    }
+    #[test]
+    fn a_private_call_ends_with_its_conversation_whatever_is_open() {
+        // As after a block, by either side: the server says no more of it.
+        let without = || State {
+            conversations: vec![],
+            ..friends()
+        };
+        for (open, last) in [
+            (false, View::Sync(without())),
+            (true, View::Sync(without())),
+            (true, View::List(without())),
+        ] {
+            let mut scene = chat();
+            if open {
+                scene.open_social();
+                scene.social_result(View::List(friends()));
+            }
+            let mut voice = stellarr_client::voice::fixture();
+            voice.call("dm", "Maja", "maja", false);
+            scene.voice = Some(voice);
+            let direct = |scene: &ChatScene| scene.voice.as_ref().unwrap().direct().is_some();
+            scene.social_result(View::Sync(friends()));
+            assert!(direct(&scene));
+            scene.social_result(last);
+            assert!(!direct(&scene));
+        }
     }
     #[test]
     fn keyboard_and_pointer_reach_last_recent_contact_on_small_window() {

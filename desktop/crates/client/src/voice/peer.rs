@@ -645,6 +645,8 @@ pub(super) async fn run(
     // The call is up once its first session was; each session's own
     // connection may be down meanwhile, while its replacement is made.
     let mut session_up = false;
+    // Whether the other person of a private call was there to send to.
+    let mut was_heard = false;
     let mut link_due = start;
     let mut lost = false;
     let mut replacements = renewal::Renewal::new(renewal::PAUSE);
@@ -886,10 +888,7 @@ pub(super) async fn run(
                     {
                         sounds.play(sound)
                     }
-                    // No microphone while a private call still rings.
-                    let ringing = target.direct && !link.directory.ready();
-                    let closed = ringing || !talk::Talk::microphone(&current);
-                    devices.update(closed, deaf, sounds.active())?;
+                    devices.update(!talk::Talk::microphone(&current), deaf, sounds.active())?;
                     report(&mut devices, out, target.generation).await;
                     // A replacement's receivers start from a whole picture.
                     if active {
@@ -1109,7 +1108,7 @@ pub(super) async fn run(
                     if *n>sounds_seen{sounds_seen= *n;sounds.play(*sound);}
                 }
                 if active {
-                    devices.update(!talk::Talk::microphone(&current) || (target.direct && !link.directory.ready()),deaf,sounds.active())?;
+                    devices.update(!talk::Talk::microphone(&current),deaf,sounds.active())?;
                     report(&mut devices,out,target.generation).await;
                 }
                 if deaf{peer.mixer.clear()}
@@ -1189,8 +1188,7 @@ pub(super) async fn run(
                 // Once its speaker is open, the call plays what the taps
                 // hold in its own mix; until then the shared speaker does.
                 if devices.speaker().is_some(){sounds.take_taps();}
-                let ringing=target.direct && !link.directory.ready();
-                if (!deaf && !ringing) || sounds.active() {
+                if !deaf || sounds.active() {
                     let now=Instant::now();
                     let tracks=&peer.tracks;
                     let opening=devices.speaker_opening();
@@ -1252,7 +1250,17 @@ pub(super) async fn run(
                 // too while it holds the device.
                 let mirrored=shown.tick(&current.routes);
                 if ice_lost.is_some_and(|at|at.elapsed()>=ICE_GRACE){lost=true;continue}
-                let carries=session_up && ice_lost.is_none() && (!target.direct || link.directory.ready());
+                // In a private call nothing of yours goes out while the other
+                // person is away, or has yet to say whether they encrypt as
+                // this side does. The devices stay open, as on the web, and
+                // whoever comes back starts from a whole picture.
+                let heard=!target.direct || link.directory.ready();
+                if heard && !was_heard{
+                    for capture in captures.iter_mut().flatten(){capture.request_keyframe(None);}
+                }
+                was_heard=heard;
+                let session_up=session_up && heard;
+                let carries=session_up && ice_lost.is_none();
                 let voices=peer.tracks.iter().filter(|(_,(user,stream))|link.directory.voice(user,stream));
                 if let Some(missing)=arrivals.look(Instant::now(),carries,voices.map(|(mid,(user,_))|(mid.as_str(),user.as_str()))){
                     out.emit(Event::Voice(Update::Unheard(target.generation,missing))).await;
@@ -1260,18 +1268,6 @@ pub(super) async fn run(
                 // A call whose first session never comes up ends; the
                 // sessions that replace one have a time of their own.
                 if !active && !link.away() && !replacements.renewing() && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
-                if target.direct && !link.directory.ready() {
-                    // Only a call the other side never agreed on ends: one
-                    // that encrypts while the other does not goes on.
-                    if !link.agreed && start.elapsed()>Duration::from_secs(60) { return Err(LOST) }
-                    // While it rings, your own sounds still play as you make them.
-                    if active && sounds.active() {
-                        devices.update(true,deaf,true)?;
-                        report(&mut devices,out,target.generation).await;
-                    }
-                    continue;
-                }
-                link.agreed=true;
                 if active{
                     if let Some(sound)=chimes.tick(Instant::now(),current.board.arrivals){sounds.play(sound)}
                     devices.update(!talk::Talk::microphone(&current),deaf,sounds.active())?;
@@ -1280,8 +1276,8 @@ pub(super) async fn run(
                     // between presses; the key holds the gate.
                     let now=Instant::now();
                     if talk::Talk::microphone(&current) && !deaf && let Some(frames)=devices.microphone(){
-                        // Between sessions the voice goes nowhere, and its
-                        // clock goes on for the next.
+                        // Between sessions, and with nobody to hear it, the
+                        // voice goes nowhere, and its clock goes on.
                         let spoken=peer.mixer.encode(frames,talk.hold(&current,now),now);
                         if let Some(meter)=current.meter.as_ref().filter(|_| !spoken.is_empty()){meter.hear(peer.mixer.level())}
                         for spoken in spoken{if session_up{peer.speak(spoken)?;}}
@@ -1344,7 +1340,7 @@ pub(super) async fn run(
                                 for packet in capture.packets(){
                                     if permit.revoked(){break}
                                     if i==0{shown.packet(&packet)}
-                                    // Between sessions the pictures go nowhere.
+                                    // Here the pictures go nowhere either.
                                     if !session_up{continue}
                                     let captured=clock+Duration::from_micros(packet.at_us);
                                     if peer.video(kind,packet,captured).is_err(){failed=true;break}
@@ -1384,7 +1380,7 @@ pub(super) async fn run(
                     let plans=[Source::Camera,Source::Screen].map(|kind|video::Plan::new(kind,&current.routes,peer.crypto.is_some(),peer.simulcast));
                     let permits=[&current.capture,&current.sharing];
                     let sending=[0,1].map(|i|{
-                        captures[i].as_ref()?;
+                        captures[i].as_ref().filter(|_|heard)?;
                         Some(video::allocator::Sending{id:Arc::as_ptr(permits[i].as_ref()?) as usize,plan:&plans[i]})
                     });
                     for change in peer.share_uplink(now,sending){
@@ -2262,6 +2258,8 @@ mod tests {
 mod browser;
 #[cfg(test)]
 mod handed;
+#[cfg(test)]
+mod lone;
 #[cfg(test)]
 mod sealed;
 #[cfg(test)]
