@@ -250,13 +250,6 @@ impl Login {
             tr!("Dalej", "Continue", "Weiter"),
             tr!("Łączenie…", "Connecting…", "Verbindung wird hergestellt…"),
         );
-        p.space(24);
-        p.foot();
-        p.said(tr!(
-            "Chcesz się najpierw rozejrzeć? Demo działa bez konta i bez sieci.",
-            "Want to look around first? The demo needs no account and no network.",
-            "Möchten Sie sich erst umsehen? Die Demo braucht kein Konto und kein Netz."
-        ));
     }
 
     fn sign_in(&self, p: &mut Pen) {

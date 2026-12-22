@@ -321,14 +321,6 @@ impl ChatScene {
     }
     /// The second line of the row, and whether it says that nobody hears you.
     fn account_state(&self) -> (&str, bool) {
-        if self.live.is_none() {
-            let demo = tr!(
-                "Demo · Esc: wróć",
-                "Demo · Esc to return",
-                "Demo · Esc zurück"
-            );
-            return (demo, false);
-        }
         if self.voice.as_ref().is_some_and(|v| v.connected && v.muted) {
             return (web!("shell.micOff"), true);
         }

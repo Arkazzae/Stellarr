@@ -49,7 +49,7 @@ enum Mode {
     Interactive,
     Smoke,
     Benchmark,
-    /// The demo left alone, drawing on demand as an interactive session
+    /// The sample chat left alone, drawing on demand as an interactive session
     /// does, while [Probe] counts what it costs.
     Idle,
 }
@@ -620,12 +620,13 @@ fn others(did: Advance, role: Role) -> [bool; 2] {
 
 fn smoke_input(scene: &mut Session, frames: usize, w: u32, h: u32, now: u64) -> Result<()> {
     use stellarr_demo::Key;
+    if frames == 1 {
+        scene.open_sample();
+    }
     let mut send = |event| scene.event(event, now);
     match frames {
         0 => {}
         1 => {
-            send(Event::Tab { reverse: true });
-            send(Event::Key(Key::Enter));
             send(Event::Scroll(-117));
         }
         2 => {
@@ -716,12 +717,12 @@ impl State {
             wake.clone(),
             None,
         )?;
-        let demo = matches!(mode, Mode::Benchmark | Mode::Idle);
+        let sample = matches!(mode, Mode::Benchmark | Mode::Idle);
         // A person's session eases a wheel's scroll; the scripted runs keep
         // theirs at once, so their frames stay the same.
         stellarr_demo::smooth_scrolling(mode == Mode::Interactive);
-        let mut scene = Session::new(wake.clone(), demo, mode == Mode::Smoke);
-        let stage_bench = demo && stage_bench::setup(&mut scene);
+        let mut scene = Session::new(wake.clone(), sample, mode == Mode::Smoke);
+        let stage_bench = sample && stage_bench::setup(&mut scene);
         let mut state = Self {
             main,
             popout: None,

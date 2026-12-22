@@ -1195,24 +1195,6 @@ impl ChatScene {
             .clamp(0, i64::from(max.max(0))) as i32;
         true
     }
-    pub fn dismissible(&self) -> bool {
-        self.shell.card.is_some()
-            || self.shell.menu.is_some()
-            || self.account_open()
-            || self.suggesting()
-            || self.commanding()
-            || self.panel.open
-            || self.emoji.is_open()
-            || self.shell.code_list.is_open()
-            || self.shell.format
-            || self.appearance.open
-            || self.sheet.open
-            || self.tools.is_open()
-            || self.shell.drawer
-            || self.overlay()
-            || self.shell.search
-            || self.room().mode.is_some()
-    }
     pub(super) fn dismiss(&mut self) {
         if self.sheet.open {
             return self.sheet_close_requested();

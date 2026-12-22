@@ -523,7 +523,8 @@ impl Session {
         }
     }
 
-    pub fn new(wake: EventLoopProxy<crate::Wake>, demo: bool, smoke: bool) -> Self {
+    /// `sample` starts in the sample chat, for the runs without a server.
+    pub fn new(wake: EventLoopProxy<crate::Wake>, sample: bool, smoke: bool) -> Self {
         let (w, h) = (1280, 800);
         let mut session = Self {
             w,
@@ -533,14 +534,14 @@ impl Session {
             coarse: false,
             theme: DeviceTheme::new(last_theme()),
             wake,
-            login: (!demo).then(|| {
+            login: (!sample).then(|| {
                 if smoke {
                     Login::new(w, h, String::new())
                 } else {
                     Self::form(w, h)
                 }
             }),
-            chat: demo.then(|| ChatScene::new(w, h, 10_000)),
+            chat: None,
             client: None,
             ids: Vec::new(),
             attempts: Vec::new(),
@@ -563,8 +564,17 @@ impl Session {
             bench: Default::default(),
             drafts: Mirror::default(),
         };
+        if sample {
+            session.open_sample();
+        }
         session.start_form();
         session
+    }
+    /// Puts the sample chat in the window. Only the scripted runs call it:
+    /// a person has no way to it.
+    pub fn open_sample(&mut self) {
+        self.login = None;
+        self.chat = Some(ChatScene::new(self.w, self.h, 10_000));
     }
     /// Signs in with the session kept for the address given by STELLARR_URL,
     /// or else the instance last signed in to, or asks it what it offers, as
@@ -915,10 +925,6 @@ impl Session {
                     }
                 }
                 Some(LoginAction::Language(locale)) => stellarr_client::language::remember(locale),
-                Some(LoginAction::Demo) => {
-                    self.login = None;
-                    self.chat = Some(ChatScene::new(self.w, self.h, 10_000));
-                }
                 Some(LoginAction::Trust(refusal)) => match trust::trust(&refusal) {
                     Ok(()) => {
                         let before = refusal.pinned.as_ref().map_or("none".into(), trust::colon);
@@ -944,15 +950,6 @@ impl Session {
         if let Some(login) = &mut self.login {
             let action = login.event(event);
             self.login_action(action);
-            return true;
-        }
-        if self.client.is_none()
-            && !self.chat.as_ref().is_some_and(ChatScene::dismissible)
-            && matches!(event, Event::Key(stellarr_demo::Key::Escape))
-        {
-            self.chat = None;
-            self.login = Some(Self::form(self.w, self.h));
-            self.start_form();
             return true;
         }
         let Some(chat) = &mut self.chat else {

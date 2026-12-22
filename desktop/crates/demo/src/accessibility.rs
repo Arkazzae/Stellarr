@@ -1519,6 +1519,15 @@ mod tests {
     }
 
     #[test]
+    fn the_first_page_ends_with_the_language() {
+        let login = Login::new(420, 680, String::new());
+        let tree = Snapshot::new(1., Some(&login), None);
+        let last = &tree.items.last().unwrap().node;
+        assert_eq!(last.role(), Role::Button);
+        assert_eq!(last.label(), Some(crate::language::current().name()));
+    }
+
+    #[test]
     fn new_codes_are_a_list_and_their_box_a_toggle() {
         let mut login = Login::new(320, 640, String::new());
         login.enrollment(stellarr_client::Enrollment::Save(vec![

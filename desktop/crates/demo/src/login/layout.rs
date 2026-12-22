@@ -106,18 +106,13 @@ impl Login {
             Page::Challenge | Page::Enroll | Page::Key | Page::Codes | Page::Founded
         )
     }
-    /// The language, and the instance with a link to change it, or the demo
-    /// where there is none yet.
+    /// The language, and the instance with a link to change it.
     fn bar(&self, p: &mut Pen) {
         let host = pages::host(&self.origin);
         let end = match self.page {
-            Page::Instance => (
-                "",
-                Id::Demo,
-                tr!("Otwórz demo", "Open the demo", "Demo öffnen"),
-            ),
-            // That page has a way of its own to another address.
-            Page::Certificate => ("", Id::Change, ""),
+            // The first asks for the address, and the second has a way of its
+            // own to another one.
+            Page::Instance | Page::Certificate => ("", Id::Change, ""),
             _ => (host, Id::Change, tr!("Zmień", "Change", "Ändern")),
         };
         p.bar(language::current().name(), end);

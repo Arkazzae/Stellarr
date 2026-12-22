@@ -406,14 +406,6 @@ impl ChatScene {
         let e = &self.appearance.encryption;
         let (detail, list) = match &e.status {
             Some(s) => recovery(s),
-            None if self.live.is_none() => (
-                tr!(
-                    "Szyfrowanie jest dostępne po połączeniu z serwerem.",
-                    "Encryption is available once connected to the server.",
-                    "Verschlüsselung ist nach der Verbindung mit dem Server verfügbar."
-                ),
-                vec![],
-            ),
             // Which of the sentences is true is not known yet.
             None if e.running.is_some() || e.wanted => ("", vec![]),
             None => (

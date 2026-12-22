@@ -413,7 +413,7 @@ fn desktop_drawer_search_and_independent_rail_scroll() {
     press(&mut scene, Next);
     assert_eq!(scene.shell.found, Some(59));
     scene.event(Event::Key(Key::Escape), 0);
-    assert!(!scene.dismissible());
+    assert!(!scene.shell.search);
 }
 #[test]
 fn local_actions_round_trip_and_keep_draft() {

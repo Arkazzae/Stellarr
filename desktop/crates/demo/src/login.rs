@@ -46,7 +46,6 @@ const RESEND: Duration = Duration::from_secs(60);
 
 pub enum LoginAction {
     Enroll(Enroll),
-    Demo,
     /// An address for the system browser: an account made through a
     /// provider, which the web client finishes.
     Open(String),
@@ -109,7 +108,6 @@ pub(super) enum Id {
     #[default]
     Submit,
     Language,
-    Demo,
     Change,
     Forgot,
     Passkey,
@@ -1284,7 +1282,6 @@ impl Login {
                 self.notice.clear();
                 Some(LoginAction::Language(locale))
             }
-            Id::Demo => Some(LoginAction::Demo),
             // A password does not come out on a shared screen.
             Id::Show if self.shared() => None,
             Id::Show => {

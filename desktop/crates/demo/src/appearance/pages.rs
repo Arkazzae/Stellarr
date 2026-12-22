@@ -48,7 +48,7 @@ impl Page {
             web!("settings.group.app")
         }
     }
-    /// Demo has no account, so only the panes that work offline remain.
+    /// Without an account only the panes that work offline remain.
     pub fn offline(self) -> bool {
         matches!(self, Self::Appearance | Self::Language)
     }

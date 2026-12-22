@@ -587,23 +587,20 @@ fn language_picker_keeps_credentials_and_changes_labels_at_minimum_size() {
         ));
         assert_eq!(submit(&login), label);
         assert_eq!(login.value(Field::Origin), "https://example.test");
-        let (language, demo) = (
-            login.rect(Id::Language).unwrap(),
-            login.rect(Id::Demo).unwrap(),
-        );
-        assert!(language.intersection(demo).is_none());
     }
 }
 
 #[test]
-fn keyboard_demo_and_password_visibility() {
+fn keyboard_first_page_and_password_visibility() {
     let mut login = Login::new(420, 680, String::new());
-    assert_eq!(ids(&login).last(), Some(&Id::Demo));
+    // The first page is the address, its button and the language, and Tab
+    // goes round them.
+    assert_eq!(
+        ids(&login),
+        [Id::Field(Field::Origin), Id::Submit, Id::Language]
+    );
     login.event(Event::Tab { reverse: true });
-    assert!(matches!(
-        login.event(Event::Key(Key::Enter)),
-        Some(LoginAction::Demo)
-    ));
+    assert_eq!(login.focus.focused, Some(Id::Language));
     login.event(Event::Tab { reverse: false });
     login.event(Event::Text("https://example.test".into()));
     login.event(Event::Key(Key::Enter));
