@@ -6,18 +6,25 @@ use std::ops::Range;
 /// A group's place on its target, in device pixels, and the way back from
 /// there to where its commands were drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Map {
+pub(super) struct Map {
     /// Back: x, then y, from a target's point, then what to add to each.
-    back: [f32; 4],
-    shift: [f32; 2],
+    pub(super) back: [f32; 4],
+    pub(super) shift: [f32; 2],
     /// There, the same way.
-    there: [f32; 4],
-    moved: [f32; 2],
+    pub(super) there: [f32; 4],
+    pub(super) moved: [f32; 2],
 }
 
-/// The bounds of `r` taken through a map, with a pixel to spare for the
-/// edges that fall between pixels.
-fn bounds(r: Rect, m: [f32; 4], add: [f32; 2]) -> Rect {
+/// What a group is drawn over while its own pixels are drawn: the target's
+/// pixels, what they cover, and how the group lands on them.
+pub(super) struct Below {
+    pub(super) pixels: Vec<u8>,
+    pub(super) bounds: Rect,
+    pub(super) map: Map,
+}
+
+/// How far `r` reaches once taken through a map: left, top, right, bottom.
+fn reach(r: Rect, m: [f32; 4], add: [f32; 2]) -> [f32; 4] {
     let (x, y) = (r.x as f32, r.y as f32);
     let (right, bottom) = (x + r.width as f32, y + r.height as f32);
     let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -28,9 +35,15 @@ fn bounds(r: Rect, m: [f32; 4], add: [f32; 2]) -> Rect {
             high[i] = high[i].max(to[i]);
         }
     }
-    let edge = |v: f32| v.clamp(-1e6, 1e6) as i32;
-    let (x, y) = (edge(low[0].floor()) - 1, edge(low[1].floor()) - 1);
-    let (right, bottom) = (edge(high[0].ceil()) + 1, edge(high[1].ceil()) + 1);
+    [low[0], low[1], high[0], high[1]].map(|v| v.clamp(-1e6, 1e6))
+}
+
+/// The bounds of `r` taken through a map, with a pixel to spare for the
+/// edges that fall between pixels.
+fn bounds(r: Rect, m: [f32; 4], add: [f32; 2]) -> Rect {
+    let [left, top, right, bottom] = reach(r, m, add);
+    let (x, y) = (left.floor() as i32 - 1, top.floor() as i32 - 1);
+    let (right, bottom) = (right.ceil() as i32 + 1, bottom.ceil() as i32 + 1);
     Rect::new(x, y, (right - x) as u32, (bottom - y) as u32)
 }
 
@@ -66,6 +79,14 @@ impl Map {
                 at[1] - there[2] * ox - there[3] * oy,
             ],
         })
+    }
+
+    /// Where a rectangle of the group lands on the target, to the nearest
+    /// whole pixels.
+    pub(super) fn landed(&self, r: Rect) -> Rect {
+        let edges = reach(r, self.there, self.moved);
+        let [x, y, right, bottom] = edges.map(|v| (v + 0.5).floor() as i32);
+        Rect::new(x, y, (right - x) as u32, (bottom - y) as u32)
     }
 }
 
@@ -139,9 +160,15 @@ impl Surface {
             .intersection(around)
             .unwrap_or_default();
         let from = self.recording.as_ref().map(|rec| rec.commands().len());
-        let below = from.is_none().then(|| {
+        let further = from.is_none().then(|| {
             let size = 4 * inner.width as usize * inner.height as usize;
-            std::mem::replace(&mut self.pixels, vec![0; size])
+            let pixels = std::mem::replace(&mut self.pixels, vec![0; size]);
+            let bounds = outer.1;
+            self.behind.replace(Below {
+                pixels,
+                bounds,
+                map,
+            })
         });
         (self.clip, self.bounds) = (inner, inner);
         let out = draw(self);
@@ -149,11 +176,13 @@ impl Surface {
         let opacity = pose.opacity.min(1.);
         if let Some(from) = from {
             let rec = self.recording.as_mut().expect("still a recorder");
-            rec.group(from, |area| {
+            rec.group(from, &map, outer.1, |area| {
                 let clip = bounds(area, map.there, map.moved).intersection(outer.0)?;
-                Some((clip, map.back, map.shift, opacity))
+                Some((clip, opacity))
             });
-        } else if let Some(below) = below {
+        } else if let Some(further) = further {
+            let below = std::mem::replace(&mut self.behind, further);
+            let below = below.expect("put there above").pixels;
             let group = std::mem::replace(&mut self.pixels, below);
             let clip = bounds(inner, map.there, map.moved);
             self.place(&group, inner, clip, &map, opacity);
@@ -199,7 +228,7 @@ impl Surface {
 }
 
 /// Puts a colour with its alpha multiplied in over a pixel.
-fn over(pixel: &mut [u8; 4], rgb: [f32; 3], a: f32) {
+pub(super) fn over(pixel: &mut [u8; 4], rgb: [f32; 3], a: f32) {
     if pixel[3] == 255 {
         for (d, s) in pixel[..3].iter_mut().zip(rgb) {
             *d = (s + f32::from(*d) * (1. - a)).round().min(255.) as u8;

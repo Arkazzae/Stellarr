@@ -2,6 +2,7 @@
 //! coordinates are in a persistent, tightly packed R8 texture. Reset only
 //! clears the command list.
 use super::{Color, Rect, Surface};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{collections::HashMap, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,12 @@ pub(crate) const ICON_SLOT: u32 = crate::text::SLOTS;
 /// The next power of two that holds every slot.
 const HOT: usize = (ICON_SLOT as usize + crate::icons::SLOTS).next_power_of_two();
 
+/// A number no atlas was packed under yet.
+fn packing() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Default, Clone, Copy)]
 struct CachedGlyph {
     key: (usize, u32, u32),
@@ -64,9 +71,13 @@ pub(super) struct Recorder {
     pub(super) refused: usize,
     /// This frame's videos, each at the index of its placeholder command.
     pub(super) videos: Vec<super::Video>,
+    /// This frame's blurs of what lies behind, held the same way.
+    pub(super) behinds: Vec<super::Behind>,
     /// This frame's groups, inner ones first.
     layers: Vec<super::Layer>,
     commands: Vec<Command>,
+    /// Tells apart every packing of every atlas.
+    pub(super) packed: u64,
     atlas: Vec<u8>,
     hot: Box<[CachedGlyph]>,
     /// Hot slots filled since the last repack, the only ones it must empty.
@@ -94,8 +105,10 @@ impl Recorder {
             kept: super::kept::Kept::new(largest),
             refused: 0,
             videos: Vec::new(),
+            behinds: Vec::new(),
             layers: Vec::new(),
             commands: Vec::with_capacity(1024),
+            packed: packing(),
             atlas: vec![0; (SIDE * rows) as usize],
             hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
             filled: Vec::new(),
@@ -142,13 +155,15 @@ impl Recorder {
         &self.commands
     }
 
-    /// Makes a group of the commands from `from` on. `place` says, for what
-    /// they cover, what the group covers once moved, the way back and its
-    /// opacity; None leaves it out.
+    /// Makes a group of the commands from `from` on, landing by `map` on a
+    /// target with pixels in `bounds`. `place` says, for what they cover,
+    /// what the group covers once moved and its opacity; None leaves it out.
     pub(super) fn group(
         &mut self,
         from: usize,
-        place: impl FnOnce(Rect) -> Option<(Rect, [f32; 4], [f32; 2], f32)>,
+        map: &super::layer::Map,
+        bounds: Rect,
+        place: impl FnOnce(Rect) -> Option<(Rect, f32)>,
     ) {
         let inside = self.layers.partition_point(|l| l.commands.start < from);
         let mut area: Option<Rect> = None;
@@ -166,9 +181,22 @@ impl Recorder {
             cover(command.clip);
         }
         if let Some(area) = area
-            && let Some((clip, back, shift, opacity)) = place(area)
+            && let Some((clip, opacity)) = place(area)
         {
             let this = self.layers.len();
+            for behind in self.behinds.iter_mut().rev() {
+                if behind.command < from {
+                    break;
+                }
+                if behind.within.is_none() {
+                    behind.within = Some(this);
+                    behind.region = map
+                        .landed(behind.rect)
+                        .intersection(bounds)
+                        .unwrap_or_default();
+                    (behind.there, behind.moved) = (map.there, map.moved);
+                }
+            }
             for inner in &mut self.layers[inside..] {
                 inner.within.get_or_insert(this);
             }
@@ -177,14 +205,15 @@ impl Recorder {
                 within: None,
                 area,
                 clip,
-                back,
-                shift,
+                back: map.back,
+                shift: map.shift,
                 opacity,
             });
         } else {
             // Nothing of it shows where it goes.
             self.commands.truncate(from);
             self.layers.truncate(inside);
+            self.behinds.retain(|b| b.command < from);
             self.videos.retain(|v| v.command < from);
         }
     }
@@ -241,6 +270,7 @@ impl Recorder {
         self.bottom = 0;
         self.has_custom_masks = false;
         self.overflowed = false;
+        self.packed = packing();
     }
 }
 
@@ -286,6 +316,7 @@ impl Surface {
             clip: Rect::new(0, 0, dw, dh),
             bounds: Rect::new(0, 0, dw, dh),
             palette: None,
+            behind: None,
             motion: Default::default(),
             recording: Some(Box::new(Recorder::new(scale, largest))),
         }
@@ -299,6 +330,7 @@ impl Surface {
         rec.kept.begin();
         rec.refused = 0;
         rec.videos.clear();
+        rec.behinds.clear();
         rec.layers.clear();
         rec.dirty = 0..0;
         rec.clean = rec.revision;

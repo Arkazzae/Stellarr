@@ -88,6 +88,8 @@ pub(super) struct Kept {
     rows: u32,
     most: u32,
     entries: HashMap<Key, Entry>,
+    /// How often it was emptied: until then every picture stays in place.
+    pub(super) emptied: u64,
     /// The first free pixel.
     next: usize,
     /// Pixels of the pictures this frame drew, each counted once.
@@ -109,6 +111,7 @@ impl Kept {
             rows: 0,
             most: largest.saturating_sub(SPRITE_ROWS).min(MOST_ROWS),
             entries: HashMap::new(),
+            emptied: 0,
             next: 0,
             drawn: 0,
             frame: 0,
@@ -145,6 +148,7 @@ impl Kept {
             self.pixels.truncate(4 * self.capacity());
             self.pixels.shrink_to_fit();
             self.entries.clear();
+            self.emptied += 1;
             self.next = 0;
             // A smaller texture takes what the next frames draw.
             self.revision += 1;
@@ -154,6 +158,7 @@ impl Kept {
                 self.grow(self.drawn * 2);
             }
             self.entries.clear();
+            self.emptied += 1;
             self.next = 0;
         }
         self.frame += 1;

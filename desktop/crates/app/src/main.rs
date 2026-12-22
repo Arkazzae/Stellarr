@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, feature = "windows-gui"), windows_subsystem = "windows")]
 mod accessibility;
+mod blur;
 mod calm;
 mod drafts;
 mod fatal;

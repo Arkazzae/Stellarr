@@ -5,7 +5,9 @@ use stellarr_ui::paint::{ART, ART_HEIGHT, ART_WIDTH, SPRITE_ROWS, SPRITE_SIDE, S
 use stellarr_ui::paint::{Layer, Rect, Video, Yuv};
 use wgpu as w;
 
-type Instance = [f32; 18];
+use crate::blur::Blurs;
+
+pub type Instance = [f32; 18];
 
 pub struct Quads {
     pipeline: w::RenderPipeline,
@@ -17,6 +19,7 @@ pub struct Quads {
     uploaded: u64,
     videos: Videos,
     layers: Layers,
+    blurs: Blurs,
     /// The revision of the kept pictures the sprite texture holds.
     kept: u64,
 }
@@ -27,6 +30,7 @@ impl Quads {
             device,
             "Stellarr UI",
             w::include_wgsl!("ui.wgsl"),
+            "fragment",
             w::BlendState::ALPHA_BLENDING,
         );
         Self {
@@ -37,6 +41,7 @@ impl Quads {
             uploaded: 0,
             videos: Videos::new(device),
             layers: Layers::new(device),
+            blurs: Blurs::default(),
             kept: u64::MAX,
         }
     }
@@ -65,6 +70,7 @@ impl Quads {
             })
             + self.videos.bytes()
             + self.layers.bytes()
+            + self.blurs.bytes()
     }
 
     pub fn draw(
@@ -299,12 +305,47 @@ impl Quads {
             &mut self.uploaded,
         );
         let count = self.instances.len() as u32;
+        // Where each command's instance is: one with nothing to draw has none.
+        let starts = if list.layers().is_empty() && list.backdrops().is_empty() {
+            Vec::new()
+        } else {
+            let mut at = 0;
+            let commands = list.commands().iter().map(|c| {
+                let start = at;
+                at += u32::from(c.rect.intersection(c.clip).is_some());
+                start
+            });
+            commands.chain([count]).collect()
+        };
         self.layers.prepare(
             device,
             list,
             (target_width, target_height),
+            &starts,
             &mut self.instances,
             &self.videos.runs,
+        );
+        let pool = &self.layers.pool;
+        self.blurs.prepare(
+            device,
+            list,
+            &starts,
+            &mut self.instances,
+            |group| match group {
+                Some(i) => {
+                    let Rect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    } = list.layers()[i].area;
+                    let Sheet { texture, view, .. } = &pool[i];
+                    let (width, height) =
+                        (width.min(texture.width()), height.min(texture.height()));
+                    (view, Rect::new(x, y, width, height))
+                }
+                None => (target, Rect::new(0, 0, target_width, target_height)),
+            },
         );
         let bytes = bytemuck::cast_slice(&self.instances);
         if bytes.len() as u64 > self.buffer.size() {
@@ -312,65 +353,165 @@ impl Quads {
         }
         self.uploaded += bytes.len() as u64;
         queue.write_buffer(&self.buffer, 0, bytes);
-        // Each group into its own picture, inner ones first, then the
-        // window with the groups' pictures in their places.
-        let shown = self.layers.shown.len();
-        for at in (0..shown).map(Some).chain([None]) {
-            let (view, clear, instances) = match at {
-                Some(i) => (
-                    &self.layers.pool[i].view,
-                    w::Color::TRANSPARENT,
-                    self.layers.shown[i].instances.clone(),
-                ),
-                None => (target, w::Color::BLACK, 0..count),
-            };
-            let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
-                label: Some(if at.is_some() { "Group" } else { "Chat" }),
-                color_attachments: &[Some(w::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: w::Operations {
-                        load: w::LoadOp::Clear(clear),
-                        store: w::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &*group, &[]);
-            pass.set_vertex_buffer(0, self.buffer.slice(..));
-            let mut start = instances.start;
-            for (i, inner) in self.layers.shown.iter().enumerate() {
-                if inner.within != at {
-                    continue;
-                }
-                let before = start..inner.instances.start;
-                self.videos.draw(&mut pass, &self.pipeline, group, before);
-                let place = count + i as u32;
-                pass.set_pipeline(&self.layers.pipeline);
-                pass.set_bind_group(0, &self.layers.pool[i].group, &[]);
-                pass.draw(0..4, place..place + 1);
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &*group, &[]);
-                start = inner.instances.end;
-            }
-            let rest = start..instances.end;
-            self.videos.draw(&mut pass, &self.pipeline, group, rest);
+        let frame = Frame {
+            pipeline: &self.pipeline,
+            group,
+            buffer: &self.buffer,
+            videos: &self.videos,
+            layers: &self.layers,
+            blurs: &self.blurs,
+            target,
+            count,
+        };
+        frame.draw(encoder, None);
+    }
+}
+
+/// A prepared frame, on its way to the GPU.
+struct Frame<'a> {
+    pipeline: &'a w::RenderPipeline,
+    group: &'a w::BindGroup,
+    buffer: &'a w::Buffer,
+    videos: &'a Videos,
+    layers: &'a Layers,
+    blurs: &'a Blurs,
+    target: &'a w::TextureView,
+    /// The commands' instances; those that place the groups come after.
+    count: u32,
+}
+
+/// What a target takes among its own instances.
+#[derive(Clone, Copy)]
+enum Part {
+    /// A group's picture.
+    Group(usize),
+    /// A blur of what the target holds so far.
+    Blur(usize),
+}
+
+impl Frame<'_> {
+    /// Draws a group into its picture, or the window for None: first the
+    /// groups inside it, so their pictures are there to be placed. Where
+    /// something shows what lies behind it blurred, the pass ends, the blur
+    /// is made from what is drawn so far, and another pass goes on.
+    fn draw(&self, encoder: &mut w::CommandEncoder, at: Option<usize>) {
+        let (view, clear, mut instances) = match at {
+            Some(i) => (
+                &self.layers.pool[i].view,
+                w::Color::TRANSPARENT,
+                self.layers.shown[i].instances.clone(),
+            ),
+            None => (self.target, w::Color::BLACK, 0..self.count),
+        };
+        // A kept blur over all of the window: what it hides stays undrawn.
+        if at.is_none()
+            && let Some(blur) = self.blurs.first()
+        {
+            instances.start = blur.at;
         }
+        let groups = self.layers.shown.iter().enumerate();
+        let groups = groups.filter(|(_, l)| l.within == at && l.instances.start >= instances.start);
+        let groups = groups.map(|(i, l)| (l.instances.clone(), Part::Group(i)));
+        let blurs = self.blurs.shown().iter().enumerate();
+        let blurs = blurs.filter(|(_, b)| b.within == at && b.at >= instances.start);
+        let blurs = blurs.map(|(i, b)| (b.at..b.at + 1, Part::Blur(i)));
+        let mut parts: Vec<_> = groups.chain(blurs).collect();
+        parts.sort_by_key(|(range, _)| range.start);
+        for &(_, part) in &parts {
+            if let Part::Group(i) = part
+                && self.behind(i).next().is_none()
+            {
+                self.draw(encoder, Some(i));
+            }
+        }
+        let mut pass = self.pass(encoder, view, at, w::LoadOp::Clear(clear));
+        let mut start = instances.start;
+        for (range, part) in parts {
+            self.videos
+                .draw(&mut pass, self.pipeline, self.group, start..range.start);
+            start = range.end;
+            match part {
+                Part::Group(i) => {
+                    if self.behind(i).next().is_some() {
+                        drop(pass);
+                        for blur in self.behind(i) {
+                            self.blurs.make(encoder, self.buffer, blur);
+                        }
+                        self.draw(encoder, Some(i));
+                        pass = self.pass(encoder, view, at, w::LoadOp::Load);
+                    }
+                    let place = self.count + i as u32;
+                    pass.set_pipeline(&self.layers.pipeline);
+                    pass.set_bind_group(0, &self.layers.pool[i].group, &[]);
+                    pass.draw(0..4, place..place + 1);
+                }
+                Part::Blur(i) => {
+                    // One in a group shows what lies behind the group,
+                    // which made it before this began.
+                    if at.is_none() && self.blurs.waits(i) {
+                        drop(pass);
+                        self.blurs.make(encoder, self.buffer, i);
+                        pass = self.pass(encoder, view, at, w::LoadOp::Load);
+                    }
+                    self.blurs.draw(&mut pass, i);
+                }
+            }
+            pass.set_pipeline(self.pipeline);
+            pass.set_bind_group(0, self.group, &[]);
+        }
+        self.videos
+            .draw(&mut pass, self.pipeline, self.group, start..instances.end);
+    }
+
+    /// The blurs in group `i` that are still to be made from what lies
+    /// behind it.
+    fn behind(&self, i: usize) -> impl Iterator<Item = usize> {
+        let shown = self.blurs.shown().iter().enumerate();
+        shown
+            .filter(move |(b, shown)| shown.within == Some(i) && self.blurs.waits(*b))
+            .map(|(b, _)| b)
+    }
+
+    /// A pass onto a target with the UI's pipeline set.
+    fn pass<'e>(
+        &self,
+        encoder: &'e mut w::CommandEncoder,
+        view: &w::TextureView,
+        at: Option<usize>,
+        load: w::LoadOp<w::Color>,
+    ) -> w::RenderPass<'e> {
+        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+            label: Some(if at.is_some() { "Group" } else { "Chat" }),
+            color_attachments: &[Some(w::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: w::Operations {
+                    load,
+                    store: w::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(self.pipeline);
+        pass.set_bind_group(0, self.group, &[]);
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
+        pass
     }
 }
 
 /// What takes a target's pixels to clip space.
-fn clip_space(width: u32, height: u32) -> [f32; 2] {
+pub fn clip_space(width: u32, height: u32) -> [f32; 2] {
     [2. / width as f32, -2. / height as f32]
 }
 
-/// A pipeline that draws each [Instance] as a strip of its shader's.
-fn pipeline(
+/// A pipeline that draws each [Instance] as a strip of its shader's, with
+/// one of the shader's fragment entry points.
+pub fn pipeline(
     device: &w::Device,
     label: &str,
     shader: w::ShaderModuleDescriptor<'_>,
+    fragment: &str,
     blend: w::BlendState,
 ) -> w::RenderPipeline {
     let shader = device.create_shader_module(shader);
@@ -402,7 +543,7 @@ fn pipeline(
         multisample: Default::default(),
         fragment: Some(w::FragmentState {
             module: &shader,
-            entry_point: Some("fragment"),
+            entry_point: Some(fragment),
             compilation_options: Default::default(),
             targets: &[Some(w::ColorTargetState {
                 format: w::TextureFormat::Rgba8Unorm,
@@ -458,6 +599,7 @@ impl Videos {
             device,
             "Stellarr video",
             w::include_wgsl!("video.wgsl"),
+            "fragment",
             w::BlendState::ALPHA_BLENDING,
         );
         Self {
@@ -678,6 +820,7 @@ impl Layers {
                 device,
                 "Stellarr group",
                 w::include_wgsl!("layer.wgsl"),
+                "fragment",
                 w::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             ),
             shown: Vec::new(),
@@ -693,13 +836,15 @@ impl Layers {
     }
 
     /// Moves each group's instances to its own picture and adds one for
-    /// each group that puts the picture in its place. A frame without
-    /// groups lets the pictures go.
+    /// each group that puts the picture in its place. `starts` gives a
+    /// command's place among the instances. A frame without groups lets the
+    /// pictures go.
     fn prepare(
         &mut self,
         device: &w::Device,
         list: &Surface,
         (width, height): (u32, u32),
+        starts: &[u32],
         instances: &mut Vec<Instance>,
         videos: &[(u32, Option<u64>)],
     ) {
@@ -709,18 +854,6 @@ impl Layers {
         if layers.is_empty() {
             return;
         }
-        // The instance loop leaves out a command with nothing to draw.
-        let mut at = 0;
-        let starts: Vec<u32> = list
-            .commands()
-            .iter()
-            .map(|c| {
-                let start = at;
-                at += u32::from(c.rect.intersection(c.clip).is_some());
-                start
-            })
-            .chain([instances.len() as u32])
-            .collect();
         for (i, layer) in layers.iter().enumerate() {
             let range = starts[layer.commands.start]..starts[layer.commands.end];
             self.sheet(device, i, layer.area);
@@ -845,7 +978,7 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use stellarr_ui::motion::Pose;
-    use stellarr_ui::paint::{Color, Fit, Picture};
+    use stellarr_ui::paint::{Backdrop, Color, Fit, Picture};
 
     const W: u32 = 1600;
     const H: u32 = 1200;
@@ -892,7 +1025,9 @@ mod tests {
             sample_count: 1,
             dimension: w::TextureDimension::D2,
             format: w::TextureFormat::Rgba8Unorm,
-            usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+            usage: w::TextureUsages::RENDER_ATTACHMENT
+                | w::TextureUsages::TEXTURE_BINDING
+                | w::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
     }
@@ -1371,5 +1506,357 @@ mod tests {
             u64::from(grown - list.kept().1) * ROW,
             "the sprite texture gives back the kept rows taken away"
         );
+    }
+
+    /// The size the dialogs' room is laid out at.
+    const ROOM: Rect = Rect::new(0, 0, 640, 480);
+    const SHEET: Backdrop = Backdrop {
+        blur: 12.,
+        saturate: 0.9,
+    };
+    const CONFIRM: Backdrop = Backdrop {
+        blur: 8.,
+        saturate: 0.9,
+    };
+
+    /// What a frame with dialogs shows.
+    struct Dialogs<'a> {
+        photo: &'a [u8],
+        page: &'a [u8],
+        film: &'a Yuv,
+        /// The badge in the room.
+        badge: Color,
+        /// The opacity of a settings sheet, and of a question over it.
+        sheet: Option<f32>,
+        question: Option<f32>,
+        /// The colour of a button on the sheet.
+        button: Color,
+        /// How the two show what lies behind them; None only darkens it.
+        blurs: [Option<Backdrop>; 2],
+    }
+
+    /// A room with text, a picture, an activity page, a call's video and a
+    /// group in motion, and dialogs over it.
+    fn dialogs(s: &mut Surface, shown: &Dialogs) {
+        let text = |s: &mut Surface, x, y, size| {
+            stellarr_ui::text::draw(s, x, y, "Pokój główny", size, Color::rgb(230, 231, 235))
+        };
+        s.clear(Color::rgb(24, 26, 33));
+        s.fill(Rect::new(0, 0, 180, 480), Color::rgb(34, 37, 46));
+        for row in 0..12 {
+            text(s, 20, 20 + 36 * row, 14);
+        }
+        let photo = Picture {
+            id: 1,
+            version: 1,
+            width: 64,
+            height: 64,
+            rgba: shown.photo,
+        };
+        assert!(s.kept_bitmap(Rect::new(600, 0, 40, 200), photo, false));
+        assert!(s.bitmap(Rect::new(200, 20, 180, 120), 90, 60, shown.page, false));
+        assert!(s.video(Rect::new(200, 160, 320, 180), shown.film, Fit::Cover, 12));
+        s.rounded(Rect::new(560, 310, 80, 40), 12, shown.badge);
+        let chip = Rect::new(400, 60, 120, 60);
+        s.group(Pose::faded(0.7).scaled(1.1), chip, |s| {
+            s.rounded(chip, 8, Color::rgba(88, 101, 242, 200));
+            text(s, 410, 70, 13);
+        });
+        let [sheet, question] = shown.blurs;
+        if let Some(opacity) = shown.sheet {
+            s.group(Pose::faded(opacity), ROOM, |s| {
+                if let Some(how) = sheet {
+                    s.backdrop(ROOM, 0, how);
+                }
+                s.fill(ROOM, Color::rgba(0, 0, 0, 140));
+                let card = Rect::new(80, 50, 480, 380);
+                s.group(Pose::faded(opacity).scaled(0.98), card, |s| {
+                    s.rounded(card, 16, Color::rgb(40, 44, 52));
+                    text(s, 110, 80, 20);
+                    s.rounded(Rect::new(110, 340, 120, 36), 8, shown.button);
+                });
+            });
+        }
+        if let Some(opacity) = shown.question {
+            // A wrapper that moves in with its scrim.
+            let pose = Pose::faded(opacity).moved(0., 6. * (1. - opacity));
+            s.group(pose, ROOM, |s| {
+                if let Some(how) = question {
+                    s.backdrop(ROOM, 0, how);
+                }
+                s.fill(ROOM, Color::rgba(0, 0, 0, 140));
+                let card = Rect::new(200, 180, 240, 120);
+                s.rounded(card, 16, Color::rgb(40, 44, 52));
+                text(s, 220, 200, 15);
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn what_lies_behind_dialogs_is_blurred_as_on_the_cpu() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let (photo, page) = (photo(64, 64, 40), photo(90, 60, 90));
+        let film = picture(1280, 720, 1, 1);
+        let open = Dialogs {
+            photo: &photo,
+            page: &page,
+            film: &film,
+            badge: Color::rgb(250, 60, 67),
+            sheet: Some(1.),
+            question: None,
+            button: Color::rgb(88, 101, 242),
+            blurs: [Some(SHEET), Some(CONFIRM)],
+        };
+        for scale in [1., 1.25, 1.5, 2.] {
+            let mut quads = Quads::new(&device);
+            let mut list = Surface::scaled_recorder(ROOM.width, ROOM.height, scale, 8192);
+            let target = canvas(&device, list.device_width(), list.device_height());
+            for (label, shown) in [
+                ("open", Dialogs { ..open }),
+                (
+                    "half open",
+                    Dialogs {
+                        sheet: Some(0.5),
+                        ..open
+                    },
+                ),
+                (
+                    "a question over the sheet",
+                    Dialogs {
+                        question: Some(1.),
+                        ..open
+                    },
+                ),
+                (
+                    "a question on its way over it",
+                    Dialogs {
+                        question: Some(0.4),
+                        ..open
+                    },
+                ),
+                (
+                    "both on their way",
+                    Dialogs {
+                        sheet: Some(0.8),
+                        question: Some(0.3),
+                        ..open
+                    },
+                ),
+            ] {
+                list.reset();
+                dialogs(&mut list, &shown);
+                render((&device, &queue), &mut quads, &target, &list);
+                let mut cpu = Surface::scaled(ROOM.width, ROOM.height, scale);
+                dialogs(&mut cpu, &shown);
+                let (delta, differ, at) = compare(&read(&device, &queue, &target), &cpu);
+                println!(
+                    "{label} at {scale}: max channel delta {delta}, {differ} of {} pixels \
+                     differ; worst at {at}",
+                    cpu.device_width() * cpu.device_height()
+                );
+                assert!(delta <= 3, "{label}: GPU differs by {delta} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn a_blur_is_made_once_and_again_when_what_it_shows_changes() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let gpu = (&device, &queue);
+        let (photo, page) = (photo(64, 64, 40), photo(90, 60, 90));
+        let other = page.iter().rev().copied().collect::<Vec<_>>();
+        let film = picture(1280, 720, 1, 1);
+        let next = picture(1280, 720, 1, 2);
+        let mut list = Surface::scaled_recorder(ROOM.width, ROOM.height, 1.5, 8192);
+        let target = canvas(&device, list.device_width(), list.device_height());
+        let mut quads = Quads::new(&device);
+        let mut shown = Dialogs {
+            photo: &photo,
+            page: &page,
+            film: &film,
+            badge: Color::rgb(250, 60, 67),
+            sheet: None,
+            question: None,
+            button: Color::rgb(88, 101, 242),
+            blurs: [Some(SHEET), Some(CONFIRM)],
+        };
+        // Which blurs a frame made, what it held on the GPU for them, and
+        // whether it drew what a fresh renderer draws.
+        let mut frame = |quads: &mut Quads, shown: &Dialogs| {
+            list.reset();
+            dialogs(&mut list, shown);
+            render(gpu, quads, &target, &list);
+            let blurs = &quads.blurs;
+            let made: Vec<bool> = (0..blurs.shown().len()).map(|i| blurs.waits(i)).collect();
+            let drawn = read(&device, &queue, &target);
+            render(gpu, &mut Quads::new(&device), &target, &list);
+            assert!(drawn == read(&device, &queue, &target), "{made:?}");
+            made
+        };
+        // Without a dialog there is nothing of it on the GPU.
+        assert_eq!(frame(&mut quads, &shown), [false; 0]);
+        assert_eq!(quads.blurs.bytes(), 0);
+        // On its way in it is made once: only its opacity moves.
+        shown.sheet = Some(0.2);
+        assert_eq!(frame(&mut quads, &shown), [true]);
+        assert!(quads.blurs.bytes() > 0);
+        for opacity in [0.5, 0.9, 1.] {
+            shown.sheet = Some(opacity);
+            assert_eq!(frame(&mut quads, &shown), [false]);
+        }
+        // Open, the room under it is not even drawn, whatever moves on it.
+        assert!(quads.blurs.first().is_some());
+        shown.button = Color::rgb(120, 130, 250);
+        assert_eq!(frame(&mut quads, &shown), [false]);
+        // A video's next picture, a page's and a badge each make it again.
+        shown.film = &next;
+        assert_eq!(frame(&mut quads, &shown), [true]);
+        assert!(quads.blurs.first().is_none());
+        shown.page = &other;
+        assert_eq!(frame(&mut quads, &shown), [true]);
+        shown.badge = Color::rgb(250, 160, 67);
+        assert_eq!(frame(&mut quads, &shown), [true]);
+        assert_eq!(frame(&mut quads, &shown), [false]);
+        // A question over the sheet has a blur of its own, and only that one
+        // follows the sheet.
+        shown.question = Some(1.);
+        assert_eq!(frame(&mut quads, &shown), [false, true]);
+        shown.button = Color::rgb(20, 130, 50);
+        assert_eq!(frame(&mut quads, &shown), [false, true]);
+        assert_eq!(frame(&mut quads, &shown), [false, false]);
+        // Another window has its own.
+        let mut second = Quads::new(&device);
+        assert_eq!(frame(&mut second, &shown), [true, true]);
+        assert_eq!(frame(&mut quads, &shown), [false, false]);
+        // Closed, both are gone.
+        (shown.sheet, shown.question) = (None, None);
+        frame(&mut quads, &shown);
+        assert_eq!(quads.blurs.bytes(), 0);
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn a_gpu_that_refuses_a_blur_darkens_only() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        device.on_uncaptured_error(Box::new(|error| panic!("{error}")));
+        let (photo, page) = (photo(64, 64, 40), photo(90, 60, 90));
+        let film = picture(1280, 720, 1, 1);
+        let mut shown = Dialogs {
+            photo: &photo,
+            page: &page,
+            film: &film,
+            badge: Color::rgb(250, 60, 67),
+            sheet: Some(0.6),
+            question: Some(1.),
+            button: Color::rgb(88, 101, 242),
+            blurs: [Some(SHEET), Some(CONFIRM)],
+        };
+        let mut list = Surface::recorder(ROOM.width, ROOM.height);
+        // A window whose picture cannot be read back into a blur.
+        let sealed = device.create_texture(&w::TextureDescriptor {
+            label: Some("Sealed canvas"),
+            size: w::Extent3d {
+                width: ROOM.width,
+                height: ROOM.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format: w::TextureFormat::Rgba8Unorm,
+            usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let mut quads = Quads::new(&device);
+        for _ in 0..2 {
+            list.reset();
+            dialogs(&mut list, &shown);
+            render((&device, &queue), &mut quads, &sealed, &list);
+            assert_eq!(quads.blurs.bytes(), 0);
+        }
+        let refused = read(&device, &queue, &sealed);
+        shown.blurs = [None; 2];
+        list.reset();
+        dialogs(&mut list, &shown);
+        render((&device, &queue), &mut Quads::new(&device), &sealed, &list);
+        assert!(refused == read(&device, &queue, &sealed));
+    }
+
+    #[test]
+    #[ignore = "a measurement; needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn time_dialogs() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let (photo, page) = (photo(64, 64, 40), photo(90, 60, 90));
+        let film = picture(1280, 720, 1, 1);
+        for (width, height) in [(1920, 1080), (2880, 1620)] {
+            let scale = width as f32 / ROOM.width as f32;
+            let mut list = Surface::scaled_recorder(ROOM.width, height * 640 / width, scale, 8192);
+            let target = canvas(&device, width, height);
+            let mut quads = Quads::new(&device);
+            // A blur's lengths go with the scale: the window stands for one
+            // at 150 %.
+            let at = |how: Backdrop| Backdrop {
+                blur: how.blur * 1.5 / scale,
+                ..how
+            };
+            let mut shown = Dialogs {
+                photo: &photo,
+                page: &page,
+                film: &film,
+                badge: Color::rgb(250, 60, 67),
+                sheet: None,
+                question: None,
+                button: Color::rgb(88, 101, 242),
+                blurs: [None; 2],
+            };
+            // `made` blurs are made in each frame, the rest are kept.
+            let mut run = |label: &str,
+                           made: usize,
+                           shown: &mut Dialogs,
+                           step: &dyn Fn(&mut Dialogs, u8)| {
+                let mut times = Vec::new();
+                for i in 0..120u8 {
+                    step(shown, i);
+                    list.reset();
+                    dialogs(&mut list, shown);
+                    let start = Instant::now();
+                    render((&device, &queue), &mut quads, &target, &list);
+                    device.poll(w::PollType::Wait).expect("poll");
+                    times.push(start.elapsed().as_secs_f64() * 1000.);
+                    let blurs = &quads.blurs;
+                    let new = (0..blurs.shown().len()).filter(|&b| blurs.waits(b));
+                    assert!(i == 0 || new.count() == made, "{label}: frame {i}");
+                }
+                let first = times[0];
+                times.sort_by(f64::total_cmp);
+                println!(
+                    "{width}x{height} {label}: {:.2} ms median, {:.2} least, {first:.2} the first",
+                    times[times.len() / 2],
+                    times[0],
+                );
+            };
+            run("room alone", 0, &mut shown, &|_, _| ());
+            shown.sheet = Some(1.);
+            run("sheet, darkened", 0, &mut shown, &|_, _| ());
+            shown.blurs = [Some(at(SHEET)), Some(at(CONFIRM))];
+            run("sheet, blur kept", 0, &mut shown, &|_, _| ());
+            run("sheet, blur made each frame", 1, &mut shown, &|shown, i| {
+                shown.badge = Color::rgb(250, i, 67)
+            });
+            shown.sheet = Some(0.5);
+            run("sheet half open, blur made", 1, &mut shown, &|shown, i| {
+                shown.badge = Color::rgb(250, i, 167)
+            });
+            (shown.sheet, shown.question) = (Some(1.), Some(1.));
+            run("and a question, both made", 2, &mut shown, &|shown, i| {
+                shown.badge = Color::rgb(150, i, 67)
+            });
+        }
     }
 }

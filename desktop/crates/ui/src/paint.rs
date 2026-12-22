@@ -5,9 +5,11 @@
 //! RGBA8 channel values.
 
 use std::ops::Range;
+mod backdrop;
 mod kept;
 mod layer;
 mod record;
+pub use backdrop::{Backdrop, Behind, Shrunk};
 pub use kept::{Picture, SPRITE_ROWS, SPRITE_SIDE};
 pub use layer::Layer;
 pub use record::Command;
@@ -121,6 +123,9 @@ pub struct Surface {
     /// a group what shows of it.
     bounds: Rect,
     palette: Option<[Color; 16]>,
+    /// What the group being drawn lies over; None for a recorder, whose
+    /// renderer has it.
+    behind: Option<layer::Below>,
     /// What the elements drawn here are in the middle of.
     pub(crate) motion: crate::motion::Store,
 }
@@ -186,6 +191,7 @@ impl Surface {
             palette: None,
             clip: Rect::new(0, 0, dw, dh),
             bounds: Rect::new(0, 0, dw, dh),
+            behind: None,
             motion: Default::default(),
         }
     }
