@@ -828,12 +828,11 @@ impl ChatScene {
                         if self.pointer.is_some_and(|(x, y)| {
                             layout.body.contains(x, y) && layout.list.contains(x, y)
                         }) {
-                            let new = layout
-                                .first
-                                .saturating_add_signed(d.signum() as isize)
-                                .min(a.channel_count - layout.visible);
-                            if new != layout.first {
-                                a.list_start = new;
+                            let last = a.channel_count - layout.visible;
+                            let (first, back) = (layout.first, *d < 0);
+                            if back && first > 0 || !back && first < last {
+                                let rows = t.steps.by(*d, 37);
+                                a.list_start = first.saturating_add_signed(rows).min(last);
                                 return true;
                             }
                         }

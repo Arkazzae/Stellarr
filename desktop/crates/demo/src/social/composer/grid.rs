@@ -303,7 +303,10 @@ impl Grid {
                 p.extra.text.insert(&text.replace(['\n', '\r'], " "));
                 self.scroll(p, 0)
             }
-            Event::Scroll(delta) => self.scroll(p, self.offset + delta.signum() as i32 * self.step),
+            Event::Scroll(delta) => {
+                let to = i64::from(self.offset).saturating_add(*delta);
+                self.scroll(p, to.clamp(0, self.max.into()) as i32)
+            }
             Event::Blur | Event::Leave => {
                 p.pressed = None;
                 p.hover = None

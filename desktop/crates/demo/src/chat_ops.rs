@@ -184,6 +184,7 @@ pub(super) struct Tools {
     error: String,
     nonce: String,
     message: Option<Arc<Wire>>,
+    steps: crate::smooth::Steps,
     /// An event to open once the app has switched to its server.
     after_switch: Option<(usize, String)>,
 }
@@ -1182,7 +1183,7 @@ impl ChatScene {
             Event::Scroll(d) => {
                 t.selected = t
                     .selected
-                    .saturating_add_signed(d.signum() as isize)
+                    .saturating_add_signed(t.steps.by(*d, 40))
                     .min(t.choices.len() - 1)
             }
             Event::Text(value) if !t.hint.is_empty() => {

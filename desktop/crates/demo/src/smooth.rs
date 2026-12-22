@@ -38,6 +38,22 @@ pub(crate) fn page_step(view: u32) -> i64 {
     fraction.max(overlap).max(1)
 }
 
+/// For a list that moves by whole rows: what was scrolled on toward the next
+/// one, since a scroll comes in many small parts.
+#[derive(Default)]
+pub(crate) struct Steps(i64);
+impl Steps {
+    /// How many rows of `row` pixels `delta` brings.
+    pub(crate) fn by(&mut self, delta: i64, row: i64) -> isize {
+        if self.0.signum() == -delta.signum() {
+            self.0 = 0;
+        }
+        let rest = self.0.saturating_add(delta);
+        self.0 = rest % row;
+        (rest / row) as isize
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Smooth {
     run: Option<Run>,
@@ -411,6 +427,17 @@ mod tests {
         }
         assert_eq!(start - offset(&scene), 120);
         assert_eq!(scene.pointer, Some((x, 300)));
+    }
+
+    #[test]
+    fn a_list_of_whole_rows_moves_once_a_rows_length() {
+        let mut steps = Steps::default();
+        let moved: isize = (0..12).map(|_| steps.by(10, 40)).sum();
+        assert_eq!(moved, 3);
+        // Turning back starts from the row it is on.
+        steps.by(39, 40);
+        assert_eq!([steps.by(-39, 40), steps.by(-1, 40)], [0, -1]);
+        assert_eq!(steps.by(-120, 40), -3);
     }
 
     #[test]
