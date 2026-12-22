@@ -10,9 +10,19 @@
 use super::*;
 
 impl ChatScene {
-    /// The room on screen is the call's: its conversation, or on the server
-    /// side any channel's call, and one that just failed, to say why.
+    /// The room on screen is the call's, unless your own activity has it: on
+    /// the web it comes before either side's room.
     fn at_call(&self) -> bool {
+        !self.activity_fills_room() && self.in_call_room()
+    }
+    /// The call's view would have the room, were it not for your activity.
+    pub(crate) fn call_behind(&self) -> bool {
+        self.shell.media_open && self.in_call_room()
+    }
+    /// The room of the side in front is the call's: its conversation, or on
+    /// the server side any channel's call, and one that just failed, to say
+    /// why.
+    fn in_call_room(&self) -> bool {
         if self.social.open {
             return self.in_this_call();
         }
@@ -98,6 +108,8 @@ impl ChatScene {
         if self.popped() {
             return self.media_action(Media);
         }
+        // Your own activity gives the room up, to its window if it had one.
+        self.activity_gives_way();
         if !self.go_to_call() {
             return;
         }

@@ -1037,10 +1037,10 @@ fn surfaces_over_the_activity_take_the_input_first() {
     c.appearance.open = false;
     c.event(Event::Text("2".into()), 0);
     assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
-    // A call's stage takes the room itself.
+    // A call that opens its view takes the room, and the keyboard with it.
     c.voice = Some(stellarr_client::voice::fixture());
     c.join_voice(0);
-    assert_eq!(c.activity_mode(), None);
+    assert_eq!(c.activity_mode(), Some(Mode::Window));
     c.event(Event::Text("2".into()), 0);
     assert!(rx.try_recv().is_err());
 }
@@ -1227,6 +1227,87 @@ fn your_window_stays_on_the_messages_side() {
     c.social.open = false;
     c.sync_body();
     assert_eq!(c.activity_mode(), Some(Mode::Window));
+}
+
+#[test]
+fn an_enlarged_activity_has_the_calls_room_until_its_row_leads_back() {
+    // A call's room on the server side, and a private call's conversation.
+    let calls: [fn(u32) -> ChatScene; 2] = [in_call, |w| crate::social::in_call(w, 760)];
+    let row = |c: &ChatScene| match c.social.open {
+        true => crate::social::call_row(c),
+        false => {
+            let list = c.controls();
+            let r = list
+                .iter()
+                .find(|(k, _)| *k == Control::Voice(0))
+                .unwrap()
+                .1;
+            // Its people sit below the name.
+            Rect::new(r.x, r.y, r.width, 28)
+        }
+    };
+    for (call, w) in calls.into_iter().flat_map(|c| [(c, 1280), (c, 680)]) {
+        let mut c = call(w);
+        assert!(c.stage_shown());
+        let line = c.dock_height();
+        let (handle, mut rx) = Handle::fixture("room-1", QUIZ, "Orbita");
+        deliver(&mut c, View::Playing(PERSONAL.into(), handle, playing()));
+        if w == 1280 {
+            // The window lies over the call.
+            assert_eq!(c.activity_mode(), Some(Mode::Window));
+            assert!(c.stage_shown());
+            let maximize = session_target(&c, window::Target::Maximize).unwrap();
+            click(&mut c, maximize);
+            // Out of its room the call has its whole dock.
+            assert!(c.dock_height() > line);
+        }
+        assert_eq!(c.activity_mode(), Some(Mode::Room));
+        assert!(!c.stage_shown() && c.voice.as_ref().unwrap().current.is_some());
+        let pick = choice(&c, 1);
+        click(&mut c, pick);
+        assert!(matches!(rx.try_recv(), Ok(Input::Quiz(_))));
+        // Nothing that goes on in the call takes the room from it.
+        c.voice_update(stellarr_client::voice::Update::Connected(1));
+        c.sync_body();
+        assert_eq!(c.activity_mode(), Some(Mode::Room));
+        // The call's row in the rail leads back, over and over and while the
+        // messages side still waits for an answer. The dock's line does it
+        // too, once a screen is shared from the call.
+        for by_row in [true, true, false] {
+            if by_row {
+                if w == 680 {
+                    let rail = session_target(&c, window::Target::Rail).unwrap();
+                    click(&mut c, rail);
+                }
+                let row = row(&c);
+                click(&mut c, row);
+            } else {
+                let screen = Some(stellarr_client::voice::Source::Screen);
+                c.voice.as_mut().unwrap().capture(screen);
+                c.activate(Control::Call(crate::shell::Call::Status));
+            }
+            c.sync_body();
+            assert!(c.stage_shown(), "{w} px, by its row: {by_row}");
+            let behind = if w == 1280 {
+                Mode::Window
+            } else {
+                Mode::Hidden
+            };
+            assert_eq!(c.one().map(|s| s.mode), Some(behind));
+            let back = if w == 1280 {
+                window::Target::Maximize
+            } else {
+                window::Target::Show
+            };
+            c.session_fire(back);
+            c.sync_body();
+            assert!(!c.stage_shown() && c.activity_mode() == Some(Mode::Room));
+        }
+        // Without the activity the room is the call's or the channel's.
+        c.leave_activity();
+        c.sync_body();
+        assert_eq!(c.stage_shown(), c.social.open);
+    }
 }
 
 #[test]

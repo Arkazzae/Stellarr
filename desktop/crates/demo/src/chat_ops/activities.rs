@@ -67,8 +67,10 @@ pub(crate) struct Activities {
     /// Where the personal window stood last, and the file that keeps it.
     frame: Option<Rect>,
     frame_file: Option<std::path::PathBuf>,
-    /// The room as an event last left it, for one that opens another.
+    /// The room as an event last left it, for one that opens another, and
+    /// whether the call's view was behind it.
     shown: u64,
+    called: bool,
     /// The last time a tick or an event saw.
     clock: u64,
     /// The display scale; None until the window says.
@@ -1184,6 +1186,7 @@ impl ChatScene {
         self.gifs.close();
         self.leave_call_view();
         self.activity.shown = self.room_shown();
+        self.activity.called = self.call_behind();
     }
     /// Another place was opened, or the one behind the activity: enlarged, it
     /// gives the room back, to its window if it had one.
@@ -1212,7 +1215,6 @@ impl ChatScene {
     fn room_shown(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
-        self.stage_shown().hash(&mut h);
         match self.social.open {
             true => self.dm_open_id().hash(&mut h),
             false => {
@@ -1240,8 +1242,12 @@ impl ChatScene {
                 s.frame = window::fit_box(s.frame, area);
             }
         }
-        let shown = self.room_shown();
-        if std::mem::replace(&mut self.activity.shown, shown) != shown {
+        let (shown, called) = (self.room_shown(), self.call_behind());
+        let a = &mut self.activity;
+        let moved = std::mem::replace(&mut a.shown, shown) != shown;
+        // A call that opens its view takes the room; one that ends does not.
+        let rung = !std::mem::replace(&mut a.called, called) && called;
+        if moved || rung {
             self.activity_gives_way();
         }
     }
@@ -1297,10 +1303,20 @@ impl ChatScene {
         }
         match s.mode {
             Mode::Window if self.geometry.w >= WINDOWS_FIT => Some(Mode::Window),
-            // The call's view has the room to itself.
-            Mode::Window | Mode::Room => (!self.stage_shown()).then_some(Mode::Room),
+            Mode::Window | Mode::Room => Some(Mode::Room),
             mode => Some(mode),
         }
+    }
+    /// Your own activity has the room, or gets it back after full screen. The
+    /// call's view, a private call's too, is then out of sight as if another
+    /// place were open, so this asks nothing of that view.
+    pub(crate) fn activity_fills_room(&self) -> bool {
+        let fills = |s: &Session| match (s.mode, s.before) {
+            (Mode::Room, _) | (Mode::Full, Mode::Room) => true,
+            (Mode::Window, _) => self.geometry.w < WINDOWS_FIT,
+            _ => false,
+        };
+        self.activity.sessions.on(Side::Own).is_some_and(fills)
     }
     /// The channel's panel as a drawer slides over the window, as on the
     /// web, where the window floats lower than the drawers.

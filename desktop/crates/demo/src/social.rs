@@ -5,7 +5,7 @@ mod commands;
 mod writing;
 pub(crate) use beside::Beside;
 #[cfg(test)]
-pub(crate) use beside::tests::call as in_call;
+pub(crate) use beside::tests::{call as in_call, row as call_row};
 mod composer;
 pub(crate) use composer::{EmojiPicker, EmojiPlace, foot_of};
 mod dialogs;
@@ -1605,6 +1605,13 @@ impl ChatScene {
         if let Button::Write(c) = action {
             self.talk_write_press(c);
             return;
+        }
+        // Your enlarged activity leaves the open conversation's room at a press
+        // on its row, whatever is under way in it.
+        let here = self.dm_open_id();
+        if matches!(&action, Button::Run(Op::Read(id, None)) if here == Some(id.as_str())) {
+            self.activity_gives_way();
+            self.dm_drawer(false);
         }
         let p = &mut self.social;
         if p.busy() {

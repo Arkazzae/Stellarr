@@ -9,6 +9,10 @@ pub(crate) fn call(w: u32, h: u32) -> ChatScene {
     ring(&mut scene);
     scene
 }
+/// The rail's row of that conversation.
+pub(crate) fn row(scene: &ChatScene) -> Rect {
+    at(scene, &Button::Run(Op::Read("dm".into(), None))).unwrap()
+}
 fn ring(scene: &mut ChatScene) {
     let mut voice = fixture();
     let plain = scene.social.current().is_some_and(Conversation::plain);
