@@ -252,8 +252,9 @@ impl Sheet {
     }
     /// `.mp-facts`: rows of one fact or two halves.
     fn facts(&mut self, t: &mut i32, rows: Vec<Vec<Fact>>, w: i32) {
-        // A caption with the 4 px under it, and a value's line.
-        const CAPTION: i32 = 216;
+        // A line of a caption, what is under its last one, and a value's line.
+        const CAPTION: i32 = 176;
+        const UNDER: i32 = 40;
         const VALUE: i32 = 182;
         if rows.is_empty() {
             return;
@@ -271,16 +272,20 @@ impl Sheet {
                 let x = PAD + INSET + i as i32 * (half + 12);
                 self.say(px(*t), Role::Heading, fact.caption);
                 let room = if row.len() > 1 { half } else { inner } as u32;
-                self.texts.push(Text {
-                    x,
-                    y: px(*t),
-                    line: 1760,
-                    height: 18,
-                    text: caption_text(fact.caption, caption, room),
-                    face: caption,
-                    ink: DIM,
-                });
-                let y = *t + CAPTION;
+                let mut y = *t;
+                for part in caption.wrap_words(&fact.caption.to_uppercase(), room) {
+                    self.texts.push(Text {
+                        x,
+                        y: px(y),
+                        line: 10 * CAPTION as u32,
+                        height: 18,
+                        text: part.to_owned(),
+                        face: caption,
+                        ink: DIM,
+                    });
+                    y += CAPTION;
+                }
+                y += UNDER;
                 let (What::Call(words)
                 | What::Role(words, _)
                 | What::Words(words)
@@ -332,7 +337,7 @@ impl Sheet {
                         2 * VALUE
                     }
                 };
-                tallest = tallest.max(CAPTION + tall);
+                tallest = tallest.max(y - *t + tall);
             }
             *t += tallest;
         }
@@ -343,9 +348,6 @@ impl Sheet {
 /// `.mp-role`.
 fn role_face() -> Face {
     Face::new(10, 650).tracking(40)
-}
-fn caption_text(words: &str, face: Face, room: u32) -> String {
-    crate::shell::ellipsize_face(&words.to_uppercase(), face, room)
 }
 /// `.mp-name`.
 fn name_face() -> Face {

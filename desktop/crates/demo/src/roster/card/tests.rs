@@ -1,4 +1,5 @@
 use super::*;
+use crate::language::{Locale, sign_in};
 use crate::select::tests::{clicks, copied, drag, place as spot};
 use std::io::Write;
 use stellarr_client::social::{Request, User, View};
@@ -443,6 +444,23 @@ fn a_card_has_its_parts_where_chrome_has_them() {
     // Held by the window's edge it is on a whole pixel again.
     scene.resize(1280, l.rect.y as u32 + 384);
     assert_eq!(rows(&scene), [56, 139, 249, 312, 324, 384]);
+
+    // "Since" does not fit beside the rest of its caption: 17.6 px more.
+    for (locale, lines) in [
+        (Locale::En, ["ON THE SERVER", "SINCE"]),
+        (Locale::De, ["AUF DEM SERVER", "SEIT"]),
+    ] {
+        sign_in(locale);
+        let scene = fixture(1280, 800, "invite");
+        assert_eq!(rows(&scene), [56, 139, 249, 330, 342, 402]);
+        let texts = scene.card_layout().unwrap().sheet.texts;
+        assert!(
+            texts
+                .windows(2)
+                .any(|t| [t[0].text.as_str(), t[1].text.as_str()] == lines)
+        );
+    }
+    sign_in(Locale::Pl);
 }
 
 #[test]
