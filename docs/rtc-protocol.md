@@ -149,7 +149,7 @@ Clips decode locally in each listener's Web Audio `AudioContext` (never mixed in
 | `Studio` | 256 kb/s | 96 kb/s | mono | no | yes | 20 ms |
 | Screen audio (`music`) | 160 kb/s | 96 kb/s | stereo | no | yes | 20 ms |
 
-Smoothed RTT and packet-loss stats step `Auto` across `128`, `64`, `32`, and `16 kb/s` with hysteresis. E2EE 1:1 calls enforce constant bitrate (`cbr=1`), disable DTX (`usedtx=0`), and strip `ssrc-audio-level` so packet lengths do not leak speech activity.
+Smoothed RTT and packet-loss stats step `Auto` across `128`, `64`, and `32 kb/s` with hysteresis. E2EE 1:1 calls enforce constant bitrate (`cbr=1`), disable DTX (`usedtx=0`), and strip `ssrc-audio-level` so packet lengths do not leak speech activity.
 
 ### Capture and playback DSP chain
 
