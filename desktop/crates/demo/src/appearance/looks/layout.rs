@@ -82,11 +82,12 @@ pub(super) fn choice_name(knob: Knob) -> &'static str {
         _ => web!("theme.density.compact"),
     }
 }
-/// The choice's words with what leads them, 7 px between.
-pub(super) fn choice_width(knob: Knob) -> u32 {
+/// The choice's words with what leads them, 7 px between, in 64ths of a pixel.
+pub(super) fn choice_run(knob: Knob) -> i32 {
     let lead = lead(knob);
     let gap = if lead > 0 { 7 } else { 0 };
-    lead + gap + Face::new(12, 600).width(choice_name(knob))
+    let words = Face::new(12, 600).run_advance(choice_name(knob));
+    px((lead + gap) as i32) + words as i32
 }
 
 /// Things one after another, as many to a line as there is room for.
@@ -316,7 +317,7 @@ impl ChatScene {
         let step = TILE + px(10);
         for i in 0..count {
             let (column, line) = (i as u32 % across, (i as u32 / across) as i32);
-            let left = |c: u32| ((w + 10) * c / across) as i32;
+            let left = |c: u32| (((w + 10) * c + across / 2) / across) as i32;
             let (from, to) = (left(column), left(column + 1) - 10);
             let top = snap(y + line * step);
             let high = snap(y + line * step + TILE) - top;
@@ -331,25 +332,35 @@ impl ChatScene {
     fn look_pill(&self, r: &mut Rows, copy: &[(&str, Words)], knobs: &[Knob]) {
         // 12 px at either side of a choice, and 6 on a phone.
         let pad = if r.phone() { 12 } else { 24 };
-        let wide = |knob: &Knob| choice_width(*knob) + pad;
-        let all: u32 = knobs.iter().map(wide).sum();
+        let wide = |knob: &Knob| choice_run(*knob) + px(pad);
+        let all: i32 = knobs.iter().map(wide).sum();
         let tall = if r.large() { 50 } else { 32 };
-        let Seat { at, rest } = beside(r, copy, all + 6, px(tall));
+        let Seat { at, rest } = beside(r, copy, snap(all) as u32 + 6, px(tall));
         r.decor(Decor::Looks(at, Part::Track));
-        let room = at.width.saturating_sub(6);
-        let (mut gone, mut from) = (0, 0);
+        let room = at.width as i32 - 6;
+        let real = if snap(all) > room { px(room) } else { all };
+        // Its own end is the row's, but for a phone, where it begins the line.
+        let start = if r.phone() {
+            px(at.x + 3)
+        } else {
+            px(at.x + 3 + room) - real
+        };
+        let edge = |gone: i32| {
+            let part = i64::from(real) * i64::from(gone) / i64::from(all.max(1));
+            snap(start + part as i32)
+        };
+        let mut gone = 0;
         for knob in knobs {
+            let from = edge(gone);
             gone += wide(knob);
-            let to = room * gone / all.max(1);
             let cell = Rect::new(
-                at.x + 3 + from as i32,
+                from,
                 at.y + 3,
-                to - from,
+                (edge(gone) - from).max(0) as u32,
                 at.height.saturating_sub(6),
             );
             let cell = Seat { at: cell, rest };
             r.control(cell, Target::Looks(*knob), choice_name(*knob));
-            from = to;
         }
     }
     /// A row that ends in buttons.
@@ -431,7 +442,7 @@ impl ChatScene {
         for (n, i) in roles.enumerate() {
             let (column, line) = (n as u32 % across, (n as u32 / across) as i32);
             lines = line + 1;
-            let left = |c: u32| x + ((w + 10) * c / across) as i32;
+            let left = |c: u32| x + (((w + 10) * c + across / 2) / across) as i32;
             let (from, to) = (left(column), left(column + 1) - 10);
             let wide = (to - from).max(0) as u32;
             let top = y + line * step;

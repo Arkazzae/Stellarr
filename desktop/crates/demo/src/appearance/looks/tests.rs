@@ -255,6 +255,22 @@ fn a_file_read_after_the_sheet_closed_changes_nothing() {
     assert!(!c.receive_theme_file());
     assert!(c.appearance.looks.file_note.is_none());
 }
+/// Chrome's columns, 124.33 px each, and its joined pill, which ends with the
+/// row and gives each choice the width of its words.
+#[test]
+fn tiles_and_choices_begin_on_the_browsers_pixels() {
+    let c = scene(1280, 800);
+    let across = |knob| {
+        let r = c.look_item(knob).unwrap().rect;
+        (r.x, r.x + r.width as i32)
+    };
+    let first = across(Knob::Tile(0)).0;
+    let tiles = [1, 2, 3, 4, 5].map(|i| across(Knob::Tile(i)).0 - first);
+    assert_eq!(tiles, [124, 249, 373, 497, 622]);
+    let end = across(Knob::Scheme(1)).1;
+    let choices = [2, 0, 1].map(|i| end - across(Knob::Scheme(i)).0);
+    assert_eq!(choices, [275, 167, 79]);
+}
 #[test]
 fn a_finger_gets_larger_dots_pills_and_buttons() {
     let mut c = board(true);

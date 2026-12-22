@@ -1,7 +1,7 @@
 //! The pane painted: the shared controls where there is one, and what only
 //! this pane has: the theme tiles, the palette's chips and its codes.
 use super::super::rows::{Seat, px, snap};
-use super::layout::{READING, choice_name, choice_width, lead, role_name, sample};
+use super::layout::{READING, choice_name, choice_run, lead, role_name, sample};
 use super::*;
 use crate::controls::{Kit, Place, State, Well};
 use crate::editor::Under;
@@ -500,7 +500,8 @@ fn paint_choice(s: &mut Surface, kit: &Kit, seat: Seat, knob: Knob, on: bool, st
     let ink = if on || state.hot { INK } else { DIM };
     let ink = s.ease("choice ink", name, ink, FAST);
     let end = r.x + r.width as i32;
-    let x = r.x + (r.width as i32 - choice_width(knob) as i32).max(8) / 2;
+    let pen = px(r.x) + (px(r.width as i32) - choice_run(knob)).max(px(8)) / 2;
+    let x = snap(pen);
     match knob {
         Knob::Scheme(i) => {
             let name = ["moon", "sun", "monitor"][usize::from(i.min(2))];
@@ -516,7 +517,8 @@ fn paint_choice(s: &mut Surface, kit: &Kit, seat: Seat, knob: Knob, on: bool, st
     }
     let face = Face::new(12, 600);
     let y = face.line_from(r.y, rest, r.height);
-    view::label_face(s, x + lead as i32 + 7, y, end - 4, name, face, ink);
+    let pen = i64::from(pen + px(lead as i32 + 7));
+    view::label_run(s, pen, y, end - 4, name, face, ink);
 }
 
 #[test]
