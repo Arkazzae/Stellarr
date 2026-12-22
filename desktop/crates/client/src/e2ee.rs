@@ -9,6 +9,9 @@ mod newest;
 mod settings;
 mod setup;
 pub(crate) mod shelf;
+use crate::encryption::{
+    BACKUP_DELETED, BACKUP_MISSING, BACKUP_UNUSABLE, NOT_A_CODE, TOO_MANY, UNREADABLE, WRONG_CODE,
+};
 use crate::{
     INVALID, NETWORK, ResultWire,
     http::{self, Api},
@@ -30,7 +33,6 @@ use zeroize::Zeroizing;
 
 const LOCKED: &str = "Zmiana kluczy. Sprawdź zabezpieczenia rozmowy.";
 const BACKUP: &str = "Potrzebna kopia klucza E2EE w wersji 2.";
-const FAILED: &str = "Nie można otworzyć kopii. Sprawdź kod odzyskiwania.";
 const CHANGED: &str = crate::encryption::CODE_CHANGED;
 const CODE: &str = crate::encryption::NO_KEPT_KEY;
 const GAVE_UP: &str = crate::encryption::GAVE_UP;
@@ -118,7 +120,7 @@ fn backup_keys(code: &str, params: &Value) -> ResultWire<(Bytes, Bytes)> {
     let mut input = Zeroizing::new(String::with_capacity(100));
     if params["version"] == 1 {
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(FAILED);
+            return Err(NOT_A_CODE);
         }
         input.push_str(code);
     } else if params["version"] == 2 {
@@ -126,12 +128,12 @@ fn backup_keys(code: &str, params: &Value) -> ResultWire<(Bytes, Bytes)> {
         let prefix = input.len();
         for c in code.chars().filter(|c| !c.is_whitespace() && *c != '-') {
             if !c.is_ascii_hexdigit() || input.len() >= prefix + 64 {
-                return Err(FAILED);
+                return Err(NOT_A_CODE);
             }
             input.push(c.to_ascii_uppercase())
         }
         if input.len() != prefix + 64 {
-            return Err(FAILED);
+            return Err(NOT_A_CODE);
         }
     } else {
         return Err(BACKUP);
@@ -556,15 +558,38 @@ impl Outgoing {
 
 async fn restore(api: &Api, code: &str, own: &Value) -> ResultWire<Account> {
     let (enc, answer) = unlock_backup(api, code, 2).await?;
-    account_key(&enc, &answer, own)
+    account_key(&enc, &answer, own).map_err(|_| BACKUP_UNUSABLE)
+}
+/// Why the server did not open the backup, as the web's unlock tells it.
+async fn locked_out(response: reqwest::Response) -> &'static str {
+    match response.status().as_u16() {
+        401 => return crate::SESSION,
+        429 => return TOO_MANY,
+        _ => {}
+    }
+    let refusal: Value = http::decode(response).await.unwrap_or(Value::Null);
+    match refusal["code"].as_str() {
+        Some("pin-incorrect") => WRONG_CODE,
+        Some("backup-deleted") => BACKUP_DELETED,
+        Some("backup-missing") => BACKUP_MISSING,
+        _ => UNREADABLE,
+    }
 }
 async fn unlock_backup(api: &Api, code: &str, version: u8) -> ResultWire<(Bytes, Value)> {
     let base = format!("{}/api/me/encryption", api.origin);
-    let params: Value = http::read(api.session(api.client.get(format!("{base}/backup")))).await?;
+    let response = api
+        .session(api.client.get(format!("{base}/backup")))
+        .send()
+        .await
+        .map_err(|_| NETWORK)?;
+    if !response.status().is_success() {
+        return Err(locked_out(response).await);
+    }
+    let params: Value = http::decode(response).await?;
     // As the web's unlock (client.ts), the last attempt left goes
     // to the server too; the card says how many remain after a wrong code.
     if params["version"] != version {
-        return Err(BACKUP);
+        return Err(BACKUP_UNUSABLE);
     }
     let (proof, enc) = derive_backup(code, &params).await?;
     let response = api
@@ -574,14 +599,7 @@ async fn unlock_backup(api: &Api, code: &str, version: u8) -> ResultWire<(Bytes,
         .await
         .map_err(|_| NETWORK)?;
     if !response.status().is_success() {
-        // The refusal names a wrong code and a deleted backup, as the web
-        // reads it; anything else stays a plain failure.
-        let refusal: Value = http::decode(response).await.unwrap_or(Value::Null);
-        return Err(match refusal["code"].as_str() {
-            Some("pin-incorrect") => crate::encryption::WRONG_CODE,
-            Some("backup-deleted") => crate::encryption::BACKUP_DELETED,
-            _ => FAILED,
-        });
+        return Err(locked_out(response).await);
     }
     let answer: Value = http::decode(response).await?;
     Ok((enc, answer))

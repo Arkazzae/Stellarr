@@ -229,7 +229,7 @@ fn a_new_code_is_drawn_from_the_secret_and_never_laid_out() {
                 // A refused password keeps the code for another try.
                 answer(
                     &mut c,
-                    Report::Error("Sprawdź hasło lub zaloguj się ponownie."),
+                    Report::Error(stellarr_client::encryption::WRONG_PASSWORD),
                 );
                 assert!(matches!(step(&c), Step::Code { saved: true, .. }));
                 assert!(c.appearance.encryption.field.body.is_empty());

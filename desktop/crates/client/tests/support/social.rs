@@ -1431,10 +1431,8 @@ async fn encryption_settings() {
             .unwrap(),
     );
     assert!(reset.has_key && reset.unlocked && reset.backup);
-    assert_eq!(
-        run(Task::Unlock(second_code)).await.unwrap_err(),
-        stellarr_client::encryption::WRONG_CODE
-    );
+    let old = run(Task::Unlock(second_code)).await.unwrap();
+    assert!(matches!(old, Report::WrongCode(9)), "{old:?}");
     // The dialogs read the attempts left and the backup kind before a try.
     assert!(client.command(Command::Social(Op::BackupState)));
     let backup = tokio::time::timeout(Duration::from_secs(60), async {

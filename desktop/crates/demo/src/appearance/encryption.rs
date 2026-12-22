@@ -766,6 +766,10 @@ impl ChatScene {
                 e.status = Some(*status);
             }
             _ if !waiting => {}
+            Report::WrongCode(_) => {
+                e.error = Some(stellarr_client::encryption::WRONG_CODE);
+                drop(e.take());
+            }
             Report::Error(error) => {
                 e.error = Some(error);
                 drop(e.take());

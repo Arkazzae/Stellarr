@@ -37,6 +37,9 @@ pub enum Report {
         /// The account has a password, which confirms the ticket.
         password: bool,
     },
+    /// The code or PIN was wrong. After so many more the server deletes the
+    /// backup.
+    WrongCode(u32),
     /// The task failed, already worded.
     Error(&'static str),
 }
@@ -61,6 +64,28 @@ pub const WRONG_CODE: &str = "Błędny kod odzyskiwania.";
 pub const NO_KEPT_KEY: &str = "Wpisz kod odzyskiwania.";
 /// The last wrong attempt deleted the backup; only new keys help.
 pub const BACKUP_DELETED: &str = "Po dziesięciu błędnych próbach kopia klucza została usunięta. Na odblokowanym urządzeniu możesz utworzyć nową kopię.";
+
+/// There is no backup to open.
+pub const BACKUP_MISSING: &str = "Kopia klucza jest niedostępna. Sprawdź odblokowane urządzenie.";
+/// The backup opened, or was sealed, for another account key.
+pub const BACKUP_UNUSABLE: &str =
+    "Ta kopia nie pasuje do klucza konta. Sprawdź inne odblokowane urządzenie.";
+/// What was typed is neither a recovery code nor a PIN; no attempt was spent.
+pub const NOT_A_CODE: &str = "Sprawdź format wpisanych danych.";
+/// The server takes no more attempts for now; none was spent.
+pub const TOO_MANY: &str = "Za dużo prób. Spróbuj ponownie za kilka minut.";
+/// The backup could not be read for any other reason.
+pub const UNREADABLE: &str = "Nie udało się odczytać kopii kluczy. Spróbuj ponownie.";
+/// The account password given with a new code was wrong.
+pub const WRONG_PASSWORD: &str = "To nie jest Twoje obecne hasło.";
+/// An account without a password has to confirm a new code by a fresh sign-in.
+pub const SECOND_STEP: &str = "Potwierdź drugi krok logowania, żeby wymienić kopię klucza.";
+/// The account key was replaced elsewhere while the new code was on screen.
+pub const KEY_CHANGED: &str =
+    "Klucz konta zmienił się na innym urządzeniu. Użyj tutaj jego kodu odzyskiwania.";
+/// The new backup was not saved for any other reason.
+pub const NOT_REPLACED: &str =
+    "Nie udało się wymienić kopii. Sprawdź połączenie i spróbuj ponownie.";
 
 /// A send, encrypted call or unlock refused because the safety code changed
 /// or was said to differ. Compare the code and confirm it again first.

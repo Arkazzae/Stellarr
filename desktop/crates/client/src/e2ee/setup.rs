@@ -1,4 +1,5 @@
 use super::*;
+use crate::encryption::{KEY_CHANGED, NOT_REPLACED, SECOND_STEP, WRONG_PASSWORD};
 use crate::social::Secret;
 use data_encoding::HEXUPPER;
 
@@ -397,6 +398,30 @@ pub(super) fn device_key() -> ResultWire<(PrivateKey, String, Zeroizing<[u8; 32]
     let public = BASE64.encode(key.compute_public_key().map_err(|_| INVALID)?.as_ref());
     Ok((key, public, raw))
 }
+/// How long a prepared code can wait for the password: the person writes it
+/// down first.
+const KEPT: std::time::Duration = std::time::Duration::from_secs(3600);
+/// Why the server did not take a new backup, as the web tells it.
+fn not_replaced(problem: &Value) -> &'static str {
+    match problem["code"].as_str() {
+        Some("password-incorrect") => WRONG_PASSWORD,
+        Some("fresh-mfa-required") => SECOND_STEP,
+        Some("account-key-changed") => KEY_CHANGED,
+        _ => NOT_REPLACED,
+    }
+}
+/// The answer to a new backup, once the server took it.
+async fn replaced(reply: reqwest::Response) -> ResultWire<reqwest::Response> {
+    match reply.status().as_u16() {
+        200..=299 => Ok(reply),
+        401 => Err(crate::SESSION),
+        429 => Err(TOO_MANY),
+        _ => {
+            let problem = http::decode(reply).await.unwrap_or(Value::Null);
+            Err(not_replaced(&problem))
+        }
+    }
+}
 impl Vault {
     /// An empty `current` code uses the account key kept on this device.
     pub async fn prepare_replacement(
@@ -414,10 +439,11 @@ impl Vault {
         let (backup, migration, payload) = if account["recoveryVersion"] == 1 {
             let (enc, answer) = unlock_backup(api, current, 1).await?;
             if answer["accountKeyId"] != account_id {
-                return Err(LOCKED);
+                return Err(BACKUP_UNUSABLE);
             }
-            let old = open(&enc, &answer, b"")?;
-            let (public, payload) = fresh_identity(Some((own, &old)))?;
+            let unfit = |_| BACKUP_UNUSABLE;
+            let old = open(&enc, &answer, b"").map_err(unfit)?;
+            let (public, payload) = fresh_identity(Some((own, &old))).map_err(unfit)?;
             (
                 seal_backup(code.reveal(), payload.as_bytes()).await?,
                 Some(public),
@@ -481,8 +507,22 @@ impl Vault {
         let pending = self
             .replacement
             .take()
-            .filter(|p| p.ticket == ticket && p.created.elapsed().as_secs() < 300)
+            .filter(|p| p.ticket == ticket && p.created.elapsed() < KEPT)
             .ok_or("Zmiana kodu wygasła.")?;
+        let sent = self.send_replacement(api, &pending, password).await;
+        if sent.is_err() {
+            // The code is still on screen, and another try sends the same
+            // backup, as on the web.
+            self.replacement = Some(pending);
+        }
+        sent
+    }
+    async fn send_replacement(
+        &mut self,
+        api: &Api,
+        pending: &Pending,
+        password: &str,
+    ) -> ResultWire<()> {
         #[derive(serde::Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Change<'a> {
@@ -491,7 +531,7 @@ impl Vault {
             backup: &'a Value,
         }
         let base = format!("{}/api/me/encryption", api.origin);
-        if let Some(public) = pending.migration {
+        if let Some(public) = &pending.migration {
             #[derive(serde::Serialize)]
             #[serde(rename_all = "camelCase")]
             struct Migrate<'a> {
@@ -508,7 +548,7 @@ impl Vault {
                 expected_account_key_id: &pending.account_id,
                 migrate_from_key_id: (!pending.fresh).then_some(&pending.account_id),
                 algorithm: "x25519",
-                public_key: &public,
+                public_key: public,
                 backup: &pending.backup,
             };
             let reply = api
@@ -517,17 +557,14 @@ impl Vault {
                 .send()
                 .await
                 .map_err(|_| NETWORK)?;
-            if reply.status().as_u16() == 403 {
-                return Err("Sprawdź hasło lub zaloguj się ponownie.");
-            }
-            http::status(reply.status().as_u16())?;
+            let reply = replaced(reply).await?;
             let result: Value = http::decode(reply).await?;
             let key = &result["accountKey"];
             let id = field(key, "keyId")?;
             if !http::valid_id(id)
                 || id == pending.account_id
                 || key["algorithm"] != "x25519"
-                || key["publicKey"] != public
+                || key["publicKey"] != public.as_str()
                 || result["backup"]["failedAttempts"] != 0
                 || result["backup"]["iterations"] != pending.backup["iterations"]
             {
@@ -549,7 +586,7 @@ impl Vault {
         if reply.status().as_u16() == 409 {
             let problem: Value = http::decode(reply).await?;
             if problem["code"] != "device-missing" {
-                return Err(LOCKED);
+                return Err(not_replaced(&problem));
             }
             // Only register for this session after password verification. The
             // server invalidates stale epochs when the device list changes.
@@ -572,10 +609,7 @@ impl Vault {
             self.device = Some(key);
             reply = put().await.map_err(|_| NETWORK)?;
         }
-        if reply.status().as_u16() == 403 {
-            return Err("Sprawdź hasło lub zaloguj się ponownie.");
-        }
-        http::status(reply.status().as_u16())?;
+        let reply = replaced(reply).await?;
         let status: Value = http::decode(reply).await?;
         if status["failedAttempts"] != 0 || status["iterations"] != pending.backup["iterations"] {
             return Err(INVALID);

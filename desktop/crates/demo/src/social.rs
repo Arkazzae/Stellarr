@@ -2321,7 +2321,8 @@ impl ChatScene {
                 }
                 None
             }
-            Report::Code { .. } => None,
+            // Only an unlock or a new code for the old PIN tries one.
+            Report::Code { .. } | Report::WrongCode(_) => None,
             Report::Error(error) => {
                 if open {
                     // One try is all a new code is good for: the next press

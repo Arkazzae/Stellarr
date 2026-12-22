@@ -1,7 +1,7 @@
 //! The encryption settings pane: the account, the key kept on this device,
 //! every device holding keys, recovery code changes and resets.
 use super::*;
-use crate::encryption::{Device, Keeping, Report, Status, Task};
+use crate::encryption::{Backup, Device, Keeping, Report, Status, Task};
 use locker::{Fault, Storage};
 
 const MAX_DEVICES: usize = 100;
@@ -66,6 +66,21 @@ async fn devices(api: &Api) -> ResultWire<Option<Vec<Device>>> {
 
 impl Vault {
     pub(crate) async fn settings(&mut self, api: &Api, task: Task) -> ResultWire<Report> {
+        match self.settle(api, task).await {
+            // A wrong code costs one of the few attempts, so the pane says
+            // how many are left.
+            Err(WRONG_CODE) => match Self::backup_state(api).await {
+                Ok(Backup {
+                    remaining: Some(left),
+                    ..
+                }) => Ok(Report::WrongCode(left)),
+                _ => Err(WRONG_CODE),
+            },
+            settled => settled,
+        }
+    }
+
+    async fn settle(&mut self, api: &Api, task: Task) -> ResultWire<Report> {
         let notice = match task {
             Task::Status => None,
             Task::Unlock(code) => {

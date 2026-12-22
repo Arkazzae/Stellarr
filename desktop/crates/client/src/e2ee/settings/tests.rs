@@ -355,29 +355,44 @@ async fn a_new_code_says_whether_the_password_confirms_it() {
 }
 
 #[tokio::test]
-async fn a_wrong_code_and_a_deleted_backup_are_told_apart() {
-    use crate::encryption::{BACKUP_DELETED, Backup, WRONG_CODE};
+async fn a_refused_unlock_says_why() {
+    use crate::encryption::{
+        BACKUP_DELETED, BACKUP_MISSING, Backup, NOT_A_CODE, TOO_MANY, UNREADABLE,
+    };
     let f = fixture();
     let own = f["keys"]["self"]["accountKey"].clone();
     let mut params = f["params"].clone();
     params["remainingAttempts"] = 9.into();
-    for (refused, reply, error) in [
+    let good = f["code"].as_str().unwrap();
+    for (typed, refused, reply, told) in [
         (
+            good,
             403,
             json!({"code":"pin-incorrect","remainingAttempts":8}),
-            WRONG_CODE,
+            Ok(8),
         ),
         (
+            good,
             410,
             json!({"code":"backup-deleted","remainingAttempts":0}),
-            BACKUP_DELETED,
+            Err(BACKUP_DELETED),
         ),
-        (500, json!({}), FAILED),
+        (
+            good,
+            404,
+            json!({"code":"backup-missing"}),
+            Err(BACKUP_MISSING),
+        ),
+        (good, 429, json!({}), Err(TOO_MANY)),
+        (good, 500, json!({}), Err(UNREADABLE)),
+        (good, 401, json!({}), Err(crate::SESSION)),
+        // Never sent, so no attempt is spent.
+        ("12AB", 200, json!({}), Err(NOT_A_CODE)),
     ] {
         let mut state = account(&own);
         state["backup"]["remainingAttempts"] = 8.into();
         let params = params.clone();
-        let (api, _) = serve(move |method, path, _| match (method, path) {
+        let (api, seen) = serve(move |method, path, _| match (method, path) {
             ("GET", "/api/me/encryption") => (200, state.clone()),
             ("GET", "/api/me/encryption/backup") => (200, params.clone()),
             ("POST", "/api/me/encryption/backup/unlock") => (refused, reply.clone()),
@@ -386,11 +401,14 @@ async fn a_wrong_code_and_a_deleted_backup_are_told_apart() {
         let dir = dir();
         let store = Arc::new(locker::Memory::default());
         let mut vault = kept(&store, &dir.0).await;
-        let code = Secret::new(f["code"].as_str().unwrap().into());
-        assert_eq!(
-            vault.settings(&api, Task::Unlock(code)).await.unwrap_err(),
-            error
-        );
+        let code = Secret::new(typed.into());
+        let result = vault.settings(&api, Task::Unlock(code)).await;
+        match told {
+            Ok(left) => assert!(matches!(result, Ok(Report::WrongCode(n)) if n == left)),
+            Err(why) => assert_eq!(result.unwrap_err(), why),
+        }
+        let sent = seen.lock().unwrap().iter().any(|(m, ..)| m == "POST");
+        assert_eq!(sent, typed == good);
         // The attempts left are read before the next try.
         assert_eq!(
             Vault::backup_state(&api).await.unwrap(),
@@ -400,6 +418,25 @@ async fn a_wrong_code_and_a_deleted_backup_are_told_apart() {
             }
         );
     }
+    // A backup of another account key opens, but its key is of no use.
+    let mut state = account(&own);
+    state["accountKey"]["publicKey"] = f["keys"]["peer"]["accountKey"]["publicKey"].clone();
+    let answer = f["answer"].clone();
+    let (api, _) = serve(move |method, path, _| match (method, path) {
+        ("GET", "/api/me/encryption") => (200, state.clone()),
+        ("GET", "/api/me/encryption/backup") => (200, params.clone()),
+        ("POST", "/api/me/encryption/backup/unlock") => (200, answer.clone()),
+        _ => (404, json!({})),
+    });
+    let dir = dir();
+    let mut vault = kept(&Arc::new(locker::Memory::default()), &dir.0).await;
+    assert_eq!(
+        vault
+            .settings(&api, Task::Unlock(Secret::new(good.into())))
+            .await
+            .unwrap_err(),
+        crate::encryption::BACKUP_UNUSABLE
+    );
     // A PIN backup says so before anything is typed.
     let (api, _) = serve(|_, path, _| match path {
         "/api/me/encryption" => (
@@ -414,5 +451,79 @@ async fn a_wrong_code_and_a_deleted_backup_are_told_apart() {
             legacy: true,
             remaining: None
         }
+    );
+}
+
+#[tokio::test]
+async fn a_refused_password_leaves_the_code_on_screen_usable() {
+    use crate::encryption::{KEY_CHANGED, NOT_REPLACED, SECOND_STEP, TOO_MANY, WRONG_PASSWORD};
+    let f = fixture();
+    let old = f["keys"]["self"]["accountKey"].clone();
+    let state = Arc::new(Mutex::new(account(&old)));
+    let shared = state.clone();
+    // What each try gets, last first.
+    let refusals = Arc::new(Mutex::new(vec![
+        (503, json!({})),
+        (429, json!({})),
+        (409, json!({"code":"account-key-changed"})),
+        (403, json!({"code":"fresh-mfa-required"})),
+        (403, json!({"code":"password-incorrect"})),
+    ]));
+    let (api, seen) = serve(move |method, path, body| match (method, path) {
+        ("GET", "/api/me/encryption") => (200, shared.lock().unwrap().clone()),
+        ("GET", "/api/me/encryption/devices") => (200, devices()),
+        ("GET", "/api/me/security") => (200, json!({"hasPassword": true})),
+        ("POST", "/api/me/encryption/account-key/reset") => {
+            if let Some(refusal) = refusals.lock().unwrap().pop() {
+                return refusal;
+            }
+            let key =
+                json!({"keyId":"new-key-1","algorithm":"x25519","publicKey":body["publicKey"]});
+            *shared.lock().unwrap() = account(&key);
+            let backup =
+                json!({"version":2,"iterations":body["backup"]["iterations"],"failedAttempts":0});
+            (
+                200,
+                json!({"accountKey":key,"backup":backup,"revokedDevices":1}),
+            )
+        }
+        _ => (404, json!({})),
+    });
+    let dir = dir();
+    let mut vault = kept(&Arc::new(locker::Memory::default()), &dir.0).await;
+    let Report::Code {
+        ticket: Some(ticket),
+        ..
+    } = vault.settings(&api, Task::PrepareReset).await.unwrap()
+    else {
+        panic!("expected a reset code")
+    };
+    for why in [
+        WRONG_PASSWORD,
+        SECOND_STEP,
+        KEY_CHANGED,
+        TOO_MANY,
+        NOT_REPLACED,
+    ] {
+        let task = Task::Reset(ticket.clone(), Secret::new("typo".into()));
+        assert_eq!(vault.settings(&api, task).await.unwrap_err(), why);
+    }
+    let task = Task::Reset(ticket.clone(), Secret::new("pw".into()));
+    assert!(status(vault.settings(&api, task).await.unwrap()).unlocked);
+    // Every try sent the same new key, the one the code on screen opens.
+    let sent: Vec<_> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, path, _)| path.ends_with("/account-key/reset"))
+        .map(|(.., body)| body["publicKey"].clone())
+        .collect();
+    assert_eq!(sent.len(), 6);
+    assert!(sent.iter().all(|key| *key == sent[0]));
+    // Once it is taken there is nothing left to send.
+    let task = Task::Reset(ticket, Secret::new("pw".into()));
+    assert_eq!(
+        vault.settings(&api, task).await.unwrap_err(),
+        "Zmiana kodu wygasła."
     );
 }
