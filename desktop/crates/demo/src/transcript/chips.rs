@@ -4,6 +4,7 @@ use super::*;
 use std::cell::Cell;
 use stellarr_client::Reaction;
 use stellarr_ui::motion::{FAST, Keyframes, Pose, STANDARD};
+use stellarr_ui::text::LineBox;
 
 /// `.react-chip`: 24 px tall, 8 px inside on both ends, 5 px between the
 /// emoji and its count, a one pixel border.
@@ -38,7 +39,7 @@ fn chip_width(emoji: &str, count: u32) -> u32 {
     } else {
         width(emoji, 13)
     };
-    glyph + width(&count.to_string(), 12) + 5 + 16 + 2
+    glyph + view::reaction_face().width(&count.to_string()) + 5 + 16 + 2
 }
 
 impl Row {
@@ -163,7 +164,7 @@ impl ChatScene {
                     }
                     x += 16;
                 } else {
-                    draw(s, x, y + 3, emoji, 13, INK);
+                    draw(s, x, LineBox::centred(13, y, CHIP), emoji, 13, INK);
                     x += width(emoji, 13) as i32;
                 }
                 let color = if mine { INK } else { BODY };

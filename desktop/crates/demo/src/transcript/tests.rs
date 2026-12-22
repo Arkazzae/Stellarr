@@ -827,6 +827,9 @@ fn reactions_toggle_against_the_server_and_wrap_at_the_column() {
     sync(&mut c, &[m.clone()]);
     let mine: Vec<_> = c.room().messages[0].reactions().map(|r| r.2).collect();
     assert_eq!(mine, [false, true]);
+    // One digit or another, a chip keeps its width.
+    let widths = |chips: &[(Control, Rect)]| [chips[0].1.width, chips[1].1.width];
+    assert_eq!(widths(&c.chip_rects(0)), widths(&chips));
     // A reaction just added leads the quick row.
     assert_eq!(c.quick_reactions()[0], "🎉");
     // Many reactions wrap onto more rows, 6 px apart, and the row grows.
