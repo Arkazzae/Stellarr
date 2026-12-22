@@ -103,8 +103,18 @@ impl ChatScene {
     }
     /// `.dm-who`: the face, the name and the lock, 12 px apart.
     fn who_width(&self, c: &Conversation) -> i32 {
-        let lock = if encrypted(c) { LOCK } else { 0 };
+        let lock = if self.wears_lock(c) { LOCK } else { 0 };
         24 + 12 + name_face().width(&c.peer.display_name) as i32 + lock
+    }
+    /// Whether the lock stands beside the person's name, here and in the
+    /// rail: the conversation is encrypted. During a call this device is in,
+    /// the lock speaks for the call too, so it waits for the call's keys;
+    /// web's follows the conversation's switch alone.
+    pub(super) fn wears_lock(&self, c: &Conversation) -> bool {
+        let plain = |v: &stellarr_client::voice::Controller| {
+            v.direct() == Some(c.id.as_str()) && !v.encrypted()
+        };
+        encrypted(c) && !self.voice.as_ref().is_some_and(plain)
     }
     /// The call, the camera, the inbox's bell and the profile, as the pill
     /// bar offers them. The first two stay during another call, which a new
@@ -381,7 +391,7 @@ impl ChatScene {
                     let u = p.user(&c.peer.id).unwrap_or(&c.peer);
                     let at = Rect::new(r.x, r.y + 1, 24, 24);
                     self.person_face(s, at, &u.id, Some(&u.presence), ROOM);
-                    let lock = encrypted(c);
+                    let lock = self.wears_lock(c);
                     let right = r.x + r.width as i32;
                     let left = r.x + 36;
                     let room = (right - left - if lock { LOCK } else { 0 }).max(0) as u32;

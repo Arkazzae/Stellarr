@@ -1311,11 +1311,19 @@ async fn a_plain_call_follows_with_the_epoch_the_web_would_take() {
     let off = chat.vault.follow_call(&api, &id, &peer).await.0.unwrap();
     assert_eq!(off.id(), theirs["id"]);
 
+    // Just switched on, there is none, and the call waits for the
+    // conversation to open here. Switched off, it waits for nothing.
+    let mut chat = Chat::new(true).await;
+    let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
+    let none = chat.vault.follow_call(&api, &id, &peer).await.0;
+    assert_eq!(none.err(), Some(crate::e2ee::NOT_OPEN));
+    let mut off = Chat::new(true).await;
+    off.stand.lock().unwrap().keys["encryption"]["state"] = json!("off");
+    let none = off.vault.follow_call(&off.api, &off.id, &off.peer).await.0;
+    assert_eq!(none.err(), Some(LOCKED));
     // Open here for sending while encrypted: the epoch the next message
     // would take, made for today's keys when there is none.
-    let mut chat = Chat::new(true).await;
     assert_eq!(chat.unlock("").await, Ok(true));
-    let (api, id, peer) = (chat.api.clone(), chat.id.clone(), chat.peer.clone());
     let (followed, locked) = chat.vault.follow_call(&api, &id, &peer).await;
     assert!(locked.is_none());
     let made = chat.epochs();

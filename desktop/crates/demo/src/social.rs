@@ -862,13 +862,11 @@ impl ChatScene {
             View::Error(_) => p.card_refused(),
             _ => {}
         }
-        if let View::Changed(id, _) = &view
-            && let Some(v) = self
-                .voice
-                .as_mut()
-                .filter(|v| v.direct() == Some(id.as_str()))
+        if let View::Changed(id, encryption) = &view
+            && let Some(v) = self.voice.as_mut()
         {
-            v.select(None);
+            let on = encryption.as_ref().is_some_and(|e| e.state == "on");
+            v.protection_changed(id, on);
         }
         if !p.open {
             // An unblock from the settings answers with fresh lists; they wait

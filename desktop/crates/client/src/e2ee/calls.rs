@@ -55,12 +55,11 @@ async fn listed(api: &Api, id: &str) -> ResultWire<Vec<Value>> {
 }
 
 impl Vault {
-    // The keys of `id` as read now, and the account key kept here, when a
-    // call may take an epoch of the conversation, as the web's accountPair
-    // and checkVerification decide (client.ts followCall and callEpoch): it is
-    // bound to `peer`, this account's key is the one read, and a code
+    // The keys of `id` as read now, when a call may take an epoch of the
+    // conversation, as the web's accountPair and checkVerification decide
+    // (client.ts followCall and callEpoch): it is bound to `peer`, and a code
     // compared here still holds.
-    async fn for_call(&mut self, api: &Api, id: &str, peer: &str) -> ResultWire<(Value, Account)> {
+    async fn for_call(&mut self, api: &Api, id: &str, peer: &str) -> ResultWire<Value> {
         let keys = directory(api, id).await?;
         if keys["conversationId"] != id
             || keys["peer"]["userId"] != peer
@@ -74,6 +73,10 @@ impl Vault {
         if self.code_changed(peer, Some(&setup::safety(&keys)?)) {
             return Err(CHANGED);
         }
+        Ok(keys)
+    }
+    // The account key kept here, when it is the one `keys` name.
+    async fn own_key(&mut self, api: &Api, keys: &Value) -> ResultWire<Account> {
         let own = &keys["self"]["accountKey"];
         let account = match &self.account {
             Some(account) => account.clone(),
@@ -82,8 +85,7 @@ impl Vault {
         if &account["accountKey"] != own {
             return Err(LOCKED);
         }
-        let private = self.locker.account(own).await?.ok_or(CODE)?;
-        Ok((keys, private))
+        self.locker.account(own).await?.ok_or(CODE)
     }
 
     // Opens `item`, an epoch of the conversation `keys` are of, when it was
@@ -103,9 +105,10 @@ impl Vault {
     /// The epoch a plain call follows its conversation into encryption
     /// with, as the web's followCall (client.ts): while it is
     /// encrypted and open here for sending, the one the next message would
-    /// go out with, and otherwise the newest this device can open. When
-    /// deciding it locked the conversation, the view that says so comes
-    /// with it.
+    /// go out with, and otherwise the newest this device can open. Without
+    /// one the answer is `NOT_OPEN` while the conversation is encrypted: as
+    /// it opens here, it gets one. When deciding it locked the conversation,
+    /// the view that says so comes with it.
     pub(crate) async fn follow_call(
         &mut self,
         api: &Api,
@@ -113,15 +116,25 @@ impl Vault {
         peer: &str,
     ) -> (ResultWire<Arc<Epoch>>, Option<crate::social::View>) {
         let read = tokio::time::timeout(LIMIT, async {
-            let (keys, private) = self.for_call(api, id, peer).await?;
+            let keys = self.for_call(api, id, peer).await?;
             self.keys_read(id, peer, &keys)?;
+            let private = self.own_key(api, &keys).await;
             Ok((keys, private))
         });
         let (keys, private) = match read.await.unwrap_or(Err(NETWORK)) {
             Ok(read) => read,
             Err(error) => return (Err(error), None),
         };
-        if keys["encryption"]["state"] == "on" && self.open_for(id).is_some() {
+        let on = keys["encryption"]["state"] == "on";
+        let waits = |error: &'static str| match error {
+            LOCKED | CODE if on => NOT_OPEN,
+            error => error,
+        };
+        let private = match private {
+            Ok(private) => private,
+            Err(error) => return (Err(waits(error)), None),
+        };
+        if on && self.open_for(id).is_some() {
             return self.call_keys(api, id, peer).await;
         }
         let newest = tokio::time::timeout(LIMIT, async {
@@ -131,7 +144,7 @@ impl Vault {
                 .map(Arc::new)
                 .ok_or(LOCKED)
         });
-        (newest.await.unwrap_or(Err(NETWORK)), None)
+        (newest.await.unwrap_or(Err(NETWORK)).map_err(waits), None)
     }
 
     /// The epoch a frame of the call in `id` names by the low 16 bits of its
@@ -148,7 +161,8 @@ impl Vault {
     ) -> ResultWire<Arc<Epoch>> {
         let under = |sequence: Option<u64>| sequence.is_some_and(|s| s as u16 == named);
         let found = tokio::time::timeout(LIMIT, async {
-            let (keys, private) = self.for_call(api, id, peer).await?;
+            let keys = self.for_call(api, id, peer).await?;
+            let private = self.own_key(api, &keys).await?;
             let held = (self.older.values())
                 .filter(|e| e.conversation == id && e.peer == peer && under(e.sequence))
                 .filter(|e| self.retired_readable(e))

@@ -27,7 +27,7 @@ impl ChatScene {
                     row_face(row),
                     presence(p.user(&c.peer.id).unwrap_or(&c.peer)),
                 )];
-                if c.encryption.as_ref().is_some_and(|e| e.state == "on") {
+                if self.wears_lock(c) {
                     marks.push((lock_mark(row, !read), web!("e2ee.lock")));
                 }
                 if read && self.dm_in_call(id) {

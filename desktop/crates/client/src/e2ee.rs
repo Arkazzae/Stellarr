@@ -681,6 +681,9 @@ pub(crate) enum Purpose {
 /// A plain call refused: the conversation is encrypted on the server, or
 /// this device has no consent to plaintext with the person.
 pub(crate) const PLAIN_REFUSED: &str = "Połączenie wymaga rozmowy bez E2EE.";
+/// The conversation a plain call would follow is encrypted, and this device
+/// has no key of it before it is opened here.
+pub(crate) const NOT_OPEN: &str = "Rozmowa nie jest tu jeszcze otwarta.";
 /// What a direct call asks the chat task, with the conversation, the person
 /// and where the answer goes: the epoch an encrypted call starts or goes on
 /// with, or whether a plain one may start, as the web's callKeys decides

@@ -566,7 +566,7 @@ impl ChatScene {
             name_end = left - 12;
         }
         let mut name_x = x;
-        if c.encryption.as_ref().is_some_and(|e| e.state == "on") {
+        if self.wears_lock(c) {
             let at = lock_mark(r, unread);
             icon(s, "lock", at.x, at.y, at.width, DIM);
             name_x += 21;

@@ -271,6 +271,9 @@ pub struct Controller {
     people: people::People,
     direct: bool,
     encrypted: bool,
+    /// A private call that began plain, until the word that its conversation
+    /// was encrypted: the switch it follows, or has just followed.
+    follows: bool,
     peer_id: String,
     capture: Option<Arc<video::Permit>>,
     sharing: Option<Arc<video::Permit>>,
@@ -338,6 +341,7 @@ fn fresh_controller(
             people: Default::default(),
             direct: false,
             encrypted: false,
+            follows: false,
             peer_id: String::new(),
             sources: vec![],
             streams: Default::default(),
@@ -527,7 +531,22 @@ impl Controller {
         self.peer_id = peer_id.into();
         self.direct = true;
         self.encrypted = encrypted;
+        self.follows = !encrypted;
         self.send();
+    }
+    /// The protection of `conversation` changed; it is encrypted now when
+    /// `on`. An encrypted call in it ends, and never goes on plain. A plain
+    /// one stays, as on the web: the call itself takes the conversation's
+    /// keys where it can (`Update::Encrypted`), before or after this word of
+    /// the same switch.
+    pub fn protection_changed(&mut self, conversation: &str, on: bool) {
+        if self.direct() != Some(conversation) {
+            return;
+        }
+        let followed = on && std::mem::take(&mut self.follows);
+        if self.encrypted && !followed {
+            self.select(None)
+        }
     }
     /// Joins a room, or with nothing leaves the call. Leaving sounds once
     /// the call is gone, on the speaker that messages' sounds share.
@@ -565,6 +584,7 @@ impl Controller {
             self.sequences.remove(&removed.id);
             self.direct = false;
             self.encrypted = false;
+            self.follows = false;
         }
         self.generation += 1;
         self.link = Default::default();

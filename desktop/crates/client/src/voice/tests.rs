@@ -1408,12 +1408,12 @@ async fn a_plain_call_follows_its_conversation_into_encryption() {
                         "encryption": {"state": "on", "currentEpochId": "now"},
                         "currentEpoch": {"id": "now", "sequence": 3},
                     });
-                    let _ = reply.send(if follows == 1 {
-                        Err(crate::encryption::CODE_CHANGED)
-                    } else {
-                        Ok(Arc::new(crate::e2ee::Epoch::sample(
+                    let _ = reply.send(match follows {
+                        1 => Err(crate::encryption::CODE_CHANGED),
+                        2 => Err(crate::e2ee::NOT_OPEN),
+                        _ => Ok(Arc::new(crate::e2ee::Epoch::sample(
                             "dm", "me", "peer", directory,
-                        )))
+                        ))),
                     });
                     let _ = told.send("follow");
                 }
@@ -1466,9 +1466,11 @@ async fn a_plain_call_follows_its_conversation_into_encryption() {
         assert_eq!(questions.recv().await, Some("follow"));
         let quiet = timeout(Duration::from_millis(300), ws.next()).await;
         assert!(quiet.is_err(), "{quiet:?}");
-        // The other side encrypts: asked again, it follows them.
+        // The other side encrypts: asked again, it follows them, once the
+        // conversation is open here.
         let encrypts = json!({"type":"event","name":"VoiceSignal","data":{"channelId":"dm","fromUserId":"peer","kind":"state","protocolVersion":1,"payload":json!({"encrypted":true}).to_string()}});
         ws.send(Message::text(encrypts.to_string())).await.unwrap();
+        assert_eq!(questions.recv().await, Some("follow"));
         assert_eq!(questions.recv().await, Some("follow"));
         let mut req = request(&mut ws).await;
         while req["method"] != "OpenMediaSession" {

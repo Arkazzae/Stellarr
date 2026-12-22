@@ -783,7 +783,8 @@ pub(super) async fn run(
         }
         let seated = turn == Some(Turn::Seated);
         let follows = followed.take();
-        if std::mem::take(&mut lost) || follows.is_some() || seated {
+        let encrypts = follows.is_some();
+        if std::mem::take(&mut lost) || encrypts || seated {
             let now = Instant::now();
             // As the web's (webrtcSfu.ts `replace`): the lost connection
             // closes at once, so nothing of it plays, and the next session
@@ -811,6 +812,12 @@ pub(super) async fn run(
             (ice_lost, session_up) = (None, false);
             arrivals.forget();
             link.forget_session();
+            if encrypts {
+                // Said once the plain session is gone, so that no screen
+                // calls encrypted what still goes out plain.
+                out.emit(Event::Voice(Update::Encrypted(target.generation)))
+                    .await;
+            }
         }
         let broken = active && (!session_up || ice_lost.is_some());
         if std::mem::replace(&mut unsteady, broken) != broken {
@@ -1261,7 +1268,9 @@ pub(super) async fn run(
             answer=async{following.as_mut().unwrap().await}, if following.is_some()=>{
                 following=None;
                 let gone=ends.has_changed().unwrap_or(true);
-                if gone || matches!(answer,Ok(Err(NETWORK))){again=Some(Instant::now()+ASK_AGAIN);}
+                // Nor is there a key while the conversation is not open here
+                // yet: once it is, the call follows.
+                if gone || matches!(answer,Ok(Err(NETWORK|crate::e2ee::NOT_OPEN))){again=Some(Instant::now()+ASK_AGAIN);}
                 // Keys that went since are not followed with.
                 if gone{continue}
                 // No keys to follow with: the call stays as it is.
@@ -1277,7 +1286,6 @@ pub(super) async fn run(
                     link.directory.encrypt();
                     link.directory.local_id=Some(session.local_id.clone());
                     followed=Some(session);
-                    out.emit(Event::Voice(Update::Encrypted(target.generation))).await;
                 }
             }
             _=tick.tick()=>{

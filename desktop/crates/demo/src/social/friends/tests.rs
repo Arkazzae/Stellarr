@@ -903,6 +903,65 @@ fn a_moved_switch_closes_nothing_where_nothing_was_encrypted() {
     assert!(!scene.social.current().unwrap().plain() && scene.composer_off().is_some());
 }
 
+/// Whether the call's words say that it is encrypted, and whether the lock
+/// stands beside the person's name.
+fn says_encrypted(scene: &ChatScene) -> [bool; 2] {
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(scene));
+    let words = [web!("dm.callEncrypted"), web!("e2ee.lock")];
+    let heard = tree.items.iter().any(|i| {
+        let said = [i.node.label(), i.node.description()];
+        (said.iter().flatten()).any(|t| words.iter().any(|w| t.contains(w)))
+    });
+    [heard, scene.wears_lock(scene.social.current().unwrap())]
+}
+
+#[test]
+fn a_call_in_the_clear_says_encrypted_only_once_it_is() {
+    use stellarr_client::voice::Update;
+    let on = || {
+        let list = with("on", None, Some("2026-01-01T00:00:00Z"));
+        View::Changed("dm".into(), list.conversations[0].encryption.clone())
+    };
+    let direct = |scene: &ChatScene| scene.voice.as_ref().unwrap().direct().is_some();
+    let calling = || {
+        let mut scene = dm(1280, 720, with("requested", Some("maja"), None));
+        press(&mut scene, |b| *b == Button::Call);
+        scene.voice_update(Update::Connected(1));
+        assert!(direct(&scene) && says_encrypted(&scene) == [false; 2]);
+        scene
+    };
+    // Accepted, with no key for the call to follow with: it goes on, plain,
+    // and nothing calls it encrypted.
+    let mut scene = calling();
+    scene.social_result(on());
+    assert!(direct(&scene) && !scene.voice.as_ref().unwrap().encrypted());
+    assert_eq!(says_encrypted(&scene), [false; 2]);
+    paint(&scene);
+    // With one, both say so from the call's own word on, whichever of the
+    // two connections was told first.
+    scene.voice_update(Update::Encrypted(1));
+    assert_eq!(says_encrypted(&scene), [true; 2]);
+    paint(&scene);
+    let mut early = calling();
+    early.voice_update(Update::Encrypted(1));
+    assert_eq!(says_encrypted(&early), [true, false]);
+    early.social_result(on());
+    assert!(direct(&early));
+    assert_eq!(says_encrypted(&early), [true; 2]);
+    // Encrypted, it never goes on plain: what changes next ends it.
+    for mut scene in [scene, early] {
+        assert!(scene.voice.as_ref().unwrap().encrypted());
+        let off = with("off", None, None).conversations.remove(0).encryption;
+        scene.social_result(View::Changed("dm".into(), off));
+        assert!(!direct(&scene));
+    }
+    let mut again = calling();
+    again.social_result(on());
+    again.voice_update(Update::Encrypted(1));
+    again.social_result(on());
+    assert!(!direct(&again));
+}
+
 #[test]
 fn composer_note_asks_once_before_a_once_encrypted_chat_goes_on_in_the_clear() {
     for (state, by) in [("off", None), ("requested", Some("maja"))] {
