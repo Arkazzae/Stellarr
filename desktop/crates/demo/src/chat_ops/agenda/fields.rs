@@ -5,7 +5,7 @@
 //! phone's foot, scrolling where the window is too short for it.
 use super::*;
 use crate::controls::{Button, Look, Place, State};
-use crate::suggestions::Typed;
+use crate::suggestions::{Typed, people::scroll_mark};
 use stellarr_ui::text::Face;
 
 const TITLE: Face = Face::new(20, 700);
@@ -46,10 +46,6 @@ pub(super) fn grown(r: Rect, by: u32) -> Rect {
         r.height + 2 * by,
     )
 }
-/// Rows of `tall` px centred in `r`, `side` px wide at its left edge.
-pub(super) fn square_in(r: Rect, x: i32, side: u32) -> Rect {
-    Rect::new(x, r.y + (r.height as i32 - side as i32) / 2, side, side)
-}
 
 /// How long `text` is to an HTML field's `maxlength`.
 pub(super) fn units(text: &str) -> usize {
@@ -74,14 +70,21 @@ pub(super) fn one_line(text: &str) -> String {
 
 /// A line of text on a sheet.
 pub(super) struct Words {
-    pub x: i32,
+    x: i32,
     /// Where its line begins under the sheet's top, in hundredths of a
     /// pixel.
     y: u32,
     face: Face,
     line: u32,
     ink: Color,
-    text: String,
+    pub text: String,
+}
+/// Paints them on a sheet that begins at (`left`, `top`).
+pub(super) fn paint_words(s: &mut Surface, words: &[Words], (left, top): (i32, i32)) {
+    for w in words {
+        let line = w.face.line_below(w.line, top, w.y as i32);
+        w.face.draw(s, left + w.x, line, &w.text, w.ink);
+    }
 }
 
 /// What stands on a sheet from top to bottom: its words, and the parts that
@@ -96,16 +99,19 @@ pub(super) struct Column<P> {
     pub parts: Vec<(P, Rect)>,
 }
 impl<P: Copy + PartialEq> Column<P> {
-    /// An empty one with the sheet's title and the line under it.
-    fn new(wide: u32) -> Self {
+    /// An empty one. A card in the middle of the window may stand between
+    /// two pixels: `lead` is how far past one, in hundredths of it, so that
+    /// all on it rounds where the browser rounds it.
+    pub fn new(wide: u32, lead: u32) -> Self {
         Self {
             wide,
-            y: 0,
+            y: lead,
             reach: 0,
             words: vec![],
             parts: vec![],
         }
     }
+    /// The sheet's title and the line under it.
     pub fn head(&mut self, title: &str, sub: &str) {
         self.text((0, self.wide), title, TITLE, TITLE_LINE, INK);
         self.y += 400;
@@ -189,7 +195,6 @@ pub(super) struct Paper<P> {
     /// Where the column begins, scrolled.
     pub left: i32,
     pub top: i32,
-    pub wide: u32,
     /// How far it scrolls, and how far it is.
     pub limit: u32,
     pub scroll: u32,
@@ -215,38 +220,45 @@ pub(super) fn laid<P: Copy + PartialEq>(
     // The padding inside a line of 1 px.
     let (side, over, under) = if phone { (17, 21, 17) } else { (25, 25, 25) };
     let room = width.saturating_sub(2 * side).max(1);
-    let lay = |room| {
-        let mut column = Column::new(room);
+    let lay = |room, lead| {
+        let mut column = Column::new(room, lead);
         write(&mut column);
-        let tall = px(column.y) as u32 + over + under;
-        let whole = tall.max(over + column.reach as u32 + 1);
-        (column, tall.min(most), whole)
+        column
     };
-    let (mut column, mut height, mut whole) = lay(room);
+    // The card's height in hundredths of a pixel, and all of the sheet's.
+    let sizes = |column: &Column<P>| {
+        let tall = column.y + 100 * (over + under);
+        let whole = tall.max(100 * (over + column.reach as u32 + 1));
+        (tall.min(100 * most), whole)
+    };
+    let mut column = lay(room, 0);
+    let (mut height, mut whole) = sizes(&column);
     if whole > height {
-        (column, height, whole) = lay(room.saturating_sub(BAR).max(1));
+        column = lay(room.saturating_sub(BAR).max(1), 0);
+        (height, whole) = sizes(&column);
     }
     let left = (w - width) as i32 / 2;
-    let above = if phone {
-        (h - height) as i32
-    } else {
-        (h - height) as i32 / 2
-    };
-    let card = Rect::new(left, above, width, height);
-    let limit = whole.saturating_sub(height);
+    let above = (100 * h - height) / if phone { 1 } else { 2 };
+    if above % 100 > 0 {
+        column = lay(column.wide, above % 100)
+    }
+    let (above, card) = (above / 100, {
+        let y = px(above);
+        Rect::new(left, y, width, (px(above + height) - y) as u32)
+    });
+    let limit = px(whole - height) as u32;
     let scroll = scroll.min(limit);
-    let (x, y) = (left + side as i32, above + over as i32 - scroll as i32);
+    let (x, y) = (left + side as i32, (above + over) as i32 - scroll as i32);
     let mut paper = Paper {
         card,
         view: Rect::new(
-            left + 1,
-            above + 1,
-            width.saturating_sub(2),
-            height.saturating_sub(2),
+            card.x + 1,
+            card.y + 1,
+            card.width.saturating_sub(2),
+            card.height.saturating_sub(2),
         ),
         left: x,
         top: y,
-        wide: column.wide,
         limit,
         scroll,
         phone,
@@ -255,9 +267,6 @@ pub(super) fn laid<P: Copy + PartialEq>(
     };
     for (_, r) in &mut paper.parts {
         (r.x, r.y) = (r.x + x, r.y + y);
-    }
-    for words in &mut paper.words {
-        words.x += x;
     }
     paper
 }
@@ -304,9 +313,18 @@ impl ChatScene {
         paper: &Paper<P>,
         parts: impl FnOnce(&mut Surface),
     ) {
-        let (tones, r) = (&self.appearance.tones, paper.card);
-        if paper.phone {
-            // It stands on the window's foot, square there.
+        self.paint_sheet_card(s, paper.card, paper.phone);
+        s.with_clip(paper.view, |s| {
+            paint_words(s, &paper.words, (paper.left, paper.top));
+            parts(s);
+        });
+        let high = (paper.view.height + paper.limit) as i32;
+        scroll_mark(s, paper.view, high, paper.scroll as i32);
+    }
+    /// `.card` of a sheet, on the window's foot on a phone and square there.
+    pub(super) fn paint_sheet_card(&self, s: &mut Surface, r: Rect, phone: bool) {
+        let tones = &self.appearance.tones;
+        if phone {
             s.shadow(r, 18, 34, 90, tones.elev_modal);
             let tall = Rect::new(r.x, r.y, r.width, r.height + 18);
             s.with_clip(r, |s| {
@@ -319,23 +337,6 @@ impl ChatScene {
             s.shadow(r, 16, 34, 90, tones.elev_modal);
             s.rounded(r, 16, ROOM);
             s.border(r, 16, 1, tones.line_subtle);
-        }
-        s.with_clip(paper.view, |s| {
-            for w in &paper.words {
-                let line = w.face.line_below(w.line, paper.top, w.y as i32);
-                w.face.draw(s, w.x, line, &w.text, w.ink);
-            }
-            parts(s);
-        });
-        if paper.limit > 0 {
-            // The mark in the middle of the browser's proportional thumb.
-            let v = paper.view;
-            let thumb = (v.height * v.height / (v.height + paper.limit)).max(16);
-            let mark = thumb.min(48);
-            let y = v.y + ((v.height - thumb) * paper.scroll / paper.limit) as i32;
-            let x = v.x + v.width as i32 - 6;
-            let y = y + (thumb - mark) as i32 / 2;
-            s.fill(Rect::new(x, y, 3, mark), LINE);
         }
     }
     /// `.input`: the box of a field.
@@ -410,7 +411,7 @@ pub(super) fn edit(d: &mut Draft, e: &Event) -> Option<Option<String>> {
 }
 
 /// A description's lines: 14 px at 1.45.
-const AREA_LINE: u32 = 2030;
+pub(super) const AREA_LINE: u32 = 2030;
 
 /// Text of several lines being typed, in the inside of its box. It scrolls
 /// to keep the caret in sight.
@@ -422,10 +423,12 @@ pub(super) struct Area {
     fresh: std::ops::Range<usize>,
     /// Where each line begins and ends.
     lines: Vec<std::ops::Range<usize>>,
+    /// The height of one, in hundredths of a pixel.
+    line: u32,
     r: Rect,
 }
 impl Area {
-    pub fn new(draft: &Draft, ime: &str, r: Rect) -> Self {
+    pub fn new(draft: &Draft, ime: &str, r: Rect, line: u32) -> Self {
         let mut text = draft.body.clone();
         text.insert_str(draft.caret, ime);
         let base = text.as_ptr() as usize;
@@ -448,6 +451,7 @@ impl Area {
             fresh: draft.caret..draft.caret + ime.len(),
             lines,
             text,
+            line,
             r,
         }
     }
@@ -460,7 +464,8 @@ impl Area {
         self.lines.iter().rposition(on).unwrap_or(0)
     }
     fn first(&self) -> usize {
-        let rows = (self.r.height * 100 / AREA_LINE).max(1) as usize;
+        // The room for whole lines was cut to a whole pixel.
+        let rows = ((self.r.height * 100 + 99) / self.line).max(1) as usize;
         (self.current() + 1).saturating_sub(rows)
     }
     /// The left end of byte `at` of line `i`.
@@ -470,7 +475,7 @@ impl Area {
         self.r.x + TEXT.caret_x(words, at) as i32
     }
     fn y(&self, i: usize) -> i32 {
-        self.r.y + px((i - self.first()) as u32 * AREA_LINE)
+        self.r.y + px((i - self.first()) as u32 * self.line)
     }
     fn along(&self, i: usize, x: i32) -> usize {
         let x = (x - self.r.x).max(0) as u32;
@@ -478,7 +483,7 @@ impl Area {
     }
     /// The place in the text under a point.
     pub fn at(&self, x: i32, y: i32) -> usize {
-        let row = (y - self.r.y).max(0) as u32 * 100 / AREA_LINE;
+        let row = (y - self.r.y).max(0) as u32 * 100 / self.line;
         let last = self.lines.len() - 1;
         self.along((self.first() + row as usize).min(last), x)
     }
@@ -496,7 +501,7 @@ impl Area {
     /// Where an input method puts its window.
     pub fn place(&self) -> (i32, i32) {
         let i = self.current();
-        (self.x(i, self.caret), self.y(i) + 21)
+        (self.x(i, self.caret), self.y(i) + px(self.line) + 1)
     }
     pub fn paint(&self, s: &mut Surface, focused: bool) {
         // A caret at the end of a full line still shows.
@@ -504,6 +509,8 @@ impl Area {
         s.with_clip(clip, |s| {
             for i in self.first()..self.lines.len() {
                 let (y, line) = (self.y(i), &self.lines[i]);
+                // The browser marks and writes in the middle of a line.
+                let mid = y + (px(self.line) - 18) / 2;
                 if y >= self.r.y + self.r.height as i32 {
                     break;
                 }
@@ -513,18 +520,19 @@ impl Area {
                 };
                 if let Some((from, to)) = bar(&self.marked).filter(|_| focused) {
                     let wide = (to - from).max(4) as u32;
-                    s.fill(Rect::new(from, y + 1, wide, 18), BRAND);
+                    s.fill(Rect::new(from, mid, wide, 18), BRAND);
                 }
-                let below = ((i - self.first()) as u32 * AREA_LINE) as i32;
-                let at = TEXT.line_below(AREA_LINE, self.r.y, below);
+                let below = ((i - self.first()) as u32 * self.line) as i32;
+                let at = TEXT.line_below(self.line, self.r.y, below);
                 TEXT.draw(s, self.r.x, at, self.words(i), INK);
                 if let Some((from, to)) = bar(&self.fresh) {
-                    s.fill(Rect::new(from, y + 18, (to - from) as u32, 1), LILAC);
+                    s.fill(Rect::new(from, mid + 17, (to - from) as u32, 1), LILAC);
                 }
             }
             if focused {
                 let i = self.current();
-                let caret = Rect::new(self.x(i, self.caret), self.y(i) + 1, 1, 18);
+                let y = self.y(i) + (px(self.line) - 18) / 2;
+                let caret = Rect::new(self.x(i, self.caret), y, 1, 18);
                 s.fill(caret, LILAC);
             }
         });
@@ -553,7 +561,7 @@ mod tests {
     fn an_area_goes_from_line_to_line() {
         let r = Rect::new(10, 10, 200, 61);
         let d = Draft::kept("Koc\nTermos\n");
-        let area = Area::new(&d, "", r);
+        let area = Area::new(&d, "", r, AREA_LINE);
         assert_eq!(area.lines, [0..4, 4..11, 11..11]);
         assert_eq!((area.current(), area.first()), (2, 0));
         assert_eq!(area.step(true), 4);
@@ -562,10 +570,13 @@ mod tests {
         assert_eq!(area.at(300, 35), 10);
         // A fourth line moves the first one out.
         let d = Draft::kept("a\nb\nc\nd");
-        let area = Area::new(&d, "e", r);
+        let area = Area::new(&d, "e", r, AREA_LINE);
         assert_eq!((area.current(), area.first()), (3, 1));
         assert_eq!(area.words(3), "de");
         assert_eq!(area.place().1, 10 + 41 + 21);
+        // Three lines of 22.4 px in 67.
+        let area = Area::new(&d, "", Rect::new(10, 10, 200, 67), 2240);
+        assert_eq!(area.first(), 1);
     }
     #[test]
     fn a_sheet_stands_in_the_middle_or_on_a_phones_foot() {
@@ -577,7 +588,8 @@ mod tests {
         };
         let wide = laid((1280, 800), 0, write);
         // 25 + 25 + 4 + 20.8 + 16 + 20.8 + 6 + 42 + 22 + 36 + 25.
-        assert_eq!(wide.card, Rect::new(400, 278, 480, 243));
+        // From 278.7 to 521.3.
+        assert_eq!(wide.card, Rect::new(400, 279, 480, 242));
         let field = wide.rect(1).unwrap();
         assert_eq!((field.x, field.width, field.height), (425, 430, 42));
         assert_eq!(field.y, 278 + 25 + 93);
@@ -590,9 +602,9 @@ mod tests {
         let short = laid((1280, 200), 500, write);
         assert_eq!((short.card.height, short.limit), (152, 91));
         assert_eq!(short.scroll, 91);
-        assert_eq!(short.wide, 422);
+        assert_eq!(short.rect(1).unwrap().width, 422);
         let top = laid((1280, 200), 0, write);
-        assert_eq!(top.follow(top.rect(1).unwrap()), 0);
+        assert_eq!(top.follow(top.rect(1).unwrap()), 17);
         assert_eq!(top.follow(top.rect(3).unwrap()), 75);
     }
 }

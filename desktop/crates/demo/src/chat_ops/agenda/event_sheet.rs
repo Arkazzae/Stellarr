@@ -5,7 +5,7 @@
 use super::*;
 use crate::controls::{Choice as Offer, Pick as Picked, Place, Select, Spot, State};
 use fields::{
-    Area, Column, INPUT, Paper, TEXT, Well, edit, inside, laid, one_line, put, px, typed,
+    AREA_LINE, Area, Column, INPUT, Paper, TEXT, Well, edit, inside, laid, one_line, put, px, typed,
 };
 use picker::{Hit, Part, Picker, read_time};
 use stellarr_client::chat_ops::agenda::{
@@ -839,7 +839,7 @@ impl ChatScene {
                         refused: false,
                     };
                     self.paint_well(s, r, well);
-                    Area::new(&sheet.about, ime, about_words(r)).paint(s, focused);
+                    Area::new(&sheet.about, ime, about_words(r), AREA_LINE).paint(s, focused);
                 }
                 Field::Kind(voice) => {
                     let on = sheet.voice == voice;
@@ -981,7 +981,7 @@ impl ChatScene {
         let draft = self.event_sheet()?.draft(field)?;
         let r = l.paper.rect(field)?;
         Some(if field == Field::About {
-            Area::new(draft, "", about_words(r)).at(x, y)
+            Area::new(draft, "", about_words(r), AREA_LINE).at(x, y)
         } else {
             typed(draft, "").at(event_words(field, r), x)
         })
@@ -1017,7 +1017,7 @@ impl ChatScene {
         let line_up = |c: &Self, up| {
             let r = about_words(l.paper.rect(Field::About)?);
             let draft = &c.event_sheet()?.about;
-            Some(Area::new(draft, "", r).step(up))
+            Some(Area::new(draft, "", r, AREA_LINE).step(up))
         };
         let composing = !self.preedit.is_empty();
         match e {
@@ -1174,7 +1174,7 @@ impl ChatScene {
         let draft = sheet.draft(sheet.focus)?;
         let r = self.event_layout()?.paper.rect(sheet.focus)?;
         Some(if sheet.focus == Field::About {
-            Area::new(draft, &self.preedit, about_words(r)).place()
+            Area::new(draft, &self.preedit, about_words(r), AREA_LINE).place()
         } else {
             typed(draft, &self.preedit).place(event_words(sheet.focus, r))
         })

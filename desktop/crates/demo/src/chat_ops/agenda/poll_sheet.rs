@@ -1205,7 +1205,8 @@ mod tests {
     }
     #[test]
     fn an_answer_takes_an_emoji_and_lets_go_of_it() {
-        let mut c = filled(1280, 900, &["A", "B"]);
+        // The grid has room under its button.
+        let mut c = filled(1280, 1200, &["A", "B"]);
         press(&mut c, Part::Emoji(1));
         assert!(matches!(
             c.take_action(),

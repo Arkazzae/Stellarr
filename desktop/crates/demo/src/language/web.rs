@@ -652,6 +652,7 @@ macro_rules! web {
     ("composer.schedule.passed") => { tr!("Ten termin już minął. Wybierz nowy.", "That time has passed. Choose another.", "Dieser Zeitpunkt ist vorbei. Wählen Sie einen neuen.") };
     ("composer.schedule.pick") => { tr!("Wybierz termin…", "Choose a time…", "Zeitpunkt wählen…") };
     ("composer.schedule.previousMonth") => { tr!("Poprzedni miesiąc", "Previous month", "Vorheriger Monat") };
+    ("composer.schedule.refused.changed") => { tr!("Ta wiadomość właśnie się zmieniła. Lista jest już aktualna.", "This message changed just now. The list is up to date.", "Diese Nachricht hat sich gerade geändert. Die Liste ist aktuell.") };
     ("composer.schedule.remove") => { tr!("Usuń termin", "Remove send time", "Sendezeit entfernen") };
     ("composer.schedule.send") => { tr!("Zaplanuj", "Schedule", "Planen") };
     ("composer.schedule.time") => { tr!("Godzina", "Time", "Uhrzeit") };
@@ -1225,6 +1226,7 @@ macro_rules! web {
     ("roster.people") => { tr!("Osoby", "People", "Personen") };
     ("roster.silent") => { tr!("Cisza", "Silent", "Spricht nicht") };
     ("roster.speaking") => { tr!("Mówi", "Speaking", "Spricht") };
+    ("scheduled.actionFailed") => { tr!("Nie udało się. Spróbuj ponownie.", "That did not work. Try again.", "Das hat nicht geklappt. Versuchen Sie es erneut.") };
     ("scheduled.bar.place.channel") => { tr!("na tym kanale", "in this channel", "in diesem Kanal") };
     ("scheduled.bar.place.conversation") => { tr!("w tej rozmowie", "in this conversation", "in dieser Unterhaltung") };
     ("scheduled.bar.place.thread") => { tr!("w tym wątku", "in this thread", "in diesem Thread") };
@@ -1234,6 +1236,7 @@ macro_rules! web {
     ("scheduled.delete") => { tr!("Usuń", "Delete", "Löschen") };
     ("scheduled.deleteDescription") => { tr!("Nie zostanie wysłana, a jej treść zniknie.", "It will not be sent, and its text will be gone.", "Sie wird nicht gesendet, und ihr Text ist weg.") };
     ("scheduled.deleteTitle") => { tr!("Usunąć zaplanowaną wiadomość?", "Delete this scheduled message?", "Diese geplante Nachricht löschen?") };
+    ("scheduled.edit") => { tr!("Edytuj", "Edit", "Bearbeiten") };
     ("scheduled.empty") => { tr!("Tu pojawią się wiadomości zaplanowane na później.", "Messages you schedule for later appear here.", "Nachrichten, die Sie für später planen, erscheinen hier.") };
     ("scheduled.failedGroup") => { tr!("Nie wyszły", "Did not go out", "Nicht gesendet") };
     ("scheduled.failure.encrypted") => { tr!("rozmowa jest teraz szyfrowana", "the conversation is encrypted now", "die Unterhaltung ist jetzt verschlüsselt") };
@@ -1250,6 +1253,8 @@ macro_rules! web {
     ("scheduled.onWeekday.6") => { tr!("w sobotę", "on Saturday", "am Samstag") };
     ("scheduled.onWeekday.7") => { tr!("w niedzielę", "on Sunday", "am Sonntag") };
     ("scheduled.onlyFiles") => { tr!("(tylko załączniki)", "(attachments only)", "(nur Anhänge)") };
+    ("scheduled.reschedule") => { tr!("Zmień termin", "Change time", "Zeit ändern") };
+    ("scheduled.sendNow") => { tr!("Wyślij teraz", "Send now", "Jetzt senden") };
     ("scheduled.target.conversation") => { tr!("wiadomość prywatna", "private message", "private Nachricht") };
     ("scheduled.target.goneChannel") => { tr!("usunięty kanał", "a deleted channel", "ein gelöschter Kanal") };
     ("scheduled.title") => { tr!("Zaplanowane", "Scheduled", "Geplant") };

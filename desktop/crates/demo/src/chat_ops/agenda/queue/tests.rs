@@ -101,6 +101,71 @@ fn changed(c: &mut ChatScene) {
     );
 }
 
+fn confirm(c: &mut ChatScene) {
+    let [_, yes] = c.ask_answers().expect("the question");
+    c.event(Event::Move(yes.x + 5, yes.y + 5), 0);
+    c.event(Event::Down, 0);
+    c.event(Event::Up, 0);
+}
+fn says(l: &Layout, text: &str) -> bool {
+    l.top.iter().chain(&l.words).any(|w| w.text == text)
+}
+
+#[test]
+fn a_list_is_laid_out_in_the_webs_sizes() {
+    sign_in(Locale::Pl);
+    let mut c = sized(1280, 800);
+    opened(&mut c, vec![row("a", TOMORROW)]);
+    let l = c.queue_layout().unwrap();
+    // 1 + 20 + 28.8 + 3 + 20.8 + 12, then 10 + 19.2 + 6 + 63.5 + 10 and 1.
+    assert_eq!(l.frame, Rect::new(320, 302, 640, 196));
+    let close = l.rect(Spot::Close).unwrap();
+    assert_eq!(close, Rect::new(320 + 639 - 52, 323, 32, 32));
+    assert_eq!(l.rows[0].frame, Rect::new(321, 388 + 35, 638, 64));
+    let trash = l.rows[0].buttons[3].1;
+    assert_eq!(trash, Rect::new(959 - 14 - 32, 388 + 46, 32, 32));
+    // A long message ends in its second line.
+    let long = "Weźcie latarki, termosy i coś ciepłego. ".repeat(6);
+    let lines = two_lines(long.trim(), 300);
+    assert!(lines.len() == 2 && lines[1].ends_with('…'));
+    assert!(SAID.width(&lines[1]) <= 300);
+    assert_eq!(two_lines("Krótko", 300), ["Krótko"]);
+    // Rows a finger presses are taller and hide nothing.
+    c.shell.coarse = true;
+    let l = c.queue_layout().unwrap();
+    assert_eq!(l.rect(Spot::Send(0)).unwrap().width, 44);
+}
+#[test]
+fn the_words_being_changed_take_the_pointer_and_the_arrows() {
+    let mut c = sized(1280, 800);
+    let mut two = row("a", TOMORROW);
+    two.content = Some("abc\ndef".into());
+    opened(&mut c, vec![two]);
+    press(&mut c, Spot::Edit(0));
+    let caret = |c: &ChatScene| {
+        let (_, d) = c.queue().unwrap().editing.as_ref().unwrap();
+        (d.caret, d.selection())
+    };
+    assert_eq!(caret(&c).0, 0);
+    c.event(Event::Key(Key::Down), 0);
+    assert_eq!(caret(&c).0, 4);
+    // A drag from the first line's start into the second marks both.
+    let r = edit_words(c.queue_layout().unwrap().rect(Spot::Field).unwrap());
+    c.event(Event::Move(r.x, r.y + 5), 0);
+    assert_eq!(c.cursor(), Cursor::Text);
+    c.event(Event::Down, 0);
+    c.event(Event::Move(r.x + 200, r.y + 30), 0);
+    c.event(Event::Up, 0);
+    assert_eq!(caret(&c), (7, 0..7));
+    c.event(Event::Key(Key::Copy), 0);
+    assert!(matches!(c.take_action(), Some(Action::Copy(t)) if t == "abc\ndef"));
+    // What an input method writes stands in its place until it is settled.
+    c.event(Event::Preedit("ą".into()), 0);
+    assert!(c.ime_position().is_some_and(|(x, _)| x > r.x));
+    c.event(Event::Text("ą".into()), 0);
+    assert_eq!(caret(&c), (2, 2..2));
+}
+
 #[test]
 fn it_says_what_the_web_list_says() {
     sign_in(Locale::Pl);
@@ -186,7 +251,7 @@ fn the_channel_list_sends_a_row_and_takes_the_hubs_answer() {
     assert_eq!(c.tools.watch, None);
     let l = c.queue_layout().unwrap();
     assert!(
-        l.rect(Spot::Send(0)).is_none() && l.rows[0].dots.is_some(),
+        l.rect(Spot::Send(0)).is_none() && !l.rows[0].shown,
         "three dots until the row is pointed at"
     );
     let version = c.queue().unwrap().rows[0].version();
@@ -254,26 +319,25 @@ fn deleting_asks_first() {
     let mut c = sized(1280, 800);
     opened(&mut c, vec![row("a", TODAY), row("b", TOMORROW)]);
     press(&mut c, Spot::Delete(1));
-    assert!(c.queue_layout().unwrap().question.is_some());
+    assert!(c.ask_answers().is_some());
     c.draw(&mut Surface::new(1280, 800));
     c.event(Event::Key(Key::Escape), 0);
-    let q = c.queue().unwrap();
-    assert!(q.asking.is_none());
-    assert_eq!(q.focus, Some(Spot::Delete(1)));
+    assert!(c.ask_answers().is_none());
+    assert_eq!(c.queue().unwrap().focus, Some(Spot::Delete(1)));
     assert!(c.take_action().is_none());
     press(&mut c, Spot::Delete(1));
-    press(&mut c, Spot::Confirm);
+    confirm(&mut c);
     let (version, change) = managed(&mut c);
     assert_eq!(
         (version, change),
         (row("b", TOMORROW).version(), Change::Cancel)
     );
     assert!(
-        c.queue().unwrap().asking.is_some(),
+        c.ask_answers().is_some(),
         "the question waits for the answer"
     );
     changed(&mut c);
-    assert!(c.queue().unwrap().asking.is_none());
+    assert!(c.ask_answers().is_none());
 }
 #[test]
 fn a_row_changed_elsewhere_is_refused_and_the_list_catches_up() {
@@ -284,7 +348,8 @@ fn a_row_changed_elsewhere_is_refused_and_the_list_catches_up() {
     managed(&mut c);
     let stale = "Wiadomość zmieniono lub usunięto. Otwórz ponownie kolejkę.";
     c.chat_result(0, ResultView::Error(stale));
-    assert!(!c.queue_layout().unwrap().error.is_empty());
+    let refused = web!("composer.schedule.refused.changed");
+    assert!(says(&c.queue_layout().unwrap(), refused));
     // As on the web, the author's list is read again at once.
     let mut now = row("a", TOMORROW);
     now.content = Some("Changed elsewhere".into());
@@ -340,7 +405,10 @@ fn a_narrow_list_is_a_sheet_with_buttons_under_the_words() {
     assert_eq!((l.frame.x, l.frame.width), (0, 420));
     assert_eq!(l.frame.y + l.frame.height as i32, 700, "from the bottom");
     let send = l.rect(Spot::Send(0)).expect("always shown when narrow");
-    assert!(send.y > l.rows[0].meta.0);
+    let f = l.rows[0].frame;
+    // 11 + 42.5 + 2 under a row that begins in the middle of a pixel.
+    assert_eq!(send, Rect::new(81, f.y + 55, 32, 32));
+    assert_eq!(f.y + f.height as i32, send.y + 42);
     c.draw(&mut Surface::new(420, 700));
 }
 #[test]
@@ -389,7 +457,7 @@ fn the_authors_list_is_read_at_connect_then_takes_each_row_the_hub_sends() {
     // is out, and the answer to that change reads nothing.
     c.open_scheduled();
     press(&mut c, Spot::Delete(0));
-    press(&mut c, Spot::Confirm);
+    confirm(&mut c);
     managed(&mut c);
     assert!(c.tools.busy);
     c.hear_scheduled(Queued::Removed("a".into()));
@@ -484,7 +552,7 @@ fn a_conversations_list_keeps_to_it_through_a_change() {
     still(c.queue_mut().unwrap());
     assert_eq!(ids(&c), ["a", "b"]);
     press(&mut c, Spot::Delete(0));
-    press(&mut c, Spot::Confirm);
+    confirm(&mut c);
     let (_, change) = managed(&mut c);
     assert!(matches!(change, Change::Cancel));
     changed(&mut c);
@@ -563,7 +631,7 @@ fn the_inbox_counts_and_lists_what_waits() {
     still(c.queue_mut().unwrap());
     let l = c.queue_layout().unwrap();
     assert_eq!(l.frame.x, c.inbox_box().0, "inside the inbox card");
-    assert!(l.title.is_none());
+    assert!(!says(&l, web!("scheduled.title")));
     c.draw(&mut Surface::new(1280, 800));
     press(&mut c, Spot::Send(1));
     managed(&mut c);

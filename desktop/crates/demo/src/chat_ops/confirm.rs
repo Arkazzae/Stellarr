@@ -120,6 +120,12 @@ pub(in crate::chat_ops) enum About {
         detail: String,
         sign: Sign,
     },
+    /// A message: whose it is and what it says.
+    Quote {
+        id: String,
+        name: String,
+        text: String,
+    },
 }
 /// What stands on a thing's tile.
 pub(in crate::chat_ops) enum Sign {
@@ -171,6 +177,7 @@ impl About {
             | Self::Server { name, detail }
             | Self::Thing { name, detail, .. } => Subject::Row { name, detail },
             Self::Role { name, .. } => Subject::Row { name, detail: "" },
+            Self::Quote { name, text, .. } => Subject::Quote { name, text },
             Self::Section { name, channels } => Subject::Section {
                 name,
                 channels: channels.as_deref().unwrap_or_default(),
@@ -568,7 +575,9 @@ impl ChatScene {
         };
         match about {
             None | Some(About::Section { .. }) => {}
-            Some(About::Person { id, .. }) => self.person_face(s, r, id, None, FIELD),
+            Some(About::Person { id, .. } | About::Quote { id, .. }) => {
+                self.person_face(s, r, id, None, FIELD)
+            }
             Some(About::Server { .. }) => self.server_mark(s, r, 11, Face::new(13, 700)),
             Some(About::Channel { voice: true, .. }) => {
                 kit.tile(s, r, |s, r| sign(s, r, "speaker", 16, BODY))

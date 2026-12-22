@@ -1,8 +1,7 @@
 //! The agenda's own dialog surfaces: the inbox, an event's card, the list
 //! of coming events, the forms of a poll and of an event and the scheduled
-//! messages. Buttons
-//! stay `Tools` choices, so busy state and results follow the shared
-//! dialog path.
+//! messages. Buttons stay `Tools` choices, so busy state and results follow
+//! the shared dialog path.
 use super::*;
 use event_card::{List, Window};
 use event_sheet::EventSheet;
@@ -66,6 +65,9 @@ impl Sheet {
             ..Self::default()
         }
     }
+    fn lists_scheduled(&self) -> bool {
+        self.queue.is_some() || self.inbox.as_ref().is_some_and(|i| i.scheduled)
+    }
 }
 impl Tools {
     /// The server will not take these fields of what the open sheet sent.
@@ -86,6 +88,7 @@ impl Tools {
         self.error = match self.agenda.as_deref() {
             Some(Sheet { poll: Some(_), .. }) => web!("composer.poll.problem.other"),
             Some(Sheet { event: Some(_), .. }) => event_sheet::failure(why),
+            Some(sheet) if sheet.lists_scheduled() => queue::failure(why),
             _ => language::worker_message(why),
         }
         .into();
@@ -93,14 +96,12 @@ impl Tools {
 }
 impl ChatScene {
     pub(in crate::chat_ops) fn draw_agenda(&self, s: &mut Surface) -> bool {
-        let open = self.draw_poll_sheet(s)
+        self.draw_poll_sheet(s)
             || self.draw_event_sheet(s)
             || self.draw_inbox(s)
             || self.draw_event_card(s)
             || self.draw_events_list(s)
-            || self.draw_queue(s);
-        self.draw_queue_question(s);
-        open
+            || self.draw_queue(s)
     }
     /// Input while a request runs. The event card and the inbox keep their
     /// own rules for that; the other cards still follow the pointer and close
@@ -134,10 +135,13 @@ impl ChatScene {
     pub(crate) fn agenda_cursor(&self) -> Option<Cursor> {
         self.poll_sheet_cursor()
             .or_else(|| self.event_sheet_cursor())
+            .or_else(|| self.queue_cursor())
     }
     /// Where an input method puts its window while a form is written in.
     pub(crate) fn agenda_ime(&self) -> Option<(i32, i32)> {
-        self.poll_sheet_ime().or_else(|| self.event_sheet_ime())
+        self.poll_sheet_ime()
+            .or_else(|| self.event_sheet_ime())
+            .or_else(|| self.queue_ime())
     }
     /// Pointer, keyboard and text for the open agenda sheet. Returns false
     /// when no sheet is open, so the shared dialog handles the event.

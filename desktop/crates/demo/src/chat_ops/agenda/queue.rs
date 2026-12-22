@@ -8,9 +8,9 @@
 //! changed elsewhere is refused instead of overwritten. The rows the hub
 //! sends change the lists in place, keeping scroll, focus and an open edit.
 use super::*;
-use crate::controls::{self, Button, Look, Place};
-use event_card::elide;
-use fields::put;
+use crate::controls::{Button, Look, Place, State as Held};
+use crate::suggestions::people::scroll_mark;
+use fields::{Area, Column, Words, edit, paint_words, put, px};
 use picker::{Hit, Part, button, button_width};
 use stellarr_client::chat_ops::agenda::{
     Scheduled,
@@ -19,7 +19,7 @@ use stellarr_client::chat_ops::agenda::{
 };
 use stellarr_client::live::Queued;
 use stellarr_client::social::State;
-use stellarr_ui::text::centred;
+use stellarr_ui::text::{Face, centred};
 
 /// Which of the author's messages a list shows, as the web's dialog keeps
 /// to the place it opened from.
@@ -47,17 +47,24 @@ impl Source {
         }
     }
 }
-/// Back and delete, the two answers to the question before a message goes.
-fn answers(busy: bool) -> [(Spot, Button<'static>); 2] {
-    let delete = if busy {
-        web!("confirm.deleting")
+/// What is asked before a waiting message goes.
+fn delete_words() -> ask::Words {
+    ask::Words {
+        title: web!("scheduled.deleteTitle"),
+        detail: web!("scheduled.deleteDescription"),
+        yes: web!("scheduled.delete"),
+        busy: web!("confirm.deleting"),
+        failure: web!("scheduled.actionFailed"),
+        danger: true,
+    }
+}
+/// Why a change was refused, in the list's words.
+pub(super) fn failure(why: &str) -> &'static str {
+    if why == stellarr_client::chat_ops::agenda::account::CHANGED {
+        web!("composer.schedule.refused.changed")
     } else {
-        web!("scheduled.delete")
-    };
-    [
-        (Spot::Back, Button::new(Look::Plain, web!("common.cancel"))),
-        (Spot::Confirm, Button::new(Look::Destroy, delete)),
-    ]
+        web!("scheduled.actionFailed")
+    }
 }
 /// Applies what the hub said to the author's list, as the web's upsert and
 /// drop do.
@@ -85,9 +92,6 @@ pub(in crate::chat_ops) enum Spot {
     Pick(Part),
     Keep,
     Reschedule,
-    /// The question before deleting.
-    Back,
-    Confirm,
 }
 impl Spot {
     fn row(self) -> Option<usize> {
@@ -110,11 +114,33 @@ impl Spot {
     }
 }
 const MAX_TEXT: usize = 4000;
-const TIME_W: i32 = 56;
-const ICON: u32 = 32;
-const AREA: u32 = 76;
-const BUTTON: u32 = 32;
-const TEXT_H: i32 = 20;
+const TITLE: Face = Face::new(18, 700);
+const SMALL: Face = Face::new(13, 400);
+const DAY: Face = Face::new(12, 600);
+const TIME: Face = Face::new(13, 600).tabular();
+const SAID: Face = Face::new(14, 400);
+const META: Face = Face::new(12, 400);
+const TOOL: Face = Face::new(13, 550);
+/// Their lines, in hundredths of a pixel: the page's 1.6 but for what a
+/// message says.
+const TITLE_LINE: u32 = 2880;
+const SMALL_LINE: u32 = 2080;
+const DAY_LINE: u32 = 1920;
+const SAID_LINE: u32 = 2030;
+const META_LINE: u32 = 1920;
+const EDIT_LINE: u32 = 2240;
+/// `.time`.
+const TIME_W: u32 = 56;
+/// Where a row's words begin: 20 px, the time and 12 px.
+const BODY_X: i32 = 88;
+/// Three lines to write in, 8 px over and under them and the line around.
+const EDIT: u32 = 85;
+/// The shared button.
+const BUTTON: u32 = 36;
+/// The page's scroll bar.
+const BAR: u32 = 8;
+/// A list narrower than this has a row's buttons under its words.
+const NARROW: u32 = 480;
 
 pub(in crate::chat_ops) struct Queue {
     pub source: Source,
@@ -127,10 +153,10 @@ pub(in crate::chat_ops) struct Queue {
     scroll: u32,
     /// The row whose words are being changed, and the words.
     pub editing: Option<(String, Draft)>,
+    /// A press in the words is held: it marks them.
+    marking: bool,
     /// The row getting a new time, and the month and time for it.
     pub moving: Option<(String, Picker)>,
-    /// The row asked about before it is deleted.
-    pub asking: Option<String>,
     /// The failed row whose words were copied last.
     pub copied: Option<String>,
     /// The row a request is out for; it means nothing once tools are idle.
@@ -251,11 +277,25 @@ fn meta(row: &Scheduled, social: &State) -> String {
     }
     parts.join(" · ")
 }
+/// What a message says, its lines run together as the web's row runs them.
 fn words(row: &Scheduled) -> String {
-    match row.content.as_deref().map(str::trim) {
-        Some(text) if !text.is_empty() => plain_lines(text),
-        _ => web!("scheduled.onlyFiles").into(),
+    let text = plain_lines(row.content.as_deref().unwrap_or_default());
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        web!("scheduled.onlyFiles").into()
+    } else {
+        words.join(" ")
     }
+}
+/// At most two lines of `text`, the second cut where there is more.
+fn two_lines(text: &str, room: u32) -> Vec<String> {
+    let mut lines = SAID.wrap(text, room);
+    let mut two: Vec<String> = lines.by_ref().take(2).map(str::to_owned).collect();
+    if lines.next().is_some() {
+        let more = format!("{}…", two[1].trim_end());
+        two[1] = crate::shell::ellipsize_face(&more, SAID, room);
+    }
+    two
 }
 fn plain_lines(text: &str) -> String {
     text.lines().map(plain).collect::<Vec<_>>().join("\n")
@@ -271,8 +311,8 @@ impl Queue {
             down: None,
             scroll: 0,
             editing: None,
+            marking: false,
             moving: None,
-            asking: None,
             copied: None,
             working: None,
             now: None,
@@ -313,10 +353,6 @@ impl Queue {
         }
         if self.moving.as_ref().is_some_and(|(id, _)| !alive(id)) {
             self.moving = None;
-            self.focus = None;
-        }
-        if self.asking.as_ref().is_some_and(|id| !alive(id)) {
-            self.asking = None;
             self.focus = None;
         }
         self.copied = self.copied.take().filter(alive);
@@ -403,15 +439,9 @@ impl Queue {
     fn moving_row(&self) -> Option<usize> {
         self.index(&self.moving.as_ref()?.0)
     }
-    fn asking_row(&self) -> Option<usize> {
-        self.index(self.asking.as_ref()?)
-    }
-    /// Keyboard order: an open question or new time keeps it to itself;
-    /// otherwise the head, then each row with its edit and its buttons.
+    /// Keyboard order: a new time keeps it to itself; otherwise the head,
+    /// then each row with its edit and its buttons.
     fn order(&self, head: &[Spot]) -> Vec<Spot> {
-        if self.asking.is_some() {
-            return vec![Spot::Back, Spot::Confirm];
-        }
         if self.moving.is_some() {
             let mut list: Vec<Spot> = [Part::Prev, Part::Next, Part::Grid, Part::Time]
                 .map(Spot::Pick)
@@ -438,53 +468,47 @@ impl Queue {
             s => s.row(),
         }
     }
+    fn copy_label(&self, row: &Scheduled) -> &'static str {
+        if self.copied.as_deref() == Some(row.id.as_str()) {
+            web!("scheduled.copied")
+        } else {
+            web!("scheduled.copy")
+        }
+    }
 }
 
 struct Row {
     index: usize,
     frame: Rect,
-    time: String,
-    failed: bool,
-    text: Vec<String>,
-    field: Option<Rect>,
-    meta: (i32, String),
-    /// Every button, shown or not; hidden ones are left out of the spots.
+    /// Its buttons, which hide until the row is pointed at where they may.
     buttons: Vec<(Spot, Rect)>,
-    /// Where the three dots stand while a waiting row's buttons hide.
-    dots: Option<(i32, i32)>,
-}
-struct Question {
-    frame: Rect,
-    title: Vec<(i32, String)>,
-    about: Vec<(i32, String)>,
-    subject: Rect,
-    words: Vec<(i32, String)>,
-    error: Vec<(i32, String)>,
+    hides: bool,
+    shown: bool,
+    /// The person it goes to, drawn before the place.
+    face: Option<(Rect, String)>,
 }
 pub(in crate::chat_ops) struct Layout {
     pub frame: Rect,
     pub list: Rect,
-    title: Option<(i32, i32)>,
-    summary: (i32, i32, String),
-    error: Vec<(i32, String)>,
-    headings: Vec<(i32, i32, String)>,
+    /// The words of the head and of the list, and where each begins.
+    top: Vec<Words>,
+    top_at: (i32, i32),
+    words: Vec<Words>,
+    words_at: (i32, i32),
     rows: Vec<Row>,
-    empty: Vec<(i32, i32, String)>,
-    skeleton: Option<Rect>,
     pub spots: Vec<(Spot, Rect)>,
     /// The new time's card and where its month and time are drawn.
     popover: Option<(Rect, Rect)>,
-    question: Option<Question>,
     limit: u32,
+    scroll: u32,
     head: Vec<Spot>,
 }
 impl Layout {
-    /// An open question or new time takes every press to itself.
+    /// An open new time takes every press to itself.
     fn hit(&self, x: i32, y: i32) -> Option<Spot> {
-        let open = |s: &Spot| match (&self.question, &self.popover) {
-            (Some(_), _) => matches!(s, Spot::Back | Spot::Confirm),
-            (None, Some(_)) => matches!(s, Spot::Keep | Spot::Reschedule),
-            _ => self.head.contains(s) || self.list.contains(x, y),
+        let open = |s: &Spot| match &self.popover {
+            Some(_) => matches!(s, Spot::Keep | Spot::Reschedule),
+            None => self.head.contains(s) || self.list.contains(x, y),
         };
         self.spots
             .iter()
@@ -495,37 +519,22 @@ impl Layout {
         self.spots.iter().find(|(s, _)| *s == spot).map(|(_, r)| *r)
     }
 }
-/// A field of several rows: wrapped text, scrolled to keep the caret in view.
-fn area_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool) {
-    s.rounded(r, 10, FIELD);
-    s.border(r, 10, 1, if focused { LILAC } else { LINE });
-    let inner = Rect::new(
-        r.x + 12,
-        r.y + 10,
-        r.width.saturating_sub(24),
-        r.height - 20,
-    );
-    let base = d.body.as_ptr() as usize;
-    let lines: Vec<(usize, &str)> = wrap(&d.body, 14, inner.width.max(1))
-        .map(|l| ((l.as_ptr() as usize).saturating_sub(base), l))
-        .collect();
-    let at = lines
-        .iter()
-        .rposition(|(start, _)| *start <= d.caret)
-        .unwrap_or(0);
-    let rows = (inner.height / 20).max(1) as usize;
-    let first = (at + 1).saturating_sub(rows);
-    s.with_clip(inner, |s| {
-        for (i, (start, line)) in lines.iter().enumerate().skip(first).take(rows) {
-            let y = inner.y + ((i - first) * 20) as i32;
-            draw(s, inner.x, y + 1, line, 14, INK);
-            if focused && i == at {
-                let end = (d.caret - start).min(line.len());
-                let x = inner.x + caret_x(line, 14, end) as i32;
-                s.fill(Rect::new(x, y, 1, 20), LILAC);
-            }
-        }
-    });
+/// The lines in the box of the words being changed.
+fn edit_words(r: Rect) -> Rect {
+    Rect::new(
+        r.x + 11,
+        r.y + 9,
+        r.width.saturating_sub(22),
+        r.height.saturating_sub(18),
+    )
+}
+/// How the rows of a list are laid out.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// A row's buttons stand under its words.
+    narrow: bool,
+    /// Under a finger the buttons are 44 px and never hide.
+    coarse: bool,
 }
 impl ChatScene {
     pub(in crate::chat_ops) fn queue(&self) -> Option<&Queue> {
@@ -544,6 +553,133 @@ impl ChatScene {
             _ => None,
         }
     }
+    /// The head: the title and the way out of a dialog of its own, the
+    /// count line, and why the last change was refused.
+    fn write_queue_head(&self, q: &Queue, c: &mut Column<Spot>) {
+        if q.compact {
+            c.y += 1000;
+            let room = c.wide.saturating_sub(28);
+            c.text((14, room), &q.summary(), SMALL, SMALL_LINE, DIM);
+            c.y += 400;
+        } else {
+            let side = if self.shell.coarse { 44 } else { 32 };
+            c.y += 2000;
+            c.part(Spot::Close, c.wide as i32 - 20 - side as i32, side, side);
+            let room = c.wide.saturating_sub(40 + 12 + side);
+            c.text((20, room), web!("scheduled.title"), TITLE, TITLE_LINE, INK);
+            c.y += 300;
+            // Nothing is said of a list that is still being read.
+            if q.loading {
+                c.y += SMALL_LINE;
+            } else {
+                c.text((20, room), &q.summary(), SMALL, SMALL_LINE, DIM);
+            }
+            c.y += 1200;
+        }
+        let t = &self.tools;
+        if !t.busy && t.ask.is_none() && !t.error.is_empty() {
+            let room = c.wide.saturating_sub(40);
+            c.text((20, room), &t.error, SMALL, SMALL_LINE, RED);
+            c.y += 800;
+        }
+    }
+    /// The days and the rows under them.
+    fn write_queue(&self, q: &Queue, c: &mut Column<Spot>, shape: Shape) -> Vec<Row> {
+        let mut rows = vec![];
+        if q.loading {
+            return rows;
+        }
+        let room = c.wide.saturating_sub(40);
+        if q.rows.is_empty() {
+            c.y += 800;
+            c.text((20, room), web!("scheduled.empty"), SMALL, SMALL_LINE, DIM);
+            c.y += 2400;
+            return rows;
+        }
+        for (day, items) in q.groups() {
+            c.y += 1000;
+            c.text((20, room), &day, DAY, DAY_LINE, DIM);
+            c.y += 600;
+            rows.extend(items.into_iter().map(|i| self.write_row(q, c, i, shape)));
+        }
+        c.y += 1000;
+        rows
+    }
+    fn write_row(&self, q: &Queue, c: &mut Column<Spot>, i: usize, shape: Shape) -> Row {
+        let row = &q.rows[i];
+        let failed = row.state == "failed";
+        let side = if shape.coarse { 44 } else { 32 };
+        let (copy, text_tall) = (q.copy_label(row), if shape.coarse { 44 } else { 30 });
+        let actions: Vec<(Spot, u32, u32)> = (q.actions(i).into_iter())
+            .map(|spot| match spot {
+                Spot::Copy(_) => (spot, TOOL.width(copy) + 20, text_tall),
+                _ => (spot, side, side),
+            })
+            .collect();
+        let bar = actions.iter().map(|(_, w, _)| w + 2).sum::<u32>() - 2;
+        let beside = if shape.narrow { 0 } else { bar + 12 };
+        let room = (c.wide.saturating_sub(BODY_X as u32 + 14 + beside)).max(40);
+        // The line above it and 10 px.
+        let from = c.y;
+        c.y += 1100;
+        let top = c.y;
+        c.y += 100;
+        let time = time_label(row, &q.zone());
+        let ink = if failed { RED } else { INK };
+        c.text((20, TIME_W), &time, TIME, SMALL_LINE, ink);
+        let under_time = c.y;
+        c.y = top;
+        if q.editing_row() == Some(i) {
+            c.part(Spot::Field, BODY_X, room, EDIT);
+            c.y += 100 * EDIT + 800;
+            let wide = |look, name| Place::Room.width(&Button::new(look, name));
+            let no = wide(Look::Plain, web!("common.cancel"));
+            let yes = wide(Look::Primary, web!("common.save"));
+            let x = BODY_X + room as i32 - yes as i32;
+            c.part(Spot::Discard, x - 8 - no as i32, no, BUTTON);
+            c.part(Spot::Save, x, yes, BUTTON);
+            c.y += 100 * BUTTON;
+        } else {
+            for line in two_lines(&words(row), room) {
+                c.text((BODY_X, room), &line, SAID, SAID_LINE, BODY);
+            }
+        }
+        c.y += 300;
+        let social = &self.social.list;
+        let peer = (row.target.conversation_id.as_ref())
+            .and_then(|id| social.conversations.iter().find(|c| c.id == *id))
+            .map(|c| &c.peer)
+            .filter(|peer| peer.avatar_url.is_some());
+        let (x, line) = (BODY_X + if peer.is_some() { 22 } else { 0 }, c.y);
+        let ink = if failed { RED } else { DIM };
+        let left = (room as i32 + BODY_X - x).max(1) as u32;
+        c.text((x, left), &meta(row, social), META, META_LINE, ink);
+        let face = peer.map(|peer| {
+            let at = Rect::new(BODY_X, px((line + c.y) / 2) - 8, 16, 16);
+            (at, peer.id.clone())
+        });
+        let under = c.y.max(under_time);
+        let (mut x, tools) = if shape.narrow {
+            (80, under + 200)
+        } else {
+            (c.wide as i32 - 14 - bar as i32, top)
+        };
+        let mut buttons = vec![];
+        for (spot, wide, tall) in actions {
+            let y = px(tools) + (side as i32 - tall as i32) / 2;
+            buttons.push((spot, Rect::new(x, y, wide, tall)));
+            x += wide as i32 + 2;
+        }
+        c.y = under.max(tools + 100 * side) + 1000;
+        Row {
+            index: i,
+            frame: Rect::new(0, px(from), c.wide, (px(c.y) - px(from)) as u32),
+            buttons,
+            hides: !(failed || shape.narrow || shape.coarse),
+            shown: true,
+            face,
+        }
+    }
     /// Where the list stands: a dialog of its own over the room, or the
     /// inbox card under its tabs.
     pub(in crate::chat_ops) fn queue_layout(&self) -> Option<Layout> {
@@ -553,242 +689,111 @@ impl ChatScene {
             return None;
         }
         let g = &self.geometry;
+        let phone = g.w <= 767;
         let mut spots = vec![];
-        let mut head = vec![];
-        let (x, top, w, max_h, body_top);
-        let mut title = None;
-        let summary;
-        if q.compact {
+        // The card, how tall it may be, and what of it is over the head.
+        let (x, w, most, over) = if q.compact {
             let inbox = t.agenda.as_deref()?.inbox.as_deref()?;
-            (x, w, max_h) = self.inbox_box();
-            top = 0;
-            let close = Rect::new(x + w as i32 - 42, top + 8, 32, 32);
+            let (x, w, most) = self.inbox_box();
+            let close = Rect::new(x + w as i32 - 42, 8, 32, 32);
             spots.push((Spot::Close, close));
-            head.push(Spot::Close);
-            for (i, (r, ..)) in inbox::tabs(inbox, x, top + inbox::HEAD as i32)
-                .into_iter()
-                .enumerate()
-            {
+            let tabs = inbox::tabs(inbox, x, inbox::HEAD as i32);
+            for (i, (r, ..)) in tabs.into_iter().enumerate() {
                 spots.push((Spot::Tab(i == 1), r));
-                head.push(Spot::Tab(i == 1));
             }
-            let area = top + (inbox::HEAD + inbox::TABS) as i32;
-            summary = (x + 14, area + 11, q.summary());
-            body_top = area + 32;
+            (x, w, most, inbox::HEAD + inbox::TABS)
+        } else if phone {
+            (0, g.w, g.h.saturating_sub(12), 1)
         } else {
-            let narrow = g.w < 768;
-            w = if narrow {
-                g.w
-            } else {
-                g.w.saturating_sub(48).min(640)
-            };
-            max_h = if narrow {
-                g.h.saturating_sub(12)
-            } else {
-                g.h.saturating_sub(48).min(720)
-            };
-            x = (g.w as i32 - w as i32) / 2;
-            top = 0;
-            title = Some((x + 20, 21));
-            summary = (x + 20, 48, q.summary());
-            let close = Rect::new(x + w as i32 - 52, 16, 32, 32);
-            spots.push((Spot::Close, close));
-            head.push(Spot::Close);
-            body_top = 77;
+            let w = g.w.saturating_sub(48).min(640);
+            let most = g.h.saturating_sub(48).min(720);
+            ((g.w - w) as i32 / 2, w, most, 1)
+        };
+        // It has a line of one pixel.
+        let inner = w.saturating_sub(2);
+        let shape = Shape {
+            narrow: inner < NARROW,
+            coarse: self.shell.coarse,
+        };
+        let write_head = |lead| {
+            let mut c = Column::new(inner, lead);
+            self.write_queue_head(q, &mut c);
+            c
+        };
+        let write = |wide: u32, lead| {
+            let mut c = Column::new(wide.max(1), lead);
+            let rows = self.write_queue(q, &mut c, shape);
+            (c, rows)
+        };
+        // Heights in hundredths of a pixel, as where the card stands.
+        let mut head = write_head(0);
+        let before = 100 * over + head.y;
+        let room = (100 * most).saturating_sub(before + 100);
+        let (mut c, mut rows) = write(inner, 0);
+        if c.y > room {
+            (c, rows) = write(inner.saturating_sub(BAR), 0);
         }
-        // The error stands above the list, as the web's alert.
-        let mut y = body_top;
-        let mut error = vec![];
-        for line in wrap(
-            if t.busy { "" } else { &t.error },
-            13,
-            w.saturating_sub(40).max(1),
-        ) {
-            if !line.is_empty() {
-                error.push((y + 1, line.to_owned()));
-                y += 18;
-            }
-        }
-        if !error.is_empty() {
-            y += 8;
-        }
-        let list_top = y;
-        let social = &self.social.list;
-        let editing = q.editing_row();
-        let narrow = w < 480;
-        let mut headings = vec![];
-        let mut rows = vec![];
-        let mut empty = vec![];
-        let mut skeleton = None;
-        if q.loading {
-            skeleton = Some(Rect::new(x, y, w, 3 * 64));
-            y += 3 * 64;
-        } else if q.rows.is_empty() {
-            y += 8;
-            for line in wrap(web!("scheduled.empty"), 13, w.saturating_sub(40).max(1)) {
-                empty.push((x + 20, y + 1, line.to_owned()));
-                y += 18;
-            }
-            y += 24;
-        }
-        let zone = q.zone();
-        for (heading, items) in q.groups() {
-            headings.push((x + 20, y + 10, heading));
-            y += 32;
-            for i in items {
-                let row = &q.rows[i];
-                let failed = row.state == "failed";
-                let actions = q.actions(i);
-                let sizes: Vec<u32> = actions
-                    .iter()
-                    .map(|a| match a {
-                        Spot::Copy(_) => {
-                            let label = if q.copied.as_deref() == Some(row.id.as_str()) {
-                                web!("scheduled.copied")
-                            } else {
-                                web!("scheduled.copy")
-                            };
-                            width(label, 13) + 20
-                        }
-                        _ => ICON,
-                    })
-                    .collect();
-                let bar = sizes.iter().sum::<u32>() + 2 * sizes.len().saturating_sub(1) as u32;
-                let body_x = x + 20 + TIME_W + 12;
-                let body_w = if narrow {
-                    w.saturating_sub(88 + 14)
-                } else {
-                    w.saturating_sub(88 + 14 + bar + 12)
-                }
-                .max(40);
-                let start = y;
-                let mut cy = y + 10;
-                let mut text = vec![];
-                let mut field = None;
-                let mut buttons = vec![];
-                if editing == Some(i) {
-                    let r = Rect::new(body_x, cy, body_w, AREA);
-                    field = Some(r);
-                    buttons.push((Spot::Field, r));
-                    let by = cy + AREA as i32 + 8;
-                    let save = button_width(web!("common.save"));
-                    let cancel = button_width(web!("common.cancel"));
-                    let sr = Rect::new(body_x + body_w as i32 - save as i32, by, save, BUTTON);
-                    let dr = Rect::new(sr.x - 8 - cancel as i32, by, cancel, BUTTON);
-                    buttons.push((Spot::Discard, dr));
-                    buttons.push((Spot::Save, sr));
-                    cy = by + BUTTON as i32;
-                } else {
-                    let said = words(row);
-                    let all: Vec<&str> = wrap(&said, 14, body_w).collect();
-                    for (n, line) in all.iter().take(2).enumerate() {
-                        if n == 1 && all.len() > 2 {
-                            text.push(elide(&format!("{line}…"), 14, body_w));
-                        } else {
-                            text.push((*line).to_owned());
-                        }
-                    }
-                    cy += text.len().max(1) as i32 * TEXT_H;
-                }
-                let meta_y = cy + 3;
-                let meta_text = elide(&meta(row, social), 12, body_w);
-                cy = meta_y + 16;
-                let content = (cy - (y + 10)).max(20);
-                let (bx, by) = if narrow {
-                    (x + 80, y + 10 + content + 2)
-                } else {
-                    (x + w as i32 - 14 - bar as i32, y + 4)
-                };
-                let mut ax = bx;
-                for (a, size) in actions.iter().zip(&sizes) {
-                    let h = if matches!(a, Spot::Copy(_)) { 30 } else { ICON };
-                    buttons.push((*a, Rect::new(ax, by + (ICON - h) as i32 / 2, *size, h)));
-                    ax += *size as i32 + 2;
-                }
-                let height = 10 + content + 10 + if narrow { 2 + ICON as i32 } else { 0 };
-                let dots = (!narrow && !failed).then_some((x + w as i32 - 14 - 24, y + 12));
-                rows.push(Row {
-                    index: i,
-                    frame: Rect::new(x, start, w, height as u32),
-                    time: time_label(row, &zone),
-                    failed,
-                    text,
-                    field,
-                    meta: (meta_y, meta_text),
-                    buttons,
-                    dots,
-                });
-                y = start + height;
-            }
-        }
-        y += 10;
-        let content = (y - list_top).max(0) as u32;
-        let frame_h = ((list_top - top) as u32 + content).min(max_h);
-        let list_h = frame_h.saturating_sub((list_top - top) as u32);
-        let limit = content.saturating_sub(list_h);
-        let scroll = q.scroll.min(limit) as i32;
+        let whole = c.y;
+        let tall = whole.min(room);
+        let height = before + tall + 100;
         // The dialog stands in the middle, or as a sheet from the bottom;
         // the inbox beside its bell.
-        let dy = if q.compact {
-            self.inbox_place(frame_h).y
-        } else if g.w < 768 {
-            g.h as i32 - frame_h as i32
+        let from = if q.compact {
+            100 * self.inbox_place(px(height) as u32).y.max(0) as u32
         } else {
-            (g.h as i32 - frame_h as i32) / 2
+            (100 * g.h).saturating_sub(height) / if phone { 1 } else { 2 }
         };
-        let frame = Rect::new(x, top + dy, w, frame_h);
-        let list = Rect::new(x, list_top + dy, w, list_h);
-        let mv = |r: Rect| Rect::new(r.x, r.y + dy - scroll, r.width, r.height);
-        for (_, r) in &mut spots {
-            r.y += dy;
+        let under = from + before;
+        if from % 100 > 0 {
+            head = write_head(from % 100);
         }
-        let title = title.map(|(tx, ty)| (tx, ty + dy));
-        let summary = (summary.0, summary.1 + dy, summary.2);
-        let error: Vec<_> = error.into_iter().map(|(y, l)| (y + dy, l)).collect();
-        let headings: Vec<_> = headings
-            .into_iter()
-            .map(|(hx, hy, h)| (hx, hy + dy - scroll, h))
-            .collect();
-        let empty: Vec<_> = empty
-            .into_iter()
-            .map(|(ex, ey, l)| (ex, ey + dy - scroll, l))
-            .collect();
-        let pointer = self.pointer;
-        let focused_row = q.focus.and_then(|f| q.row_of(f));
+        if under % 100 > 0 {
+            (c, rows) = write(c.wide, under % 100);
+        }
+        let top = px(from);
+        for (_, r) in &mut spots {
+            r.y += top;
+        }
+        let limit = px(whole - tall) as u32;
+        let scroll = q.scroll.min(limit);
+        let list = Rect::new(
+            x + 1,
+            px(under),
+            inner,
+            (px(under + tall) - px(under)) as u32,
+        );
+        let top_at = (x + 1, (from / 100 + over) as i32);
+        let words_at = (x + 1, (under / 100) as i32 - scroll as i32);
+        let to = |(x, y): (i32, i32), r: Rect| Rect::new(r.x + x, r.y + y, r.width, r.height);
+        spots.extend(head.parts.iter().map(|(spot, r)| (*spot, to(top_at, *r))));
+        let head_spots = spots.iter().map(|(spot, _)| *spot).collect();
+        spots.extend(c.parts.iter().map(|(spot, r)| (*spot, to(words_at, *r))));
+        let pointer = self.pointer.filter(|_| t.ask.is_none());
+        let focused = q.focus.and_then(|f| q.row_of(f));
         for row in &mut rows {
-            row.frame = mv(row.frame);
-            row.field = row.field.map(mv);
-            row.meta.0 += dy - scroll;
-            for (_, r) in &mut row.buttons {
-                *r = mv(*r);
+            row.frame = to(words_at, row.frame);
+            if let Some((r, _)) = &mut row.face {
+                *r = to(words_at, *r);
             }
-            if let Some((_, dot_y)) = &mut row.dots {
-                *dot_y += dy - scroll;
+            for (_, r) in &mut row.buttons {
+                *r = to(words_at, *r);
             }
             // Where there is room, a waiting row shows its buttons only
             // while it is pointed at or focused, and three dots until then.
-            let shown = row.dots.is_none()
-                || focused_row == Some(row.index)
-                || pointer
-                    .is_some_and(|(px, py)| row.frame.contains(px, py) && list.contains(px, py));
-            if shown {
-                row.dots = None;
-            }
-            for (spot, r) in &row.buttons {
-                let edit = matches!(spot, Spot::Field | Spot::Discard | Spot::Save);
-                if shown || edit {
-                    spots.push((*spot, *r));
-                }
+            row.shown = !row.hides
+                || focused == Some(row.index)
+                || pointer.is_some_and(|(x, y)| row.frame.contains(x, y) && list.contains(x, y));
+            if row.shown {
+                spots.extend(row.buttons.iter().copied());
             }
         }
-        let skeleton = skeleton.map(mv);
         // A new time: the month and the time over the list.
         let popover = q.moving.as_ref().map(|(_, p)| {
             let pw = w.saturating_sub(16).min(320);
             let px = (x + w as i32 / 2 - 160).max(x + 8);
             let inner_w = pw.saturating_sub(28).max(1);
             let ph = 14 + p.height(inner_w) + 12 + 34 + 14;
-            let py = (frame.y + 64).min(g.h as i32 - ph as i32 - 8).max(8);
+            let py = (top + 64).min(g.h as i32 - ph as i32 - 8).max(8);
             let card = Rect::new(px, py, pw, ph);
             let area = Rect::new(px + 14, py + 14, inner_w, p.height(inner_w));
             let foot = area.y + area.height as i32 + 12;
@@ -800,90 +805,20 @@ impl ChatScene {
             spots.push((Spot::Reschedule, cr));
             (card, area)
         });
-        let question = q
-            .asking_row()
-            .map(|i| self.queue_question(&q.rows[i], &mut spots));
         Some(Layout {
-            frame,
+            frame: Rect::new(x, top, w, (px(from + height) - top) as u32),
             list,
-            title,
-            summary,
-            error,
-            headings,
+            top: head.words,
+            top_at,
+            words: c.words,
+            words_at,
             rows,
-            empty,
-            skeleton,
             spots,
             popover,
-            question,
             limit,
-            head,
+            scroll,
+            head: head_spots,
         })
-    }
-    /// "Usunąć zaplanowaną wiadomość?" with the message itself, as the
-    /// web's question card.
-    fn queue_question(&self, row: &Scheduled, spots: &mut Vec<(Spot, Rect)>) -> Question {
-        let g = &self.geometry;
-        let busy = self.tools.busy;
-        let w = g.w.saturating_sub(32).min(400);
-        let x = (g.w as i32 - w as i32) / 2;
-        let inner = w.saturating_sub(48).max(1);
-        let mut y = 22;
-        let mut title = vec![];
-        for line in wrap(web!("scheduled.deleteTitle"), 16, inner) {
-            title.push((y + 2, line.to_owned()));
-            y += 24;
-        }
-        y += 4;
-        let mut about = vec![];
-        for line in wrap(web!("scheduled.deleteDescription"), 14, inner) {
-            about.push((y + 1, line.to_owned()));
-            y += 21;
-        }
-        y += 12;
-        let text = row
-            .content
-            .as_deref()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map_or_else(|| web!("confirm.messageNoText").into(), plain_lines);
-        let mut words = vec![];
-        let all: Vec<&str> = wrap(&text, 13, inner.saturating_sub(24).max(1)).collect();
-        for (n, line) in all.iter().take(3).enumerate() {
-            let line = if n == 2 && all.len() > 3 {
-                elide(&format!("{line}…"), 13, inner.saturating_sub(24))
-            } else {
-                (*line).to_owned()
-            };
-            words.push((y + 41 + n as i32 * 19, line));
-        }
-        let subject = Rect::new(x + 24, y, inner, 40 + words.len() as u32 * 19 + 10);
-        y += subject.height as i32 + 16;
-        let mut error = vec![];
-        if !busy {
-            for line in wrap(&self.tools.error, 12, inner).filter(|l| !l.is_empty()) {
-                error.push((y + 1, line.to_owned()));
-                y += 18;
-            }
-        }
-        let [bw, cw] = answers(busy).map(|(_, b)| Place::Dialog.width(&b));
-        let c = Rect::new(x + w as i32 - 24 - cw as i32, y, cw, 34);
-        let b = Rect::new(c.x - 8 - bw as i32, y, bw, 34);
-        y += 34 + 22;
-        let top = ((g.h as i32 - y) / 2).max(24);
-        spots.push((Spot::Back, Rect::new(b.x, b.y + top, b.width, b.height)));
-        spots.push((Spot::Confirm, Rect::new(c.x, c.y + top, c.width, c.height)));
-        let down = |v: Vec<(i32, String)>| -> Vec<(i32, String)> {
-            v.into_iter().map(|(y, l)| (y + top, l)).collect()
-        };
-        Question {
-            frame: Rect::new(x, top, w, y as u32),
-            title: down(title),
-            about: down(about),
-            subject: Rect::new(subject.x, subject.y + top, subject.width, subject.height),
-            words: down(words),
-            error: down(error),
-        }
     }
     /// The channel's list as a dialog of its own over the room.
     pub(in crate::chat_ops) fn draw_queue(&self, s: &mut Surface) -> bool {
@@ -897,11 +832,7 @@ impl ChatScene {
             self.appearance.tones.scrim_strong,
             layout.map(|l| (l.frame, l)),
             |s, l| {
-                s.rounded(l.frame, 16, PANEL);
-                s.border(l.frame, 16, 1, LINE);
-                if let Some((x, y)) = l.title {
-                    draw(s, x, y, web!("scheduled.title"), 18, INK);
-                }
+                self.paint_sheet_card(s, l.frame, self.geometry.w <= 767);
                 self.paint_queue(s, &l);
             },
         );
@@ -910,142 +841,92 @@ impl ChatScene {
     /// Everything of the list but its card: the inbox draws its own.
     pub(in crate::chat_ops) fn paint_queue(&self, s: &mut Surface, l: &Layout) {
         let Some(q) = self.queue() else { return };
-        let busy = self.tools.busy;
-        let focus = q.focus;
-        let (sx, sy, summary) = &l.summary;
-        draw(s, *sx, *sy, summary, 13, DIM);
-        if let Some(r) = l.rect(Spot::Close)
-            && !q.compact
-        {
-            if focus == Some(Spot::Close) {
-                s.rounded(r, 8, OVER);
-                s.border(r, 8, 1, LILAC);
-            }
-            stellarr_ui::icons::draw(s, "x", r.x + 8, r.y + 8, 16, DIM);
+        let free = self.tools.ask.is_none() && l.popover.is_none();
+        let pointer = self.pointer.filter(|_| free);
+        let over = |r: Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
+        let held = |spot: Spot, r: Rect| Held {
+            hot: over(r),
+            down: q.down == Some(spot),
+            focus: free && self.keyed(q.focus == Some(spot)),
+            off: false,
+        };
+        let mut note = None;
+        paint_words(s, &l.top, l.top_at);
+        if let Some(r) = l.rect(Spot::Close).filter(|_| !q.compact) {
+            self.paint_queue_tool(s, r, "x", held(Spot::Close, r));
+            note = over(r).then_some((r, web!("common.close")));
         }
-        for (y, line) in &l.error {
-            draw(s, l.frame.x + 20, *y, line, 13, RED);
-        }
-        let pointer = self.pointer;
-        let working = busy.then_some(q.working.as_deref()).flatten();
+        let working = self.tools.busy.then_some(q.working.as_deref()).flatten();
         s.with_clip(l.list, |s| {
-            for (x, y, line) in &l.empty {
-                draw(s, *x, *y, line, 13, DIM);
-            }
-            if let Some(r) = l.skeleton {
-                for n in 0..3 {
-                    let y = r.y + n * 64 + 14;
-                    s.rounded(Rect::new(r.x + 20, y, 40, 10), 4, OVER);
-                    s.rounded(
-                        Rect::new(r.x + 88, y, r.width.saturating_sub(120) * 7 / 10, 10),
-                        4,
-                        OVER,
-                    );
-                    s.rounded(
-                        Rect::new(r.x + 88, y + 20, r.width.saturating_sub(120) / 3, 8),
-                        4,
-                        OVER,
-                    );
-                }
-            }
-            for (x, y, heading) in &l.headings {
-                draw(s, *x, *y, heading, 12, DIM);
-            }
+            let within = q.focus.and_then(|f| q.row_of(f));
+            let listed = pointer.is_some_and(|(x, y)| l.list.contains(x, y));
             for row in &l.rows {
                 let f = row.frame;
-                let hovered = pointer.is_some_and(|(x, y)| f.contains(x, y));
-                let within = focus.and_then(|f| q.row_of(f)) == Some(row.index);
-                if hovered || within {
-                    s.fill(f, OVER);
+                if (listed && over(f)) || within == Some(row.index) {
+                    s.fill(f, self.appearance.tones.surface_hover);
                 }
-                s.fill(Rect::new(f.x, f.y, f.width, 1), LINE);
-                draw(
-                    s,
-                    f.x + 20,
-                    f.y + 13,
-                    &row.time,
-                    13,
-                    if row.failed { RED } else { INK },
-                );
-                let body_x = f.x + 20 + TIME_W + 12;
-                for (n, line) in row.text.iter().enumerate() {
-                    draw(s, body_x, f.y + 11 + n as i32 * TEXT_H, line, 14, BODY);
+                let line = Rect::new(f.x, f.y, f.width, 1);
+                s.fill(line, self.appearance.tones.line_subtle);
+                if let Some((r, id)) = &row.face {
+                    crate::view::avatar(self, s, r.x, r.y, r.width, id, None);
                 }
-                if let Some(r) = row.field
-                    && let Some((_, d)) = &q.editing
-                {
-                    area_box(s, r, d, focus == Some(Spot::Field));
+            }
+            paint_words(s, &l.words, l.words_at);
+            if let (Some(r), Some((_, d))) = (l.rect(Spot::Field), &q.editing) {
+                self.paint_queue_field(s, r, d, q.focus == Some(Spot::Field));
+            }
+            let kit = self.kit(Place::Room, if q.compact { PANEL } else { ROOM });
+            for (spot, look, name) in [
+                (Spot::Discard, Look::Plain, web!("common.cancel")),
+                (Spot::Save, Look::Primary, web!("common.save")),
+            ] {
+                if let Some(r) = l.rect(spot) {
+                    let off = spot == Spot::Save && working.is_some();
+                    let state = Held {
+                        off,
+                        ..held(spot, r)
+                    };
+                    kit.button(s, r, &Button::new(look, name), state);
                 }
-                draw(
-                    s,
-                    body_x,
-                    row.meta.0,
-                    &row.meta.1,
-                    12,
-                    if row.failed { RED } else { DIM },
-                );
-                let dim = working == Some(q.rows[row.index].id.as_str());
+            }
+            for row in &l.rows {
+                let sent = &q.rows[row.index];
+                if !row.shown {
+                    let f = row.frame;
+                    let x = f.x + f.width as i32 - 14 - 24;
+                    stellarr_ui::icons::draw(s, "dots", x, f.y + 19, 16, DIM);
+                    continue;
+                }
                 for (spot, r) in &row.buttons {
-                    let edit = matches!(spot, Spot::Field | Spot::Discard | Spot::Save);
-                    if row.dots.is_some() && !edit {
-                        continue;
-                    }
-                    let focused = focus == Some(*spot);
-                    match spot {
-                        Spot::Field => {}
-                        Spot::Discard => button(s, *r, web!("common.cancel"), 1, focused, false),
-                        Spot::Save => button(s, *r, web!("common.save"), 0, focused, dim),
-                        Spot::Copy(_) => {
-                            let over = pointer.is_some_and(|(x, y)| r.contains(x, y));
-                            if over || focused {
-                                s.rounded(*r, 8, PANEL);
-                            }
-                            if focused {
-                                s.border(*r, 8, 1, LILAC);
-                            }
-                            let copied = q.copied.as_deref() == Some(q.rows[row.index].id.as_str());
-                            let label = if copied {
-                                web!("scheduled.copied")
-                            } else {
-                                web!("scheduled.copy")
-                            };
-                            draw(
-                                s,
-                                r.x + 10,
-                                r.y + centred(13, r.height),
-                                label,
-                                13,
-                                if over { INK } else { BODY },
-                            );
-                        }
+                    let mut state = held(*spot, *r);
+                    state.hot &= listed;
+                    let (icon, name) = match spot {
+                        Spot::Send(_) => ("send", web!("scheduled.sendNow")),
+                        Spot::Edit(_) => ("edit", web!("scheduled.edit")),
+                        Spot::Move(_) => ("clock", web!("scheduled.reschedule")),
+                        Spot::Delete(_) => ("trash", web!("scheduled.delete")),
                         _ => {
-                            let over = pointer.is_some_and(|(x, y)| r.contains(x, y));
-                            if (over || focused) && !dim {
-                                s.rounded(*r, 8, PANEL);
-                            }
-                            if focused {
-                                s.border(*r, 8, 1, LILAC);
-                            }
-                            let icon = match spot {
-                                Spot::Send(_) => "send",
-                                Spot::Edit(_) => "edit",
-                                Spot::Move(_) => "clock",
-                                _ => "trash",
-                            };
-                            let ink = if over && !dim { INK } else { DIM };
-                            stellarr_ui::icons::draw(s, icon, r.x + 8, r.y + 8, 16, ink);
+                            self.paint_queue_copy(s, *r, q.copy_label(sent), state);
+                            continue;
                         }
+                    };
+                    if state.hot {
+                        note = Some((*r, name));
                     }
-                }
-                if let Some((x, y)) = row.dots {
-                    stellarr_ui::icons::draw(s, "dots", x, y, 16, DIM);
+                    state.off = working == Some(sent.id.as_str());
+                    self.paint_queue_tool(s, *r, icon, state);
                 }
             }
         });
+        let high = (l.list.height + l.limit) as i32;
+        scroll_mark(s, l.list, high, l.scroll as i32);
+        if let Some((r, name)) = note {
+            self.title_note(s, ("scheduled", r.x, r.y), r, name);
+        }
         if let (Some((card, area)), Some((_, p))) = (l.popover, &q.moving) {
             s.rounded(card, 12, PANEL);
             s.border(card, 12, 1, LINE);
-            let part = match focus {
+            let part = match q.focus {
                 Some(Spot::Pick(part)) => Some(part),
                 _ => None,
             };
@@ -1058,63 +939,49 @@ impl ChatScene {
                         (web!("composer.schedule.confirm"), 0)
                     };
                     let blocked = spot == Spot::Reschedule && p.checked().is_err();
-                    button(s, r, label, style, focus == Some(spot), blocked);
+                    button(s, r, label, style, q.focus == Some(spot), blocked);
                 }
             }
         }
     }
-    /// The question before a message is deleted, over the list wherever it
-    /// stands.
-    pub(in crate::chat_ops) fn draw_queue_question(&self, s: &mut Surface) {
-        let layout = self.queue_layout();
-        let asked = layout
-            .as_ref()
-            .and_then(|l| Some((l, l.question.as_ref()?)));
-        crate::dialog::show(
-            s,
-            "scheduled question",
-            &crate::dialog::QUESTION,
-            self.appearance.tones.scrim_strong,
-            asked.map(|(l, question)| (question.frame, (l, question))),
-            |s, (l, question)| self.paint_queue_question(s, l, question),
-        );
+    /// `.iconAction` and `.close`.
+    fn paint_queue_tool(&self, s: &mut Surface, r: Rect, icon: &str, state: Held) {
+        let hot = state.hot && !state.off;
+        if hot {
+            s.rounded(r, 6, OVER);
+        }
+        let ink = match (state.off, hot) {
+            (true, _) => self.role_tint(6, 115),
+            (_, true) => INK,
+            _ => DIM,
+        };
+        let at = (r.width as i32 - 16) / 2;
+        stellarr_ui::icons::draw(s, icon, r.x + at, r.y + at, 16, ink);
+        if state.focus && !state.off {
+            self.kit(Place::Room, ROOM).ring(s, r, 6);
+        }
     }
-    fn paint_queue_question(&self, s: &mut Surface, l: &Layout, question: &Question) {
-        let busy = self.tools.busy;
-        let focus = self.queue().and_then(|q| q.focus);
-        s.rounded(question.frame, 14, PANEL);
-        s.border(question.frame, 14, 1, LINE);
-        let x = question.frame.x + 24;
-        for (y, line) in &question.title {
-            draw(s, x, *y, line, 16, INK);
+    /// `.textAction`.
+    fn paint_queue_copy(&self, s: &mut Surface, r: Rect, label: &str, state: Held) {
+        if state.hot {
+            s.rounded(r, 6, OVER);
         }
-        for (y, line) in &question.about {
-            draw(s, x, *y, line, 14, BODY);
+        let ink = if state.hot { INK } else { BODY };
+        let y = r.y + centred(TOOL.size(), r.height);
+        TOOL.draw(s, r.x + 10, y, label, ink);
+        if state.focus {
+            self.kit(Place::Room, ROOM).ring(s, r, 6);
         }
-        let r = question.subject;
+    }
+    /// The box a message's words are changed in.
+    fn paint_queue_field(&self, s: &mut Surface, r: Rect, d: &Draft, focused: bool) {
         s.rounded(r, 10, FIELD);
         s.border(r, 10, 1, LINE);
-        crate::view::avatar(self, s, r.x + 12, r.y + 12, 20, &self.shell.me_id, None);
-        let me = self.live.as_ref().map_or("", |l| l.me.as_str());
-        draw(s, r.x + 40, r.y + 12 + centred(13, 20), me, 13, INK);
-        for (y, line) in &question.words {
-            draw(s, r.x + 12, *y, line, 13, BODY);
+        if focused {
+            self.kit(Place::Room, ROOM).ring(s, r, 10);
         }
-        for (y, line) in &question.error {
-            draw(s, x, *y, line, 12, RED);
-        }
-        let kit = self.kit(Place::Dialog, PANEL);
-        for (spot, b) in answers(busy) {
-            if let Some(r) = l.rect(spot) {
-                let state = controls::State {
-                    hot: self.pointer.is_some_and(|(x, y)| r.contains(x, y)),
-                    focus: self.keyed(focus == Some(spot)),
-                    off: busy,
-                    down: false,
-                };
-                kit.button(s, r, &b, state);
-            }
-        }
+        let ime = if focused { self.preedit.as_str() } else { "" };
+        Area::new(d, ime, edit_words(r), EDIT_LINE).paint(s, focused);
     }
     /// Sends a change to a row as it was seen.
     fn queue_change(&mut self, i: usize, change: Change) {
@@ -1137,8 +1004,12 @@ impl ChatScene {
             Spot::Send(i) => self.queue_change(i, Change::Deliver),
             Spot::Edit(i) => {
                 if let Some(r) = row(q, i) {
-                    let words = r.content.unwrap_or_default();
-                    q.editing = Some((r.id, picker::draft(words)));
+                    // The browser's field opens with the caret before the words.
+                    let words = Draft {
+                        body: r.content.unwrap_or_default(),
+                        ..Draft::default()
+                    };
+                    q.editing = Some((r.id, words));
                     q.focus = Some(Spot::Field);
                 }
             }
@@ -1151,9 +1022,9 @@ impl ChatScene {
             }
             Spot::Delete(i) => {
                 if let Some(r) = row(q, i) {
-                    q.asking = Some(r.id);
-                    q.focus = Some(Spot::Back);
-                    self.tools.error.clear();
+                    q.focus = Some(Spot::Delete(i));
+                    q.working = Some(r.id.clone());
+                    self.ask_delete_scheduled(&r)
                 }
             }
             Spot::Copy(i) => {
@@ -1167,6 +1038,7 @@ impl ChatScene {
                 let i = q.editing_row();
                 q.editing = None;
                 q.focus = i.map(Spot::Edit);
+                self.preedit.clear();
             }
             Spot::Save => {
                 let Some(i) = q.editing_row() else { return };
@@ -1205,17 +1077,22 @@ impl ChatScene {
                 q.focus = Some(Spot::Move(i));
                 self.queue_change(i, Change::Move(clock::utc_minute(at)));
             }
-            Spot::Back => {
-                let i = q.asking_row();
-                q.asking = None;
-                q.focus = i.map(Spot::Delete);
-            }
-            Spot::Confirm => {
-                if let Some(i) = q.asking_row() {
-                    self.queue_change(i, Change::Cancel)
-                }
-            }
         }
+    }
+    /// The question before a message is deleted, with the message.
+    fn ask_delete_scheduled(&mut self, row: &Scheduled) {
+        let text = plain_lines(row.content.as_deref().unwrap_or_default());
+        let quote = confirm::About::Quote {
+            id: self.shell.me_id.clone(),
+            name: (self.live.as_ref()).map_or_else(String::new, |l| l.me.clone()),
+            text: match text.trim() {
+                "" => web!("confirm.messageNoText").into(),
+                text => text.to_owned(),
+            },
+        };
+        let op = Op::Agenda(Request::Manage(row.version(), Change::Cancel));
+        let ask = ask::Ask::new(delete_words(), ask::Sends::Op(op));
+        self.tools.raise(ask.about(quote));
     }
     fn focus_queue(&mut self, spot: Spot, l: &Layout) {
         let Some(q) = self.queue_mut() else { return };
@@ -1226,7 +1103,6 @@ impl ChatScene {
             l.rows.iter().find(|r| r.index == i).map(|r| r.frame)
         }) && !l.head.contains(&spot)
             && l.popover.is_none()
-            && l.question.is_none()
         {
             let top = r.y - l.list.y;
             let bottom = top + r.height as i32 - l.list.height as i32;
@@ -1238,61 +1114,101 @@ impl ChatScene {
                 .min(l.limit);
         }
     }
+    /// What is typed in the words being changed.
+    fn queue_typing(&mut self, e: &Event, l: &Layout) -> bool {
+        let Some(r) = l.rect(Spot::Field).map(edit_words) else {
+            return false;
+        };
+        let composing = !self.preedit.is_empty();
+        match e {
+            Event::Preedit(text) => {
+                self.preedit.clone_from(text);
+                return true;
+            }
+            Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if composing => return true,
+            Event::Text(_) => self.preedit.clear(),
+            _ => {}
+        }
+        let Some(q) = self.queue_mut() else {
+            return false;
+        };
+        let marking = q.marking;
+        let Some((_, d)) = &mut q.editing else {
+            return false;
+        };
+        match e {
+            // The pointer is the list's to follow as well.
+            Event::Move(x, y) => {
+                if marking {
+                    let to = Area::new(d, "", r, EDIT_LINE).at(*x, *y);
+                    d.jump(to, true);
+                }
+                return false;
+            }
+            Event::Text(v) => put(d, &v.replace("\r\n", "\n").replace('\r', "\n"), MAX_TEXT),
+            Event::Key(Key::Enter) => put(d, "\n", MAX_TEXT),
+            Event::Key(Key::Submit) => self.press_queue(Spot::Save),
+            Event::Key(k @ (Key::Up | Key::Down)) | Event::Extend(k @ (Key::Up | Key::Down)) => {
+                let to = Area::new(d, "", r, EDIT_LINE).step(*k == Key::Up);
+                d.jump(to, matches!(e, Event::Extend(_)));
+            }
+            e => match edit(d, e) {
+                None => return false,
+                Some(copied) => {
+                    if let Some(text) = copied {
+                        self.action = Some(Action::Copy(text));
+                    }
+                }
+            },
+        }
+        true
+    }
+    /// The pointer over the list, None without one.
+    pub(super) fn queue_cursor(&self) -> Option<Cursor> {
+        let l = self.queue_layout()?;
+        let Some((x, y)) = self.pointer.filter(|_| self.tools.ask.is_none()) else {
+            return Some(Cursor::Default);
+        };
+        let q = self.queue()?;
+        if q.compact && !l.frame.contains(x, y) {
+            // The inbox leaves what is beside it in reach.
+            return None;
+        }
+        if let (Some((_, area)), Some((_, p))) = (l.popover, &q.moving)
+            && let Some(hit) = p.hit(area, x, y)
+        {
+            return Some(match hit {
+                Hit::Part(Part::Time) => Cursor::Text,
+                _ => Cursor::Pointer,
+            });
+        }
+        Some(match l.hit(x, y) {
+            Some(Spot::Field) => Cursor::Text,
+            Some(_) => Cursor::Pointer,
+            None => Cursor::Default,
+        })
+    }
+    /// Where an input method puts its window.
+    pub(super) fn queue_ime(&self) -> Option<(i32, i32)> {
+        let q = self.queue()?;
+        let (_, d) = q.editing.as_ref()?;
+        (q.focus == Some(Spot::Field)).then_some(())?;
+        let r = edit_words(self.queue_layout()?.rect(Spot::Field)?);
+        Some(Area::new(d, &self.preedit, r, EDIT_LINE).place())
+    }
     /// Keys and pointer for the list, wherever it stands.
     pub(in crate::chat_ops) fn queue_event(&mut self, e: &Event) -> bool {
         let Some(l) = self.queue_layout() else {
             return false;
         };
+        let focus = self.queue().and_then(|q| q.focus);
+        if focus == Some(Spot::Field) && self.queue_typing(e, &l) {
+            return true;
+        }
         let pointer = self.pointer;
-        let busy = self.tools.busy;
         let q = self.queue_mut().unwrap();
-        let focus = q.focus;
-        // Typing goes to the open edit or the new time.
+        // Typing goes to the new time too.
         match (e, focus) {
-            (Event::Text(v), Some(Spot::Field)) => {
-                if let Some((_, d)) = &mut q.editing {
-                    put(d, &v.replace("\r\n", "\n").replace('\r', "\n"), MAX_TEXT)
-                }
-                return true;
-            }
-            (Event::Key(Key::Enter), Some(Spot::Field)) => {
-                if let Some((_, d)) = &mut q.editing {
-                    put(d, "\n", MAX_TEXT)
-                }
-                return true;
-            }
-            (Event::Key(Key::Submit), Some(Spot::Field)) => {
-                self.press_queue(Spot::Save);
-                return true;
-            }
-            (
-                Event::Key(
-                    k @ (Key::Left
-                    | Key::Right
-                    | Key::Home
-                    | Key::End
-                    | Key::Backspace
-                    | Key::Delete
-                    | Key::SelectAll),
-                ),
-                Some(Spot::Field),
-            ) => {
-                if let Some((_, d)) = &mut q.editing {
-                    if *k == Key::SelectAll {
-                        d.anchor = Some(0);
-                        d.caret = d.body.len();
-                    } else {
-                        d.edit(*k)
-                    }
-                }
-                return true;
-            }
-            (Event::Extend(k), Some(Spot::Field)) => {
-                if let Some((_, d)) = &mut q.editing {
-                    d.move_key(*k, true)
-                }
-                return true;
-            }
             (Event::Text(v), Some(Spot::Pick(Part::Time))) => {
                 if let Some((_, p)) = &mut q.moving {
                     p.text(v)
@@ -1328,23 +1244,14 @@ impl ChatScene {
         match e {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave | Event::Blur => {
-                q.down = None;
+                (q.down, q.marking) = (None, false);
                 self.pointer = None;
+                self.preedit.clear();
             }
             Event::Down => {
                 let Some((x, y)) = pointer else {
                     return true;
                 };
-                if let Some(qn) = &l.question
-                    && !qn.frame.contains(x, y)
-                {
-                    if !busy {
-                        let i = q.asking_row();
-                        q.asking = None;
-                        q.focus = i.map(Spot::Delete);
-                    }
-                    return true;
-                }
                 if let Some((card, area)) = l.popover {
                     if !card.contains(x, y) {
                         let i = q.moving_row();
@@ -1369,7 +1276,7 @@ impl ChatScene {
                         return true;
                     }
                 }
-                if !l.frame.contains(x, y) && l.popover.is_none() && l.question.is_none() {
+                if !l.frame.contains(x, y) && l.popover.is_none() {
                     // A press outside closes it; past the inbox, it goes on.
                     if q.compact {
                         return self.press_beside_inbox().unwrap_or(true);
@@ -1380,9 +1287,16 @@ impl ChatScene {
                 q.down = l.hit(x, y);
                 if q.down == Some(Spot::Field) {
                     q.focus = Some(Spot::Field);
+                    q.marking = true;
+                    if let (Some(r), Some((_, d))) = (l.rect(Spot::Field), &mut q.editing) {
+                        let to = Area::new(d, "", edit_words(r), EDIT_LINE).at(x, y);
+                        d.jump(to, false);
+                    }
+                    self.preedit.clear();
                 }
             }
             Event::Up => {
+                q.marking = false;
                 let hit = pointer.and_then(|(x, y)| l.hit(x, y));
                 if let Some(spot) = q.down.take().filter(|d| Some(*d) == hit) {
                     q.focus = Some(spot);
@@ -1390,7 +1304,7 @@ impl ChatScene {
                 }
             }
             Event::Scroll(d) => {
-                if l.popover.is_none() && l.question.is_none() {
+                if l.popover.is_none() {
                     q.scroll = q
                         .scroll
                         .min(l.limit)
@@ -1421,7 +1335,7 @@ impl ChatScene {
                     self.focus_queue(spot, &l)
                 }
             }
-            Event::Key(k @ (Key::Up | Key::Down)) if q.asking.is_none() && q.moving.is_none() => {
+            Event::Key(k @ (Key::Up | Key::Down)) if q.moving.is_none() => {
                 // Up and Down walk the rows, landing on each one's first button.
                 let firsts: Vec<Spot> = q
                     .groups()
@@ -1453,9 +1367,7 @@ impl ChatScene {
                 }
             }
             Event::Key(Key::Escape) => {
-                if q.asking.is_some() {
-                    self.press_queue(Spot::Back)
-                } else if q.moving.is_some() {
+                if q.moving.is_some() {
                     self.press_queue(Spot::Keep)
                 } else if q.editing.is_some() {
                     self.press_queue(Spot::Discard)
@@ -1489,11 +1401,8 @@ impl ChatScene {
             q.editing = None;
             q.focus = None;
         }
-        if q.asking.is_some() {
-            q.focus = q.asking_row().map(Spot::Delete);
-            q.asking = None;
-        }
         q.working = None;
+        self.tools.ask = None;
         None
     }
     /// The inbox's tab counts the author's list as soon as the inbox opens.
