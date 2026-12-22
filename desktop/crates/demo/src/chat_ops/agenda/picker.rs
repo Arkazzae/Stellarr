@@ -1,7 +1,8 @@
 //! A day from a month grid and a time, in the reader's zone, as the web's
 //! schedule picker and the event sheet's day picker draw them. Monday comes
-//! first in every language. Days before today and past the reach cannot be
-//! chosen, and the note says when a message goes out or why it cannot.
+//! first in every language. Days out of reach cannot be chosen: those before
+//! today for a message or an event, those to come for a day to look back to.
+//! The note says when a message goes out or why it cannot.
 use super::*;
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Timestamp};
 use stellarr_ui::text::centred;
@@ -13,11 +14,14 @@ pub(crate) enum Reach {
     Schedule,
     /// An event's first date: from today to this many days ahead.
     Days(i64),
+    /// A day that has begun: today or any before it.
+    Past,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Part {
     Prev,
     Next,
+    #[default]
     Grid,
     Time,
 }
@@ -211,6 +215,15 @@ impl Picker {
             time: None,
         }
     }
+    /// Opens on `day`, or today when there is none or it is yet to come.
+    pub(crate) fn past(zone: TimeZone, fixed: Option<Timestamp>, day: Option<Date>) -> Self {
+        let mut it = Self::days(zone, fixed, Date::default(), 0);
+        it.reach = Reach::Past;
+        let today = it.today();
+        it.day = day.filter(|day| it.allowed(*day)).unwrap_or(today);
+        it.view = first_of(it.day);
+        it
+    }
     /// "Grudzień 2026": the month on show, which names the dialog around it.
     pub(crate) fn month(&self) -> String {
         clock::month_title(self.view.year(), self.view.month(), language::current())
@@ -225,14 +238,22 @@ impl Picker {
         match self.reach {
             Reach::Schedule => clock::last_allowed_day(self.now(), &self.zone),
             Reach::Days(n) => clock::add_days(self.today(), n),
+            Reach::Past => self.today(),
+        }
+    }
+    fn first(&self) -> Date {
+        match self.reach {
+            Reach::Schedule | Reach::Days(_) => self.today(),
+            // Whole months, long before there was anything to copy.
+            Reach::Past => Date::constant(1970, 1, 1),
         }
     }
     pub(crate) fn allowed(&self, day: Date) -> bool {
         let d = clock::ordinal(day);
-        clock::ordinal(self.today()) <= d && d <= clock::ordinal(self.last())
+        clock::ordinal(self.first()) <= d && d <= clock::ordinal(self.last())
     }
     pub(crate) fn can_back(&self) -> bool {
-        clock::ordinal(self.view) > clock::ordinal(first_of(self.today()))
+        clock::ordinal(self.view) > clock::ordinal(first_of(self.first()))
     }
     pub(crate) fn can_on(&self) -> bool {
         clock::ordinal(self.view) < clock::ordinal(first_of(self.last()))
@@ -574,6 +595,21 @@ mod tests {
         p.key(Part::Time, Key::Down);
         assert_eq!(p.time.as_ref().unwrap().body, "02:15");
         crate::language::sign_in(crate::language::Locale::Pl);
+    }
+    #[test]
+    fn a_past_day_is_picked_up_to_today() {
+        let now = at("2026-11-26T15:30:00Z");
+        let mut p = Picker::past(warsaw(), Some(now), None);
+        assert_eq!((p.day, p.can_on()), (jiff_date(2026, 11, 26), false));
+        assert!(!p.choose(jiff_date(2026, 11, 27)));
+        assert!(p.choose(jiff_date(2024, 2, 29)));
+        p.shift(-1);
+        assert_eq!(p.view, jiff_date(2024, 1, 1));
+        assert!(p.key(Part::Grid, Key::Right));
+        assert_eq!(p.day, jiff_date(2024, 3, 1));
+        // A day to come, such as one typed in, is not opened on.
+        let p = Picker::past(warsaw(), Some(now), Some(jiff_date(2027, 1, 1)));
+        assert_eq!(p.day, jiff_date(2026, 11, 26));
     }
     #[test]
     fn grid_starts_on_monday_and_hits_each_day() {
