@@ -6,6 +6,7 @@ use super::*;
 use beside::Side;
 use home::Tab;
 use stellarr_client::social::User;
+use stellarr_ui::motion::{BASE, Pose};
 
 type Controls = Vec<(Button, Rect, &'static str)>;
 /// `--roster-w`, the profile's and the activity column's width.
@@ -204,29 +205,37 @@ impl ChatScene {
             None => self.draw_nearby(s),
         }
     }
-    /// Scrim, drawer and menu, above the room.
+    /// The conversations' drawer and the friends' menu, above the room.
     pub(super) fn draw_overlays(&self, s: &mut Surface) {
         self.draw_rail_drawer(s);
-        let p = &self.social;
-        if !self.overlay_open() {
-            return;
-        }
-        if self.chat_drawer() {
-            return;
-        }
-        if self.floating() {
-            for r in self.drawer_scrim() {
-                s.fill(r, self.appearance.tones.scrim);
-            }
-        }
-        if p.friends.menu.is_some() {
+        if self.social.friends.menu.is_some() {
             self.draw_menu(s)
-        } else if self.floating()
-            && !self.rail_only()
-            && let Some(u) = self.shown_person()
-        {
-            self.draw_person(s, u)
         }
+    }
+    /// The profile's drawer is the one that is open: on a phone the
+    /// conversations' takes its place.
+    pub(super) fn profile_drawer(&self) -> bool {
+        self.floating() && !self.rail_only()
+    }
+    /// The profile's drawer, which slides in and leaves the same way with
+    /// the person still on it. Ask every frame, open or not.
+    pub(super) fn draw_profile_drawer(&self, s: &mut Surface) {
+        let person = self.shown_person().filter(|_| self.profile_drawer());
+        let open = person.is_some();
+        let away = s.ease("dm.profile", (), if open { 0f32 } else { 1. }, BASE);
+        if away >= 1. {
+            return;
+        }
+        let width = self.drawer_width();
+        let x = self.geometry.w as i32 - width;
+        let r = Rect::new(x, 0, width as u32, self.geometry.h);
+        s.group(Pose::REST.moved(away * width as f32, 0.), r, |s| {
+            s.again("dm.profile", (), open, |s| {
+                if let Some(u) = person {
+                    self.draw_person(s, u)
+                }
+            })
+        });
     }
     /// Somebody the friends lists know, as the card shows a person.
     pub(crate) fn known_person(&self, id: &str) -> Option<stellarr_client::Member> {

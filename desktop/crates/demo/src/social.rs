@@ -2139,7 +2139,7 @@ impl ChatScene {
             self.draw_layer(s, controls);
         }
         self.paint_dm_activity(s);
-        self.draw_chat_drawer(s);
+        self.draw_side_drawers(s);
         self.draw_overlays(s);
         if self.sheet_open() {
             self.paint_command_sheet(s);

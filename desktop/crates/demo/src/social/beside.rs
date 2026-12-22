@@ -328,25 +328,34 @@ impl ChatScene {
             self.talk_controls(out);
         }
     }
-    /// The drawer over the call and its scrim. It slides in with the
-    /// conversation and out without it, as the web unmounts the messages at
-    /// once.
-    pub(super) fn draw_chat_drawer(&self, s: &mut Surface) {
-        if !self.call_has_room() || !self.side_is_drawer() {
+    /// The drawers over the conversation and the one scrim under both, which
+    /// stays while one gives its place to the other. Ask every frame, open
+    /// or not: they leave as they came.
+    pub(super) fn draw_side_drawers(&self, s: &mut Surface) {
+        if !self.side_is_drawer() {
             return;
         }
+        let open = self.profile_drawer() || self.chat_drawer();
+        let dim = s.ease("dm.side.dim", (), if open { 1f32 } else { 0. }, BASE);
+        if dim > 0. {
+            let scrim = self.appearance.tones.scrim;
+            let scrim = crate::shell::fade(scrim, (dim * 255.).round() as u8);
+            for r in self.drawer_scrim() {
+                s.fill(r, scrim);
+            }
+        }
+        self.draw_profile_drawer(s);
+        self.draw_chat_drawer(s);
+    }
+    /// The chat's drawer. It slides in with the conversation and out without
+    /// it, as the web unmounts the messages at once.
+    fn draw_chat_drawer(&self, s: &mut Surface) {
         let open = self.chat_drawer();
         let away = s.ease("beside.drawer", (), if open { 0. } else { 1. }, BASE);
         if away >= 1. {
             return;
         }
         let r = self.chat_panel();
-        let scrim = self.appearance.tones.scrim;
-        s.group(Pose::faded(1. - away), r, |s| {
-            for r in self.drawer_scrim() {
-                s.fill(r, scrim);
-            }
-        });
         s.group(Pose::REST.moved(away * r.width as f32, 0.), r, |s| {
             self.draw_chat_panel(s);
             if open {

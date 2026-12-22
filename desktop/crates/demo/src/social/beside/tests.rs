@@ -325,6 +325,45 @@ fn the_drawer_slides_and_a_column_does_not() {
     assert_eq!(paint(&scene, &mut s, 2000), None);
 }
 
+/// The profile's drawer takes as long, leaves with the person on it, and
+/// lies on the same scrim as the chat's.
+#[test]
+fn the_profile_slides_both_ways_and_shares_the_chats_scrim() {
+    use stellarr_ui::motion::Reduce;
+    let mut s = Surface::recorder(700, 800);
+    // How strong the scrim is and whether anything stands on it.
+    let mut draw = |scene: &ChatScene, now| {
+        s.frame(now, Reduce::Off);
+        s.reset();
+        scene.draw_side_drawers(&mut s);
+        let scrim = s.commands().first().map_or(0, |c| c.color.a);
+        (scrim, s.commands().len() > 1)
+    };
+    let mut scene = dm_plain(700, 800);
+    let full = scene.appearance.tones.scrim.a;
+    assert_eq!(draw(&scene, 1000), (0, false));
+    press(&mut scene, Button::Who);
+    assert_eq!(draw(&scene, 2000), (0, false));
+    let (half, person) = draw(&scene, 2070);
+    assert!(half > 0 && half < full && person);
+    assert_eq!(draw(&scene, 2140), (full, true));
+    press(&mut scene, Button::HideProfile);
+    assert!(at(&scene, &Button::HideProfile).is_none());
+    assert_eq!(draw(&scene, 3000), (full, true));
+    let (half, person) = draw(&scene, 3070);
+    assert!(half > 0 && half < full && person);
+    assert_eq!(draw(&scene, 3140), (0, false));
+    // One gives its place to the other and the scrim stays.
+    let mut scene = call(700, 800);
+    press(&mut scene, Button::Chat);
+    draw(&scene, 4000);
+    scene.toggle_side(Side::Profile);
+    assert!(scene.floating() && !scene.chat_drawer());
+    for now in [4140, 4210, 4280] {
+        assert_eq!(draw(&scene, now), (full, true));
+    }
+}
+
 #[test]
 fn crossing_the_breakpoint_hides_the_side_and_coming_back_shows_it() {
     let mut scene = call(1280, 800);

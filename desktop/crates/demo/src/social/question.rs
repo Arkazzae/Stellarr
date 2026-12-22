@@ -115,7 +115,7 @@ impl ChatScene {
 mod tests {
     use super::*;
     use crate::accessibility::Target;
-    use crate::social::tests::{chat, friends};
+    use crate::social::tests::{chat, friends, page};
 
     fn asked(w: u32, h: u32, op: Op) -> ChatScene {
         let mut scene = chat();
@@ -167,17 +167,24 @@ mod tests {
 
     #[test]
     fn the_drawer_stays_behind_the_question_asked_from_it() {
-        let shown = |profile: Option<&str>| {
-            let mut scene = asked(900, 700, Op::Block("maja".into()));
-            scene.social.home.profile = profile.map(Into::into);
-            assert_eq!(scene.floating(), profile.is_some());
+        let shown = |drawer| {
+            let mut scene = chat();
+            scene.resize(900, 700);
+            scene.open_social();
+            scene.take_action();
+            scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+            if drawer {
+                scene.friends_nav(&Button::Who);
+            }
+            assert_eq!(scene.floating(), drawer);
+            scene.friends_nav(&Button::Ask(Op::Block("maja".into())));
             let mut s = Surface::new(900, 700);
             scene.draw(&mut s);
             // In the drawer's top corner, beside its header's words.
             let at = 4 * (900 * 3 + 900 - panel::COLUMN as usize + 3);
             s.pixels()[at..at + 3].to_vec()
         };
-        assert_ne!(shown(Some("maja")), shown(None));
+        assert_ne!(shown(true), shown(false));
     }
 
     #[test]
