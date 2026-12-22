@@ -68,7 +68,7 @@ impl ChatScene {
                 dialog.set_description(detail);
             }
         } else {
-            let (name, kind, _) = self.sheet_heading();
+            let (name, kind) = self.sheet_heading();
             dialog.set_label(kind);
             if !name.is_empty() {
                 dialog.set_description(name);

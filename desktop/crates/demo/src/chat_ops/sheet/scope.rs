@@ -227,34 +227,31 @@ impl ChatScene {
             _ => None,
         }
     }
-    /// The side panel's name, caption and mark.
-    pub(super) fn sheet_heading(&self) -> (String, &'static str, Option<&'static str>) {
+    /// The side panel's name and caption.
+    pub(super) fn sheet_heading(&self) -> (String, &'static str) {
         let c = self.sheet.context.as_deref();
         match &self.sheet.scope {
             Scope::Channel(id) => {
-                let r = c.and_then(|c| room(c, id));
+                let name = |r: &Room| {
+                    let sign = if r.kind == "voice" { "" } else { "#" };
+                    format!("{sign}{}", r.name)
+                };
+                let room = c.and_then(|c| room(c, id));
                 (
-                    r.map_or_else(String::new, |r| r.name.clone()),
+                    room.map_or_else(String::new, name),
                     web!("channel.settings"),
-                    Some(if r.is_some_and(|r| r.kind == "voice") {
-                        "speaker"
-                    } else {
-                        "hash2"
-                    }),
                 )
             }
             Scope::Section(id) => (
                 c.and_then(|c| section(c, id))
                     .map_or_else(String::new, |s| s.name.clone()),
                 web!("section.settings"),
-                Some("folder"),
             ),
             _ => (
                 self.live
                     .as_ref()
                     .map_or_else(String::new, |l| l.server.clone()),
                 web!("server.settings"),
-                None,
             ),
         }
     }

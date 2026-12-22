@@ -638,6 +638,38 @@ fn layouts_fit_narrow_and_wide_windows() {
 }
 
 #[test]
+fn each_scrollbar_of_a_low_window_drags_its_own_part() {
+    use crate::settings_frame::Scroller;
+    let mut s = opened(1280, 420, ADMIN, "owner", Pane::Overview);
+    let drag = |s: &mut ChatScene, what| {
+        let f = s.sheet_frame();
+        let bar = f.scroll_bar(what, s.sheet.scroll).expect("a scrollbar");
+        let thumb = bar.thumb();
+        let (x, y) = (thumb.x + 4, thumb.y + 6);
+        s.event(Event::Move(x, y), 0);
+        s.event(Event::Down, 0);
+        // Beside the bar it still holds.
+        s.event(Event::Move(x - 60, y + 30), 0);
+        s.event(Event::Up, 0);
+        s.event(Event::Move(x - 60, y + 90), 0);
+    };
+    let first = s.sheet_frame().tabs[0].0;
+    drag(&mut s, Scroller::List);
+    let scrolled = s.sheet_frame().tabs[0].0;
+    assert!(scrolled.y < first.y);
+    assert_eq!((s.sheet.scroll, s.sheet.pane), (0, Pane::Overview));
+    drag(&mut s, Scroller::Pane);
+    assert!(s.sheet.scroll > 0);
+    assert_eq!(s.sheet_frame().tabs[0].0, scrolled);
+    // The keyboard brings a pane that is out of sight into the list.
+    let f = s.sheet_frame();
+    let (r, hit, _) = f.targets[1].clone();
+    s.reach_sheet_stop(&f, r, hit, false);
+    let f = s.sheet_frame();
+    assert_eq!(f.tabs[0].0.y, f.shell.as_ref().unwrap().0.nav.y);
+}
+
+#[test]
 #[ignore = "writes server settings previews to STELLARR_PREVIEW_DIR"]
 fn preview_server_settings() {
     use std::io::Write;
@@ -1345,7 +1377,9 @@ fn a_short_dialogs_title_wraps_where_settings_cut_theirs() {
     assert!(s.open_server_settings(Pane::Room));
     let f = s.sheet_frame();
     assert!(f.head.is_empty());
-    assert_eq!(f.bar.height, 68);
+    let i = s.shell.server;
+    s.shell.servers[i] = "Klub".into();
+    assert_eq!(f.bar, s.sheet_frame().bar);
 }
 
 #[test]

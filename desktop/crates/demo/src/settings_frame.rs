@@ -40,6 +40,7 @@ const STRIP: i32 = 58;
 /// `.sv-brand-txt`: whose settings these are, beside a face of 36 px.
 const OWNER: Words = Words::new(15, 600, 125, INK);
 const OWNER_NOTE: Words = Words::new(12, 400, 130, DIM);
+const OWNER_TALL: i32 = OWNER.line() + px(1) + OWNER_NOTE.line();
 /// `.sv-cap`: 6 px over the rows it names.
 const CAPTION: Words = Words::new(12, 600, 160, DIM);
 
@@ -54,6 +55,10 @@ pub(crate) struct SettingsShell {
     pub side: u32,
     /// What the list of panes scrolls in.
     pub nav: Rect,
+    /// Where the list begins, in 64ths of a pixel.
+    begins: i32,
+    /// Whether whose settings these are has a face or a mark.
+    marked: bool,
     /// The one action at the foot of the list, where there is one.
     pub foot: Option<Rect>,
     pub cross: Rect,
@@ -85,7 +90,6 @@ pub(crate) enum Danger {
     /// Red once it is pointed at, as logging out is.
     Pointed,
     /// Red all the time: it deletes what the settings belong to.
-    #[allow(dead_code, reason = "the server's settings take it next")]
     Always,
 }
 
@@ -147,6 +151,8 @@ impl SettingsShell {
                 side - 1,
                 inner.height.saturating_sub(below),
             ),
+            begins: px(inner.y + 64),
+            marked: true,
             foot: foot.then(|| {
                 let y = inner.y + inner.height as i32 - 46;
                 Rect::new(inner.x + 12, y, side - 25, 34)
@@ -180,6 +186,8 @@ impl SettingsShell {
                 sheet.width.saturating_sub(end),
                 STRIP as u32 - 1,
             ),
+            begins: px(strip),
+            marked: true,
             foot: foot.then(|| Rect::new(right - 52, strip + 5, 44, 44)),
             cross: Rect::new(right - 52, sheet.y + 12, 44, 44),
             view: Rect::new(
@@ -192,6 +200,22 @@ impl SettingsShell {
             width: sheet.width.saturating_sub(32 + GUTTER),
             lead: if lying { 14 } else { 18 },
             tail: 36,
+        }
+    }
+    /// A channel's or a category's settings, which have a name and no mark:
+    /// the list begins where the two lines end.
+    pub fn unmarked(self) -> Self {
+        if self.phone() {
+            return Self { tail: 18, ..self };
+        }
+        let begins = self.begins - px(36) + OWNER_TALL;
+        let nav = self.nav;
+        let y = snap(begins);
+        Self {
+            nav: Rect::new(nav.x, y, nav.width, nav.height + (nav.y - y) as u32),
+            begins,
+            marked: false,
+            ..self
         }
     }
     pub fn phone(&self) -> bool {
@@ -228,7 +252,8 @@ impl SettingsShell {
     }
     /// The face or the mark of whose settings these are.
     pub fn owner(&self) -> Option<Rect> {
-        (!self.phone()).then(|| Rect::new(self.inner.x + 20, self.inner.y + 20, 36, 36))
+        let at = |i: Rect| Rect::new(i.x + 20, i.y + 20, 36, 36);
+        (self.marked && !self.phone()).then(|| at(self.inner))
     }
     /// The list of panes, scrolled by `at`: every caption with the names
     /// under it and whether each is the open one. The rows come in the same
@@ -243,7 +268,11 @@ impl SettingsShell {
     {
         let nav = self.nav;
         let mut list = PaneList::default();
-        let mut pos = if self.phone() { px(8) } else { 0 };
+        let mut pos = if self.phone() {
+            px(8)
+        } else {
+            self.begins - px(nav.y)
+        };
         for (caption, names) in groups {
             if !self.phone() {
                 pos += px(if list.captions.is_empty() { 10 } else { 18 });
@@ -456,7 +485,7 @@ impl ChatScene {
             );
         }
     }
-    /// Whose settings these are, beside the face [`SettingsShell::owner`]
+    /// Whose settings these are, beside the mark [`SettingsShell::owner`]
     /// has the place of. A phone leaves both out.
     pub(crate) fn paint_settings_owner(
         &self,
@@ -465,10 +494,15 @@ impl ChatScene {
         name: &str,
         note: &str,
     ) {
-        let Some(face) = shell.owner() else { return };
-        let words = OWNER.line() + px(1) + OWNER_NOTE.line();
-        let y = px(face.y) + (px(36) - words) / 2;
-        let (x, end) = (face.x + 46, shell.inner.x + shell.side as i32 - 21);
+        if shell.phone() {
+            return;
+        }
+        let inner = shell.inner;
+        let (x, y) = match shell.owner() {
+            Some(mark) => (mark.x + 46, px(mark.y) + (px(36) - OWNER_TALL) / 2),
+            None => (inner.x + 20, px(inner.y + 20)),
+        };
+        let end = inner.x + shell.side as i32 - 21;
         view::label_face(s, x, OWNER.at(y), end, name, OWNER.face(), INK);
         let y = y + OWNER.line() + px(1);
         view::label_face(s, x, OWNER_NOTE.at(y), end, note, OWNER_NOTE.face(), DIM);
@@ -588,6 +622,16 @@ mod tests {
         assert_eq!(phone.foot, Some(Rect::new(338, 74, 44, 44)));
         // Lying on its side it has less air over the pane.
         assert_eq!(snap(at(740, 360).top()), 141);
+    }
+
+    #[test]
+    fn a_name_without_a_mark_brings_the_list_up_to_it() {
+        let shell = SettingsShell::of(1280, 800, true).unmarked();
+        assert_eq!(shell.owner(), None);
+        assert_eq!(shell.nav.y, SettingsShell::of(1280, 800, true).nav.y - 1);
+        let one = shell.list([("Ogólne", [("Przegląd", true)])], 0);
+        // 63.34 px of the name and 35.19 of the caption.
+        assert_eq!(one.rows[0].y, 25 + 99);
     }
 
     /// `count` panes under two captions.

@@ -31,6 +31,7 @@ mod sounds;
 #[cfg(test)]
 mod tests;
 mod unread;
+use crate::settings_frame::Grip;
 use frame::Hit;
 use panes::Act;
 use stellarr_client::chat_ops::admin::{
@@ -385,7 +386,10 @@ pub(crate) struct Sheet {
     focus: Option<Hit>,
     pressed: Option<Hit>,
     scroll: i32,
-    strip: i32,
+    /// How far the list of panes is scrolled; none shows the open pane.
+    strip: Option<i32>,
+    /// The scrollbar the pointer holds.
+    grip: Grip,
     query: Draft,
     picking: Option<Image>,
     /// A pane asked for before the sheet knew whether the viewer owns the

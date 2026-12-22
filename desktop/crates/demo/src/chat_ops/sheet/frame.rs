@@ -1,9 +1,12 @@
-//! The web's settings shell: a side panel of captioned panes, a fixed bar
-//! naming the pane, one scrolling column and the save bar at its foot. Under
-//! 768 px the sheet fills the window and the panes become a strip of tabs.
+//! What stands in the server's, a channel's and a category's settings, which
+//! have the frame of [`SettingsShell`], and in the dialogs that ask for as
+//! much: the blocks of the open pane, the save bar and the question over it.
 use super::*;
+use crate::appearance::rows::{Words, px, snap};
 use crate::controls::{self, Choice, Look, Place, State, Well, select_height};
 use crate::dialog::VIEW_IN;
+use crate::settings_frame::{Danger, Dragged, PaneList, PaneTab, Scroller, SettingsShell};
+use crate::shell::Bar;
 use panes::{Block, Control, Mark, Tone};
 use sorting::Sort;
 use stellarr_ui::icons::{avatar, avatar_index, draw as icon};
@@ -102,9 +105,10 @@ pub(super) struct Frame {
     /// A finger points at it, the web's `pointer:coarse`: targets are larger
     /// and nothing waits to be pointed at.
     pub touch: bool,
-    pub side: u32,
     pub bar: Rect,
-    pub strip: Rect,
+    /// The frame settings stand in, and its list of panes. The dialogs of
+    /// this sheet have their own.
+    pub shell: Option<(SettingsShell, PaneList)>,
     pub main: Rect,
     pub body: Rect,
     pub pad: i32,
@@ -138,11 +142,28 @@ impl Frame {
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         // The save bar covers the column under it.
         let open = self.body.contains(x, y) && !self.save.is_some_and(|r| r.contains(x, y));
+        let listed = self.nav().is_some_and(|nav| nav.contains(x, y));
         self.targets
             .iter()
             .rev()
-            .find(|(r, h, scrolls)| r.contains(x, y) && (!scrolls || open) && self.reaches(h))
+            .filter(|(_, h, scrolls)| match h {
+                Hit::Nav(_) => listed,
+                _ => !scrolls || open,
+            })
+            .find(|(r, h, _)| r.contains(x, y) && self.reaches(h))
             .map(|(_, h, _)| h.clone())
+    }
+    /// What the list of panes scrolls in.
+    fn nav(&self) -> Option<Rect> {
+        self.shell.as_ref().map(|(shell, _)| shell.nav)
+    }
+    /// The scrollbars of the list and the pane, `at` how far down that is.
+    pub(super) fn scroll_bar(&self, what: Scroller, at: i32) -> Option<Bar> {
+        let (shell, list) = self.shell.as_ref()?;
+        match what {
+            Scroller::List => shell.list_bar(list),
+            Scroller::Pane => shell.pane_bar(self.max, at),
+        }
     }
     pub(super) fn rect(&self, hit: &Hit) -> Option<(Rect, bool)> {
         self.targets
@@ -224,10 +245,8 @@ fn row_face(scope: &Scope, control: &Control) -> Face {
         _ => Face::new(14, 500),
     }
 }
-/// A pane in the nav: `.sv-item` is 450, the open one 550.
-fn tab_face(size: u32, on: bool) -> Face {
-    Face::new(size, if on { 550 } else { 450 })
-}
+/// `.sc-h`: a section's name over its box, 8 px above it.
+const HEADING: Words = Words::new(14, 600, 160, INK);
 /// `.ss-tag`: 11/650.
 fn tag_face() -> Face {
     Face::new(11, 650)
@@ -274,11 +293,15 @@ impl ChatScene {
     pub(super) fn sheet_frame(&self) -> Frame {
         let g = &self.geometry;
         let (w, h) = (g.w, g.h);
-        let create = self.sheet.scope.dialog();
+        if !self.sheet.scope.dialog() {
+            return self.settings_sheet_frame();
+        }
         // The server's create dialog is wider, with its preview beside it.
         let making = self.sheet.scope == Scope::NewServer;
-        let full = w < if create && !making { 560 } else { 768 };
-        let (dialog, side, pad) = if create && !full {
+        let full = w < if making { 768 } else { 560 };
+        let (dialog, pad) = if full {
+            (Rect::new(0, 0, w, h), 16)
+        } else {
             let (dw, dh) = if making {
                 (900.min(w - 48), h.saturating_sub(48).min(620))
             } else {
@@ -286,46 +309,16 @@ impl ChatScene {
             };
             (
                 Rect::new(((w - dw) / 2) as i32, ((h - dh) / 2) as i32, dw, dh),
-                0,
                 28,
-            )
-        } else if full {
-            (Rect::new(0, 0, w, h), 0, 16)
-        } else if w < 1024 {
-            (Rect::new(16, 16, w - 32, h.saturating_sub(32)), 220, 24)
-        } else {
-            let (dw, dh) = ((w - 48).min(1120), h.saturating_sub(48).min(800));
-            (
-                Rect::new(((w - dw) / 2) as i32, ((h - dh) / 2) as i32, dw, dh),
-                252,
-                40,
             )
         };
         let bottom = dialog.y + dialog.height as i32;
-        let bar = if full {
-            Rect::new(dialog.x, dialog.y, dialog.width, 68)
-        } else {
-            Rect::new(dialog.x + side as i32, dialog.y, dialog.width - side, 90)
-        };
-        let strip = if full && !create {
-            Rect::new(dialog.x, bar.y + 68, dialog.width, 57)
-        } else {
-            Rect::default()
-        };
-        let main = if full && !create {
-            let top = strip.y + 57;
-            Rect::new(dialog.x, top, dialog.width, (bottom - top).max(0) as u32)
-        } else if full {
-            let top = bar.y + 68;
-            Rect::new(dialog.x, top, dialog.width, (bottom - top).max(0) as u32)
-        } else {
-            let top = bar.y + 90;
-            Rect::new(bar.x, top, bar.width, (bottom - top).max(0) as u32)
-        };
-        let (mut bar, mut main) = (bar, main);
+        let mut bar = Rect::new(dialog.x, dialog.y, dialog.width, if full { 68 } else { 90 });
+        let top = bar.y + bar.height as i32;
+        let mut main = Rect::new(dialog.x, top, dialog.width, (bottom - top).max(0) as u32);
         // A title or sentence too long for one line wraps, and the bar grows
         // by the lines it adds.
-        let head = if create && !making {
+        let head = if !making {
             let (lines, grow) = self.dialog_head(bar, full, pad);
             bar.height += grow;
             main.y += grow as i32;
@@ -345,16 +338,14 @@ impl ChatScene {
             main.width = main.width.saturating_sub(380);
             r
         });
-        let body = main;
         let mut f = Frame {
             dialog,
             full,
             touch: self.shell.coarse,
-            side,
             bar,
-            strip,
+            shell: None,
             main,
-            body,
+            body: main,
             pad,
             save: None,
             card: None,
@@ -374,14 +365,9 @@ impl ChatScene {
             Rect::new(bar.x + bar.width as i32 - 54, bar.y + 16, 36, 36)
         };
         f.targets.push((close, Hit::Close, false));
-        if !create {
-            self.place_nav(&mut f);
-        }
-        let s = &self.sheet;
         if making {
             self.place_making_footer(&mut f);
-        } else if (s.form.dirty() || s.saved || s.scope.creates()) && s.pane != Pane::Access {
-            // Exceptions have their own buttons under them.
+        } else if self.sheet.scope.creates() {
             f.save = Some(if full {
                 Rect::new(
                     main.x + 12,
@@ -399,37 +385,104 @@ impl ChatScene {
             });
         }
         self.place_body(&mut f);
-        if let Some(r) = f.save
-            && !s.saved
-            && !making
-        {
-            if full {
-                let half = (r.width.saturating_sub(32)) / 2;
-                f.targets
-                    .push((Rect::new(r.x + 12, r.y + 56, half, 44), Hit::Reset, false));
-                f.targets.push((
-                    Rect::new(r.x + 20 + half as i32, r.y + 56, half, 44),
-                    Hit::Save,
-                    false,
-                ));
-            } else {
-                let [rw, sw] = self.bar_buttons().map(|b| self.bar_place().width(&b));
-                let right = r.x + r.width as i32 - 10;
-                f.targets.push((
-                    Rect::new(right - sw as i32 - 8 - rw as i32, r.y + 11, rw, 36),
-                    Hit::Reset,
-                    false,
-                ));
-                f.targets.push((
-                    Rect::new(right - sw as i32, r.y + 11, sw, 36),
-                    Hit::Save,
-                    false,
-                ));
-            }
+        if !making {
+            self.place_save_buttons(&mut f);
         }
         self.place_card(&mut f);
         self.place_sheet_menu(&mut f);
         f
+    }
+    /// The settings of the server, a channel or a category in the frame every
+    /// settings window has.
+    fn settings_sheet_frame(&self) -> Frame {
+        let (g, s) = (&self.geometry, &self.sheet);
+        let delete = self.sheet_delete().is_some();
+        let mut shell = SettingsShell::of(g.w, g.h, delete);
+        if s.scope != Scope::Server {
+            shell = shell.unmarked();
+        }
+        let mut groups: Vec<(&'static str, Vec<Pane>)> = vec![];
+        for p in self.offered() {
+            let caption = Pane::caption(p.group());
+            match groups.last_mut() {
+                Some((last, panes)) if *last == caption => panes.push(p),
+                _ => groups.push((caption, vec![p])),
+            }
+        }
+        let open = s.pane;
+        let listed = |at| {
+            let names = groups.iter().map(|(caption, panes)| {
+                let name = move |p: &Pane| (p.label(), *p == open);
+                (*caption, panes.iter().map(name))
+            });
+            shell.list(names, at)
+        };
+        let panes: Vec<_> = groups.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+        let mut list = listed(s.strip.unwrap_or(0));
+        // The list opens on the open pane.
+        if s.strip.is_none()
+            && let Some(i) = panes.iter().position(|p| *p == open)
+        {
+            list = listed(shell.reveal(&list, list.rows[i]));
+        }
+        let tabs: Vec<_> = list.rows.iter().copied().zip(panes).collect();
+        let mut targets = vec![(shell.cross, Hit::Close, false)];
+        targets.extend(tabs.iter().map(|(r, p)| (*r, Hit::Nav(*p), false)));
+        targets.extend(shell.foot.map(|r| (r, Hit::Delete, false)));
+        // Exceptions have their own buttons under them.
+        let save = ((s.form.dirty() || s.saved) && s.pane != Pane::Access)
+            .then(|| shell.save_bar(if shell.phone() { 112 } else { 58 }));
+        let sheet = shell.sheet;
+        let view = shell.view;
+        let mut f = Frame {
+            dialog: sheet,
+            full: shell.phone(),
+            touch: self.shell.coarse,
+            bar: Rect::new(view.x, sheet.y, view.width, (view.y - sheet.y) as u32),
+            main: view,
+            body: view,
+            pad: shell.x - view.x,
+            save,
+            card: None,
+            targets,
+            tabs,
+            paint: vec![],
+            max: 0,
+            sorts: vec![],
+            wave: None,
+            aside: None,
+            head: vec![],
+            menu: None,
+            shell: Some((shell, list)),
+        };
+        self.place_body(&mut f);
+        self.place_save_buttons(&mut f);
+        self.place_card(&mut f);
+        self.place_sheet_menu(&mut f);
+        f
+    }
+    /// The two buttons of the save bar, side by side under its words on a
+    /// phone. None once it only says that all is saved.
+    fn place_save_buttons(&self, f: &mut Frame) {
+        let Some(r) = f.save.filter(|_| !self.sheet.saved) else {
+            return;
+        };
+        let (reset, save) = if f.full {
+            let half = r.width.saturating_sub(32) / 2;
+            (
+                Rect::new(r.x + 12, r.y + 56, half, 44),
+                Rect::new(r.x + 20 + half as i32, r.y + 56, half, 44),
+            )
+        } else {
+            let [rw, sw] = self.bar_buttons().map(|b| self.bar_place().width(&b));
+            let right = r.x + r.width as i32 - 10;
+            (
+                Rect::new(right - sw as i32 - 8 - rw as i32, r.y + 11, rw, 36),
+                Rect::new(right - sw as i32, r.y + 11, sw, 36),
+            )
+        };
+        f.targets.push((reset, Hit::Reset, false));
+        f.targets.push((save, Hit::Save, false));
     }
     /// The create dialog's footer: back on the left, the ways forward on the
     /// right, stacked full width on a narrow window as the web's are.
@@ -559,81 +612,33 @@ impl ChatScene {
             (web!("common.reset"), web!("common.saveChanges"))
         }
     }
-    fn place_nav(&self, f: &mut Frame) {
-        let offered = self.offered();
-        let owner = self.sheet_delete().is_some();
-        let d = f.dialog;
-        if f.full {
-            let right = d.x + d.width as i32 - if owner { 60 } else { 8 };
-            let mut x = d.x + 8;
-            let mut tabs = vec![];
-            for p in &offered {
-                let w = 13 + 18 + 8 + tab_face(13, *p == self.sheet.pane).width(p.label()) + 13;
-                tabs.push((Rect::new(x, f.strip.y + 5, w, 44), *p));
-                x += w as i32 + 4;
-            }
-            let span = x - 4 - (d.x + 8);
-            let room = right - (d.x + 8);
-            let max = (span - room).max(0);
-            let mut offset = self.sheet.strip;
-            if offset < 0 {
-                offset = 0;
-                if let Some((r, _)) = tabs.iter().find(|(_, p)| *p == self.sheet.pane) {
-                    let end = r.x + r.width as i32;
-                    if end > right {
-                        offset = end - right + 8;
-                    }
-                }
-            }
-            let offset = offset.clamp(0, max);
-            for (r, p) in tabs {
-                let r = Rect::new(r.x - offset, r.y, r.width, r.height);
-                f.tabs.push((r, p));
-                if r.x + r.width as i32 > d.x && r.x < right {
-                    f.targets.push((r, Hit::Nav(p), false));
-                }
-            }
-            if owner {
-                f.targets.push((
-                    Rect::new(right + 8, f.strip.y + 5, 44, 44),
-                    Hit::Delete,
-                    false,
-                ));
-            }
-            return;
-        }
-        let x = d.x + 12;
-        let w = f.side - 24;
-        let mut y = d.y + 64;
-        let mut group = None;
-        for p in offered {
-            if group != Some(p.group()) {
-                y += if group.is_none() { 10 } else { 18 } + 15 + 6;
-                group = Some(p.group());
-            }
-            let r = Rect::new(x, y, w, 34);
-            f.tabs.push((r, p));
-            f.targets.push((r, Hit::Nav(p), false));
-            y += 36;
-        }
-        if owner {
-            let bottom = d.y + d.height as i32;
-            f.targets
-                .push((Rect::new(x, bottom - 46, w, 34), Hit::Delete, false));
-        }
-    }
     fn place_body(&self, f: &mut Frame) {
         let s = &self.sheet;
-        let (top, end) = match (f.full, f.side) {
-            (true, _) => (18, 36),
-            (_, 220) => (20, 48),
-            _ => (6, 56),
+        // In settings what stands under the head begins between two pixels.
+        let (x0, w, begins) = match &f.shell {
+            Some((shell, _)) => (shell.x, shell.width, shell.top()),
+            None => (
+                f.main.x + f.pad,
+                f.main.width.saturating_sub(2 * f.pad as u32),
+                px(f.body.y + if f.full { 18 } else { 6 }),
+            ),
         };
-        let end = end + f.save.map_or(0, |r| r.height as i32 + 16);
-        let x0 = f.main.x + f.pad;
-        let w = f.main.width.saturating_sub(2 * f.pad as u32);
-        let start = f.body.y + top - s.scroll;
-        let mut y = start;
+        let mut y = snap(begins) - s.scroll;
+        // What `y` leaves out, in 64ths of a pixel.
+        let mut rest = begins - px(snap(begins));
+        let start = y;
+        // `.sc` and `.sc-h`, which stand closer on a phone.
+        let (gap, lead) = if f.full && f.shell.is_some() {
+            (24, 2)
+        } else {
+            (30, 4)
+        };
+        // The end of a heading that begins at `y`, over its box.
+        let headed = |y: &mut i32, rest: &mut i32| {
+            let end = px(*y) + *rest + HEADING.line() + px(8);
+            *y = snap(end);
+            *rest = end - px(*y);
+        };
         let inner = if f.full { 16 } else { 20 };
         let ix = x0 + inner;
         let iw = w.saturating_sub(2 * inner as u32);
@@ -643,7 +648,7 @@ impl ChatScene {
         let close = |paint: &mut Vec<Paint>, card: &mut Option<(usize, i32)>, y: &mut i32| {
             if let Some((i, top)) = card.take() {
                 paint[i] = Paint::Card(Rect::new(x0, top, w, (*y - top).max(0) as u32));
-                *y += 30;
+                *y += gap;
             }
         };
         for block in self.blocks() {
@@ -661,8 +666,9 @@ impl ChatScene {
             match block {
                 Block::Section(title) => {
                     close(&mut f.paint, &mut card, &mut y);
-                    f.paint.push(Paint::Heading(x0 + 4, y + 6, title));
-                    y += 38;
+                    let at = HEADING.at(px(y) + rest);
+                    f.paint.push(Paint::Heading(x0 + lead, at, title));
+                    headed(&mut y, &mut rest);
                     card = Some((f.paint.len(), y));
                     f.paint.push(Paint::Rule(Rect::default()));
                     rows_in_card = 0;
@@ -670,11 +676,12 @@ impl ChatScene {
                 Block::Marked(mark, color, title) => {
                     close(&mut f.paint, &mut card, &mut y);
                     // `.sc-h`: an 18 px mark and 8 px before the title.
-                    let r = Rect::new(x0 + 4, y + 4, 18, 18);
+                    let r = Rect::new(x0 + lead, y + 2, 18, 18);
                     f.paint
                         .push(Paint::Own(r, Box::new(rows::Mark(mark, color))));
-                    f.paint.push(Paint::Heading(r.x + 26, y + 6, title));
-                    y += 38;
+                    let at = HEADING.at(px(y) + rest);
+                    f.paint.push(Paint::Heading(r.x + 26, at, title));
+                    headed(&mut y, &mut rest);
                     card = Some((f.paint.len(), y));
                     f.paint.push(Paint::Rule(Rect::default()));
                     rows_in_card = 0;
@@ -683,14 +690,15 @@ impl ChatScene {
                     close(&mut f.paint, &mut card, &mut y);
                     let (bw, bh) = (sized(&b, place), place.height(&b.control()));
                     // The button goes under a heading that leaves it no room.
-                    let end = x0 + w as i32 - 4;
+                    let end = x0 + w as i32 - lead;
                     let named = Face::new(14, 600).width(&title);
                     if named + 8 + bw + 8 > w {
-                        f.paint.push(Paint::Heading(x0 + 4, y + 6, title));
-                        y += 38;
+                        let at = HEADING.at(px(y) + rest);
+                        f.paint.push(Paint::Heading(x0 + lead, at, title));
+                        headed(&mut y, &mut rest);
                     } else {
-                        let lead = (bh as i32 - 18) / 2;
-                        f.paint.push(Paint::Heading(x0 + 4, y + lead, title));
+                        let down = (bh as i32 - 18) / 2;
+                        f.paint.push(Paint::Heading(x0 + lead, y + down, title));
                     }
                     let r = Rect::new(end - bw as i32, y, bw, bh);
                     f.targets.push((r, Hit::Act(b.act.clone()), true));
@@ -1081,7 +1089,14 @@ impl ChatScene {
         }
         close(&mut f.paint, &mut card, &mut y);
         self.place_drag(f);
-        f.max = (y - start + end - f.body.height as i32).max(0);
+        f.max = match &f.shell {
+            Some((shell, _)) => shell.most(px(y + s.scroll) + rest, f.save.is_some()),
+            None => {
+                let end = if f.full { 36 } else { 56 };
+                let end = end + f.save.map_or(0, |r| r.height as i32 + 16);
+                (y - start + end - f.body.height as i32).max(0)
+            }
+        };
     }
     fn place_card(&self, f: &mut Frame) {
         let Some(q) = &self.sheet.confirm else { return };
@@ -1158,8 +1173,6 @@ impl ChatScene {
         // of the two.
         let dialog = self.sheet.scope.dialog();
         let (ground, card) = if dialog { (ROOM, PANEL) } else { (SHEET, CARD) };
-        let base_bg = c[usize::from(!dialog)];
-        let side_bg = mix(c[13], base_bg, 45);
         let edge = if dialog {
             LINE
         } else {
@@ -1168,154 +1181,62 @@ impl ChatScene {
         // Nothing under an open list or menu is pointed at.
         let covered = self.sheet.picks.over || f.menu.is_some() || self.sheet.colour.is_some();
         let hover_at = |r: Rect| !covered && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-        let tint = |base: Color, p| mix(base, c[4], p);
         let d = f.dialog;
         let radius = if f.full { 0 } else { 18 };
-        s.rounded(d, radius, ground);
         let sheet = &self.sheet;
         let focus = sheet.focus.as_ref();
         let target = |h: &Hit| f.rect(h).map(|(r, _)| r);
-        // Side panel with the server's mark and the captioned panes.
-        if f.side > 0 {
-            let nav = Rect::new(d.x, d.y, f.side, d.height);
-            s.with_clip(nav, |s| {
-                s.rounded(Rect::new(d.x, d.y, f.side + 20, d.height), radius, side_bg)
-            });
-            s.fill(Rect::new(d.x + f.side as i32 - 1, d.y, 1, d.height), edge);
-            let mark = Rect::new(d.x + 20, d.y + 20, 36, 36);
-            let (name, caption, glyph) = self.sheet_heading();
-            match glyph {
-                Some(glyph) => {
-                    s.rounded(mark, 12, OVER);
-                    icon(s, glyph, mark.x + 9, mark.y + 9, 18, BODY);
-                }
-                None => self.server_mark(s, mark),
+        if let Some((shell, list)) = &f.shell {
+            let (title, detail) = self.bar_text();
+            self.paint_settings_sheet(s, shell, (&title, detail), sheet.scroll);
+            if let Some(mark) = shell.owner() {
+                self.server_mark(s, mark);
             }
-            s.with_clip(Rect::new(d.x + 66, d.y, f.side - 80, 64), |s| {
-                Face::new(15, 600).draw(s, d.x + 66, d.y + 19, &name, INK);
-                draw(s, d.x + 66, d.y + 40, caption, 12, DIM);
-            });
-            // `.sv-cap`, 12/600.
-            let mut group = None;
-            for (r, p) in &f.tabs {
-                if group != Some(p.group()) {
-                    group = Some(p.group());
-                    let caption = Pane::caption(p.group());
-                    Face::new(12, 600).draw(s, r.x + 10, r.y - 21, caption, DIM);
-                }
-            }
-            if let Some(r) = target(&Hit::Delete) {
-                s.fill(Rect::new(r.x, r.y - 12, r.width, 1), LINE);
-                if hover_at(r) {
-                    s.rounded(r, 8, mix(side_bg, c[12], 14));
-                }
-                icon(s, "trash", r.x + 10, r.y + 8, 18, RED);
-                let label = self.sheet_delete().map_or("", |d| d.0);
-                let y = r.y + centred(14, r.height);
-                tab_face(14, false).draw(s, r.x + 39, y, label, RED);
-            }
-        } else if let Some(r) = target(&Hit::Delete) {
-            s.fill(Rect::new(r.x - 8, r.y, 1, r.height), LINE);
-            if hover_at(r) {
-                s.rounded(r, 8, mix(base_bg, c[12], 14));
-            }
-            icon(s, "trash", r.x + 13, r.y + 13, 18, RED);
-        }
-        let strip_clip = if f.full && f.strip.height > 0 {
-            let right = target(&Hit::Delete).map_or(d.x + d.width as i32 - 8, |r| r.x - 8);
-            s.fill(Rect::new(d.x, f.strip.y + 56, d.width, 1), LINE);
-            Rect::new(d.x, f.strip.y, (right - d.x).max(0) as u32, 57)
-        } else {
-            d
-        };
-        s.with_clip(strip_clip, |s| {
-            for (r, p) in &f.tabs {
-                let on = *p == sheet.pane;
-                let base = if f.full { base_bg } else { side_bg };
-                if on {
-                    s.rounded(*r, 8, tint(base, 9));
-                } else if hover_at(*r) {
-                    s.rounded(*r, 8, tint(base, 5));
-                }
-                let size = if f.full { 13 } else { 14 };
-                let ix = if f.full { r.x + 13 } else { r.x + 10 };
-                icon(
-                    s,
-                    p.icon(),
-                    ix,
-                    r.y + (r.height as i32 - 18) / 2,
-                    18,
-                    if on { LILAC } else { DIM },
-                );
-                tab_face(size, on).draw(
-                    s,
-                    ix + if f.full { 26 } else { 29 },
-                    r.y + centred(size, r.height),
-                    p.label(),
-                    if on { INK } else { BODY },
-                );
-            }
-        });
-        // The bar names the pane and holds the way out.
-        let b = f.bar;
-        // `.sv-bar-txt`: the title at 1.25 and its sentence at 1.35.
-        let (title_size, detail_size, tx, ty, title_y, detail_y) = if f.full {
-            (18, 12, b.x + 16, b.y + 14, b.y + 13, b.y + 39)
-        } else {
-            (20, 13, b.x + f.pad, b.y + 26, b.y + 27, b.y + 54)
-        };
-        // A dialog's head is `.am-head`: 20/700 over 14/400.
-        let (title_weight, detail_size) = if dialog {
-            (700, 14)
-        } else {
-            (600, detail_size)
-        };
-        let room = (b.width as i32 - (tx - b.x) - 70).max(0) as u32;
-        if !f.head.is_empty() {
-            s.with_clip(b, |s| {
-                for (x, y, line, size, ink) in &f.head {
-                    draw(s, *x, *y, line, *size, *ink);
+            let (name, caption) = self.sheet_heading();
+            self.paint_settings_owner(s, shell, &name, caption);
+            self.paint_settings_captions(s, shell, list);
+            let state = |r: Rect, h: &Hit| State {
+                hot: hover_at(r),
+                focus: self.keyed(focus == Some(h)),
+                ..State::default()
+            };
+            s.with_clip(shell.nav, |s| {
+                for (r, p) in &f.tabs {
+                    let tab = PaneTab {
+                        label: p.label(),
+                        icon: p.icon(),
+                        on: *p == sheet.pane,
+                        danger: Danger::No,
+                    };
+                    let state = State {
+                        hot: hover_at(*r) && hover_at(shell.nav),
+                        ..state(*r, &Hit::Nav(*p))
+                    };
+                    self.paint_settings_tab(s, shell, *r, tab, state);
                 }
             });
+            if let Some(r) = shell.foot {
+                let tab = PaneTab {
+                    label: self.sheet_delete().map_or("", |d| d.0),
+                    icon: "trash",
+                    on: false,
+                    danger: Danger::Always,
+                };
+                self.paint_settings_tab(s, shell, r, tab, state(r, &Hit::Delete));
+            }
         } else {
-            s.with_clip(Rect::new(tx, b.y, room, b.height), |s| {
-                if sheet.scope == Scope::NewServer {
-                    // The step line: the mark's bars, the step and its name.
-                    let (lit, label, name) = self.making_steps();
-                    for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
-                        let bar = Rect::new(tx + 8 * i as i32, ty + 18 - height as i32, 5, height);
-                        s.rounded(bar, 2, if i < lit { BRAND } else { LINE });
-                    }
-                    // `.steps strong` is 13/500, the rest 13/400.
-                    let strong = Face::new(13, 500);
-                    strong.draw(s, tx + 31, ty + 2, &label, BODY);
-                    let after = tx + 31 + strong.width(&label) as i32;
-                    draw(s, after, ty + 2, &format!(" · {name}"), 13, DIM);
-                    return;
-                }
-                // Settings cut them with an ellipsis on a narrow window, as the
-                // web's settings bar does, not mid-letter.
-                let (title, detail) = self.bar_text();
-                let face = Face::new(title_size, title_weight);
-                let title = crate::shell::ellipsize_face(&title, face, room);
-                let detail = crate::shell::ellipsize(detail, detail_size, room);
-                face.draw(s, tx, title_y, &title, INK);
-                draw(s, tx, detail_y, &detail, detail_size, DIM);
-            });
+            s.rounded(d, radius, ground);
+            self.paint_sheet_bar(s, &f);
         }
         if let Some(r) = target(&Hit::Close) {
-            let hot = hover_at(r);
-            let kit = self.kit(self.place(), ground);
-            kit.cross(
-                s,
-                r,
-                State {
-                    hot,
-                    ..State::default()
-                },
-            );
+            let state = State {
+                hot: hover_at(r),
+                focus: self.keyed(focus == Some(&Hit::Close)),
+                ..State::default()
+            };
+            self.kit(self.place(), ground).cross(s, r, state);
         }
-        if sheet.scroll > 0 {
+        if f.shell.is_none() && sheet.scroll > 0 {
             s.fill(Rect::new(f.main.x, f.main.y, f.main.width, 1), LINE);
         }
         // The pane.
@@ -1692,13 +1613,18 @@ impl ChatScene {
                 }
             }
         }
-        if !f.full {
+        if !f.full && f.shell.is_none() {
             s.border(d, radius, 1, LINE);
+        }
+        for what in [Scroller::List, Scroller::Pane] {
+            let bar = f.scroll_bar(what, sheet.scroll);
+            self.paint_settings_bar(s, bar, what, &sheet.grip);
         }
         // Keyboard focus outside text fields; the card shows its own.
         if let Some(h) = focus
             && !matches!(h, Hit::Field(_) | Hit::Query | Hit::Typed)
             && !matches!(h, Hit::Yes | Hit::No | Hit::Choice(_) | Hit::Item(_))
+            && !matches!(h, Hit::Nav(_) | Hit::Delete | Hit::Close)
             && self.keyed(true)
             && let Some((r, scrolls)) = f.rect(h)
             && !f
@@ -1720,6 +1646,48 @@ impl ChatScene {
         self.draw_picks(s, &f);
         self.draw_role_colour(s, &f);
         self.draw_sheet_menu(s, &f);
+    }
+    /// The head of a dialog: its title and sentence, or the step the
+    /// create-server dialog is at.
+    fn paint_sheet_bar(&self, s: &mut Surface, f: &Frame) {
+        let (b, sheet) = (f.bar, &self.sheet);
+        // `.am-head`: 20/700 over 14/400.
+        let (title_size, tx, ty, title_y, detail_y) = if f.full {
+            (18, b.x + 16, b.y + 14, b.y + 13, b.y + 39)
+        } else {
+            (20, b.x + f.pad, b.y + 26, b.y + 27, b.y + 54)
+        };
+        let room = (b.width as i32 - (tx - b.x) - 70).max(0) as u32;
+        if !f.head.is_empty() {
+            s.with_clip(b, |s| {
+                for (x, y, line, size, ink) in &f.head {
+                    draw(s, *x, *y, line, *size, *ink);
+                }
+            });
+        } else {
+            s.with_clip(Rect::new(tx, b.y, room, b.height), |s| {
+                if sheet.scope == Scope::NewServer {
+                    // The step line: the mark's bars, the step and its name.
+                    let (lit, label, name) = self.making_steps();
+                    for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
+                        let bar = Rect::new(tx + 8 * i as i32, ty + 18 - height as i32, 5, height);
+                        s.rounded(bar, 2, if i < lit { BRAND } else { LINE });
+                    }
+                    // `.steps strong` is 13/500, the rest 13/400.
+                    let strong = Face::new(13, 500);
+                    strong.draw(s, tx + 31, ty + 2, &label, BODY);
+                    let after = tx + 31 + strong.width(&label) as i32;
+                    draw(s, after, ty + 2, &format!(" · {name}"), 13, DIM);
+                    return;
+                }
+                let (title, detail) = self.bar_text();
+                let face = Face::new(title_size, 700);
+                let title = crate::shell::ellipsize_face(&title, face, room);
+                let detail = crate::shell::ellipsize(detail, 14, room);
+                face.draw(s, tx, title_y, &title, INK);
+                draw(s, tx, detail_y, &detail, 14, DIM);
+            });
+        }
     }
     fn draw_card(&self, s: &mut Surface, f: &Frame) {
         let (Some(card), Some(q)) = (f.card, &self.sheet.confirm) else {
@@ -1830,7 +1798,7 @@ impl ChatScene {
         {
             return;
         }
-        s.rounded(r, 12, BRAND);
+        s.rounded(r, 11, BRAND);
         let name = self.live.as_ref().map_or("", |l| l.server.as_str());
         let initials = name
             .split_whitespace()
@@ -1922,6 +1890,9 @@ impl ChatScene {
         {
             return;
         }
+        if f.card.is_none() && self.sheet_bar_event(e, &f) {
+            return;
+        }
         if self.trim_event(e, &f) || self.sort_event(e, &f) {
             return;
         }
@@ -1948,11 +1919,10 @@ impl ChatScene {
                 }
             }
             Event::Scroll(d) => {
-                let over_strip =
-                    f.full && self.pointer.is_some_and(|(x, y)| f.strip.contains(x, y));
-                if over_strip {
-                    let current = self.sheet.strip.max(0);
-                    self.sheet.strip = (current as i64 + d).clamp(0, 10_000) as i32;
+                let over = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+                if let Some((_, list)) = f.shell.as_ref().filter(|(shell, _)| over(shell.nav)) {
+                    let at = i64::from(list.at) + d;
+                    self.sheet.strip = Some(at.clamp(0, i64::from(list.most)) as i32);
                 } else if self.sheet.confirm.is_none() {
                     self.sheet.scroll =
                         (self.sheet.scroll as i64 + d).clamp(0, f.max as i64) as i32;
@@ -2031,11 +2001,35 @@ impl ChatScene {
             _ => {}
         }
     }
+    /// Drags the scrollbars of the list and the pane.
+    fn sheet_bar_event(&mut self, e: &Event, f: &Frame) -> bool {
+        let at = self.sheet.scroll;
+        let bar = |what| f.scroll_bar(what, at);
+        match self.sheet.grip.hear(e, self.pointer, bar) {
+            Dragged::No => return false,
+            Dragged::Used => {}
+            Dragged::To(Scroller::List, at) => self.sheet.strip = Some(at),
+            Dragged::To(Scroller::Pane, at) => self.sheet.scroll = at,
+        }
+        if let Event::Move(x, y) = e {
+            self.pointer = Some((*x, *y))
+        }
+        true
+    }
+    /// Scrolls the list of panes as little as shows `pane`.
+    fn show_sheet_tab(&mut self, pane: Pane) {
+        let f = self.sheet_frame();
+        if let Some((shell, list)) = &f.shell
+            && let Some((r, _)) = f.tabs.iter().find(|(_, p)| *p == pane)
+        {
+            self.sheet.strip = Some(shell.reveal(list, *r))
+        }
+    }
     /// Focuses a control, from Tab or assistive technology, and scrolls the
     /// pane to show it.
     pub(super) fn reach_sheet_stop(&mut self, f: &Frame, r: Rect, h: Hit, scrolls: bool) {
-        if let Hit::Nav(_) = h {
-            self.sheet.strip = -1;
+        if let Hit::Nav(p) = h {
+            self.show_sheet_tab(p)
         }
         self.sheet.focus = Some(h);
         if scrolls {
@@ -2137,8 +2131,10 @@ impl ChatScene {
     pub(super) fn sheet_activate(&mut self, hit: Hit) {
         match hit {
             Hit::Nav(p) => {
-                self.sheet.strip = -1;
-                self.select_pane(p)
+                self.show_sheet_tab(p);
+                self.select_pane(p);
+                // The open one is a little wider.
+                self.show_sheet_tab(p)
             }
             Hit::Close => self.sheet_close_requested(),
             Hit::Save if self.sheet.scope == Scope::NewServer => self.making_submit(),
