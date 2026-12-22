@@ -190,8 +190,13 @@ pub fn run(link: Link, frames: Frames, mode: Mode) -> io::Result<()> {
                 line: 0,
                 text: format!("push {body}"),
             })?,
+            // As the helper does: what found every slot held goes out now.
             ToHelper::Release { slot } => {
-                fake.publisher.release(slot);
+                if fake.publisher.release(slot)
+                    && let Some(frame) = fake.publish(Rect::default())
+                {
+                    send(frame)?;
+                }
             }
             ToHelper::Key(key) => send(echo(format!(
                 "key {:?} {} {} {}",

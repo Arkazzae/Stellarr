@@ -175,7 +175,7 @@ fn frames_bridge_audio_and_input_cross_between_the_app_and_a_helper() {
     // Elsewhere the pattern is as it was.
     assert_eq!(&picture.rgba[..4], &[0, 0, 200, 255]);
 
-    // A press the app does not release a slot for still arrives later.
+    // A press the app has no slot free for arrives once it gives one back.
     for x in [20, 40, 60, 80] {
         engine
             .send(&ToHelper::Pointer {
@@ -199,22 +199,10 @@ fn frames_bridge_audio_and_input_cross_between_the_app_and_a_helper() {
     for slot in held {
         engine.send(&ToHelper::Release { slot }).unwrap();
     }
-    engine
-        .send(&ToHelper::Pointer {
-            x: 120,
-            y: 100,
-            event: Pointer::Up(Button::Left, 1),
-            modifiers: 0,
-        })
-        .unwrap();
     let (slot, w, h, dirty) = frame(&events);
-    assert_eq!(
-        dirty,
-        Rect::new(76, 96, 48, 8),
-        "the skipped mark comes with the next"
-    );
+    assert_eq!(dirty, Rect::new(76, 96, 8, 8), "the mark that waited");
     picture.take(&engine, slot, w, h, dirty).unwrap();
-    for x in [20, 40, 60, 80, 120] {
+    for x in [20, 40, 60, 80] {
         let at = ((100 * 320 + x) * 4) as usize;
         assert_eq!(
             &picture.rgba[at..at + 4],
@@ -365,6 +353,48 @@ fn a_fake_on_a_thread_paints_answers_and_closes() {
         next(&events, |e| matches!(e, FromHelper::Closed)),
         FromHelper::Closed
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_last_of_many_sizes_comes_to_an_app_that_was_slow_to_look() {
+    let dir = workdir("sizes");
+    let (engine, events) = Engine::spawn_fake(&config(&dir), Mode::Normal, None).unwrap();
+    // More of them than there are slots, all asked for before the app takes
+    // the first picture.
+    for width in [100, 200, 300, 400, 500] {
+        engine
+            .send(&ToHelper::Resize {
+                width,
+                height: 100,
+                scale: 1.0,
+            })
+            .unwrap();
+    }
+    engine.send(&ToHelper::Push { body: "all".into() }).unwrap();
+    let mut waiting = Vec::new();
+    loop {
+        match events.recv_timeout(Duration::from_secs(10)).unwrap() {
+            FromHelper::Frame {
+                slot,
+                width,
+                height,
+                dirty,
+            } => waiting.push((slot, width, height, dirty)),
+            FromHelper::Console { .. } => break,
+            _ => {}
+        }
+    }
+    let seen: Vec<_> = waiting.iter().map(|f| f.1).collect();
+    assert_eq!(seen, [100, 200, 300], "every slot is held");
+    let mut picture = Picture::default();
+    for (slot, w, h, dirty) in waiting {
+        picture.take(&engine, slot, w, h, dirty).unwrap();
+    }
+    let (slot, w, h, dirty) = frame(&events);
+    picture.take(&engine, slot, w, h, dirty).unwrap();
+    assert_eq!((picture.width, picture.height), (500, 100));
+    drop(engine);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
