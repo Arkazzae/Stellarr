@@ -492,14 +492,10 @@ impl ChatScene {
         if !files.iter().any(|f| plays(f).is_some()) {
             return vec![];
         }
-        let area = front.material(i);
-        row.parts(area.width, front.style)
+        front
+            .parts(i)
             .filter(|p| plays(&files[p.first]).is_some())
-            .map(|p| {
-                let r = p.rect;
-                let card = Rect::new(area.x + r.x, area.y + r.y, r.width, r.height);
-                (p.first, card)
-            })
+            .map(|p| (p.first, p.rect))
             .collect()
     }
     /// The players' parts in row `i` of `front`, for the keyboard.

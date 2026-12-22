@@ -1262,48 +1262,31 @@ impl ChatScene {
     }
     pub(super) fn draw_extra(&self, s: &mut Surface, front: &transcript::Front, i: usize) {
         let row = &front.messages[i];
-        if row.wire().is_some() || row.private().is_some() {
-            let channel_index = (!front.thread()).then_some(i);
-            self.draw_row_extra(s, row, channel_index, front.material(i), front.style)
+        if row.wire().is_none() && row.private().is_none() {
+            return;
         }
-    }
-    pub(super) fn draw_row_extra(
-        &self,
-        s: &mut Surface,
-        row: &Row,
-        channel_index: Option<usize>,
-        area: Rect,
-        style: Type,
-    ) {
-        let files = row.files();
-        let Rect {
-            x, mut y, width: w, ..
-        } = area;
+        let channel_index = (!front.thread()).then_some(i);
+        let (files, area) = (row.files(), front.material(i));
         // The outline of a focused card or picture lies round it.
         let around = Rect::new(area.x - 4, area.y, area.width + 8, area.height + 4);
         s.with_clip(around, |s| {
             self.draw_previews(s, row, channel_index, area);
-            for part in row.parts(w, style) {
-                for (n, r) in part.tiles(style) {
-                    let (f, r) = (&files[n], Rect::new(x + r.x, y + r.y, r.width, r.height));
-                    let key = channel_index.map(|i| (i, n));
-                    match row.stands(f) {
-                        parts::Stands::Picture => {
-                            let hot = channel_index.map_or_else(
-                                || self.pointed(false).is_some_and(|(x, y)| r.contains(x, y)),
-                                |i| self.on_row(Control::Picture(i, n)).0,
-                            );
-                            self.paint_still(s, f, r, hot, channel_index.is_none());
-                        }
-                        parts::Stands::Player if self.draw_clip_card(s, f, key, r) => {}
-                        _ => self.file_card(s, f, key, r, style),
+            for (n, r) in front.files(i) {
+                let (f, key) = (&files[n], channel_index.map(|i| (i, n)));
+                match row.stands(f) {
+                    parts::Stands::Picture => {
+                        let hot = channel_index.map_or_else(
+                            || self.pointed(false).is_some_and(|(x, y)| r.contains(x, y)),
+                            |i| self.on_row(Control::Picture(i, n)).0,
+                        );
+                        self.paint_still(s, f, r, hot, channel_index.is_none());
                     }
+                    parts::Stands::Player if self.draw_clip_card(s, f, key, r) => {}
+                    _ => self.file_card(s, f, key, r, front.style),
                 }
             }
-            y += row.files_height(w, style) as i32;
-            self.draw_poll(s, row, channel_index, Rect { y, ..area });
-            y += row.poll_height(w) as i32;
-            self.draw_event(s, row, channel_index, Rect { y, ..area });
+            self.draw_poll(s, row, channel_index, front.poll(i));
+            self.draw_event(s, row, channel_index, front.event(i));
         })
     }
 }

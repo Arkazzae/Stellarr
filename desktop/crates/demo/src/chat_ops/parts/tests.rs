@@ -102,6 +102,35 @@ fn files_lie_in_the_order_sent_over_the_poll() {
 }
 
 #[test]
+fn a_picture_begins_on_the_pixel_next_to_where_it_is_laid() {
+    // Chrome lays a 1600 by 900 one 225.875 px tall. One from 485.578 it
+    // paints on the 226 pixels from 486 on, though it ends at 711.453.
+    let part = Part {
+        first: 0,
+        count: 1,
+        rect: Rect::new(0, 6, 400, 226),
+        top: 64 * 6,
+        rest: -8,
+    };
+    let corner = 64 * 479 + 37;
+    let placed = part.placed(100, |down| crate::appearance::rows::snap(corner + down));
+    assert_eq!(placed.rect, Rect::new(100, 486, 400, 226));
+    // A room's first lies .1875 px past a whole one, under the day, and each
+    // of the next .125 px less far than the one before it. The sixth, at
+    // .5625, is the first to end a pixel past where its message does.
+    let mut c = scene(1280, 800);
+    let six = (0..6).map(|n| vec![picture(&format!("p{n}"), 1600, 900)]);
+    post(&mut c, six.collect());
+    let front = c.front();
+    let past = (0..6).map(|i| {
+        let r = places(&c, i)[0];
+        assert_eq!(r.height, 226);
+        r.y + 226 + front.style.pad as i32 - front.row_end(i)
+    });
+    assert_eq!(past.collect::<Vec<_>>(), [0, 0, 0, 0, 0, 1]);
+}
+
+#[test]
 fn a_press_opens_the_pictures_of_its_own_gallery_alone() {
     let mut c = scene(1280, 800);
     post(

@@ -175,28 +175,35 @@ impl<'a> Front<'a> {
     }
     /// Where what lies under row `i`'s text starts, as wide as the column.
     pub(crate) fn material(&self, i: usize) -> Rect {
+        let y = self.past(i, self.material_top(i));
+        let foot = self.event_foot(i);
+        Rect::new(self.text(), y, self.column, (foot - y).max(0) as u32)
+    }
+    /// How far that is from the row's top, in 1/64 px. The files may end
+    /// between two pixels; all that follows them is whole.
+    pub(crate) fn material_top(&self, i: usize) -> i32 {
         let (row, style, w) = (&self.messages[i], self.style, self.column);
-        let y = self.row_end(i) - style.pad as i32 - row.extra_height(w, style) as i32;
-        Rect::new(self.text(), y, w, row.material_height(w, style))
+        let whole = row.extra_height(w, style) + style.pad + row.tail();
+        let under = 64 * whole as i32 + row.files_rest(w, style);
+        self.timeline.tall(i).in_parts() as i32 - under
+    }
+    /// The bottom of row `i`'s event, over the reaction chips.
+    fn event_foot(&self, i: usize) -> i32 {
+        let (row, style) = (&self.messages[i], self.style);
+        self.row_end(i) - (style.pad + row.chip_height(self.column, style)) as i32
     }
     /// The corner of row `i`'s poll, under the files, and the width it may
     /// take.
     pub(crate) fn poll(&self, i: usize) -> Rect {
-        let area = self.material(i);
-        let files = self.messages[i].files_height(area.width, self.style);
-        Rect {
-            y: area.y + files as i32,
-            ..area
-        }
+        let at = self.event(i);
+        let tall = self.messages[i].poll_height(at.width);
+        Rect::new(at.x, at.y - tall as i32, at.width, tall)
     }
     /// The same of its event, which stands under the poll.
     pub(crate) fn event(&self, i: usize) -> Rect {
-        let area = self.poll(i);
-        let poll = self.messages[i].poll_height(area.width);
-        Rect {
-            y: area.y + poll as i32,
-            ..area
-        }
+        let w = self.column;
+        let tall = self.messages[i].event_height(w);
+        Rect::new(self.text(), self.event_foot(i) - tall as i32, w, tall)
     }
     /// Where row `i`'s words start, which its editor takes over.
     pub(crate) fn words(&self, i: usize) -> (i32, i32) {

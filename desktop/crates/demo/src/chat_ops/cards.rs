@@ -35,12 +35,8 @@ pub(crate) enum Hit {
 }
 impl Front<'_> {
     /// Row `i`'s files where they lie in the window.
-    pub(crate) fn files(&self, i: usize) -> impl Iterator<Item = (usize, Rect)> {
-        let (area, style) = (self.material(i), self.style);
-        let parts = self.messages[i].parts(area.width, style);
-        parts
-            .flat_map(move |p| p.tiles(style))
-            .map(move |(n, r)| (n, Rect::new(area.x + r.x, area.y + r.y, r.width, r.height)))
+    pub(crate) fn files(self, i: usize) -> impl Iterator<Item = (usize, Rect)> {
+        self.parts(i).flat_map(move |p| p.tiles(self.style))
     }
 }
 impl ChatScene {
@@ -114,11 +110,7 @@ impl ChatScene {
     }
     /// The files of row `i` where they lie in the window.
     pub(crate) fn placed_files(&self, i: usize) -> impl Iterator<Item = (usize, Rect)> + '_ {
-        let (front, area) = (self.front(), self.material(i));
-        front.messages[i]
-            .parts(area.width, front.style)
-            .flat_map(move |p| p.tiles(front.style))
-            .map(move |(n, r)| (n, Rect::new(area.x + r.x, area.y + r.y, r.width, r.height)))
+        self.front().files(i)
     }
     /// `.att-file`: the badge with the file's extension, its name over its
     /// size and the button that saves it.

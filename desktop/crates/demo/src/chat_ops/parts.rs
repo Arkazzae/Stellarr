@@ -3,6 +3,7 @@
 //! gallery. Drawing, the pointer, the keyboard and the row's height all
 //! read the places from here.
 use super::*;
+use crate::transcript::Front;
 use stellarr_client::chat_ops::Attachment;
 
 /// `.att`: the space over every part of a message.
@@ -53,10 +54,20 @@ pub(crate) struct Part {
     pub first: usize,
     pub count: usize,
     pub rect: Rect,
+    /// Its top as it is laid out, in 1/64 px from the same corner.
+    pub top: i32,
     /// What it is taller than its whole pixels, or lower, in 1/64 px.
     pub rest: i32,
 }
 impl Part {
+    /// The same in the window, `x` from its left. `at` finds the pixel
+    /// nearest to so many 1/64 px under the corner. The browser begins a
+    /// picture there and rounds its height for itself, wherever that ends.
+    fn placed(mut self, x: i32, at: impl Fn(i32) -> i32) -> Self {
+        self.rect.x += x;
+        self.rect.y = at(self.top);
+        self
+    }
     /// Each file's own place in it.
     pub fn tiles(self, style: Type) -> impl Iterator<Item = (usize, Rect)> {
         let r = self.rect;
@@ -184,11 +195,11 @@ impl Row {
         let files = self.files();
         let picture = |f: &Attachment| self.stands(f) == Stands::Picture;
         let mut first = 0;
-        let mut y = if files.is_empty() {
-            0
-        } else {
-            self.preview_height(column, style)
-        };
+        let (mut y, mut fine) = (0, 0);
+        if !files.is_empty() {
+            y = self.preview_height(column, style);
+            fine = self.preview_rest(column, style);
+        }
         std::iter::from_fn(move || {
             let f = files.get(first)?;
             let mut count = 1;
@@ -205,14 +216,17 @@ impl Row {
                 player.flatten().unwrap_or_else(|| card(column, style))
             };
             let (tall, h) = (h, h.round() as u32);
+            let rest = (64. * tall + 1e-6) as i32 - 64 * h as i32;
             let part = Part {
                 first,
                 count,
                 rect: Rect::new(0, (y + GAP) as i32, w, h),
-                rest: (64. * tall + 1e-6) as i32 - 64 * h as i32,
+                top: 64 * (y + GAP) as i32 + fine,
+                rest,
             };
             first += count;
             y += GAP + h;
+            fine += rest;
             Some(part)
         })
     }
@@ -228,6 +242,16 @@ impl Row {
             || self.preview_height(column, style),
             |p| p.rect.y as u32 + p.rect.height,
         )
+    }
+}
+
+impl Front<'_> {
+    /// The parts under row `i`'s words where they lie in the window.
+    pub(crate) fn parts(self, i: usize) -> impl Iterator<Item = Part> {
+        let row = &self.messages[i];
+        let top = self.material_top(i);
+        row.parts(self.column, self.style)
+            .map(move |part| part.placed(self.text(), |down| self.past(i, top + down)))
     }
 }
 
