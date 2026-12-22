@@ -11,7 +11,7 @@ use stellarr_client::chat_ops::appearance::color::mixed;
 use stellarr_ui::{
     icons,
     motion::{FAST, STANDARD, Timing},
-    text::{Face, centred},
+    text::{Face, LineBox},
 };
 
 const TITLE: Face = Face::new(13, 600);
@@ -165,7 +165,7 @@ impl<'a> ErrorNotice<'a> {
             let tw = ACTION.width(label) as i32;
             s.with_clip(b, |s| {
                 let x = b.x + ((b.width as i32 - tw) / 2).max(11);
-                ACTION.draw(s, x, b.y + centred(12, b.height), label, ink);
+                ACTION.draw(s, x, LineBox::centred(12, b.y, b.height), label, ink);
             });
             if hands.focus == Some(n) {
                 let ring = Rect::new(b.x - 4, b.y - 4, b.width + 8, b.height + 8);

@@ -152,6 +152,8 @@ impl Place {
             return face;
         }
         match (self, b.look) {
+            (Place::Auth, Look::Primary) if b.small => Face::new(14, 600),
+            (Place::Auth, _) if b.small => Face::new(14, 500),
             (Place::Room, _) => Face::new(13, 600),
             (Place::Foot, _) => Face::new(14, 600),
             (Place::Sheet, _) => Face::new(13, 550),
@@ -173,7 +175,8 @@ impl Place {
     /// A button's height. The edge hangs below, outside it.
     pub fn height(self, b: &Button) -> u32 {
         match (self, b.small) {
-            (Place::Auth, _) => 44,
+            (Place::Auth, true) => 36,
+            (Place::Auth, false) => 44,
             (_, true) => 32,
             (_, false) => 36,
         }
@@ -182,7 +185,7 @@ impl Place {
     pub fn width(self, b: &Button) -> u32 {
         let pad = match (self, b.small) {
             (Place::Room | Place::Foot, false) => 18,
-            (Place::Sheet, true) => 12,
+            (Place::Sheet | Place::Auth, true) => 12,
             (_, true) => 14,
             (_, false) => 16,
         };
@@ -254,14 +257,15 @@ struct Coat {
 }
 
 impl<'a> Kit<'a> {
-    /// In the default theme's dark scheme, for a screen that is there before
-    /// anyone's own theme is.
-    #[allow(dead_code, reason = "the account screens take their controls next")]
+    /// In the default theme's dark scheme.
+    #[cfg(test)]
     pub fn fresh(place: Place, ground: Color) -> Kit<'static> {
         let (colors, tones) = crate::appearance::first();
         Kit::of(colors, tones, false, place, ground)
     }
-    fn of(
+    /// In the colours of a theme, for a screen that is there before anyone
+    /// is signed in. Elsewhere [`ChatScene::kit`].
+    pub(crate) fn of(
         colors: &'a [Color; 16],
         tones: &'a Tones,
         light: bool,
@@ -284,7 +288,15 @@ impl<'a> Kit<'a> {
     fn real(&self, c: Color) -> Color {
         c.role_slot().map_or(c, |i| self.colors[usize::from(i)])
     }
-    fn coat(&self, b: &Button, hot: bool, off: bool) -> Coat {
+    /// `--accent-soft`, which shows what is below through.
+    pub fn soft(&self) -> Color {
+        self.faint(BRAND, if self.light { 31 } else { 36 })
+    }
+    /// A colour of this theme at `alpha` out of 255.
+    pub fn faint(&self, c: Color, alpha: u8) -> Color {
+        glass(self.real(c), alpha)
+    }
+    fn coat(&self, b: &Button, hot: bool, down: bool, off: bool) -> Coat {
         let t = self.tones;
         let (ink, auth) = (self.real(INK), self.place == Place::Auth);
         let sheet = !auth && !matches!(self.place, Place::Room | Place::Foot);
@@ -315,7 +327,9 @@ impl<'a> Kit<'a> {
         }
         match b.look {
             Look::Primary => Coat {
-                fill: Some(if hot {
+                fill: Some(if auth && down {
+                    t.accent_quiet
+                } else if hot {
                     t.accent_hover
                 } else {
                     self.real(BRAND)
@@ -387,7 +401,7 @@ impl<'a> Kit<'a> {
     /// 3 px below `r`, and sunk onto it while held down.
     pub fn button(&self, s: &mut Surface, r: Rect, b: &Button, at: State) {
         let hot = at.hot && !at.off;
-        let mut coat = self.coat(b, hot, at.off);
+        let mut coat = self.coat(b, hot, hot && at.down, at.off);
         if at.off {
             let keep = self.faded(b.look);
             let fade = |c| wash(self.ground, c, keep);
@@ -418,10 +432,20 @@ impl<'a> Kit<'a> {
         }
         s.rounded(face, radius, fill);
         s.border(face, radius, 1, line);
-        self.words(s, face, b, ink);
+        // The account screens' secondary buttons quieten their icons.
+        let quiet = self.place == Place::Auth && b.look == Look::Plain;
+        let mark = match (quiet, at.off) {
+            (false, _) => ink,
+            (_, false) => self.real(BODY),
+            (_, true) => wash(self.ground, self.real(BODY), self.faded(b.look)),
+        };
+        self.words(s, face, b, ink, mark);
         if at.focus && !at.off {
-            let own = (self.place == Place::Auth).then_some(BRAND);
-            self.outline(s, face, radius, own.unwrap_or(self.tones.accent_quiet));
+            if self.place == Place::Auth {
+                self.accent_ring(s, face, radius)
+            } else {
+                self.ring(s, face, radius)
+            }
         }
     }
     fn radius(&self, r: Rect, b: &Button) -> u32 {
@@ -433,7 +457,7 @@ impl<'a> Kit<'a> {
         }
     }
     /// The icon and the label, centred together.
-    fn words(&self, s: &mut Surface, r: Rect, b: &Button, ink: Color) {
+    fn words(&self, s: &mut Surface, r: Rect, b: &Button, ink: Color, mark: Color) {
         let face = self.place.face(b);
         let wide = self.place.content(b) as i32;
         // A label too long for its button ends 8 px inside it.
@@ -443,7 +467,7 @@ impl<'a> Kit<'a> {
             if let Some((name, size)) = b.lead() {
                 let y = r.y + (r.height as i32 - size as i32) / 2;
                 match name {
-                    Some(name) => icon(s, name, x, y, size, ink),
+                    Some(name) => icon(s, name, x, y, size, mark),
                     None => spinner(s, Rect::new(x, y, size, size), ink),
                 }
                 x += (size + self.place.gap()) as i32;
@@ -460,6 +484,10 @@ impl<'a> Kit<'a> {
     /// whose own corners are `radius`.
     pub fn ring(&self, s: &mut Surface, r: Rect, radius: u32) {
         self.outline(s, r, radius, self.tones.accent_quiet);
+    }
+    /// [`Kit::ring`] in the accent itself, as `AuthControls` draws it.
+    pub fn accent_ring(&self, s: &mut Surface, r: Rect, radius: u32) {
+        self.outline(s, r, radius, BRAND);
     }
     fn outline(&self, s: &mut Surface, r: Rect, radius: u32, color: Color) {
         s.border(grown(r, 4), radius + 4, 2, color);
@@ -513,12 +541,11 @@ impl<'a> Kit<'a> {
             (false, true) => (rgb(59, 59, 59), rgb(172, 172, 172)),
         };
         if on {
-            s.rounded(r, 3, BRAND);
-            let size = r.width.saturating_sub(4);
-            icon(s, "check", r.x + 2, r.y + 2, size, ON_BRAND);
+            s.rounded(r, 2, BRAND);
+            stellarr_ui::icons::tick(s, r, ON_BRAND);
         } else {
-            s.rounded(r, 3, fill);
-            s.border(r, 3, 1, line);
+            s.rounded(r, 2, fill);
+            s.border(r, 2, 1, line);
         }
         if at.focus {
             self.ring(s, r, 3);
@@ -576,13 +603,14 @@ impl<'a> Kit<'a> {
         if well == Well::Step {
             let glow = match (refused, at.focus) {
                 (true, _) => self.tones.danger_soft,
-                (_, true) => glass(self.real(BRAND), if self.light { 31 } else { 36 }),
+                (_, true) => self.soft(),
                 _ => Color::default(),
             };
             let glow = s.ease("field glow", (r.x, r.y), glow, FAST);
             s.border(grown(r, 3), 13, 3, glow);
-        } else if glows && at.focus {
-            s.border(grown(r, 3), 13, 3, SOFT);
+        } else if glows && at.focus && !refused {
+            let glow = over(self.ground, self.soft());
+            s.border(grown(r, 3), 13, 3, glow);
         } else if at.focus && well == Well::Set {
             self.ring(s, r, 10);
         }

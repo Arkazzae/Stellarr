@@ -1,10 +1,12 @@
 //! The theme this device keeps, worn where there is no signed-in app yet to
 //! have one of its own: by the account screens and the app's outline.
 use super::*;
+use crate::controls::{Kit, Place};
 
 pub struct DeviceTheme {
     theme: Theme,
     system_light: bool,
+    light: bool,
     colors: [Color; 16],
     pub(crate) tones: Tones,
 }
@@ -18,6 +20,7 @@ impl DeviceTheme {
         let mut look = Self {
             theme,
             system_light: false,
+            light: false,
             colors: Default::default(),
             tones: Default::default(),
         };
@@ -48,11 +51,16 @@ impl DeviceTheme {
         } else {
             self.theme.light
         };
+        self.light = light;
         self.colors = palette(self.theme.clone(), light);
         self.tones = Tones::of(&self.theme, light);
     }
     pub(crate) fn paint(&self, s: &mut Surface, draw: impl FnOnce(&mut Surface)) {
         s.with_palette(self.colors, draw)
+    }
+    /// The shared controls in this theme, on `ground`.
+    pub(crate) fn kit(&self, place: Place, ground: Color) -> Kit<'_> {
+        Kit::of(&self.colors, &self.tones, self.light, place, ground)
     }
     /// The app's outline over the whole window.
     pub fn outline(&self, s: &mut Surface, w: u32, h: u32) {

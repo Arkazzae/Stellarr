@@ -78,6 +78,26 @@ fn light(h: f64, c: f64, l: f64) -> u32 {
     let (b, a) = h.to_radians().sin_cos();
     pack(from_lab([l, a * c, b * c]))
 }
+/// A colour the server names for a person, such as `oklch(0.58 0.14 264)` or
+/// `#5b6ee1`, as 0xrrggbb.
+pub fn css(text: &str) -> Option<u32> {
+    let text = text.trim();
+    if let Some(hex) = text.strip_prefix('#') {
+        let value = u32::from_str_radix(hex, 16).ok()?;
+        return match hex.len() {
+            3 => Some((0..3).fold(0, |v, i| (v << 8) | (((value >> (8 - 4 * i)) & 15) * 17))),
+            6 => Some(value),
+            _ => None,
+        };
+    }
+    let parts = text.strip_prefix("oklch(")?.strip_suffix(')')?;
+    let mut parts = parts
+        .split_whitespace()
+        .map(|part| part.parse::<f64>().ok());
+    let mut next = || parts.next().flatten().filter(|n| n.is_finite());
+    let (l, c, h) = (next()?, next()?, next()?);
+    Some(light(h, c, l))
+}
 fn from_lab(c: Pixel) -> Pixel {
     from_oklab(c).map(encoded)
 }

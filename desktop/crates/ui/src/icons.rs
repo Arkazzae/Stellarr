@@ -8,6 +8,7 @@ const MASKS: &[u8] = include_bytes!("art/icons.bin");
 const PATHS: &str = include_str!("art/paths.txt");
 /// Keeps these masks apart from other makers' in the atlas.
 const TAG: u64 = 0x4963_6f6e << 32;
+const TICK: u64 = 0x5469_636b << 32;
 
 /// How many icons names.txt lists, one a line.
 pub(crate) const COUNT: usize = {
@@ -85,6 +86,30 @@ pub fn draw_turned(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color
         None => quarter_back(&stroke(outline, side), side as usize),
     })
 }
+/// The mark in a checked box, as Chrome draws its own: bolder than the icon
+/// of that name, with square ends.
+pub fn tick(s: &mut Surface, r: Rect, color: Color) {
+    use swash::zeno::{Cap, Join, Mask, Stroke, Transform};
+    let rect = s.device(r);
+    let side = rect.width.min(rect.height);
+    if side == 0 {
+        return;
+    }
+    let rect = Rect::new(rect.x, rect.y, side, side);
+    let color = s.resolve(color);
+    s.device_mask(rect, (TICK, side.into()), color, || {
+        let mut style = Stroke::new(16.);
+        style.cap(Cap::Butt).join(Join::Miter);
+        let k = side as f32 / 100.;
+        Mask::new("M20 50L40 70L80 20")
+            .style(style)
+            .transform(Some(Transform::scale(k, k)))
+            .size(side, side)
+            .render()
+            .0
+    });
+}
+
 /// Tells a turned icon's mask from the upright one's.
 const TURNED: u64 = 1 << 48;
 
