@@ -1,7 +1,7 @@
 //! The panes for assistive technology: what each control is, what it holds,
 //! and what a check or the list of sounds says as it changes.
 use super::*;
-use crate::accessibility::{Snapshot, Target as Access, public_text};
+use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Live, Node, Role, Toggled};
 
 pub(in crate::appearance) fn role(knob: Knob) -> Role {
@@ -56,9 +56,7 @@ impl ChatScene {
             };
             let value = row.and_then(|i| offer.rows.get(i));
             let value = value.map_or(offer.hint.as_str(), |row| &row.label);
-            if public_text(value) {
-                node.set_value(value);
-            }
+            node.set_value(value);
             node.set_expanded(open);
         }
         let Some(v) = &self.voice else { return };
