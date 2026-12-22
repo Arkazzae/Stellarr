@@ -137,6 +137,10 @@ impl ChatScene {
             .or_else(|| self.event_sheet_cursor())
             .or_else(|| self.queue_cursor())
     }
+    /// Whether one of these sheets is open and has the keyboard.
+    pub(crate) fn agenda_open(&self) -> bool {
+        self.tools.is_open() && self.tools.agenda.is_some()
+    }
     /// Where an input method puts its window while a form is written in.
     pub(crate) fn agenda_ime(&self) -> Option<(i32, i32)> {
         self.poll_sheet_ime()

@@ -1169,9 +1169,13 @@ impl ChatScene {
             _ => Cursor::Default,
         })
     }
-    /// Where an input method puts its window.
+    /// Where an input method puts its window. A browser keeps them out of a
+    /// time and a number.
     pub(super) fn event_sheet_ime(&self) -> Option<(i32, i32)> {
         let sheet = self.event_sheet()?;
+        if matches!(sheet.focus, Field::Start | Field::End | Field::Count) {
+            return None;
+        }
         let draft = sheet.draft(sheet.focus)?;
         let r = self.event_layout()?.paper.rect(sheet.focus)?;
         Some(if sheet.focus == Field::About {
@@ -1469,6 +1473,28 @@ mod tests {
         c.event(Event::Key(Key::Escape), 1300);
         assert!(c.tools.agenda.is_none());
         assert_eq!(frame(&c, 1310), 0);
+    }
+    #[test]
+    fn the_letter_that_talks_goes_into_the_event() {
+        let mut c =
+            ChatScene::connected(1280, 900, "S".into(), "Me".into(), vec!["general".into()]);
+        let now = Some(at("2026-11-26T15:30:00Z"));
+        super::super::events::editor_at(&mut c.tools, editor(None), warsaw(), now);
+        // The window asks whether something is typed before it takes a key.
+        assert!(c.typing() && c.ime_position().is_some());
+        c.event(Event::Text("v".into()), 0);
+        let set = |c: &mut ChatScene, field| c.event_sheet_mut().unwrap().focus = field;
+        assert_eq!(c.event_sheet().unwrap().name.body, "v");
+        // A button and a time have no words, nor has the message field now.
+        c.focus.focused = Some(Control::Input);
+        for field in [Field::Day, Field::Start] {
+            set(&mut c, field);
+            assert!(c.typing() && c.ime_position().is_none(), "{field:?}");
+        }
+        set(&mut c, Field::About);
+        c.event(Event::Text("v".into()), 0);
+        assert!(c.typing() && c.ime_position().is_some());
+        assert_eq!(c.event_sheet().unwrap().about.body, "v");
     }
     #[test]
     fn sheet_takes_keys_pointer_and_saves() {

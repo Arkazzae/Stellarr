@@ -406,9 +406,11 @@ impl ChatScene {
         if let Some(at) = self.ask_ime() {
             return Some(at);
         }
-        let card = (self.account_ime()).or_else(|| self.board_ime());
-        if let Some(at) = card.or_else(|| self.agenda_ime()) {
+        if let Some(at) = self.account_ime().or_else(|| self.board_ime()) {
             return Some(at);
+        }
+        if self.agenda_open() {
+            return self.agenda_ime();
         }
         if self.gifs.open() {
             return Some(self.gif_ime());

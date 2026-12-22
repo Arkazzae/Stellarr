@@ -1208,6 +1208,21 @@ mod tests {
         assert_eq!(words(&c)[0], "A Tak");
     }
     #[test]
+    fn the_letter_that_talks_goes_into_the_poll() {
+        let mut c = scene(1280, 900);
+        // The window asks whether something is typed before it takes a key.
+        assert!(c.typing() && c.ime_position().is_some());
+        write(&mut c, "v");
+        assert_eq!(sheet(&c).question.body, "v");
+        key(&mut c, Key::Enter);
+        write(&mut c, "v");
+        assert_eq!(words(&c)[0], "v");
+        // A button has no words, nor has the message field under the sheet.
+        c.focus.focused = Some(Control::Input);
+        while matches!(tab(&mut c), Part::Question | Part::Answer(_)) {}
+        assert!(c.typing() && c.ime_position().is_none());
+    }
+    #[test]
     fn an_answer_takes_an_emoji_and_lets_go_of_it() {
         // The grid has room under its button.
         let mut c = filled(1280, 1200, &["A", "B"]);

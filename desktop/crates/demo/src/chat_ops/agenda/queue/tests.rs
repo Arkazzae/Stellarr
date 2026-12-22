@@ -315,6 +315,21 @@ fn new_words_and_a_new_time_go_one_at_a_time() {
     assert!(c.queue().unwrap().moving.is_none());
 }
 #[test]
+fn the_letter_that_talks_goes_into_the_words() {
+    let mut c = sized(1280, 800);
+    opened(&mut c, vec![row("a", TOMORROW)]);
+    // The list has no words until some are changed, nor has the message
+    // field under it.
+    c.focus.focused = Some(Control::Input);
+    assert!(c.typing() && c.ime_position().is_none());
+    press(&mut c, Spot::Edit(0));
+    c.event(Event::Key(Key::End), 0);
+    assert!(c.typing() && c.ime_position().is_some());
+    c.event(Event::Text("v".into()), 0);
+    let (_, words) = c.queue().unwrap().editing.as_ref().unwrap();
+    assert_eq!(words.body, "Words av");
+}
+#[test]
 fn deleting_asks_first() {
     let mut c = sized(1280, 800);
     opened(&mut c, vec![row("a", TODAY), row("b", TOMORROW)]);
