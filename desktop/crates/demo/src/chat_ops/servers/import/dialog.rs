@@ -13,7 +13,7 @@ use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::ellipsize_face;
 use crate::smooth::key_step;
 use crate::{BODY, Cursor, Hand, INK, LINE, OVER, PANEL, RED, Rect, Surface};
-use accesskit::{Live, Role};
+use accesskit::Role;
 use stellarr_client::chat_ops::agenda::clock;
 use stellarr_ui::text::Face;
 
@@ -945,6 +945,7 @@ impl ChatScene {
             max,
             title: title.into(),
             detail: String::new(),
+            picture: Rect::default(),
         };
         Some(Laid { card, list, deep })
     }
@@ -1349,10 +1350,8 @@ impl ChatScene {
         let (Some(w), Some(laid)) = (&self.tools.import, self.import_laid()) else {
             return;
         };
-        self.read_card(tree, &laid.card, w.focus.as_ref());
-        if let Some(error) = w.error {
-            tree.notice(laid.card.at, error, Live::Assertive);
-        }
+        let refused = w.error.unwrap_or_default();
+        self.read_card(tree, &laid.card, w.focus.as_ref(), refused);
     }
 
     fn import_text(&mut self, text: &str) {

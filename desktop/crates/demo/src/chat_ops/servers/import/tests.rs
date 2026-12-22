@@ -651,6 +651,32 @@ fn a_screen_reader_never_hears_the_token() {
     assert!(all.iter().any(|node| node.role() == role));
 }
 #[test]
+fn a_reader_hears_how_to_get_the_token_before_its_field() {
+    let mut c = opened(1280, 800);
+    let mut read = || {
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+        let words = |node: &accesskit::Node| node.label().or(node.value()).map(str::to_owned);
+        let all = tree.items.iter().filter_map(|i| words(&i.node));
+        let all: Vec<_> = all.collect();
+        c.tools.import.as_mut().unwrap().error = Some("Odmowa");
+        all
+    };
+    let expected = [
+        web!("common.close"),
+        web!("discordImport.connect"),
+        web!("discordImport.portal"),
+        web!("discordImport.botHelp"),
+        web!("discordImport.botHistoryHelp"),
+        web!("discordImport.token"),
+        web!("discordImport.back"),
+    ];
+    let all = read();
+    let from = all.iter().position(|w| w == expected[0]).unwrap();
+    assert_eq!(all[from..from + expected.len()], expected);
+    // What was refused is written there and told at once, not both.
+    assert_eq!(read().iter().filter(|w| *w == "Odmowa").count(), 1);
+}
+#[test]
 #[ignore = "a measurement, printed"]
 fn preview_cost() {
     let mut c = opened(1280, 800);

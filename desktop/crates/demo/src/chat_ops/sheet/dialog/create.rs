@@ -96,11 +96,14 @@ impl ChatScene {
         for (at, (hit, deed, working)) in places.into_iter().zip(answers) {
             self.foot_answer(&mut p, at, hit, deed, working);
         }
-        if !full {
-            self.making_aside(&mut p, at);
-        }
+        let picture = if full {
+            Rect::default()
+        } else {
+            self.making_aside(&mut p, at)
+        };
         let (title, detail) = self.making_words();
         let mut card = fit.finish(at, p, title, &detail);
+        card.picture = picture;
         (card.radius, card.ground) = (18, PANEL);
         (card.view, card.wheel, card.max) = (view, view, max);
         card
@@ -529,8 +532,8 @@ impl ChatScene {
     }
 
     /// `.side`: where the server will live, on the deeper surface at the
-    /// card's right.
-    fn making_aside(&self, p: &mut Pen<Hit>, card: Rect) {
+    /// card's right. Gives back where the picture of it is, over the hint.
+    fn making_aside(&self, p: &mut Pen<Hit>, card: Rect) -> Rect {
         let c = &self.appearance.colors;
         let m = &self.sheet.making;
         let line = self.appearance.tones.line_subtle;
@@ -562,9 +565,11 @@ impl ChatScene {
         } else {
             self.mini_card(&mut q);
         }
+        let picture = (q.top() - side.y).max(0) as u32;
         q.skip(12);
         q.para(hint, SMALL, 1885, DIM);
         p.pieces.push(Piece::Scroll(side, q.pieces));
+        Rect::new(side.x, side.y, side.width, picture)
     }
     /// The new server's name and description, as they stand.
     fn making_named(&self) -> (String, String) {

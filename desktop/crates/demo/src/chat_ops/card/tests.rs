@@ -138,6 +138,7 @@ fn a_long_view_scrolls_to_the_stop_reached() {
         max: 300,
         title: String::new(),
         detail: String::new(),
+        picture: Rect::default(),
     };
     // Above it, below it, and further than it goes.
     assert_eq!(card.reveal(&card.stops[0], 50), 26);

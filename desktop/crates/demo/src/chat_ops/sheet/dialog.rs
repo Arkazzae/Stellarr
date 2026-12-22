@@ -11,7 +11,7 @@ use crate::controls::{Look, Place, Well};
 use crate::dialog::{CREATE, Entrance, SHORT, show};
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::ellipsize_face;
-use accesskit::{Live, Role};
+use accesskit::Role;
 use stellarr_ui::text::Face;
 mod create;
 mod discover;
@@ -335,10 +335,7 @@ impl ChatScene {
         let Some(card) = self.dialog_card() else {
             return;
         };
-        self.read_card(tree, &card, self.sheet.focus.as_ref());
-        if !self.sheet.error.is_empty() {
-            tree.notice(card.at, &self.sheet.error, Live::Assertive);
-        }
+        self.read_card(tree, &card, self.sheet.focus.as_ref(), &self.sheet.error);
     }
 
     /// Whether the dialog waits for what it makes, with its fields as they

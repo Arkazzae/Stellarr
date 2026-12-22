@@ -12,7 +12,7 @@ use crate::chat_ops::card::{
 };
 use crate::dialog::{SHORT, show};
 use crate::settings_frame::Dragged;
-use accesskit::{Live, Role};
+use accesskit::Role;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Hit {
@@ -579,11 +579,16 @@ impl ChatScene {
             return false;
         };
         let e = &self.appearance.encryption;
-        let (whole, stop) = (Access::EncryptionDialog, Access::EncryptionStop);
-        self.read_card_as(tree, &card, e.hold.focus.as_ref(), whole, stop);
-        if let Some(error) = &e.error {
-            tree.notice(card.at, &error.words(), Live::Assertive);
-        }
+        let at = (
+            Access::EncryptionDialog,
+            Access::EncryptionStop as fn(usize) -> Access,
+        );
+        let refused = e
+            .error
+            .as_ref()
+            .map(|error| error.words())
+            .unwrap_or_default();
+        self.read_card_as(tree, &card, e.hold.focus.as_ref(), at, &refused);
         true
     }
     /// Moves the keyboard to the dialog's `k`-th control, as assistive

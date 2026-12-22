@@ -3,11 +3,11 @@
 //! pixels; painting, pointing, the keyboard and a screen reader all work
 //! from that one layout, and so does the card's way out after it has closed.
 use super::*;
-use crate::accessibility::{Snapshot, Target, typed::Wrap};
+use crate::accessibility::{Snapshot, Target, typed::Wrap, words::Word};
 use crate::controls::{Button, Look, Place, State, Well};
 use crate::settings_frame::{Dragged, Scroller};
 use crate::shell::{BAR, Bar};
-use accesskit::{Action as Request, Node, Role, Toggled};
+use accesskit::{Action as Request, Live, Node, Role, Toggled};
 use std::ops::Range;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, FAST, Keyframes, Pose, SLOW, STANDARD};
@@ -514,6 +514,11 @@ impl Row {
     pub fn on(self, face: Face) -> LineBox {
         LineBox::below(face.size(), self.line, self.y, self.below)
     }
+    /// Whether `next` is the line right under it.
+    fn runs_on(self, next: Row) -> bool {
+        let at = |row: Row| row.y * 100 + row.below;
+        (at(self) + self.line as i32 - at(next)).abs() <= 2
+    }
 }
 
 /// One thing on a card, in the window's pixels.
@@ -607,6 +612,21 @@ pub(crate) enum Glyph {
 }
 
 impl<H> Piece<H> {
+    /// The stop it draws.
+    fn hit(&self) -> Option<&H> {
+        match self {
+            Self::Button(_, hit, _)
+            | Self::Cross(_, hit, _)
+            | Self::Well(_, hit, ..)
+            | Self::Switch(_, hit, _)
+            | Self::Choice(_, hit, _)
+            | Self::Select(_, hit, ..)
+            | Self::Tick { hit, .. } => Some(hit),
+            Self::Entry(_, entry) => Some(&entry.hit),
+            Self::Tile { hit, .. } => hit.as_ref(),
+            _ => None,
+        }
+    }
     /// Moves it down the window.
     pub fn shift(&mut self, by: i32) {
         match self {
@@ -722,8 +742,32 @@ pub(crate) struct Card<H> {
     pub max: i32,
     pub title: String,
     pub detail: String,
+    /// Where it pictures what is being made, which a reader is not told.
+    pub picture: Rect,
 }
 impl<H: Clone + PartialEq> Card<H> {
+    /// What it writes beside its controls, for a reader: a paragraph each, in
+    /// the order they are laid out, with how many stops come before it. The
+    /// title, the sentence under it and what a stop says itself are left out.
+    fn beside(&self) -> Vec<(usize, Word)> {
+        let mut found = Beside {
+            card: self,
+            list: self.stops.iter().find_map(|stop| stop.list),
+            after: 0,
+            line: None,
+            all: vec![],
+        };
+        found.read(&self.pieces, None);
+        let mut all = found.all;
+        all.retain(|(_, word)| {
+            let said = |said: &Said| said.name == word.words || said.note == word.words;
+            word.words != self.title
+                && word.words != self.detail
+                && word.words.contains(char::is_alphanumeric)
+                && !self.stops.iter().any(|stop| said(&stop.said))
+        });
+        all
+    }
     pub fn stop(&self, x: i32, y: i32) -> Option<&Stop<H>> {
         let last = self.stops.iter().rev();
         let mut under = last.filter(|t| {
@@ -1060,6 +1104,7 @@ impl Fit {
             max: 0,
             title: title.into(),
             detail: detail.into(),
+            picture: Rect::default(),
         }
     }
     /// The head of a short dialog on the card `at`: the cross in its corner,
@@ -1173,6 +1218,87 @@ impl Fit {
         let mut card = self.finish(at, p, d.title, d.detail);
         (card.view, card.wheel, card.max) = (view, view, max);
         card
+    }
+}
+
+/// Goes through a card's pieces for [`Card::beside`].
+struct Beside<'a, H> {
+    card: &'a Card<H>,
+    /// The list inside the card's view.
+    list: Option<Rect>,
+    /// How many of the stops were met.
+    after: usize,
+    /// The line read last, while the next may go on from it.
+    line: Option<(Row, Face, Color)>,
+    all: Vec<(usize, Word)>,
+}
+impl<H: Clone + PartialEq> Beside<'_, H> {
+    /// `within` is the part that scrolls these pieces.
+    fn read(&mut self, pieces: &[Piece<H>], within: Option<Rect>) {
+        for piece in pieces {
+            match piece {
+                Piece::Scroll(r, inner) => self.read(inner, Some(*r)),
+                Piece::Group(_, _, inner) => self.read(inner, within),
+                Piece::Text(x, row, words, face, ink) => {
+                    self.text((*x, *row), words, (*face, *ink), within)
+                }
+                _ => {
+                    if let Some(hit) = piece.hit() {
+                        self.meet(|stop| stop.hit == *hit);
+                    }
+                }
+            }
+        }
+    }
+    /// Goes past this stop. The pieces of the next one mostly come next.
+    fn meet(&mut self, this: impl Fn(&Stop<H>) -> bool) -> bool {
+        let stops = &self.card.stops;
+        let from = self.after.saturating_sub(1);
+        let next = stops[from..].iter().position(&this).map(|k| from + k);
+        let k = next.or_else(|| stops[..from].iter().position(&this));
+        if let Some(k) = k {
+            self.after = self.after.max(k + 1);
+        }
+        k.is_some()
+    }
+    fn text(
+        &mut self,
+        (x, row): (i32, Row),
+        words: &str,
+        (face, ink): (Face, Color),
+        within: Option<Rect>,
+    ) {
+        let high = row.line / 100;
+        let y = row.y + row.below / 100;
+        let (px, py) = (x + 1, y + high as i32 / 2);
+        // What scrolled out of view may lie under what does not scroll.
+        let list = within.filter(|r| self.list == Some(*r));
+        let line = self.line.take();
+        let own = self.meet(|stop| {
+            let with = stop.list == list && (list.is_some() || stop.scrolls == within.is_some());
+            with && stop.at.contains(px, py)
+        });
+        if own || self.card.picture.contains(px, py) {
+            return;
+        }
+        let words = words.trim_matches([' ', '·']);
+        let r = Rect::new(x, y, face.width(words), high);
+        self.line = Some((row, face, ink));
+        if let Some((above, was, tone)) = line
+            && (was, tone) == (face, ink)
+            && above.runs_on(row)
+            && let Some((_, word)) = self.all.last_mut()
+        {
+            let (left, right) = (word.r.x.min(r.x), end(word.r).max(end(r)));
+            let tall = (foot(r) - word.r.y).max(0) as u32;
+            word.r = Rect::new(left, word.r.y, (right - left) as u32, tall);
+            word.words.push(' ');
+            word.words.push_str(words);
+            return;
+        }
+        let words = words.to_owned();
+        let title = false;
+        self.all.push((self.after, Word { r, words, title }));
     }
 }
 
@@ -1500,18 +1626,24 @@ impl ChatScene {
         tree: &mut Snapshot,
         card: &Card<H>,
         focus: Option<&H>,
+        refused: &str,
     ) {
-        self.read_card_as(tree, card, focus, Target::ServerSheet, Target::SheetStop)
+        let at = (
+            Target::ServerSheet,
+            Target::SheetStop as fn(usize) -> Target,
+        );
+        self.read_card_as(tree, card, focus, at, refused)
     }
-    /// A card's dialog, `whole`, and its stops, for a screen reader. Names
-    /// and values someone typed are read only when they read as names.
+    /// A card's dialog, `whole`, its stops and what it writes between them,
+    /// for a screen reader; `refused`, which it writes too, is told at once.
+    /// Names and values someone typed are read only when they read as names.
     pub(crate) fn read_card_as<H: Clone + PartialEq>(
         &self,
         tree: &mut Snapshot,
         card: &Card<H>,
         focus: Option<&H>,
-        whole: Target,
-        at: fn(usize) -> Target,
+        (whole, at): (Target, fn(usize) -> Target),
+        refused: &str,
     ) {
         let mut dialog = Node::new(Role::Dialog);
         dialog.set_modal();
@@ -1521,7 +1653,17 @@ impl ChatScene {
         }
         tree.plain(whole, card.at, dialog);
         tree.enter();
+        let say = |tree: &mut Snapshot, word: Word| {
+            let mut node = Node::new(Role::Label);
+            node.set_value(word.words);
+            tree.plain(Target::Read, word.r, node);
+        };
+        let beside = card.beside().into_iter();
+        let mut beside = beside.filter(|(_, word)| word.words != refused).peekable();
         for (k, stop) in card.stops.iter().enumerate() {
+            while let Some((_, word)) = beside.next_if(|(after, _)| *after <= k) {
+                say(tree, word);
+            }
             let role = stop.said.role;
             let focused = focus == Some(&stop.hit);
             let node = tree.control(at(k), stop.at, role, &stop.said.name, focused);
@@ -1551,6 +1693,12 @@ impl ChatScene {
                 let area = role == Role::MultilineTextInput;
                 tree.typed(&whole, if area { Wrap::Paragraphs } else { Wrap::One });
             }
+        }
+        for (_, word) in beside {
+            say(tree, word);
+        }
+        if !refused.is_empty() {
+            tree.notice(card.at, refused, Live::Assertive);
         }
     }
 }

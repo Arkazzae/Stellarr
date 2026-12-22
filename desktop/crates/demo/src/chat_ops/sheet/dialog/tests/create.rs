@@ -368,3 +368,26 @@ fn the_steps_come_in_with_their_scrim_and_are_gone_at_once() {
     s.event(Event::Key(Key::Escape), 0);
     assert!(least(&s, 816).0);
 }
+#[test]
+fn a_reader_is_told_the_notes_and_not_the_picture() {
+    let s = on_step(1280, 800, 1);
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&s));
+    let said: Vec<_> = tree.items.iter().filter_map(|i| i.node.value()).collect();
+    for words in [
+        "Krok 1 z 3",
+        web!("shell.serverNameDetail"),
+        web!("shell.createServerPreviewTile"),
+    ] {
+        assert!(said.contains(&words), "no {words} in {said:?}");
+    }
+    // The picture beside the form, and what the name's field and the dialog
+    // say themselves.
+    for words in [
+        web!("shell.createServerPreview"),
+        web!("shell.textChannels"),
+        web!("shell.serverName"),
+        web!("auth.setup.serverDescription"),
+    ] {
+        assert!(!said.contains(&words), "{words} in {said:?}");
+    }
+}
