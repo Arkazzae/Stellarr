@@ -623,6 +623,7 @@ pub(super) async fn run(
     out: &outbox::Outbox,
     crypto: Option<sframe::Session>,
     requests: &KeyRequests,
+    mut ends: Ends,
 ) -> ResultWire<()> {
     let Place {
         mut ip,
@@ -832,6 +833,8 @@ pub(super) async fn run(
             match requests.try_send(crate::e2ee::CallKeys::Follow(id, peer_id, reply)) {
                 Ok(()) => {
                     link.follow = false;
+                    // The keys asked for are those held from here on.
+                    ends.mark_unchanged();
                     following = Some(answer);
                 }
                 Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => link.follow = false,
@@ -1211,9 +1214,15 @@ pub(super) async fn run(
                     link.epochs.push(epoch.id().to_owned());
                 }
             }
+            // A call that followed its conversation into encryption ends with
+            // this device's keys, as one that began with them does.
+            _=ends.changed(), if link.encrypted && !target.encrypted=>return Err(LOST),
             answer=async{following.as_mut().unwrap().await}, if following.is_some()=>{
                 following=None;
-                if matches!(answer,Ok(Err(NETWORK))){again=Some(Instant::now()+ASK_AGAIN);}
+                let gone=ends.has_changed().unwrap_or(true);
+                if gone || matches!(answer,Ok(Err(NETWORK))){again=Some(Instant::now()+ASK_AGAIN);}
+                // Keys that went since are not followed with.
+                if gone{continue}
                 // No keys to follow with: the call stays as it is.
                 if let Ok(Ok(epoch))=answer
                     && let Ok(session)=epoch.session(&target.id,&target.peer_id)

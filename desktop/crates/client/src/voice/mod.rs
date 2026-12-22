@@ -1039,6 +1039,7 @@ async fn run_calls(
         let generation = target.generation;
         // A lock from here on ends the call, even before its keys arrive.
         keys.mark_unchanged();
+        let ends = keys.clone();
         let mut settings = rx.clone();
         let cancel = async {
             while rx.changed().await.is_ok() {
@@ -1058,7 +1059,7 @@ async fn run_calls(
                 tokio::select!{
                     biased;
                     _=keys.changed(), if target.encrypted=>Err(LOST),
-                    value=join(&api,&target,&mut settings,out,&requests)=>value,
+                    value=join(&api,&target,&mut settings,out,&requests,ends)=>value,
                 }
             }=> {
                 out.emit(Event::Voice(Update::Failed(generation,result.err().unwrap_or(LOST)))).await;
@@ -1362,6 +1363,7 @@ async fn join(
     settings: &mut Receiver,
     out: &outbox::Outbox,
     requests: &KeyRequests,
+    ends: Ends,
 ) -> ResultWire<()> {
     let (mut link, crypto) = timeout(Duration::from_secs(20), async {
         let mut link = Link {
@@ -1434,7 +1436,7 @@ async fn join(
     })
     .await
     .map_err(|_| CONNECT)??;
-    peer::run(&mut link, target, settings, out, crypto, requests).await
+    peer::run(&mut link, target, settings, out, crypto, requests, ends).await
 }
 
 /// Detached view data for UI tests and snapshot export. No worker or hardware.

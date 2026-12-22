@@ -1385,7 +1385,7 @@ async fn a_plain_call_follows_its_conversation_into_encryption() {
     };
     let mail = outbox::Outbox::default();
     ui.call("dm", "Mira", "peer", false);
-    let (_ends, keys) = watch::channel(());
+    let (ends, keys) = watch::channel(());
     let (requests, mut asked) = mpsc::channel::<crate::e2ee::CallKeys>(1);
     let (told, mut questions) = mpsc::unbounded_channel();
     let answer = async {
@@ -1454,6 +1454,8 @@ async fn a_plain_call_follows_its_conversation_into_encryption() {
                 );
             }
         }
+        // A plain call has no keys to lose.
+        ends.send_replace(());
         // Switched on, with no keys to follow with: it stays as it is.
         let on = json!({"type":"event","name":"DirectEncryptionChanged","data":{"conversationId":"dm","encryption":{"state":"on"}}});
         ws.send(Message::text(on.to_string())).await.unwrap();
@@ -1497,6 +1499,18 @@ async fn a_plain_call_follows_its_conversation_into_encryption() {
         assert!(!ui.encrypted());
         ui.update(Update::Encrypted(1));
         assert!(ui.encrypted());
+        // From now on it ends with this device's keys.
+        ends.send_replace(());
+        loop {
+            match updates.recv().await {
+                Some(Event::Voice(Update::Failed(1, reason))) => {
+                    assert_eq!(reason, LOST);
+                    break;
+                }
+                None => panic!(),
+                _ => {}
+            }
+        }
     };
     tokio::select! {
         _=run_calls(Arc::new(api),rx,&mail,keys,requests)=>panic!(),
