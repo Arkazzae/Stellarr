@@ -17,7 +17,7 @@ use stellarr_client::chat_ops::admin::{Panel, Request, assets::Place};
 use stellarr_client::chat_ops::{Op, ResultView};
 use stellarr_client::images::crop::{self, Framing, Opened, Part, Refused};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::{Face, centred_in};
 
 const ZOOM: Range = Range {
     min: Framing::ZOOM.0,
@@ -145,6 +145,9 @@ impl Card {
 /// The card's boxes, and its words with where they stand.
 struct Layout {
     frame: Rect,
+    /// How far under its whole pixel all of it begins, in 64ths: the card
+    /// stands in the window's middle, a half pixel in every other window.
+    rest: i32,
     radius: u32,
     /// What shows of the part above the answers, and how far that scrolls.
     body: Rect,
@@ -409,11 +412,13 @@ impl ChatScene {
         let shown = (y as u32).min(height.saturating_sub(above + below + rest));
         let h = shown + rest;
         let x = ((width - w) / 2) as i32;
-        let frame = if narrow {
-            height.saturating_sub(below + h) as i32
+        let (frame, rest) = if narrow {
+            (height.saturating_sub(below + h), 0)
         } else {
-            (height.saturating_sub(h) / 2) as i32
+            let above = height.saturating_sub(h);
+            (above.div_ceil(2), -32 * (above % 2) as i32)
         };
+        let frame = frame as i32;
         let left = x + (pad + 1) as i32;
         let body = Rect::new(left, frame + (1 + over) as i32, inner, shown);
         let most = y - shown as i32;
@@ -438,6 +443,7 @@ impl ChatScene {
         let slider = inner.saturating_sub(label + 12 + centre).max(48);
         Layout {
             frame: Rect::new(x, frame, w, h),
+            rest,
             radius: if narrow { 18 } else { 16 },
             body,
             most,
@@ -628,6 +634,10 @@ impl ChatScene {
             focus: self.keyed(card.focus == stop),
             off: !card.can(stop),
         };
+        let begun = |button| Button {
+            rest: l.rest,
+            ..button
+        };
         s.with_clip(l.clip(), |s| {
             let (x, top) = (l.body.x, l.top);
             for (y, line) in &l.title {
@@ -637,19 +647,19 @@ impl ChatScene {
                 draw(s, x, top + y + centred_in(14, 2100, 21), line, 14, BODY);
             }
             self.paint_crop_window(s, card, l);
-            let words = l.centre.y + centred(13, l.centre.height);
+            let words = small().line_from(l.centre.y, l.rest, l.centre.height);
             small().draw(s, x, words, web!("avatar.zoom"), INK);
             let kit = self.kit(Kind::Sheet, ROOM);
             let zoom = card.framing.map_or(ZOOM.min, |f| f.zoom) - ZOOM.min;
             let share = zoom as f32 / (ZOOM.max - ZOOM.min) as f32;
             kit.range(s, l.zoom, share, card.pointer, state(Zoom));
-            kit.button(s, l.centre, &centre_button(), state(Centre));
+            kit.button(s, l.centre, &begun(centre_button()), state(Centre));
             for (y, line) in &l.hint {
                 let y = top + y + centred_in(13, LEADING, 19);
                 small().draw(s, x, y, line, DIM);
             }
             if card.moves() {
-                kit.button(s, l.original, &original_button(), state(Original));
+                kit.button(s, l.original, &begun(original_button()), state(Original));
             }
             if let Some((y, _)) = l.error.first() {
                 icon(s, "warning", x, top + y + 1, 16, RED);
@@ -666,8 +676,9 @@ impl ChatScene {
             web!("common.save")
         };
         let cancel = Button::new(Look::Plain, web!("common.cancel"));
-        kit.button(s, l.cancel, &cancel, state(Cancel));
-        kit.button(s, l.save, &Button::new(Look::Primary, save), state(Save));
+        let save = Button::new(Look::Primary, save);
+        kit.button(s, l.cancel, &begun(cancel), state(Cancel));
+        kit.button(s, l.save, &begun(save), state(Save));
     }
     fn paint_crop_window(&self, s: &mut Surface, card: &Card, l: &Layout) {
         let (r, radius) = (l.picture, l.corners);

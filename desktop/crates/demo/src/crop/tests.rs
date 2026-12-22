@@ -94,7 +94,8 @@ fn the_card_stands_where_the_web_has_it() {
     for (window, frame, picture, zoom, cancel, save) in [
         (
             (1440, 900),
-            Rect::new(500, 204, 440, 491),
+            // From 204.5, and Chrome rounds a half up.
+            Rect::new(500, 205, 440, 491),
             (100, 114),
             (109, 175),
             Rect::new(25, 426, 191, 40),
