@@ -422,7 +422,8 @@ mod tests {
     /// on the way in, and that there is none once it is closed.
     #[test]
     fn the_keyboard_stands_in_the_open_dialog() {
-        let mut scene = ChatScene::new(1280, 800, 4);
+        let (server, me) = ("Fotografia".into(), "Piotr".into());
+        let mut scene = ChatScene::live(1280, 800, server, me, vec!["ogólny".into()]);
         let mut bridge = Bridge::default();
         bridge.event(WindowEvent::InitialTreeRequested);
         let shown = |scene: &ChatScene| Snapshot::new(1., None, Some(scene));

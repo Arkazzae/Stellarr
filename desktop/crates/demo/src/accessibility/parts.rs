@@ -156,6 +156,13 @@ fn the_window_reads_part_by_part_in_the_pages_order() {
     assert_eq!(of(Channel(0)), [web!("shell.serverAndChannels")]);
     assert_eq!(of(Person(0)), [web!("roster.people")]);
     assert_eq!(of(Input), [""]);
+    // The people stand under how many there are of them.
+    let heads = tree.items.iter().filter(|i| {
+        let part = i.inside.map(|k| &tree.items[k].target);
+        i.node.role() == Role::Heading && part == Some(&Target::Part(Part::People))
+    });
+    let words: Vec<_> = heads.filter_map(|i| i.node.label()).collect();
+    assert_eq!(words, ["W sieci 5", "Poza siecią 1"]);
     let place = |t: &Target| tree.items.iter().position(|i| i.target == *t);
     let log = place(&Target::Part(Part::Log));
     assert!(place(&Target::Shell(History)) < log && log < place(&Target::Shell(Input)));

@@ -148,6 +148,20 @@ impl ChatScene {
     fn roster_layout(&self, visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
         self.roster_lines(false, visit)
     }
+    /// The captions on the screen, each with the person that follows it.
+    pub(crate) fn roster_heads(&self) -> Vec<(usize, Rect, String)> {
+        let list = self.roster_view();
+        let (mut heads, mut head) = (vec![], None);
+        self.roster_layout(|i, r, title, count| match i {
+            None => {
+                head = r
+                    .intersection(list)
+                    .map(|r| (r, format!("{title} {count}")))
+            }
+            Some(i) => heads.extend(head.take().map(|(r, words)| (i, r, words))),
+        });
+        heads
+    }
     /// The same, with `all` those scrolled away too.
     fn roster_lines(&self, all: bool, mut visit: impl FnMut(Option<usize>, Rect, &str, usize)) {
         let r = self.geometry.roster;

@@ -811,6 +811,7 @@ impl ChatScene {
             tree.inside = room;
             self.accessible_title(tree);
         }
+        let heads = self.roster_heads();
         let (mut log, mut picked) = (None, None);
         for &(c, mut r) in list {
             let part = Part::of(c, members);
@@ -833,6 +834,12 @@ impl ChatScene {
             tree.inside = parts.at(part);
             if let Some((r, line)) = self.dock_words(c, r) {
                 tree.plain(Target::Read, r, line);
+            }
+            if let Some((_, r, words)) = heads.iter().find(|(i, ..)| c == Person(*i)) {
+                let mut node = Node::new(Role::Heading);
+                node.set_level(4);
+                node.set_label(words.as_str());
+                tree.plain(Target::Read, *r, node);
             }
             // A command stands in the field in place of the draft.
             if c == Input && self.accessible_arguments(tree, picked) {
@@ -1167,19 +1174,29 @@ impl ChatScene {
         tree.inside = room;
         tree.inside = log.or_else(|| Some(self.accessible_part(tree, Part::Log, g.viewport)));
         let (front, v) = (self.channel_front(), g.viewport);
-        for i in front.timeline.visible() {
-            self.accessible_message(tree, &front, i);
-            self.accessible_clips(tree, i, v);
-            self.accessible_pictures(tree, i, v);
-            self.accessible_poll(tree, i, v);
-            self.accessible_event(tree, i, v);
-        }
-        self.accessible_given(tree, v);
+        let mut rows = front.timeline.visible().peekable();
+        let mut read = |tree: &mut Snapshot, last: usize| {
+            while let Some(i) = rows.next_if(|i| *i <= last) {
+                self.accessible_message(tree, &front, i);
+                self.accessible_clips(tree, i, v);
+                self.accessible_pictures(tree, i, v);
+                self.accessible_poll(tree, i, v);
+                self.accessible_event(tree, i, v);
+            }
+        };
         // The older-history button, the toolbars, the editor and the chips,
-        // in the order Tab visits them.
+        // in the order Tab visits them, each after its own message.
         let mut stops = vec![];
         self.entry_stops(&mut stops);
         for (c, r) in stops {
+            match c {
+                More(i) | Preview(i, _) | Clip(i, ..) | Fetch(i, _) => read(tree, i),
+                c => {
+                    if let Some(i) = transcript::entry_of(c) {
+                        read(tree, i);
+                    }
+                }
+            }
             // What stands in a message's words was read with them.
             if matches!(c, Words(..)) {
                 continue;
@@ -1211,6 +1228,8 @@ impl ChatScene {
                 tree.typed(&edit.draft, typed::Wrap::Message(field, edit.hand()));
             }
         }
+        read(tree, usize::MAX);
+        self.accessible_given(tree, v);
     }
 }
 
@@ -1294,7 +1313,7 @@ mod tests {
         );
         assert!(roster.items.iter().all(|i| matches!(
             i.target,
-            Target::Shell(Roster | Person(_)) | Target::Part(_)
+            Target::Shell(Roster | Person(_)) | Target::Part(_) | Target::Read
         )));
     }
 

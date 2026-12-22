@@ -1152,6 +1152,16 @@ fn tab_walks_each_message_toolbar_then_its_chips() {
             Thread(1),
         ]
     );
+    // A reader has them after their own message, before the next one.
+    use crate::accessibility::{Snapshot, Target};
+    let tree = Snapshot::new(1., None, Some(&c));
+    let place = |t: Target| {
+        let at = tree.items.iter().position(|i| *i.target() == t);
+        at.expect("in the tree")
+    };
+    let chip = place(Target::Shell(ReactionChip(0, 0)));
+    assert!(place(Target::Message("a".into())) < chip);
+    assert!(chip < place(Target::Message("b".into())));
     // Focus on a button hangs its toolbar.
     c.focus.focused = Some(Reply(1));
     assert_eq!(c.toolbar_rows(), [Some(1), None]);
