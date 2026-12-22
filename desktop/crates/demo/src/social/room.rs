@@ -179,9 +179,11 @@ impl ChatScene {
     /// A locked one is unlocked first and the call waits for that; under a
     /// safety code that differs it does not start, and the notice says so.
     pub(super) fn call_here(&mut self, wanted: Option<Wanted>) {
-        if self.in_this_call() {
-            return;
+        if !self.in_this_call() {
+            self.call_open(wanted)
         }
+    }
+    fn call_open(&mut self, wanted: Option<Wanted>) {
         let p = &mut self.social;
         let Some(c) = p.current() else { return };
         if p.callable(c) {
@@ -205,6 +207,43 @@ impl ChatScene {
             }
         } else {
             p.friends.refused = Some(peer);
+            // Nor does what stands here in the clear go on from a notice.
+            if self.in_this_call()
+                && let Some(v) = &mut self.voice
+            {
+                v.select(None)
+            }
+        }
+    }
+    /// Calls `id` again from the notice of a call that failed, as the web's
+    /// join decides anew (webrtc.ts `decideEncryption`): with the protection
+    /// the conversation has now and by the rules of its header's button, in
+    /// the conversation itself where that has to ask or refuse.
+    pub(crate) fn call_again(&mut self, id: &str) {
+        let p = &self.social;
+        let Some(c) = p.list.conversations.iter().find(|c| c.id == id) else {
+            // Not listed any more: the core and the server decide.
+            if let Some(v) = &mut self.voice {
+                v.rejoin()
+            }
+            return self.open_call_view();
+        };
+        if self.answerable(c) {
+            if let Some(v) = &mut self.voice {
+                v.call(&c.id, &c.peer.display_name, &c.peer.id, encrypted(c));
+            }
+            return self.open_call_view();
+        }
+        // A card over the conversation is finished first.
+        if p.open && p.security.is_some() {
+            return;
+        }
+        let peer = c.peer.id.clone();
+        if self.is_open(c) {
+            self.call_open(Some(Wanted::Again));
+        } else if self.go_to_conversation(id.into()) {
+            self.social.friends.call = Some(peer);
+            self.social.wanted = Some(Wanted::Again);
         }
     }
     /// The call that waited for the open conversation's keys, if one did.
@@ -213,11 +252,13 @@ impl ChatScene {
         let p = &mut self.social;
         let (call, wanted) = (p.friends.call.take(), p.wanted.take());
         let theirs = wanted != Some(Wanted::Answer) || self.rings_here();
-        let p = &self.social;
-        if theirs
-            && p.current()
-                .is_some_and(|c| call.as_ref() == Some(&c.peer.id) && p.callable(c))
-        {
+        let open = self.social.current().map(|c| &c.peer.id);
+        if call.is_none() || call.as_ref() != open {
+            return;
+        }
+        if wanted == Some(Wanted::Again) {
+            self.call_open(wanted);
+        } else if theirs {
             self.call_here(wanted);
         }
     }

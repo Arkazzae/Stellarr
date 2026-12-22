@@ -347,6 +347,7 @@ Unlock the conversation before calling or answering. A call starts with the conv
 
 - When the conversation's keys change during the call, for example after one of you signs in on another device, the call takes the key the next message would use. A key the call cannot have, for example while a changed safety code waits for your review, leaves it on the key it has.
 - Switching encryption off leaves an encrypted call encrypted on the keys it has.
+- **Połącz ponownie** on the notice of a private call that was lost takes the conversation as it is by then. Where encryption is on, the call is encrypted, and a locked conversation has to be unlocked first. Where it was switched off, the call starts only once you agreed to go on without encryption.
 - A plain call follows its conversation into encryption without leaving the call. Without a key for it, for example before the recovery code has opened the account on this device, it stays plain. It then follows once you open the conversation here, and until it does, nothing calls it encrypted. While one side encrypts and the other does not, neither hears the other.
 - Going to the friends list or another conversation leaves the call on.
 - A change of this account's keys, or of the peer or track identity, ends the call. A lost connection to the server does not, and the call goes on with the keys it has.

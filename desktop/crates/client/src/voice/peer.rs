@@ -668,6 +668,8 @@ pub(super) async fn run(
     let mut was_heard = false;
     let mut link_due = start;
     let mut lost = false;
+    // The notice's Reconnect, for a call that stands.
+    let (mut repairs, mut repair) = (target.repairs, false);
     let mut replacements = renewal::Renewal::new(renewal::PAUSE);
     // The next session's offer, until the hub opens that session.
     let mut offer: Option<Value> = None;
@@ -745,6 +747,10 @@ pub(super) async fn run(
     // When keys the chat could not ask for are asked for again.
     let mut again: Option<Instant> = None;
     loop {
+        // Without a seat it is asked for again, on a new connection.
+        if repair && link.refused() {
+            link.lose();
+        }
         let turn = link.turn();
         match turn {
             // The media goes on for as long as it stands.
@@ -784,7 +790,11 @@ pub(super) async fn run(
         let seated = turn == Some(Turn::Seated);
         let follows = followed.take();
         let encrypts = follows.is_some();
-        if std::mem::take(&mut lost) || encrypts || seated {
+        // As the web's `reconnect` (webrtc.ts): how this side stands is said
+        // again too.
+        let repaired = std::mem::take(&mut repair) && !link.away();
+        restate |= repaired;
+        if std::mem::take(&mut lost) || encrypts || seated || repaired {
             let now = Instant::now();
             // As the web's (webrtcSfu.ts `replace`): the lost connection
             // closes at once, so nothing of it plays, and the next session
@@ -799,7 +809,7 @@ pub(super) async fn run(
                 peer.encrypt(session)?;
                 restate = true;
                 replacements.fresh(now);
-            } else if seated {
+            } else if seated || repaired {
                 replacements.fresh(now);
             } else if !link.away() && replacements.lost(now, random()) {
                 out.emit(Event::Voice(Update::MediaLost(target.generation)))
@@ -1105,6 +1115,7 @@ pub(super) async fn run(
                 let was_held=current.held;
                 current=settings.borrow_and_update().clone().ok_or(LOST)?;
                 if target.generation!=current.generation{return Ok(())}
+                repair|=std::mem::replace(&mut repairs,current.repairs)!=current.repairs;
                 shown.order(&current.cameras);
                 devices.route(&current.routes);
                 peer.mixer.configure(&current.routes)?;

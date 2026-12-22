@@ -378,6 +378,60 @@ async fn an_encrypted_call_comes_back_encrypted_and_asks_for_the_keys_it_missed(
 }
 
 #[tokio::test]
+async fn reconnect_repairs_an_encrypted_call_that_stands_with_the_keys_it_has() {
+    // As the web's `reconnect` (webrtc.ts): the seat stays, and whatever its
+    // conversation says by now, no other keys are waited for.
+    let keys = |n| if n == 1 { sample("now", 3) } else { Err(LOST) };
+    let dial = |ui: &mut Controller| ui.call("dm", "Mira", "peer", true);
+    against(dial, keys, |mut call, ends, mut asked| async move {
+        // Dropped, it would end the call as the keys going does.
+        let _ends = ends;
+        let mut ws = sealed_seat(&call).await;
+        assert_eq!(asked.recv().await, Some(1));
+        call.ui.update(Update::Unheard(1, true));
+        call.ui.rejoin();
+        assert!(call.ui.problem.is_none() && call.ui.encrypted());
+        // What the settings changed goes to the old session first.
+        loop {
+            let req = request(&mut ws).await;
+            let opens = req["method"] == "OpenMediaSession";
+            let value = opens.then(|| json!({"sessionId":"sid2"}));
+            say(
+                &mut ws,
+                json!({"type":"result","id":req["id"],"value":value}),
+            )
+            .await;
+            if opens {
+                break;
+            }
+        }
+        let state = answer(&mut ws, "SendVoiceSignal", Value::Null).await;
+        let state: Value = serde_json::from_str(state["payload"].as_str().unwrap()).unwrap();
+        assert_eq!(state["encrypted"], true);
+        let offer = answer(&mut ws, "SendMediaSignal", Value::Null).await;
+        assert_eq!(offer["sessionId"], "sid2");
+        assert!(asked.try_recv().is_err());
+        // Where the hub refused the seat, that is asked for again first.
+        drop(ws);
+        let mut refused = call.greet().await;
+        say(&mut refused, json!({"type":"ready"})).await;
+        let join = request(&mut refused).await;
+        assert_eq!(join["method"], "JoinVoice");
+        let full = json!({"type":"error","id":join["id"],"code":"refused","message":"Voice room is full."});
+        say(&mut refused, full).await;
+        call.until(|u| matches!(u, Update::RejoinFailed(1))).await;
+        call.ui.rejoin();
+        let mut ws = call.greet().await;
+        say(&mut ws, json!({"type":"ready"})).await;
+        assert_eq!(answer(&mut ws, "JoinVoice", Value::Null).await, "dm");
+        assert_eq!(settled(&mut ws, "dm").await["encrypted"], true);
+        call.until(away(false)).await;
+        assert!(call.ui.problem.is_none() && call.ui.encrypted());
+    })
+    .await
+}
+
+#[tokio::test]
 async fn keys_taken_while_the_hub_is_away_end_an_encrypted_call() {
     let dial = |ui: &mut Controller| ui.call("dm", "Mira", "peer", true);
     let keys = |_| sample("now", 3);

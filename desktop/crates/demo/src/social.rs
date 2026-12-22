@@ -135,6 +135,8 @@ enum Wanted {
     Camera,
     /// Their call is being answered: it is joined only while it rings.
     Answer,
+    /// A notice's Reconnect: what still stands of the call starts over.
+    Again,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Switching {

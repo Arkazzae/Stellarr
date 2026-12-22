@@ -187,6 +187,7 @@ pub(super) struct Target {
     people: HashMap<String, people::Preference>,
     direct: bool,
     encrypted: bool,
+    repairs: u64,
     peer_id: String,
     capture: Option<Arc<video::Permit>>,
     sharing: Option<Arc<video::Permit>>,
@@ -271,6 +272,8 @@ pub struct Controller {
     people: people::People,
     direct: bool,
     encrypted: bool,
+    /// How often a call that stands was asked to make its connection anew.
+    repairs: u64,
     peer_id: String,
     capture: Option<Arc<video::Permit>>,
     sharing: Option<Arc<video::Permit>>,
@@ -338,6 +341,7 @@ fn fresh_controller(
             people: Default::default(),
             direct: false,
             encrypted: false,
+            repairs: 0,
             peer_id: String::new(),
             sources: vec![],
             streams: Default::default(),
@@ -682,9 +686,21 @@ impl Controller {
             problem::Seat::Room(room.id.clone())
         })
     }
-    /// Tries the seat a failure ended again, as the notice's Reconnect.
+    /// The call of `conversation` stands and is encrypted. Its way back from
+    /// a notice keeps the keys it has, whatever became of the conversation.
+    pub fn stands_encrypted(&self, conversation: &str) -> bool {
+        self.encrypted && self.direct() == Some(conversation)
+    }
+    /// Tries the seat a failure ended again, as the notice's Reconnect. An
+    /// encrypted call that still stands is repaired in its seat, as the
+    /// web's `reconnect` (webrtc.ts) does: only its media session is new.
     pub fn rejoin(&mut self) {
         match self.problem.as_ref().and_then(|p| p.seat.clone()) {
+            Some(problem::Seat::Direct { id, .. }) if self.stands_encrypted(&id) => {
+                (self.problem, self.media_lost) = (None, false);
+                self.repairs += 1;
+                self.send();
+            }
             Some(problem::Seat::Room(id)) => {
                 let room = self.rooms.iter().position(|r| r.id == id);
                 if room.is_some() {
@@ -818,6 +834,7 @@ impl Controller {
             people: self.people.all(),
             direct: self.direct,
             encrypted: self.encrypted,
+            repairs: self.repairs,
             peer_id: self.peer_id.clone(),
             capture: self.capture.clone(),
             sharing: self.sharing.clone(),

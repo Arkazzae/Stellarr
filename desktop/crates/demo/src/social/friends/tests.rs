@@ -981,6 +981,129 @@ fn a_call_in_the_clear_says_encrypted_only_once_it_is() {
     }
 }
 
+/// A call in `dm` whose link was lost for good, in a conversation that
+/// stands as `list` by then, with no key kept on this device.
+fn lost(encrypted: bool, list: State) -> ChatScene {
+    use stellarr_client::voice::Update;
+    let mut scene = dm(1280, 720, list);
+    (scene.social.kept, scene.social.keyless) = (None, true);
+    let voice = scene.voice.as_mut().unwrap();
+    voice.call("dm", "Maja Nowak", "maja", encrypted);
+    scene.voice_update(Update::Failed(1, "Połączenie głosowe zostało zakończone."));
+    assert!(scene.voice.as_ref().unwrap().current.is_none());
+    scene
+}
+/// Presses the notice's button where a reader finds it.
+fn reconnect(scene: &mut ChatScene) {
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(scene));
+    let named = |i: &&crate::accessibility::Item| i.node.label() == Some(web!("room.reconnect"));
+    let button = tree.items.iter().find(named).expect("a way back");
+    let b = button.node.bounds().unwrap();
+    click(scene, Rect::new(b.x0 as i32, b.y0 as i32, 20, 20));
+}
+/// The call this device is in, and whether it is encrypted.
+fn in_call(scene: &ChatScene) -> Option<(&str, bool)> {
+    let voice = scene.voice.as_ref().unwrap();
+    voice.direct().map(|id| (id, voice.encrypted()))
+}
+
+#[test]
+fn reconnecting_a_lost_plain_call_takes_the_keys_of_a_chat_encrypted_meanwhile() {
+    // Open here: at once.
+    let mut open = lost(false, friends());
+    open.social_result(View::Unlocked("dm".into(), page(true)));
+    open.take_action();
+    reconnect(&mut open);
+    assert_eq!(in_call(&open), Some(("dm", true)));
+    // Locked: the header's way to the keys, here or from another room, and
+    // the notice stays until they are there.
+    for elsewhere in [false, true] {
+        let mut scene = lost(false, friends());
+        if elsewhere {
+            scene.leave_direct();
+            reconnect(&mut scene);
+            assert!(in_call(&scene).is_none());
+            assert!(matches!(
+                scene.take_action(),
+                Some(Action::Social(Op::Read(id, None))) if id == "dm"
+            ));
+            scene.social.keyless = true;
+            scene.social_result(View::Conversation(friends(), "dm".into(), page(false)));
+        } else {
+            reconnect(&mut scene);
+        }
+        assert!(matches!(scene.social.security, Some(Security::Unlock)));
+        assert!(in_call(&scene).is_none());
+        assert!(scene.voice.as_ref().unwrap().problem.is_some());
+        scene.take_action();
+        scene.social_result(View::Unlocked("dm".into(), page(true)));
+        assert_eq!(in_call(&scene), Some(("dm", true)));
+        assert!(scene.voice.as_ref().unwrap().problem.is_none());
+    }
+}
+
+#[test]
+fn reconnecting_a_lost_encrypted_call_starts_plain_only_once_that_was_agreed_to() {
+    for elsewhere in [false, true] {
+        let mut scene = lost(true, held("off", None));
+        if elsewhere {
+            scene.leave_direct();
+        }
+        reconnect(&mut scene);
+        if elsewhere {
+            scene.take_action();
+            let list = held("off", None);
+            scene.social_result(View::Conversation(list, "dm".into(), page(false)));
+        }
+        assert!(in_call(&scene).is_none());
+        assert_eq!(scene.call_refused(), Some(room::unsettled()));
+        paint(&scene);
+        let agreed = with("off", None, None);
+        scene.social_result(View::Conversation(agreed, "dm".into(), page(false)));
+        assert!(scene.call_refused().is_none());
+        reconnect(&mut scene);
+        assert_eq!(in_call(&scene), Some(("dm", false)));
+    }
+}
+
+#[test]
+fn reconnecting_a_call_that_stands_keeps_its_keys_or_waits_for_some() {
+    use stellarr_client::voice::Update;
+    let standing = |encrypted: bool, list: State| {
+        let mut scene = lost(encrypted, list);
+        let voice = scene.voice.as_mut().unwrap();
+        voice.call("dm", "Maja Nowak", "maja", encrypted);
+        scene.voice_update(Update::Connected(3));
+        scene.voice_update(Update::MediaLost(3));
+        assert!(scene.voice.as_ref().unwrap().media_lost());
+        scene
+    };
+    // Encrypted: whatever the conversation says by then, also that it may go
+    // on in the clear.
+    for list in [held("off", None), with("off", None, None), friends()] {
+        let mut scene = standing(true, list);
+        reconnect(&mut scene);
+        assert_eq!(in_call(&scene), Some(("dm", true)));
+        assert!(!scene.voice.as_ref().unwrap().media_lost());
+        // It is the same call: what the task says of it still counts.
+        scene.voice_update(Update::MediaLost(3));
+        assert!(scene.voice.as_ref().unwrap().media_lost());
+    }
+    // Plain, in a chat encrypted by then: it stands until the keys are here.
+    let mut scene = standing(false, friends());
+    reconnect(&mut scene);
+    assert_eq!(in_call(&scene), Some(("dm", false)));
+    assert!(matches!(scene.social.security, Some(Security::Unlock)));
+    scene.take_action();
+    scene.social_result(View::Unlocked("dm".into(), page(true)));
+    assert_eq!(in_call(&scene), Some(("dm", true)));
+    // And where nothing may go out in the clear, it is not taken up again.
+    let mut scene = standing(false, held("off", None));
+    reconnect(&mut scene);
+    assert!(in_call(&scene).is_none());
+    assert_eq!(scene.call_refused(), Some(room::unsettled()));
+}
+
 #[test]
 fn composer_note_asks_once_before_a_once_encrypted_chat_goes_on_in_the_clear() {
     for (state, by) in [("off", None), ("requested", Some("maja"))] {

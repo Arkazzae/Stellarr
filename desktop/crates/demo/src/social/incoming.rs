@@ -55,12 +55,12 @@ impl ChatScene {
         self.social.list.conversations.iter().find(|c| c.id == id)
     }
     /// The conversation is the open one.
-    fn is_open(&self, c: &Conversation) -> bool {
+    pub(super) fn is_open(&self, c: &Conversation) -> bool {
         self.social.open && self.social.current().is_some_and(|o| o.id == c.id)
     }
     /// The call can be joined as things stand. What was unlocked is the open
     /// conversation, never another one that rings.
-    fn answerable(&self, c: &Conversation) -> bool {
+    pub(super) fn answerable(&self, c: &Conversation) -> bool {
         if self.is_open(c) {
             self.social.callable(c)
         } else {

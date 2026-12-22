@@ -5,7 +5,7 @@
 use super::*;
 use stellarr_client::voice::{
     Controller,
-    problem::{Kind, Problem},
+    problem::{Kind, Problem, Seat},
 };
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::FAST;
@@ -350,10 +350,13 @@ impl ChatScene {
         self.shell.pop.copied &= fix == Fix::Copy;
         match fix {
             Fix::Close => v.dismiss(),
-            Fix::Rejoin | Fix::Reconnect => {
-                v.rejoin();
-                self.open_call_view();
-            }
+            Fix::Rejoin | Fix::Reconnect => match &p.seat {
+                Some(Seat::Direct { id, .. }) if !v.stands_encrypted(id) => self.call_again(id),
+                _ => {
+                    v.rejoin();
+                    self.open_call_view();
+                }
+            },
             Fix::Retry => self.call_action(if p.kind == Kind::Camera {
                 Call::Camera
             } else {

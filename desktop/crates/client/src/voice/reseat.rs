@@ -90,6 +90,10 @@ impl Link {
     pub(super) fn away(&self) -> bool {
         !matches!(self.line, Line::Joining | Line::Seated)
     }
+    /// The hub refused the seat, and the call waits without one.
+    pub(super) fn refused(&self) -> bool {
+        matches!(self.line, Line::Refused)
+    }
     /// What became of the connection since this was last asked.
     pub(super) fn turn(&mut self) -> Option<Turn> {
         self.turn.take()
