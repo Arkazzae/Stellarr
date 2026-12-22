@@ -836,7 +836,6 @@ pub(super) async fn run(
                 }
                 RtcOutput::Event(RtcEvent::MediaData(data))
                     if (!target.direct || link.directory.ready())
-                        && !deaf
                         && data.params.spec().codec == Codec::Opus
                         && peer.tracks.contains_key(&*data.mid) =>
                 {
@@ -852,6 +851,11 @@ pub(super) async fn run(
                     } else {
                         &data.data[..]
                     };
+                    // Opened even while you hear nobody, which tells whether
+                    // it opens at all.
+                    if deaf {
+                        continue;
+                    }
                     let packet = arrived(&data, packet.to_vec());
                     peer.mixer.push(
                         &data.mid,
@@ -914,7 +918,10 @@ pub(super) async fn run(
                 sounds.play(sound)
             }
         }
-        let now_streams = link.directory.streams(&peer.entries, &peer.sources);
+        let mut now_streams = link.directory.streams(&peer.entries, &peer.sources);
+        now_streams.sealed = (link.directory).sealed(&peer.entries, |mid| {
+            peer.crypto.as_ref().is_some_and(|c| c.failing(mid))
+        });
         if now_streams != streams {
             streams = now_streams;
             out.emit(Event::Voice(Update::Streams(

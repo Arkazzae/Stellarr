@@ -264,6 +264,15 @@ impl ChatScene {
         Some(format!("{title}. {words}"))
     }
 
+    /// Whose picture or sound is missing and why, read as it changes: the
+    /// web's notes are status lines.
+    pub(crate) fn stage_notes(&self) -> Option<String> {
+        let v = self.voice.as_ref().filter(|_| self.stage_anywhere())?;
+        let tiles = v.tiles();
+        let notes: Vec<_> = tiles.iter().filter_map(|t| self.tile_note(v, t)).collect();
+        (!notes.is_empty()).then(|| notes.join(". "))
+    }
+
     /// What a screen reader is told about the stage, in the order drawn.
     pub(crate) fn stage_nodes(&self) -> Vec<StageNode> {
         let Some(v) = self.voice.as_ref() else {
@@ -275,12 +284,11 @@ impl ChatScene {
         // Why a tile shows no picture, where the web's note says so.
         let held = |t: &Seat| {
             let hidden = t.screen && &t.user == me && v.sharing() && v.share_preview_hidden();
-            let note = if hidden {
-                Some(web!("share.previewHidden"))
+            if hidden {
+                Some(web!("share.previewHidden").to_owned())
             } else {
-                self.held_back(v, t).then(|| web!("voice.pictureHeldBack"))
-            };
-            note.map(str::to_owned)
+                self.tile_note(v, t)
+            }
         };
         let mut out = vec![];
         if let Some(rect) = layout.who {
@@ -293,8 +301,11 @@ impl ChatScene {
                 None
             };
             let lock = v.encrypted().then(|| web!("dm.callEncrypted"));
-            let paused = self.peer_held(v).then(|| web!("voice.pictureHeldBack"));
-            let about: Vec<&str> = [state, lock, paused].into_iter().flatten().collect();
+            let note = self.peer_note(v);
+            let about: Vec<&str> = [state, lock, note.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
             out.push(StageNode {
                 control: None,
                 rect,

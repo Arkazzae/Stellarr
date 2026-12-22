@@ -12,6 +12,8 @@ pub(crate) enum Line {
     Typing,
     Call,
     Trouble,
+    /// Whose picture or sound in the call is missing.
+    Missing,
     Notice,
     Edit,
     Thread,
@@ -118,6 +120,9 @@ impl ChatScene {
         }
         if let Some(words) = self.call_trouble() {
             tree.live(Line::Trouble, words, Live::Assertive);
+        }
+        if let Some(words) = self.stage_notes() {
+            tree.live(Line::Missing, words, Live::Polite);
         }
         if self.social.open || self.stage_panel() || self.no_text() {
             return;

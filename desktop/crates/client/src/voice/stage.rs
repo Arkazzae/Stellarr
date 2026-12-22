@@ -109,6 +109,21 @@ impl Controller {
     pub fn sounding(&self, tile: &Tile) -> bool {
         tile.screen && tile.user != self.stage.me && self.streams.sounding.contains(&tile.user)
     }
+    /// What of this person's reaches this side and does not decrypt.
+    pub fn sealed(&self, user: &str) -> Sealed {
+        self.streams.sealed.get(user).copied().unwrap_or_default()
+    }
+    /// A picture that does not decrypt is no picture: none of theirs is
+    /// kept, nor a screen of theirs in a window of its own.
+    pub(super) fn drop_sealed(&mut self) {
+        let sealed = &self.streams.sealed;
+        self.stage
+            .pictures
+            .retain(|(t, _)| !sealed.get(&t.user).is_some_and(|s| s.video));
+        if self.stage.pip.as_ref().is_some_and(|t| !self.pinnable(t)) {
+            self.send_stage()
+        }
+    }
     pub fn ended(&self, tile: &Tile) -> bool {
         tile.screen && self.stage.ended.iter().any(|(user, _)| *user == tile.user)
     }
@@ -177,7 +192,9 @@ impl Controller {
             && if t.user == self.stage.me {
                 self.sharing() && !self.share_hidden
             } else {
-                self.watching.is_some() && self.watching.as_ref() == self.track(t)
+                self.watching.is_some()
+                    && self.watching.as_ref() == self.track(t)
+                    && !self.sealed(&t.user).video
             }
     }
     /// The watched screen, while it is pinned.
@@ -317,7 +334,7 @@ impl Controller {
     /// The last picture stays while its decoder restarts or stalls, until
     /// the next one, or until the track is no longer received.
     pub(super) fn picture(&mut self, t: Track, p: Arc<Picture>) {
-        if !self.wanted().contains(&t) {
+        if self.sealed(&t.user).video || !self.wanted().contains(&t) {
             return;
         }
         self.stage.pictures.retain(|(old, _)| old != &t);
@@ -497,6 +514,7 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
         Streams {
             held: vec![tracks[9].clone()],
             sounding: vec!["1".into()],
+            ..Default::default()
         },
     ));
     assert!(c.held(&screen_of_1) && c.sounding(&screen_of_1));
@@ -517,6 +535,22 @@ fn shown_tiles_watch_focus_and_leave_revoke_video_and_share_audio() {
         user: "1".into(),
         screen: false,
     };
+    assert_eq!(c.frame(&one).map(|p| p.serial()), Some(picture.serial()));
+    // Pictures that do not decrypt are none, and none waits for the first
+    // one that does.
+    let sealed = |audio, video| Streams {
+        sealed: [("1".to_owned(), Sealed { audio, video })].into(),
+        ..Default::default()
+    };
+    c.update(Update::Streams(1, sealed(true, false)));
+    assert!(c.sealed("1").audio && !c.sealed("2").audio && c.frame(&one).is_some());
+    c.update(Update::Streams(1, sealed(false, true)));
+    assert!(c.frame(&one).is_none());
+    c.picture(tracks[0].clone(), solid(320, 180));
+    assert!(c.frame(&one).is_none());
+    c.update(Update::Streams(1, Streams::default()));
+    assert!(c.frame(&one).is_none());
+    c.picture(tracks[0].clone(), picture.clone());
     assert_eq!(c.frame(&one).map(|p| p.serial()), Some(picture.serial()));
     assert_eq!(c.stage.pictures.len(), 1);
     // A person who leaves while focused gives the stage back to the grid.
@@ -658,6 +692,23 @@ fn a_pinned_screen_stays_while_the_stage_is_hidden_and_goes_with_its_watch() {
     assert_eq!(sent(&rx), Some((None, None)));
     c.stage_hidden(false);
     c.pin(Some(theirs.clone()));
+    // A screen that stops decrypting has nothing to show in its window.
+    let sealed = Sealed {
+        audio: false,
+        video: true,
+    };
+    c.update(Update::Streams(
+        1,
+        Streams {
+            sealed: [("1".to_owned(), sealed)].into(),
+            ..Default::default()
+        },
+    ));
+    assert!(c.pinned().is_none() && c.watching() == Some(&screen));
+    c.pin(Some(theirs.clone()));
+    assert!(c.pinned().is_none());
+    c.update(Update::Streams(1, Streams::default()));
+    c.pin(Some(theirs.clone()));
     // Watching another screen takes the pin away.
     c.focus_tile(at(&c, "2").unwrap());
     assert!(c.pinned().is_none());
@@ -778,8 +829,8 @@ impl Controller {
             .collect();
         self.update(Update::Sources(self.generation, tracks));
         let streams = Streams {
-            held: vec![],
             sounding,
+            ..Default::default()
         };
         self.update(Update::Streams(self.generation, streams));
     }

@@ -20,6 +20,9 @@ const KEY_LIMIT: usize = 128;
 // has.
 const EPOCHS: usize = 16;
 const RATE: u8 = 32;
+// Nothing opened for this long when a frame is dropped: the section is
+// failing (frameWorker.ts 111).
+const FAILING: Duration = Duration::from_secs(1);
 
 struct Material;
 impl hkdf::KeyType for Material {
@@ -156,6 +159,30 @@ impl Replay {
         self.seen |= 1u128 << (self.newest - count);
     }
 }
+/// Why a frame did not open.
+enum Refused {
+    /// It came before, which is no sign that anything is broken.
+    Repeated,
+    Broken,
+}
+use Refused::{Broken, Repeated};
+/// How the frames of one section have been opening.
+#[derive(Default)]
+struct Section {
+    opened: Option<Instant>,
+    failing: bool,
+}
+impl Section {
+    fn note(&mut self, refused: Option<&Refused>, now: Instant) {
+        match refused {
+            None => (self.opened, self.failing) = (Some(now), false),
+            Some(Repeated) => {}
+            Some(Broken) => {
+                self.failing |= self.opened.is_none_or(|t| now - t >= FAILING);
+            }
+        }
+    }
+}
 struct ReceiveKey {
     key: FrameKey,
     mid: String,
@@ -195,6 +222,7 @@ pub(crate) struct Session {
     bindings: HashMap<String, (String, String)>,
     send: [Sender; 4],
     recv: HashMap<u64, ReceiveKey>,
+    sections: HashMap<String, Section>,
     remaining: u8,
     refill: Instant,
     // The 16 bits of epochs frames named that this call does not hold, for
@@ -221,6 +249,7 @@ impl Session {
             bindings: HashMap::new(),
             send,
             recv: HashMap::new(),
+            sections: HashMap::new(),
             remaining: RATE,
             refill: Instant::now(),
             missing: Vec::new(),
@@ -303,6 +332,7 @@ impl Session {
     /// senders' counters, the replay windows and the epochs go on.
     pub fn unbind(&mut self) {
         self.bindings.clear();
+        self.sections.clear();
         for key in self.recv.values_mut() {
             key.mid.clear()
         }
@@ -310,24 +340,52 @@ impl Session {
     pub fn seal(&mut self, track: usize, codec: Codec, data: Vec<u8>) -> ResultWire<Vec<u8>> {
         self.send.get_mut(track).ok_or(INVALID)?.seal(codec, data)
     }
+    /// Whether nothing of what comes on this section opens now
+    /// (callCrypto.ts 172).
+    pub fn failing(&self, mid: &str) -> bool {
+        self.sections.get(mid).is_some_and(|s| s.failing)
+    }
     pub fn open(&mut self, mid: &str, user: &str, codec: Codec, data: &[u8]) -> Option<Vec<u8>> {
-        let (&len, body) = data.split_last()?;
+        let opened = self.unseal(mid, user, codec, data);
+        let now = Instant::now();
+        if let Some(section) = self.sections.get_mut(mid) {
+            section.note(opened.as_ref().err(), now)
+        } else {
+            let mut section = Section::default();
+            section.note(opened.as_ref().err(), now);
+            self.sections.insert(mid.to_owned(), section);
+        }
+        opened.ok()
+    }
+    fn unseal(
+        &mut self,
+        mid: &str,
+        user: &str,
+        codec: Codec,
+        data: &[u8],
+    ) -> Result<Vec<u8>, Refused> {
+        let (&len, body) = data.split_last().ok_or(Broken)?;
         if user != self.peer || len > 10 || data.len() > 2 * 1024 * 1024 + 44 {
-            return None;
+            return Err(Broken);
         }
         let clear = usize::from(len);
-        let header = body.get(..body.len().checked_sub(TAG)?)?;
-        let config = *header.get(clear)?;
+        let header = (body.len().checked_sub(TAG))
+            .and_then(|end| body.get(..end))
+            .ok_or(Broken)?;
+        let config = *header.get(clear).ok_or(Broken)?;
         let mut end = clear + 1;
-        let id = parse(header, &mut end, config >> 4)?;
-        let counter = parse(header, &mut end, config & 15)?;
+        let id = parse(header, &mut end, config >> 4).ok_or(Broken)?;
+        let counter = parse(header, &mut end, config & 15).ok_or(Broken)?;
         if counter > MAX_COUNTER {
-            return None;
+            return Err(Broken);
         }
         let pending = if let Some(existing) = self.recv.get(&id) {
             let section = existing.mid.is_empty() || existing.mid == mid;
-            if !section || existing.codec != codec || !existing.replay.accepts(counter) {
-                return None;
+            if !section || existing.codec != codec {
+                return Err(Broken);
+            }
+            if !existing.replay.accepts(counter) {
+                return Err(Repeated);
             }
             None
         } else {
@@ -336,7 +394,7 @@ impl Session {
                 self.remaining = RATE;
             }
             if self.remaining == 0 || self.recv.len() >= KEY_LIMIT {
-                return None;
+                return Err(Broken);
             }
             // A frame under an epoch this call does not hold is dropped, and
             // the epoch it names is kept for a lookup.
@@ -345,38 +403,41 @@ impl Session {
                 if !self.missing.contains(&named) && self.missing.len() < EPOCHS {
                     self.missing.push(named);
                 }
-                return None;
+                return Err(Broken);
             };
             self.remaining -= 1;
             Some(ReceiveKey {
-                key: ctx.derive(&self.room, user, id).ok()?,
+                key: ctx.derive(&self.room, user, id).map_err(|_| Broken)?,
                 mid: mid.into(),
                 codec,
                 replay: Replay::default(),
             })
         };
-        let k = &pending.as_ref().or_else(|| self.recv.get(&id))?.key;
+        let k = (pending.as_ref())
+            .or_else(|| self.recv.get(&id))
+            .ok_or(Broken)?;
+        let k = &k.key;
         let mut aad = body[..end].to_vec();
         aad.push(len);
         let mut out = body[end..].to_vec();
         let opened = k
             .aes
             .open_in_place(k.nonce(counter), aead::Aad::from(&aad), &mut out)
-            .ok()?;
+            .map_err(|_| Broken)?;
         let mut plain = body[..clear].to_vec();
         plain.extend_from_slice(opened);
-        if prefix(codec, &plain)? != clear {
-            return None;
+        if prefix(codec, &plain) != Some(clear) {
+            return Err(Broken);
         }
         if let Some(new) = pending {
             self.recv.insert(id, new);
         }
-        let key = self.recv.get_mut(&id)?;
+        let key = self.recv.get_mut(&id).ok_or(Broken)?;
         key.replay.commit(counter);
         if key.mid.is_empty() {
             key.mid = mid.into();
         }
-        Some(plain)
+        Ok(plain)
     }
 }
 #[cfg(test)]
@@ -415,6 +476,44 @@ mod tests {
         tx.send[1].counter = MAX_COUNTER;
         assert!(tx.seal(1, codec, vec![0; 16]).is_ok());
         assert!(tx.seal(1, codec, vec![0; 16]).is_err());
+    }
+    // As the web's frame worker (frameWorker.test.ts 203–240): a section is
+    // failing once nothing of it opened for a second, a repeated frame says
+    // nothing, and the next frame that opens clears it.
+    #[test]
+    fn a_section_is_failing_while_nothing_of_it_opens() {
+        let codec = Codec::Opus;
+        let mut tx = fixture("alice", "bob");
+        let mut rx = fixture("bob", "alice");
+        assert!(!rx.failing("m"));
+        // Nothing has opened yet: the first frame that does not says so.
+        assert!(rx.open("m", "alice", codec, b"plain").is_none());
+        assert!(rx.failing("m") && !rx.failing("n"));
+        let first = tx.seal(0, codec, vec![7; 20]).unwrap();
+        assert!(rx.open("m", "alice", codec, &first).is_some());
+        assert!(!rx.failing("m"));
+        // Fresh from a frame that opened, one that does not is waited out.
+        let ago = |rx: &mut Session, ms| {
+            let section = rx.sections.get_mut("m").unwrap();
+            section.opened = Instant::now().checked_sub(Duration::from_millis(ms));
+        };
+        let mut other = Session::new(&[7; 32], "other", 9, "room", "alice", "bob").unwrap();
+        let strange = other.seal(0, codec, vec![7; 20]).unwrap();
+        assert!(rx.open("m", "alice", codec, &strange).is_none());
+        assert!(!rx.failing("m"));
+        ago(&mut rx, 1_500);
+        assert!(rx.open("m", "alice", codec, &first).is_none());
+        assert!(!rx.failing("m"));
+        assert!(rx.open("m", "alice", codec, &strange).is_none());
+        assert!(rx.failing("m"));
+        let next = tx.seal(0, codec, vec![7; 20]).unwrap();
+        assert!(rx.open("m", "alice", codec, &next).is_some());
+        assert!(!rx.failing("m"));
+        // The next media session's sections start with nothing against them.
+        assert!(rx.open("n", "alice", codec, b"plain").is_none());
+        assert!(rx.failing("n"));
+        rx.unbind();
+        assert!(!rx.failing("n"));
     }
     // After a new media session a key opens on the section its next frame
     // comes on, and stays there, while what it opened before stays opened.

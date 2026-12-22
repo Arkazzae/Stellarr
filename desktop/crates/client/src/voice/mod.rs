@@ -123,13 +123,22 @@ pub enum Update {
     Device(u64, DeviceKind, Fallback),
     Failed(u64, &'static str),
 }
-/// What the media server says about the pictures this side receives.
+/// What of a person's reaches this side of an encrypted call and does not
+/// open here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sealed {
+    pub audio: bool,
+    pub video: bool,
+}
+/// What is known of the sound and the pictures this side receives.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Streams {
     /// Pictures it holds back while this side's downlink has no room.
     pub held: Vec<Track>,
     /// People whose shared screen carries sound.
     pub sounding: Vec<String>,
+    /// People whose sound or picture does not open.
+    pub sealed: std::collections::BTreeMap<String, Sealed>,
 }
 #[derive(Clone, Debug)]
 pub(super) struct Target {
@@ -788,7 +797,10 @@ impl Controller {
                 let before = std::mem::replace(&mut self.sources, sources);
                 self.sources_changed(&before);
             }
-            Update::Streams(g, streams) if g == self.generation => self.streams = streams,
+            Update::Streams(g, streams) if g == self.generation => {
+                self.streams = streams;
+                self.drop_sealed();
+            }
             Update::Preview(g, epoch, p)
                 if g == self.generation
                     && epoch == self.video_epoch

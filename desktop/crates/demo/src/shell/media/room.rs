@@ -362,12 +362,12 @@ pub(in crate::shell) fn ring_step(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use stellarr_client::voice::{Update, fixture};
     use stellarr_ui::motion::Reduce;
 
-    fn call(w: u32, h: u32, people: usize) -> ChatScene {
+    pub(crate) fn call(w: u32, h: u32, people: usize) -> ChatScene {
         let mut scene = ChatScene::new(w, h, 12);
         scene.voice = Some(fixture());
         scene.activate(Voice(0));

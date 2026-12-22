@@ -1,7 +1,7 @@
 //! Reconcile out-of-order SFU directories, participant snapshots and voice
 //! state. Audio sharing a video stream is ambiguous until its owner names it.
 use super::*;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Default)]
 pub(super) struct Directory {
@@ -164,7 +164,42 @@ impl Directory {
                 .filter(|t| t.source == Source::Screen && entry(t, "audio").is_some())
                 .map(|t| t.user.clone())
                 .collect(),
+            sealed: BTreeMap::new(),
         }
+    }
+    /// Whose sound or picture this side cannot open now: a section of theirs
+    /// whose frames stopped opening, or everything of somebody who encrypts
+    /// when this side does not, or the other way round
+    /// (webrtcSfu.ts 307–333).
+    pub fn sealed(
+        &self,
+        tracks: &[Value],
+        failing: impl Fn(&str) -> bool,
+    ) -> BTreeMap<String, Sealed> {
+        let mut out = BTreeMap::<String, Sealed>::new();
+        for t in tracks {
+            let (Some(mid), Some(user)) = (t["mid"].as_str(), t["userId"].as_str()) else {
+                continue;
+            };
+            if self.seated.contains_key(user) && failing(mid) {
+                let entry = out.entry(user.to_owned()).or_default();
+                if t["kind"] == "video" {
+                    entry.video = true
+                } else {
+                    entry.audio = true
+                }
+            }
+        }
+        for (user, role) in &self.roles {
+            if !self.seated.contains_key(user) || role.encrypted.unwrap_or(false) == self.encrypted
+            {
+                continue;
+            }
+            let entry = out.entry(user.clone()).or_default();
+            entry.audio = true;
+            entry.video |= role.camera_stream_id.is_some() || role.screen_stream_id.is_some();
+        }
+        out
     }
     pub fn playback(
         &self,
@@ -263,4 +298,51 @@ fn camera_mic_screen_audio_and_revocation() {
         .receive(&snapshot(4, joined["data"]["participants"].clone()))
         .unwrap();
     assert!(directory.playback(&tracks, None).is_empty());
+}
+/// Whose media does not open: by section, and everything of somebody who
+/// takes part another way than this side does.
+#[test]
+fn says_whose_sound_or_picture_does_not_open() {
+    let mut directory = Directory::new("a".into(), true);
+    let tracks = [
+        ("m", "a", "audio"),
+        ("c", "a", "video"),
+        ("n", "b", "audio"),
+    ]
+    .map(|(mid, user, kind)| json!({"userId":user,"kind":kind,"mid":mid,"streamId":kind}));
+    let roster = |sequence, users: &[&str]| {
+        let people: Vec<_> = (users.iter())
+            .map(|id| json!({"userId":id,"displayName":"A","muted":false}))
+            .collect();
+        json!({"name":"VoiceParticipantChanged","data":{"channelId":"dm","sequence":sequence,"participants":people}})
+    };
+    let state = |encrypted, camera: Option<&str>| json!({"name":"VoiceSignal","data":{"fromUserId":"a","protocolVersion":1,"kind":"state","payload":json!({"cameraStreamId":camera,"encrypted":encrypted}).to_string()}});
+    let none = |_: &str| false;
+    // Nobody is seated yet, so nothing of theirs is missed.
+    assert!(directory.sealed(&tracks, |_| true).is_empty());
+    directory.receive(&roster(1, &["me", "a"])).unwrap();
+    directory.receive(&state(true, None)).unwrap();
+    assert!(directory.sealed(&tracks, none).is_empty());
+    let of = |sealed: BTreeMap<String, Sealed>| {
+        assert!(sealed.keys().all(|user| user == "a"));
+        sealed.get("a").map(|s| (s.audio, s.video))
+    };
+    let failing = |mid: &'static str| move |at: &str| at == mid;
+    assert_eq!(
+        of(directory.sealed(&tracks, failing("m"))),
+        Some((true, false))
+    );
+    assert_eq!(
+        of(directory.sealed(&tracks, failing("c"))),
+        Some((false, true))
+    );
+    assert_eq!(of(directory.sealed(&tracks, |_| true)), Some((true, true)));
+    // They do not encrypt: their sound is missed, their picture once on.
+    directory.receive(&state(false, None)).unwrap();
+    assert_eq!(of(directory.sealed(&tracks, none)), Some((true, false)));
+    directory.receive(&state(false, Some("cam"))).unwrap();
+    assert_eq!(of(directory.sealed(&tracks, none)), Some((true, true)));
+    // They left.
+    directory.receive(&roster(2, &["me"])).unwrap();
+    assert!(directory.sealed(&tracks, none).is_empty());
 }

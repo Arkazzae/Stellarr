@@ -235,19 +235,36 @@ pub(super) fn show_preview_button(r: Rect, small: bool) -> Option<Rect> {
     fits.then_some(b)
 }
 
-/// Under a face, the note that its picture is held back, while it fits in
-/// the tile `r` at `y`.
-fn held_note(s: &mut Surface, r: Rect, y: i32) {
-    if y + 18 > r.y + r.height as i32 {
-        return;
+/// A row of a note.
+pub(super) const NOTE_ROW: i32 = 18;
+
+/// A note in lines no wider than `space`, at most `rows` of them: what is
+/// left over ends the last one.
+pub(super) fn note_lines(text: &str, space: u32, rows: usize) -> Vec<String> {
+    let face = Face::regular(12);
+    let mut lines: Vec<String> = face.wrap(text, space).map(str::to_owned).collect();
+    if lines.len() > rows {
+        lines.truncate(rows);
+        if let Some(last) = lines.last_mut() {
+            *last = fit(&format!("{}…", last.trim_end()), 12, space);
+        }
     }
-    let text = fit(
-        web!("voice.pictureHeldBack"),
-        12,
-        r.width.saturating_sub(24),
-    );
-    let x = r.x + (r.width as i32 - width(&text, 12) as i32) / 2;
-    label(s, x, y + 2, r.x + r.width as i32, &text, 12, DIM);
+    lines
+}
+
+/// Draws a note's lines, each centred on `x`.
+pub(super) fn paint_note(s: &mut Surface, x: i32, y: i32, lines: &[String], color: Color) {
+    for (i, line) in lines.iter().enumerate() {
+        let w = width(line, 12) as i32;
+        let left = x - w / 2;
+        let y = y + 2 + i as i32 * NOTE_ROW;
+        label(s, left, y, left + w + 1, line, 12, color);
+    }
+}
+
+/// The rows of a note that fit in the tile `r` from `y` down.
+fn note_rows(r: Rect, y: i32) -> usize {
+    ((r.y + r.height as i32 - y) / NOTE_ROW).max(0) as usize
 }
 
 /// The controls the tiles draw over themselves, rather than the bar or
@@ -938,6 +955,48 @@ impl ChatScene {
         !t.screen || (v.watching().is_some_and(|w| w.user == t.user) && !self.watch_fresh(v))
     }
 
+    /// What of theirs reaches this side of an encrypted call and does not
+    /// decrypt. A shared screen says it while you watch it.
+    pub(super) fn sealed_note(&self, v: &Controller, t: &Seat) -> Option<String> {
+        if t.user == self.shell.me_id || v.ended(t) {
+            return None;
+        }
+        let sealed = v.sealed(&t.user);
+        let watched = || v.watching().is_some_and(|w| w.user == t.user);
+        let name = self.tile_name(v, t);
+        match (sealed.audio && !t.screen, sealed.video) {
+            (_, true) if t.screen && !watched() => None,
+            (true, true) => Some(tr_fmt!(
+                "Nie można odszyfrować dźwięku ani obrazu od {}",
+                "Cannot decrypt sound or video from {}",
+                "Bild und Ton von {} lassen sich nicht entschlüsseln",
+                name
+            )),
+            (true, false) => Some(tr_fmt!(
+                "Nie można odszyfrować dźwięku od {}",
+                "Cannot decrypt sound from {}",
+                "Der Ton von {} lässt sich nicht entschlüsseln",
+                name
+            )),
+            (false, true) => Some(tr_fmt!(
+                "Nie można odszyfrować obrazu od {}",
+                "Cannot decrypt video from {}",
+                "Das Video von {} lässt sich nicht entschlüsseln",
+                name
+            )),
+            (false, false) => None,
+        }
+    }
+
+    /// The line on a tile that says why their picture or their sound is
+    /// missing.
+    pub(super) fn tile_note(&self, v: &Controller, t: &Seat) -> Option<String> {
+        self.sealed_note(v, t).or_else(|| {
+            self.held_back(v, t)
+                .then(|| web!("voice.pictureHeldBack").to_owned())
+        })
+    }
+
     /// While a screen has the stage, the activity waits as a tile: its mark
     /// and its name, nothing of the activity itself.
     fn paint_activity_tile(&self, s: &mut Surface, r: Rect) {
@@ -977,7 +1036,7 @@ impl ChatScene {
         let speaking = !muted && v.speaking(&t.user);
         let radius = if look == Look::Strip { 10 } else { 14 };
         let picture = v.frame(t);
-        let held = self.held_back(v, t);
+        let note = self.tile_note(v, t);
         let frame = look == Look::Frame;
         s.rounded(r, radius, if frame { CANVAS } else { ROOM });
         let h = r.height as f32;
@@ -999,19 +1058,37 @@ impl ChatScene {
             }
         } else if matches!(look, Look::Corner | Look::Frame) {
             let side = if narrow { 32 } else { 48 };
-            let x = r.x + (r.width as i32 - side) / 2;
-            let y = r.y + (r.height as i32 - side) / 2;
-            crate::view::avatar(self, s, x, y, side as u32, &t.user, None);
-            if frame && held {
-                held_note(s, r, y + side + 8);
+            let x = r.x + r.width as i32 / 2;
+            // The note goes under the face, and both keep clear of the name.
+            let above = Rect::new(r.x, r.y, r.width, r.height.saturating_sub(30));
+            let rows = note_rows(above, r.y + side);
+            let lines = match &note {
+                Some(text) if rows > 0 => note_lines(text, r.width.saturating_sub(48), rows),
+                _ => vec![],
+            };
+            let block = side + lines.len() as i32 * NOTE_ROW;
+            let last = r.y + above.height as i32 - block;
+            let mut y = r.y + (r.height as i32 - block) / 2;
+            if !lines.is_empty() {
+                y = y.min(last)
             }
+            crate::view::avatar(self, s, x - side / 2, y, side as u32, &t.user, None);
+            paint_note(s, x, y + side, &lines, BODY);
         } else {
             // The face scales with the tile, the name and the marks under it.
             let side = (h * 0.34).clamp(36., 104.) as u32;
             let gap = (h * 0.05).clamp(6., 14.) as i32;
             let block = side as i32 + gap + 18;
             let named = block <= r.height as i32;
-            let top = r.y + (r.height as i32 - if named { block } else { side as i32 }) / 2;
+            let mut top = r.y + (r.height as i32 - if named { block } else { side as i32 }) / 2;
+            let mut lines = vec![];
+            if let Some(note) = note.as_ref().filter(|_| named) {
+                // A long note moves the face up, as the web's rows give way.
+                let spare = r.height as i32 - block - 2;
+                let rows = (spare / NOTE_ROW).max(0) as usize;
+                lines = note_lines(note, r.width.saturating_sub(48), rows);
+                top = top.min(r.y + spare - lines.len() as i32 * NOTE_ROW);
+            }
             let x = r.x + (r.width as i32 - side as i32) / 2;
             crate::view::avatar(self, s, x, top, side, &t.user, None);
             if named {
@@ -1032,9 +1109,7 @@ impl ChatScene {
                 if playing {
                     icon(s, "apps", mx, ly + 2, 14, LILAC);
                 }
-                if held {
-                    held_note(s, r, ly + 20);
-                }
+                paint_note(s, r.x + r.width as i32 / 2, ly + 20, &lines, DIM);
             }
         }
         if picture.is_some() || matches!(look, Look::Corner | Look::Frame) {
@@ -1100,16 +1175,9 @@ impl ChatScene {
                 return;
             }
             icon(s, glyph, x - 10, y - 24, 20, DIM);
-            let text = fit(text, 12, r.width.saturating_sub(40));
-            label(
-                s,
-                x - width(&text, 12) as i32 / 2,
-                y + 7,
-                end,
-                &text,
-                12,
-                DIM,
-            );
+            let rows = note_rows(r, y + 5);
+            let lines = note_lines(text, r.width.saturating_sub(40), rows);
+            paint_note(s, x, y + 5, &lines, DIM);
         };
         if let Some(p) = picture {
             // A screen is contained, never cropped. Its corners round with
@@ -1129,6 +1197,8 @@ impl ChatScene {
                 }
                 None => note(s, "monitor", web!("share.previewHidden")),
             }
+        } else if let Some(sealed) = self.sealed_note(v, t) {
+            note(s, "lock", &sealed)
         } else if self.held_back(v, t) {
             note(s, "screencast", web!("voice.pictureHeldBack"))
         } else if watched || me {
@@ -1732,7 +1802,12 @@ mod tests {
         scene.tick(1_000);
         let held = sources(&scene);
         let sounding = vec!["Osoba 0".to_owned()];
-        scene.voice_update(Update::Streams(1, Streams { held, sounding }));
+        let streams = Streams {
+            held,
+            sounding,
+            ..Default::default()
+        };
+        scene.voice_update(Update::Streams(1, streams));
         let camera = index(&scene, "Osoba 1", false);
         let screen = index(&scene, "Osoba 0", true);
         let note = |scene: &ChatScene, i: usize| {

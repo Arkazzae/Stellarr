@@ -5,7 +5,7 @@
 //! the corner. A shared screen takes the middle and the other person moves
 //! to a small tile above yours.
 use super::stage::{fit, fit_face};
-use super::tiles::StageLayout;
+use super::tiles::{NOTE_ROW, StageLayout, note_lines, paint_note};
 use super::*;
 use stellarr_client::voice::{Controller, Tile as Seat};
 use stellarr_ui::icons::draw as icon;
@@ -161,18 +161,17 @@ impl ChatScene {
         Some(self.shell.stage.since? + (second + 1) * 1000)
     }
 
-    /// The other person's face in the middle, ringed while they speak or
-    /// while you call them, their name with the mute mark, and the meta line.
-    /// The other person's camera is on, but held back for this side's link
-    /// with no picture shown yet.
-    pub(super) fn peer_held(&self, v: &Controller) -> bool {
-        let Some(peer) = v.peer() else { return false };
+    /// Why the other person's picture or sound is missing.
+    pub(super) fn peer_note(&self, v: &Controller) -> Option<String> {
+        let peer = v.peer()?;
         let tiles = v.tiles();
-        tiles
-            .iter()
-            .any(|t| !t.screen && t.user == peer && self.held_back(v, t))
+        let seat = tiles.iter().find(|t| !t.screen && t.user == peer)?;
+        self.tile_note(v, seat)
     }
 
+    /// The other person's face in the middle, ringed while they speak or
+    /// while you call them, their name with the mute mark, the note when
+    /// their picture or sound is missing, and the meta line.
     pub(super) fn paint_who(&self, s: &mut Surface, v: &Controller, r: Rect, call: u32) {
         let side: i32 = if call < NARROW { 112 } else { 128 };
         let peer = v.peer().unwrap_or_default();
@@ -182,8 +181,14 @@ impl ChatScene {
         let ringing = v.connected && !self.peer_joined(v);
         let name = v.current.map_or("", |i| v.rooms[i].name.as_str());
         let meta = self.dm_meta(v);
-        let held = self.peer_held(v);
-        let lines = if meta.is_empty() { 28 } else { 28 + 4 + 20 } + if held { 22 } else { 0 };
+        let note = self.peer_note(v).map_or_else(Vec::new, |text| {
+            note_lines(&text, r.width.saturating_sub(16), 3)
+        });
+        let noted = match note.len() as i32 {
+            0 => 0,
+            n => 4 + n * NOTE_ROW,
+        };
+        let lines = if meta.is_empty() { 28 } else { 28 + 4 + 20 } + noted;
         let top = r.y + (r.height as i32 - (side + 20 + lines)).max(0) / 2;
         let x = r.x + r.width as i32 / 2;
         let ring = if speaking {
@@ -215,6 +220,8 @@ impl ChatScene {
                 RED,
             );
         }
+        // Under the name, over the meta line, as the web's note in the face.
+        paint_note(s, x, ny + 32, &note, BODY);
         if !meta.is_empty() {
             // `.dm-call-meta`: 13 px with tabular figures.
             let face = Face::regular(13).tabular();
@@ -224,23 +231,12 @@ impl ChatScene {
             crate::view::label_face(
                 s,
                 mx,
-                ny + 32 + centred_in(13, 2000, 20),
+                ny + 32 + noted + centred_in(13, 2000, 20),
                 end,
                 &meta,
                 face,
                 DIM,
             );
-        }
-        if held {
-            // Under the name, as the web's note in the face.
-            let hy = ny + if meta.is_empty() { 32 } else { 56 };
-            let text = fit(
-                web!("voice.pictureHeldBack"),
-                12,
-                r.width.saturating_sub(16),
-            );
-            let hx = x - width(&text, 12) as i32 / 2;
-            label(s, hx, hy + 2, r.x + r.width as i32, &text, 12, DIM);
         }
     }
 }
@@ -248,7 +244,7 @@ impl ChatScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellarr_client::voice::{Member, Roster, Streams, Update, fixture};
+    use stellarr_client::voice::{Member, Roster, Sealed, Streams, Update, fixture};
 
     /// You call "Osoba 1" in an encrypted conversation and open the stage.
     fn direct(w: u32, h: u32) -> ChatScene {
@@ -421,17 +417,105 @@ mod tests {
         assert!(!who(&scene).unwrap().contains(web!("voice.pictureHeldBack")));
         let streams = Streams {
             held: camera,
-            sounding: vec![],
+            ..Default::default()
         };
         scene.voice_update(Update::Streams(1, streams));
         let v = scene.voice.as_ref().unwrap();
-        assert!(scene.peer_held(v) && layout(&scene).who.is_some());
+        assert!(scene.peer_note(v).is_some() && layout(&scene).who.is_some());
         assert!(who(&scene).unwrap().contains(web!("voice.pictureHeldBack")));
         let mut s = Surface::new(1280, 800);
         scene.draw(&mut s);
         feed(&mut scene);
         let v = scene.voice.as_ref().unwrap();
-        assert!(!scene.peer_held(v) && who(&scene).is_none());
+        assert!(scene.peer_note(v).is_none() && who(&scene).is_none());
+    }
+
+    /// Their media reaches this side and does not decrypt: the face, or the
+    /// screen you watch, says so in the web's words, without the last
+    /// picture, and a reader is told at once.
+    #[test]
+    fn voice_direct_call_says_what_does_not_decrypt() {
+        let mut scene = direct(1280, 800);
+        join(&mut scene, false);
+        let says = |scene: &ChatScene, words: &str| {
+            let who = (scene.stage_nodes().into_iter())
+                .find(|n| n.identity.as_deref() == Some("who"))
+                .is_some_and(|n| n.description.unwrap_or_default().contains(words));
+            let tree = crate::accessibility::Snapshot::new(1., None, Some(scene));
+            let status = (tree.items.iter())
+                .any(|i| i.node.role() == accesskit::Role::Status && i.node.label() == Some(words));
+            (who, status)
+        };
+        let set = |scene: &mut ChatScene, audio, video| {
+            let mut streams = Streams::default();
+            let sealed = Sealed { audio, video };
+            streams.sealed.insert("Osoba 0".into(), sealed);
+            scene.voice_update(Update::Streams(1, streams));
+        };
+        let sound = "Nie można odszyfrować dźwięku od Osoba 1";
+        assert_eq!(says(&scene, sound), (false, false));
+        set(&mut scene, true, false);
+        assert_eq!(says(&scene, sound), (true, true));
+        // Both, while their screen waits for you to watch it: it is not
+        // the screen that says so yet.
+        scene.voice.as_mut().unwrap().fixture_crowd(1, 1);
+        feed(&mut scene);
+        set(&mut scene, true, true);
+        let both = "Nie można odszyfrować dźwięku ani obrazu od Osoba 1";
+        let v = scene.voice.as_ref().unwrap();
+        let tiles = v.tiles();
+        let screen = tiles.iter().position(|t| t.screen).unwrap();
+        assert_eq!(scene.peer_note(v).as_deref(), Some(both));
+        assert!(scene.tile_note(v, &tiles[screen]).is_none());
+        scene.media_action(Tile(screen));
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        assert!(tiles.iter().all(|t| v.frame(t).is_none()));
+        assert_eq!(
+            scene.tile_note(v, &tiles[screen]).as_deref(),
+            Some("Nie można odszyfrować obrazu od Osoba 1")
+        );
+        for (w, h) in [(1280, 800), (420, 800)] {
+            scene.resize(w, h);
+            let mut s = Surface::new(w, h);
+            scene.draw(&mut s);
+        }
+        // It opens again.
+        scene.voice_update(Update::Streams(1, Streams::default()));
+        feed(&mut scene);
+        let v = scene.voice.as_ref().unwrap();
+        assert!(tiles.iter().all(|t| scene.tile_note(v, t).is_none()));
+        assert!(v.frame(&tiles[screen]).is_some());
+    }
+
+    #[test]
+    #[ignore = "writes what a call says of missing media to STELLARR_PREVIEW_DIR"]
+    fn preview_what_does_not_decrypt() {
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let shot = |scene: &ChatScene, name: &str| {
+            let mut s = Surface::new(scene.geometry.w, scene.geometry.h);
+            scene.draw(&mut s);
+            crate::room_header::preview(&s, name);
+        };
+        let sealed = |audio, video| {
+            let mut streams = Streams::default();
+            let sealed = Sealed { audio, video };
+            streams.sealed.insert("Osoba 0".into(), sealed);
+            Update::Streams(1, streams)
+        };
+        for w in [1280, 420] {
+            let mut scene = direct(w, 800);
+            scene.voice.as_mut().unwrap().fixture_crowd(1, 0);
+            scene.voice_update(sealed(true, true));
+            shot(&scene, &format!("sealed-dm-{w}"));
+            let v = scene.voice.as_ref().unwrap();
+            let screen = v.tiles().iter().position(|t| t.screen).unwrap();
+            scene.media_action(Tile(screen));
+            shot(&scene, &format!("sealed-dm-{w}-screen"));
+            let mut scene = super::super::room::tests::call(w, 800, 5);
+            scene.voice_update(sealed(true, false));
+            shot(&scene, &format!("sealed-room-{w}"));
+        }
     }
 
     /// Narrow, the corner moves to the top and shrinks, and lies over the
