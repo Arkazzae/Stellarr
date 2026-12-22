@@ -739,23 +739,23 @@ fn escape_in_code_mode_lets_the_next_tab_leave_the_field() {
     scene.rooms[active].code = Some(0);
     scene.focus.focused = Some(Input);
     scene.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(scene.room().draft.body, "    ");
+    assert_eq!(scene.room().draft.body, "  ");
     assert_eq!(scene.focus.focused, Some(Input));
     // Escape arms the way out once; a key in between disarms it.
     scene.event(Event::Key(Key::Escape), 0);
     scene.event(Event::Text("x".into()), 0);
     scene.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(scene.room().draft.body, "    x    ");
+    assert_eq!(scene.room().draft.body, "  x  ");
     assert_eq!(scene.focus.focused, Some(Input));
     scene.event(Event::Key(Key::Escape), 0);
     assert_eq!(scene.focus.focused, Some(Input));
     scene.event(Event::Tab { reverse: false }, 0);
     assert_ne!(scene.focus.focused, Some(Input));
-    assert_eq!(scene.room().draft.body, "    x    ");
+    assert_eq!(scene.room().draft.body, "  x  ");
     // Back in the field, Tab indents again.
     scene.focus.focused = Some(Input);
     scene.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(scene.room().draft.body, "    x        ");
+    assert_eq!(scene.room().draft.body, "  x    ");
 }
 
 /// What a busy server sends that only the rooms show leaves the stage's

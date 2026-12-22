@@ -164,7 +164,6 @@ impl ChatScene {
             Event::Key(Key::Bold | Key::Italic | Key::Strike | Key::Code) => None,
             Event::Tab { reverse } if !release => {
                 let p = &mut self.social;
-                p.field.remember();
                 p.field.indent(reverse);
                 p.retry = None;
                 None

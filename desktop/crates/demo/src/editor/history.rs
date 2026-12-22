@@ -89,7 +89,7 @@ impl Draft {
         self.past = None
     }
     /// Replaces `range` with `text` and leaves the caret after it.
-    pub(super) fn change(&mut self, range: std::ops::Range<usize>, text: &str) {
+    pub(crate) fn change(&mut self, range: std::ops::Range<usize>, text: &str) {
         let before = (self.caret, self.anchor);
         self.caret = range.start + text.len();
         self.anchor = None;
@@ -119,7 +119,7 @@ impl Draft {
         }
     }
     /// What is selected after the last change, for a redo to select again.
-    pub(super) fn leave(&mut self, picked: std::ops::Range<usize>) {
+    pub(crate) fn leave(&mut self, picked: std::ops::Range<usize>) {
         self.caret = picked.end;
         self.anchor = (!picked.is_empty()).then_some(picked.start);
         let after = (self.caret, self.anchor);
