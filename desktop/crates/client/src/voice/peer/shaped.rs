@@ -527,9 +527,12 @@ fn main_goes_when_the_uplink_drops_and_comes_back_with_it() {
     let run = run(&steps, 50, &[(2, 50)], true);
     assert_eq!(run.main_at(15), Limit::default());
     assert!(run.main_at(17).paused);
-    // Main is whole about twelve seconds after the uplink is, at worst twenty:
-    // it waits for a probe that finds the room, and one can miss it.
+    // Main is whole about five seconds after the uplink is, later when the
+    // first look at it finds nothing.
     assert_eq!(run.main_at(46), Limit::default());
+    // And it stays so: what it sends then is no reason to hold it again.
+    let back = |l: &&(u64, Layer, Limit)| l.0 > 25_000 && l.1 == Layer::Main;
+    assert_eq!(run.limits.iter().filter(back).count(), 1);
     // What was on its way fills the link for a moment and takes some of
     // the voice with it; two seconds later nothing is left of that.
     let f = run.figures(15, 25);

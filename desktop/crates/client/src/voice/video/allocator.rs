@@ -35,7 +35,10 @@
 //!   from the estimate it had;
 //! - it probes toward the rate asked for whatever the uplink, and a burst at
 //!   twice a camera's presets holds up the voice on a weak one. So it is
-//!   asked for no more than twice what it has found.
+//!   asked for no more than twice what it has found. And a new start is not
+//!   asked to probe at all while its estimate carries every layer: the burst
+//!   goes beyond what an uplink with room to spare carries, and str0m took
+//!   the queue for the uplink's end and halved the estimate.
 use super::Source;
 use super::capture::{Layer, Limit, Plan};
 use super::profile::Profile;
@@ -799,7 +802,8 @@ impl Allocator {
     ///
     /// It probes toward every layer at its preset and the sound beside it,
     /// as the media server asks for what its receivers want, but not beyond
-    /// twice what it has found.
+    /// twice what it has found, and after a new start only once its estimate
+    /// is less than all of that.
     pub fn ask(&mut self, now: Instant) -> Option<Ask> {
         let full: u64 = self.senders.iter().flatten().map(Sender::full).sum();
         if full > 0 && self.ready && self.opened.is_none() {
@@ -818,6 +822,9 @@ impl Allocator {
             0
         } else {
             let all = full * HEADROOM.1 / HEADROOM.0 + self.audio();
+            if self.asked == 0 && self.estimate.is_some_and(|e| e >= all) {
+                return None;
+            }
             all.min(self.estimate.map_or(all, |e| e * 2))
         };
         let (asked, want) = (self.asked as f64, desired as f64);
@@ -1272,6 +1279,24 @@ mod tests {
         }
         for _ in 0..200 {
             assert_eq!(send(4_000), None);
+        }
+    }
+
+    #[test]
+    fn a_new_start_that_carries_every_layer_is_not_probed() {
+        let wide = 1_700_000 * 20 / 17 + VOICE;
+        for (found, asks) in [(wide, None), (wide - 1, Some(Ask::Desire(wide)))] {
+            let mut run = Run::camera();
+            run.hold(1.0, found);
+            let now = run.now();
+            assert_eq!(run.allocator.sending(now, 30_000), Some(found));
+            run.asks.clear();
+            run.hold(3.0, found);
+            assert_eq!(run.asks.first().map(|a| a.1), asks);
+            // Less than every layer needs is probed for.
+            run.asks.clear();
+            run.squeeze(1.0, 600_000);
+            assert_eq!(run.asks[0].1, Ask::Desire(1_200_000));
         }
     }
 
