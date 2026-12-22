@@ -1,58 +1,305 @@
-# Web and desktop parity audit
+# Parity with the web client
 
-Baseline at `912fb9376`; rows have been updated for later changes since. Paths below are relative to [web](../../web/src/stellarr/) and [native scenes](../crates/demo/src/). A working operation in a modal counts as partial when its layout or interaction differs. Pending means the comparison still needs a hands-on test. Unsupported identifies known functional limits.
+The desktop client follows the web client's layout, sizes, words, keys and motion. This document goes area by area: where the code is on both sides, what the match covers where that is not obvious, and every known difference. Something the web client does and no list here names is meant to be the same. The [client guide](guide.md) describes the app itself.
 
-The shell comparison used a loopback production Vite build with the [synthetic rail API](../../web/bench/rail/fixture.mjs), four loose text channels, two voice channels and one section. Chrome used a disposable profile with the hub held open. The native reference used the [CPU chat example](../crates/demo/examples/chat.rs). Viewports were 1280 × 800, 980 × 700 and 680 × 680. These fixtures differ in language, history, members and permissions. Compare layout and hierarchy only. Other rows are source reviews. Live synchronization, assistive technology and Windows and Linux hardware tests remain pending.
+Paths under **Web** are relative to [web/src/stellarr](../../web/src/stellarr/), and paths under **Desktop** without a link to [crates/demo/src](../crates/demo/src/).
 
-| Screen and web reference | Native evidence | Remaining gap at baseline |
-| --- | --- | --- |
-| Sign-in, registration, recovery · pages/, components/auth | login.rs, login/ | AuthFrame column, scenes, stickers, outcome pages, fields, strength meter, code cells and second-step ways follow the web. Instance facts, also for an address from `STELLARR_URL`, invite preview and join, three-step owner setup with the first invite, the operator recovery credential with **Pokaż**, the authenticator QR code from the same encoder, and the recovery codes file match. The native instance page and the demo link sit in the same frame. The certificate pages have no web counterpart, since the browser owns certificates: a certificate this computer does not trust stops on **Połączenie nie jest prywatne**, and a changed one on **Certyfikat serwera się zmienił**, each with SHA-256 fingerprints and a button to trust it. When the chat worker stops on an error, **Połączenie przerwał błąd aplikacji** offers **Połącz ponownie**, which tries the kept session or asks the server again, and **Zmień adres serwera**. Each identity provider has its own button in the server's order, under its name with the web's icon and read out as the web labels it, and registration offers the providers that may make accounts. A provider signs in through the system browser and the instance's desktop approval, since the API has no return to a loopback address for native clients. Registration through a provider opens the web's own address and is finished in the browser, which asks for the invite link again. **Nie wylogowuj mnie na tym urządzeniu** is the web's box, checked at first: a password, passkey or provider sign-in asks for the long session with it, where an older instance gives a provider sign-in the long one regardless, every sign-in from the page keeps its session sealed on this device, and the app opens at the instance last signed in to, so the next start is signed in. On macOS and on Linux without a Secret Service nothing is kept. The second step offers the web's **Nie pytaj o kod na tym urządzeniu przez {days} dni** above the code and the passkey button, and setting a step up at sign-in offers it under the ways and above the code. A device the instance remembers starts the step with **Kontynuuj na tym urządzeniu** and **albo wpisz kod**. The instance's mark is sealed on the device apart from the session, sent with the next password sign-in and kept after signing out, as the browser's cookie is; without a keystore it lasts until the app quits. Setting a method up in the security settings offers the box too. A mark the instance no longer takes stays sealed until a newer one replaces it, where a browser drops its cookie when it expires; the instance then simply does not offer **Kontynuuj na tym urządzeniu**. Provider handoff and passkey prompts need platform tests. |
-| Server and channel rails · components/shell/rail | shell.rs, shell/servers.rs, shell/rows.rs, social/home/rail.rs, view.rs | Widths align at 68 and 248 px. The server column follows the web: the conversations tile with the summed unread badge, server tiles on the rail edge with the accent pill, and the launcher with create, browse and solo activities rising from the foot. Tooltips appear at once instead of after the browser's delay, and the launcher closes as the pointer leaves instead of 140 ms later. Highlights in both rails fade in and out over 90 ms on the web's easing, a held column tile sinks onto its edge over 100 ms, the launcher's tiles rise with the web's scale and soft shadow, a dragged row lifts on a soft shadow, and the channel menu fades in and grows from 97% over 110 ms on the web's pop shadow. With **Ogranicz animacje** every change lands at once. Folding a section and turning its caret are still instant. Keyboard focus draws the web's outlines: the accent inside channel and voice rows and just outside thread toggles and seats, and the quieter accent two pixels out elsewhere. A click hides them, as `:focus-visible` does. The messages rail draws the same outlines whenever one of its items holds focus. The channel rail follows the web's header buttons, spaced captions with carets, heavier unread names with 99+ badges, mute bells, the managers' row cog and the channel menu with the web's items and gates. The pencil, section gears, row cogs, the plus and the menu's settings open the settings panel on the matching pane. The invite button and menu item open the web's invite dialog with friends and the link, faces with presence dots and the web's soft invite pill that turns into a tick once sent; the copy button keeps its label without the web's icon and green state. These short dialogs wrap a long title and sentence onto more lines as the web does, and find servers centres them; the settings bars cut theirs with an ellipsis, as the web's do. Creating opens the web's three-step dialog with its preview and the invite screen on the new server; the preview draws other servers with their pictures, and below 768 px the preview is left out as on the web. Browsing opens the web's find-servers dialog with each server's picture; a refused join shows the web's fallback wording instead of the server's own message. Thread toggles show on the hovered or open row because the native rail learns a channel's threads only when they are listed, and the cog sits before the toggle instead of after it so the toggle never moves under the pointer. Muting from the menu shows the bell at once without a dialog and puts it back if the server refuses. Camera and live marks follow the server's roster in every room, and in the room you joined the streams the call receives, as on the web. Speaking marks cover only the room you joined, as on the web, whose roster carries no speech. The messages rail follows DmRail: the same column with the conversations tile lit, the header with a new conversation button, the find field, Friends as a channel row with its request count, and conversation rows with presence, last message, time, unread pill, lock and call phone, scrolling together below the header. The column on that side has no launcher, an encrypted last message stays sealed instead of decrypted, and a call shows only while the peer rings or you are in it. Voice counts, the account name and conversation names use the web's 500 and 550 weights, and an unread conversation uses 600. The messages rail's footer has the server rail's activity row and call dock, as the web's `RailVoiceDock`, over its own row of **Kopia E2EE** and the way back to the server, where the web has the account row. |
-| Room header · components/room/RoomHeader | room_header.rs | 52 px bar, title and topic elision, burger below 768 px, toolbar order and padding at 320, 680, 1280 and 1440 px, 34 px pills (44 px on touch) and the 99+ bell badge match. Pill hovers fade over 90 ms, and keyboard focus outlines a pill two pixels out. The older-history button sits in the transcript over the first message, as on the web, and no longer in the bar. The title is 16 px at 550 and the bell badge 10 px at 700, as on the web. Direct messages use their own header on the web and here. |
-| People and mini profile · components/roster, containers/MiniProfileContainer | shell.rs, social/home.rs, roster/menu.rs, [per-person sound](../crates/client/src/voice/audio/strip.rs) | Avatar column starts 16 px too low at 1280. Rows show the face and name under web group captions, and people seated in voice count as online. Right click, the menu key and the dots button open the member menu with the web items, order and confirmations. In your call the menu adds the web's **Bramka** and **Odszumianie** under the volume, with its defaults and per-account storage, and each person's voice takes them in the web's order. The suppressor is GTCRN, as on the web; the gate opens on a fixed level instead of the web's learning detector; the [media guide](media.md#per-person-sound) lists how the rest of the chain differs. Friends who are not members open the same card without the member menu. Presence reads in the web's words. |
-| Messages · components/room/transcript | view.rs, inline.rs, code.rs | Grouped history present. The toolbar follows the web's `MessageEntry`: it hangs 17 px over the entry's right edge with the quick reactions, the picker, reply, thread, edit, pin and delete under the web's rules for own messages, moderators, reactions and bot replies, and below 768 px gives way to the dots and the action sheet. Right click or the menu key opens the web's message menu, with the ID in developer mode. Reactions are 24 px chips that wrap at the column and toggle your own. Editing happens in place and never touches the composer's draft; deleting asks in the web's card and waits for the server. One to three emoji alone are drawn at the web's 40 px, also after an edit, and a bot's reply says who used which command. Link cards follow the web's embed cards. The toolbar fades in and rises 4 px over 90 ms, and the one the pointer left fades out under it; colour emoji in its quick row appear at the fade's midpoint instead of fading. The quick row and every emoji picker start from the emoji this device used last (a „Często używane” section, two rows at most), kept between runs, at most 32; a pick from any picker counts. In a direct message, a right-click saves the file under the pointer and copies the text, and the ID in developer mode, as the web's menu does. A conversation has the channel's way back to the newest message, a reader up in the history stays in place when messages arrive, and what arrives in the open conversation is read at once, as on the web. A thread's messages have the same toolbar, menu, chips and editor; see the search, pins and threads row. Server emoji, link, GIF, poll, attachment, sound and video cards and spoilers are present; rich cards still need a hands-on comparison. Arabic and Hebrew are shaped and reordered inside a left-to-right paragraph, as on the web, in chunks of at most 1,024 bytes. Long right-to-left messages and pastes wrap once per width, and later frames reuse the line breaks instead of shaping the text again. |
-| Sound and video in messages · components/room/attachments | chat_ops/clips.rs, chat_ops/clips/paint.rs, [fetch](../crates/client/src/media.rs), [sound](../crates/client/src/voice/audio/player.rs), [video](../crates/client/src/voice/video/clip.rs) | The 420 px cards, the video's 400 px height at the uploaded ratio or 16:9, the poster, the sound card's 56 bars and time, play, seek, mute, volume, full screen, the web's slider steps and reader names match. Several files play at once and there is no speed, as on the web. The file downloads on the first press of play; the web reads video metadata and measures the waveform of files up to 12 MiB when the message appears, so native shows flat bars and the uploaded length until then. The API carries no waveform. The video height ignores the web's 62 % of the window. Sound is mono; WebM Vorbis, ALAC and other codecs the server accepts do not play. Video plays through the FFmpeg shipped with the app. A file it cannot decode, such as HEVC, is tried with a system FFmpeg; otherwise the card says the app does not support the format and keeps **Pobierz**. Direct messages and the **Multimedia** tab still download these files, threads take clicks only, and the web's copy-address and new-tab menu entries are missing. |
-| Composer and uploads · components/room/composer | editor.rs, composer.rs, suggestions.rs, chat_ops/attachments.rs, channel_panel/threads/keys.rs, social/keys.rs | Drafts, the formatting bar, commands and multi-file upload present. The row, send button and growth follow the web, and so do the Tab order and names of the channel, thread and conversation fields. Words typed while a send waits stay after the server confirms it. Escape closes the formatting bar, search or an edit and keeps the field, draft and reply, as on the web; in code mode it lets the next Tab leave the field. Files wait as chips over the channel's or the open thread's field, as the web's composer moves into a thread: drop (first five), picker and paste, a copied picture included, with progress, retry, removal that stops the upload, drag to reorder and the web's Tab order (chips before **Pokaż**). The chips add a progress line and the size where the web only says the upload runs, and their buttons are named by number with the state in the description where the web names the file. Text on the clipboard wins over a picture, and a macOS clipboard holding only PNG data is not read. As on the web, chips cannot be reordered from the keyboard. The thread's formatting bar and discard button are outside its Tab order and unnamed. |
-| Search, pins and threads · components/room/panels, containers/useThreadLayout | channel_panel.rs, channel_panel/list.rs | Search, pinned, media and links tabs, the 52 px head, the 320 px dock at 1280 px and wider with a drawer below, search after two characters and 250 ms, index notices, retry and paging match. Threads stay a fifth native tab and open the 480 px reader. A thread's messages have the channel's entry layer, as the web's ThreadPanel renders the channel's Transcript: the hover toolbar, the message menu on a right click or the menu key, reaction chips under each message, the in-place editor and the delete question, and the dots with the action sheet under 768 px. The thread's toolbar, chips and editor are not yet Tab stops or accessibility nodes, Enter on a selected thread message still opens the full list (the keyboard's way to votes and files), and the thread leaves out the toolbar's thread button and the menu's thread entry, which the web shows there too. Opening a result jumps by message ID; the docked panel stays open, as the web's does, and the drawer closes. Deleted messages leave every tab at once; the web keeps indexed pages until reload. A pin the server refuses from a message's toolbar or menu opens **Przypięte**, which says why. The API has no search filters and the web has no expanded panel, so neither exists here. |
-| Inbox, events and schedules · containers/NotificationInboxContainer, EventWindowHost, ScheduledDialogContainer | chat_ops/agenda.rs | Read, RSVP and schedule flows available. Channel and account schedules use a calendar like web. Events use a form with a day grid like web. The inbox is an anchored card with rows, tick, bin, older pages and the empty state like web, with the **Zaplanowane** tab. The channel's scheduled list and that tab share the web's list: day groups, failed last, send, edit, new time, delete with a question, copy for failed messages, and a bottom sheet under 768 px. The web's bar over the field counts what waits for the channel, threads included, with **Pokaż** opening its list, and a thread's field has its own bar for its replies. As on the web, the **+** menu has no scheduled list: a message that did not go out, which no bar counts, is found in the inbox's tab. A row changed elsewhere is refused in the client's own words. Events have the web's list and card: calendar leaf, phase, sign-up button, faces, manage menu with cancel confirmation, refusals in the web's words, the gone state, and a switch to the event's server from a notice. A running voice event's card counts the signed-up people missing from its channel from one page of sign-ups, read again when their number changes, as the web does. Channel, thread and conversation drafts take a time as on the web: **/schedule** (channel), the clock (conversation) or **Zaplanuj wiadomość** in a thread's plus menu opens the time popover over the field. Right click or the menu key on the send button opens **Wyślij później** with today 18:00, tomorrow 9:00, Monday 9:00 and **Wybierz termin…**. The chip sits in the row, or on a strip over the box when the field is under 640 px; the box takes the accent edge and send reads **Zaplanuj**. Words, ready files and the reply go for later and leave the field only when saved; a thread's goes as a reply to its first message, and a refusal says why over the field. The schedule sheet's message form is gone. Differences: no long press, and /schedule takes no time argument. The bar over the conversation's field opens the same dialog narrowed to it, as the web's does; an encrypted conversation shows no bar. Scheduled messages follow the hub's events with no list open: as on the web, the author's list is read at connect and after a reconnect, and each event's row is applied to it, over a read still in flight too. |
-| Friends and DMs · containers/FriendsRoomContainer, DmChatContainer | social.rs, social/home.rs, social/friends.rs, social/panel.rs, social/room.rs | Friends tabs, rows, row menu, confirmations, empty states, add form and activity column follow web. A row, the activity column and **Pełny profil** in the DM profile open the anchored mini card. The DM header with its call and camera pills, profile track, encryption rows, intro, inline encryption lines and request card follow web. A locked chat keeps the call pills and explains them with the web's encryption call error, as the web has no separate reason. Unlock, recovery code, old PIN and safety code open as modal cards like web. An encrypted chat opens with the key kept on this device; without one, the composer gives way to the web's single unlock button. A safety code confirmed or said to differ is kept on this device, and a differing code blocks sending and calls until compared again. A contact's new account key is followed when their code was never compared here, as on web. An encrypted call takes the conversation's new keys and goes on, as on web, and going to the friends list or another conversation stops neither a call nor a transfer. Opening an encrypted conversation gives up after 30 seconds without the server's answers. Desktop holds one encrypted conversation open for sending, so unlocking another leaves a call in the first on the key it has and fails a transfer there. With a contact whose safety code was compared here, consent to plaintext is kept on this device across restarts, as on web. Each conversation keeps its own draft and files and Escape keeps them, as on the web; the desktop keeps them in memory only, so a server switch or a restart loses them, where the web seals them on the device. An encrypted draft waits for the unlock and goes when the keys lock. A direct call lays out as the web's: below 768 px your tile moves to the top and shrinks. A hands-on comparison of the call layout is pending. |
-| Encryption · containers/EncryptionDialogsContainer, EncryptionPane | social.rs, [encryption settings](../crates/demo/src/appearance/encryption.rs), [client encryption](../crates/client/src/e2ee.rs) | Unlock, key changes and verification present. Account key, device key and confirmed codes kept on this device. Settings page lists devices and changes or resets the recovery code. A new conversation key comes with the next message or call when the current one no longer covers every key, with no button for it, and the server's epoch refusals start another round, at most four, as on web. A lost answer is posted again twice on its own before the composer offers a retry, as on web. A trust file that does not read is never written over: every contact counts as reported different until a code is confirmed, and a confirmation or consent that cannot be saved is refused. A message whose encrypted content names a file it does not list stays sealed, as on web. As on web, the last backup unlock attempt is allowed, older conversation keys open with the contact's key from their envelope under a code that may still be read, and this session registers as an encryption device. Inline encrypted previews unsupported. |
-| Voice, video and sharing · containers/CallStage, components/voice | shell/media.rs, shell/media/dock.rs, bar.rs, menus.rs, stage.rs | Dock above the account row, the call bar's two groups, carets, quality menus and 44 px touch targets follow the web. Below 768 px the dock lives in the drawer, as on the web. The messages rail holds the same dock, private calls included; there the voice strip at the window's foot shows only over an encryption step, a composer tool, the scheduled list or an open picture, which cover that rail. Inside a conversation's call the web shrinks the dock to its status line; the native dock keeps its controls, because the native call view is a full-window panel. Grid, focus strip, screen watching and screen full screen follow the stage. A watched screen plays its sound with the web's volume chip, your own share has the web's hide and stop chips and its preview, a picture the media server holds back says so, and camera pictures have rounded corners. **Obraz w obrazie** pins the focused screen in an undecorated window over the others, where the web uses the browser's own picture in picture; it has no playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus; macOS and X11 hand the focus back after it opens. A direct call shows the face or camera in the middle with the call clock and you in the corner. The stage is a full-window panel, not part of the room view, so it keeps a header with its name and close button, which the web's stage has no need of. Full screen and **Otwórz w osobnym oknie** end the call bar after hanging up, as on the web; at 920 px and below full screen moves into More and the separate window is not offered. For whoever may manage the server, a channel call's bar starts them with the web's invite, **Zaproś na kanał**, which at 920 px and below waits in More as **Zaproś osobę**. It opens the server's invite dialog, which the native client draws over the room, so the stage gives way to it as it does to the soundboard's sheet and the call goes on in the dock; the web's dialog lies over the stage, which stays. **Otwórz w osobnym oknie** moves a channel call's stage and bar into a second window of the same app, where the web opens a second client that takes the call over. An activity keeps the stage in the main window and hides the button, and Wayland cannot bring that window to the front, only ask for attention. No chat beside a call. Opus auto is the encoder's own. The call view's soundboard opens the sheet, not a popover, and the dock's popover is not yet the web's panel. Camera and screen presets are the web's and apply live, as on the web; a Linux portal share keeps the size it started with as its largest. Video goes through the FFmpeg shipped with the app and is encoded as the web encodes it: VP8 cameras, VP9 screens outside encrypted calls, libvpx set as Chrome sets it. Cameras and screens show at the size each person sends, drawn on the GPU, and your own camera and screen preview at the size they are captured. A stream that starts between key frames asks the sender for one, as the browser does. Pictures are read every 20 ms, so a 60 fps stream shows at most 50 a second. A VP9 stream that changes size between key frames is scaled until the next one, and a decoder that never showed a picture waits 10 s before it starts again, without asking for a key frame. Cameras and screens go out in the web's two layers in calls without encryption, and small camera tiles ask for the thumb in the web's order; the browser drops main while its uplink cannot carry it, where this client sends both layers without measuring its uplink, 200 kbit/s more upstream for a camera and 500 kbit/s for a screen. Shortcut rules, call sounds, join sounds and the incoming-call banner follow the web. A lost media session, whether its route stays down past its grace, the server closes it or refuses its opening or a signal, is replaced as on the web: the lost connection closes at once and a new session opens on the same seat after 2, 4 and 8 s, each stretched by up to half at random; 10 steady seconds end the run, and the fourth loss in a row says **Utracono połączenie z serwerem mediów. Połącz się ponownie.** and keeps the seat. The microphone, captures, keys and mixer carry over, while voices and decoders start afresh. No state shows that a replacement is pending. The problem notice sits in the dock with the web's titles and actions plus a close button, and copies fewer diagnostic fields. A saved or chosen microphone or speaker that will not open, or goes away in a call, gives way to the system's device and the call goes on, as on the web; the microphone's switch is told on the call's notice. The call does not follow a device plugged in mid-call. Message sounds and another person's ring play during a call, at the web's levels. |
-| Noise reduction · lib/voice/capture, components/voice/MicMenu, components/account/panes/VoiceProcessingSection | shell/media/menus.rs, shell/media/settings.rs, [capture](../crates/client/src/voice/audio/processing.rs), [suppressors](../crates/denoise/src/lib.rs) | The web's five modes, names, hints, order, default and 700 ms settle, in the microphone menu and the voice settings. **Przeglądarki** runs Sonora's WebRTC suppressor at the level Chrome uses for a web call (kHigh). Speex, RNNoise and GTCRN are compiled in from the web's pins, so there is no download and no download ring. Speex and RNNoise match the web's suppressor records sample for sample on Linux x86-64. GTCRN is the web's generated C with the web's 8 kHz band limit and comes out as late as the web's; its output is within float rounding of the web's (at most 1.3e-6, over 114 dB below the peak, because glibc's cosf rounds two values of its window differently) and the test holds its record's gains to 0.25 dB per 10 ms block, where the largest difference is 0.1 dB. Push to talk runs as the web's: the microphone and its chain stay open between presses behind a held gate, with the web's 200 ms tail and the same cuts, and a press signals no mute to the others. It opens at the first press rather than at the join, since the native client opens no microphone without a click or a key. The speech detector, its gate and automatic gain are the web's [detector](../crates/denoise/src/detector.rs), ported, and write up every fixture of the web's capture record identically; your own ring follows it, while other people's rings still come from the level of their decoded audio rather than the web's detector. The settings show the hint on one line. |
-| User settings · containers/UserSettingsContainer, AppAppearance | appearance.rs, appearance/*.rs, chat_ops/settings.rs, settings_security/ | Web panes, groups and frames. Profile, privacy, appearance, language, notifications, sounds and advanced drawn inline. Login and security and Sessions and devices follow the web sections, with their steps over the sheet. Providers are listed, linked and unlinked in the web's order, words and spoken labels. Linking and confirming a change on an account without a password go through the system browser: the app signs in again at the provider and continues on the session it is given, where the web uses a ticket bound to its own session. A browser already signed in to the instance skips the page that links, and the app says that nothing was linked; an account without a password cannot link another provider this way. Voice and shortcut rows show the call's devices and bindings during a call; their full editors open dialogs. Encryption is drawn inline. Notifications use the web's outcome table with a sound sample and a test system notification. No e-mail or push delivery check; Web Push enrolment does not apply to the native app. The bio has the emoji picker and preview. Custom palettes apply: **Kopiuj** or **Edytuj** opens the palette's 18 colours and the **Kolory CSS** box, with `.stellarr-theme.json` import and export. The native interface draws 16 shared colours, so some roles show only in the editor and the file, and there is no BetterDiscord conversion. Only an unreadable palette falls back to Midnight. Theme flows need review, and the provider flows a check against a real provider. |
-| Server settings and moderation · containers/ServerSettingsDialog, useMemberMenu | chat_ops/sheet.rs, chat_ops/admin.rs, chat_ops/moderation.rs | Pane dialog with the web's navigation order, per-role visibility, save bar and narrow tab strip. Ownership, webhooks, bots and channel order are drawn in the panes. Sounds are added, trimmed and moved in the pane. During a call a clip plays through the call's output, where the pane stops it alone, while the web plays it in the page. Server notification defaults are set only when a server is created, as on the web. |
-| Channel and section settings and creation · settings/channel/ChannelSettings, SectionSettings, ChannelCreate, SectionCreate, PermissionOverrideEditor | chat_ops/sheet/scope.rs | Same panes, role exceptions with inherit, allow and deny, delete at the foot, rail-slice create dialogs. The live preview beside the overview follows the draft. A create dialog waits for its answer with its name, kind and place locked, as on the web. Member exceptions are cut, as on the web. |
-| Activities · containers/ActivityPicker, ActivityWindow, ActivityHost, RailFooter, components/voice/CallStage | chat_ops/activities.rs, chat_ops/activities/picker.rs, chat_ops/activities/window.rs, chat_ops/activities/rail.rs, chat_ops/activities/stage.rs, shell/media/activity_slot.rs | Picker, window, room, full screen and host bar follow the web layout. A call's activity sits on the call stage with the people in a row under it and its controls in the call bar, in their own row over the bar at 920 px and below, as the web's `CallStage`. Cinema and full screen stand at the bar's right end and in More at 920 px and below, as on the web. Cinema is offered only while an activity has the stage; the web's is always there, as it also hides the room's header and member list, which the full-window stage does not have, and the strip under a focused tile, which **Schowaj osoby** hides here. Out of view it runs on, and the dock's status line leads back to it. The activity's voice settings open the call's sound settings in the stage's place, where the web opens the user settings over it. Your own activity's row in the rail's footer follows the web's `RailActivityDock`: mark, name and place, a press that shows or minimises the window, and the cross that closes it. The messages rail has the row too. No activity shows over the messages side, where the web's window floats over conversations, so there the row says the activity runs in the background and a press goes back to the server side, where it shows. Native quizzes supported. Activity settings hold the web rows: game audio and mute, the call volume, the dock rule, a reload and the voice settings. They have no device list, because nothing that runs here asks for `media.cameraTile` or `media.microphoneLevel`. A web activity's sound plays in stereo on the chosen speaker outside a call, and in mono inside one, mixed after the call volume and kept while deafened. Loading, failure and reconnecting are drawn by the app over any content. The web has no load timeout or loading card (containers/ActivityFrame.tsx shows the frame as the page draws it), so native keeps its own 20 s. The host changes the activity after a question. Covers and icons come from the list. Screen readers get the picker, the questions, the window, the bar and the quiz. No device controls. HTML and JavaScript activities run in the Chromium-based engine the packages carry, under the web frame's `sandbox` and `allow`, painted at the display's pixels up to 2048 a side. A page gets held keys with their place, pointer lock through the app's grab (Esc releases), `<select>` lists, its own full screen as the activity's, and copies to the system clipboard within 5 s of input; a hidden page runs on at full speed, as on the web. See [activity limits](activities.md). |
-| Text · styles/themes/font-faces.css and each element's CSS type | [text](../crates/ui/src/text.rs), [bake tool](../tools/bake-font.mjs) | Outfit masks are cut from Chrome's page text at the web's sizes and weights: 400 body text, 500, 550, 600 and 700 where the web asks, 16.5 px message text, and tabular figures for times and counts. Pairs kern by Chrome's measurements: on the pinned samples 313 of 322 widths match the page and the rest are within 0.16 px, except the full 301-character row, which is up to 0.77 px off in four faces. Carets follow kerned glyphs. Latin-1 and Latin Extended-A draw in Outfit as on the web; the 29 letters Outfit lacks and other scripts come from system fonts, and with no system fonts at all from the Outfit faces compiled into the app, so a minimal system still draws. On Linux fonts come from fontconfig, or from its default folders when its configuration is missing. A byte order mark is neutral, as on the web. Text at 10 to 15 px sits a pixel below Chrome's in its own line box, until the layouts take Chrome's centring. Small buttons in settings panes draw 14 px regular where the web uses 13/550, and the small message size draws 14 px where the web's is 13.5. Typing at the end of a 32 KB right-to-left paste takes under a millisecond a key, and in its middle 3 to 75 ms. |
-| Window and GPU · the browser | [GPU presenter](../crates/app/src/gpu.rs), [window loop](../crates/app/src/main.rs) | A lost or reset GPU, after a driver update, a Windows driver reset or an unplugged eGPU, gets a new device and the windows carry on. Covered and minimized windows draw nothing. A visible window keeps its timers running without the focus, as a browser does. Under 320 × 300 the view's top-left part shows undistorted. A window past the GPU's texture limit shows the part that fits. The low-power GPU is chosen, as a browser does. Layout is in logical pixels and drawing at the display's own: at 125 to 200 % Outfit is rasterized at the device size with the baked advances and baseline, icons are stroked at it and fallback text is shaped at it. Icons of 16 px and under carry about 40 % more ink than Chrome's, the brand logo is a scaled bitmap and looks soft, avatars and pictures are sampled nearest, and right-to-left, code and emoji text at 200 % are untested. Timed states wake the app only for their next change, such as the copied label after 1.4 s, a sound preview's end, a recording's clock each second and a device test every 50 ms. Wheel notches and keys ease over Chromium's curve, a notch moving 100 px on Windows, 120 on Linux and 40 on macOS, an arrow 40 px and a page seven eighths of the view; a touchpad scrolls at once, as in Chrome, and with **Ogranicz animacje** every scroll lands at once. Windows' lines-per-notch setting is not read, and the call's own window, picture in picture and the sign-in pages take a notch at once. A panic mid-frame reaches the fatal report and exit code 1 instead of aborting. Hardware tests pending. |
-| Files, running copies and errors · the browser | [downloads folder](../crates/client/src/system.rs), [one copy](../crates/app/src/instance.rs), [fatal errors](../crates/app/src/fatal.rs), [log](../crates/app/src/journal.rs), [about](../crates/demo/src/appearance/switches.rs) | Saved files go to the system's downloads folder, as a browser's do: the Downloads known folder on Windows, `XDG_DOWNLOAD_DIR` or `user-dirs.dirs` on Linux. One copy runs per person. A second start brings the open window forward, or on Wayland asks for attention, and exits. When the app has to stop, it writes why to the log and shows a dialog that names the log; on Linux only with zenity installed. The log keeps 1 MiB per file and one older file. **Zaawansowane → O aplikacji** shows the version and the log's path. |
-| Install and updates · the browser | [packaging](../packaging/README.md) | Linux x64 gets an AppImage, a deb for Debian and Ubuntu and an rpm for Fedora and openSUSE, the deb and rpm installed to `/usr/lib/stellarr` with the `stellarr-desktop` command; Windows x64 gets a per-user installer and a portable ZIP. Every package carries FFmpeg for video and the activity engine. The deb and rpm always run the engine in Chromium's sandbox, with an AppArmor profile for the helper where the system restricts user namespaces, and carry no setuid sandbox helper; the AppImage uses the sandbox where the system allows it. The Windows packages run the engine in Chromium's sandbox. The app does not look for new versions: a newer package installs over the old one. |
+To compare a screen, give both the same data and the same window size. The web side is a production build on a synthetic API, such as the [rail fixture](../../web/bench/rail/fixture.mjs), in a fresh Chrome profile. The desktop side is a connected scene on the same names and messages, drawn by a preview test or by a build with [`shots`](../DEVELOPMENT.md#checks-and-snapshots). What needs real hardware, a real identity provider or a screen reader is listed under [what to try on real hardware](../DEVELOPMENT.md#what-to-try-on-real-hardware).
 
-## Follow-up comparison through 6d51c5ba1
+## In every screen
 
-Both renderers now use the same Polish test data for the comparison. The production web fixture and a native `ChatScene::connected` scene show six identities, four text channels, two empty voice rooms, ordinary member permissions and three messages. Compare 1440 × 900 for the full roster, 1280 × 800 for the avatar strip, 980 × 700 for a hidden roster and 680 × 680 for hidden rails.
+Known differences:
 
-- [Rail and room](../crates/demo/src/view.rs) now align category headers, channel spacing, DM and directory tiles, inbox and panel actions. The account menu contains sign out. Local find uses Ctrl+F.
-- [People](../crates/demo/src/roster.rs) now show idle, busy and offline marks and open profile cards. The card uses a plain header and opens a separate DM. The [member menu](profiles.md#member-menu) adds relationship, moderation and per-person volume actions.
-- [History](../crates/demo/src/live.rs) has localized timestamps and day boundaries. [Channel tools](../crates/demo/src/channel_panel.rs) now display search, pins and thread lists and navigate by message ID. Expanded thread behavior still needs review.
-- Remaining visible differences include native font weight, server tile shading, composer focus and narrow touch controls.
+- Native font weight, the shading of server tiles and the outline of a focused message box look slightly different.
+- An overlay that lists choices is drawn by the app, where the browser shows its own control. The English date fields read dd/mm/yyyy and time fields `HH:MM`.
+- In a window of 768 px or more used mainly with a finger, some controls of dialogs and of the account's panes keep their mouse size.
+- Keys the web does not have: Ctrl+Shift+U opens the call and Ctrl+Shift+X stops the camera and the screen.
 
-## Section and voice rail follow-up through ae0f51886
+## Start-up, loading and errors
 
-The 1440 × 900 comparison uses the [web rail](../../web/src/stellarr/components/shell/rail/Rail.tsx) with a synthetic API and a [native scene](../crates/demo/src/shell/navigation.rs) with the same Polish names, IDs, permissions and messages. Two sections each contain two text rooms and one voice room. The first voice room has two participants, one muted. A third section is empty.
+**Web:** `pages/`, `components/shell/AppSkeleton.tsx`. **Desktop:** `outline.rs`, `error_notice.rs`, `login/instead.rs`, [session](../crates/app/src/session.rs).
 
-- [Native rail actions](../crates/demo/src/shell/navigation/drag.rs) include pointer reordering of sections and rooms, moves across sections, self joins and staff moves of other participants. Channel managers can create rooms and open section settings from the rail. The API checks the submitted layout against a fresh snapshot.
-- [Hub handling](../crates/client/src/worker/navigation.rs) applies known channel and section permutations without fetching history. Access changes and reconnects request a scoped bootstrap. A lost text room goes in place: its transcript leaves disk and memory, the scene clears its rows, draft and unsent message, and an open lost room moves to the first room left, so a call, other drafts and open dialogs stay. Gaining the first text room or losing the last, an ownership or security change, a deleted server and a server switch rebuild the scene, which restores drafts only for surviving IDs in the same account and server. Server updates refresh the displayed name.
-- [Wire tests](../crates/client/tests/wire.rs) cover reordered sections, channel placement and reconnect. [Loopback API tests](../crates/client/tests/support/empty.rs) exercise a second session and granting then withdrawing the last readable room. [Scene tests](../crates/demo/src/shell/navigation/tests.rs) exercise identity, permissions and stale drops with detached voice data.
-- With `1cb60b0d8`, Space picks up a sortable row, arrows step through compatible positions, Space, Enter or Tab drops and Escape cancels. Keyboard focus follows room and section IDs across server reordering. The preview carries nested rows with their parent. Pointer movement near either edge scrolls the list on a timer. Reduced motion snaps the preview to the target. The localized keyboard status is visible. Since `5346bc1c9` AccessKit announces each keyboard step in an assertive live region through UI Automation and AT-SPI; NVDA and Orca are untested.
-- A local production web build and the native CPU renderer used the same Polish fixture at 320 × 700, 680 × 680 and 1440 × 900. With the drawer open at narrow widths, moving the second text channel down one keyboard step placed it before the first text channel in the next section. Dragging from (166, 153) to (169, 334) put it after that channel. Neighboring rows shifted in the same order. Focus outlines, shadows, text metrics and the keyboard hint differ. Native shifts are immediate. Test physical keyboard repeat, touch, scale changes, assistive technology and live voice transfers on Windows and Linux.
-- In the debug test profile on Apple M5, macOS 27 arm64, preparing controls and preview geometry for 503 sections took 131 µs at p50, 251 µs at p95 and 278 µs maximum in 100 samples after ten warmups. This excludes painting, network and GPU work. Run `cargo test --locked -p stellarr-demo --lib rail_preview_benchmark -- --ignored --nocapture`.
-- In `ae0f51886` the [server icon loader](../crates/client/src/worker/navigation.rs) uses the instance image queue for memberships, refreshes and `ServerUpdated`. The loopback wire test checks unknown memberships, invalid paths, a decoded local icon and removal. A separate scene test checks the fallback to initials while loading or replacing an icon.
+A start with a kept session, a sign-in once it is through and a server switch show the web's outline of the app in the theme this device keeps, with the tip card after 400 ms. A start that fails shows the web's card for no network and for a server that does not answer or answers with an error, with **Spróbuj ponownie**. A removed or banned account gets **Brak dostępu do serwera** with the reason and **Wyloguj się**. A server switch that fails keeps the old server and says so.
 
-## Related updates
+Known differences:
 
-- [Reading position](../crates/demo/src/reading.rs) follows the web transcript. A channel opens at its newest message, **Nowe wiadomości** marks the first block after the read mark and leaving the channel marks it read. Older pages load near the top without moving the view. Search results, pins, reply lines and a thread's root move to their message and highlight it. Direct messages have no such jumps yet.
-- [Threads](threads.md) now support a 480 px side panel at widths of at least 1280 px and a full conversation-width reader. The rail lists threads for an inactive channel without switching until selection. Separate reply drafts, attachment sends, polls, schedules, GIFs and voice notes retain the root ID.
-- [Profiles](profiles.md) accept direct messages after peer and protection checks. A failed open discards the card draft. An encrypted conversation requires explicit submission in the DM composer after unlock.
-- [Bidirectional text](bidirectional-text.md) uses resolved glyph positions for mixed-script selections and links. Shaping boundaries at 1024 UTF-8 bytes and style changes can interrupt joining. See the [first append measurements](engine-performance.md#first-append-after-a-snapshot) for remaining snapshot costs.
-- [TURN checks](media.md#instance-turn-relay) used disposable loopback relays over UDP, TCP and TLS with both direct paths blocked. Tests verified encrypted silence in both directions, relay teardown, certificate rejection and the instance's trusted certificate at its relay. Hardware and public network checks remain open.
+- **Zmień adres serwera** under the card is the app's own, as the app has no address bar.
+- When the app's connection stops on an error inside the app, **Połączenie przerwał błąd aplikacji** offers to connect again.
+
+## Sign-in, registration, recovery
+
+**Web:** `pages/`, `components/auth/`. **Desktop:** `login.rs`, `login/`, [kept session](../crates/client/src/kept.rs), [trust](../crates/client/src/trust.rs).
+
+Known differences:
+
+- The pages that ask for the instance's address and to trust a certificate have no web counterpart: a browser has an address bar and keeps certificates itself. See [servers the client accepts](../packaging/README.md#servers-the-client-accepts). The demo is the app's own too.
+- An identity provider signs in through the system browser and the instance's approval page for the desktop, since the API has no return to a loopback address for native clients. Registration through a provider is finished in the browser, which asks for the invite link again.
+- On macOS, and on Linux without a Secret Service, neither the session nor the mark of a remembered device is kept after the app quits.
+- A mark of a remembered device that the instance no longer takes stays sealed until a newer one replaces it, where a browser drops an expired cookie. The instance then does not offer **Kontynuuj na tym urządzeniu**.
+- Nothing is copied or cut out of a password, a token, a PIN or a code, not even while the password is shown, where a browser copies both. Shift with a click does not extend a selection, and a drag held still past the end of a long value does not scroll on.
+- With a finger as the main pointer in a window of 768 px or more the web types at 16 px, so that Safari does not zoom. The app keeps 14 and 15.
+- In a low window the scene beside the form shrinks to fit, where the web cuts off its lower part.
+
+## Server and channel rails
+
+**Web:** `components/shell/rail/`. **Desktop:** `shell.rs`, `shell/servers.rs`, `shell/rows.rs`, `shell/navigation/`, `social/home/rail.rs`, [hub handling](../crates/client/src/worker/navigation.rs).
+
+Unread counts follow the web's rules from the first screen: up to 50 of the newest messages in each text channel when the app connects, then what arrives. Channel and section orders the hub sends are applied without fetching history. A room that is taken away leaves in place, with its history, draft and unsent message, while a call, other drafts and open dialogs stay. [Drag and drop](../crates/demo/src/shell/navigation/drag.rs) of sections, channels and people works with the pointer and with the keyboard, and a screen reader hears each step.
+
+After a reconnect or a change of access, an answer that is lost is [asked for again](../crates/client/src/worker/recheck.rs) after 1 to 30 seconds. Until it comes the client counts as disconnected, takes nothing from the hub, and rooms the change may have taken are off the screen.
+
+Known differences:
+
+- The web keeps showing those rooms until its next reconnect.
+- The launcher at the foot of the server column closes as the pointer leaves, instead of 140 ms later.
+- The count that the installed web app shows on its icon is on the Windows taskbar button, and on Linux in docks that read the launcher entry signal.
+- The open navigation and members drawers are solid over a wallpaper, and a closed one casts no shadow. On the web they are see-through, and the shadow stays at the window's edge.
+
+## Room header
+
+**Web:** `components/room/RoomHeader.tsx`. **Desktop:** `room_header.rs`.
+
+No known differences.
+
+## People and profile cards
+
+**Web:** `components/roster/`, `containers/MiniProfileContainer.tsx`. **Desktop:** `roster.rs`, `roster/card.rs`, `roster/menu.rs`. See [profiles](profiles.md).
+
+In your call the member menu adds the person's volume, **Bramka** and **Odszumianie**, with the web's defaults and storage per account. The [media guide](media.md#per-person-sound) says how their sound is processed.
+
+Known differences:
+
+- The gate for another person opens on a fixed level instead of the web's learning detector.
+- In the light theme people's names have one dark tone, where the web's are pale and hard to read.
+
+## Messages
+
+**Web:** `components/room/transcript/`. **Desktop:** `transcript.rs`, `transcript/`, `inline.rs`, `code.rs`, `reading.rs`, `outgoing.rs`.
+
+Channels, threads and private conversations share one row painter, so formatting, code, links, cards, players, selection and the scrollbar are the same in all three. A channel opens at its newest message, **Nowe wiadomości** marks the first unread one, older pages load near the top without moving the view, and jumps glide on Chrome's curve for scripted scrolls. Words break where Chrome breaks them and are measured in 1/64 px. Arabic and Hebrew are shaped and reordered inside a left-to-right paragraph; see [bidirectional text](bidirectional-text.md).
+
+Known differences:
+
+- The web's translation of messages is missing.
+- A message on its way offers no actions before the server has it, where the web's ask the server for an ID it does not know. A channel sends one message at a time.
+- An edit of more than 20,000 characters is refused by the server, where the web sends it as a block of code. A long new message goes as code in both.
+- A message inside a thread does not offer **Wątek**. The thread it opens on the web can never hold an answer.
+- A selection keeps the blank lines of a copied code block, which the web loses. A drag that begins on a link selects its words, where Chrome drags the link. Files, cards and players inside a selection leave nothing in the copied text. Chinese and Japanese words are taken sign by sign. Shift with the arrow keys does not extend a selection. Ctrl+A does nothing while a profile card is open.
+- Bold inside inline code is drawn in the regular weight, and a link under a spoiler gets no card.
+- The editor's lines are 22 px high where the web's are 24.
+- A phone's thread shows typing dots without easing, and a typing sentence that does not fit ends in "…".
+
+## Sound, video and pictures in messages
+
+**Web:** `components/room/attachments/`. **Desktop:** `chat_ops/clips.rs`, `images/gallery.rs`, [fetching](../crates/client/src/media.rs), [sound](../crates/client/src/voice/audio/player.rs), [video](../crates/client/src/voice/video/clip.rs). See [sound and video in messages](media.md#sound-and-video-in-messages).
+
+Known differences:
+
+- A pressed sound or video waits for the whole file, where a browser starts sooner.
+- Raw AAC with more than two channels does not play, and raw HE-AAC plays without its highest frequencies.
+- A link to a YouTube video opens in the browser instead of playing in its card.
+- The viewer has no menu on a held finger.
+- A decrypted picture offers no address to copy. The web's address opens nowhere else.
+- At most twelve long GIFs and silent videos move at a time, and GIFs loop for ever.
+
+## Message box and uploads
+
+**Web:** `components/room/composer/`. **Desktop:** `composer.rs`, `composer/`, `editor.rs`, `suggestions.rs`, `chat_ops/attachments.rs`.
+
+Files wait as chips over the field, upload as they are added, and can be reordered by dragging. A picture is sent with its size, a blurred stand-in and a copy of at most 1,280 px and 1 MiB. Drafts are [sealed on the device](direct-security.md#drafts-kept-on-this-device).
+
+Known differences:
+
+- A photo's smaller copy is a JPEG and any other picture's a WebP without loss, which saves less often than the web's lossy one.
+- As the box grows with a second line, the newest message stays at its edge. The web's slips under it.
+- A file read back from a kept draft is uploaded again only after **Przygotuj plik**.
+
+## Search, pins, media and threads
+
+**Web:** `components/room/panels/`, `containers/useThreadLayout.ts`. **Desktop:** `channel_panel.rs`, `channel_panel/`. See [threads](threads.md).
+
+Known differences:
+
+- Deleted messages leave every tab at once. The web keeps pages it has indexed until a reload.
+- A result whose message has a spoiler stays hidden, where the web shows its words.
+- A video opened from the media tab plays in the player of its message. A browser starts a second one, so on the web the message's own player keeps its place.
+
+## Inbox, events, polls and scheduled messages
+
+**Web:** `containers/NotificationInboxContainer.tsx`, `containers/EventWindowHost.tsx`, `containers/ScheduledDialogContainer.tsx`. **Desktop:** `chat_ops/agenda.rs`, `chat_ops/agenda/`, `chat_ops/poll.rs`, `chat_ops/event.rs`. See [live updates and scheduled messages](live-agenda.md).
+
+Known differences:
+
+- The send button's menu for a later time opens with a right click or the menu key, but not with a held finger.
+- While one row of the scheduled list is saved the whole list waits. The web keeps the other rows usable.
+- An inbox row about an event can be opened with the keyboard, and it opens the event's card from the Friends page and from another server too. The web does neither.
+- The emoji panel of a poll is the message box's, 392 px wide where the web's here is 352.
+
+## Friends and private messages
+
+**Web:** `containers/FriendsRoomContainer.tsx`, `containers/DmChatContainer.tsx`. **Desktop:** `social.rs`, `social/`, [client](../crates/client/src/social.rs).
+
+As on the web, private messages have no reactions, replies, edits or link cards.
+
+Known differences:
+
+- The web draws a hover toolbar over private messages whose buttons do nothing. The app leaves it out, and the dots on a phone with it.
+- **Kopiuj identyfikator** is in the message menu with **Tryb dewelopera** on, where the web leaves it out.
+- The device remembers which conversations were encrypted on it, and none of them takes plain text until its switch-off is accepted here once, also after a restart.
+- While your own call is still plain, the lock beside the name stays away, where the web's follows the conversation's switch.
+- One encrypted conversation is open for sending at a time, so unlocking another leaves a call in the first on the key it has.
+- Changing how the account's keys are kept asks you to end a call first.
+
+## Encryption
+
+**Web:** `containers/EncryptionDialogsContainer.tsx`, `components/account/panes/EncryptionPane.tsx`. **Desktop:** `social.rs`, `appearance/encryption.rs`, [client](../crates/client/src/e2ee.rs). See [encrypted direct messages](direct-security.md).
+
+Known differences:
+
+- The account's key stays on the device between runs in the system's key store, where a browser keeps it in its own storage. Without a key store it stays in memory until sign-out or quitting.
+- A record of confirmed codes that does not read is never written over: every contact counts as reported different until a code is confirmed, every conversation asks before plaintext, and a confirmation or consent that cannot be saved is refused.
+- Codes are hidden while the screen is shared.
+
+## Voice, video and sharing
+
+**Web:** `containers/CallStage.tsx`, `components/voice/`. **Desktop:** `shell/media.rs`, `shell/media/`, [client](../crates/client/src/voice/mod.rs). See [voice and video](media.md).
+
+The call has the room's place beside the rail and the members. The dock, the call bar, its menus, the soundboard's panel and the stage have the web's measures at each of its widths. Cameras go out as VP8 and screens as VP9, or VP8 in encrypted calls, in the web's two layers, with libvpx set as Chrome sets it. The client measures its uplink while a camera or screen is on, keeps the voice's room, and makes the picture smaller or turns the larger layer off when there is too little. The voice goes at the web's rates and in an encrypted call at a constant bitrate without pauses. A lost media session and a lost connection to the server are waited out with the web's times.
+
+Known differences:
+
+- While the call's room is out of view the dock also shows what its line does not say: a private call that failed, a seat the server ended, somebody's sound that does not arrive, and a microphone, camera or screen that failed in a call that goes on. The web says these in the call's room alone. Copied diagnostics have fewer fields.
+- The web's sentence for a connection to the media server that carries no sound at all is not shown.
+- While the microphone is open and quiet, the app sends a frame of silence every 400 ms, as the web does not tell a quiet seat from one whose sound is lost.
+- Nothing is sent to a private call without the other person in it, where the web sends to a media server that passes it to nobody.
+- The microphone opens at the first press or click, not at the join.
+- A call does not appear in the system's media controls.
+- **Obraz w obrazie** is a window of the app's own, without playback controls. On Wayland it neither stays on top nor opens in the corner, and on macOS its edges do not resize it. Only on Windows does it open without taking the focus.
+- **Otwórz w osobnym oknie** moves the stage into a second window of the same app, where the web opens a second client that takes the call over. The button hides while an activity runs in the call. On Wayland the app cannot bring that window to the front, only ask for attention.
+- Received pictures are read every 20 ms, so a 60 fps stream shows at most 50 a second. A VP9 stream that changes size between key frames is scaled until the next one.
+- A screen shared through the Linux portal keeps the size it started with as its largest until the share starts again.
+- The soundboard's arrow keys move between its pads, and its volume moves by 5 % a key.
+- Under 351 px the web wraps the call bar into two lines. The app narrows its buttons instead.
+
+## Noise reduction
+
+**Web:** `lib/voice/capture/`, `components/voice/MicMenu.tsx`. **Desktop:** `shell/media/menus.rs`, `appearance/voice.rs`, [capture](../crates/client/src/voice/audio/processing.rs), [suppressors](../crates/denoise/src/lib.rs).
+
+Speex, RNNoise and GTCRN are compiled in from the web's pins. Speex and RNNoise match the web's records sample for sample, and GTCRN's gains lie within 0.25 dB for each 10 ms block. The speech detector, its gate and automatic gain are the web's [detector](../crates/denoise/src/detector.rs) and write its capture records identically.
+
+Known differences:
+
+- There is no download and no download ring.
+- **Przeglądarki** runs WebRTC's suppressor from the Sonora library, at the level Chrome uses in a call.
+- Your own speaking ring follows the web's detector. Other people's follow the level of their decoded sound.
+
+## User settings
+
+**Web:** `containers/UserSettingsContainer.tsx`, `components/account/`. **Desktop:** `settings_frame.rs`, `appearance.rs`, `appearance/`, `settings_security/`. See [custom palettes](custom-themes.md) and [notifications](notifications.md).
+
+Known differences:
+
+- Linking a provider, and confirming a change on an account without a password, go through the system browser: the app signs in again at the provider and goes on with the session it is given, where the web uses a ticket bound to its own session. A browser already signed in to the instance skips the page that links, and the app says that nothing was linked. An account without a password cannot link another provider this way.
+- The interface draws 16 of a theme's 18 colours, so two show only in the palette and the file.
+- **Motyw z BetterDiscord** asks the theme's site directly, over HTTPS and public addresses only, where the web reads it through the server. That site sees the person's address, and a system proxy is not used.
+- A wallpaper is sent as JPEG, where the web sends WebP, and an AVIF picture cannot be picked. It is hidden while the screen is shared.
+- Small messages are drawn at 14 px where the web's are 13.5.
+- The app does not enrol in Web Push, so nothing arrives once it is closed. While it runs, it shows system notices itself.
+- The language pane has no message translation, which needs the browser's own model.
+- **Zaawansowane** also says the app's version and where its log is.
+- The up and down arrows go from control to control, where a browser scrolls the pane.
+
+## Server settings and moderation
+
+**Web:** `containers/ServerSettingsDialog.tsx`, `components/settings/server/`. **Desktop:** `chat_ops/sheet.rs`, `chat_ops/sheet/`, `chat_ops/moderation.rs`.
+
+Known differences:
+
+- A new webhook's address is masked. The web shows a cut one.
+- A list that does not load says so and offers to read it again, where the web shows it as empty.
+- During a call a played sound goes through the call's output, where the web plays it in the page.
+- A sound can be dropped into the first and the last place.
+- In narrow panes the overview's card stands over its words, and a role's colours under their name. The description has no corner to drag it taller.
+
+## Creating servers and the import
+
+**Web:** `components/settings/server/ServerCreateModal.tsx`, `components/settings/server/ServerDiscoverModal.tsx`, `components/settings/server/DiscordImportModal.tsx`. **Desktop:** `chat_ops/servers.rs`, `chat_ops/servers/import.rs`, `chat_ops/sheet/making.rs`. See [import from Discord](discord-import.md).
+
+Known differences:
+
+- An import whose total is unknown shows a still progress bar.
+- An invite link to a server under another address than the one signed in to opens in the browser.
+
+## Channel and section settings
+
+**Web:** `components/settings/channel/`. **Desktop:** `chat_ops/sheet/scope.rs`, `chat_ops/sheet/exceptions.rs`, `chat_ops/sheet/making.rs`.
+
+Known differences:
+
+- The owner's role is not among the roles with exceptions, because the server keeps none for it.
+
+## Activities
+
+**Web:** `containers/ActivityHost.tsx`, `containers/ActivityWindow.tsx`, `components/voice/`. **Desktop:** `chat_ops/activities.rs`, `chat_ops/activities/`, `shell/media/activity_slot.rs`. See [activities](activities.md).
+
+HTML and JavaScript activities run in the Chromium-based engine the packages carry, under the web frame's `sandbox` and `allow`, painted at the display's pixels up to 2048 a side. Your own activity and the call's run side by side, each page in a helper process of its own.
+
+Known differences:
+
+- Quizzes run in the app itself, without the engine.
+- Loading, a failure and reconnecting are drawn by the app over the content, with a limit of 20 s. The web shows the frame as the page draws it.
+- The app draws people's cameras over the page's picture, so an open `<select>` list lies under them. It shows VP8 and VP9 only.
+- If a call falls back to the system's microphone, the level a page reads goes on, where the web ends it. Outside a call it is the microphone chosen in the app, where the web takes the browser's default.
+- An activity served from a domain of its own does not run.
+- Pages do not play H.264 or AAC.
+
+## Text
+
+**Web:** `styles/themes/font-faces.css` and each element's CSS type. **Desktop:** [text](../crates/ui/src/text.rs), [generated files](../DEVELOPMENT.md#generated-files).
+
+At 100 % the letters are cut from Chrome's page text at the web's sizes and weights, and pairs kern by Chrome's own measurements. Above 100 % Outfit is drawn at the display's size with the same widths.
+
+Known differences:
+
+- The 29 letters Outfit lacks and other scripts come from the system's fonts, and so can look different on each system. On a system with no fonts at all the app still draws Outfit.
+- Text of 10 to 15 px sits a pixel below Chrome's in its own line box.
+
+## Motion
+
+**Web:** each component's transitions and keyframes. **Desktop:** [motion](../crates/ui/src/motion.rs), `dialog.rs`, [the system's setting](../crates/app/src/calm.rs).
+
+**Ogranicz animacje** and the system's wish for less motion land everything at once. The wish is read on Windows and through the Linux desktop portal, and followed while the app runs.
+
+Known differences:
+
+- What lies behind a dialog is darkened and blurred, as the web's styles ask for. The web's build loses the blur in Chrome. Where the graphics driver refuses it, the app only darkens.
+
+## Window and display
+
+**Web:** the browser. **Desktop:** [window loop](../crates/app/src/main.rs), [GPU presenter](../crates/app/src/gpu.rs), [window place](../crates/app/src/place.rs), [zoom](../crates/app/src/zoom.rs), [touch](../crates/app/src/touch.rs).
+
+The window opens at the size and place it was left in. F11 fills the screen, and Ctrl with +, − or 0 or the wheel zooms in Chrome's steps, without showing the percentage. A lost GPU, after a driver update or an unplugged external one, gets a new device and the windows carry on. Covered and minimized windows draw nothing. Wheel notches and keys ease over Chromium's curve, and a finger taps, swipes with Chrome's fling and holds for the context menu or to lift a row.
+
+Known differences:
+
+- Icons of 16 px and under carry about 40 % more ink than Chrome's.
+- Windows' setting for lines per wheel notch is not read. The call's own window, picture in picture and the sign-in pages take a notch at once.
+- A finger in an activity's page acts as a mouse, a held finger in a field does not select the word, and picture in picture cannot be moved by a finger.
+- Under 320 × 300 px the view's top left part shows, and a window past the GPU's largest texture shows the part that fits.
+
+## Files, running copies and errors
+
+**Web:** the browser. **Desktop:** [downloads](../crates/downloads/src/lib.rs), [one copy](../crates/app/src/instance.rs), [fatal errors](../crates/app/src/fatal.rs), [log](../crates/app/src/journal.rs).
+
+Saved files go to the system's downloads folder, three at a time, with the progress on their button. One copy of the app runs for each person: a second start brings the open window forward, or on Wayland asks for attention, and exits. When the app has to stop, it writes why to the log and shows a dialog that names the log.
+
+Known differences:
+
+- A save from a channel cannot be cancelled.
+- On Linux the dialog about a stop needs zenity.
+
+## Install and updates
+
+**Web:** the browser. **Desktop:** [packaging](../packaging/README.md).
+
+Linux x64 gets an AppImage, a deb and an rpm, and Windows x64 an installer for one user and a portable ZIP. The app does not look for new versions: a newer package installs over the old one.
