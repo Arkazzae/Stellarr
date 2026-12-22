@@ -2,9 +2,11 @@
 //! a 52 px strip of tabs, one scrolling body per tab and the index notices.
 //! Rows are wrapped once per change in `reflow_panel`, never while painting.
 use super::*;
+use crate::controls::{Button, Look, Place, State};
 use materials::Item;
+use std::hash::Hash;
 use std::ops::Range;
-use stellarr_ui::motion::{BASE, Pose};
+use stellarr_ui::motion::{BASE, FAST, Pose};
 
 pub(super) const HEAD: i32 = 52;
 const SEARCH_DELAY: u64 = 250;
@@ -19,6 +21,13 @@ fn right(r: Rect) -> i32 {
 }
 fn bottom(r: Rect) -> i32 {
     r.y + r.height as i32
+}
+/// The ground under what the pointer is on, which comes and goes in
+/// `--dur-fast`. `name` and `id` say whose it is, as [Surface::ease] has it.
+fn wash(s: &mut Surface, name: &str, id: impl Hash, r: Rect, radius: u32, on: bool) {
+    let ground = if on { OVER } else { Color::default() };
+    let ground = s.ease(name, id, ground, FAST);
+    s.rounded(r, radius, ground)
 }
 
 /// Something in the panel that takes the pointer or the keyboard.
@@ -469,6 +478,12 @@ impl ChatScene {
                 }
             }),
         }
+    }
+    /// What the pointer is on in the panel's lists, which lights it.
+    pub(crate) fn panel_hover(&self) -> Option<Target> {
+        let p = &self.panel;
+        let (x, y) = p.pointer.filter(|_| p.open && !p.reading())?;
+        self.panel_target_at(x, y)
     }
     pub(crate) fn panel_target_at(&self, x: i32, y: i32) -> Option<Target> {
         let r = self.panel_rect();
@@ -1095,7 +1110,7 @@ impl ChatScene {
             self.paint_thread(s, r, reader);
             return;
         }
-        let hover = p.pointer.and_then(|(x, y)| self.panel_target_at(x, y));
+        let hover = self.panel_hover();
         let ring = |s: &mut Surface, t: Target, rect: Rect, radius: u32| {
             if p.keyboard && p.focused && p.focus == Some(t) {
                 s.border(rect, radius, 2, LILAC)
@@ -1110,11 +1125,10 @@ impl ChatScene {
             for (n, (name, glyph)) in tabs().iter().enumerate() {
                 let t = tabs_at[n];
                 let on = n == p.tab;
-                let hot = hover == Some(Target::Tab(n));
-                if on || hot {
-                    s.rounded(t, 6, OVER)
-                }
-                let color = if on || hot { INK } else { BODY };
+                let lit = on || hover == Some(Target::Tab(n));
+                wash(s, "panel.tab", n, t, 6, lit);
+                let color = if lit { INK } else { BODY };
+                let color = s.ease("panel.tab.ink", n, color, FAST);
                 let ix = if on && labelled {
                     t.x + 7
                 } else {
@@ -1124,27 +1138,18 @@ impl ChatScene {
                 if on && labelled {
                     // Centred in the head above its line, not in the tab.
                     let y = LineBox::in_head(13, 13 * 160, r.y, HEAD as u32);
-                    draw(s, ix + 18, y, name, 13, INK)
+                    draw(s, ix + 18, y, name, 13, color)
                 }
                 ring(s, Target::Tab(n), t, 6);
             }
-            let close = self.close_rect();
-            if hover == Some(Target::Close) {
-                s.rounded(close, 6, OVER)
-            }
-            icon(
-                s,
-                "x",
-                close.x + (close.width as i32 - 16) / 2,
-                close.y + (close.height as i32 - 16) / 2,
-                16,
-                if hover == Some(Target::Close) {
-                    INK
-                } else {
-                    DIM
-                },
-            );
-            ring(s, Target::Close, close, 6);
+            let state = State {
+                hot: hover == Some(Target::Close),
+                focus: p.keyboard && p.focused && p.focus == Some(Target::Close),
+                ..State::default()
+            };
+            let cross = Button::new(Look::Quiet, "").icon("x", 16);
+            self.kit(Place::Room, PANEL)
+                .button(s, self.close_rect(), &cross, state);
             s.fill(Rect::new(r.x, r.y + HEAD - 1, r.width, 1), LINE);
             if p.tab == 0 {
                 self.paint_query(s);
@@ -1165,8 +1170,16 @@ impl ChatScene {
         let p = &self.panel;
         let field = self.query_rect();
         let active = p.focused && p.focus == Some(Target::Query);
-        s.rounded(field, 6, if active { OVER } else { FIELD });
-        s.border(field, 6, 1, if active { DIM } else { LINE });
+        let tones = &self.appearance.tones;
+        let (ground, line) = if active {
+            (OVER, tones.line_strong)
+        } else {
+            (FIELD, tones.line_subtle)
+        };
+        let ground = s.ease("panel.field", (), ground, FAST);
+        let line = s.ease("panel.field.line", (), line, FAST);
+        s.rounded(field, 6, ground);
+        s.border(field, 6, 1, line);
         icon(
             s,
             "search",
@@ -1262,9 +1275,10 @@ impl ChatScene {
             }
             Kind::More => {
                 let busy = p.busy && p.more;
-                if hover == Some(Target::More) && !busy {
-                    s.rounded(at, 6, OVER)
-                }
+                let lit = hover == Some(Target::More) && !busy;
+                wash(s, "panel.more", (), at, 6, lit);
+                let ink = if lit { INK } else { BODY };
+                let ink = s.ease("panel.more.ink", (), ink, FAST);
                 let label = if busy {
                     web!("common.loading")
                 } else {
@@ -1276,11 +1290,7 @@ impl ChatScene {
                     LineBox::centred(13, at.y, at.height),
                     label,
                     13,
-                    if hover == Some(Target::More) {
-                        INK
-                    } else {
-                        BODY
-                    },
+                    ink,
                 );
                 if focused(Target::More) {
                     s.border(at, 6, 2, LILAC)
@@ -1296,9 +1306,7 @@ impl ChatScene {
         let keyboard = p.keyboard && p.focused;
         let hot = matches!(hover, Some(Target::Row(j) | Target::Unpin(j)) if j == i);
         let near = keyboard && matches!(p.focus, Some(Target::Row(j) | Target::Unpin(j)) if j == i);
-        if hot || near && p.focus == Some(Target::Row(i)) {
-            s.rounded(at, 6, OVER)
-        }
+        wash(s, "panel.row", (p.tab, card.id.as_str()), at, 6, hot);
         let search = p.tab == 0;
         let pad = if search { 12 } else { 8 };
         let top = at.y + if search { 10 } else { 8 };
@@ -1357,15 +1365,21 @@ impl ChatScene {
             let y = LineBox::below(11, 1595, top, after);
             room_header::elide(s, x, y, end, &card.detail, 11, DIM)
         }
-        if unpin && (hot || near || self.shell.coarse) {
+        if unpin {
+            let shown = hot || near || self.shell.coarse;
+            let shown = if shown { 1f32 } else { 0. };
+            let shown = s.ease("panel.unpin", card.id.as_str(), shown, FAST);
+            let state = State {
+                hot: hover == Some(Target::Unpin(i)),
+                focus: keyboard && p.focus == Some(Target::Unpin(i)),
+                ..State::default()
+            };
+            let pin = Button::new(Look::Quiet, "").icon("pin", 16);
             let b = Self::unpin_rect(at);
-            let on = hover == Some(Target::Unpin(i));
-            if on {
-                s.rounded(b, 6, OVER)
-            }
-            icon(s, "pin", b.x + 8, b.y + 8, 16, if on { INK } else { DIM });
-            if keyboard && p.focus == Some(Target::Unpin(i)) {
-                s.border(b, 6, 2, LILAC)
+            if shown > 0. {
+                s.group(Pose::faded(shown), b, |s| {
+                    self.kit(Place::Room, PANEL).button(s, b, &pin, state)
+                });
             }
         }
         if keyboard && p.focus == Some(Target::Row(i)) {
@@ -1378,7 +1392,14 @@ impl ChatScene {
         let hot = hover == Some(Target::Item(i));
         let focused = p.keyboard && p.focused && p.focus == Some(Target::Item(i));
         match item {
-            Item::Tile { preview, video, .. } => {
+            Item::Tile {
+                message,
+                file,
+                preview,
+                video,
+                ..
+            } => {
+                let id = (message.as_str(), *file);
                 s.rounded(at, 6, OVER);
                 if let Some(path) = preview
                     && !self.paint_kept(s, path, at, 6)
@@ -1386,47 +1407,51 @@ impl ChatScene {
                     self.draw_preview_image(s, path, at, false)
                 }
                 if *video {
-                    s.fill(at, Color::rgba(0, 0, 0, 64));
+                    let scrim = if hot {
+                        Color::rgba(10, 10, 10, 31)
+                    } else {
+                        Color::rgba(0, 0, 0, 64)
+                    };
+                    let scrim = s.ease("panel.tile.scrim", id, scrim, BASE);
+                    s.rounded(at, 6, scrim);
                     let c = Rect::new(
                         at.x + (at.width as i32 - 28) / 2,
                         at.y + (at.height as i32 - 28) / 2,
                         28,
                         28,
                     );
-                    s.rounded(
-                        c,
-                        14,
-                        if hot {
-                            BRAND
-                        } else {
-                            Color::rgba(0, 0, 0, 150)
-                        },
-                    );
-                    icon(
-                        s,
-                        "play",
-                        c.x + 7,
-                        c.y + 7,
-                        14,
-                        if hot { ON_BRAND } else { INK },
-                    );
+                    let disc = if hot {
+                        BRAND
+                    } else {
+                        Color::rgba(10, 10, 10, 191)
+                    };
+                    let disc = s.ease("panel.tile.disc", id, disc, BASE);
+                    s.rounded(c, 14, disc);
+                    let ink = if hot { ON_BRAND } else { INK };
+                    icon(s, "play", c.x + 7, c.y + 7, 14, ink);
                 }
-                s.border(at, 6, 1, if hot { DIM } else { LINE });
+                let tones = &self.appearance.tones;
+                let line = if hot {
+                    tones.line_strong
+                } else {
+                    tones.line_subtle
+                };
+                let line = s.ease("panel.tile.line", id, line, FAST);
+                s.border(at, 6, 1, line);
                 if focused {
                     s.border(at, 6, 2, LILAC)
                 }
             }
             Item::File {
+                message,
+                file,
                 name,
                 ext,
                 size,
                 voice,
                 when,
-                ..
             } => {
-                if hot {
-                    s.rounded(at, 10, OVER)
-                }
+                wash(s, "panel.file", (message.as_str(), *file), at, 10, hot);
                 let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
                 s.rounded(b, 6, OVER);
                 s.border(b, 6, 1, LINE);
@@ -1448,15 +1473,13 @@ impl ChatScene {
                 }
             }
             Item::Link {
+                href,
                 title,
                 domain,
                 thumb,
                 when,
-                ..
             } => {
-                if hot {
-                    s.rounded(at, 10, OVER)
-                }
+                wash(s, "panel.link", href.as_str(), at, 10, hot);
                 let b = Rect::new(at.x + 8, at.y + (at.height as i32 - 38) / 2, 38, 38);
                 s.rounded(b, 6, OVER);
                 if let Some(path) = thumb {

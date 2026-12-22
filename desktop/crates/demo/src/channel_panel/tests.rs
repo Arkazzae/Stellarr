@@ -745,6 +745,45 @@ fn a_reader_hears_the_panels_cards_as_they_are_drawn() {
 }
 
 #[test]
+fn what_the_pointer_is_on_lights_and_goes_out_in_90_ms() {
+    use stellarr_ui::motion::Reduce;
+    let mut c = scene(1440, 900);
+    c.composer_permissions(vec!["manageMessages".into()]);
+    c.open_channel_panel(1);
+    let t = token(&mut c);
+    let rows = ["2026-01-03T00:00:00Z", "2026-01-02T00:00:00Z"];
+    let rows = rows.map(|at| pin(at, at)).to_vec();
+    c.lookup_result(0, t, ResultView::Rows(rows, None));
+    let mut s = Surface::new(1440, 900);
+    let mut draw = |c: &ChatScene, now| {
+        s.frame(now, Reduce::Off);
+        c.paint_channel_panel(&mut s);
+        (s.pixels().to_vec(), s.next_frame().is_some())
+    };
+    let beside = c.panel_rect().x - 20;
+    let parts = [
+        Target::Tab(2),
+        Target::Close,
+        Target::Row(0),
+        Target::Unpin(1),
+    ];
+    for (part, now) in parts.into_iter().zip([1000, 2000, 3000, 4000]) {
+        let r = c.panel_target_rect(part).unwrap();
+        let (rest, _) = draw(&c, now);
+        c.event(Event::Move(r.x + 2, r.y + 2), now);
+        assert!(draw(&c, now) == (rest.clone(), true), "{part:?} starts");
+        let (half, moving) = draw(&c, now + 45);
+        assert!(moving && half != rest, "{part:?} on its way");
+        let (lit, moving) = draw(&c, now + 90);
+        assert!(!moving && lit != half, "{part:?} lit");
+        // Leaving the panel has it drawn again.
+        assert!(c.event(Event::Move(beside, 300), now), "{part:?} left");
+        assert!(draw(&c, now + 200) == (lit, true), "{part:?} turns back");
+        assert!(draw(&c, now + 290) == (rest, false), "{part:?} is out");
+    }
+}
+
+#[test]
 fn tab_strip_fits_narrow_and_touch_layouts() {
     for (w, coarse) in [
         (320, false),

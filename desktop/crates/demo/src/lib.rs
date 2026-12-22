@@ -520,7 +520,12 @@ impl ChatScene {
         let spot = self.spot();
         // The members list shows how far it is scrolled under the pointer.
         let listed = self.over_people();
-        let redraw = self.handle_event(event, now_ms) || landed || listed != self.over_people();
+        // What the pointer leaves in the channel panel goes out.
+        let lit = self.panel_hover();
+        let redraw = self.handle_event(event, now_ms)
+            || landed
+            || listed != self.over_people()
+            || lit != self.panel_hover();
         self.follow_field();
         self.settle_side();
         self.settle_call_view();
