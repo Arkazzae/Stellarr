@@ -2,7 +2,7 @@
 
 Stellarr Desktop is a native client for Stellarr servers, written in Rust, for Linux and Windows. It has text channels with threads, polls and files, an inbox, scheduled messages and events, direct messages with end-to-end encryption, voice and video calls with screen sharing, activities, and the settings and moderation of a server. The interface is in Polish, English and German.
 
-The app opens its own window with winit and wgpu and draws its interface itself, without a browser. Only HTML activities run in a browser engine: a Chromium-based one that the packages carry beside the app and start in a process of its own; see [package pages](docs/activities.md#strony-pakietów).
+The app opens its own window with winit and wgpu and draws its interface itself, without a browser. Only HTML activities and YouTube videos in messages run in a browser engine: a Chromium-based one that the packages carry beside the app and start in a process of its own; see [package pages](docs/activities.md#strony-pakietów).
 
 ## Get the app
 

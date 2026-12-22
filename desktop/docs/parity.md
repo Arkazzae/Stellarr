@@ -94,7 +94,9 @@ Known differences:
 
 - A pressed sound or video waits for the whole file, where a browser starts sooner.
 - Raw AAC with more than two channels does not play, and raw HE-AAC plays without its highest frequencies.
-- A link to a YouTube video opens in the browser instead of playing in its card.
+- A Vimeo link opens in the browser instead of playing in its card: Vimeo sends its films in H.264, which the engine does not play.
+- A YouTube video kept only in H.264, as some live streams are, shows YouTube's own message in its card.
+- On Linux an address copied from the YouTube player's own menu does not reach the system's clipboard.
 - The viewer zooms, moves a zoomed picture and pauses a moving one. The web's does not.
 - A decrypted picture offers no address to copy. The web's address opens nowhere else.
 - At most twelve long GIFs and silent videos move at a time, and GIFs loop for ever.
