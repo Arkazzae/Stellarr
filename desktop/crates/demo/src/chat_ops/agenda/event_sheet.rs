@@ -955,10 +955,11 @@ impl ChatScene {
         }
     }
     fn press_event(&mut self, field: Field) {
-        let busy = self.tools.busy;
+        let (busy, coarse) = (self.tools.busy, self.shell.coarse);
         let Some(sheet) = self.event_sheet_mut() else {
             return;
         };
+        sheet.calendar.set_touch(coarse);
         match field {
             Field::Cancel => self.close_event_sheet(),
             Field::Save => {

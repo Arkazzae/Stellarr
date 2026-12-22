@@ -5,7 +5,7 @@
 //! The note says when a message goes out or why it cannot.
 use super::*;
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Timestamp};
-use stellarr_ui::text::{Face, LineBox, centred, in_input};
+use stellarr_ui::text::{Face, LineBox, in_input};
 
 /// How far ahead a day may be picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,31 +114,6 @@ pub(crate) fn when_phrase(at: Timestamp, now: Timestamp, zone: &TimeZone) -> Str
         }
     }
 }
-/// A button of the picker's card and the lists around it: the label with
-/// 14 px either side.
-pub(crate) fn button_width(label: &str) -> u32 {
-    width(label, 13) + 28
-}
-/// Paints a card's button: 0 primary, 1 secondary; `dim` while it cannot be
-/// pressed.
-pub(crate) fn button(s: &mut Surface, r: Rect, label: &str, style: u8, focused: bool, dim: bool) {
-    let (bg, ink) = match style {
-        0 => (BRAND, ON_BRAND),
-        _ => (OVER, INK),
-    };
-    s.rounded(r, 8, bg);
-    if style == 1 {
-        s.border(r, 8, 1, LINE)
-    }
-    if focused {
-        s.border(r, 8, 1, LILAC)
-    }
-    let x = r.x + (r.width.saturating_sub(width(label, 13)) / 2) as i32;
-    let ink = if dim { DIM } else { ink };
-    s.with_clip(r, |s| {
-        draw(s, x, r.y + centred(13, r.height), label, 13, ink)
-    });
-}
 /// "Dziś, 18:00", "Jutro, 9:00", "Poniedziałek, 9:00", "12 gru, 9:00": the
 /// chosen time in the field, as the web's chip names it.
 pub(crate) fn when_label(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
@@ -234,6 +209,10 @@ impl Picker {
     /// The picker for a finger, or for a mouse.
     pub(crate) fn touch(self, coarse: bool) -> Self {
         Self { coarse, ..self }
+    }
+    /// Sets it for a finger, or for a mouse, once it is open.
+    pub(crate) fn set_touch(&mut self, coarse: bool) {
+        self.coarse = coarse
     }
     fn cell(&self) -> u32 {
         if self.coarse { 40 } else { 32 }

@@ -305,14 +305,34 @@ fn new_words_and_a_new_time_go_one_at_a_time() {
     assert!(c.tools.is_open());
     // A new time: the next day at the same hour.
     press(&mut c, Spot::Move(0));
-    assert!(c.queue_layout().unwrap().popover.is_some());
-    assert_eq!(c.queue().unwrap().focus, Some(Spot::Pick(Part::Grid)));
+    let (_, when) = c.queue().unwrap().moving.as_ref().unwrap();
+    assert_eq!(when.focus, when::Spot::Pick(Part::Grid));
+    // The card stands 64 px down the list, in the middle of it, and keeps
+    // the keys and the presses from the rows.
+    let l = c.queue_layout().unwrap();
+    let card = l.popover.as_ref().unwrap();
+    assert_eq!((card.frame.x, card.frame.width), (480, 320));
+    assert!(l.hit(l.list.x + 4, l.list.y + 4).is_none());
+    let confirm = card.confirm;
     c.event(Event::Key(Key::Right), 0);
     c.draw(&mut Surface::new(1280, 800));
-    press(&mut c, Spot::Reschedule);
+    for e in [
+        Event::Move(confirm.x + 3, confirm.y + 3),
+        Event::Down,
+        Event::Up,
+    ] {
+        c.event(e, 0);
+    }
     let (_, change) = managed(&mut c);
     assert_eq!(change, Change::Move("2026-11-28 08:00".into()));
     assert!(c.queue().unwrap().moving.is_none());
+    changed(&mut c);
+    // Escape closes the card alone, and its button has the keys again.
+    press(&mut c, Spot::Move(0));
+    c.event(Event::Key(Key::Escape), 0);
+    let q = c.queue().unwrap();
+    assert!(q.moving.is_none() && c.tools.is_open());
+    assert_eq!(q.focus, Some(Spot::Move(0)));
 }
 #[test]
 fn the_letter_that_talks_goes_into_the_words() {

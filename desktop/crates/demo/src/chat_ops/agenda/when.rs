@@ -36,7 +36,7 @@ pub(crate) struct When {
     pub picker: Picker,
     /// Where the keyboard is; it opens on the chosen day.
     pub focus: Spot,
-    down: Option<Spot>,
+    pub(super) down: Option<Spot>,
 }
 
 /// Where the popover stands: its card, the month and time inside it, and
@@ -138,8 +138,11 @@ impl Card {
 
 impl When {
     pub(crate) fn new(initial: Option<Timestamp>, coarse: bool) -> Self {
+        Self::on(Picker::schedule(clock::zone(), None, initial).touch(coarse))
+    }
+    pub(crate) fn on(picker: Picker) -> Self {
         Self {
-            picker: Picker::schedule(clock::zone(), None, initial).touch(coarse),
+            picker,
             focus: Spot::Pick(Part::Grid),
             down: None,
         }

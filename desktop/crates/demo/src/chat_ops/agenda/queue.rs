@@ -11,7 +11,7 @@ use super::*;
 use crate::controls::{Button, Look, Place, State as Held};
 use crate::suggestions::people::scroll_mark;
 use fields::{Area, Column, Words, edit, paint_words, put, px};
-use picker::{Hit, Part, button, button_width};
+use picker::{Hit, Part};
 use stellarr_client::chat_ops::agenda::{
     Scheduled,
     account::Change,
@@ -20,6 +20,7 @@ use stellarr_client::chat_ops::agenda::{
 use stellarr_client::live::Queued;
 use stellarr_client::social::State;
 use stellarr_ui::text::{Face, centred};
+use when::{Card, Outcome, When};
 
 /// Which of the author's messages a list shows, as the web's dialog keeps
 /// to the place it opened from.
@@ -88,10 +89,6 @@ pub(in crate::chat_ops) enum Spot {
     Field,
     Discard,
     Save,
-    /// The new time's month, days and time, and its two buttons.
-    Pick(Part),
-    Keep,
-    Reschedule,
 }
 impl Spot {
     fn row(self) -> Option<usize> {
@@ -155,8 +152,8 @@ pub(in crate::chat_ops) struct Queue {
     pub editing: Option<(String, Draft)>,
     /// A press in the words is held: it marks them.
     marking: bool,
-    /// The row getting a new time, and the month and time for it.
-    pub moving: Option<(String, Picker)>,
+    /// The row getting a new time, and the card that picks it.
+    pub moving: Option<(String, When)>,
     /// The failed row whose words were copied last.
     pub copied: Option<String>,
     /// The row a request is out for; it means nothing once tools are idle.
@@ -439,16 +436,9 @@ impl Queue {
     fn moving_row(&self) -> Option<usize> {
         self.index(&self.moving.as_ref()?.0)
     }
-    /// Keyboard order: a new time keeps it to itself; otherwise the head,
-    /// then each row with its edit and its buttons.
+    /// Keyboard order: the head, then each row with its edit and its
+    /// buttons.
     fn order(&self, head: &[Spot]) -> Vec<Spot> {
-        if self.moving.is_some() {
-            let mut list: Vec<Spot> = [Part::Prev, Part::Next, Part::Grid, Part::Time]
-                .map(Spot::Pick)
-                .into();
-            list.extend([Spot::Keep, Spot::Reschedule]);
-            return list;
-        }
         let mut list = head.to_vec();
         let editing = self.editing_row();
         for (_, items) in self.groups() {
@@ -497,8 +487,8 @@ pub(in crate::chat_ops) struct Layout {
     words_at: (i32, i32),
     rows: Vec<Row>,
     pub spots: Vec<(Spot, Rect)>,
-    /// The new time's card and where its month and time are drawn.
-    popover: Option<(Rect, Rect)>,
+    /// The card that picks a new time.
+    popover: Option<Card>,
     limit: u32,
     scroll: u32,
     head: Vec<Spot>,
@@ -506,9 +496,8 @@ pub(in crate::chat_ops) struct Layout {
 impl Layout {
     /// An open new time takes every press to itself.
     fn hit(&self, x: i32, y: i32) -> Option<Spot> {
-        let open = |s: &Spot| match &self.popover {
-            Some(_) => matches!(s, Spot::Keep | Spot::Reschedule),
-            None => self.head.contains(s) || self.list.contains(x, y),
+        let open = |s: &Spot| {
+            self.popover.is_none() && (self.head.contains(s) || self.list.contains(x, y))
         };
         self.spots
             .iter()
@@ -787,23 +776,14 @@ impl ChatScene {
                 spots.extend(row.buttons.iter().copied());
             }
         }
-        // A new time: the month and the time over the list.
-        let popover = q.moving.as_ref().map(|(_, p)| {
-            let pw = w.saturating_sub(16).min(320);
-            let px = (x + w as i32 / 2 - 160).max(x + 8);
-            let inner_w = pw.saturating_sub(28).max(1);
-            let ph = 14 + p.height(inner_w) + 12 + 34 + 14;
-            let py = (top + 64).min(g.h as i32 - ph as i32 - 8).max(8);
-            let card = Rect::new(px, py, pw, ph);
-            let area = Rect::new(px + 14, py + 14, inner_w, p.height(inner_w));
-            let foot = area.y + area.height as i32 + 12;
-            let confirm = button_width(web!("composer.schedule.confirm"));
-            let cancel = button_width(web!("common.cancel"));
-            let cr = Rect::new(px + pw as i32 - 14 - confirm as i32, foot, confirm, 34);
-            let kr = Rect::new(cr.x - 8 - cancel as i32, foot, cancel, 34);
-            spots.push((Spot::Keep, kr));
-            spots.push((Spot::Reschedule, cr));
-            (card, area)
+        // `.list .picker`: 64 px down the list, in the middle of it.
+        let popover = q.moving.as_ref().map(|(_, when)| {
+            let left = (inner as i32 / 2 - 160).max(8);
+            let wide = inner.saturating_sub(16).min(320);
+            Card::new(&when.picker, x + 1 + left, wide, |tall| {
+                let lowest = g.h as i32 - tall as i32 - 8;
+                (top_at.1 + 64).min(lowest).max(8)
+            })
         });
         Some(Layout {
             frame: Rect::new(x, top, w, (px(from + height) - top) as u32),
@@ -923,25 +903,9 @@ impl ChatScene {
         if let Some((r, name)) = note {
             self.title_note(s, ("scheduled", r.x, r.y), r, name);
         }
-        if let (Some((card, area)), Some((_, p))) = (l.popover, &q.moving) {
-            s.rounded(card, 12, PANEL);
-            s.border(card, 12, 1, LINE);
-            let part = match q.focus {
-                Some(Spot::Pick(part)) => Some(part),
-                _ => None,
-            };
-            self.paint_day_picker(s, p, area, part);
-            for spot in [Spot::Keep, Spot::Reschedule] {
-                if let Some(r) = l.rect(spot) {
-                    let (label, style) = if spot == Spot::Keep {
-                        (web!("common.cancel"), 1)
-                    } else {
-                        (web!("composer.schedule.confirm"), 0)
-                    };
-                    let blocked = spot == Spot::Reschedule && p.checked().is_err();
-                    button(s, r, label, style, q.focus == Some(spot), blocked);
-                }
-            }
+        if let (Some(card), Some((_, when))) = (&l.popover, &q.moving) {
+            let (focus, down) = (Some(when.focus), when.down);
+            self.paint_schedule_card(s, "scheduled.move", &when.picker, card, focus, down);
         }
     }
     /// `.iconAction` and `.close`.
@@ -996,6 +960,7 @@ impl ChatScene {
         self.action = Some(Action::Chat(self.active, op));
     }
     fn press_queue(&mut self, spot: Spot) {
+        let coarse = self.shell.coarse;
         let Some(q) = self.queue_mut() else { return };
         let row = |q: &Queue, i: usize| q.rows.get(i).cloned();
         match spot {
@@ -1016,8 +981,8 @@ impl ChatScene {
             Spot::Move(i) => {
                 if let Some(r) = row(q, i) {
                     let p = Picker::schedule(q.zone(), q.now, clock::parse(&r.send_at));
-                    q.moving = Some((r.id, p));
-                    q.focus = Some(Spot::Pick(Part::Grid));
+                    q.moving = Some((r.id, When::on(p.touch(coarse))));
+                    q.focus = None;
                 }
             }
             Spot::Delete(i) => {
@@ -1052,32 +1017,33 @@ impl ChatScene {
                 }
                 self.queue_change(i, Change::Edit(words));
             }
-            Spot::Pick(Part::Prev) => {
-                if let Some((_, p)) = &mut q.moving {
-                    p.shift(-1)
-                }
-            }
-            Spot::Pick(Part::Next) => {
-                if let Some((_, p)) = &mut q.moving {
-                    p.shift(1)
-                }
-            }
-            Spot::Pick(part) => q.focus = Some(Spot::Pick(part)),
-            Spot::Keep => {
-                let i = q.moving_row();
-                q.moving = None;
-                q.focus = i.map(Spot::Move);
-            }
-            Spot::Reschedule => {
-                let Some(i) = q.moving_row() else { return };
-                let Some(Ok(at)) = q.moving.as_ref().map(|(_, p)| p.checked()) else {
-                    return;
-                };
-                q.moving = None;
-                q.focus = Some(Spot::Move(i));
-                self.queue_change(i, Change::Move(clock::utc_minute(at)));
-            }
         }
+    }
+    /// The card of a new time takes all input while it is open.
+    fn queue_when_event(&mut self, e: &Event, card: &Card) -> bool {
+        match e {
+            Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Leave | Event::Blur => self.pointer = None,
+            _ => {}
+        }
+        let pointer = self.pointer;
+        let Some(q) = self.queue_mut() else {
+            return false;
+        };
+        let Some((_, when)) = &mut q.moving else {
+            return false;
+        };
+        let outcome = when.event(e, card, pointer);
+        if outcome == Outcome::Open {
+            return true;
+        }
+        let row = q.moving_row();
+        q.moving = None;
+        q.focus = row.map(Spot::Move);
+        if let (Some(i), Outcome::Chosen(at)) = (row, outcome) {
+            self.queue_change(i, Change::Move(clock::utc_minute(at)))
+        }
+        true
     }
     /// The question before a message is deleted, with the message.
     fn ask_delete_scheduled(&mut self, row: &Scheduled) {
@@ -1102,7 +1068,6 @@ impl ChatScene {
             let i = q.row_of(spot)?;
             l.rows.iter().find(|r| r.index == i).map(|r| r.frame)
         }) && !l.head.contains(&spot)
-            && l.popover.is_none()
         {
             let top = r.y - l.list.y;
             let bottom = top + r.height as i32 - l.list.height as i32;
@@ -1170,17 +1135,18 @@ impl ChatScene {
             return Some(Cursor::Default);
         };
         let q = self.queue()?;
+        if let (Some(card), Some((_, when))) = (&l.popover, &q.moving) {
+            return Some(match when.picker.hit(card.area, x, y) {
+                Some(Hit::Part(Part::Time)) => Cursor::Text,
+                Some(_) => Cursor::Pointer,
+                None if card.cancel.contains(x, y) => Cursor::Pointer,
+                None if card.confirm.contains(x, y) => Cursor::Pointer,
+                None => Cursor::Default,
+            });
+        }
         if q.compact && !l.frame.contains(x, y) {
             // The inbox leaves what is beside it in reach.
             return None;
-        }
-        if let (Some((_, area)), Some((_, p))) = (l.popover, &q.moving)
-            && let Some(hit) = p.hit(area, x, y)
-        {
-            return Some(match hit {
-                Hit::Part(Part::Time) => Cursor::Text,
-                _ => Cursor::Pointer,
-            });
         }
         Some(match l.hit(x, y) {
             Some(Spot::Field) => Cursor::Text,
@@ -1201,46 +1167,15 @@ impl ChatScene {
         let Some(l) = self.queue_layout() else {
             return false;
         };
+        if let Some(card) = &l.popover {
+            return self.queue_when_event(e, card);
+        }
         let focus = self.queue().and_then(|q| q.focus);
         if focus == Some(Spot::Field) && self.queue_typing(e, &l) {
             return true;
         }
         let pointer = self.pointer;
         let q = self.queue_mut().unwrap();
-        // Typing goes to the new time too.
-        match (e, focus) {
-            (Event::Text(v), Some(Spot::Pick(Part::Time))) => {
-                if let Some((_, p)) = &mut q.moving {
-                    p.text(v)
-                }
-                return true;
-            }
-            (
-                Event::Key(
-                    k @ (Key::Left
-                    | Key::Right
-                    | Key::Home
-                    | Key::End
-                    | Key::Backspace
-                    | Key::Delete
-                    | Key::SelectAll),
-                ),
-                Some(Spot::Pick(Part::Time)),
-            ) => {
-                if let Some((_, p)) = &mut q.moving {
-                    p.edit(*k)
-                }
-                return true;
-            }
-            (Event::Key(k), Some(Spot::Pick(part))) => {
-                if let Some((_, p)) = &mut q.moving
-                    && p.key(part, *k)
-                {
-                    return true;
-                }
-            }
-            _ => {}
-        }
         match e {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave | Event::Blur => {
@@ -1252,31 +1187,7 @@ impl ChatScene {
                 let Some((x, y)) = pointer else {
                     return true;
                 };
-                if let Some((card, area)) = l.popover {
-                    if !card.contains(x, y) {
-                        let i = q.moving_row();
-                        q.moving = None;
-                        q.focus = i.map(Spot::Move);
-                        return true;
-                    }
-                    if area.contains(x, y) {
-                        let Some((_, p)) = &mut q.moving else {
-                            return true;
-                        };
-                        match p.hit(area, x, y) {
-                            Some(Hit::Part(Part::Prev)) => p.shift(-1),
-                            Some(Hit::Part(Part::Next)) => p.shift(1),
-                            Some(Hit::Part(part)) => q.focus = Some(Spot::Pick(part)),
-                            Some(Hit::Day(day)) => {
-                                p.choose(day);
-                                q.focus = Some(Spot::Pick(Part::Grid));
-                            }
-                            None => {}
-                        }
-                        return true;
-                    }
-                }
-                if !l.frame.contains(x, y) && l.popover.is_none() {
+                if !l.frame.contains(x, y) {
                     // A press outside closes it; past the inbox, it goes on.
                     if q.compact {
                         return self.press_beside_inbox().unwrap_or(true);
@@ -1304,13 +1215,11 @@ impl ChatScene {
                 }
             }
             Event::Scroll(d) => {
-                if l.popover.is_none() {
-                    q.scroll = q
-                        .scroll
-                        .min(l.limit)
-                        .saturating_add_signed((*d).clamp(-240, 240) as i32)
-                        .min(l.limit)
-                }
+                q.scroll = q
+                    .scroll
+                    .min(l.limit)
+                    .saturating_add_signed((*d).clamp(-240, 240) as i32)
+                    .min(l.limit)
             }
             Event::Key(k @ (Key::PageUp | Key::PageDown)) => {
                 let page = l.list.height.saturating_sub(30).max(1) as i32;
@@ -1335,7 +1244,7 @@ impl ChatScene {
                     self.focus_queue(spot, &l)
                 }
             }
-            Event::Key(k @ (Key::Up | Key::Down)) if q.moving.is_none() => {
+            Event::Key(k @ (Key::Up | Key::Down)) => {
                 // Up and Down walk the rows, landing on each one's first button.
                 let firsts: Vec<Spot> = q
                     .groups()
@@ -1367,9 +1276,7 @@ impl ChatScene {
                 }
             }
             Event::Key(Key::Escape) => {
-                if q.moving.is_some() {
-                    self.press_queue(Spot::Keep)
-                } else if q.editing.is_some() {
+                if q.editing.is_some() {
                     self.press_queue(Spot::Discard)
                 } else {
                     self.tools = Tools::default()
