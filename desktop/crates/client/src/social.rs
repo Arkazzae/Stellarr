@@ -143,6 +143,9 @@ pub enum Op {
         files: Vec<Waiting>,
     },
     SaveFile(Box<stellarr_cache::Attachment>),
+    /// Fetches a sound or a video of a message to play it. Answers with
+    /// `View::Media`.
+    Play(Box<stellarr_cache::Attachment>),
     /// A file of an encrypted message: the conversation, the author, the
     /// message id, its encrypted payload and the file id.
     Download(String, String, String, Value, String),
@@ -217,6 +220,8 @@ pub enum View {
     AccountChanged,
     Saved,
     Preview(String, String, crate::images::Picture),
+    /// A file that was asked for to be played, or how that went.
+    Media(crate::media::Fetched),
     Declined(String),
     Prepared(Option<Secret>),
     Replacement(Secret, String, bool),
@@ -281,6 +286,10 @@ impl Op {
         match self {
             // Scrolling asks for it, so its failure stops nothing else.
             Self::Read(id, Some(cursor)) => View::NoOlder(id.clone(), cursor.clone()),
+            Self::Play(file) => View::Media(crate::media::Fetched {
+                attachment: file.id.clone(),
+                result: Some(Err(why)),
+            }),
             _ => View::Error(why),
         }
     }
@@ -638,6 +647,7 @@ async fn execute(api: &Api, op: Op, vault: &mut crate::e2ee::Vault, me: &str) ->
         | Op::Download(..)
         | Op::SendFile { .. }
         | Op::SaveFile(_)
+        | Op::Play(_)
         | Op::CancelTransfer => {
             return Err(INVALID);
         }
@@ -887,6 +897,11 @@ pub(crate) async fn plain_call(api: &Api, id: &str, peer: &str) -> ResultWire<()
     }
 }
 
+/// Starts what stands for an address on a file of an encrypted message,
+/// before the id its bytes are opened by. They are opened on this device
+/// and are nowhere to be fetched from as they are.
+pub const SEALED: &str = "sealed:";
+
 /// The largest file of an encrypted message that opens as a picture.
 pub const PICTURE: u64 = crate::images::gallery::MAX_FILE as u64;
 
@@ -962,21 +977,34 @@ impl Message {
             })
             .filter(|f| valid_id(&f.id))
     }
-    /// The files of an encrypted message this device opened. The address of
-    /// one is of no use without its key, so none is given.
+    /// The files of an encrypted message this device opened. None has an
+    /// address, only what stands for one, whatever the message says.
     pub fn private_files(&self) -> impl Iterator<Item = stellarr_cache::Attachment> + '_ {
-        self.attachments
-            .iter()
-            .filter(|_| self.decrypted)
-            .filter_map(|file| {
-                Some(stellarr_cache::Attachment {
-                    id: file["id"].as_str().filter(|id| valid_id(id))?.into(),
-                    name: file["name"].as_str()?.into(),
-                    size: file["size"].as_u64()?,
-                    content_type: file["contentType"].as_str()?.into(),
-                    ..Default::default()
-                })
+        let files = self.attachments.iter().filter(|_| self.decrypted);
+        files.filter_map(|file| {
+            let text = |key: &str| file[key].as_str().map(str::to_owned);
+            let id = text("id").filter(|id| valid_id(id))?;
+            let opened = |key| text(key).filter(|at| at.starts_with(SEALED));
+            let side = |key: &str| {
+                let side = file[key].as_f64().filter(|v| (1. ..1e6).contains(v));
+                side.map(|v| v.round() as i64)
+            };
+            Some(stellarr_cache::Attachment {
+                name: text("name")?,
+                size: file["size"].as_u64()?,
+                content_type: text("contentType")?,
+                is_voice_message: file["isVoiceMessage"] == true,
+                preview_url: opened("previewUrl").or_else(|| Some(format!("{SEALED}{id}"))),
+                width: side("width"),
+                height: side("height"),
+                placeholder: text("placeholder"),
+                duration_seconds: file["durationSeconds"]
+                    .as_f64()
+                    .map(stellarr_cache::Seconds),
+                poster_url: opened("posterUrl"),
+                id,
             })
+        })
     }
 }
 

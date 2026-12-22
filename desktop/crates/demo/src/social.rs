@@ -603,6 +603,9 @@ impl ChatScene {
             self.social.older_landed(&id, &cursor, None);
             return None;
         }
+        if let View::Media(_) = view {
+            return None;
+        }
         if let View::BackupState(backup) = view {
             let p = &mut self.social;
             let pin = p.pin();
@@ -902,6 +905,7 @@ impl ChatScene {
             | View::Declined(_)
             | View::Older(..)
             | View::NoOlder(..)
+            | View::Media(_)
             | View::Verification(..) => {
                 unreachable!()
             }

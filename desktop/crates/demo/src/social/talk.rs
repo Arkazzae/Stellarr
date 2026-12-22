@@ -208,13 +208,12 @@ impl Talk {
     }
 }
 
-/// The files under `message`, those of an opened one marked as sealed.
+/// The files under `message`. Those of an opened one have no address.
 fn files(message: &Message) -> Vec<Attachment> {
-    let sealed = message.private_files().map(|f| Attachment {
-        preview_url: Some(format!("{}{}", crate::chat_ops::parts::SEALED, f.id)),
-        ..f
-    });
-    message.plain_files().chain(sealed).collect()
+    message
+        .plain_files()
+        .chain(message.private_files())
+        .collect()
 }
 
 impl Panel {

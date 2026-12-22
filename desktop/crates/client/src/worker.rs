@@ -201,6 +201,7 @@ pub async fn run(
         }
         let voice_api = chat.api.clone();
         let ends = chat.vault.ends.subscribe();
+        let shelf = chat.vault.shelf.clone();
         let (key_requests, mut key_inbox) = mpsc::channel(1);
         let wallpaper_api = chat.api.clone();
         let gallery_api = chat.api.clone();
@@ -220,7 +221,7 @@ pub async fn run(
             _=crate::images::wallpaper::serve(wallpaper_api,wallpaper_user,refresh,out)=>return Err(NETWORK),
             _=crate::images::gallery::serve(gallery_api,requests,out)=>return Err(NETWORK),
             _=crate::images::serve(image_api,downloads,out)=>return Err(NETWORK),
-            _=crate::images::stills::serve(still_api,wanted,out)=>return Err(NETWORK),
+            _=crate::images::stills::serve(still_api,shelf,wanted,out)=>return Err(NETWORK),
             _=crate::media::waves::serve(wave_api,wanted_sounds,out)=>return Err(NETWORK),
         };
         // An ended session takes this device's encryption keys, its kept
@@ -1473,6 +1474,16 @@ impl Chat<'_> {
                     self.out
                         .emit(Event::Social(op.refused("Poczekaj na ponowne połączenie.")))
                         .await;
+                }
+                Some(Command::Social(social::Op::Play(file))) => {
+                    // As many as are pressed at once, beside everything else.
+                    let started = crate::media::fetch::spawn_private(
+                        self.api.clone(),
+                        self.vault.shelf.clone(),
+                        *file,
+                        activity.clone(),
+                    );
+                    self.out.emit(Event::Social(View::Media(started))).await;
                 }
                 Some(Command::Social(op)) if op.is_transfer() => {
                     if direct.is_some() {

@@ -21,12 +21,10 @@ pub(crate) fn is_picture(f: &Attachment) -> bool {
     f.content_type.starts_with("image/")
 }
 
-/// Starts what stands for an address on a file of an encrypted message. Its
-/// bytes are opened on this device and are nowhere to be fetched from.
-pub(crate) const SEALED: &str = "sealed:";
+/// A file of an encrypted message, whose bytes are opened on this device.
 pub(crate) fn sealed(f: &Attachment) -> bool {
     let source = f.preview_url.as_deref();
-    source.is_some_and(|source| source.starts_with(SEALED))
+    source.is_some_and(|source| source.starts_with(stellarr_client::social::SEALED))
 }
 
 /// How a file stands under its message.

@@ -319,4 +319,4 @@ fn same_route(a: &Option<Route>, b: &Option<Route>) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

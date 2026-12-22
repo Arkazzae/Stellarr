@@ -1,5 +1,6 @@
 use super::*;
 use crate::images::{Picture, gallery};
+use crate::social::SEALED;
 use reqwest::multipart::{Form, Part};
 use std::path::PathBuf;
 use zeroize::Zeroize;
@@ -16,16 +17,122 @@ pub(super) struct File {
     mime: String,
     key: String,
     iv: String,
-    // A video poster or picture preview a web client sends along. Not shown
-    // here, but a file the message must list all the same.
+    // A frame of a video, or a smaller copy of a picture, sealed as a file
+    // of its own, which the message lists as one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    poster: Option<Named>,
+    poster: Option<Beside>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    preview: Option<Named>,
+    preview: Option<Beside>,
+    // What the sender measured. As on the web a value that makes no sense
+    // is left out and spoils nothing else.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    width: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    height: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    duration: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    voice: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    placeholder: Value,
 }
 #[derive(Deserialize, serde::Serialize)]
-struct Named {
+struct Beside {
     id: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    iv: String,
+    #[serde(default, rename = "type")]
+    mime: String,
+    #[serde(default)]
+    size: u64,
+}
+impl Drop for Beside {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
+}
+
+/// What fetches and opens one sealed upload.
+pub(super) struct Sealed {
+    pub(super) id: String,
+    pub(super) size: u64,
+    key: Zeroizing<String>,
+    iv: String,
+}
+impl Sealed {
+    fn new(id: &str, size: u64, key: &str, iv: &str) -> Self {
+        Self {
+            id: id.into(),
+            size,
+            key: Zeroizing::new(key.into()),
+            iv: iv.into(),
+        }
+    }
+    /// The file's own bytes, opened. They are wiped when they go.
+    pub(super) async fn fetch(&self, api: &Api) -> ResultWire<Bytes> {
+        if !http::valid_id(&self.id) || self.size > LIMIT {
+            return Err(ERROR);
+        }
+        let url = format!("{}/assets/{}", api.origin, self.id);
+        let request = transfer(api.session(api.client.get(url)));
+        let mut response = http::checked(request).await?;
+        let size = self.size as usize;
+        let mut data = Zeroizing::new(Vec::with_capacity(size + 16));
+        while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
+            if data.len() + chunk.len() > size + 16 {
+                return Err(INVALID);
+            }
+            data.extend_from_slice(&chunk)
+        }
+        let (key, iv) = (decode(&self.key)?, decode(&self.iv)?);
+        tokio::task::spawn_blocking(move || -> ResultWire<Bytes> {
+            let nonce = aead::Nonce::try_assume_unique_for_key(&iv).map_err(|_| INVALID)?;
+            let plain = aes(&key)?
+                .open_in_place(nonce, aead::Aad::empty(), &mut data)
+                .map_err(|_| INVALID)?;
+            if plain.len() != size {
+                return Err(INVALID);
+            }
+            data.truncate(size);
+            Ok(data)
+        })
+        .await
+        .map_err(|_| ERROR)?
+    }
+}
+
+/// The type an opened file is shown with, as the web's `shownType`: it
+/// comes from the other person, so only what is drawn or played here keeps
+/// its own. Anything else is saved and not opened.
+fn shown(mime: &str) -> &str {
+    const SHOWN: [&str; 17] = [
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/avif",
+        "video/mp4",
+        "video/webm",
+        "video/ogg",
+        "video/quicktime",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/aac",
+        "audio/ogg",
+        "audio/opus",
+        "audio/wav",
+        "audio/webm",
+        "audio/flac",
+    ];
+    let bare = mime.split(';').next().unwrap_or_default().trim();
+    if bare.eq_ignore_ascii_case("video/x-m4v") {
+        return "video/mp4";
+    }
+    (SHOWN.into_iter())
+        .find(|known| known.eq_ignore_ascii_case(bare))
+        .unwrap_or("application/octet-stream")
 }
 
 impl Drop for File {
@@ -55,8 +162,19 @@ impl File {
             mime: "text/plain".into(),
             key: BASE64.encode(&[1; 32]),
             iv: BASE64.encode(&[2; 12]),
-            poster: poster.map(|id| Named { id: id.into() }),
+            poster: poster.map(|id| Beside {
+                id: id.into(),
+                key: String::new(),
+                iv: String::new(),
+                mime: "image/jpeg".into(),
+                size: 1,
+            }),
             preview: None,
+            width: Value::Null,
+            height: Value::Null,
+            duration: Value::Null,
+            voice: Value::Null,
+            placeholder: Value::Null,
         }
     }
     /// Every file the plaintext names: this one, its poster and preview.
@@ -64,8 +182,35 @@ impl File {
         let extra = [&self.poster, &self.preview];
         std::iter::once(self.id.as_str()).chain(extra.into_iter().flatten().map(|n| n.id.as_str()))
     }
+    /// The file as the conversation's rows have it. Where a file of a
+    /// channel has an address, it has the ids its bytes are opened by here.
     pub(super) fn metadata(&self) -> Value {
-        json!({"id":self.id,"name":self.name,"size":self.size,"contentType":self.mime})
+        let mime = shown(&self.mime);
+        let beside = |file: &Option<Beside>, kind| {
+            let picture =
+                |f: &&Beside| mime.starts_with(kind) && shown(&f.mime).starts_with("image/");
+            let file = file.as_ref().filter(picture);
+            file.map(|f| format!("{SEALED}{}", f.id))
+        };
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "size": self.size,
+            "contentType": mime,
+            "previewUrl": beside(&self.preview, "image/"),
+            "posterUrl": beside(&self.poster, "video/"),
+            "width": self.width,
+            "height": self.height,
+            "durationSeconds": self.duration,
+            "isVoiceMessage": self.voice == true,
+            "placeholder": self.placeholder,
+        })
+    }
+    /// This file and what came beside it, each with what opens it.
+    pub(super) fn sealed(&self) -> impl Iterator<Item = Sealed> {
+        let own = Sealed::new(&self.id, self.size, &self.key, &self.iv);
+        let beside = [&self.poster, &self.preview].into_iter().flatten();
+        std::iter::once(own).chain(beside.map(|f| Sealed::new(&f.id, f.size, &f.key, &f.iv)))
     }
     pub(super) fn id(&self) -> &str {
         &self.id
@@ -111,6 +256,11 @@ pub(super) async fn upload(
             iv: BASE64.encode(&iv),
             poster: None,
             preview: None,
+            width: Value::Null,
+            height: Value::Null,
+            duration: Value::Null,
+            voice: Value::Null,
+            placeholder: Value::Null,
         };
         Ok((file, std::mem::take(&mut *data)))
     })
@@ -175,32 +325,17 @@ impl Vault {
         if preview && (!file.mime.starts_with("image/") || file.size > gallery::MAX_FILE as u64) {
             return Err("Podgląd obrazu wymaga pliku do 16 MiB.");
         }
-        let request = transfer(api.session(api.client.get(format!("{}/assets/{id}", api.origin))));
+        let sealed = Sealed::new(&file.id, file.size, &file.key, &file.iv);
         Ok(async move {
-            let mut response = http::checked(request).await?;
-            let mut data = Zeroizing::new(Vec::new());
-            while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
-                if (data.len() + chunk.len()) as u64 > file.size + 16 {
-                    return Err(INVALID);
-                }
-                data.extend_from_slice(&chunk)
-            }
+            let plain = sealed.fetch(&api).await?;
             let opened = tokio::task::spawn_blocking(move || -> ResultWire<Opened> {
-                let nonce = aead::Nonce::try_assume_unique_for_key(&decode(&file.iv)?)
-                    .map_err(|_| INVALID)?;
-                let plain = aes(&decode(&file.key)?)?
-                    .open_in_place(nonce, aead::Aad::empty(), &mut data)
-                    .map_err(|_| INVALID)?;
-                if plain.len() as u64 != file.size {
-                    return Err(INVALID);
-                }
                 if preview {
-                    return gallery::private_picture(plain)
+                    return gallery::private_picture(&plain)
                         .map(Opened::Preview)
                         .ok_or("Nie można wyświetlić obrazu.");
                 }
                 let dir = crate::system::downloads().ok_or(ERROR)?;
-                let path = stellarr_downloads::save(&dir, &file.name, &file.mime, plain)
+                let path = stellarr_downloads::save(&dir, &file.name, &file.mime, &plain)
                     .map_err(|_| ERROR)?;
                 Ok(Opened::Saved(PendingSave(Some(path))))
             })
@@ -220,6 +355,14 @@ impl Vault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_what_is_drawn_or_played_here_keeps_its_type() {
+        assert_eq!(shown(" Image/PNG ; q=1"), "image/png");
+        assert_eq!(shown("video/x-m4v"), "video/mp4");
+        for other in ["image/svg+xml", "text/html", "image/pngx", ""] {
+            assert_eq!(shown(other), "application/octet-stream", "{other}");
+        }
+    }
     #[test]
     fn encrypted_transfers_override_short_api_deadline() {
         let client = reqwest::Client::builder()

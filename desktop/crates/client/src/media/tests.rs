@@ -298,7 +298,10 @@ fn a_video_shows_its_first_picture_plays_and_ends() {
 
 /// A stand-in for the server's file route. It answers every request with
 /// `body`, saying it is `length` bytes long, and keeps the request lines.
-fn stand_in(body: Vec<u8>, length: usize) -> (crate::http::Api, Arc<Mutex<Vec<String>>>) {
+pub(crate) fn stand_in(
+    body: Vec<u8>,
+    length: usize,
+) -> (crate::http::Api, Arc<Mutex<Vec<String>>>) {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());

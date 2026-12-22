@@ -5,7 +5,9 @@
 use crate::{
     Event, NETWORK,
     chat_ops::{Attachment, ResultView, TRANSFER_TIMEOUT},
+    e2ee::shelf::Shelf,
     http::{Api, checked, valid_id},
+    social::{SEALED, View},
     voice::{clip::Spool, input::Input},
 };
 use std::{io::Write, sync::Arc};
@@ -81,6 +83,46 @@ pub(crate) fn spawn(
     ResultView::Media(Fetched {
         attachment,
         result: None,
+    })
+}
+
+/// The same for a file of a private message. One of an encrypted message is
+/// opened in memory and stays there.
+pub(crate) fn spawn_private(
+    api: Arc<Api>,
+    shelf: Shelf,
+    file: Attachment,
+    events: tokio::sync::mpsc::Sender<Event>,
+) -> Fetched {
+    let attachment = file.id.clone();
+    tokio::spawn(async move {
+        let address = file.preview_url.as_deref();
+        let result = if address.is_some_and(|at| at.starts_with(SEALED)) {
+            open(&api, &shelf, &file).await
+        } else {
+            fetch(&api, &file).await
+        };
+        let fetched = Fetched {
+            attachment: file.id,
+            result: Some(result),
+        };
+        let _ = events.send(Event::Social(View::Media(fetched))).await;
+    });
+    Fetched {
+        attachment,
+        result: None,
+    }
+}
+async fn open(api: &Api, shelf: &Shelf, file: &Attachment) -> ResultWire<Source> {
+    if !playable(file) {
+        return Err(UNPLAYABLE);
+    }
+    let bytes = shelf.open(api, &file.id, MAX_VIDEO).await?;
+    let bytes: Arc<[u8]> = bytes.as_slice().into();
+    Ok(if file.content_type.starts_with("video/") {
+        Source::Video(Input::memory(bytes))
+    } else {
+        Source::Sound(bytes)
     })
 }
 

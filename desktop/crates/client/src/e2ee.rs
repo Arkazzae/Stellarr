@@ -8,6 +8,7 @@ pub(crate) mod locker;
 mod newest;
 mod settings;
 mod setup;
+pub(crate) mod shelf;
 use crate::{
     INVALID, NETWORK, ResultWire,
     http::{self, Api},
@@ -649,6 +650,8 @@ pub(crate) struct Vault {
     reading: Option<String>,
     protected: HashSet<String>,
     confirmed_plain: HashSet<String>,
+    /// What opens the files of the messages read here, while they are open.
+    pub(crate) shelf: shelf::Shelf,
 }
 impl Vault {
     pub(crate) fn new(locker: Locker) -> Self {
@@ -805,6 +808,7 @@ impl Vault {
         self.older.clear();
         self.reading = None;
         self.replacement = None;
+        self.shelf.clear();
     }
     // Whether `id` is open for sending here.
     fn open_for(&self, id: &str) -> Option<&Unlocked> {
@@ -1378,6 +1382,10 @@ impl Vault {
         {
             message.content = body.text;
             message.attachments = body.attachments.iter().map(files::File::metadata).collect();
+            // The rail shows the words alone.
+            if !newest {
+                (self.shelf).put(body.attachments.iter().flat_map(files::File::sealed));
+            }
             message.decrypted = true;
             self.delivered
                 .insert(message.id.clone(), copy.as_ref().to_vec());

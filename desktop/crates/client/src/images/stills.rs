@@ -2,6 +2,7 @@
 //! view that it does not have, the ones in view first, and names them anew
 //! as it scrolls; a picture it no longer names is not fetched.
 use super::*;
+use crate::{e2ee::shelf::Shelf, social::SEALED};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use std::collections::HashSet;
 use tokio::sync::watch;
@@ -25,7 +26,10 @@ impl Wants {
     }
 }
 
-async fn fetch(api: &Api, path: String) -> Option<Picture> {
+async fn fetch(api: &Api, shelf: &Shelf, path: String) -> Option<Picture> {
+    if let Some(id) = path.strip_prefix(SEALED) {
+        return sealed(api, shelf, id).await;
+    }
     if !valid(&path) {
         return None;
     }
@@ -33,9 +37,23 @@ async fn fetch(api: &Api, path: String) -> Option<Picture> {
     let read = move || gallery::message_picture(&bytes).or_else(|| film::video(&bytes, 480));
     tokio::task::spawn_blocking(read).await.ok()?
 }
-pub(crate) async fn serve(api: Api, wanted: watch::Receiver<Vec<String>>, out: &Output) {
+pub(crate) async fn serve(
+    api: Api,
+    shelf: Shelf,
+    wanted: watch::Receiver<Vec<String>>,
+    out: &Output,
+) {
     // As many at a time as a browser asks one server for.
-    follow(wanted, 6, |path| fetch(&api, path), Event::Still, out).await
+    let read = |path| fetch(&api, &shelf, path);
+    follow(wanted, 6, read, Event::Still, out).await
+}
+
+/// A picture out of an encrypted message, opened and drawn in memory. Nothing
+/// is asked of FFmpeg here, which reads a file.
+async fn sealed(api: &Api, shelf: &Shelf, id: &str) -> Option<Picture> {
+    let bytes = shelf.open(api, id, gallery::MAX_FILE as u64).await.ok()?;
+    let read = move || gallery::message_picture(&bytes);
+    tokio::task::spawn_blocking(read).await.ok()?
 }
 
 /// Fetches what the scene names, `most` at a time, and hands each over once.
