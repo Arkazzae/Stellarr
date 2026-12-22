@@ -88,7 +88,7 @@ pub(super) fn perform(mut options: Options) -> ResultWire<Value> {
             ) != 0
                 || raw.is_null()
             {
-                return Err(REJECTED);
+                return Err(CLOSED);
             }
             let result = (|| {
                 options.response(
@@ -115,7 +115,7 @@ pub(super) fn perform(mut options: Options) -> ResultWire<Value> {
             if WebAuthNAuthenticatorGetAssertion(window, rp.as_ptr(), &client, &get, &mut raw) != 0
                 || raw.is_null()
             {
-                return Err(REJECTED);
+                return Err(CLOSED);
             }
             let result = (|| {
                 options.response(

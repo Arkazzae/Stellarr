@@ -1,69 +1,44 @@
 //! Code cells after web CodeCells: one digits-only value shown a digit per
 //! cell, the next empty cell ringed while the row has focus, and a wider gap
-//! in the middle of a six-digit code. Typing, paste and Backspace edit the
-//! single value; the caller keeps it digits only.
+//! in the middle, as authenticator apps show the code. Typing, paste and
+//! Backspace edit the single value; the caller keeps it digits only.
 use super::*;
+use crate::controls::{Kit, State, Well};
+use stellarr_ui::text::{centred, mono};
 
-pub(super) const HEIGHT: u32 = 54;
+pub(super) const HEIGHT: i32 = 54;
+pub(super) const COUNT: usize = 6;
+const DIGIT: u32 = 22;
 
-pub(super) fn rects(r: Rect, count: usize) -> impl Iterator<Item = Rect> {
-    let count = count.max(1) as u32;
-    let split = count / 2;
-    let extra = if count > 3 { 10 } else { 0 };
-    let cell = r.width.saturating_sub(8 * (count - 1) + extra) / count;
-    (0..count).map(move |i| {
-        let x = r.x + (i * (cell + 8)) as i32 + if i >= split { extra as i32 } else { 0 };
-        Rect::new(x, r.y, cell, r.height)
+/// Six equal columns 8 px apart; the fourth cell gives 10 px of its own to
+/// the gap before it.
+pub(super) fn rects(r: Rect) -> [Rect; COUNT] {
+    let count = COUNT as i32;
+    let cell = r.width as i32 - 8 * (count - 1);
+    let edge = |i: i32| r.x + (cell * i + count / 2) / count + 8 * i;
+    std::array::from_fn(|i| {
+        let extra = if i == COUNT / 2 { 10 } else { 0 };
+        let (from, to) = (edge(i as i32) + extra, edge(i as i32 + 1) - 8);
+        Rect::new(from, r.y, (to - from).max(1) as u32, r.height)
     })
 }
 
-pub(super) fn paint(
-    s: &mut Surface,
-    r: Rect,
-    value: &str,
-    count: usize,
-    focused: bool,
-    invalid: bool,
-) {
-    let filled = value.chars().count();
-    for (i, (cell, digit)) in rects(r, count)
-        .zip(value.chars().map(Some).chain(std::iter::repeat(None)))
-        .enumerate()
-    {
-        let current = focused && i == filled.min(count - 1);
-        if current && !invalid {
-            s.rounded(
-                Rect::new(cell.x - 3, cell.y - 3, cell.width + 6, cell.height + 6),
-                13,
-                rgb(31, 29, 54),
-            );
-        }
-        s.rounded(cell, 10, FIELD);
-        let (line, color) = if invalid {
-            (2, pen::DANGER)
-        } else if current {
-            (2, BRAND)
-        } else {
-            (1, LINE)
+pub(super) fn paint(s: &mut Surface, kit: &Kit, r: Rect, value: &str, focus: bool, invalid: bool) {
+    let current = value.chars().count().min(COUNT - 1);
+    let digits = value.chars().map(Some).chain(std::iter::repeat(None));
+    for (i, (cell, digit)) in rects(r).into_iter().zip(digits).enumerate() {
+        // The next cell keeps its ring among refused ones.
+        let state = State {
+            focus: focus && i == current,
+            ..Default::default()
         };
-        s.border(cell, 10, line, color);
+        kit.field(s, cell, Well::Auth, state, invalid && !state.focus);
         if let Some(d) = digit {
             let mut buffer = [0; 4];
             let d = d.encode_utf8(&mut buffer);
-            let tw = width(d, 20) as i32;
-            draw(
-                s,
-                cell.x + (cell.width as i32 - tw) / 2,
-                cell.y + 15,
-                d,
-                20,
-                INK,
-            );
-        } else if current {
-            s.fill(
-                Rect::new(cell.x + cell.width as i32 / 2, cell.y + 16, 1, 22),
-                INK,
-            );
+            let x = cell.x + (cell.width as i32 - mono::width(d, DIGIT) as i32) / 2;
+            let y = cell.y + centred(DIGIT, cell.height) + pen::lower(DIGIT);
+            mono::draw(s, x, y, d, DIGIT, INK);
         }
     }
 }
@@ -72,12 +47,17 @@ pub(super) fn paint(
 mod tests {
     use super::*;
     #[test]
-    fn cells_fit_the_row_and_split_six_in_the_middle() {
-        let r = Rect::new(20, 0, 280, HEIGHT);
-        let cells: Vec<Rect> = rects(r, 6).collect();
-        assert_eq!(cells.len(), 6);
-        assert!(cells[5].x + cells[5].width as i32 <= r.x + r.width as i32);
-        assert_eq!(cells[3].x - (cells[2].x + cells[2].width as i32), 18);
-        assert_eq!(cells[1].x - (cells[0].x + cells[0].width as i32), 8);
+    fn cells_fill_the_row_and_split_in_the_middle() {
+        for width in [280, 283, 392] {
+            let r = Rect::new(20, 0, width, HEIGHT as u32);
+            let cells = rects(r);
+            let end = |i: usize| cells[i].x + cells[i].width as i32;
+            assert_eq!((cells[0].x, end(5)), (20, 20 + width as i32));
+            assert_eq!(cells[3].x - end(2), 18);
+            assert_eq!(cells[1].x - end(0), 8);
+            // Only the fourth is narrower.
+            assert!(cells[3].width < cells[2].width - 8);
+            assert!(cells[4].width.abs_diff(cells[2].width) <= 1);
+        }
     }
 }

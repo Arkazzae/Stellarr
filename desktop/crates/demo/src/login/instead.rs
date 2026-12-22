@@ -4,12 +4,12 @@
 //! a browser's bar lets one on the web.
 use super::*;
 use crate::{
-    appearance::DeviceTheme,
     error_notice::{ErrorNotice, Hands, Laid},
     lines::px,
     outline,
 };
 use stellarr_client::{Shut, Stop};
+use stellarr_ui::text::LineBox;
 
 /// The widest the card grows, and the room around it.
 const WIDE: u32 = 420;
@@ -121,12 +121,12 @@ impl Login {
     pub fn opening(&mut self) {
         match self.page {
             Page::Loading | Page::Register => {}
-            Page::SignIn | Page::Redeem | Page::Challenge | Page::Enroll => {
-                self.enrollment = None;
-                self.ways.clear();
-                self.key_available = false;
-                self.wait_on(Page::SignIn)
-            }
+            Page::SignIn
+            | Page::Redeem
+            | Page::Challenge
+            | Page::Enroll
+            | Page::Key
+            | Page::Codes => self.wait_on(Page::SignIn),
             _ => self.wait_on(Page::Loading),
         }
     }
@@ -137,11 +137,7 @@ impl Login {
             self.busy = false;
             return;
         }
-        self.enrollment = None;
-        self.ways.clear();
-        self.key_available = false;
         self.go(Page::Stopped(stop));
-        self.focus.focused = None;
     }
     pub(super) fn again(&mut self) -> Option<LoginAction> {
         // A computer without a network stays on the page that says so.
@@ -193,7 +189,7 @@ impl Login {
         LINK.draw(
             s,
             r.x,
-            r.y + centred(13, r.height),
+            LineBox::centred(13, r.y, r.height),
             Card::change(),
             if hover { INK } else { BODY },
         );

@@ -1,20 +1,108 @@
-//! One column of the account screens after web AuthFrame and
-//! AuthControls.module.css. A pass without a surface measures the page and
-//! collects hit rectangles in tab order; the same pass with one paints it.
+//! The parts of the account screens, after AuthFrame and
+//! AuthControls.module.css: one column drawn from top to bottom. A pass
+//! without a surface measures it and collects hit rectangles in tab order;
+//! the same pass with one paints it. Places down the page are in hundredths
+//! of a pixel, as the web's line heights add up to, see [`crate::lines`].
 use super::*;
 use crate::accessibility::live::Kind;
-use stellarr_ui::text::{author_width, centred, centred_in, draw_author, in_input};
+use crate::{
+    appearance::Tones,
+    controls::{Button, Kit, Look, State, Well},
+    lines::{balance, pretty, px, tall, text_y},
+};
+use stellarr_ui::{
+    motion::{Curve, Keyframes, Pose, SLOW, STANDARD, Timing},
+    paint::Picture,
+    text::{Face, LineBox, in_input, mono},
+};
 
-pub(super) const LINK: Color = rgb(198, 194, 240);
-pub(super) const DANGER: Color = rgb(242, 85, 90);
-pub(super) const FAINT: Color = rgb(128, 134, 147);
-const DANGER_SOFT: Color = rgb(55, 20, 23);
-const HALO: Color = rgb(31, 29, 54);
-const EDGE: Color = rgb(74, 65, 161);
-const HOVER: Color = rgb(136, 128, 219);
-const NEUTRAL_EDGE: Color = rgb(43, 44, 49);
-const STRONG: Color = rgb(75, 76, 79);
-pub(super) const CONTROL: u32 = 44;
+pub(super) const CONTROL: i32 = 44;
+/// The body's line height, 1.6, for text of `size` px.
+pub(super) const fn body(size: u32) -> i32 {
+    160 * size as i32
+}
+/// `opacity` of a field that waits for an answer, and of the rows that do.
+const WAITS: f32 = 0.55;
+const FADED: f32 = 0.65;
+
+/// Text in the app's face or, where the web sets a login, a code, a link or
+/// a key, in a monospaced one.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Script {
+    Sans(Face),
+    Mono(u32),
+}
+impl Script {
+    pub fn width(self, text: &str) -> u32 {
+        match self {
+            Self::Sans(face) => face.width(text),
+            Self::Mono(size) => mono::width(text, size),
+        }
+    }
+    pub fn caret_x(self, text: &str, at: usize) -> u32 {
+        match self {
+            Self::Sans(face) => face.caret_x(text, at),
+            Self::Mono(size) => mono::width(&text[..at], size),
+        }
+    }
+    pub fn caret_at(self, text: &str, x: u32) -> usize {
+        match self {
+            Self::Sans(face) => face.caret_at(text, x),
+            Self::Mono(size) => mono::caret_at(text, size, x),
+        }
+    }
+    fn size(self) -> u32 {
+        match self {
+            Self::Sans(face) => face.size(),
+            Self::Mono(size) => size,
+        }
+    }
+    fn draw(self, s: &mut Surface, x: i32, y: impl Into<LineBox>, text: &str, color: Color) {
+        match self {
+            Self::Sans(face) => face.draw(s, x, y, text, color),
+            Self::Mono(size) => {
+                let y = y.into().top(size, s.scale()) + lower(size);
+                mono::draw(s, x, y, text, size, color)
+            }
+        }
+    }
+    /// `text` cut to `room` px, ending in an ellipsis where it does not fit.
+    fn cut(self, text: &str, room: u32) -> String {
+        if self.width(text) <= room {
+            return text.to_owned();
+        }
+        if let Self::Sans(face) = self {
+            return crate::shell::ellipsize_face(text, face, room);
+        }
+        let room = room.saturating_sub(self.width("…"));
+        let fits = |&end: &usize| self.width(&text[..end]) <= room;
+        let ends = text.char_indices().map(|(i, _)| i);
+        format!("{}…", &text[..ends.take_while(fits).last().unwrap_or(0)])
+    }
+}
+
+/// How much lower a browser stands the monospaced face than [`mono::draw`]
+/// does in the same box: it rounds the parts of a line, not the whole.
+pub(super) const fn lower(size: u32) -> i32 {
+    (size != 16) as i32
+}
+
+/// What stands in a field's box before its text.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Lead {
+    None,
+    At,
+    Icon(&'static str),
+}
+impl Lead {
+    fn width(self) -> i32 {
+        match self {
+            Self::None => 0,
+            Self::At => mono::width("@", 15) as i32,
+            Self::Icon(_) => 18,
+        }
+    }
+}
 
 /// A text box: the shown value (masked when secret), the caret's byte index
 /// in it while focused, and the parts drawn around the text.
@@ -24,43 +112,79 @@ pub(super) struct Input<'a> {
     pub caret: Option<usize>,
     pub placeholder: &'a str,
     pub invalid: bool,
-    pub lead: Option<&'a str>,
+    pub lead: Lead,
     pub toggle: Option<&'a str>,
     /// The spoken name of the toggle, such as "Show password".
     pub reveal: &'a str,
+    pub script: Script,
+}
+impl Input<'_> {
+    /// Where the text is and how wide it may grow, in the box `r`.
+    pub fn inner(&self, r: Rect) -> Rect {
+        let left = match self.lead {
+            Lead::None => 14,
+            lead => 13 + lead.width() + 6,
+        };
+        let right = 14 + self.toggle.map_or(0, toggle_width);
+        let size = self.script.size();
+        Rect::new(
+            r.x + left,
+            r.y + in_input(size, r.height),
+            (r.width as i32 - left - right).max(1) as u32,
+            size + 4,
+        )
+    }
+    /// How far the text scrolls left so the caret stays inside the box.
+    pub fn shift(&self, room: u32) -> i32 {
+        self.caret.map_or(0, |at| {
+            (self.script.caret_x(self.value, at) as i32 + 2 - room as i32).max(0)
+        })
+    }
+}
+const TOGGLE: Face = Face::new(13, 500);
+fn toggle_width(label: &str) -> i32 {
+    TOGGLE.width(label) as i32 + 24
+}
+
+/// Room for text in a plate of a column `w` wide.
+pub(super) fn plate_room(w: u32) -> u32 {
+    w.saturating_sub(34)
+}
+/// The colour the server names for a person, or the one the app gives them.
+pub(super) fn face_color(css: &str, id: &str) -> Color {
+    match stellarr_client::chat_ops::appearance::color::css(css) {
+        Some(c) => rgb((c >> 16) as u8, (c >> 8) as u8, c as u8),
+        None => view::identity(id).0,
+    }
+}
+
+/// The surface and what the page's theme paints on it.
+struct Paper<'a> {
+    s: &'a mut Surface,
+    kit: Kit<'a>,
+    tones: &'a Tones,
 }
 
 /// Words of the page that are no control's name, as a screen reader has
 /// them. What is typed, the setup key and the codes are never among them.
-pub(crate) struct Said {
+pub(super) struct Said {
     /// The hits drawn before the words.
     pub after: usize,
     pub rect: Rect,
     pub words: String,
     pub kind: Kind,
 }
-/// Where the text of a 44 px control starts and how wide it may grow.
-pub(super) fn inner(r: Rect, lead: Option<&str>, toggle: Option<&str>) -> Rect {
-    let left = 14 + lead.map_or(0, |l| width(l, 15) as i32 + 4);
-    let right = toggle.map_or(14, |t| width(t, 13) as i32 + 28);
-    Rect::new(
-        r.x + left,
-        r.y + in_input(15, CONTROL),
-        (r.width as i32 - left - right).max(1) as u32,
-        19,
-    )
-}
-
-/// How far the text scrolls left so the caret stays inside the box.
-pub(super) fn shift(value: &str, caret: usize, room: u32) -> i32 {
-    (caret_x(value, 15, caret.min(value.len())) as i32 + 2 - room as i32).max(0)
-}
 
 pub(super) struct Pen<'a> {
-    s: Option<&'a mut Surface>,
+    paper: Option<Paper<'a>>,
     pub x: i32,
+    /// Hundredths of a pixel.
     pub y: i32,
+    /// What rounding the last box to a pixel left out, in hundredths.
+    rest: i32,
     pub w: u32,
+    /// The window's width, which the web's media rules ask for.
+    pub window: u32,
     pub hits: Vec<Hit>,
     /// Kept only for a screen reader.
     pub said: Option<Vec<Said>>,
@@ -68,25 +192,71 @@ pub(super) struct Pen<'a> {
     pub focus: Option<Id>,
     pub hover: Option<Id>,
     pub press: Option<Id>,
+    /// The keyboard was used last: the web's `:focus-visible`.
+    pub keyed: bool,
+    /// A request runs: what the web disables meanwhile is faded.
+    pub busy: bool,
+}
+
+/// One of several looks in a line that wraps as one.
+type Run<'a> = (&'a str, Face, Color);
+
+/// The parts of `runs` on each line, and where in the line each starts.
+fn flow<'a>(runs: &[Run<'a>], width: u32) -> Vec<Vec<(i32, Run<'a>)>> {
+    let mut lines = vec![Vec::new()];
+    let mut x = 0;
+    for &(text, face, color) in runs {
+        let mut start = 0;
+        let mut end = 0;
+        for word in text.split_inclusive(' ') {
+            let next = end + word.len();
+            let wide = face.width(text[start..next].trim_end()) as i32;
+            let full = x + wide > width as i32;
+            if full && (end > start || !lines[lines.len() - 1].is_empty()) {
+                if end > start {
+                    let part = &text[start..end];
+                    lines.last_mut().unwrap().push((x, (part, face, color)));
+                }
+                lines.push(Vec::new());
+                (x, start) = (0, end);
+            }
+            end = next;
+        }
+        if end > start {
+            let part = &text[start..end];
+            lines.last_mut().unwrap().push((x, (part, face, color)));
+            x += face.width(part) as i32;
+        }
+    }
+    lines
 }
 
 impl<'a> Pen<'a> {
-    pub fn new(s: Option<&'a mut Surface>, x: i32, y: i32, w: u32) -> Self {
+    pub fn new(on: Option<(&'a mut Surface, &'a DeviceTheme)>, x: i32, w: u32) -> Self {
         Self {
-            s,
+            paper: on.map(|(s, theme)| Paper {
+                s,
+                kit: theme.kit(crate::controls::Place::Auth, CANVAS),
+                tones: &theme.tones,
+            }),
             x,
-            y,
+            y: 0,
+            rest: 0,
             w,
+            window: w,
             hits: Vec::new(),
             said: None,
             last: String::new(),
             focus: None,
             hover: None,
             press: None,
+            keyed: false,
+            busy: false,
         }
     }
-    fn paint(&mut self) -> Option<&mut Surface> {
-        self.s.as_deref_mut()
+    /// Whether `id` waits while a request runs.
+    fn waits(&self, id: Id) -> bool {
+        self.busy && !id.leaves()
     }
     fn hit(&mut self, id: Id, rect: Rect, label: &str) {
         self.hits.push(Hit {
@@ -98,7 +268,7 @@ impl<'a> Pen<'a> {
     }
     /// The words drawn from `top` down to where the pen is now.
     pub fn say(&mut self, top: i32, kind: Kind, words: &str) {
-        let rect = Rect::new(self.x, top, self.w, (self.y - top).max(0) as u32);
+        let rect = Rect::new(self.x, px(top), self.w, tall(top, (self.y - top).max(0)));
         let after = self.hits.len();
         if let Some(said) = &mut self.said
             && !words.is_empty()
@@ -111,732 +281,1009 @@ impl<'a> Pen<'a> {
             });
         }
     }
-    fn state(&self, id: Id) -> (bool, bool, bool) {
-        let hover = self.hover == Some(id);
-        (
-            self.focus == Some(id),
-            hover,
-            hover && self.press == Some(id),
-        )
-    }
-    fn ring(&mut self, r: Rect, radius: u32) {
-        if let Some(s) = self.paint() {
-            s.border(
-                Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6),
-                radius + 3,
-                2,
-                LINK,
-            );
+    fn state(&self, id: Id, off: bool) -> State {
+        let hot = self.hover == Some(id) && !off;
+        State {
+            hot,
+            down: hot && self.press == Some(id),
+            focus: self.focus == Some(id) && self.keyed && !off,
+            off,
         }
     }
+    /// `n` px of nothing: the gap of the column or of the form.
     pub fn space(&mut self, n: i32) {
-        self.y += n;
+        self.y += 100 * n;
+    }
+    /// A box as wide as the column, `height` px tall, and down past it.
+    fn block(&mut self, height: i32) -> Rect {
+        let r = Rect::new(self.x, px(self.y), self.w, height as u32);
+        self.rest = self.y - 100 * r.y;
+        self.y += 100 * height;
+        r
     }
 
-    /// The mark and the name, 32 px tall, with an optional control at the end.
+    /// The mark and the name.
     pub fn lockup(&mut self) {
-        let (x, y) = (self.x, self.y);
-        if let Some(s) = self.paint() {
-            icons::draw(s, "brand", x, y, 32, INK);
-            draw(s, x + 39, y + 5, "Stellarr", 19, INK);
-        }
-        self.y += 32;
-    }
-
-    pub fn picture(&mut self, name: &str, r: Rect) {
-        if let Some(s) = self.paint() {
-            art(s, name, r)
+        let r = self.block(32);
+        if let Some(p) = &mut self.paper {
+            icons::draw(p.s, "brand", r.x, r.y, 32, INK);
+            let y = LineBox::centred_in(19, 1900, r.y, 32);
+            let face = Face::new(19, 600).tracking(-10);
+            face.draw(p.s, r.x + 39, y, "Stellarr", INK);
         }
     }
 
-    /// A 104 px sticker with the web trims: up 6, left 10, eight off the bottom.
+    /// The 104 px sticker, less what is empty in it: 6 above, 10 below and
+    /// 8 on the left.
     pub fn sticker(&mut self, name: &str) {
-        let r = Rect::new(self.x - 10, self.y - 6, 104, 104);
-        self.picture(name, r);
-        self.y += 90;
-    }
-
-    pub fn text(&mut self, value: &str, size: u32, color: Color, line: i32) {
-        let top = self.y;
-        self.lines(value, size, color, line);
-        self.say(top, Kind::Copy, value);
-    }
-    fn lines(&mut self, value: &str, size: u32, color: Color, line: i32) {
-        let lines: Vec<&str> = wrap(value, size, self.w).collect();
-        let (x, y) = (self.x, self.y);
-        let lead = centred_in(size, 100 * line as u32, line as u32);
-        if let Some(s) = self.paint() {
-            for (i, l) in lines.iter().enumerate() {
-                draw(s, x, y + lead + i as i32 * line, l, size, color);
-            }
+        let r = Rect::new(self.x - 8, px(self.y) - 6, 104, 104);
+        if let Some(p) = &mut self.paper {
+            rise(p.s, name, r);
         }
-        self.y += line * lines.len() as i32;
+        self.y += 8800;
     }
 
-    pub fn heading(&mut self, value: &str) {
-        let size = if self.w <= 380 { 25 } else { 28 };
+    /// Lines already broken, each `line` tall.
+    fn lines(&mut self, lines: &[&str], face: Face, color: Color, line: i32) {
+        for text in lines {
+            if let Some(p) = &mut self.paper {
+                face.draw(p.s, self.x, text_y(face.size(), self.y, line), text, color);
+            }
+            self.y += line;
+        }
+    }
+    fn paragraph(&mut self, text: &str, face: Face, (color, line): (Color, i32), kind: Kind) {
         let top = self.y;
-        self.lines(value, size, INK, size as i32 + 6);
-        self.say(top, Kind::Heading, value);
+        let lines: Vec<&str> = face.wrap(text, self.w).collect();
+        self.lines(&lines, face, color, line);
+        self.say(top, kind, text);
+    }
+
+    pub fn heading(&mut self, text: &str) {
+        let (size, line) = if self.window <= 420 {
+            (25, 2950)
+        } else {
+            (28, 3304)
+        };
+        let (face, top) = (Face::new(size, 600).tracking(-15), self.y);
+        self.lines(&balance(face, text, self.w), face, INK, line);
+        self.say(top, Kind::Heading, text);
+    }
+    pub fn description(&mut self, text: &str) {
+        let (face, top) = (Face::new(15, 400), self.y);
+        self.lines(&pretty(face, text, self.w), face, BODY, 2325);
+        self.say(top, Kind::Copy, text);
+    }
+    /// A paragraph of the foot.
+    pub fn said(&mut self, text: &str) {
+        self.paragraph(text, Face::new(14, 400), (BODY, 2100), Kind::Copy);
+    }
+    /// What the page waits for.
+    pub fn checking(&mut self, text: &str) {
+        self.paragraph(text, Face::new(14, 400), (BODY, body(14)), Kind::Status);
+    }
+    pub fn note(&mut self, text: &str) {
+        self.paragraph(text, Face::new(13, 400), (BODY, 2015), Kind::Copy);
+    }
+    pub fn hint(&mut self, text: &str) {
+        self.paragraph(text, Face::new(12, 400), (DIM, 1740), Kind::Copy);
+    }
+    /// A hint about what has just been done.
+    pub fn done(&mut self, text: &str) {
+        self.paragraph(text, Face::new(12, 400), (DIM, 1740), Kind::Status);
+    }
+    /// A sentence of a hint, ending in a link.
+    pub fn hint_link(&mut self, text: &str, id: Id, link: &str) {
+        let (face, strong) = (Face::new(12, 400), Face::new(12, 500));
+        let text = format!("{text} ");
+        let top = self.y;
+        self.say(top, Kind::Copy, text.trim_end());
+        for line in flow(&[(&text, face, DIM), (link, strong, INK)], self.w) {
+            for (x, (part, face, color)) in line {
+                if color == INK {
+                    let mut at = Rect::new(self.x + x, px(self.y), 0, 17);
+                    at.width = face.width(part.trim_end());
+                    self.underlined(id, at, part.trim_end(), link, face, (INK, 1740));
+                } else if let Some(p) = &mut self.paper {
+                    let y = text_y(12, self.y, 1740);
+                    face.draw(p.s, self.x + x, y, part, color);
+                }
+            }
+            self.y += 1740;
+        }
+    }
+    /// A positive line, such as what to do in the browser.
+    pub fn notice(&mut self, text: &str) {
+        self.paragraph(text, Face::new(14, 400), (MINT, 2100), Kind::Status);
+    }
+    /// The head of a list, `.miniHead`.
+    pub fn head(&mut self, text: &str) {
+        self.paragraph(text, Face::new(13, 600), (DIM, body(13)), Kind::Heading);
     }
 
     /// The label line of a field and, at its end, a small link that Tab
     /// reaches before the box, as on the web.
     pub fn label(&mut self, label: &str, note: Option<&str>, action: Option<(Id, &str)>) {
-        let (x, y, w) = (self.x, self.y, self.w);
         label.clone_into(&mut self.last);
-        if let Some(s) = self.paint() {
-            draw(s, x, y, label, 13, BODY);
+        let line = body(13);
+        if let Some(p) = &mut self.paper {
+            let (face, y) = (Face::new(13, 500), text_y(13, self.y, line));
+            face.draw(p.s, self.x, y, label, BODY);
             if let Some(note) = note {
-                draw(s, x + width(label, 13) as i32 + 4, y, note, 13, FAINT);
+                let x = self.x + face.width(&format!("{label} ")) as i32;
+                Face::new(13, 400).draw(p.s, x, y, note, DIM);
             }
         }
         if let Some((id, text)) = action {
-            let tw = width(text, 13);
-            self.link(id, x + w as i32 - tw as i32, y, text, true);
+            let face = Face::new(13, 500);
+            let tw = face.width(text);
+            let x = self.x + self.w as i32 - tw as i32;
+            let r = Rect::new(x, px(self.y), tw, tall(self.y, line));
+            self.underlined(id, r, text, text, face, (BODY, line));
         }
-        self.y += 17 + 7;
+        self.y += line + 700;
     }
-
-    pub fn input(&mut self, f: Input) -> Rect {
-        let r = Rect::new(self.x, self.y, self.w, CONTROL);
+    pub fn input(&mut self, f: Input) {
+        let r = self.block(CONTROL);
+        self.input_in(r, f);
+    }
+    /// A field in a box of its own, such as one with a button beside it.
+    fn input_in(&mut self, r: Rect, f: Input) {
         let label = std::mem::take(&mut self.last);
         self.hit(f.id, r, &label);
-        let (focus, hover, _) = self.state(f.id);
-        let text = inner(r, f.lead, f.toggle);
-        if let Some(s) = self.paint() {
-            if focus {
-                s.rounded(
-                    Rect::new(r.x - 3, r.y - 3, r.width + 6, r.height + 6),
-                    13,
-                    HALO,
-                );
+        let off = self.busy;
+        let mut state = self.state(f.id, off);
+        state.focus = self.focus == Some(f.id) && !off;
+        let toggle = f.toggle.map(|label| {
+            let wide = toggle_width(label);
+            let t = Rect::new(r.x + r.width as i32 - wide, r.y, wide as u32, r.height);
+            self.hit(Id::Show, t, f.reveal);
+            (label, t, self.state(Id::Show, off))
+        });
+        let rest = self.rest;
+        let Some(p) = &mut self.paper else { return };
+        let (kit, mut text) = (&p.kit, f.inner(r));
+        // Text half a pixel off the box's middle is rounded together with
+        // the box, not after it.
+        let size = f.script.size();
+        if rest < 0 && in_input(size, r.height) == in_input(size, r.height + 1) {
+            text.y -= 1;
+        }
+        let waits = Pose::faded(if off { WAITS } else { 1. });
+        p.s.group(waits, r, |s| {
+            kit.field(s, r, Well::Auth, state, f.invalid);
+            match f.lead {
+                Lead::None => {}
+                Lead::At => {
+                    let y = r.y + in_input(15, r.height);
+                    Script::Mono(15).draw(s, r.x + 13, y, "@", DIM)
+                }
+                Lead::Icon(name) => {
+                    let y = r.y + (r.height as i32 - 18) / 2;
+                    icons::draw(s, name, r.x + 13, y, 18, DIM)
+                }
             }
-            s.rounded(r, 10, FIELD);
-            let (line, color) = if f.invalid {
-                (2, DANGER)
-            } else if focus {
-                (2, BRAND)
-            } else if hover {
-                (1, STRONG)
-            } else {
-                (1, LINE)
-            };
-            s.border(r, 10, line, color);
-            if let Some(lead) = f.lead {
-                draw(s, r.x + 14, text.y, lead, 15, DIM);
-            }
-            let offset = f.caret.map_or(0, |c| shift(f.value, c, text.width));
+            let x = text.x - f.shift(text.width);
             s.with_clip(text, |s| {
                 if f.value.is_empty() {
-                    draw(s, text.x, text.y, f.placeholder, 15, FAINT);
+                    let ink = kit.faint(DIM, 204);
+                    f.script.draw(s, text.x, text.y, f.placeholder, ink);
                 }
-                draw(s, text.x - offset, text.y, f.value, 15, INK);
-                if let Some(c) = f.caret {
-                    let at = text.x - offset + caret_x(f.value, 15, c.min(f.value.len())) as i32;
-                    s.fill(Rect::new(at, text.y, 1, text.height), INK);
+                f.script.draw(s, x, text.y, f.value, INK);
+                if let Some(at) = f.caret {
+                    caret(
+                        s,
+                        x + f.script.caret_x(f.value, at) as i32,
+                        text,
+                        (f.value, at),
+                    );
                 }
             });
-        }
-        if let Some(label) = f.toggle {
-            let tw = width(label, 13);
-            let t = Rect::new(
-                r.x + r.width as i32 - tw as i32 - 28,
-                r.y + 6,
-                tw + 20,
-                CONTROL - 12,
-            );
-            self.hit(Id::Show, t, f.reveal);
-            let (focus, hover, _) = self.state(Id::Show);
-            if let Some(s) = self.paint() {
-                if hover {
-                    s.rounded(t, 7, OVER);
+            if let Some((label, t, state)) = toggle {
+                let line = body(13);
+                let y = LineBox::below(13, line as u32, t.y, rest + 50 * CONTROL - line / 2);
+                TOGGLE.draw(s, t.x + 12, y, label, if state.hot { INK } else { BODY });
+                if state.focus {
+                    kit.accent_ring(s, t, 10);
                 }
-                draw(
-                    s,
-                    t.x + 10,
-                    t.y + centred(13, t.height),
-                    label,
-                    13,
-                    if hover { INK } else { BODY },
-                );
             }
-            if focus {
-                self.ring(t, 7);
-            }
-        }
-        self.y += CONTROL as i32;
-        r
+        });
     }
-
-    pub fn hint(&mut self, value: &str, color: Color) {
-        self.y += 6;
-        let top = self.y;
-        self.lines(value, 12, color, 17);
-        let kind = if color == DANGER {
-            Kind::Alert
-        } else {
-            Kind::Copy
-        };
-        self.say(top, kind, value);
+    /// A field with its button at the end of the same line.
+    pub fn joined(&mut self, f: Input, id: Id, label: &str) {
+        let r = self.block(CONTROL);
+        let b = Button::new(Look::Plain, label);
+        let wide = crate::controls::Place::Auth.width(&b).min(r.width / 2);
+        let field = Rect::new(r.x, r.y, r.width - wide - 8, r.height);
+        self.input_in(field, f);
+        let at = Rect::new(field.x + field.width as i32 + 8, r.y, wide, r.height);
+        self.button_at(id, at, &b, self.busy);
     }
 
     /// The danger box of a form, with the warning icon before the text.
-    pub fn error(&mut self, value: &str) {
-        let room = self.w.saturating_sub(52);
-        let lines: Vec<&str> = wrap(value, 14, room).collect();
-        let r = Rect::new(self.x, self.y, self.w, 20 + 20 * lines.len() as u32);
-        if let Some(s) = self.paint() {
-            s.rounded(r, 10, DANGER_SOFT);
-            icons::draw(s, "warning", r.x + 12, r.y + 11, 18, DANGER);
-            for (i, l) in lines.iter().enumerate() {
-                draw(s, r.x + 40, r.y + 11 + 20 * i as i32, l, 14, INK);
+    pub fn error(&mut self, text: &str) {
+        let face = Face::new(14, 400);
+        let room = self.w.saturating_sub(24 + 28);
+        let lines: Vec<&str> = face.wrap(text, room).collect();
+        let high = 2000 + 2030 * lines.len() as i32;
+        if let Some(p) = &mut self.paper {
+            let r = Rect::new(self.x, px(self.y), self.w, tall(self.y, high));
+            p.s.rounded(r, 10, p.tones.danger_soft);
+            let (y, red) = (px(self.y + 1100), p.tones.danger_line);
+            icons::draw(p.s, "warning", r.x + 12, y, 18, red);
+            for (i, line) in lines.iter().enumerate() {
+                let y = text_y(14, self.y + 1000 + 2030 * i as i32, 2030);
+                face.draw(p.s, r.x + 40, y, line, INK);
             }
         }
-        self.y += r.height as i32;
-        self.say(r.y, Kind::Alert, value);
-    }
-
-    /// A positive line, such as "Code sent".
-    pub fn notice(&mut self, value: &str) {
         let top = self.y;
-        self.lines(value, 14, MINT, 21);
-        self.say(top, Kind::Status, value);
+        self.y += high;
+        self.say(top, Kind::Alert, text);
     }
 
-    pub fn button(&mut self, id: Id, label: &str, primary: bool, icon: Option<&str>) {
-        let r = Rect::new(self.x, self.y, self.w, CONTROL);
-        self.button_at(id, r, label, primary, icon);
-        self.y += CONTROL as i32 + 3;
+    pub fn button(&mut self, id: Id, label: &str, look: Look, icon: Option<&str>) {
+        self.button_off(id, label, look, icon, self.busy);
     }
-
-    /// A pending primary action: same box, no hit, label in its waiting form.
-    pub fn waiting(&mut self, label: &str) {
-        let r = Rect::new(self.x, self.y, self.w, CONTROL);
-        if let Some(s) = self.paint() {
-            s.rounded(Rect { y: r.y + 3, ..r }, 10, NEUTRAL_EDGE);
-            s.rounded(r, 10, EDGE);
-            let tw = author_width(label) as i32;
-            let y = r.y + centred(15, r.height);
-            draw_author(s, r.x + (r.width as i32 - tw) / 2, y, label, BODY);
+    /// A button that cannot be pressed yet for a reason of its own.
+    pub fn button_off(&mut self, id: Id, label: &str, look: Look, icon: Option<&str>, off: bool) {
+        let r = self.block(CONTROL);
+        let b = Button::new(look, label);
+        let b = icon.map_or(b, |name| b.icon(name, 20));
+        self.button_at(id, r, &b, off);
+        // One that waits, or that says what is being sent, takes no press.
+        if off && (!self.busy || id == Id::Submit) {
+            let kind = if self.busy { Kind::Status } else { Kind::Copy };
+            self.say(self.y - 100 * CONTROL, kind, label);
         }
-        self.y += CONTROL as i32 + 3;
-        self.say(r.y, Kind::Status, label);
     }
-
-    pub fn button_at(&mut self, id: Id, r: Rect, label: &str, primary: bool, icon: Option<&str>) {
-        self.hit(id, r, label);
-        let (focus, hover, active) = self.state(id);
-        let y = r.y + if active { 3 } else { 0 };
-        let middle = (r.height as i32 - 20) / 2;
-        if let Some(s) = self.paint() {
-            let edge = if primary { EDGE } else { NEUTRAL_EDGE };
-            s.rounded(Rect { y: r.y + 3, ..r }, 10, edge);
-            let fill = match (primary, hover, active) {
-                (true, _, true) => edge,
-                (true, true, _) => HOVER,
-                (true, _, _) => BRAND,
-                (_, true, _) => OVER,
-                _ => PANEL,
-            };
-            let b = Rect { y, ..r };
-            s.rounded(b, 10, fill);
-            if !primary {
-                s.border(b, 10, 1, LINE);
-            }
-            let tw = if primary {
-                author_width(label)
-            } else {
-                width(label, 15)
-            } as i32;
-            let iw = icon.map_or(0, |_| 29);
-            let left = r.x + (r.width as i32 - tw - iw) / 2;
-            if let Some(icon) = icon {
-                let ink = if primary { ON_BRAND } else { INK };
-                icons::draw(s, icon, left, y + middle, 20, ink);
-            }
-            s.with_clip(b, |s| {
-                let y = y + centred(15, r.height);
-                if primary {
-                    draw_author(s, left + iw, y, label, ON_BRAND)
-                } else {
-                    draw(s, left + iw, y, label, 15, INK)
-                }
-            });
+    fn button_at(&mut self, id: Id, r: Rect, b: &Button, off: bool) {
+        if !off || self.busy {
+            self.hit(id, r, b.label);
         }
-        if focus {
-            self.ring(Rect { y, ..r }, 10);
+        let state = self.state(id, off);
+        if let Some(p) = &mut self.paper {
+            p.kit.button(p.s, r, b, state);
+        }
+    }
+    /// Two buttons that share a line.
+    pub fn halves(&mut self, items: [(Id, &str); 2]) {
+        let r = self.block(CONTROL);
+        let half = (r.width - 8) / 2;
+        for (i, (id, label)) in items.into_iter().enumerate() {
+            let x = r.x + i as i32 * (r.width - half) as i32;
+            let b = Button::new(Look::Plain, label);
+            self.button_at(id, Rect::new(x, r.y, half, r.height), &b, self.busy);
         }
     }
 
     pub fn divider(&mut self, label: &str) {
-        let (x, y, w) = (self.x, self.y, self.w as i32);
-        let tw = width(label, 12) as i32;
-        if let Some(s) = self.paint() {
+        let (face, line) = (Face::new(12, 400), body(12));
+        let (x, w, tw) = (self.x, self.w as i32, face.width(label) as i32);
+        if let Some(p) = &mut self.paper {
             let side = ((w - tw) / 2 - 12).max(0) as u32;
-            s.fill(Rect::new(x, y + 8, side, 1), LINE);
-            s.fill(Rect::new(x + w - side as i32, y + 8, side, 1), LINE);
-            draw(s, x + (w - tw) / 2, y + 1, label, 12, FAINT);
+            let y = px(self.y + (line - 100) / 2);
+            p.s.fill(Rect::new(x, y, side, 1), LINE);
+            p.s.fill(Rect::new(x + w - side as i32, y, side, 1), LINE);
+            let y = text_y(12, self.y, line);
+            face.draw(p.s, x + (w - tw) / 2, y, label, DIM);
         }
-        self.y += 16;
+        self.y += line;
     }
 
     /// Two columns of secondary buttons; an odd last one spans both. Each is
     /// `(id, label, read out as, icon)`.
     pub fn alternatives(&mut self, items: &[(Id, &str, &str, &str)]) {
-        let half = (self.w.saturating_sub(10)) / 2;
+        let half = self.w.saturating_sub(10) / 2;
         for (i, &(id, label, spoken, icon)) in items.iter().enumerate() {
             let last = i + 1 == items.len() && i % 2 == 0;
             let r = Rect::new(
                 self.x + if i % 2 == 1 { half as i32 + 10 } else { 0 },
-                self.y,
+                px(self.y),
                 if last { self.w } else { half },
-                CONTROL,
+                CONTROL as u32,
             );
-            self.button_at(id, r, label, false, Some(icon));
+            let b = Button::new(Look::Plain, label).icon(icon, 20);
+            self.button_at(id, r, &b, self.busy);
             if let Some(hit) = self.hits.last_mut() {
                 spoken.clone_into(&mut hit.label);
             }
             if i % 2 == 1 || last {
-                self.y += CONTROL as i32 + 10;
+                self.space(CONTROL + if i + 1 < items.len() { 10 } else { 0 });
             }
         }
-        self.y -= 7;
     }
 
-    /// An underlined link at a given place. Returns its width.
-    pub fn link(&mut self, id: Id, x: i32, y: i32, label: &str, small: bool) -> u32 {
-        let size = if small { 13 } else { 14 };
-        let tw = width(label, size);
-        let r = Rect::new(x, y, tw, size + 4);
-        self.hit(id, r, label);
-        let (focus, hover, _) = self.state(id);
-        if let Some(s) = self.paint() {
-            let color = if small && !hover { BODY } else { INK };
-            draw(s, x, y, label, size, color);
-            s.fill(
-                Rect::new(x, y + size as i32 + 3, tw, 1),
-                if hover { color } else { STRONG },
-            );
+    /// `.link` in `r`, whose text stands on a line box `line` tall.
+    fn underlined(
+        &mut self,
+        id: Id,
+        r: Rect,
+        text: &str,
+        spoken: &str,
+        face: Face,
+        (ink, line): (Color, i32),
+    ) {
+        self.hit(id, r, spoken);
+        let state = self.state(id, self.waits(id));
+        if let Some(p) = &mut self.paper {
+            let y = LineBox::below(face.size(), line as u32, r.y, 0);
+            face.draw(p.s, r.x, y, text, ink);
+            let y = y.top(face.size(), p.s.scale());
+            let under = Rect::new(r.x, y + face.size() as i32 + 3, r.width, 1);
+            let color = if state.hot { ink } else { p.tones.line_strong };
+            p.s.fill(under, color);
+            if state.focus {
+                p.kit.accent_ring(p.s, r, 6);
+            }
         }
-        if focus {
-            self.ring(r, 4);
-        }
-        tw
     }
-
-    /// A paragraph followed by a link on its own line, as in the web foot.
-    pub fn line_link(&mut self, id: Id, label: &str) {
-        let (x, y) = (self.x, self.y);
-        self.link(id, x, y + 1, label, false);
-        self.y += 22;
+    fn link_in(&mut self, id: Id, label: &str, size: u32, ink: Color, line: i32) {
+        let face = Face::new(size, 500);
+        let high = tall(self.y, line);
+        let r = Rect::new(self.x, px(self.y), face.width(label), high);
+        self.underlined(id, r, label, label, face, (ink, line));
+        self.y += line;
+    }
+    /// A link on a line of its own.
+    pub fn link(&mut self, id: Id, label: &str) {
+        self.link_in(id, label, 15, INK, body(15));
+    }
+    /// One in the foot, among its smaller text.
+    pub fn foot_link(&mut self, id: Id, label: &str) {
+        self.link_in(id, label, 14, INK, 2100);
+    }
+    /// `.link.small` on a line of its own.
+    pub fn small_link(&mut self, id: Id, label: &str) {
+        // The text is 13 px on the line of the 15 px block around it.
+        self.link_in(id, label, 13, BODY, body(15));
     }
 
     /// The rule above a page's foot.
     pub fn foot(&mut self) {
-        let (x, y, w) = (self.x, self.y, self.w);
-        if let Some(s) = self.paint() {
-            s.fill(Rect::new(x, y, w, 1), LINE);
+        if let Some(p) = &mut self.paper {
+            p.s.fill(Rect::new(self.x, px(self.y), self.w, 1), LINE);
         }
-        self.y += 18;
+        self.space(19);
     }
 
-    /// A tile with a letter or face, a name, a detail line and an end part.
-    /// The detail is runs of text, each after an optional icon.
-    pub fn chip(&mut self, tile: Tile, name: &str, detail: &[(&str, &str)], end: Option<End>) {
-        let r = Rect::new(self.x, self.y, self.w, 52);
-        let room = match end {
-            Some(End::Link(_, t)) => width(t, 13) as i32 + 14,
-            Some(End::Tag(t)) => width(t, 12) as i32 + 30,
-            None => 0,
+    /// An account or a server in one line, `.chip`: its face or tile, a name
+    /// and what goes under it, and an action or a tag at the end.
+    pub fn chip(&mut self, chip: Chip) {
+        let (side, above) = if chip.preview { (12, 10) } else { (8, 8) };
+        let end_w = match &chip.end {
+            Some(End::Tag(label)) => Face::new(12, 400).width(label) as i32,
+            Some(End::Mini(_, label)) => Face::new(13, 400).width(label) as i32 + 20,
+            None => -10,
         };
-        if let Some(s) = self.paint() {
-            s.rounded(r, 12, PANEL);
-            s.border(r, 12, 1, LINE);
-            let face = Rect::new(r.x + 9, r.y + 9, 34, 34);
-            let (letter, radius, fill, ink) = match tile {
-                Tile::Letter(letter, fill, ink) => (letter, 10, fill, ink),
-                Tile::Face(letter, fill) => (letter, 17, fill, ON_BRAND),
+        let tile = chip.tile.side();
+        let left = self.x + side + tile + 10;
+        let room = (self.x + self.w as i32 - side - end_w - 10 - left).max(1) as u32;
+        let under = chip.under.lines(room);
+        let rows = under.len() as i32;
+        let words = 1820 + 200 + chip.under.line() * rows + 400 * (rows - 1).max(0);
+        let inner = words.max(100 * tile);
+        let high = inner + 200 * above;
+        let from = self.y;
+        let r = Rect::new(self.x, px(from), self.w, tall(from, high));
+        let middle = |part: i32| from + 100 * above + (inner - part) / 2;
+        let (name_top, tile_top) = (middle(words), px(middle(100 * tile)));
+        if let Some(p) = &mut self.paper {
+            p.s.rounded(r, 14, PANEL);
+            p.s.border(r, 14, 1, p.tones.line_subtle);
+            chip.tile.paint(p.s, &p.kit, p.tones, r.x + side, tile_top);
+            let (face, ink) = if chip.stand_in {
+                (Face::new(14, 500), DIM)
+            } else {
+                (Face::new(14, 600), INK)
             };
-            s.rounded(face, radius, fill);
-            let tw = width(letter, 16) as i32;
-            draw(
-                s,
-                face.x + (34 - tw) / 2,
-                face.y + centred(16, 34),
-                letter,
-                16,
-                ink,
-            );
-            let text = Rect::new(
-                r.x + 53,
-                r.y,
-                (r.width as i32 - 63 - room).max(1) as u32,
-                52,
-            );
-            s.with_clip(text, |s| {
-                // On the baseline of the web's 14 px name.
-                draw_author(s, text.x, r.y + 6, name, INK);
-                let mut x = text.x;
-                for &(icon, run) in detail {
-                    if !icon.is_empty() {
-                        icons::draw(s, icon, x, r.y + 28, 14, FAINT);
-                        x += 18;
-                    }
-                    draw(s, x, r.y + 28, run, 13, FAINT);
-                    x += width(run, 13) as i32 + 12;
-                }
-            });
-            if let Some(End::Tag(tag)) = end {
-                let tw = width(tag, 12);
-                let t = Rect::new(r.x + r.width as i32 - tw as i32 - 30, r.y + 15, tw + 16, 22);
-                s.rounded(t, 11, OVER);
-                draw(s, t.x + 8, t.y + centred(12, 22), tag, 12, BODY);
+            let name = crate::shell::ellipsize_face(chip.name, face, room);
+            face.draw(p.s, left, text_y(14, name_top, 1820), &name, ink);
+            for (n, line) in under.iter().enumerate() {
+                let top = name_top + 2020 + 2090 * n as i32;
+                chip.under.paint(p.s, line, left, top, room);
+            }
+            if let Some(End::Tag(tag)) = chip.end {
+                let y = text_y(12, middle(body(12)), body(12));
+                let x = r.x + r.width as i32 - side - end_w;
+                Face::new(12, 400).draw(p.s, x, y, tag, DIM);
             }
         }
-        self.y += 52;
+        self.y += high;
         if self.said.is_some() {
-            let tag = match end {
-                Some(End::Tag(tag)) => tag,
-                _ => "",
-            };
-            let runs = detail.iter().map(|(_, run)| *run);
-            let words: Vec<&str> = std::iter::once(name)
-                .chain(runs)
-                .chain([tag])
-                .filter(|run| !run.is_empty())
-                .collect();
-            self.say(r.y, Kind::Copy, &words.join(", "));
+            let mut words = vec![chip.name];
+            match &chip.under {
+                Under::Login(text) => words.push(text),
+                Under::Channels(names) => words.extend(names.iter().map(|(_, name)| *name)),
+            }
+            if let Some(End::Tag(tag)) = chip.end {
+                words.push(tag);
+            }
+            words.retain(|word| !word.is_empty());
+            self.say(from, Kind::Copy, &words.join(", "));
         }
-        if let Some(End::Link(id, label)) = end {
-            let tw = width(label, 13) as i32;
-            let y = r.y + centred(13, r.height);
-            self.link(id, r.x + r.width as i32 - tw - 12, y, label, true);
+        let x = self.x + self.w as i32 - side - end_w;
+        match chip.end {
+            Some(End::Mini(id, label)) => {
+                let top = middle(1000 + body(13));
+                let at = Rect::new(x, px(top), end_w as u32, tall(top, 1000 + body(13)));
+                if !self.busy {
+                    self.hit(id, at, label);
+                }
+                let state = self.state(id, self.busy);
+                if let Some(p) = &mut self.paper {
+                    p.s.rounded(at, 6, FIELD);
+                    let ink = if state.hot { INK } else { BODY };
+                    let y = text_y(13, top + 500, body(13));
+                    Face::new(13, 400).draw(p.s, x + 10, y, label, ink);
+                    if state.focus {
+                        p.kit.accent_ring(p.s, at, 6);
+                    }
+                }
+            }
+            Some(End::Tag(_)) | None => {}
         }
     }
 
-    /// Where a three-step flow stands: the mark's bars lit up to the step,
-    /// then "Step 2 of 3 · Server".
-    pub fn steps(&mut self, lit: usize, label: &str, name: &str) {
-        let (x, y) = (self.x, self.y);
-        if let Some(s) = self.paint() {
-            for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
-                let on = i < lit;
-                s.rounded(
-                    Rect::new(x + 8 * i as i32, y + 18 - height as i32, 5, height),
-                    2,
-                    if on { BRAND } else { LINE },
+    /// Runs beside the mark's three bars, lit up to `lit`, in a row at least
+    /// `least` tall. `what` names the bars, which light up in turn.
+    fn marked(&mut self, what: &str, lit: usize, runs: &[Run], line: i32, least: i32) {
+        let lines = flow(runs, self.w.saturating_sub(31));
+        let text = line * lines.len() as i32;
+        let high = text.max(least);
+        let bars = px(self.y + (high - 1600) / 2);
+        let top = self.y + (high - text) / 2;
+        if let Some(p) = &mut self.paper {
+            for (i, height) in [9, 16, 12].into_iter().enumerate() {
+                let at = Rect::new(
+                    self.x + 8 * i as i32,
+                    bars + (16 - height) / 2,
+                    5,
+                    height as u32,
                 );
+                let color = if i < lit { BRAND } else { LINE };
+                let color = p.s.ease("auth bar", (what, i), color, SLOW);
+                p.s.rounded(at, 3, color);
             }
-            let at = x + 31;
-            draw(s, at, y + 2, label, 13, BODY);
-            let after = at + width(label, 13) as i32;
-            draw(s, after, y + 2, &format!(" · {name}"), 13, FAINT);
+            for (i, parts) in lines.iter().enumerate() {
+                let y = text_y(runs[0].1.size(), top + line * i as i32, line);
+                for &(x, (part, face, color)) in parts {
+                    face.draw(p.s, self.x + 31 + x, y, part, color);
+                }
+            }
         }
-        self.y += 20;
-        self.say(y, Kind::Copy, &format!("{label} · {name}"));
+        self.y += high;
+    }
+    /// Where a three-step flow stands: "Step 2 of 3 · Server".
+    pub fn steps(&mut self, lit: usize, label: &str, name: &str) {
+        let name = format!(" · {name}");
+        let runs = [
+            (label, Face::new(13, 500), BODY),
+            (name.as_str(), Face::new(13, 400), DIM),
+        ];
+        let top = self.y;
+        self.marked("steps", lit, &runs, body(13), 1600);
+        self.say(top, Kind::Copy, &format!("{label}{name}"));
+    }
+    /// What the password is worth: the bars lit by score, the verdict and
+    /// what would better it.
+    pub fn meter(&mut self, score: u8, verdict: &str, detail: &str) {
+        let more = if verdict.is_empty() || detail.is_empty() {
+            detail.to_owned()
+        } else {
+            format!(" · {detail}")
+        };
+        let plain = (more.as_str(), Face::new(12, 400), DIM);
+        let runs = [(verdict, Face::new(12, 500), INK), plain];
+        let runs = if verdict.is_empty() {
+            &runs[1..]
+        } else {
+            &runs[..]
+        };
+        let top = self.y;
+        self.marked("meter", score.into(), runs, 1680, 1800);
+        self.say(top, Kind::Status, &format!("{verdict}{more}"));
     }
 
-    /// The invite's heading part: the server's 60 px tile, then who asks.
-    pub fn invite(&mut self, mark: &str, face: (&str, Color), from: &str) {
-        let (x, y) = (self.x, self.y);
-        let lines: Vec<&str> = wrap(from, 14, self.w.saturating_sub(28)).collect();
-        if let Some(s) = self.paint() {
-            let tile = Rect::new(x, y, 60, 60);
-            s.rounded(tile, 19, SOFT);
-            let tw = width(mark, 20) as i32;
-            draw(s, x + (60 - tw) / 2, y + centred(20, 60), mark, 20, LILAC);
-            let f = Rect::new(x, y + 72, 20, 20);
-            s.rounded(f, 10, face.1);
-            let fw = width(face.0, 12) as i32;
-            draw(
-                s,
-                f.x + (20 - fw) / 2,
-                f.y + centred(12, 20),
-                face.0,
-                12,
-                ON_BRAND,
-            );
-            for (i, l) in lines.iter().enumerate() {
-                draw(s, x + 28, y + 73 + 21 * i as i32, l, 14, BODY);
+    /// The invite's heading part: the server's tile, then who asks.
+    pub fn invite(&mut self, server: &Tile, inviter: &Tile, from: &str) {
+        let (x, face) = (self.x, Face::new(14, 400));
+        let lines: Vec<&str> = face.wrap(from, self.w.saturating_sub(30)).collect();
+        let line = body(14);
+        let high = (line * lines.len() as i32).max(2200);
+        let row = self.y + 7200;
+        if let Some(p) = &mut self.paper {
+            server.paint(p.s, &p.kit, p.tones, x, px(self.y));
+            inviter.paint(p.s, &p.kit, p.tones, x, px(row + (high - 2200) / 2));
+            for (i, text) in lines.iter().enumerate() {
+                let y = text_y(14, row + line * i as i32, line);
+                face.draw(p.s, x + 30, y, text, BODY);
             }
         }
-        self.y += 72 + 21 * lines.len().max(1) as i32;
-        self.say(y, Kind::Copy, from);
+        let top = self.y;
+        self.y = row + high;
+        self.say(top, Kind::Copy, from);
     }
 
     /// Short facts in one wrapping line, each after its icon.
     pub fn facts(&mut self, items: &[(&str, &str)]) {
-        let (mut x, mut y) = (self.x, self.y);
+        let (face, line) = (Face::new(13, 400), body(13));
+        let mut x = self.x;
         for &(icon, text) in items {
-            let w = 21 + width(text, 13) as i32;
+            let w = 21 + face.width(text) as i32;
             if x > self.x && x + w > self.x + self.w as i32 {
                 x = self.x;
-                y += 24;
+                self.y += line + 600;
             }
-            if let Some(s) = self.paint() {
-                icons::draw(s, icon, x, y + 1, 15, FAINT);
-                draw(s, x + 21, y, text, 13, FAINT);
+            if let Some(p) = &mut self.paper {
+                icons::draw(p.s, icon, x, px(self.y + (line - 1500) / 2), 15, DIM);
+                face.draw(p.s, x + 21, text_y(13, self.y, line), text, DIM);
             }
             x += w + 16;
         }
-        let top = self.y;
-        self.y = y + 18;
+        self.y += line;
         for (_, text) in items {
-            self.say(top, Kind::Copy, text);
+            self.say(self.y - line, Kind::Copy, text);
         }
     }
 
-    /// A label on the left and a switch on the right, like web switchRow.
+    /// A label on the left and a switch on the right.
     pub fn switch(&mut self, id: Id, label: &str, on: bool) {
-        let r = Rect::new(self.x, self.y, self.w, 24);
+        let r = self.block(crate::controls::SWITCH.1 as i32);
         self.hit(id, r, label);
-        let (focus, hover, _) = self.state(id);
-        let knob = Rect::new(r.x + r.width as i32 - 40, r.y + 2, 40, 22);
-        if let Some(s) = self.paint() {
-            draw(s, r.x, r.y + centred(14, r.height), label, 14, BODY);
-            s.rounded(
-                knob,
-                11,
-                if on {
-                    BRAND
-                } else if hover {
-                    STRONG
-                } else {
-                    LINE
-                },
-            );
-            let dot = Rect::new(knob.x + if on { 21 } else { 3 }, knob.y + 3, 16, 16);
-            s.rounded(dot, 8, if on { ON_BRAND } else { BODY });
+        let state = self.state(id, self.busy);
+        if let Some(p) = &mut self.paper {
+            let y = LineBox::centred(14, r.y, r.height);
+            Face::new(14, 400).draw(p.s, r.x, y, label, BODY);
+            let (w, h) = crate::controls::SWITCH;
+            let at = Rect::new(r.x + r.width as i32 - w as i32, r.y, w, h);
+            p.kit.switch(p.s, at, on, state);
         }
-        if focus {
-            self.ring(knob, 11);
-        }
-        self.y += 24;
     }
 
     /// A value to copy in a 48 px box, with its button inside on the right.
-    pub fn output(&mut self, value: &str, id: Id, label: &str, icon: &str, primary: bool) {
-        let r = Rect::new(self.x, self.y, self.w, 48);
-        let tw = if primary {
-            author_width(label)
-        } else {
-            width(label, 15)
-        };
-        let bw = tw + 29 + 24;
-        let b = Rect::new(r.x + r.width as i32 - bw as i32 - 6, r.y + 6, bw, 36);
-        if let Some(s) = self.paint() {
-            s.rounded(r, 10, FIELD);
-            s.border(r, 10, 1, LINE);
-            crate::room_header::elide(
-                s,
-                r.x + 14,
-                r.y + centred(13, r.height),
-                b.x - 8,
-                value,
-                13,
-                INK,
-            );
+    pub fn output(&mut self, value: &str, id: Id, label: &str, icon: &str, look: Look, off: bool) {
+        let r = self.block(48);
+        let kind = if off { Kind::Status } else { Kind::Copy };
+        self.say(self.y - 4800, kind, value);
+        let b = Button::new(look, label).icon(icon, 18).small();
+        let wide = crate::controls::Place::Auth.width(&b);
+        let at = Rect::new(r.x + r.width as i32 - wide as i32 - 6, r.y + 6, wide, 36);
+        if let Some(p) = &mut self.paper {
+            p.s.rounded(r, 10, FIELD);
+            p.s.border(r, 10, 1, LINE);
+            let script = Script::Mono(13);
+            let text = script.cut(value, (at.x - 8 - r.x - 14).max(0) as u32);
+            let y = LineBox::centred(13, r.y, r.height);
+            script.draw(p.s, r.x + 14, y, &text, INK);
         }
-        self.button_at(id, b, label, primary, Some(icon));
-        self.y += 48;
+        self.button_at(id, at, &b, off);
     }
 
-    /// A choice row: icon, name and detail, with a caret at the end.
-    pub fn row(&mut self, id: Id, icon: &str, name: &str, detail: &str) {
-        let lines: Vec<&str> = wrap(detail, 13, self.w.saturating_sub(84)).collect();
-        let r = Rect::new(
-            self.x,
-            self.y,
-            self.w,
-            26 + 20 + 17 * lines.len().max(1) as u32,
-        );
-        self.hit(id, r, name);
-        if let Some(hit) = self.hits.last_mut() {
-            detail.clone_into(&mut hit.about);
-        }
-        let (focus, hover, _) = self.state(id);
-        if let Some(s) = self.paint() {
-            s.rounded(r, 12, if hover { OVER } else { PANEL });
-            s.border(r, 12, 1, if hover { STRONG } else { LINE });
-            icons::draw(s, icon, r.x + 14, r.y + 15, 20, LILAC);
-            draw(s, r.x + 48, r.y + 14, name, 15, INK);
-            for (i, l) in lines.iter().enumerate() {
-                draw(s, r.x + 48, r.y + 35 + 17 * i as i32, l, 13, FAINT);
+    /// Choices in one box, `.rows`: an icon, a name and what it needs, and
+    /// an arrow that says it leads on.
+    pub fn rows(&mut self, rows: &[(Id, &str, &str, String)]) {
+        let (name, small) = (Face::new(15, 500), Face::new(13, 400));
+        let room = self.w.saturating_sub(28 + 20 + 16 + 28);
+        let start = self.y;
+        let mut laid = Vec::new();
+        for (i, (id, icon, title, detail)) in rows.iter().enumerate() {
+            let lines: Vec<&str> = small.wrap(detail, room).collect();
+            let words = body(15) + 200 + 1820 * lines.len().max(1) as i32;
+            let top = self.y + if i > 0 { 100 } else { 0 };
+            self.y = top + words + 2600;
+            let r = Rect::new(self.x, px(top), self.w, tall(top, self.y - top));
+            self.hit(*id, r, title);
+            if let Some(hit) = self.hits.last_mut() {
+                detail.clone_into(&mut hit.about);
             }
-            icons::draw(
-                s,
-                "caret",
-                r.x + r.width as i32 - 32,
-                r.y + (r.height as i32 - 18) / 2,
-                18,
-                DIM,
+            laid.push((r, top, self.state(*id, self.busy), *icon, *title, lines));
+        }
+        let end = self.y;
+        let off = Pose::faded(if self.busy { FADED } else { 1. });
+        let Some(p) = &mut self.paper else { return };
+        let whole = Rect::new(self.x, px(start), self.w, tall(start, end - start));
+        p.s.border(whole, 14, 1, LINE);
+        for (i, (r, top, state, icon, title, lines)) in laid.into_iter().enumerate() {
+            if i > 0 {
+                p.s.fill(Rect::new(r.x, r.y - 1, r.width, 1), LINE);
+            }
+            if state.hot {
+                let wash = p.tones.surface_hover;
+                p.s.with_clip(r, |s| s.rounded(whole, 14, wash));
+            }
+            p.s.group(off, r, |s| {
+                let icon_y = |size: i32| r.y + (r.height as i32 - size) / 2;
+                icons::draw(s, icon, r.x + 14, icon_y(20), 20, BODY);
+                let x = r.x + 48;
+                name.draw(s, x, text_y(15, top + 1300, body(15)), title, INK);
+                for (n, line) in lines.iter().enumerate() {
+                    let top = top + 1300 + body(15) + 200 + 1820 * n as i32;
+                    small.draw(s, x, text_y(13, top, 1820), line, DIM);
+                }
+                let at = Rect::new(r.x + r.width as i32 - 30, icon_y(16), 16, 16);
+                s.group(Pose::REST.turned(-90.), at, |s| {
+                    icons::draw(s, "caret", at.x, at.y, 16, DIM)
+                });
+            });
+            if state.focus {
+                // Inside the box, which would cut one round the row.
+                let inner = Rect::new(r.x + 6, r.y + 6, r.width - 12, r.height - 12);
+                p.kit.accent_ring(p.s, inner, 6);
+            }
+        }
+    }
+
+    /// A closed list to choose from, `.select`, with the choice it holds.
+    pub fn select(&mut self, id: Id, value: &str) {
+        let r = self.block(CONTROL);
+        let label = std::mem::take(&mut self.last);
+        self.hit(id, r, &label);
+        let mut state = self.state(id, self.busy);
+        // A browser's select shows the ring only for the keyboard.
+        state.hot = false;
+        if let Some(p) = &mut self.paper {
+            p.kit.field(p.s, r, Well::Auth, state, false);
+            let face = Face::new(15, 400);
+            let room = r.width.saturating_sub(24 + 24);
+            let value = crate::shell::ellipsize_face(value, face, room);
+            face.draw(
+                p.s,
+                r.x + 12,
+                LineBox::centred(15, r.y, r.height),
+                &value,
+                INK,
             );
+            let arrow = r.x + r.width as i32 - 28;
+            icons::draw(p.s, "caret", arrow, r.y + 14, 16, INK);
         }
-        if focus {
-            self.ring(r, 12);
-        }
-        self.y += r.height as i32;
     }
 
     pub fn check(&mut self, id: Id, label: &str, checked: bool) {
-        let lines: Vec<&str> = wrap(label, 14, self.w.saturating_sub(27)).collect();
-        let r = Rect::new(self.x, self.y, self.w, 20 * lines.len() as u32);
+        let face = Face::new(14, 400);
+        let lines: Vec<&str> = face.wrap(label, self.w.saturating_sub(27)).collect();
+        let high = (1960 * lines.len() as i32).max(1800);
+        let r = Rect::new(self.x, px(self.y), self.w, tall(self.y, high));
         self.hit(id, r, label);
-        let (focus, hover, _) = self.state(id);
-        if let Some(s) = self.paint() {
-            let b = Rect::new(r.x, r.y + 2, 17, 17);
-            if checked {
-                s.rounded(b, 4, BRAND);
-                icons::draw(s, "check", b.x + 1, b.y + 1, 14, ON_BRAND);
-            } else {
-                s.rounded(b, 4, FIELD);
-                s.border(b, 4, 1, if hover { STRONG } else { LINE });
-            }
-            for (i, l) in lines.iter().enumerate() {
-                draw(s, r.x + 27, r.y + 1 + 20 * i as i32, l, 14, BODY);
+        let state = self.state(id, self.busy);
+        if let Some(p) = &mut self.paper {
+            let at = Rect::new(r.x, px(self.y + 100), 17, 17);
+            p.kit.check(p.s, at, checked, state);
+            for (i, line) in lines.iter().enumerate() {
+                let y = text_y(14, self.y + 1960 * i as i32, 1960);
+                face.draw(p.s, r.x + 27, y, line, BODY);
             }
         }
-        if focus {
-            self.ring(Rect::new(r.x, r.y + 2, 17, 17), 4);
-        }
-        self.y += r.height as i32;
+        self.y += high;
     }
 
-    /// Three bars like the web mark, lit by score, then the verdict.
-    pub fn meter(&mut self, score: u8, verdict: &str, detail: &str) {
-        let (x, y, w) = (self.x, self.y, self.w);
-        let text = if verdict.is_empty() {
-            detail.to_owned()
-        } else if detail.is_empty() {
-            verdict.to_owned()
-        } else {
-            format!("{verdict} · {detail}")
-        };
-        let lines: Vec<&str> = wrap(&text, 12, w.saturating_sub(27)).collect();
-        if let Some(s) = self.paint() {
-            for (i, height) in [9u32, 16, 12].into_iter().enumerate() {
-                let lit = (i as u8) < score;
-                s.rounded(
-                    Rect::new(x + 8 * i as i32, y + 17 - height as i32, 5, height),
-                    2,
-                    if lit { BRAND } else { LINE },
-                );
-            }
-            for (i, l) in lines.iter().enumerate() {
-                draw(s, x + 27, y + 1 + 17 * i as i32, l, 12, BODY);
-            }
+    /// Code cells: one value drawn a digit per cell. The name is for a
+    /// screen reader.
+    pub fn cells(&mut self, id: Id, label: &str, value: &str, invalid: bool) {
+        let r = self.block(cells::HEIGHT);
+        self.hit(id, r, label);
+        let focused = self.focus == Some(id) && !self.busy;
+        let off = Pose::faded(if self.busy { FADED } else { 1. });
+        if let Some(p) = &mut self.paper {
+            let kit = &p.kit;
+            p.s.group(off, r, |s| cells::paint(s, kit, r, value, focused, invalid));
         }
-        self.y += 17 * lines.len() as i32 + 1;
-        self.say(y, Kind::Status, &text);
-    }
-
-    /// Code cells: one value drawn a digit per cell.
-    pub fn cells(&mut self, id: Id, value: &str, count: usize, invalid: bool) {
-        let r = Rect::new(self.x, self.y, self.w, cells::HEIGHT);
-        let label = std::mem::take(&mut self.last);
-        self.hit(id, r, &label);
-        let (focus, _, _) = self.state(id);
-        if let Some(s) = self.paint() {
-            cells::paint(s, r, value, count, focus, invalid);
-        }
-        self.y += cells::HEIGHT as i32;
     }
 
     /// A QR code on light paper, which a scanner needs whatever the theme,
-    /// 176 px square like the web, with at least four light modules around.
+    /// with at least four light modules around.
     pub fn qr(&mut self, qr: &stellarr_client::Qr) {
         const SIDE: u32 = 176;
-        let r = Rect::new(
-            self.x + (self.w as i32 - SIDE as i32).max(0) / 2,
-            self.y,
-            SIDE,
-            SIDE,
-        );
-        if let Some(s) = self.paint() {
-            s.rounded(r, 8, rgb(255, 255, 255));
-            let n = qr.size();
-            let module = (SIDE / (n as u32 + 8)).max(1);
-            let at = (SIDE - module * n as u32) as i32 / 2;
-            for y in 0..n {
-                let mut x = 0;
-                while x < n {
-                    if !qr.dark(x, y) {
-                        x += 1;
-                        continue;
-                    }
-                    // One rectangle for each run of dark modules in a row.
-                    let start = x;
-                    while x < n && qr.dark(x, y) {
-                        x += 1;
-                    }
-                    s.fill(
-                        Rect::new(
-                            r.x + at + (start as u32 * module) as i32,
-                            r.y + at + (y as u32 * module) as i32,
-                            (x - start) as u32 * module,
-                            module,
-                        ),
-                        rgb(0, 0, 0),
-                    );
+        let mut r = self.block(SIDE as i32);
+        r.x += (r.width as i32 - SIDE as i32).max(0) / 2;
+        r.width = SIDE;
+        let Some(p) = &mut self.paper else { return };
+        p.s.rounded(r, 6, rgb(255, 255, 255));
+        let n = qr.size();
+        let module = (SIDE / (n as u32 + 8)).max(1);
+        let at = (SIDE - module * n as u32) as i32 / 2;
+        for y in 0..n {
+            let mut x = 0;
+            while x < n {
+                if !qr.dark(x, y) {
+                    x += 1;
+                    continue;
+                }
+                // One rectangle for each run of dark modules in a row.
+                let start = x;
+                while x < n && qr.dark(x, y) {
+                    x += 1;
+                }
+                p.s.fill(
+                    Rect::new(
+                        r.x + at + (start as u32 * module) as i32,
+                        r.y + at + (y as u32 * module) as i32,
+                        (x - start) as u32 * module,
+                        module,
+                    ),
+                    rgb(0, 0, 0),
+                );
+            }
+        }
+    }
+
+    /// Lines of a secret in a box, such as recovery codes, a `gap` apart.
+    pub fn plate(&mut self, lines: &[&str], gap: i32) {
+        let line = body(13);
+        let n = lines.len() as i32;
+        let high = 3000 + n * line + (n - 1).max(0) * gap;
+        if let Some(p) = &mut self.paper {
+            let r = Rect::new(self.x, px(self.y), self.w, tall(self.y, high));
+            p.s.rounded(r, 10, FIELD);
+            p.s.border(r, 10, 1, LINE);
+            for (i, text) in lines.iter().enumerate() {
+                let y = text_y(13, self.y + 1500 + i as i32 * (line + gap), line);
+                Script::Mono(13).draw(p.s, r.x + 17, y, text, INK);
+            }
+        }
+        self.y += high;
+    }
+    /// A key to type by hand, under `label`, with its Copy beside it.
+    pub fn key(&mut self, label: &str, key: &str, id: Id, copy: &str) {
+        self.label(label, None, None);
+        let b = Button::new(Look::Plain, copy);
+        let wide = crate::controls::Place::Auth.width(&b);
+        let boxed = self.w.saturating_sub(wide + 8);
+        let lines: Vec<&str> = mono::wrap(key, 13, boxed.saturating_sub(26)).collect();
+        let line = body(13);
+        let text = 2200 + line * lines.len() as i32;
+        let high = text.max(100 * CONTROL);
+        let top = self.y + (high - text) / 2;
+        if let Some(p) = &mut self.paper {
+            let r = Rect::new(self.x, px(top), boxed, tall(top, text));
+            p.s.rounded(r, 10, FIELD);
+            p.s.border(r, 10, 1, LINE);
+            for (i, text) in lines.iter().enumerate() {
+                let y = text_y(13, top + 1100 + line * i as i32, line);
+                Script::Mono(13).draw(p.s, r.x + 13, y, text.trim_start(), INK);
+            }
+        }
+        let y = px(self.y + (high - 100 * CONTROL) / 2);
+        let at = Rect::new(self.x + boxed as i32 + 8, y, wide, CONTROL as u32);
+        self.button_at(id, at, &b, self.busy);
+        self.y += high;
+    }
+
+    /// The row under a page: the language on the left and on the right a
+    /// link, after what it is about.
+    pub fn bar(&mut self, language: &str, (about, id, link): (&str, Id, &str)) {
+        let face = Face::new(13, 400);
+        let mut r = self.block(32);
+        let end = r.x + r.width as i32;
+        r.width = face.width(language) + 44;
+        self.hit(Id::Language, r, language);
+        let state = self.state(Id::Language, false);
+        if let Some(p) = &mut self.paper {
+            p.s.rounded(r, 8, if state.hot { OVER } else { PANEL });
+            p.s.border(r, 8, 1, LINE);
+            icons::draw(p.s, "language", r.x + 10, r.y + 8, 16, BODY);
+            let y = LineBox::centred(13, r.y, r.height);
+            face.draw(p.s, r.x + 34, y, language, INK);
+            if state.focus {
+                p.kit.accent_ring(p.s, r, 8);
+            }
+        }
+        if link.is_empty() {
+            return;
+        }
+        let (strong, line) = (Face::new(13, 500), body(13));
+        self.say(self.y - 3200, Kind::Copy, about);
+        let tw = strong.width(link);
+        let at = Rect::new(end - tw as i32, r.y + 6, tw, 21);
+        self.underlined(id, at, link, link, strong, (BODY, line));
+        if let Some(p) = &mut self.paper {
+            let room = at.x - 8 - (r.x + r.width as i32 + 12);
+            let about = crate::shell::ellipsize_face(about, face, room.max(0) as u32);
+            let x = at.x - 8 - face.width(&about) as i32;
+            face.draw(p.s, x, LineBox::centred(13, r.y, r.height), &about, DIM);
+        }
+    }
+}
+
+/// The text caret. It blinks as the browser's does, from the start again
+/// after each change, and rests lit after five seconds without one, so that a
+/// page left open draws nothing.
+fn caret(s: &mut Surface, x: i32, text: Rect, typed: (&str, usize)) {
+    const BLINK: Keyframes<f32> = Keyframes {
+        count: Some(5),
+        ..Keyframes::new(
+            1000,
+            Curve::Linear,
+            1.,
+            &[(0., 1.), (0.5, 1.), (0.5, 0.), (1., 0.)],
+        )
+        .every(500)
+    };
+    if s.play("auth caret", (text.x, typed), &BLINK) > 0. {
+        s.fill(Rect::new(x, text.y, 1, text.height), INK);
+    }
+}
+
+pub(super) struct Chip<'a> {
+    pub tile: Tile<'a>,
+    pub name: &'a str,
+    /// The name stands in until one is typed.
+    pub stand_in: bool,
+    pub under: Under<'a>,
+    pub end: Option<End<'a>>,
+    /// How others will see it, with more room around.
+    pub preview: bool,
+}
+#[derive(Clone, Copy)]
+pub(super) enum End<'a> {
+    Tag(&'a str),
+    /// `.miniButton`.
+    Mini(Id, &'a str),
+}
+/// The smaller text under a chip's name.
+pub(super) enum Under<'a> {
+    Login(&'a str),
+    /// Channels, each after its icon.
+    Channels(Vec<(&'a str, &'a str)>),
+}
+const UNDER: Face = Face::new(13, 400);
+impl Under<'_> {
+    /// Which channels share a line, by their places; other text is one line.
+    fn lines(&self, room: u32) -> Vec<std::ops::Range<usize>> {
+        let Self::Channels(items) = self else {
+            return std::iter::once(0..1).collect();
+        };
+        let mut lines = Vec::new();
+        let (mut x, mut start) = (0, 0);
+        for (i, (_, name)) in items.iter().enumerate() {
+            let w = 18 + UNDER.width(name);
+            if i > start && x + w > room {
+                lines.push(start..i);
+                (x, start) = (0, i);
+            }
+            x += w + 12;
+        }
+        lines.push(start..items.len());
+        lines
+    }
+    /// How tall one line is. A login's face stands lower on the line it
+    /// shares with the 13 px text around it, which makes it a pixel taller.
+    fn line(&self) -> i32 {
+        match self {
+            Self::Login(_) => 1790,
+            Self::Channels(_) => 1690,
+        }
+    }
+    fn paint(
+        &self,
+        s: &mut Surface,
+        line: &std::ops::Range<usize>,
+        mut x: i32,
+        top: i32,
+        room: u32,
+    ) {
+        let y = text_y(13, top, 1690);
+        match self {
+            Self::Login(text) => {
+                // On the baseline of the text around it.
+                let y = text_y(13, top + 100, 1690);
+                let script = Script::Mono(13);
+                script.draw(s, x, y, &script.cut(text, room), DIM)
+            }
+            Self::Channels(items) => {
+                let end = x + room as i32;
+                for (icon, name) in &items[line.clone()] {
+                    icons::draw(s, icon, x, px(top + (1690 - 1400) / 2), 14, DIM);
+                    let left = (end - x - 18).max(0) as u32;
+                    let name = crate::shell::ellipsize_face(name, UNDER, left);
+                    UNDER.draw(s, x + 18, y, &name, BODY);
+                    x += 18 + UNDER.width(&name) as i32 + 12;
                 }
             }
         }
-        self.y += SIDE as i32;
     }
+}
 
-    /// Lines of a secret in a box, such as a key or recovery codes.
-    pub fn plate(&mut self, lines: &[&str], size: u32) {
-        let line = size as i32 + 8;
-        let r = Rect::new(
-            self.x,
-            self.y,
-            self.w,
-            24 + (line * lines.len() as i32) as u32,
-        );
-        if let Some(s) = self.paint() {
-            s.rounded(r, 12, PANEL);
-            s.border(r, 12, 1, LINE);
-            for (i, l) in lines.iter().enumerate() {
-                draw(s, r.x + 16, r.y + 14 + line * i as i32, l, size, LINK);
+/// A person's face or a server's tile, for someone who is not signed in: the
+/// instance serves pictures only to a session.
+pub(super) enum Tile<'a> {
+    /// The colour the server gives the account, and the initials on it. An
+    /// empty outline without a name.
+    Face {
+        name: &'a str,
+        color: Color,
+        small: bool,
+    },
+    /// The mark the rail shows, or an empty tile without a name.
+    Server { name: &'a str, large: bool },
+}
+impl Tile<'_> {
+    fn side(&self) -> i32 {
+        match self {
+            Self::Face { small: true, .. } => 22,
+            Self::Face { .. } => 34,
+            Self::Server { large: true, .. } => 60,
+            Self::Server { .. } => 48,
+        }
+    }
+    fn paint(&self, s: &mut Surface, kit: &Kit, tones: &Tones, x: i32, y: i32) {
+        let side = self.side() as u32;
+        let r = Rect::new(x, y, side, side);
+        let middle = |s: &mut Surface, face: Face, text: &str, ink| {
+            let x = r.x + (r.width as i32 - face.width(text) as i32) / 2;
+            face.draw(
+                s,
+                x,
+                LineBox::centred(face.size(), r.y, r.height),
+                text,
+                ink,
+            );
+        };
+        let icon = |s: &mut Surface, name, size: u32| {
+            let inset = (side - size) as i32 / 2;
+            icons::draw(s, name, x + inset, y + inset, size, DIM);
+        };
+        match self {
+            Self::Face { name, color, small } => {
+                let none = name.trim().is_empty();
+                let fill = if none { Color::default() } else { *color };
+                let fill = s.ease("auth face", side, fill, SLOW);
+                s.rounded(r, side / 2, fill);
+                if none {
+                    s.border(r, side / 2, 1, tones.line_strong);
+                    let mut half = tones.line_strong;
+                    half.a /= 2;
+                    let inner = Rect::new(x + 1, y + 1, side - 2, side - 2);
+                    s.border(inner, side / 2 - 1, 1, half);
+                    icon(s, "user", if *small { 12 } else { 18 });
+                } else {
+                    let face = if *small {
+                        Face::new(10, 600)
+                    } else {
+                        Face::new(13, 600)
+                    };
+                    middle(s, face, &initials(name), ON_BRAND);
+                }
+            }
+            Self::Server { name, large } => {
+                let radius = if *large { 19 } else { 15 };
+                if name.trim().is_empty() {
+                    s.rounded(r, radius, FIELD);
+                    icon(s, "server", 20);
+                } else {
+                    s.rounded(r, radius, kit.soft());
+                    let size = if *large { 21 } else { 16 };
+                    let face = Face::new(size, 700).tracking(10);
+                    middle(s, face, &initials(name), INK);
+                }
             }
         }
-        self.y += r.height as i32;
-    }
-
-    /// A row with the language button on the left and a link on the right.
-    pub fn utility(&mut self, language: &str, demo: Option<&str>) {
-        let r = Rect::new(self.x, self.y, width(language, 13) + 44, 32);
-        self.hit(Id::Language, r, language);
-        let (focus, hover, _) = self.state(Id::Language);
-        if let Some(s) = self.paint() {
-            s.rounded(r, 8, if hover { OVER } else { PANEL });
-            s.border(r, 8, 1, if hover { STRONG } else { LINE });
-            icons::draw(s, "language", r.x + 10, r.y + 8, 16, BODY);
-            draw(s, r.x + 34, r.y + centred(13, r.height), language, 13, INK);
-        }
-        if focus {
-            self.ring(r, 8);
-        }
-        if let Some(demo) = demo {
-            let tw = width(demo, 13) as i32;
-            let (x, y) = (self.x + self.w as i32 - tw, self.y + centred(13, 32));
-            self.link(Id::Demo, x, y, demo, true);
-        }
-        self.y += 32;
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum End<'a> {
-    Link(Id, &'a str),
-    Tag(&'a str),
+/// The web's `initials`: the first letters of two words, or two of one.
+pub(super) fn initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let Some(first) = words.next() else {
+        return "?".into();
+    };
+    let letters: String = match words.next() {
+        Some(second) => first
+            .chars()
+            .take(1)
+            .chain(second.chars().take(1))
+            .collect(),
+        None => first.chars().take(2).collect(),
+    };
+    letters.to_uppercase()
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Tile<'a> {
-    Letter(&'a str, Color, Color),
-    Face(&'a str, Color),
+/// A picture of an account screen, fading in on its way up into place.
+pub(super) fn rise(s: &mut Surface, name: &str, r: Rect) {
+    const RISE: Timing = Timing::new(350, STANDARD);
+    let shown = s.ease_in("auth art", name, 0., 1f32, RISE);
+    s.group(Pose::faded(shown).moved(0., 8. * (1. - shown)), r, |s| {
+        art(s, name, r)
+    });
 }
 
 /// Pictures of the account screens: the sign-in scene and welcome sticker come
@@ -848,7 +1295,7 @@ pub(crate) fn art(s: &mut Surface, name: &str, r: Rect) {
         "01-welcome" => icons::welcome(s, r),
         _ => {
             if let Some((w, h, rgba)) = stellarr_client::mascot::rgba(name) {
-                s.kept_bitmap(r, stellarr_ui::paint::Picture::fixed(w, h, rgba), false);
+                s.kept_bitmap(r, Picture::fixed(w, h, rgba), false);
             }
         }
     }

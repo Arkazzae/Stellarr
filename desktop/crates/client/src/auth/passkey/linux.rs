@@ -82,7 +82,7 @@ fn ok(status: c_int) -> ResultWire<()> {
         0x31 => Err("Błędny PIN klucza. Kolejne błędy mogą zablokować klucz."),
         0x32 | 0x34 => Err("PIN klucza jest zablokowany."),
         0x36 => Err("Wymagany PIN klucza FIDO2."),
-        _ => Err(REJECTED),
+        _ => Err(CLOSED),
     }
 }
 const TRUE: c_int = 2;

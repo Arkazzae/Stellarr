@@ -109,6 +109,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Refreshed(_)
         | Update::Language(..)
         | Update::Recovery(_)
+        | Update::Founding
         | Update::Founded(_)
         | Update::Enrollment(_)
         | Update::EnrollmentCancelled
@@ -126,6 +127,8 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::Challenge(_)
         | Update::ChallengeWithKey(_)
         | Update::TrustedDevice { .. }
+        | Update::Asked(_)
+        | Update::MailCode { .. }
         | Update::ChallengeMessage(_)
         | Update::Chat(..)
         | Update::ChannelLayout { .. }
@@ -1734,6 +1737,11 @@ impl Session {
                     login.recovery(result)
                 }
             }
+            Update::Founding => {
+                if let Some(login) = &mut self.login {
+                    login.founding()
+                }
+            }
             Update::Founded(link) => {
                 if let Some(login) = &mut self.login {
                     login.founded(link)
@@ -1755,9 +1763,11 @@ impl Session {
                         chat.chat_result(0, stellarr_client::chat_ops::ResultView::Error(busy()));
                     }
                 } else {
-                    self.login
+                    let next = self
+                        .login
                         .get_or_insert_with(|| Login::new(self.w, self.h, String::new()))
                         .enrollment(state);
+                    self.login_action(next);
                 }
             }
             Update::PasswordProof(problem) => {
@@ -1802,6 +1812,22 @@ impl Session {
                     chat.security_trust(days)
                 } else if let Some(login) = &mut self.login {
                     login.trusted_device(days, known)
+                }
+            }
+            Update::Asked(someone) => {
+                if let Some(login) = &mut self.login {
+                    login.asked(someone)
+                }
+            }
+            Update::MailCode { sent, wait } => {
+                if let Some(chat) = self.chat.as_mut().filter(|c| c.security_waiting()) {
+                    chat.security_message(if sent {
+                        stellarr_client::CODE_SENT
+                    } else {
+                        stellarr_client::entry::TOO_MANY
+                    })
+                } else if let Some(login) = &mut self.login {
+                    login.mailed(sent, wait)
                 }
             }
             Update::ChallengeMessage(message) => {

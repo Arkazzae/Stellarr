@@ -238,8 +238,32 @@ struct Method {
     email_address: Option<String>,
 }
 
-/// Sent after a code went out by email; the UI shows it as a notice.
+/// How the settings hear that a code went out by email.
 pub const CODE_SENT: &str = "Wysłano kod. Sprawdź pocztę.";
+
+/// What went wrong with a step that can be tried again, in the web's words
+/// (containers/challengeErrors.ts).
+mod step {
+    pub const WRONG: &str = "Ten kod nie pasuje albo już wygasł.";
+    pub const FAILED: &str = "Nie udało się potwierdzić. Spróbuj ponownie.";
+    pub const TOO_MANY: &str = "Za dużo prób. Spróbuj ponownie za kilka minut.";
+    pub const NO_MAIL: &str = "Teraz nie da się wysłać kodu mailem. Użyj innego sposobu.";
+    pub const NOT_SENT: &str =
+        "Serwer nie wysłał maila. Spróbuj ponownie albo użyj innego sposobu.";
+}
+/// A sign-in left at its step for longer than the server keeps it.
+pub(crate) const TOOK_TOO_LONG: &str = "Logowanie trwało zbyt długo. Zaloguj się ponownie.";
+
+/// Who a second step is for, as the web's chip above it says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Someone {
+    pub username: String,
+    pub display_name: String,
+    /// The CSS colour the server gave the account, see
+    /// [`crate::chat_ops::appearance::color::css`].
+    pub avatar_color: String,
+}
 
 /// One way through the second step. Verify and SendEmail count in this
 /// order; the recovery code is always last.
@@ -271,7 +295,7 @@ struct Challenge {
     #[serde(default)]
     purpose: String,
     #[serde(default)]
-    account: ChallengeAccount,
+    account: Someone,
     /// The device carries a mark the account remembered.
     #[serde(default)]
     trusted_device_available: bool,
@@ -305,12 +329,6 @@ async fn keep_mark(response: &Response, origin: &str) {
         crate::kept::trust(origin, &mark).await;
     }
 }
-#[derive(Deserialize, Default)]
-struct ChallengeAccount {
-    #[serde(default)]
-    username: String,
-}
-
 /// The second step of a sign-in, or the proof a change in the settings asks
 /// for. `mark` is the remembered device's, which the sign-in sent too.
 pub(super) async fn challenge(
@@ -325,7 +343,7 @@ pub(super) async fn challenge(
     let challenge: Challenge = http::decode(response).await?;
     let cookie = with_mark(&cookie, mark.as_ref());
     if challenge.status == "mfa_enrollment_required" {
-        return enroll(client, origin, cookie, challenge, rx, out)
+        return enroll(client, origin, cookie, challenge, true, rx, out)
             .await?
             .ok_or(INVALID);
     }
@@ -367,6 +385,7 @@ pub(super) async fn challenge(
     if offer {
         let days = challenge.trusted_device_days;
         out.emit(Event::TrustedDevice { days, known }).await;
+        out.emit(Event::Asked(challenge.account)).await;
     }
     let mut remember = false;
     enum Ask {
@@ -374,6 +393,11 @@ pub(super) async fn challenge(
         Send(usize),
         Device,
     }
+    let waiting = Waiting {
+        client,
+        origin,
+        cookie: &cookie,
+    };
     loop {
         let command = timeout(WAIT, rx.recv())
             .await
@@ -384,7 +408,7 @@ pub(super) async fn challenge(
                 continue;
             }
             Some(Command::Enroll(Enroll::Passkey)) if key => {
-                let reply = passkey::perform(
+                let made = passkey::perform(
                     client,
                     origin,
                     passkey::Kind::Second { remember },
@@ -393,14 +417,23 @@ pub(super) async fn challenge(
                     rx,
                     out,
                 )
-                .await?;
-                keep_mark(&reply, origin).await;
-                return self::cookie(&reply, origin, "session").ok_or(INVALID);
+                .await;
+                match made {
+                    Ok(reply) => {
+                        keep_mark(&reply, origin).await;
+                        return self::cookie(&reply, origin, "session").ok_or(INVALID);
+                    }
+                    // A sign-in stays at its step, where there are other ways.
+                    Err(error) if offer => {
+                        out.emit(Event::ChallengeMessage(error)).await;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             Some(Command::Enroll(Enroll::Trusted)) if known => Ask::Device,
             Some(Command::Enroll(Enroll::Trusted)) => {
-                let message = "Sprawdź kod lub rozpocznij logowanie ponownie.";
-                out.emit(Event::ChallengeMessage(message)).await;
+                out.emit(Event::ChallengeMessage(step::FAILED)).await;
                 continue;
             }
             Some(Command::Verify(index, code)) if index <= methods.len() => Ask::Code(index, code),
@@ -436,27 +469,77 @@ pub(super) async fn challenge(
                 "verify"
             }
         };
-        let response = client
-            .post(format!("{origin}/api/auth/mfa/{endpoint}"))
-            .header(COOKIE, cookie.clone())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| NETWORK)?;
-        let message = match response.status().as_u16() {
-            200..=299 if endpoint == "verify" => {
-                keep_mark(&response, origin).await;
-                return self::cookie(&response, origin, "session").ok_or(INVALID);
+        let sent = waiting.post(endpoint).json(&body).send().await;
+        let said = match sent {
+            Ok(reply) if reply.status().is_success() && endpoint == "verify" => {
+                keep_mark(&reply, origin).await;
+                return self::cookie(&reply, origin, "session").ok_or(INVALID);
             }
-            200..=299 => CODE_SENT,
-            400 | 401 => "Sprawdź kod lub rozpocznij logowanie ponownie.",
-            429 => "Zbyt wiele prób. Poczekaj chwilę.",
-            code => {
-                http::status(code)?;
-                return Err(INVALID);
+            Ok(reply) if reply.status().is_success() => mailed(reply).await,
+            Ok(reply) => {
+                let wrong = match ask {
+                    Ask::Code(..) => step::WRONG,
+                    Ask::Send(_) | Ask::Device => step::FAILED,
+                };
+                waiting.trouble(reply, wrong).await?
             }
+            Err(_) => Event::ChallengeMessage(step::FAILED),
         };
-        out.emit(Event::ChallengeMessage(message)).await;
+        out.emit(said).await;
+    }
+}
+
+/// How long until another code may be mailed, as an answer says it.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Wait {
+    retry_after_seconds: Option<u32>,
+}
+/// A code is on its way to the account's address.
+async fn mailed(reply: Response) -> Event {
+    let wait: Wait = http::decode(reply).await.unwrap_or_default();
+    Event::MailCode {
+        sent: true,
+        wait: wait.retry_after_seconds.unwrap_or_default(),
+    }
+}
+/// A sign-in the server keeps until its second step is done.
+struct Waiting<'a> {
+    client: &'a Client,
+    origin: &'a str,
+    cookie: &'a HeaderValue,
+}
+impl Waiting<'_> {
+    fn post(&self, step: &str) -> reqwest::RequestBuilder {
+        self.client
+            .post(format!("{}/api/auth/mfa/{step}", self.origin))
+            .header(COOKIE, self.cookie.clone())
+    }
+    async fn lasts(&self) -> bool {
+        let pending = self
+            .client
+            .get(format!("{}/api/auth/mfa/pending", self.origin))
+            .header(COOKIE, self.cookie.clone());
+        pending.send().await.is_ok_and(|r| r.status().is_success())
+    }
+    /// Why a step was refused, for the person to try again; an error when
+    /// there is nothing left to try. A 401 means either a wrong code, which
+    /// `wrong` says, or that the sign-in ran out, and the server knows which.
+    async fn trouble(&self, reply: Response, wrong: &'static str) -> ResultWire<Event> {
+        Ok(Event::ChallengeMessage(match reply.status().as_u16() {
+            401 if self.lasts().await => wrong,
+            401 => return Err(crate::chat_ops::security::say::EXPIRED),
+            429 => {
+                let wait: Wait = http::decode(reply).await.unwrap_or_default();
+                if let Some(wait @ ..600) = wait.retry_after_seconds {
+                    return Ok(Event::MailCode { sent: false, wait });
+                }
+                step::TOO_MANY
+            }
+            409 => step::NO_MAIL,
+            502 => step::NOT_SENT,
+            _ => step::FAILED,
+        }))
     }
 }
 
@@ -792,17 +875,22 @@ async fn attempt(
     if challenge.status != "mfa_enrollment_required" {
         return Err(INVALID);
     }
-    enroll(&api.client, &api.origin, both, challenge, rx, out)
+    enroll(&api.client, &api.origin, both, challenge, false, rx, out)
         .await?
         .map(Some)
         .ok_or(say::CANCELLED)
 }
 
+/// Sets a second step up. The ways can be changed until one of them is
+/// confirmed; each start of the app's makes a new key. `at_sign_in` keeps
+/// the person at the step when a passkey was not made, as there they have
+/// nowhere else to go.
 async fn enroll(
     client: &Client,
     origin: &str,
     credentials: HeaderValue,
     challenge: Challenge,
+    at_sign_in: bool,
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<Option<HeaderValue>> {
@@ -814,10 +902,10 @@ async fn enroll(
         #[serde(default)]
         otp_auth_uri: String,
     }
-    let post = |kind: &str, step: &str| {
-        client
-            .post(format!("{origin}/api/auth/mfa/enroll/{kind}/{step}"))
-            .header(COOKIE, credentials.clone())
+    let waiting = Waiting {
+        client,
+        origin,
+        cookie: &credentials,
     };
     out.emit(Event::Enrollment(Enrollment::Choose {
         email: challenge.email_code_available,
@@ -832,63 +920,21 @@ async fn enroll(
     out.emit(Event::TrustedDevice { days, known: false }).await;
     let mut remember = false;
     let mut name = None;
-    let email = loop {
-        match timeout(WAIT, rx.recv())
-            .await
-            .map_err(|_| crate::chat_ops::security::say::EXPIRED)?
-        {
-            Some(Command::Enroll(Enroll::Name(given))) => name = named(given),
-            Some(Command::Enroll(Enroll::Remember(on))) => remember = on,
-            Some(Command::Enroll(Enroll::Passkey)) if challenge.passkey_available => {
-                let reply = passkey::perform(
-                    client,
-                    origin,
-                    passkey::Kind::Create { remember },
-                    Some((&challenge.challenge_id, &credentials)),
-                    name.as_deref(),
-                    rx,
-                    out,
-                )
-                .await?;
-                return finish(reply, origin, rx, out).await;
-            }
-            Some(Command::Enroll(Enroll::Start { email }))
-                if !email || challenge.email_code_available =>
-            {
-                break email;
-            }
-            None | Some(Command::Enroll(Enroll::Cancel)) => return Ok(None),
-            _ => continue,
-        }
-    };
-    let kind = if email { "email" } else { "totp" };
-    let mut body = json!({"challengeId":challenge.challenge_id});
-    let start = http::checked(post(kind, "start").json(&body)).await?;
-    let (secret, qr) = if email {
-        (None, None)
-    } else {
-        let started: StartedMethod = http::decode(start).await?;
-        let address = Secret::new(started.otp_auth_uri);
-        let secret = Secret::new(started.secret);
-        if secret.reveal().len() != 32
-            || data_encoding::BASE32_NOPAD
-                .decode(secret.reveal().as_bytes())
-                .is_err()
-        {
-            return Err(INVALID);
-        }
-        body["methodId"] = json!(started.method_id);
-        // Without a usable address the key is still typed in by hand.
-        let qr = Qr::otpauth(address.reveal(), secret.reveal());
-        (Some(secret), qr)
-    };
-    out.emit(Event::Enrollment(Enrollment::Enter(secret, qr)))
-        .await;
+    // The app's method that waits for its first code, and whether a mailed
+    // code may be typed.
+    let mut app = None;
+    let mut by_mail = false;
+    enum Asked {
+        App,
+        Mail,
+        Confirm,
+    }
     loop {
-        let code = match timeout(WAIT, rx.recv())
+        let command = timeout(WAIT, rx.recv())
             .await
-            .map_err(|_| crate::chat_ops::security::say::EXPIRED)?
-        {
+            .map_err(|_| crate::chat_ops::security::say::EXPIRED)?;
+        let mut body = json!({"challengeId":challenge.challenge_id});
+        let (asked, sent, wrong) = match command {
             Some(Command::Enroll(Enroll::Name(given))) => {
                 name = named(given);
                 continue;
@@ -897,29 +943,98 @@ async fn enroll(
                 remember = on;
                 continue;
             }
-            Some(Command::Verify(0, code)) => Secret::new(code),
+            Some(Command::Enroll(Enroll::Passkey)) if challenge.passkey_available => {
+                let made = passkey::perform(
+                    client,
+                    origin,
+                    passkey::Kind::Create { remember },
+                    Some((&challenge.challenge_id, &credentials)),
+                    name.as_deref(),
+                    rx,
+                    out,
+                )
+                .await;
+                match made {
+                    Ok(reply) => return finish(reply, origin, rx, out).await,
+                    Err(error) if at_sign_in => {
+                        out.emit(Event::ChallengeMessage(error)).await;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Some(Command::Enroll(Enroll::Start { email: false })) => {
+                let sent = waiting.post("enroll/totp/start").json(&body).send().await;
+                (Asked::App, sent, step::WRONG)
+            }
+            Some(Command::Enroll(Enroll::Start { email: true }))
+                if challenge.email_code_available =>
+            {
+                let sent = waiting.post("enroll/email/start").json(&body).send().await;
+                (Asked::Mail, sent, step::FAILED)
+            }
+            // The second place is the mailed code's where the app's has one.
+            Some(Command::Verify(place, code)) if app.is_some() || by_mail => {
+                let code = Secret::new(code);
+                body["code"] = json!(code.reveal());
+                if let Some(name) = &name {
+                    body["name"] = json!(name);
+                }
+                body["rememberDevice"] = json!(remember);
+                let path = match &app {
+                    Some(method) if place == 0 => {
+                        body["methodId"] = json!(method);
+                        "enroll/totp/confirm"
+                    }
+                    _ => "enroll/email/confirm",
+                };
+                let sent = waiting.post(path).json(&body).send().await;
+                (Asked::Confirm, sent, step::WRONG)
+            }
             None | Some(Command::Enroll(Enroll::Cancel)) => return Ok(None),
             _ => continue,
         };
-        body["code"] = json!(code.reveal());
-        if let Some(name) = &name {
-            body["name"] = json!(name);
-        }
-        body["rememberDevice"] = json!(remember);
-        let reply = post(kind, "confirm")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| NETWORK)?;
-        if matches!(reply.status().as_u16(), 400 | 401) {
-            out.emit(Event::ChallengeMessage(
-                "Sprawdź kod lub rozpocznij ponownie.",
-            ))
-            .await;
-            continue;
-        }
-        http::status(reply.status().as_u16())?;
-        return finish(reply, origin, rx, out).await;
+        let reply = match sent {
+            Ok(reply) if reply.status().is_success() => reply,
+            Ok(reply) => {
+                out.emit(waiting.trouble(reply, wrong).await?).await;
+                continue;
+            }
+            Err(_) => {
+                out.emit(Event::ChallengeMessage(step::FAILED)).await;
+                continue;
+            }
+        };
+        let said = match asked {
+            Asked::Confirm => return finish(reply, origin, rx, out).await,
+            Asked::Mail => {
+                by_mail = true;
+                if at_sign_in {
+                    mailed(reply).await
+                } else {
+                    // The settings have one field, for the way chosen last.
+                    app = None;
+                    Event::Enrollment(Enrollment::Enter(None, None))
+                }
+            }
+            Asked::App => {
+                let started: StartedMethod = http::decode(reply).await?;
+                let address = Secret::new(started.otp_auth_uri);
+                let secret = Secret::new(started.secret);
+                if secret.reveal().len() != 32
+                    || data_encoding::BASE32_NOPAD
+                        .decode(secret.reveal().as_bytes())
+                        .is_err()
+                {
+                    return Err(INVALID);
+                }
+                app = Some(started.method_id);
+                // Without a usable address the key is still typed in by hand.
+                let qr = Qr::otpauth(address.reveal(), secret.reveal());
+                Event::Enrollment(Enrollment::Enter(Some(secret), qr))
+            }
+        };
+        out.emit(said).await;
     }
 }
 /// A method's name as the web client limits it: trimmed, at most 64 characters.

@@ -9,7 +9,7 @@ fn way(kind: WayKind, name: &str) -> Way {
     }
 }
 fn ids(login: &Login) -> Vec<Id> {
-    login.layout().0.into_iter().map(|h| h.id).collect()
+    login.hits().into_iter().map(|h| h.id).collect()
 }
 fn click(login: &mut Login, id: Id) -> Option<LoginAction> {
     login.reveal(id);
@@ -19,6 +19,10 @@ fn click(login: &mut Login, id: Id) -> Option<LoginAction> {
     login.event(Event::Move(r.x + 1, r.y + 2));
     login.event(Event::Down);
     login.event(Event::Up)
+}
+/// Whether `id` does not answer a click.
+fn click_off(login: &mut Login, id: Id) -> bool {
+    !ids(login).contains(&id) && login.activate(id).is_none()
 }
 fn type_in(login: &mut Login, f: Field, text: &str) {
     click(login, Id::Field(f));
@@ -66,8 +70,7 @@ fn probed(w: u32, h: u32, facts: Facts) -> Login {
 /// The ways in under the form, with what a screen reader says for each.
 fn alternatives(login: &Login) -> Vec<(Id, String)> {
     login
-        .layout()
-        .0
+        .hits()
         .into_iter()
         .filter(|h| matches!(h.id, Id::Passkey | Id::Provider(_)))
         .map(|h| (h.id, h.label))
@@ -79,6 +82,7 @@ fn preview() -> Preview {
         description: "Gramy w piątki.".into(),
         channel: Some("ogólny".into()),
         inviter: "Ola".into(),
+        color: "oklch(0.58 0.14 264)".into(),
         expires: Some("2027-01-31T12:00:00Z".into()),
     }
 }
@@ -145,36 +149,84 @@ fn instance_page_leads_to_sign_in_and_back() {
 }
 
 #[test]
-fn enrollment_requires_explicit_choice_and_backup_acknowledgment() {
-    let mut login = Login::new(320, 300, String::new());
-    login.enrollment(choose(true, true));
-    assert_eq!(login.page, Page::Enroll);
+fn a_step_is_set_up_by_any_way_and_ends_with_saved_codes() {
+    let mut login = signing_in(320, 300);
+    // It opens on the app, whose key is asked for at once.
     assert!(matches!(
-        click(&mut login, Id::Way(2)),
+        login.enrollment(choose(true, true)),
+        Some(LoginAction::Enroll(Enroll::Start { email: false }))
+    ));
+    assert_eq!(login.page, Page::Enroll);
+    assert_eq!(ids(&login), [Id::Way(1), Id::Way(2), Id::Cancel]);
+    // The key comes while another way is read, and waits there.
+    assert!(click(&mut login, Id::Way(2)).is_none());
+    login.enrollment(key());
+    let code = Id::Field(Field::Code);
+    assert!(!ids(&login).contains(&code), "nothing was mailed yet");
+    assert!(login.event(Event::Key(Key::Enter)).is_none());
+    assert!(matches!(
+        click(&mut login, Id::Send),
         Some(LoginAction::Enroll(Enroll::Start { email: true }))
     ));
-    login.enrollment(Enrollment::Enter(None, None));
-    assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
-    assert!(login.event(Event::Text("12345".into())).is_none());
+    login.mailed(true, 60);
+    assert_eq!(login.focus.focused, Some(code));
+    assert!(click_off(&mut login, Id::Send), "not before the time is up");
+    // Six digits are not sent by themselves: the box under them may follow.
+    login.trusted_device(14, false);
+    click(&mut login, code);
+    assert!(login.event(Event::Text("123456".into())).is_none());
+    let order = ids(&login);
+    let at = |id: Id| order.iter().position(|&i| i == id).unwrap();
+    assert!(at(code) < at(Id::Remember) && at(Id::Remember) < at(Id::Submit));
     assert!(
-        matches!(login.event(Event::Text("6".into())), Some(LoginAction::Verify(0, code)) if code == "123456")
+        matches!(click(&mut login, Id::Submit), Some(LoginAction::Verify(1, code)) if code == "123456")
     );
-    assert!(login.value(Field::Code).is_empty());
+    login.challenge_message("Ten kod nie pasuje albo już wygasł.");
+    assert!(login.value(Field::Code).is_empty() && login.focus.focused == Some(code));
+    // Back at the app there is a new key, as on the web.
+    assert!(matches!(
+        click(&mut login, Id::Way(0)),
+        Some(LoginAction::Enroll(Enroll::Start { email: false }))
+    ));
+    assert!(!ids(&login).contains(&Id::Copy));
+    login.enrollment(key());
+    assert!(
+        matches!(click(&mut login, Id::Copy), Some(LoginAction::Copy(key)) if key.reveal() == KEY)
+    );
+    click(&mut login, code);
+    login.event(Event::Text("654321".into()));
+    assert!(matches!(
+        login.event(Event::Key(Key::Enter)),
+        Some(LoginAction::Verify(0, _))
+    ));
     login.enrollment(Enrollment::Save(vec![Secret::new("A".repeat(31)); 10]));
+    assert_eq!(login.page, Page::Codes);
     assert!(login.event(Event::Key(Key::Escape)).is_none());
-    let mut surface = Surface::new(320, 300);
-    login.draw(&mut surface, &DeviceTheme::default());
-    assert!(click(&mut login, Id::Submit).is_none());
+    assert!(!ids(&login).contains(&Id::Submit), "not before the tick");
+    assert!(login.event(Event::Key(Key::Enter)).is_none());
     assert_eq!(login.focus.focused, Some(Id::Saved));
+    login.event(Event::Key(Key::Enter));
+    assert!(!login.saved, "a box takes Space");
     login.event(Event::Text(" ".into()));
-    assert!(login.saved);
     assert!(matches!(
         click(&mut login, Id::Submit),
         Some(LoginAction::Enroll(Enroll::Acknowledge))
     ));
     login.error("");
-    assert!(login.enrollment.is_none());
-    assert_eq!(login.page, Page::Instance);
+    assert!(login.codes.is_empty() && login.page == Page::SignIn);
+}
+
+#[test]
+fn a_key_that_was_not_made_can_be_asked_for_again() {
+    let mut login = signing_in(320, 640);
+    login.enrollment(choose(false, false));
+    login.challenge_message("Nie udało się potwierdzić. Spróbuj ponownie.");
+    assert!(login.problem.is_some());
+    assert!(matches!(
+        click(&mut login, Id::Submit),
+        Some(LoginAction::Enroll(Enroll::Start { email: false }))
+    ));
+    assert!(login.problem.is_none() && !ids(&login).contains(&Id::Submit));
 }
 
 #[test]
@@ -185,35 +237,119 @@ fn challenge_routes_email_and_recovery_and_clears_code() {
         way(WayKind::Recovery, ""),
     ]);
     assert_eq!(login.page, Page::Challenge);
-    assert!(!ids(&login).contains(&Id::Show));
+    // A mailed code is asked for before it can be typed.
+    assert_eq!(login.focus.focused, None);
     assert!(matches!(
         click(&mut login, Id::Send),
         Some(LoginAction::SendEmail(0))
     ));
-    login.challenge_message(language::worker_message(stellarr_client::CODE_SENT));
-    assert!(!login.notice.is_empty() && login.problem.is_none());
-    click(&mut login, Id::Field(Field::Code));
+    login.mailed(true, 0);
+    assert!(login.problem.is_none());
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
     assert!(
         matches!(login.event(Event::Text("12-34 56".into())), Some(LoginAction::Verify(0, code)) if code == "123456")
     );
-    assert!(login.value(Field::Code).is_empty());
     assert!(login.busy);
-    login.challenge_message(language::worker_message(
-        "Sprawdź kod lub rozpocznij logowanie ponownie.",
-    ));
+    login.challenge_message("Ten kod nie pasuje albo już wygasł.");
+    assert!(login.value(Field::Code).is_empty());
     click(&mut login, Id::Way(1));
     assert!(login.code_is_text());
     login.event(Event::Text("abcd-1234".into()));
     assert!(
         matches!(login.event(Event::Key(Key::Enter)), Some(LoginAction::Verify(1, code)) if code == "abcd-1234")
     );
-    assert!(login.value(Field::Code).is_empty());
     assert!(matches!(
         login.event(Event::Key(Key::Escape)),
         Some(LoginAction::Cancel)
     ));
-    assert!(login.ways.is_empty());
+    assert!(login.ways.is_empty() && login.value(Field::Code).is_empty());
     assert_eq!(login.page, Page::SignIn);
+}
+
+#[test]
+fn another_mail_waits_and_the_button_counts_down() {
+    use stellarr_ui::motion::Reduce;
+    let mut login = signing_in(680, 900);
+    login.challenge(vec![
+        way(WayKind::Email, "Work"),
+        way(WayKind::Recovery, ""),
+    ]);
+    let mut s = Surface::new(680, 900);
+    let mut frame = |login: &Login, at| {
+        s.frame(at, Reduce::Setting);
+        login.draw(&mut s, &DeviceTheme::default());
+        s.next_frame()
+    };
+    assert_eq!(frame(&login, 1000), None);
+    // Asked for too soon after one sent from elsewhere.
+    click(&mut login, Id::Send);
+    login.mailed(false, 45);
+    assert!(login.problem.as_ref().unwrap().1.contains("45"));
+    assert!(!login.busy && !ids(&login).contains(&Id::Send));
+    assert!(login.activate(Id::Send).is_none());
+    let next = frame(&login, 2000).expect("the seconds go on");
+    assert!((2001..=3000).contains(&next), "{next}");
+    login.until = Some(Instant::now());
+    assert!(ids(&login).contains(&Id::Send));
+    assert_eq!(frame(&login, 3000), None);
+}
+
+#[test]
+fn the_step_says_whom_it_is_for_and_leads_back() {
+    let mut login = signing_in(680, 900);
+    login.challenge(vec![way(WayKind::App, "Phone"), way(WayKind::Recovery, "")]);
+    login.trusted_device(14, false);
+    login.asked(Someone {
+        username: "maja".into(),
+        display_name: "Maja Nowak".into(),
+        avatar_color: "oklch(0.58 0.14 30)".into(),
+    });
+    let order = ids(&login);
+    assert_eq!(order.iter().filter(|&&id| id == Id::Cancel).count(), 1);
+    assert_eq!(order[0], Id::Cancel);
+    assert_eq!(login.hits()[0].label, web!("auth.mfa.notMe"));
+    assert!(matches!(
+        click(&mut login, Id::Cancel),
+        Some(LoginAction::Cancel)
+    ));
+    assert!(login.page == Page::SignIn && login.someone.is_none());
+}
+
+#[test]
+fn several_apps_share_one_way_and_are_picked_from_a_list() {
+    let mut login = signing_in(680, 900);
+    login.challenge(vec![
+        way(WayKind::App, "Telefon"),
+        way(WayKind::App, "Tablet"),
+        way(WayKind::Recovery, ""),
+    ]);
+    assert_eq!(
+        ids(&login),
+        [
+            Id::Apps,
+            Id::Field(Field::Code),
+            Id::Submit,
+            Id::Way(2),
+            Id::Cancel
+        ]
+    );
+    login.event(Event::Tab { reverse: true });
+    assert_eq!(login.focus.focused, Some(Id::Apps));
+    for key in [Key::Enter, Key::Down, Key::Enter] {
+        assert!(login.event(Event::Key(key)).is_none());
+    }
+    assert!(!login.apps.is_open());
+    assert_eq!(login.way, 1);
+    // Escape closes the list and not the step.
+    click(&mut login, Id::Apps);
+    assert!(login.apps.is_open());
+    assert!(login.event(Event::Key(Key::Escape)).is_none());
+    assert!(!login.apps.is_open() && login.page == Page::Challenge);
+    click(&mut login, Id::Field(Field::Code));
+    assert!(matches!(
+        login.event(Event::Text("123456".into())),
+        Some(LoginAction::Verify(1, _))
+    ));
 }
 
 #[test]
@@ -222,12 +358,10 @@ fn wrong_mfa_code_keeps_the_step_and_empties_the_cells() {
     login.challenge(vec![way(WayKind::App, "Phone"), way(WayKind::Recovery, "")]);
     login.event(Event::Text("111111".into()));
     assert!(login.busy);
-    login.challenge_message(language::worker_message(
-        "Sprawdź kod lub rozpocznij logowanie ponownie.",
-    ));
+    login.challenge_message("Ten kod nie pasuje albo już wygasł.");
     assert_eq!(login.page, Page::Challenge);
     assert!(!login.busy && login.value(Field::Code).is_empty());
-    assert!(matches!(login.problem, Some((Some(Field::Code), _))));
+    assert!(login.problem.is_some() && login.invalid(Field::Code));
     assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
     login.event(Event::Key(Key::Backspace));
     assert!(
@@ -257,14 +391,14 @@ fn late_answers_after_going_back_are_ignored() {
 
     let mut login = signing_in(320, 640);
     assert!(matches!(
-        click(&mut login, Id::Cancel),
+        login.event(Event::Key(Key::Escape)),
         Some(LoginAction::Cancel)
     ));
     login.challenge(vec![way(WayKind::Recovery, "")]);
     login.enrollment(choose(false, false));
     login.recovery(Recovery::Reset);
     assert_eq!(login.page, Page::SignIn);
-    assert!(login.ways.is_empty() && login.enrollment.is_none());
+    assert!(login.ways.is_empty() && login.making.is_none());
     // Settings open a fresh overlay for the step and must still get it.
     let mut overlay = Login::new(320, 640, String::new());
     overlay.challenge(vec![way(WayKind::Recovery, "")]);
@@ -272,33 +406,73 @@ fn late_answers_after_going_back_are_ignored() {
 }
 
 #[test]
-fn native_passkey_prompts_are_explicit_and_never_send_passwords() {
+fn a_passkey_is_used_only_after_its_address_was_shown() {
     let origin = "https://chat.example";
-    let mut login = Login::new(320, 300, origin.into());
+    let mut login = probed(320, 300, facts("Nocna ekipa", false, true));
     type_in(&mut login, Field::Password, "unused");
     assert!(
         matches!(click(&mut login, Id::Passkey), Some(LoginAction::Connect { access: Access::Passkey, password, .. }) if password.is_empty())
     );
-    assert!(login.value(Field::Password).is_empty());
-    let mut login = Login::new(320, 300, String::new());
-    login.enrollment(choose(false, true));
-    assert!(matches!(
-        click(&mut login, Id::Way(1)),
-        Some(LoginAction::Enroll(Enroll::Passkey))
-    ));
     login.enrollment(Enrollment::Key(origin.into()));
-    assert!(!ids(&login).contains(&Id::Show));
+    assert_eq!(login.page, Page::Key);
     assert!(matches!(
         click(&mut login, Id::Submit),
         Some(LoginAction::Enroll(Enroll::UseKey(_)))
     ));
-    let mut login = Login::new(320, 300, String::new());
-    login.challenge_with_key(vec![way(WayKind::Recovery, "")]);
-    assert_eq!(login.focus.focused, Some(Id::Passkey));
+    // Given up, the sign-in is over; refused, the form says so.
+    login.error("Ten klucz dostępu nie został przyjęty.");
+    assert!(login.page == Page::SignIn && login.problem.is_some());
+    click(&mut login, Id::Passkey);
+    login.enrollment(Enrollment::Key(origin.into()));
     assert!(matches!(
-        login.event(Event::Key(Key::Enter)),
+        click(&mut login, Id::Cancel),
+        Some(LoginAction::Cancel)
+    ));
+    assert_eq!(login.page, Page::SignIn);
+}
+
+#[test]
+fn a_second_step_opens_on_the_passkey_and_comes_back_from_it() {
+    let origin = "https://chat.example";
+    let mut login = signing_in(320, 640);
+    login.challenge_with_key(vec![way(WayKind::App, "Phone"), way(WayKind::Recovery, "")]);
+    login.trusted_device(14, false);
+    assert!(!ids(&login).contains(&Id::Field(Field::Code)));
+    click(&mut login, Id::Remember);
+    for _ in 0..2 {
+        // Enter on the box sends the form and leaves the box as it is.
+        assert!(matches!(
+            login.event(Event::Key(Key::Enter)),
+            Some(LoginAction::Enroll(Enroll::Passkey))
+        ));
+        login.enrollment(Enrollment::Key(origin.into()));
+        assert_eq!(login.page, Page::Key);
+        // Given up once: a second Escape would end the sign-in itself.
+        assert!(matches!(
+            login.event(Event::Key(Key::Escape)),
+            Some(LoginAction::Enroll(Enroll::Cancel))
+        ));
+        assert!(login.event(Event::Key(Key::Escape)).is_none());
+        login.challenge_message("Nie użyto klucza dostępu.");
+        assert!(login.page == Page::Challenge && login.problem.is_some());
+        assert!(login.remember && !login.busy);
+    }
+    // The other ways are still there, and lead back to the passkey.
+    click(&mut login, Id::Way(0));
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
+    click(&mut login, Id::Way(2));
+    assert!(!ids(&login).contains(&Id::Field(Field::Code)));
+    // One made while a step is set up comes back there.
+    let mut login = signing_in(320, 640);
+    login.enrollment(choose(false, true));
+    click(&mut login, Id::Way(1));
+    assert!(matches!(
+        click(&mut login, Id::Submit),
         Some(LoginAction::Enroll(Enroll::Passkey))
     ));
+    login.enrollment(Enrollment::Key(origin.into()));
+    login.challenge_message("Nie użyto klucza dostępu.");
+    assert!(login.page == Page::Enroll && ids(&login).contains(&Id::Way(0)));
 }
 
 #[test]
@@ -307,17 +481,17 @@ fn narrow_prompt_requires_every_line_of_the_origin_before_authentication() {
         "https://{}example.test:8443",
         format!("{}.", "m".repeat(48)).repeat(4)
     );
-    let mut login = Login::new(320, 300, String::new());
+    let mut login = signing_in(320, 300);
     login.enrollment(Enrollment::Key(origin.clone()));
-    assert!(login.more_origin());
     let mut shown = String::new();
     loop {
-        let room = pages::plate_width(login.geometry().w);
-        for line in wrap(&origin, 13, room).skip(login.code_page).take(4) {
-            assert!(super::width(line, 13) <= room);
+        let w = login.frame().w;
+        let (lines, more) = login.origin_lines(w);
+        for line in lines {
+            assert!(stellarr_ui::text::mono::width(line, 13) <= pen::plate_room(w));
             shown.push_str(line);
         }
-        if !login.more_origin() {
+        if !more {
             break;
         }
         assert!(click(&mut login, Id::Submit).is_none());
@@ -335,8 +509,7 @@ fn language_picker_keeps_credentials_and_changes_labels_at_minimum_size() {
     login.event(Event::Text("https://example.test".into()));
     let submit = |login: &Login| {
         login
-            .layout()
-            .0
+            .hits()
             .into_iter()
             .find(|h| h.id == Id::Submit)
             .unwrap()
@@ -373,9 +546,8 @@ fn keyboard_demo_and_password_visibility() {
     login.event(Event::Key(Key::Enter));
     login.recovery(Recovery::Instance(facts("Stellarr", false, true)));
     assert_eq!(
-        &ids(&login)[..7],
+        &ids(&login)[..6],
         [
-            Id::Change,
             Id::Field(Field::Identifier),
             Id::Forgot,
             Id::Field(Field::Password),
@@ -426,14 +598,14 @@ fn register_from_an_invite_checks_fields_in_web_order() {
         login.event(Event::Key(Key::Enter)),
         Some(LoginAction::Connect { access: Access::Invite { code }, .. }) if code == "Ab_9"
     ));
-    assert_eq!(ids(&login), [Id::Cancel]);
+    assert_eq!(login.page, Page::Checking);
+    assert_eq!(ids(&login), [Id::Language, Id::Change]);
     login.recovery(Recovery::Invite(Some(preview())));
     assert_eq!(login.page, Page::Invite);
     login.event(Event::Key(Key::Enter));
     assert_eq!(login.page, Page::Register);
     assert_eq!(login.value(Field::Invite), "Ab_9");
-    assert_eq!(login.focus.focused, Some(Id::Field(Field::Display)));
-    login.event(Event::Text("Łukasz Żółć".into()));
+    type_in(&mut login, Field::Display, "Łukasz Żółć");
     assert_eq!(login.value(Field::Username), "lukasz.zolc");
     login.event(Event::Key(Key::Enter));
     assert!(matches!(login.problem, Some((Some(Field::Email), _))));
@@ -450,18 +622,18 @@ fn register_from_an_invite_checks_fields_in_web_order() {
             if origin == "https://example.test" && email == "qa@example.test" && code.reveal() == "Ab_9"
             && display_name == "Łukasz Żółć Jr" && username == "lukasz.zolcx" && password == "kotek mruczy w oknie")
     );
-    assert!(login.value(Field::Password).is_empty());
-    login.error("Sprawdź dane");
+    // Refused, everything typed is there to be corrected.
+    login.error(&refused(entry::USERNAME_TAKEN));
     assert_eq!(login.page, Page::Register);
-    assert_eq!(login.focus.focused, Some(Id::Field(Field::Password)));
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Username)));
+    assert!(login.invalid(Field::Username) && !login.invalid(Field::Display));
+    assert_eq!(login.value(Field::Password), "kotek mruczy w oknie");
 }
 
 #[test]
 fn owner_setup_asks_for_the_code_first() {
-    let mut login = Login::new(320, 640, "https://example.test".into());
-    click(&mut login, Id::Owner);
+    let mut login = probed(320, 640, facts("Stellarr", true, true));
     assert_eq!(login.page, Page::Setup);
-    assert_eq!(login.focus.focused, Some(Id::Field(Field::Setup)));
     login.event(Event::Key(Key::Enter));
     assert!(matches!(login.problem, Some((Some(Field::Setup), _))));
     login.event(Event::Text("setup-code".into()));
@@ -470,7 +642,6 @@ fn owner_setup_asks_for_the_code_first() {
     type_in(&mut login, Field::Password, "kotek mruczy w oknie");
     assert!(login.event(Event::Key(Key::Enter)).is_none());
     assert_eq!(login.page, Page::Server);
-    assert_eq!(login.focus.focused, Some(Id::Field(Field::Server)));
     assert_eq!(login.value(Field::Text), "ogólny");
     assert_eq!(login.value(Field::Password), "kotek mruczy w oknie");
     login.event(Event::Key(Key::Enter));
@@ -522,12 +693,24 @@ fn owner_setup_returns_to_the_refused_step_and_shows_the_first_invite() {
         matches!(login.problem, Some((Some(Field::Setup), ref m)) if m == web!("auth.setup.codeRefused"))
     );
     assert_eq!(login.focus.focused, Some(Id::Field(Field::Setup)));
-    login.event(Event::Key(Key::Enter));
-    type_in(&mut login, Field::Password, "kotek mruczy w oknie");
+    // The refusal stands right under the code, not at the form's end.
+    let shown = |login: &Login, id| login.rect(id).unwrap().y;
+    let gap = shown(&login, Id::Field(Field::Display)) - shown(&login, Id::Field(Field::Setup));
+    login.problem = Some((Some(Field::Email), "x".into()));
+    let plain = shown(&login, Id::Field(Field::Display)) - shown(&login, Id::Field(Field::Setup));
+    assert!(gap > plain);
     login.event(Event::Key(Key::Enter));
     assert!(login.event(Event::Key(Key::Enter)).is_some());
+    // The page is there before its link, which cannot be copied yet.
+    login.founding();
+    assert_eq!(login.page, Page::Founded);
+    assert_eq!(ids(&login), [Id::Submit]);
     login.founded(Some("http://localhost:8080/invite/Ab-1".into()));
     assert_eq!(login.page, Page::Founded);
+    assert!(matches!(
+        click(&mut login, Id::Guide),
+        Some(LoginAction::Open(_))
+    ));
     assert!(login.value(Field::Password).is_empty());
     assert!(login.event(Event::Key(Key::Escape)).is_none());
     assert_eq!(login.page, Page::Founded);
@@ -557,28 +740,29 @@ fn new_pages_tab_in_reading_order_and_enter_submits() {
             Id::Voice,
             field(Field::Voice),
             Id::Submit,
-            Id::Back
+            Id::Back,
+            Id::Language,
+            Id::Change
         ]
     );
-    login.event(Event::Tab { reverse: false });
-    login.event(Event::Tab { reverse: false });
-    login.event(Event::Tab { reverse: false });
+    for _ in 0..4 {
+        login.event(Event::Tab { reverse: false });
+    }
     assert_eq!(login.focus.focused, Some(Id::Voice));
     login.event(Event::Key(Key::Enter));
     assert!(!login.voice && !ids(&login).contains(&field(Field::Voice)));
-    login.preview = Some(Some(preview()));
+    let bar = [Id::Language, Id::Change];
+    login.preview = Some(preview());
     login.go(Page::Invite);
-    assert_eq!(ids(&login), [Id::Submit, Id::Account, Id::Home]);
-    login.link = Some("https://example.test/invite/x".into());
+    assert_eq!(ids(&login), [&[Id::Submit, Id::Account], &bar[..]].concat());
+    login.link = Link::Ready("https://example.test/invite/x".into());
     login.go(Page::Founded);
     assert_eq!(ids(&login), [Id::Copy, Id::Submit]);
     login.go(Page::Offline);
-    assert_eq!(ids(&login), [Id::Submit, Id::Change]);
+    assert_eq!(ids(&login), [&[Id::Submit], &bar[..]].concat());
     login.go(Page::Redeem);
-    assert_eq!(
-        ids(&login),
-        [field(Field::Recovery), Id::Show, Id::Submit, Id::Home]
-    );
+    let redeem = [field(Field::Recovery), Id::Submit, Id::Home];
+    assert_eq!(ids(&login), [&redeem, &bar[..]].concat());
     login.event(Event::Key(Key::Escape));
     assert_eq!(login.page, Page::SignIn);
 }
@@ -597,6 +781,7 @@ fn a_founded_owner_returns_to_sign_in_not_setup() {
     login.event(Event::Key(Key::Enter));
     type_in(&mut login, Field::Server, "Nocna ekipa");
     assert!(login.event(Event::Key(Key::Enter)).is_some());
+    login.founding();
     login.founded(None);
     assert_eq!(login.page, Page::Founded);
     assert!(login.event(Event::Key(Key::Enter)).is_some());
@@ -645,9 +830,8 @@ fn a_broken_session_offers_to_connect_to_the_same_server_again() {
     login.failed();
     assert_eq!(login.page, Page::Failed);
     assert_eq!(login.outcome(), Some("27-connecting"));
-    assert!(login.geometry().scene.is_none());
-    assert_eq!(ids(&login), [Id::Submit, Id::Change]);
-    assert_eq!(login.focus.focused, Some(Id::Submit));
+    assert!(login.frame().scene.is_none());
+    assert_eq!(ids(&login), [Id::Submit, Id::Language, Id::Change]);
     let Some(LoginAction::Connect {
         access: Access::Restore,
         origin: asked,
@@ -672,7 +856,7 @@ fn instance_answers_lead_to_setup_sign_in_or_offline() {
     login.event(Event::Key(Key::Enter));
     login.error(&offline());
     assert_eq!(login.page, Page::Offline);
-    assert!(login.geometry().scene.is_none());
+    assert!(login.frame().scene.is_none());
     assert!(matches!(
         login.event(Event::Key(Key::Enter)),
         Some(LoginAction::Connect {
@@ -688,11 +872,8 @@ fn instance_answers_lead_to_setup_sign_in_or_offline() {
     login.recovery(Recovery::Instance(facts("Nocna ekipa", false, false)));
     assert_eq!(login.page, Page::SignIn);
     let shown = ids(&login);
-    assert!(
-        !shown.contains(&Id::Passkey)
-            && !shown.iter().any(|id| matches!(id, Id::Provider(_)))
-            && !shown.contains(&Id::Owner)
-    );
+    assert!(!shown.contains(&Id::Passkey));
+    assert!(!shown.iter().any(|id| matches!(id, Id::Provider(_))));
     // The probe's answer for another address is about a page that is gone.
     click(&mut login, Id::Change);
     login.event(Event::Key(Key::Enter));
@@ -721,6 +902,14 @@ fn invite_sign_in_joins_and_late_previews_are_ignored() {
     login.error("");
     click(&mut login, Id::Invite);
     login.event(Event::Key(Key::Enter));
+    // No answer: the invite is asked about again, not the instance.
+    login.error(&offline());
+    assert_eq!(login.page, Page::Offline);
+    assert!(matches!(
+        login.event(Event::Key(Key::Enter)),
+        Some(LoginAction::Connect { access: Access::Invite { code }, .. }) if code == "Ab_9"
+    ));
+    assert_eq!(login.page, Page::Checking);
     login.recovery(Recovery::Invite(None));
     assert_eq!(login.page, Page::Invite);
     assert_eq!(login.outcome(), Some("27-connecting"));
@@ -731,7 +920,6 @@ fn invite_sign_in_joins_and_late_previews_are_ignored() {
     login.recovery(Recovery::Invite(Some(preview())));
     click(&mut login, Id::Account);
     assert_eq!(login.page, Page::SignIn);
-    assert!(!ids(&login).contains(&Id::Invite));
     type_in(&mut login, Field::Password, "secret password");
     assert!(matches!(
         login.event(Event::Key(Key::Enter)),
@@ -740,20 +928,23 @@ fn invite_sign_in_joins_and_late_previews_are_ignored() {
 }
 
 #[test]
-fn operator_recovery_credential_is_masked_and_redeemed() {
+fn operator_recovery_credential_is_readable_and_redeemed() {
     let mut login = signing_in(320, 640);
     login.recovery(Recovery::Redeem);
     assert_eq!(login.page, Page::Redeem);
-    assert!(Field::Recovery.secret());
     login.event(Event::Key(Key::Enter));
     assert!(matches!(login.problem, Some((Some(Field::Recovery), _))));
     login.event(Event::Text("CANARY-CREDENTIAL-0001".into()));
-    assert!(!login.shown_value(Field::Recovery).0.contains("CANARY"));
+    // Copied off paper, it can be checked; a screen reader gets no value.
+    assert_eq!(
+        login.shown_value(Field::Recovery).0,
+        "CANARY-CREDENTIAL-0001"
+    );
+    assert!(Field::Recovery.secret() && !ids(&login).contains(&Id::Show));
     assert!(matches!(
         login.event(Event::Key(Key::Enter)),
         Some(LoginAction::Connect { access: Access::Redeem { credential }, .. }) if credential.reveal() == "CANARY-CREDENTIAL-0001"
     ));
-    assert!(login.value(Field::Recovery).is_empty());
     login.error(&refused(entry::REDEEM_REFUSED));
     assert_eq!(login.page, Page::Redeem);
     assert!(
@@ -761,28 +952,9 @@ fn operator_recovery_credential_is_masked_and_redeemed() {
     );
     // A late redeem prompt after going back is ignored.
     click(&mut login, Id::Home);
+    assert!(login.value(Field::Recovery).is_empty());
     login.recovery(Recovery::Redeem);
     assert_eq!(login.page, Page::SignIn);
-}
-
-#[test]
-fn the_operator_credential_can_be_shown_like_a_password() {
-    let mut login = signing_in(320, 640);
-    login.recovery(Recovery::Redeem);
-    type_in(&mut login, Field::Recovery, "CANARY-CREDENTIAL-0001");
-    assert!(!login.shown_value(Field::Recovery).0.contains("CANARY"));
-    let show = login.layout().0.into_iter().find(|h| h.id == Id::Show);
-    assert_eq!(show.unwrap().label, "Pokaż kod odzyskiwania");
-    click(&mut login, Id::Show);
-    assert_eq!(
-        login.shown_value(Field::Recovery).0,
-        "CANARY-CREDENTIAL-0001"
-    );
-    login.event(Event::Blur);
-    assert!(!login.shown_value(Field::Recovery).0.contains("CANARY"));
-    click(&mut login, Id::Show);
-    click(&mut login, Id::Home);
-    assert!(!login.shown && login.value(Field::Recovery).is_empty());
 }
 
 #[test]
@@ -855,7 +1027,6 @@ fn the_second_step_offers_to_remember_the_device_as_on_the_web() {
     // After sending the email and above the code, as on the web.
     assert!(!order.contains(&Id::Trusted));
     assert!(at(Id::Send) < at(Id::Remember) && at(Id::Remember) < at(Id::Field(Field::Code)));
-    assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
     assert_eq!(
         remember_item(&login),
         Some((Role::CheckBox, Some(Toggled::False)))
@@ -879,9 +1050,7 @@ fn the_second_step_offers_to_remember_the_device_as_on_the_web() {
     // While the answer runs the choice stays as it was sent.
     assert!(login.activate(Id::Remember).is_none());
     assert!(login.remember);
-    login.challenge_message(language::worker_message(
-        "Sprawdź kod lub rozpocznij logowanie ponownie.",
-    ));
+    login.challenge_message("Ten kod nie pasuje albo już wygasł.");
     assert!(matches!(
         click(&mut login, Id::Remember),
         Some(LoginAction::Enroll(Enroll::Remember(false)))
@@ -899,7 +1068,7 @@ fn the_second_step_offers_to_remember_the_device_as_on_the_web() {
 #[test]
 fn a_remembered_device_answers_the_step_in_one_click() {
     let mut login = signing_in(320, 640);
-    login.challenge_with_key(vec![way(WayKind::App, "Phone"), way(WayKind::Recovery, "")]);
+    login.challenge(vec![way(WayKind::App, "Phone"), way(WayKind::Recovery, "")]);
     login.trusted_device(30, true);
     let order = ids(&login);
     // The button and the divider come first; the code keeps the focus.
@@ -908,8 +1077,7 @@ fn a_remembered_device_answers_the_step_in_one_click() {
     assert_eq!(login.focus.focused, Some(Id::Field(Field::Code)));
     let label = |login: &Login, id: Id| {
         login
-            .layout()
-            .0
+            .hits()
             .into_iter()
             .find(|h| h.id == id)
             .map(|h| h.label)
@@ -929,43 +1097,9 @@ fn a_remembered_device_answers_the_step_in_one_click() {
     assert!(login.busy);
     // Nothing else goes while it is checked.
     assert!(login.activate(Id::Trusted).is_none());
-    assert!(login.activate(Id::Passkey).is_none());
-    login.challenge_message(language::worker_message(
-        "Sprawdź kod lub rozpocznij logowanie ponownie.",
-    ));
+    assert!(login.activate(Id::Submit).is_none());
+    login.challenge_message("Ten kod nie pasuje albo już wygasł.");
     assert!(!login.busy && ids(&login).contains(&Id::Trusted));
-    // The passkey way keeps the box above its button.
-    click(&mut login, Id::Passkey);
-    login.enrollment(Enrollment::Key("https://example.test".into()));
-    assert!(ids(&login).contains(&Id::Remember));
-}
-
-#[test]
-fn setting_a_step_up_offers_the_box_with_each_way() {
-    let mut login = signing_in(680, 900);
-    login.enrollment(choose(true, true));
-    login.trusted_device(14, false);
-    let order = ids(&login);
-    let at = |id: Id| order.iter().position(|&i| i == id).unwrap();
-    // A passkey is made from its row, so the box is on the list too.
-    assert!(at(Id::Way(2)) < at(Id::Remember));
-    assert!(matches!(
-        click(&mut login, Id::Remember),
-        Some(LoginAction::Enroll(Enroll::Remember(true)))
-    ));
-    assert!(matches!(
-        click(&mut login, Id::Way(0)),
-        Some(LoginAction::Enroll(Enroll::Start { email: false }))
-    ));
-    login.enrollment(key());
-    // Above the code, which goes by itself at its sixth digit; still ticked.
-    let order = ids(&login);
-    let at = |id: Id| order.iter().position(|&i| i == id).unwrap();
-    assert!(at(Id::Copy) < at(Id::Remember) && at(Id::Remember) < at(Id::Field(Field::Code)));
-    assert!(login.remember);
-    // A new step starts unticked.
-    login.enrollment(choose(false, false));
-    assert!(!login.remember && login.trust.is_none());
 }
 
 #[test]
@@ -991,6 +1125,8 @@ fn a_session_that_ended_asks_the_instance_again_and_says_why() {
         login.error(&offline());
         assert_eq!(login.page, Page::Offline);
         assert!(login.event(Event::Key(Key::Enter)).is_some());
+        // The page says it is checked, as the web's does.
+        assert!(login.page == Page::SignIn && login.checking());
     }
     login.recovery(Recovery::Instance(facts("Nocna ekipa", false, true)));
     assert_eq!(login.problem, Some((None, "Koniec sesji.".into())));
@@ -1089,7 +1225,7 @@ fn a_finished_sign_in_says_it_is_checked_until_the_app_opens() {
     code.opening();
     for mut login in [password, code] {
         assert!(login.page == Page::SignIn && login.checking());
-        assert_eq!(ids(&login), [Id::Change, Id::Language]);
+        assert_eq!(ids(&login), [Id::Language, Id::Change]);
         assert!(matches!(
             click(&mut login, Id::Change),
             Some(LoginAction::Cancel)
@@ -1124,7 +1260,7 @@ fn an_app_that_stopped_is_opened_again_or_left_by_its_own_buttons() {
         let tried = click(&mut login, Id::Again);
         assert!(matches!(tried, Some(LoginAction::Reload)));
         assert_eq!(login.page, Page::Stopped(Stop::Offline));
-        assert!(ids(&login).is_empty());
+        assert_eq!(ids(&login), [Id::Change], "only the way out");
         login.stopped(Stop::Offline);
     }
     // Another address lets go of the app that is waited for.
@@ -1184,21 +1320,14 @@ fn a_button_under_the_pointer_asks_for_frames_until_it_has_changed() {
 }
 
 #[test]
-fn an_operator_reset_names_the_step_and_the_codes_file() {
-    let mut login = Login::new(320, 640, String::new());
+fn recovery_codes_are_copied_and_saved_as_the_web_writes_them() {
+    let mut login = signing_in(320, 640);
     login.enrollment(Enrollment::Choose {
         email: false,
         passkey: false,
         recovery: true,
         account: "maja/../x".into(),
     });
-    assert_eq!(login.enroll_titles().0, web!("auth.enroll.recoveryTitle"));
-    login.enrollment(key());
-    assert_eq!(login.enroll_titles().0, web!("auth.enroll.recoveryTitle"));
-    // The QR code stands above the key, so the page grows by its square.
-    let with = login.measure().1;
-    login.enrollment(Enrollment::Enter(Some(Secret::new(KEY.into())), None));
-    assert!(with >= login.measure().1 + 176);
     login.enrollment(Enrollment::Save(vec![
         Secret::new("AAAA-1111".into()),
         Secret::new("BBBB-2222".into()),
@@ -1217,7 +1346,6 @@ fn an_operator_reset_names_the_step_and_the_codes_file() {
     // A fresh settings overlay knows no account and names none.
     let mut overlay = Login::new(320, 640, String::new());
     overlay.enrollment(Enrollment::Save(vec![Secret::new("AAAA-1111".into())]));
-    assert_eq!(overlay.enroll_titles().0, web!("auth.enroll.title"));
     assert!(matches!(
         click(&mut overlay, Id::Download),
         Some(LoginAction::Download { name, text }) if name == "stellarr-recovery-codes.txt" && text.reveal().starts_with("Kody zapasowe Stellarr. ")
@@ -1225,7 +1353,7 @@ fn an_operator_reset_names_the_step_and_the_codes_file() {
 }
 
 #[test]
-fn reset_keeps_origin_and_hides_the_link() {
+fn a_mailed_link_can_be_sent_again_and_pasted() {
     let mut login = Login::new(320, 640, "https://example.test".into());
     type_in(&mut login, Field::Identifier, "qa@example.test");
     click(&mut login, Id::Forgot);
@@ -1235,20 +1363,91 @@ fn reset_keeps_origin_and_hides_the_link() {
             if email == "qa@example.test" && origin == "https://example.test")
     );
     login.recovery(Recovery::Requested);
+    assert_eq!(login.page, Page::Sent);
+    // A minute goes by before another.
+    assert!(click_off(&mut login, Id::Send));
+    login.until = None;
+    assert!(
+        matches!(click(&mut login, Id::Send), Some(LoginAction::Connect { access: Access::Forgot { email }, .. }) if email == "qa@example.test")
+    );
+    login.error(&offline());
+    assert!(matches!(login.problem, Some((None, ref m)) if m == web!("auth.forgot.failed")));
+    click(&mut login, Id::Send);
+    login.recovery(Recovery::Requested);
+    assert!(login.page == Page::Sent && login.wait() > 0 && login.problem.is_none());
+    click(&mut login, Id::Mail);
     assert_eq!(login.page, Page::Reset);
-    assert_eq!(login.sent_to.as_deref(), Some("qa@example.test"));
-    login.event(Event::Text("dummy".into()));
+    type_in(&mut login, Field::Token, "dummy");
     assert_eq!(login.shown_value(Field::Token).0, "•••••");
     type_in(&mut login, Field::Password, "kotek mruczy w oknie");
     assert!(
         matches!(login.event(Event::Key(Key::Enter)), Some(LoginAction::Connect { access: Access::Reset { token }, password, .. })
             if token.reveal() == "dummy" && password == "kotek mruczy w oknie")
     );
-    assert!(login.value(Field::Token).is_empty() && login.value(Field::Password).is_empty());
     login.recovery(Recovery::Reset);
     assert_eq!(login.page, Page::Changed);
+    assert!(login.value(Field::Token).is_empty() && login.value(Field::Password).is_empty());
     login.event(Event::Key(Key::Enter));
     assert_eq!(login.page, Page::SignIn);
+}
+
+#[test]
+fn a_refused_sign_in_keeps_what_was_typed_until_it_is_sent_again() {
+    let mut login = signing_in(320, 640);
+    login.error("Nieprawidłowy login lub hasło.");
+    assert!(login.invalid(Field::Identifier) && login.invalid(Field::Password));
+    assert_eq!(login.focus.focused, Some(Id::Field(Field::Identifier)));
+    assert_eq!(login.value(Field::Password), "secret password");
+    type_in(&mut login, Field::Identifier, "2");
+    assert!(login.problem.is_some());
+    assert!(login.event(Event::Key(Key::Enter)).is_some());
+    assert!(login.problem.is_none());
+    // A link that leaves the page gives the request up.
+    assert!(matches!(
+        click(&mut login, Id::Forgot),
+        Some(LoginAction::Cancel)
+    ));
+    assert!(login.page == Page::Forgot && login.value(Field::Password).is_empty());
+}
+
+#[test]
+fn a_field_takes_no_more_than_the_webs() {
+    let mut login = Login::new(320, 640, "https://example.test".into());
+    login.go(Page::Register);
+    type_in(&mut login, Field::Username, &"a".repeat(30));
+    login.event(Event::Text("🦀b".into()));
+    // The crab takes the two places left.
+    assert_eq!(login.value(Field::Username), "a".repeat(30) + "🦀");
+    login.event(Event::Key(Key::Backspace));
+    login.event(Event::Text("bcd".into()));
+    assert_eq!(login.value(Field::Username), "a".repeat(30) + "bc");
+}
+
+#[test]
+fn a_long_page_scrolls_by_its_bar_and_the_scene_stays() {
+    let mut login = Login::new(1280, 520, "https://example.test".into());
+    login.go(Page::Register);
+    let whole = login.frame();
+    assert!(whole.limit > 0);
+    let x = 1280 - 4;
+    login.event(Event::Move(x, 4));
+    login.event(Event::Down);
+    login.event(Event::Move(x, 520));
+    assert_eq!(login.scroll, whole.limit, "dragged to its end");
+    login.event(Event::Up);
+    login.event(Event::Move(x, 260));
+    assert_eq!(login.scroll, whole.limit, "let go");
+    assert_eq!(login.frame().scene, whole.scene);
+    // Beside the thumb it goes a windowful.
+    login.event(Event::Move(x, 2));
+    login.event(Event::Down);
+    login.event(Event::Up);
+    assert!(login.scroll < whole.limit);
+    // A page that fits has none, and the same press does nothing.
+    let mut login = Login::new(1280, 900, "https://example.test".into());
+    login.event(Event::Move(x, 4));
+    login.event(Event::Down);
+    assert!(login.drag.is_none() && login.max_scroll() == 0);
 }
 
 /// Every page in every language at the web's three widths: hit targets
@@ -1309,19 +1508,21 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     named.push(("provider-waiting", waiting));
     let mut sign_up = Login::new(w, h, origin());
     sign_up.facts = Some(with_providers("Nocna ekipa", true));
-    sign_up.preview = Some(Some(preview()));
+    sign_up.preview = Some(preview());
     sign_up.go(Page::Register);
     sign_up.activate(Id::Provider(0));
     named.push(("register-providers", sign_up));
     let mut register = Login::new(w, h, origin());
     register.set(Field::Invite, "abc");
-    register.preview = Some(Some(preview()));
+    register.preview = Some(preview());
     register.go(Page::Register);
     named.push(("register", register));
     for (name, page) in [
         ("setup", Page::Setup),
         ("server", Page::Server),
         ("forgot", Page::Forgot),
+        ("sent", Page::Sent),
+        ("reading", Page::Checking),
         ("reset", Page::Reset),
         ("changed", Page::Changed),
         ("offline", Page::Offline),
@@ -1336,7 +1537,7 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
     }
     for (name, preview) in [("invite", Some(preview())), ("unusable", None)] {
         let mut login = Login::new(w, h, origin());
-        login.preview = Some(preview);
+        login.preview = preview;
         login.go(Page::Invite);
         named.push((name, login));
     }
@@ -1344,45 +1545,77 @@ fn sample(w: u32, h: u32) -> Vec<(&'static str, Login)> {
         ("founded", Some("https://chat.example.test/invite/Ab_9XyZ")),
         ("local", Some("http://localhost:8080/invite/Ab_9XyZ")),
         ("nolink", None),
+        ("making", Some("")),
     ] {
         let mut login = Login::new(w, h, origin());
         login.set(Field::Server, "Nocna ekipa");
-        login.link = link.map(str::to_owned);
+        login.link = match link {
+            Some("") => Link::Making,
+            Some(link) => Link::Ready(link.into()),
+            None => Link::Failed,
+        };
         login.go(Page::Founded);
         named.push((name, login));
     }
-    let mut pages: Vec<Login> = Vec::new();
-    // A sign-in's step offers to remember the device; one the instance
-    // remembers already also gets the button that answers with it.
-    for known in [false, true] {
-        let mut challenge = Login::new(w, h, String::new());
-        challenge.challenge_with_key(vec![
-            way(WayKind::App, "Phone"),
-            way(WayKind::Email, "Work"),
+    let ways = || {
+        vec![
+            way(WayKind::App, "Telefon"),
+            way(WayKind::App, "Tablet"),
+            way(WayKind::Email, "Praca"),
             way(WayKind::Recovery, ""),
-        ]);
-        challenge.trusted_device(14, known);
-        pages.push(challenge);
+        ]
+    };
+    // Each way to confirm; with a device the instance remembers there is
+    // also the button that answers with it.
+    for (i, name) in ["challenge", "apps", "mail", "code", "passkey"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut login = Login::new(w, h, String::new());
+        login.challenge_with_key(ways());
+        login.trusted_device(14, i == 0);
+        if i > 0 {
+            login.asked(Someone {
+                username: "maja".into(),
+                display_name: "Maja Nowak".into(),
+                avatar_color: "oklch(0.58 0.14 30)".into(),
+            });
+            login.choose(i - usize::from(i < 4));
+        }
+        if name == "mail" {
+            login.mailed(true, 0);
+        }
+        named.push((name, login));
     }
-    for state in [
-        choose(true, true),
-        Enrollment::Key(origin()),
-        key(),
-        Enrollment::Save(vec![
-            Secret::new("EXAMPLE-EXAMPLE-EXAMPLE-EXAMPLE".into());
-            10
-        ]),
+    for (name, state) in [
+        ("preparing", None),
+        ("key", Some(Enrollment::Key(origin()))),
+        ("totp", Some(key())),
+        (
+            "codes",
+            Some(Enrollment::Save(vec![
+                Secret::new(
+                    "EXAMPLE-EXAMPLE-EXAMPLE-EXAMPLE".into()
+                );
+                10
+            ])),
+        ),
     ] {
         let mut login = Login::new(w, h, String::new());
-        let offered = !matches!(state, Enrollment::Save(_));
-        login.enrollment(state);
-        if offered {
-            login.trusted_device(14, false);
+        login.enrollment(choose(true, true));
+        login.trusted_device(14, false);
+        if let Some(state) = state {
+            login.enrollment(state);
         }
-        pages.push(login);
+        named.push((name, login));
     }
-    let rest = ["challenge", "trusted", "choose", "key", "totp", "codes"];
-    named.extend(rest.into_iter().zip(pages));
+    for (name, way) in [("new-passkey", 1), ("new-mail", 2)] {
+        let mut login = Login::new(w, h, String::new());
+        login.enrollment(choose(true, true));
+        login.trusted_device(14, false);
+        login.choose(way);
+        named.push((name, login));
+    }
     let mut reset = Login::new(w, h, String::new());
     reset.enrollment(Enrollment::Choose {
         email: false,
@@ -1428,7 +1661,7 @@ fn a_certificate_is_trusted_only_by_its_own_button() {
     assert!(login.start().is_some());
     login.certificate(refusal(None));
     assert!(login.page == Page::Certificate && !login.busy);
-    assert_eq!(ids(&login), [Id::Trust, Id::Change]);
+    assert_eq!(ids(&login), [Id::Trust, Id::Change, Id::Language]);
     // Enter with nothing chosen trusts nothing.
     assert!(login.event(Event::Key(Key::Enter)).is_none());
     let Some(LoginAction::Trust(trusted)) = click(&mut login, Id::Trust) else {
@@ -1447,7 +1680,7 @@ fn a_certificate_is_trusted_only_by_its_own_button() {
     assert_eq!(login.value(Field::Origin), "https://chat.example.test");
     // A changed certificate offers leaving first and trust after it.
     login.certificate(refusal(Some([1; 32])));
-    assert_eq!(ids(&login), [Id::Change, Id::Trust]);
+    assert_eq!(ids(&login), [Id::Change, Id::Trust, Id::Language]);
     login.event(Event::Key(Key::Escape));
     assert_eq!(login.page, Page::Instance);
 }
@@ -1575,7 +1808,6 @@ fn a_provider_signs_in_through_the_browser_and_can_be_left() {
     assert_eq!(join, None);
     assert_eq!(origin, "https://example.test");
     assert!(username.is_empty() && password.is_empty());
-    assert!(login.value(Field::Password).is_empty());
     // While the browser is open the page waits, with a way out.
     let shown = ids(&login);
     assert!(shown.contains(&Id::Cancel) && !shown.contains(&Id::Submit));
@@ -1602,11 +1834,12 @@ fn a_provider_signs_in_through_the_browser_and_can_be_left() {
 #[test]
 fn registration_offers_the_providers_that_make_accounts() {
     let mut login = probed(680, 900, with_providers("", true));
-    login.preview = Some(Some(preview()));
+    login.preview = Some(preview());
+    login.go(Page::Invite);
+    assert!(ids(&login).contains(&Id::Provider(1)), "to sign in with");
     login.go(Page::Register);
     let offered: Vec<_> = login
-        .layout()
-        .0
+        .hits()
         .into_iter()
         .filter(|h| matches!(h.id, Id::Provider(_)))
         .map(|h| (h.id, h.label))

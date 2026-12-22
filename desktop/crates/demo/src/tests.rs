@@ -315,7 +315,7 @@ fn typing_during_a_pending_send_keeps_only_the_new_words() {
 }
 
 #[test]
-fn login_masks_and_drops_password_on_submission() {
+fn login_masks_its_password_and_sends_it_once() {
     let mut login = Login::new(320, 300, "https://localhost".into());
     login.event(Event::Text("Lena".into()));
     // Past the forgotten-password link, as on the web.
@@ -339,8 +339,6 @@ fn login_masks_and_drops_password_on_submission() {
     };
     assert_eq!(username, "Lena");
     assert_eq!(password, "ź");
-    assert!(login.event(Event::Key(Key::Enter)).is_none());
-    login.error("Spróbuj ponownie");
     assert!(login.event(Event::Key(Key::Enter)).is_none());
 }
 

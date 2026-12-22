@@ -2,8 +2,8 @@
 //! UI calls never block on a queue, network request or disk operation.
 pub mod attention;
 mod auth;
+pub use auth::{Access, CODE_SENT, Enroll, Enrollment, Qr, Recovery, Someone, Way, WayKind};
 pub mod badge;
-pub use auth::{Access, CODE_SENT, Enroll, Enrollment, Qr, Recovery, Way, WayKind};
 pub mod chat_ops;
 pub mod drafts;
 mod e2ee;
@@ -215,8 +215,11 @@ pub enum Event {
     /// How the oldest `Command::Appearance` not answered yet went.
     Appearance(ResultWire<()>),
     Recovery(Recovery),
-    /// The owner's account and first server exist. Carries the first invite
-    /// link when one could be made; the worker waits for Enroll::Acknowledge.
+    /// The owner's account and first server exist; the first invite is being
+    /// made.
+    Founding,
+    /// That invite's link, when one could be made; the worker waits for
+    /// Enroll::Acknowledge.
     Founded(Option<String>),
     Enrollment(Enrollment),
     EnrollmentCancelled,
@@ -255,6 +258,14 @@ pub enum Event {
     TrustedDevice {
         days: u32,
         known: bool,
+    },
+    /// Whom the second step of a sign-in is for. Sent after its ways.
+    Asked(Someone),
+    /// A code was mailed, or was asked for too soon after the last one;
+    /// `wait` seconds until another may be.
+    MailCode {
+        sent: bool,
+        wait: u32,
     },
     ChallengeMessage(&'static str),
     Chat(String, chat_ops::ResultView),
@@ -473,15 +484,15 @@ pub const NETWORK: &str = "Brak połączenia z serwerem.";
 pub const FAILED: &str = "Połączenie przerwał błąd aplikacji.";
 /// The instance talks only to a newer app.
 pub const OUTDATED: &str = "Wymagana aktualizacja aplikacji.";
-const INVALID: &str = "Nieprawidłowa odpowiedź serwera.";
+pub const INVALID: &str = "Nieprawidłowa odpowiedź serwera.";
 /// The server took this account out while the app was open.
 const KICKED: &str = "Konto wyrzucono z serwera.";
 const BANNED: &str = "Konto zbanowano na serwerze.";
 /// What only the reading of the app from its start tells apart.
-const BROKEN: &str = "Serwer nie wykonał żądania.";
+pub const BROKEN: &str = "Serwer nie wykonał żądania.";
 const MISSING: &str = "Serwer nie ma tego, o co proszono.";
 const REJECTED: &str = "Serwer odrzucił dane.";
-const LIMITED: &str = "Zbyt wiele żądań. Spróbuj ponownie później.";
+pub const LIMITED: &str = "Zbyt wiele żądań. Spróbuj ponownie później.";
 /// How signing out went. These end the session and are said on the form.
 pub const SIGNED_OUT: &str = "Wylogowano.";
 const SIGNED_OUT_KEPT: &str = "Wylogowano. Nie usunięto lokalnej historii.";

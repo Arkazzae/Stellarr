@@ -16,6 +16,9 @@ pub const PASSWORD_REFUSED: &str = "Hasło musi mieć od 8 do 256 znaków.";
 pub const INVITE_REFUSED: &str = "To zaproszenie już nie działa.";
 pub const SERVER_REFUSED: &str = "Sprawdź nazwę i opis serwera.";
 pub const CHANNEL_REFUSED: &str = "Sprawdź nazwy kanałów.";
+/// No account has this login and password.
+pub const LOGIN_REFUSED: &str = "Login albo hasło się nie zgadzają.";
+pub const LOGIN_FAILED: &str = "Nie udało się zalogować.";
 pub const TOO_MANY: &str = "Zbyt wiele prób. Spróbuj za kilka minut.";
 /// The operator's recovery credential was not accepted.
 pub const REDEEM_REFUSED: &str = "Ten kod odzyskiwania nie działa.";
@@ -87,6 +90,9 @@ pub struct Preview {
     pub description: String,
     pub channel: Option<String>,
     pub inviter: String,
+    /// The CSS colour the server gave the inviter. Pictures are served only
+    /// to a session, so an invite read without one names none.
+    pub color: String,
     pub expires: Option<String>,
 }
 
@@ -155,6 +161,8 @@ pub(crate) async fn invite(
         description: String,
         #[serde(default)]
         display_name: String,
+        #[serde(default)]
+        avatar_color: String,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -170,6 +178,7 @@ pub(crate) async fn invite(
         description: shown.server.description,
         channel: shown.channel.map(|c| c.name),
         inviter: shown.inviter.display_name,
+        color: shown.inviter.avatar_color,
         expires: shown.expires_at,
     }))
 }
@@ -183,6 +192,7 @@ pub(crate) async fn founded(
     rx: &mut mpsc::Receiver<Command>,
     out: &Output,
 ) -> ResultWire<()> {
+    out.emit(Event::Founding).await;
     let request = client
         .post(format!("{origin}/api/admin/invites"))
         .header(COOKIE, cookie.clone())

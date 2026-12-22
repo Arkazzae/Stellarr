@@ -187,6 +187,7 @@ macro_rules! web {
     ("auth.enroll.key") => { tr!("Klucz do wpisania ręcznie", "Key to type in by hand", "Schlüssel zum Eingeben von Hand") };
     ("auth.enroll.name") => { tr!("Nazwa", "Name", "Name") };
     ("auth.enroll.nameHint") => { tr!("Pomoże odróżnić tę metodę na liście, na przykład „Telefon”.", "Helps tell this method apart in the list, for example “Phone”.", "Hilft, diese Methode in der Liste zu unterscheiden, zum Beispiel \"Telefon\".") };
+    ("auth.enroll.otherWays") => { tr!("Inne sposoby", "Other ways", "Weitere Möglichkeiten") };
     ("auth.enroll.passkeyName") => { tr!("Klucz dostępu", "Passkey", "Passkey") };
     ("auth.enroll.preparing") => { tr!("Przygotowuję klucz…", "Preparing a key…", "Schlüssel wird vorbereitet…") };
     ("auth.enroll.recoveryDescription") => { tr!("Administrator zresetował zabezpieczenia konta. Ustaw nową metodę, żeby wrócić do Stellarr.", "An administrator reset this account's security. Set up a new method to get back into Stellarr.", "Ein Administrator setzt die Sicherheit dieses Kontos zurück. Richten Sie eine neue Methode ein, um wieder in Stellarr einzusteigen.") };
@@ -198,16 +199,19 @@ macro_rules! web {
     ("auth.enroll.voluntaryTitle") => { tr!("Dodaj metodę logowania", "Add a login method", "Hinzufügen einer Login-Methode") };
     ("auth.enroll.wayEmailDetail") => { tr!("Na adres przypisany do konta", "Sent to the address on your account", "An die Adresse in Ihrem Konto gesendet") };
     ("auth.forgot.description") => { tr!("Podaj e-mail przypisany do konta. Jeśli go rozpoznamy, wyślemy jednorazowy link ważny przez 60 minut.", "Enter the email linked to your account. If we recognise it, we will send a one-time link valid for 60 minutes.", "Geben Sie die E-Mail-Adresse ein, die mit Ihrem Konto verknüpft ist. Wenn wir es erkennen, senden wir einen einmaligen Link, der für 60 Minuten gültig ist.") };
+    ("auth.forgot.failed") => { tr!("Nie udało się wysłać prośby. Sprawdź połączenie i spróbuj ponownie.", "The request could not be sent. Check your connection and try again.", "Die Anfrage konnte nicht gesendet werden. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.") };
     ("auth.forgot.missing") => { tr!("Podaj adres e-mail przypisany do konta.", "Enter the email address on your account.", "Geben Sie die E-Mail-Adresse in Ihrem Konto ein.") };
     ("auth.forgot.nothingCame") => { tr!("Nic nie przyszło? Sprawdź folder spam albo poproś administratora instancji o nowe hasło.", "Nothing arrived? Check your spam folder, or ask the instance's administrator for a new password.", "Ist nichts angekommen? Überprüfen Sie Ihren Spam-Ordner oder fragen Sie den Administrator der Instanz nach einem neuen Passwort.") };
     ("auth.forgot.otherAddress") => { tr!("Wpisz inny adres", "Use another address", "Andere Adresse verwenden") };
     ("auth.forgot.pending") => { tr!("Wysyłanie…", "Sending…", "Wird gesendet…") };
+    ("auth.forgot.resend") => { tr!("Wyślij ponownie", "Send again", "Erneut senden") };
     ("auth.forgot.return") => { tr!("Wróć do logowania", "Back to login", "Zurück zur Anmeldung") };
     ("auth.forgot.sentTitle") => { tr!("Sprawdź skrzynkę", "Check your inbox", "Posteingang prüfen") };
     ("auth.forgot.submit") => { tr!("Wyślij link do zmiany hasła", "Send password reset link", "Passwort zurücksetzen Link senden") };
     ("auth.forgot.title") => { tr!("Odzyskaj dostęp", "Recover access", "Zugriff wiederherstellen") };
     ("auth.invite.backToLogin") => { tr!("Wróć do logowania", "Back to login", "Zurück zur Anmeldung") };
     ("auth.invite.checking") => { tr!("Sprawdzamy, dokąd prowadzi ten link…", "Checking where this link leads…", "Überprüfen, wohin dieser Link führt...") };
+    ("auth.invite.checkingTitle") => { tr!("Zaproszenie", "Invite", "Einladen") };
     ("auth.invite.codeLabel") => { tr!("Kod zaproszenia", "Invite code", "Einladungscode") };
     ("auth.invite.linkLabel") => { tr!("Link zaproszenia", "Invite link", "Einladungslink") };
     ("auth.invite.login") => { tr!("Mam już konto, zaloguj mnie", "I have an account, log me in", "Ich habe ein Konto, logge mich ein") };
@@ -236,9 +240,9 @@ macro_rules! web {
     ("auth.mfa.codeMissing") => { tr!("Wpisz kod.", "Enter the code.", "Geben Sie den Code ein.") };
     ("auth.mfa.emailSent") => { tr!("Kod wysłany. Sprawdź też folder spam.", "Code sent. Check your spam folder too.", "Code gesendet. Überprüfen Sie auch Ihren Spam-Ordner.") };
     ("auth.mfa.emailTitle") => { tr!("Wpisz kod z maila", "Enter the code from your email", "Geben Sie den Code aus Ihrer E-Mail ein") };
+    ("auth.mfa.notMe") => { tr!("To nie ja", "Not me", "Nicht ich") };
     ("auth.mfa.orCode") => { tr!("albo wpisz kod", "or enter a code", "oder geben Sie einen Code ein") };
     ("auth.mfa.otherWays") => { tr!("Inne sposoby potwierdzenia", "Other ways to confirm", "Andere Möglichkeiten zu bestätigen") };
-    ("auth.mfa.passkeyDescription") => { tr!("Przeglądarka poprosi o klucz dostępu z tego urządzenia, telefonu albo klucza sprzętowego.", "Your browser will ask for a passkey from this device, a phone or a security key.", "Ihr Browser wird von diesem Gerät nach einem Passkey, einem Telefon oder einem Sicherheitsschlüssel fragen.") };
     ("auth.mfa.passkeyTitle") => { tr!("Potwierdź kluczem dostępu", "Confirm with a passkey", "Mit einem Passkey bestätigen") };
     ("auth.mfa.pending") => { tr!("Sprawdzanie…", "Checking…", "Wird geprüft…") };
     ("auth.mfa.recoveryCode") => { tr!("Kod zapasowy", "Recovery code", "Wiederherstellungscode") };
@@ -280,6 +284,7 @@ macro_rules! web {
     ("auth.register.emailHint") => { tr!("Tylko do odzyskania dostępu i wiadomości instancji.", "Only for account recovery and instance messages.", "Nur für Kontowiederherstellung und Instanzmeldungen.") };
     ("auth.register.emailInvalid") => { tr!("Podaj adres e-mail, np. ola@example.com.", "Enter an email address, such as alex@example.com.", "Geben Sie eine E-Mail-Adresse ein, z. B. alex@example.com.") };
     ("auth.register.emailRefused") => { tr!("Tego adresu nie da się użyć: ma literówkę albo należy już do innego konta. Sprawdź go albo podaj inny.", "That email address cannot be used: it has a typo or belongs to another account. Check it or use another one.", "Diese E-Mail-Adresse kann nicht verwendet werden: Sie hat einen Tippfehler oder gehört zu einem anderen Konto. Überprüfen Sie es oder verwenden Sie eine andere.") };
+    ("auth.register.failed") => { tr!("Nie udało się założyć konta. Sprawdź połączenie i spróbuj ponownie.", "The account could not be created. Check your connection and try again.", "Das Konto konnte nicht erstellt werden. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.") };
     ("auth.register.haveAccount") => { tr!("Masz już konto? Zaproszenie zadziała też po zalogowaniu.", "Already have an account? The invite works after you log in too.", "Sie haben bereits ein Konto? Die Einladung funktioniert auch, nachdem Sie sich angemeldet haben.") };
     ("auth.register.inviteRefused") => { tr!("To zaproszenie już nie działa. Poproś osobę, która Cię zaprosiła, o nowy link.", "This invite no longer works. Ask the person who invited you for a new link.", "Diese Einladung funktioniert nicht mehr. Fragen Sie die Person, die Sie eingeladen hat, nach einem neuen Link.") };
     ("auth.register.logIn") => { tr!("Zaloguj się", "Log in", "Anmelden") };
@@ -296,8 +301,8 @@ macro_rules! web {
     ("auth.register.usernameTaken") => { tr!("Ten login jest już zajęty. Wybierz inny.", "That username is taken. Choose another one.", "Dieser Benutzername wird genommen. Wählen Sie eine andere.") };
     ("auth.reset.description") => { tr!("Po zapisaniu wszystkie inne sesje tego konta zostaną wylogowane.", "Saving it logs out every other session of this account.", "Es zu speichern, protokolliert jede andere Sitzung dieses Kontos.") };
     ("auth.reset.goLogin") => { tr!("Zaloguj się", "Log in", "Anmelden") };
+    ("auth.reset.invalid") => { tr!("Link jest nieprawidłowy, wygasł albo został już użyty. Poproś o nowy link.", "The link is invalid, expired or has already been used. Request a new one.", "Der Link ist ungültig, abgelaufen oder wurde bereits verwendet. Fordern Sie eine neue an.") };
     ("auth.reset.missingDescription") => { tr!("W adresie brakuje jednorazowego kodu zmiany hasła. Poproś o nowy link.", "The address lacks the one-time code for setting a new password. Ask for a new link.", "Der Adresse fehlt der einmalige Code für die Einstellung eines neuen Passworts. Fragen Sie nach einem neuen Link.") };
-    ("auth.reset.newLink") => { tr!("Wyślij nowy link", "Send a new link", "Einen neuen Link senden") };
     ("auth.reset.newPassword") => { tr!("Nowe hasło", "New password", "Neues Passwort") };
     ("auth.reset.pending") => { tr!("Zapisywanie…", "Saving…", "Wird gespeichert…") };
     ("auth.reset.submit") => { tr!("Ustaw nowe hasło", "Set new password", "Neues Passwort festlegen") };
@@ -1323,6 +1328,8 @@ macro_rules! web {
     ("session.invalid") => { tr!("Serwer odrzucił te dane. Popraw je i spróbuj ponownie.", "The server rejected this data. Fix it and try again.", "Der Server hat diese Daten abgelehnt. Reparieren Sie es und versuchen Sie es erneut.") };
     ("session.kicked") => { tr!("Twoje konto zostało wyrzucone z tego serwera.", "Your account was removed from this server.", "Ihr Konto wurde von diesem Server entfernt.") };
     ("session.loadFailed") => { tr!("Nie udało się wczytać serwera.", "The server could not be loaded.", "Der Server konnte nicht geladen werden.") };
+    ("session.loginFailed") => { tr!("Nie udało się zalogować. Spróbuj ponownie.", "Could not log in. Try again.", "Ich konnte mich nicht einloggen. Versuchen Sie es noch einmal.") };
+    ("session.loginInvalid") => { tr!("Login albo hasło się nie zgadzają. Sprawdź, czy nie jest włączony Caps Lock, albo ustaw nowe hasło.", "The username or password is wrong. Check that Caps Lock is off, or set a new password.", "Der Benutzername oder das Passwort ist falsch. Überprüfen Sie, ob die Caps-Sätzen ausgeschaltet sind, oder legen Sie ein neues Passwort fest.") };
     ("session.malformed") => { tr!("Serwer odesłał odpowiedź, której ten klient nie potrafi odczytać.", "The server returned a response this client could not read.", "Der Server gab eine Antwort zurück, die dieser Client nicht lesen konnte.") };
     ("session.network") => { tr!("Nie można połączyć się z serwerem. Sprawdź połączenie i spróbuj ponownie.", "Could not connect to the server. Check your connection and try again.", "Die Verbindung zum Server konnte nicht möglich. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut.") };
     ("session.notFound") => { tr!("To już nie jest dostępne.", "This is no longer available.", "Das ist nicht mehr verfügbar.") };

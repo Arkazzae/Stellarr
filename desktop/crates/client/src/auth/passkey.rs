@@ -13,9 +13,12 @@ mod tests;
 #[cfg(windows)]
 mod windows;
 
-const REJECTED: &str = "Nie udało się potwierdzić klucza dostępu.";
+/// The server did not take the answer.
+const REJECTED: &str = "Ten klucz dostępu nie został przyjęty.";
+/// No answer: the system's window was closed, or ran out of time.
+const CLOSED: &str = "Nie użyto klucza dostępu. Spróbuj ponownie albo wybierz inny sposób.";
 const ORIGIN: &str = "Klucz dostępu wymaga zgodnej domeny HTTPS instancji.";
-const UNAVAILABLE: &str = "Klucze dostępu są niedostępne na tej instancji.";
+const UNAVAILABLE: &str = "Klucze dostępu nie działają na tym serwerze.";
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
     /// `keep` asks the instance for the long session the web's "keep me
@@ -292,7 +295,7 @@ pub(crate) async fn perform(
                 Some(Command::Enroll(Enroll::Remember(on))) => {
                     remember = on && !matches!(kind, Kind::Login { .. });
                 }
-                None | Some(Command::Enroll(Enroll::Cancel)) => return Err(REJECTED),
+                None | Some(Command::Enroll(Enroll::Cancel)) => return Err(CLOSED),
                 _ => continue,
             }
         };
@@ -304,14 +307,14 @@ pub(crate) async fn perform(
                 biased;
                 command=rx.recv()=>if matches!(command,None|Some(Command::Enroll(Enroll::Cancel))){
                     job.abort();
-                    return Err(REJECTED);
+                    return Err(CLOSED);
                 },
                 result=&mut job=>return result.map_err(|_|REJECTED)?,
             }
         }
     })
     .await
-    .map_err(|_| REJECTED)??;
+    .map_err(|_| CLOSED)??;
     body["response"] = response;
     match kind {
         Kind::Login { keep } => body["keepSignedIn"] = json!(keep),

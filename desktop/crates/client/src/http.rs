@@ -321,13 +321,20 @@ impl Api {
                             Some(mark) => request.header(header::COOKIE, mark.clone()),
                             None => request,
                         },
-                        "Nie udało się zalogować. Sprawdź konto i hasło.",
+                        crate::entry::LOGIN_FAILED,
                     )
                 }
             };
             drop(creds.password);
             let response = request.send().await.map_err(|_| NETWORK)?;
             let code = response.status().as_u16();
+            if reason == crate::entry::LOGIN_FAILED {
+                match code {
+                    401 => return Err(crate::entry::LOGIN_REFUSED),
+                    500..=599 => return Err(BROKEN),
+                    _ => (),
+                }
+            }
             if registering && code == 400 {
                 let problem: serde_json::Value = decode(response).await.unwrap_or_default();
                 return Err(crate::entry::refusal(&problem));
@@ -540,11 +547,11 @@ pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// A sign-in step left waiting starts over like an expired session; in the
-/// settings the same timeout only cancels the change.
+/// A sign-in step left waiting starts over; in the settings the same timeout
+/// only cancels the change.
 fn at_sign_in(e: &'static str) -> &'static str {
     if e == crate::chat_ops::security::say::EXPIRED {
-        SESSION
+        crate::auth::TOOK_TOO_LONG
     } else {
         e
     }
@@ -555,7 +562,10 @@ mod tests {
     use super::*;
     #[test]
     fn a_sign_in_left_waiting_starts_over() {
-        assert_eq!(at_sign_in(crate::chat_ops::security::say::EXPIRED), SESSION);
+        assert_eq!(
+            at_sign_in(crate::chat_ops::security::say::EXPIRED),
+            crate::auth::TOOK_TOO_LONG
+        );
         assert_eq!(at_sign_in(NETWORK), NETWORK);
     }
     #[test]
