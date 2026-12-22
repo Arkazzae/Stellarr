@@ -3,7 +3,9 @@
 //! 100 ms, and keyboard focus draws the web's outlines. Everything settles
 //! at once with reduced motion, and an idle rail asks for no frames.
 use super::*;
+use std::hash::Hash;
 use stellarr_ui::animation::Handoff;
+use stellarr_ui::motion::FAST;
 
 /// `--dur-fast`, for backgrounds and colours.
 pub(crate) const FAST_MS: u64 = 90;
@@ -162,6 +164,10 @@ impl ChatScene {
     /// How far a rail row is lit by the pointer on it or on its buttons.
     pub(crate) fn rail_row(&self, row: Control) -> u8 {
         byte(self.shell.motion.row.level(&row))
+    }
+    /// How far `id` of the rail has turned into the open one, out of 255.
+    pub(crate) fn rail_on(&self, s: &mut Surface, name: &str, id: impl Hash, on: bool) -> u8 {
+        byte(s.ease(name, id, if on { 1. } else { 0. }, FAST))
     }
     /// How far a column tile has sunk onto its edge.
     pub(crate) fn rail_press(&self, c: Control) -> u8 {

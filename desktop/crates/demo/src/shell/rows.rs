@@ -358,15 +358,24 @@ impl ChatScene {
         let inset = (r.width as i32 - 10) / 2;
         self.paint_caret(s, c, (r.x + inset, r.y + inset), folded, ink);
     }
-    /// The ground of a channel's row.
-    fn paint_row_ground(&self, s: &mut Surface, r: Rect, on: bool, hover: u8, look: Look) {
+    /// The ground of a channel's row, `on` as far as it is the open one.
+    fn paint_row_ground(&self, s: &mut Surface, r: Rect, on: u8, hover: u8, look: Look) {
         if look.carried {
             s.shadow(r, 6, 4, 14, LIFTED);
             s.rounded(r, 6, OVER);
-        } else if on {
-            s.rounded(r, 6, ROOM);
         } else {
-            self.rail_wash(s, r, 6, OVER, hover);
+            self.paint_open(s, r, on, hover);
+        }
+    }
+    /// The open row's ground, coming in over the pointer's.
+    fn paint_open(&self, s: &mut Surface, r: Rect, on: u8, hover: u8) {
+        match (on, hover) {
+            (0, _) => self.rail_wash(s, r, 6, OVER, hover),
+            (255, _) | (_, 0) => self.rail_wash(s, r, 6, ROOM, on),
+            _ => {
+                let under = fade(self.rail_tone(OVER), hover);
+                s.rounded(r, 6, mix(under, self.rail_tone(ROOM), on));
+            }
         }
     }
     pub(crate) fn paint_cog(&self, s: &mut Surface, c: Control, r: Rect) {
@@ -421,8 +430,11 @@ impl ChatScene {
     pub(super) fn paint_channel(&self, s: &mut Surface, c: Control, r: Rect, i: usize, look: Look) {
         let on = self.channel_shown(i);
         let hover = self.rail_row(c);
-        self.paint_row_ground(s, r, on, hover, look);
         let unread = self.row_unread(i);
+        let id = (self.shell.server, self.rail_room_id(c), i);
+        let ground = self.rail_on(s, "rail.on", id, on);
+        let lit = self.rail_on(s, "rail.ink", id, on || unread > 0);
+        self.paint_row_ground(s, r, ground, hover, look);
         let glyph = if on {
             INK
         } else if unread > 0 {
@@ -448,7 +460,7 @@ impl ChatScene {
         if let Some(b) = bell {
             icon(s, "bellSlash", b.x, b.y, 13, DIM);
         }
-        let ink = self.rail_lit(BODY, INK, if on || unread > 0 { 255 } else { hover });
+        let ink = self.rail_lit(BODY, INK, lit.max(hover));
         let face = Face::new(13, if unread > 0 { 600 } else { 400 });
         let y = LineBox::centred(13, r.y, r.height);
         label_face(s, r.x + 32, y, end, self.channel(i), face, ink);
@@ -462,17 +474,13 @@ impl ChatScene {
         let hover = self.rail_hover(ThreadRow(i, n));
         let root = self.thread_root(i, n);
         let shown = root.and_then(|id| self.shows_thread(i, id));
-        if shown == Some(true) {
-            s.rounded(r, 6, ROOM);
-        } else {
-            self.rail_wash(s, r, 6, OVER, hover);
-        }
+        let id = (self.shell.server, i, root);
+        let on = self.rail_on(s, "rail.thread.on", id, shown == Some(true));
+        self.paint_open(s, r, on, hover);
         // One being opened stands back until it is read.
-        let level = if shown == Some(false) { 140 } else { 255 };
-        let ink = |from, to| {
-            let lit = if shown == Some(true) { 255 } else { hover };
-            fade(self.rail_lit(from, to, lit), level)
-        };
+        let back = self.rail_on(s, "rail.thread.back", id, shown == Some(false));
+        let level = 255 - (u32::from(back) * 115 / 255) as u8;
+        let ink = |from, to| fade(self.rail_lit(from, to, on.max(hover)), level);
         let end = r.x + r.width as i32 - 8;
         icon(s, "thread", r.x + 28, r.y + 7, 13, ink(DIM, DIM));
         let face = Face::new(12, 550);
@@ -546,7 +554,10 @@ impl ChatScene {
     ) {
         let on = self.call_shown(i);
         let hover = self.rail_row(c);
-        self.paint_row_ground(s, r, on, hover, look);
+        let id = (self.shell.server, self.rail_room_id(c), i);
+        let ground = self.rail_on(s, "rail.call.on", id, on);
+        let lit = self.rail_on(s, "rail.call.ink", id, on || look.taking);
+        self.paint_row_ground(s, r, ground, hover, look);
         let quiet = if on { INK } else { DIM };
         icon(s, "speaker", r.x + 9, midway(r, 14), 14, quiet);
         let main = self.row_main(c, r);
@@ -560,8 +571,7 @@ impl ChatScene {
             face.draw(s, end, y, &count, quiet);
             end -= 8;
         }
-        let lit = if on || look.taking { 255 } else { hover };
-        let ink = self.rail_lit(BODY, INK, lit);
+        let ink = self.rail_lit(BODY, INK, lit.max(hover));
         let y = LineBox::centred(13, r.y, r.height);
         view::label(s, r.x + 32, y, end, name, 13, ink);
     }

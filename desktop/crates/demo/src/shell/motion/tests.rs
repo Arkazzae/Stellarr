@@ -1,4 +1,5 @@
 use super::*;
+use stellarr_ui::motion::Reduce;
 
 fn scene() -> ChatScene {
     let mut s = ChatScene::connected(
@@ -129,4 +130,32 @@ fn keys_show_focus_outlines_and_the_pointer_hides_them() {
     s.event(Event::Down, 10);
     s.event(Event::Up, 10);
     assert!(!ring(&s), "a click leaves no outline");
+}
+
+#[test]
+fn the_open_row_and_tile_come_in_as_the_last_ones_go() {
+    let mut s = scene();
+    let mut canvas = Surface::new(1280, 800);
+    let mut at = |s: &ChatScene, now| {
+        canvas.frame(now, Reduce::Off);
+        s.draw(&mut canvas);
+        let spots = [Channel(0), Channel(1), Server(0), Server(1)].map(|c| rect(s, c));
+        spots.map(|r| {
+            let (x, y) = (r.x as usize + 23, r.y as usize + 3);
+            let i = (y * 1280 + x) * 4;
+            <[u8; 3]>::try_from(&canvas.pixels()[i..i + 3]).unwrap()
+        })
+    };
+    let [open, shut, on, off] = at(&s, 0);
+    assert!(open != shut && on != off);
+    s.active = 1;
+    assert_eq!(at(&s, 1000), [open, shut, on, off]);
+    let [left, came, ..] = at(&s, 1030);
+    assert!(![open, shut].contains(&left) && ![open, shut].contains(&came));
+    assert_eq!(at(&s, 1090), [shut, open, on, off]);
+    s.shell.server = 1;
+    assert_eq!(at(&s, 2000)[2..], [on, off]);
+    let [.., left, came] = at(&s, 2030);
+    assert!(![on, off].contains(&left) && ![on, off].contains(&came));
+    assert_eq!(at(&s, 2090), [shut, open, off, on]);
 }

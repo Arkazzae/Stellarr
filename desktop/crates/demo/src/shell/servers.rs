@@ -160,35 +160,39 @@ impl ChatScene {
         (l.hover, l.focus) = (hover, focus);
     }
 
-    fn tile(&self, s: &mut Surface, c: Control, r: Rect, on: bool, open: bool) {
+    fn tile(&self, s: &mut Surface, c: Control, r: Rect, on: bool, open: bool) -> u8 {
         let hot = if open { 255 } else { self.rail_hover(c) };
-        self.column_tile(s, r, on, hot, self.rail_press(c));
+        self.column_tile(s, r, on, hot, self.rail_press(c))
     }
     /// One column tile in a given state, for both sides of the app: the
     /// accent edge and pill when `on`, the overlay coming in with `hot`, and
     /// a press that sinks the face onto its edge, each out of 255. Hovered,
-    /// the corners tighten from 16 to 14 px.
-    pub(crate) fn column_tile(&self, s: &mut Surface, r: Rect, on: bool, hot: u8, pressed: u8) {
+    /// the corners tighten from 16 to 14 px. Returns how far its accent has
+    /// come. Both sides ask by where the tile stands, so it turns from one
+    /// into the other as they change places.
+    pub(crate) fn column_tile(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        on: bool,
+        hot: u8,
+        pressed: u8,
+    ) -> u8 {
+        let lit = self.rail_on(s, "rail.tile", (r.x, r.y), on);
         let sink = i32::from(pressed) * 3 / 255;
         let face = Rect::new(r.x, r.y + sink, r.width, r.height);
         let radius = 16 - (u32::from(hot) * 2 + 127) / 255;
         if sink < 3 {
-            let edge = if on {
-                self.appearance.tones.accent_edge
-            } else {
-                self.rail_edge()
-            };
+            let accent = self.rail_tone(self.appearance.tones.accent_edge);
+            let edge = mix(self.rail_edge(), accent, lit);
             s.rounded(Rect::new(r.x, r.y + 3, 46, 46), radius, edge);
         }
-        let fill = if on {
-            self.accent_soft()
-        } else {
-            self.rail_lit(PANEL, OVER, hot)
-        };
+        let fill = mix(self.rail_lit(PANEL, OVER, hot), self.accent_soft(), lit);
         s.rounded(face, radius, fill);
         if on {
             s.rounded(Rect::new(-3, face.y + 8, 7, 30), 3, BRAND);
         }
+        lit
     }
     /// `.srv-badge`: 20 px high with 5 px of padding and a 2 px canvas ring
     /// inside, two pixels past the tile's lower right corner.
@@ -206,8 +210,7 @@ impl ChatScene {
     pub(crate) fn paint_server(&self, s: &mut Surface, c: Control, r: Rect, i: usize) {
         s.with_clip(self.server_clip(), |s| {
             let on = i == self.shell.server;
-            self.tile(s, c, r, on, false);
-            let lit = if on { 255 } else { self.rail_hover(c) };
+            let lit = self.tile(s, c, r, on, false).max(self.rail_hover(c));
             self.server_face(s, r, i, lit, self.rail_press(c));
         })
     }
