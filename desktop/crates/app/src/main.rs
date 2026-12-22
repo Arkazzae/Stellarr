@@ -10,6 +10,7 @@ mod input;
 mod instance;
 mod journal;
 mod notices;
+mod place;
 mod pointer;
 mod quads;
 mod session;
@@ -397,17 +398,26 @@ impl Win {
     fn open(
         events: &ActiveEventLoop,
         role: Role,
-        attributes: WindowAttributes,
+        mut attributes: WindowAttributes,
         title: String,
         wake: EventLoopProxy<crate::Wake>,
         first: Option<&gpu::Gpu>,
     ) -> Result<Self> {
+        let maximized = std::mem::take(&mut attributes.maximized);
         let window = Arc::new(events.create_window(brand(
             attributes.with_visible(false).with_title(title.as_str()),
         ))?);
         let adapter =
             accesskit_winit::Adapter::with_event_loop_proxy(events, &window, wake.clone());
+        // Windows shows a window by filling the screen with it; elsewhere the
+        // window manager fills it only once it shows.
+        if maximized && cfg!(windows) {
+            window.set_maximized(true);
+        }
         window.set_visible(true);
+        if maximized && !cfg!(windows) {
+            window.set_maximized(true);
+        }
         let gpu = match (role, first) {
             (Role::Main, _) => pollster::block_on(gpu::Gpu::new(window.clone(), gpu_waker(wake)))?,
             (_, Some(gpu)) => gpu.another(window.clone())?,
@@ -627,6 +637,7 @@ struct State {
     calm: calm::Calm,
     /// Whether a finger was the main pointer when last looked.
     coarse: bool,
+    place: place::Keeper,
     wake: EventLoopProxy<crate::Wake>,
     #[cfg(feature = "shots")]
     shots: shots::Control,
@@ -641,7 +652,14 @@ impl State {
         let attributes = Window::default_attributes()
             .with_active(mode == Mode::Interactive)
             .with_inner_size(LogicalSize::new(1280, 800))
-            .with_min_inner_size(LogicalSize::new(320, 300));
+            .with_min_inner_size(LogicalSize::<u32>::from(place::SMALLEST));
+        // A person's window comes back where it was; the scripted runs keep
+        // theirs, so they see the same everywhere.
+        let (place, attributes) = if mode == Mode::Interactive && !cfg!(feature = "shots") {
+            place::Keeper::open(events, attributes)
+        } else {
+            (Default::default(), attributes)
+        };
         // A second start finds the main window by its class.
         #[cfg(windows)]
         let attributes = winit::platform::windows::WindowAttributesExtWindows::with_class_name(
@@ -684,6 +702,7 @@ impl State {
                 Default::default()
             },
             coarse: mode.live() && stellarr_client::system::coarse_pointer(),
+            place,
             #[cfg(feature = "shots")]
             shots: Default::default(),
             wake,
@@ -868,6 +887,9 @@ impl State {
                 }
             }
             WindowEvent::Focused(false) if self.focused == Some(role) => self.focused = None,
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) if role == Role::Main => {
+                self.place.moved()
+            }
             // A held pointer stays where it was for the scene; only its
             // motion counts.
             WindowEvent::CursorMoved { .. }
@@ -1451,6 +1473,9 @@ impl State {
         if let Some((at, _)) = self.recovery {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
+        if let Some(at) = self.place.due() {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
         if let Some(deadline) = next {
             events.set_control_flow(ControlFlow::WaitUntil(deadline));
         }
@@ -1907,6 +1932,7 @@ impl ApplicationHandler<Wake> for App {
         }
         // An activity's helper closes with the app rather than being cut off.
         if let Some(s) = &mut self.state {
+            s.place.settle(&s.main.window, true);
             let now = s.start.elapsed().as_millis() as u64;
             s.scene.close(now, Duration::from_millis(1500));
             s.scene.stop_activities(Duration::from_millis(1500));
@@ -1939,6 +1965,7 @@ impl ApplicationHandler<Wake> for App {
                 s.scene
                     .notifications(&s.main.window, s.main.hidden || !s.main.drawable, now);
             }
+            s.place.settle(&s.main.window, false);
             s.sync_windows(events, &self.wake, self.mode);
             if interactive {
                 s.sync_pointer();

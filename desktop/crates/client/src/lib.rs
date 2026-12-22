@@ -27,6 +27,7 @@ mod socket;
 pub mod system;
 pub mod trust;
 pub mod voice;
+pub mod window;
 mod worker;
 
 use serde::Deserialize;
