@@ -71,6 +71,11 @@ impl Fold {
             web!("message.showMore")
         }
     }
+    /// How tall words are at least that have a button to fold or unfold.
+    pub fn least(set: Set, style: Type) -> u32 {
+        let fold = Self::of(set, style, 8 * set.leading + 2);
+        fold.map_or(0, |fold| fold.end(false).min(fold.end(true)) as u32)
+    }
     /// How much of the lines shows while they are folded.
     pub fn cut(&self) -> i32 {
         self.cut

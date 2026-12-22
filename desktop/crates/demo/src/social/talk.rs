@@ -967,15 +967,8 @@ impl ChatScene {
         let Some(front) = self.private_front() else {
             return vec![];
         };
-        let row = &front.messages[i];
         let held = self.talk_word_focused().filter(|&(at, _)| at == i);
-        row.word_stops(
-            front.text(),
-            front.row_y(i) + row.body_top(front.style) as i32,
-            front.column,
-            row.body_type(front.style),
-            held.map(|(_, stop)| stop),
-        )
+        front.word_stops(i, held.map(|(_, stop)| stop))
     }
     /// A stop in the words of a message, for a reader of the screen: its
     /// row and what the list it opened stands on.

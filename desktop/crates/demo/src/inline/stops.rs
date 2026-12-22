@@ -2,6 +2,7 @@
 //! its links, its covered spoilers, its code with its buttons, and those that
 //! unfold a long text.
 use super::canvas::Fold;
+use super::layout::Set;
 use super::listing::Button;
 use super::*;
 use crate::controls::Place;
@@ -106,22 +107,28 @@ impl Rich {
 
 impl Row {
     /// The stops of the words laid out from `x`, `y`, each with the boxes
-    /// it takes, one for each line.
-    pub(crate) fn word_stops(
+    /// it takes, one for each line. `folds` is whether any of them may be
+    /// long enough to fold. Words that have no other stop then need no
+    /// layout, which every frame would do again for every message.
+    pub(super) fn word_stops(
         &self,
-        x: i32,
-        y: i32,
+        (x, y): (i32, i32),
         column: u32,
         style: Type,
         held: Option<Stop>,
+        folds: bool,
     ) -> Vec<(Stop, Vec<Rect>)> {
         if !self.has_words() {
             return vec![];
         }
-        let stops = match &self.rich {
+        let mut stops = match &self.rich {
             Some(rich) => rich.stops(held),
             None => vec![(Stop::Fold(0), vec![(0, FOLD)])],
         };
+        stops.retain(|(stop, _)| folds || !matches!(stop, Stop::Fold(_)));
+        if stops.is_empty() {
+            return vec![];
+        }
         let mut canvas = Canvas::new(x, y, column, style);
         canvas.stops = Some(Laid::default());
         canvas.layout(self);
@@ -226,13 +233,33 @@ impl Row {
     }
 }
 
+impl Front<'_> {
+    /// Whether any words of row `i` may be long enough to fold, by how tall
+    /// the row came out when it was measured.
+    fn may_fold(&self, i: usize) -> bool {
+        let (row, style) = (&self.messages[i], self.style);
+        let words = row.body_type(style);
+        let least = Fold::least(Set::of(words, self.column), words);
+        let around = row.body_top(style) + style.pad + row.tail();
+        let tall = self.timeline.height(i).saturating_sub(around);
+        // What stands under the words takes longer to ask for.
+        tall >= least && tall.saturating_sub(row.extra_height(self.column, style)) >= least
+    }
+    /// The stops in the words of row `i`, where they stand in the window.
+    /// `held` is the one that has the keyboard.
+    pub(crate) fn word_stops(&self, i: usize, held: Option<Stop>) -> Vec<(Stop, Vec<Rect>)> {
+        let Some(row) = self.messages.get(i) else {
+            return vec![];
+        };
+        let style = row.body_type(self.style);
+        row.word_stops(self.words(i), self.column, style, held, self.may_fold(i))
+    }
+}
+
 impl ChatScene {
     /// The stops in the words of row `i` of `front`, where they stand in the
     /// window.
     pub(crate) fn words_of(&self, front: &Front, i: usize) -> Vec<(Stop, Vec<Rect>)> {
-        let Some(row) = front.messages.get(i) else {
-            return vec![];
-        };
         let keyed = if front.thread() {
             self.thread_keyed()
         } else {
@@ -242,8 +269,7 @@ impl ChatScene {
             Some(Control::Words(n, stop)) if n == i => Some(stop),
             _ => None,
         };
-        let ((x, y), size) = (front.words(i), row.body_type(front.style));
-        row.word_stops(x, y, front.column, size, held)
+        front.word_stops(i, held)
     }
     /// The same of a row on screen.
     pub(crate) fn row_words(&self, i: usize) -> Vec<(Stop, Vec<Rect>)> {

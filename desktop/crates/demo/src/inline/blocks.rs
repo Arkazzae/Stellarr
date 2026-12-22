@@ -92,7 +92,8 @@ impl ChatScene {
         let (words, i) = self.code_menu_row()?;
         let row = &words.rows[i];
         let style = (words.size)(row, words.style);
-        let stops = row.word_stops(words.left, words.row_top(i), words.column, style, None);
+        let at = (words.left, words.row_top(i));
+        let stops = row.word_stops(at, words.column, style, None, false);
         let asks = Stop::Code(menu.block, Button::Language);
         let (_, boxes) = stops.into_iter().find(|(stop, _)| *stop == asks)?;
         let field = *boxes.first()?;

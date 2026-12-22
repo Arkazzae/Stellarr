@@ -306,6 +306,18 @@ fn a_long_text_folds_and_stays_as_the_reader_left_it() {
     assert_eq!(c.row_words(0), []);
 }
 
+/// Whether there is anything to unfold comes from the height the row was
+/// measured at, so a frame lays no short message out only to learn it.
+#[test]
+fn a_row_too_short_for_folded_words_is_not_laid_out_again() {
+    let long = vec!["Kolejny wiersz"; 20].join("\n");
+    let mut c = scene(1280, 900, &[&long]);
+    assert_eq!(c.row_words(0).len(), 1);
+    // Looked at, the words would still have their button.
+    c.rooms[0].timeline.set_height(0, 60);
+    assert_eq!(c.row_words(0), []);
+}
+
 #[test]
 fn a_link_opens_at_once_unless_its_words_name_another_place() {
     let to = "https://example.org/mapa";
