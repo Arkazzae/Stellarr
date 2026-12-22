@@ -4,20 +4,6 @@ use crate::inline::{bits, px, reach};
 use stellarr_client::chat_ops::appearance::Theme;
 use stellarr_ui::text::{Face, LineBox, breaks};
 
-/// The pixel the caret before byte `at` of `text` takes: the one the letters
-/// before it end in. The browser moves the caret left by half its width before
-/// it rounds, where it rounds the edge of a selection as it stands.
-pub(crate) fn caret_left(face: Face, text: &str, at: usize) -> i32 {
-    if bidi::directional(text) {
-        return face.caret_x(text, at) as i32;
-    }
-    let at = at.min(text.len());
-    let next = text[at..].graphemes(true).next().map_or(0, str::len);
-    // A pair's kerning lies before its second letter.
-    let pair = face.run_advance(&text[..at + next]);
-    (pair.saturating_sub(face.run_advance(&text[at..at + next])) / 64) as i32
-}
-
 /// The face, the lines and the padding of a field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Hand {
@@ -246,12 +232,14 @@ impl Hand {
             self.face.caret_x(text, at)
         }) as i32
     }
-    /// [Self::reach] of the caret itself, see [caret_left].
+    /// [Self::reach] of the caret itself, see [Face::caret_left].
     pub(super) fn stands(self, text: &str, at: usize) -> i32 {
-        if self.code.is_some() || bidi::directional(text) {
-            return self.reach(text, at);
+        match self.code {
+            // The field's own edge is on a whole pixel first.
+            Some(ahead) => px(ahead) + (reach(&text[..at], self.own) >> 6) as i32,
+            None if bidi::directional(text) => self.reach(text, at),
+            None => self.face.caret_left(text, at) as i32,
         }
-        caret_left(self.face, text, at)
     }
     /// The size `bidi` measures at.
     pub(super) fn size(self) -> u32 {
@@ -334,6 +322,23 @@ mod tests {
         assert_eq!(hand(-1, false, false).grown(30, 900, u32::MAX), 173);
         assert_eq!(h.grown(30, 480, u32::MAX), 158);
         assert_eq!(h.grown(30, 90, 0), 36, "a line always shows");
+    }
+
+    /// The caret of code is as many whole pixels in as its letters take, from
+    /// the pixel the field begins on. With letters 7.83 wide and a field that
+    /// begins at 0.31, the web's is 7 in after "a" and 39 after "abcde".
+    #[test]
+    fn the_caret_of_code_counts_from_the_fields_pixel() {
+        let code = |ahead| Hand {
+            own: 13,
+            code: Some(ahead),
+            ..Hand::PLAIN
+        };
+        for at in 0..=5 {
+            let letters = mono::caret_left("abcde", 13, at) as i32;
+            assert_eq!(code(20).stands("abcde", at), letters);
+            assert_eq!(code(40).stands("abcde", at), 1 + letters);
+        }
     }
 
     /// The name of a channel, in the field's own words or typed, may part

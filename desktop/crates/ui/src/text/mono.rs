@@ -41,6 +41,11 @@ pub fn width_tracked(text: &str, size: u32, tracking: u32) -> u32 {
     let signs = units(text).count() as u64;
     nearest(run_advance(text, size).saturating_add(signs * gap(size, tracking)))
 }
+/// The pixel the caret itself takes before byte `at`, see
+/// [Face::caret_left](super::Face::caret_left).
+pub fn caret_left(text: &str, size: u32, at: usize) -> u32 {
+    (run_advance(&text[..at], size) / 64).min(u32::MAX.into()) as u32
+}
 fn nearest(advance: u64) -> u32 {
     (advance.saturating_add(32) / 64).min(u32::MAX.into()) as u32
 }

@@ -432,7 +432,7 @@ impl Kit<'_> {
         s.with_clip(laid.code, |s| {
             face.draw(s, x, y, &colour.code.body, INK);
             if lit {
-                let at = face.caret_x(&colour.code.body, colour.code.caret);
+                let at = face.caret_left(&colour.code.body, colour.code.caret);
                 s.fill(Rect::new(x + at as i32, y - 1, 1, 20), INK);
             }
         });

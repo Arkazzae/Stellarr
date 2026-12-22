@@ -87,7 +87,8 @@ impl<'a> SideLine<'a> {
         line.start -= draft.aside(now, at, wide, clip.width as i32);
         // As tall as the font: its descent is 0.26 em.
         let tall = size + (26 * size + 49) / 100;
-        line.caret = Rect::new(line.start + at, line.y, 1, tall);
+        let left = line.face.caret_left(&line.shown, line.stop(now.0)) as i32;
+        line.caret = Rect::new(line.start + left, line.y, 1, tall);
         line
     }
     /// The foot of its caret, where a method puts its window.

@@ -532,8 +532,10 @@ impl Area {
             if lit {
                 let i = self.current();
                 let y = self.y(i) + (px(self.line) - 18) / 2;
-                let caret = Rect::new(self.x(i, self.caret), y, 1, 18);
-                s.fill(caret, LILAC);
+                let words = self.words(i);
+                let at = (self.caret - self.lines[i].start).min(words.len());
+                let x = self.r.x + TEXT.caret_left(words, at) as i32;
+                s.fill(Rect::new(x, y, 1, 18), LILAC);
             }
         });
     }

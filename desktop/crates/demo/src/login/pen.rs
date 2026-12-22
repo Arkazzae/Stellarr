@@ -50,6 +50,13 @@ impl Script {
             Self::Mono(size) => mono::width(&text[..at], size),
         }
     }
+    /// The pixel of the caret itself, see [Face::caret_left].
+    fn caret_left(self, text: &str, at: usize) -> u32 {
+        match self {
+            Self::Sans(face) => face.caret_left(text, at),
+            Self::Mono(size) => mono::caret_left(text, size, at),
+        }
+    }
     pub fn caret_at(self, text: &str, x: u32) -> usize {
         match self {
             Self::Sans(face) => face.caret_at(text, x),
@@ -539,7 +546,8 @@ impl<'a> Pen<'a> {
                     s.fill(Rect::new(from, under, wide, 1), INK);
                 }
                 if let Some(at) = f.caret.filter(|_| !picked) {
-                    caret(s, stands(at), text, (f.value, at));
+                    let left = x + f.script.caret_left(f.value, at) as i32;
+                    caret(s, left, text, (f.value, at));
                 }
             });
             if let Some((label, t, state)) = toggle {

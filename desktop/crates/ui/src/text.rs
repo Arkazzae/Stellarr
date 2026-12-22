@@ -226,6 +226,17 @@ impl Face {
     pub fn caret_x(self, value: &str, at: usize) -> u32 {
         offset(value, self.font_for(value), at)
     }
+    /// The pixel the caret itself takes before byte `at`: the one the letters
+    /// before it end in. The browser moves the caret left by half its width
+    /// before it rounds, where it rounds the edge of a selection, [caret_x],
+    /// as it stands.
+    pub fn caret_left(self, value: &str, at: usize) -> u32 {
+        let font = self.font_for(value);
+        if bidi::directional(value) {
+            return offset(value, font, at);
+        }
+        (before(value, font, at) / 64).min(u32::MAX.into()) as u32
+    }
 }
 
 /// The offset of the baseline from the top of the line box [draw] takes:
@@ -1338,14 +1349,17 @@ pub fn caret_x(value: &str, size: u32, at: usize) -> u32 {
     Face::regular(size).caret_x(value, at)
 }
 fn offset(value: &str, font: Font, at: usize) -> u32 {
+    ((before(value, font, at) + 32) / 64).min(u32::MAX.into()) as u32
+}
+/// [offset] in 64ths of a pixel.
+fn before(value: &str, font: Font, at: usize) -> u64 {
     let at = at.min(value.len());
     let next = value[at..].graphemes(true).next().map_or(0, str::len);
     if next == 0 || bidi::directional(value) {
-        return measured(&value[..at], font);
+        return advance_of(&value[..at], font);
     }
     let pair = advance_of(&value[..at + next], font);
-    let start = pair.saturating_sub(advance_of(&value[at..at + next], font));
-    ((start + 32) / 64).min(u32::MAX.into()) as u32
+    pair.saturating_sub(advance_of(&value[at..at + next], font))
 }
 fn caret(value: &str, font: Font, x: u32) -> usize {
     if bidi::directional(value) {
@@ -1509,6 +1523,7 @@ mod tests {
             assert_eq!(s.commands()[0].rect, drawn[k], "{c} in {text}");
             let x = ((start + 32) / 64) as u32;
             assert_eq!((face.caret_x(text, i), face.caret_at(text, x)), (x, i));
+            assert_eq!(u64::from(face.caret_left(text, i)), start / 64);
         }
         assert_eq!(face.caret_x(text, text.len()), face.width(text));
     }

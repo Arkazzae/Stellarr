@@ -111,7 +111,13 @@ impl ChatScene {
             if lit {
                 let (top, tall) = hand.caret(first, l.current, s.scale());
                 let caret = l.x + hand.measure(ime) as i32;
-                let x = l.left(r, l.current, caret) + caret;
+                let stands = if ime.is_empty() {
+                    let line = l.lines[l.current].clone();
+                    hand.stands(&draft.body[line.clone()], draft.caret - line.start)
+                } else {
+                    caret
+                };
+                let x = l.left(r, l.current, caret) + stands;
                 let x = x.min(port.x + port.width as i32 - 1);
                 s.fill(Rect::new(x, top, 1, tall), INK)
             }

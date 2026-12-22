@@ -1265,7 +1265,11 @@ impl ChatScene {
             // A caret is as tall as the font, on the middle of its line.
             let tall = size + (26 * size + 50) / 100;
             let y = l.words.y + line * row as i32 + (line - tall as i32) / 2;
-            s.fill(Rect::new(l.words.x + w.x(row, w.caret), y, 1, tall), INK);
+            let ahead = w.lines[row].clone();
+            let x = w
+                .face
+                .caret_left(&w.text[ahead.clone()], w.caret - ahead.start);
+            s.fill(Rect::new(l.words.x + x as i32, y, 1, tall), INK);
         }
     }
     fn paint_choice(&self, s: &mut Surface, l: &Laid, i: u8) {

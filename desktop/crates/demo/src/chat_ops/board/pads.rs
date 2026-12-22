@@ -988,8 +988,10 @@ impl ChatScene {
                 s.fill(Rect::new(a, y, (b - a).max(0) as u32, 17), BRAND);
             }
             let (before, after) = p.search.body.split_at(p.search.caret);
-            TYPED.draw(s, x, y, &format!("{before}{preedit}{after}"), INK);
-            caret(s, place(p.search.caret) + TYPED.width(preedit) as i32);
+            let words = format!("{before}{preedit}{after}");
+            let at = before.len() + preedit.len();
+            TYPED.draw(s, x, y, &words, INK);
+            caret(s, x + TYPED.caret_left(&words, at) as i32);
         });
     }
     fn paint_board_pads(&self, s: &mut Surface, l: &Laid, v: &Controller) {

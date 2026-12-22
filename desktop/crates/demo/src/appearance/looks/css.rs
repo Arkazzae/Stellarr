@@ -469,10 +469,8 @@ impl ChatScene {
                     continue;
                 }
                 let text = &body[line.clone()];
-                let across = |at: usize| {
-                    let at = at.clamp(line.start, line.end) - line.start;
-                    x + mono::width(&text[..at], 14) as i32
-                };
+                let within = |at: usize| at.clamp(line.start, line.end) - line.start;
+                let across = |at| x + mono::width(&text[..within(at)], 14) as i32;
                 if writing && !chosen.is_empty() {
                     let (a, b) = (across(chosen.start), across(chosen.end));
                     s.fill(Rect::new(a, y, (b - a) as u32, (end - y) as u32), BRAND);
@@ -484,7 +482,9 @@ impl ChatScene {
                     s.fill(Rect::new(from, y + 18, (to - from) as u32, 1), BODY);
                 }
                 if writing && i == row && self.caret_lit(s) {
-                    s.fill(Rect::new(across(editor.words.caret), y + 2, 1, 18), INK);
+                    let at = within(editor.words.caret);
+                    let caret = x + mono::caret_left(text, 14, at) as i32;
+                    s.fill(Rect::new(caret, y + 2, 1, 18), INK);
                 }
             }
         });

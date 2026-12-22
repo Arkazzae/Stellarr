@@ -33,7 +33,7 @@ fn carets_stand_on_the_browsers_pixels() {
         (command, "/pogoda", 57),
         (Face::new(15, 400), "@ma", 32),
     ] {
-        assert_eq!(crate::editor::caret_left(face, text, text.len()), x);
+        assert_eq!(face.caret_left(text, text.len()), x);
     }
     let mut draft = Draft::new();
     draft.insert("Łódź");

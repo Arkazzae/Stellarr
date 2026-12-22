@@ -29,7 +29,8 @@ impl Picker {
         let (at, wide) = (stop(now.0), stop(now.1));
         let start = clip.x - self.query.aside(now, at, wide, clip.width as i32);
         let y = r.y + in_input(face.size(), r.height);
-        let caret = Rect::new(start + at, y, 1, face.size() + 4);
+        let left = start + face.caret_left(&words, now.0) as i32;
+        let caret = Rect::new(left, y, 1, face.size() + 4);
         Line {
             face,
             words,

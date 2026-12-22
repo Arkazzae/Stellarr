@@ -705,7 +705,8 @@ impl ChatScene {
                 s.fill(Rect::new(from, y + 17, (to - from) as u32, 1), INK);
             }
             if writing && chosen.is_empty() && self.caret_lit(s) {
-                s.fill(Rect::new(across(words.caret), y, 1, TALL), INK);
+                let caret = left + face.caret_left(&words.body, words.caret) as i32;
+                s.fill(Rect::new(caret, y, 1, TALL), INK);
             }
         });
     }

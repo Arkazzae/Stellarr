@@ -9,7 +9,7 @@ use super::registry::{Entry, What};
 use super::*;
 use crate::accessibility::typed::Wrap;
 use crate::composer::{self, Go, Look, Site};
-use crate::editor::{Under, caret_left};
+use crate::editor::Under;
 use std::borrow::Cow;
 use stellarr_ui::icons::{draw as icon, list_arrow};
 use stellarr_ui::text::{centred, in_input};
@@ -157,7 +157,7 @@ impl<'a> Typed<'a> {
         } else {
             room
         };
-        (caret_left(self.face, &text, at) - self.shift(r)).min(end - 1)
+        (self.face.caret_left(&text, at) as i32 - self.shift(r)).min(end - 1)
     }
     /// The place in the words under `x`.
     pub fn at(&self, r: Rect, x: i32) -> usize {

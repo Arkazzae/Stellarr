@@ -585,7 +585,7 @@ impl ChatScene {
             }
             face.draw(s, x, y, &time.body, INK);
             if focused {
-                let caret = face.caret_x(&time.body, time.caret) as i32;
+                let caret = face.caret_left(&time.body, time.caret) as i32;
                 s.fill(Rect::new(x + caret, bar.y, bar.width, bar.height), INK);
             }
         });

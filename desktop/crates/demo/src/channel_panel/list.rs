@@ -1467,7 +1467,7 @@ impl ChatScene {
             }
             if active && self.caret_lit(s) {
                 let x = left - query_shift(&p.query, field, face)
-                    + face.caret_x(&p.query.body, p.query.caret) as i32;
+                    + face.caret_left(&p.query.body, p.query.caret) as i32;
                 s.fill(Rect::new(x, y, 1, tall), INK)
             }
         });

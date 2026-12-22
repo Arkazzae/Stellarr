@@ -44,6 +44,13 @@ impl Hand {
             Self::Code => mono::width(&words[..at], Self::CODE),
         }
     }
+    /// The pixel of the caret itself, see [Face::caret_left].
+    fn caret(self, words: &str, at: usize) -> u32 {
+        match self {
+            Self::Name(face) => face.caret_left(words, at),
+            Self::Code => mono::caret_left(words, Self::CODE, at),
+        }
+    }
     /// The height of the caret.
     fn tall(self) -> u32 {
         match self {
@@ -384,7 +391,8 @@ impl ChatScene {
                 s.fill(Rect::new(from, under, (to - from) as u32, 1), ink);
             }
             if writing && chosen.is_empty() && self.caret_lit(s) {
-                s.fill(Rect::new(across(words.caret), bar, 1, tall), INK);
+                let caret = left + hand.caret(&words.body, words.caret) as i32;
+                s.fill(Rect::new(caret, bar, 1, tall), INK);
             }
         });
     }

@@ -250,6 +250,14 @@ impl<H> Entry<H> {
             self.face.caret_x(text, at)
         }
     }
+    /// The pixel of the caret itself, see [Face::caret_left].
+    fn caret_left(&self, text: &str, at: usize) -> u32 {
+        if self.code {
+            mono::caret_left(text, self.face.size(), at)
+        } else {
+            self.face.caret_left(text, at)
+        }
+    }
     /// The byte of `text` that a press `x` into it is nearest to.
     fn byte_at(&self, text: &str, x: u32) -> usize {
         if self.code {
@@ -486,8 +494,9 @@ impl<H> Entry<H> {
             s.fill(Rect::new(a, under, (b - a).max(0) as u32, 1), self.ink);
         }
         if caret && self.picked.is_empty() {
-            let at = stands(self.caret.min(line.end));
-            s.fill(Rect::new(at, y - 1, 1, tall), INK);
+            let at = self.shown_at(self.caret.min(line.end)) - from;
+            let left = x + self.caret_left(&text, at) as i32;
+            s.fill(Rect::new(left, y - 1, 1, tall), INK);
         }
     }
 }

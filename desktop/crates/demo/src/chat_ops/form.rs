@@ -81,7 +81,8 @@ impl Tools {
             }
             draw(s, start, r.y + 9, body, 15, INK);
             if lit {
-                s.fill(Rect::new(start + caret as i32, r.y + 9, 1, 19), LILAC)
+                let caret = stellarr_ui::text::Face::regular(15).caret_left(body, at) as i32;
+                s.fill(Rect::new(start + caret, r.y + 9, 1, 19), LILAC)
             }
         });
     }

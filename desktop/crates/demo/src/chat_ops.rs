@@ -1179,6 +1179,8 @@ impl ChatScene {
                     let left = x + 10 - caret.saturating_sub(w.saturating_sub(26)) as i32;
                     draw(s, left, r.y + 65, &t.edit.body, 15, INK);
                     if self.caret_lit(s) {
+                        let face = stellarr_ui::text::Face::regular(15);
+                        let caret = face.caret_left(&t.edit.body, t.edit.caret);
                         s.fill(Rect::new(left + caret as i32, r.y + 65, 1, 19), LILAC)
                     }
                 }

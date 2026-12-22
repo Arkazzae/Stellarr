@@ -15,7 +15,7 @@ mod source;
 mod words;
 pub(crate) use bars::FieldBar;
 pub(crate) use clicks::{Clicks, Under};
-pub(crate) use hand::{Hand, caret_left};
+pub(crate) use hand::Hand;
 pub(crate) use history::Past;
 pub(crate) use words::word_at;
 
