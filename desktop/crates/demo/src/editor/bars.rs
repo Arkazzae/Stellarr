@@ -100,34 +100,51 @@ pub(crate) struct FieldBar {
     held: bool,
 }
 
+/// A field with its place, how its words are set, and the pointer.
+type Written<'a> = (Rect, Hand, &'a Draft, Option<(i32, i32)>);
+
 impl ChatScene {
-    /// The bar under the pointer in the open message field or fields, or the
-    /// one whose thumb is held.
-    fn field_bar(&self) -> Option<FieldBar> {
-        if self.in_popout() {
-            return None;
-        }
+    /// The fields a message is written or rewritten in that are on screen,
+    /// each with where the pointer is for it.
+    fn message_fields(&self) -> Vec<Written<'_>> {
         let w = self.geometry.w;
-        let fields = if self.direct_in_front() {
-            let (r, hand) = self.dm_words()?;
-            [Some((r, hand, self.talk_draft(), self.pointer)), None]
-        } else {
-            let thread = self.thread_draft().map(|draft| {
-                let r = self.thread_box(self.thread_rect()).text;
-                (r, self.draft_hand(draft, w), draft, self.panel.pointed())
-            });
-            let draft = &self.room().draft;
-            let r = self.geometry.text;
-            [
-                thread,
-                Some((r, self.draft_hand(draft, w), draft, self.pointer)),
-            ]
-        };
+        if self.in_popout() {
+            return vec![];
+        }
+        if self.direct_in_front() {
+            let field = self.dm_words();
+            let field = field.map(|(r, hand)| (r, hand, self.talk_draft(), self.pointer));
+            return field.into_iter().collect();
+        }
+        let over = self.panel.pointed();
+        let thread = self.thread_draft().map(|draft| {
+            let r = self.thread_box(self.thread_rect()).text;
+            (r, self.draft_hand(draft, w), draft, over)
+        });
+        let draft = &self.room().draft;
+        let own = (
+            self.geometry.text,
+            self.draft_hand(draft, w),
+            draft,
+            self.pointer,
+        );
+        let rewritten = [
+            self.thread_edit_open().map(|edit| (edit, over)),
+            self.inline_edit_open().map(|edit| (edit, self.pointer)),
+        ];
+        let rewritten = rewritten.into_iter().flatten();
+        let rewritten = rewritten.map(|((r, edit), at)| (r, edit.hand(), &edit.draft, at));
+        thread.into_iter().chain([own]).chain(rewritten).collect()
+    }
+    /// The bar under the pointer in one of them, or the one whose thumb is
+    /// held.
+    fn field_bar(&self) -> Option<FieldBar> {
+        let fields = self.message_fields();
         let held = |draft: &Draft| match draft.view.held {
             Some(Held::Thumb { across, .. }) => Some((across, true)),
             _ => None,
         };
-        let mut all = fields.iter().flatten();
+        let mut all = fields.iter();
         let one = all.clone().find_map(|&(field, _, draft, _)| {
             let (at, held) = (held(draft)?, true);
             Some(FieldBar { field, at, held })
@@ -154,6 +171,11 @@ impl ChatScene {
         {
             self.threads.draft_mut(room, root).let_go()
         }
+        let rows = self.rooms[self.active].messages.iter_mut();
+        for edit in rows.filter_map(|row| row.edit.as_mut()) {
+            edit.draft.let_go()
+        }
+        self.thread_edit_let_go()
     }
     /// The marks in the bars of the field in `r`, brighter under the pointer.
     pub(super) fn paint_field_bars(&self, s: &mut Surface, r: Rect, l: &Lines) {

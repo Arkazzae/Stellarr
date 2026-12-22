@@ -189,14 +189,24 @@ impl ChatScene {
             EditPart::Save => self.save_thread_edit(),
         }
     }
-    /// The editor's field and words while it has the keys.
-    pub(crate) fn thread_edit_keys(&self) -> Option<(Rect, &Editing)> {
+    /// The editor open in the thread, and where its words are.
+    pub(crate) fn thread_edit_open(&self) -> Option<(Rect, &Editing)> {
         let t = self.panel.reader.as_ref()?;
-        if !t.edit_keys || self.panel.stop.is_some() {
-            return None;
-        }
         let n = t.editing()?;
         Some((self.thread_edit_field(n)?, t.rows[n].edit.as_deref()?))
+    }
+    /// The same while it has the keys.
+    pub(crate) fn thread_edit_keys(&self) -> Option<(Rect, &Editing)> {
+        let t = self.panel.reader.as_ref()?;
+        let keys = t.edit_keys && self.panel.stop.is_none();
+        self.thread_edit_open().filter(|_| keys)
+    }
+    /// The button is up over the thread's editor.
+    pub(crate) fn thread_edit_let_go(&mut self) {
+        let rows = self.panel.reader.iter_mut().flat_map(|t| &mut t.rows);
+        for edit in rows.filter_map(|row| row.edit.as_mut()) {
+            edit.draft.let_go()
+        }
     }
     /// While the editor has the keys it takes them and the words, unless
     /// the keyboard went to one of the reader's buttons.

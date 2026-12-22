@@ -66,12 +66,28 @@ fn thread_rows() -> Vec<stellarr_client::Message> {
 
 pub(super) fn thread(w: u32, h: u32) -> ChatScene {
     let mut c = channel(w, h);
-    c.open_thread(0, "0".into(), w < 1280);
+    read_thread(&mut c);
+    c.thread_field_focus();
+    c
+}
+fn read_thread(c: &mut ChatScene) {
+    c.open_thread(0, "0".into(), c.geometry.w < 1280);
     let Some(Action::Lookup(0, token, Some(Op::Thread(id)))) = c.take_action() else {
         panic!("thread lookup")
     };
     c.lookup_result(0, token, ResultView::Thread(id, thread_rows()));
-    c.thread_field_focus();
+}
+/// Ada rewrites what she wrote last, in the channel or in the thread.
+fn rewriting(w: u32, h: u32) -> ChatScene {
+    let mut c = channel(w, h);
+    c.open_inline_edit(2);
+    c
+}
+fn rewriting_a_reply(w: u32, h: u32) -> ChatScene {
+    let mut c = channel(w, h);
+    c.me_id(thread_rows()[2].author.id.clone());
+    read_thread(&mut c);
+    c.open_thread_edit("2");
     c
 }
 
@@ -822,7 +838,10 @@ fn words_not_kept_here_say_so_while_there_are_any() {
 /// the draft.
 fn message_field(c: &ChatScene) -> (Rect, Hand, &Draft) {
     let w = c.geometry.w;
-    if c.social.open {
+    let rewritten = c.thread_edit_open().or_else(|| c.inline_edit_open());
+    if let Some((r, edit)) = rewritten {
+        (r, edit.hand(), &edit.draft)
+    } else if c.social.open {
         let (r, hand) = c.dm_words().unwrap();
         (r, hand, c.talk_draft())
     } else if let Some(draft) = c.thread_draft() {
@@ -881,7 +900,7 @@ fn presses_in_a_row_take_words_and_lines_in_every_message_field() {
 
 #[test]
 fn the_bar_of_a_long_draft_is_dragged_in_every_message_field() {
-    for open in [channel, thread, direct] {
+    for open in [channel, thread, direct, rewriting, rewriting_a_reply] {
         let mut c = open(1280, 800);
         c.event(Event::Text("wiersz\n".repeat(30)), 0);
         // The box of the words and where the first of them stands.

@@ -482,6 +482,13 @@ impl ChatScene {
         }
         true
     }
+    /// The editor open among the channel's messages, and where its words are.
+    pub(crate) fn inline_edit_open(&self) -> Option<(Rect, &Editing)> {
+        let rows = &self.room().messages;
+        let i = rows.iter().position(|row| row.edit.is_some())?;
+        let (_, field) = *self.inline_edit_controls(i).first()?;
+        Some((field, rows[i].edit.as_deref()?))
+    }
     /// The editor with the keyboard, and where its words are.
     pub(crate) fn inline_editor(&self) -> Option<(Rect, &Editing)> {
         let Some(Control::EditField(i)) = self.focus.focused else {
