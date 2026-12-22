@@ -87,7 +87,7 @@ pub(super) fn one_line(text: &str) -> String {
 }
 
 /// One line of words being typed, with the composition in its place.
-pub(super) struct Typed<'a> {
+pub(crate) struct Typed<'a> {
     pub draft: &'a Draft,
     pub ime: &'a str,
     pub face: Face,

@@ -10,7 +10,7 @@
 use super::*;
 use crate::controls::{self, Button, Look, Place};
 use event_card::elide;
-use event_sheet::{area_box, put};
+use fields::put;
 use picker::{Hit, Part, button, button_width};
 use stellarr_client::chat_ops::agenda::{
     Scheduled,
@@ -494,6 +494,38 @@ impl Layout {
     fn rect(&self, spot: Spot) -> Option<Rect> {
         self.spots.iter().find(|(s, _)| *s == spot).map(|(_, r)| *r)
     }
+}
+/// A field of several rows: wrapped text, scrolled to keep the caret in view.
+fn area_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool) {
+    s.rounded(r, 10, FIELD);
+    s.border(r, 10, 1, if focused { LILAC } else { LINE });
+    let inner = Rect::new(
+        r.x + 12,
+        r.y + 10,
+        r.width.saturating_sub(24),
+        r.height - 20,
+    );
+    let base = d.body.as_ptr() as usize;
+    let lines: Vec<(usize, &str)> = wrap(&d.body, 14, inner.width.max(1))
+        .map(|l| ((l.as_ptr() as usize).saturating_sub(base), l))
+        .collect();
+    let at = lines
+        .iter()
+        .rposition(|(start, _)| *start <= d.caret)
+        .unwrap_or(0);
+    let rows = (inner.height / 20).max(1) as usize;
+    let first = (at + 1).saturating_sub(rows);
+    s.with_clip(inner, |s| {
+        for (i, (start, line)) in lines.iter().enumerate().skip(first).take(rows) {
+            let y = inner.y + ((i - first) * 20) as i32;
+            draw(s, inner.x, y + 1, line, 14, INK);
+            if focused && i == at {
+                let end = (d.caret - start).min(line.len());
+                let x = inner.x + caret_x(line, 14, end) as i32;
+                s.fill(Rect::new(x, y, 1, 20), LILAC);
+            }
+        }
+    });
 }
 impl ChatScene {
     pub(in crate::chat_ops) fn queue(&self) -> Option<&Queue> {

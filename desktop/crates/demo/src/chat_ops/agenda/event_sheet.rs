@@ -3,12 +3,17 @@
 //! announcement channel. Times are read in the reader's zone, and an end at
 //! or before the start is on the next day.
 use super::*;
+use crate::controls::{Choice as Offer, Pick as Picked, Place, Select, Spot, State};
+use fields::{
+    Area, Column, INPUT, Paper, TEXT, Well, edit, inside, laid, one_line, put, px, typed,
+};
 use picker::{Hit, Part, Picker, read_time};
 use stellarr_client::chat_ops::agenda::{
     clock::{self, Date, TimeZone, Timestamp},
     events::{Draft as Data, Editor, Version},
 };
-use stellarr_ui::text::{centred, in_input};
+use stellarr_ui::icons::draw as icon;
+use stellarr_ui::text::Face;
 
 pub(in crate::chat_ops) const REPEATS: [&str; 4] = ["none", "weekly", "biweekly", "monthly"];
 const MAX_NAME: usize = 100;
@@ -16,16 +21,20 @@ const MAX_PLACE: usize = 200;
 const MAX_ABOUT: usize = 1000;
 const MAX_SEATS: u32 = 999;
 const DAYS_AHEAD: i64 = 365;
-const INPUT: u32 = 42;
-/// Three rows of the description, as the web's textarea.
-const AREA: u32 = 84;
-const OPTION: u32 = 56;
-const CHIP: u32 = 32;
-const ROW: u32 = 36;
-const BUTTON: u32 = 40;
-const LABEL: i32 = 22;
-const GAP: i32 = 18;
-const LINE_H: i32 = 18;
+/// Three rows of the description with their padding.
+const AREA: u32 = 83;
+/// The month's card under the day.
+const MONTH: u32 = 300;
+/// `.seats`.
+const SEATS: (u32, u32) = (96, 32);
+/// `.option b` and the line under it, `.chip` and `.hint`.
+const KIND: Face = Face::new(14, 600);
+const DETAIL: Face = Face::new(12, 400).and_a_half();
+const CHIP: Face = Face::new(13, 500);
+const HINT: Face = DETAIL;
+const HINT_LINE: u32 = 1812;
+/// The days of the open month, which the arrows walk.
+const CALENDAR: Field = Field::Calendar(Part::Grid);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::chat_ops) enum Field {
@@ -41,19 +50,71 @@ pub(in crate::chat_ops) enum Field {
     Count,
     Repeat(usize),
     Announce,
-    Option(usize),
+    /// The card of the open month, and what is on it.
+    Month,
     Calendar(Part),
-    Choice(usize),
+    Cancel,
+    Save,
 }
+/// What a press began on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Menu {
-    Channel,
-    Announce,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
+enum Under {
     Field(Field),
     Day(Date),
+    Card,
+    Beside,
+}
+/// The fields a refusal is said under, `EventDraftField`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said {
+    Name,
+    Text,
+    Place,
+    Start,
+    End,
+    Seats,
+    Announce,
+}
+impl Said {
+    /// The field the server's name for it stands for.
+    fn named(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        Some(match name.as_str() {
+            "name" => Self::Name,
+            "description" => Self::Text,
+            "startsat" | "timezone" => Self::Start,
+            "endsat" => Self::End,
+            "seats" => Self::Seats,
+            "announcechannelid" => Self::Announce,
+            place if place.starts_with("place") => Self::Place,
+            _ => return None,
+        })
+    }
+    fn words(self) -> &'static str {
+        match self {
+            Self::Name => web!("composer.event.problem.name"),
+            Self::Text => web!("composer.event.problem.description"),
+            Self::Place => web!("composer.event.problem.place"),
+            Self::Start => web!("composer.event.problem.start"),
+            Self::End => web!("composer.event.problem.end"),
+            Self::Seats => web!("composer.event.problem.seats"),
+            Self::Announce => web!("composer.event.problem.announce"),
+        }
+    }
+}
+/// What the sheet says when it could not be saved: `REFUSALS`, and the
+/// app's own words for an event that changed under it.
+pub(super) fn failure(why: &'static str) -> &'static str {
+    use stellarr_client::chat_ops::agenda::events::{FORBIDDEN, GONE, LIMIT, LIVE, OVER, STALE};
+    match why {
+        OVER => web!("event.refused.over"),
+        GONE => web!("event.refused.gone"),
+        LIVE => web!("composer.event.problem.live"),
+        FORBIDDEN => web!("composer.event.problem.forbidden"),
+        LIMIT => web!("composer.event.problem.limit"),
+        STALE => language::worker_message(why),
+        _ => web!("composer.event.problem.other"),
+    }
 }
 pub(in crate::chat_ops) struct EventSheet {
     zone: TimeZone,
@@ -78,10 +139,16 @@ pub(in crate::chat_ops) struct EventSheet {
     pub count: Draft,
     pub repeat: usize,
     announce: Option<String>,
-    menu: Option<Menu>,
+    /// The list of channels that is open, and the field it belongs to.
+    list: Select,
+    listing: Option<Field>,
+    /// The fields the server refused.
+    refused: Vec<Said>,
     pub focus: Field,
     scroll: u32,
-    down: Option<Target>,
+    down: Option<Under>,
+    /// The press marks words in the field with the keyboard.
+    marking: bool,
 }
 fn clock_text(at: Timestamp, zone: &TimeZone) -> String {
     let w = clock::wall(at, zone);
@@ -89,14 +156,6 @@ fn clock_text(at: Timestamp, zone: &TimeZone) -> String {
 }
 fn minutes(value: &str) -> Option<i32> {
     read_time(value).map(|(h, m)| i32::from(h) * 60 + i32::from(m))
-}
-/// Typing that keeps a field within its limit, counted in characters.
-pub(super) fn put(d: &mut Draft, text: &str, limit: usize) {
-    let range = d.selection();
-    let kept = d.body.chars().count() - d.body[range].chars().count();
-    if kept + text.chars().count() <= limit {
-        d.insert(text)
-    }
 }
 /// "pt., 27 listopada", "Fri 27 November", "Fr., 27. November".
 fn day_label(day: Date) -> String {
@@ -176,10 +235,13 @@ impl EventSheet {
             } else {
                 None
             },
-            menu: None,
+            list: Select::default(),
+            listing: None,
+            refused: vec![],
             focus: Field::Name,
             scroll: 0,
             down: None,
+            marking: false,
             voices,
             texts,
             zone,
@@ -258,6 +320,12 @@ impl EventSheet {
             .join(" ");
         (text, self.past() || !self.end_ready())
     }
+    /// Puts what the server refused on the fields it named. False where it
+    /// named none of them.
+    pub(in crate::chat_ops) fn refuse(&mut self, names: &[String]) -> bool {
+        self.refused = names.iter().filter_map(|name| Said::named(name)).collect();
+        !self.refused.is_empty()
+    }
     /// What the sheet saves, once every field is ready.
     pub(in crate::chat_ops) fn data(&self) -> Option<Data> {
         if !self.ready() {
@@ -309,7 +377,7 @@ impl EventSheet {
     }
     pub(in crate::chat_ops) fn type_text(&mut self, value: &str) {
         let field = self.focus;
-        let line = value.replace(['\n', '\r'], " ");
+        let line = one_line(value);
         let clean = |keep: fn(char) -> bool| -> String {
             line.chars()
                 .map(|c| if c == '.' { ':' } else { c })
@@ -347,25 +415,32 @@ impl EventSheet {
             _ => false,
         }
     }
-    fn options(&self) -> Vec<String> {
-        match self.menu {
-            Some(Menu::Channel) => self.voices.iter().map(|v| v.1.clone()).collect(),
-            Some(Menu::Announce) => std::iter::once(web!("composer.event.announceNone").into())
-                .chain(self.texts.iter().map(|t| format!("# {}", t.1)))
-                .collect(),
-            None => vec![],
-        }
-    }
-    fn chosen(&self, i: usize) -> bool {
-        match self.menu {
-            Some(Menu::Channel) => self.voices.get(i).map(|v| &v.0) == self.channel.as_ref(),
-            Some(Menu::Announce) => {
-                i.checked_sub(1)
-                    .and_then(|i| self.texts.get(i))
-                    .map(|t| &t.0)
-                    == self.announce.as_ref()
+    /// The channels a field offers and the one it holds.
+    fn offers(&self, field: Field) -> Option<(Vec<String>, Option<usize>)> {
+        Some(match field {
+            Field::Channel => (
+                self.voices.iter().map(|v| v.1.clone()).collect(),
+                (self.voices.iter()).position(|v| Some(&v.0) == self.channel.as_ref()),
+            ),
+            Field::Announce => {
+                let none = web!("composer.event.announceNone").into();
+                let texts = self.texts.iter().map(|t| format!("# {}", t.1));
+                let chosen = (self.texts.iter()).position(|t| Some(&t.0) == self.announce.as_ref());
+                (
+                    std::iter::once(none).chain(texts).collect(),
+                    Some(chosen.map_or(0, |i| i + 1)),
+                )
             }
-            None => false,
+            _ => return None,
+        })
+    }
+    /// Takes the choice `i` of a field's list.
+    fn choose(&mut self, field: Field, i: usize) {
+        if field == Field::Channel {
+            self.channel = self.voices.get(i).map(|v| v.0.clone());
+        } else {
+            let text = i.checked_sub(1).and_then(|i| self.texts.get(i));
+            self.announce = text.map(|t| t.0.clone());
         }
     }
     fn channel_name(&self) -> String {
@@ -382,46 +457,21 @@ impl EventSheet {
                 format!("# {}", t.1)
             })
     }
-    /// Presses a control that is not a text field. Returns the button index
-    /// that should run, if any.
-    fn press(&mut self, field: Field) -> Option<usize> {
+    /// Presses a control that is not a text field.
+    fn press(&mut self, field: Field) {
         match field {
             Field::Kind(voice) => self.voice = voice,
             Field::Limited(on) => self.limited = on,
             Field::Repeat(i) => self.repeat = i,
             Field::Channel | Field::Announce => {
-                let menu = if field == Field::Channel {
-                    Menu::Channel
-                } else {
-                    Menu::Announce
-                };
-                self.menu = if self.menu == Some(menu) {
-                    None
-                } else {
-                    Some(menu)
-                };
-            }
-            Field::Option(i) => {
-                match self.menu {
-                    Some(Menu::Channel) => {
-                        self.channel = self.voices.get(i).map(|v| v.0.clone());
-                        self.focus = Field::Channel
-                    }
-                    Some(Menu::Announce) => {
-                        self.announce = i
-                            .checked_sub(1)
-                            .and_then(|i| self.texts.get(i))
-                            .map(|t| t.0.clone());
-                        self.focus = Field::Announce
-                    }
-                    None => {}
-                }
-                self.menu = None
+                let chosen = self.offers(field).and_then(|(_, chosen)| chosen);
+                self.list.show(chosen);
+                self.listing = Some(field);
             }
             Field::Day => {
                 self.open = !self.open;
                 if self.open {
-                    self.focus = Field::Calendar(Part::Grid)
+                    self.focus = CALENDAR
                 }
             }
             Field::Calendar(Part::Prev) => self.calendar.shift(-1),
@@ -430,407 +480,283 @@ impl EventSheet {
                 self.open = false;
                 self.focus = Field::Day
             }
-            Field::Choice(i) => return Some(i),
-            _ => return Some(0),
+            _ => {}
         }
-        None
     }
 }
+/// The sheet on its card, and the grid of the open month inside the card of
+/// its own that hangs off the day.
 struct Layout {
-    frame: Rect,
-    body: Rect,
-    texts: Vec<(i32, i32, String, u32, Color)>,
-    items: Vec<(Field, Rect)>,
+    paper: Paper<Field>,
     calendar: Option<Rect>,
-    limit: u32,
 }
 impl Layout {
-    fn hit(&self, sheet: &EventSheet, x: i32, y: i32) -> Option<Target> {
-        if !self.body.contains(x, y) {
-            return None;
-        }
-        if let Some(r) = self.calendar
-            && r.contains(x, y)
+    fn hit(&self, sheet: &EventSheet, x: i32, y: i32) -> Under {
+        let month = self.paper.rect(Field::Month);
+        if let (Some(r), Some(card)) = (self.calendar, month)
+            && card.contains(x, y)
+            && self.paper.view.contains(x, y)
         {
-            return Some(match sheet.calendar.hit(r, x, y)? {
-                Hit::Part(part) => Target::Field(Field::Calendar(part)),
-                Hit::Day(day) => Target::Day(day),
-            });
+            return match sheet.calendar.hit(r, x, y) {
+                Some(Hit::Part(part)) => Under::Field(Field::Calendar(part)),
+                Some(Hit::Day(day)) => Under::Day(day),
+                None => Under::Field(Field::Month),
+            };
         }
-        self.items
-            .iter()
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(f, _)| Target::Field(*f))
+        match self.paper.at((x, y)) {
+            Some(field) => Under::Field(field),
+            None if self.paper.card.contains(x, y) => Under::Card,
+            None => Under::Beside,
+        }
     }
-    /// Tab order: the controls top to bottom; an open month keeps Tab to itself.
+    /// Tab order: the controls top to bottom; an open month keeps Tab to
+    /// itself.
     fn order(&self) -> Vec<Field> {
         if self.calendar.is_some() {
             return [Part::Prev, Part::Next, Part::Grid]
                 .map(Field::Calendar)
                 .into();
         }
-        self.items.iter().map(|(f, _)| *f).collect()
+        self.paper.parts.iter().map(|(f, _)| *f).collect()
     }
     fn rect(&self, field: Field) -> Option<Rect> {
         match field {
-            Field::Calendar(_) => self.calendar,
-            f => self.items.iter().find(|(g, _)| *g == f).map(|i| i.1),
+            Field::Calendar(_) => self.paper.rect(Field::Month),
+            f => self.paper.rect(f),
         }
     }
 }
-/// Buttons left to right: other actions, Cancel, then the primary one.
-fn buttons(t: &Tools) -> Vec<usize> {
-    let close = t.choices.len().saturating_sub(1);
-    let mut list: Vec<usize> = (1..close).collect();
-    list.push(close);
-    if close > 0 {
-        list.push(0)
+
+impl EventSheet {
+    /// `.hint` under a field.
+    fn note(c: &mut Column<Field>, text: &str, ink: Color) {
+        c.y += 600;
+        c.text((0, c.wide), text, HINT, HINT_LINE, ink);
     }
-    list
-}
-fn label(t: &Tools, i: usize) -> &str {
-    match t.choices.get(i) {
-        Some((_, Pick::Close)) => web!("common.cancel"),
-        Some((name, _)) => name,
-        None => "",
-    }
-}
-fn input_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool, placeholder: &str) {
-    s.rounded(r, 10, FIELD);
-    s.border(r, 10, 1, if focused { LILAC } else { LINE });
-    let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
-    s.with_clip(inner, |s| {
-        let y = r.y + in_input(14, r.height);
-        let caret = caret_x(&d.body, 14, d.caret);
-        let left = inner.x
-            - if focused {
-                caret.saturating_sub(inner.width.saturating_sub(4)) as i32
-            } else {
-                0
-            };
-        if focused && d.anchor.is_some() {
-            let sel = d.selection();
-            let a = caret_x(&d.body, 14, sel.start);
-            let b = caret_x(&d.body, 14, sel.end);
-            s.fill(
-                Rect::new(left + a as i32, y - 1, b.saturating_sub(a), 20),
-                BRAND,
-            );
+    /// What the server said of a field, under it.
+    fn say(&self, c: &mut Column<Field>, said: Said) {
+        if self.refused.contains(&said) {
+            Self::note(c, said.words(), RED);
         }
-        if d.body.is_empty() {
-            draw(s, left, y, placeholder, 14, DIM);
+    }
+    /// Choices as chips from `x` on, which go on in the next line.
+    fn chips(
+        c: &mut Column<Field>,
+        coarse: bool,
+        chips: impl Iterator<Item = (Field, &'static str)>,
+    ) -> i32 {
+        let (mut x, tall) = (0, chip_tall(coarse));
+        for (field, name) in chips {
+            let wide = CHIP.width(name) + 26;
+            if x > 0 && x + wide as i32 > c.wide as i32 {
+                x = 0;
+                c.y += 100 * (tall + 6);
+            }
+            c.part(field, x, wide, tall);
+            x += wide as i32 + 6;
+        }
+        x
+    }
+    /// The sheet from top to bottom.
+    fn write(
+        &self,
+        c: &mut Column<Field>,
+        phone: bool,
+        coarse: bool,
+        (title, server, save): (&str, &str, &str),
+        error: &str,
+    ) {
+        let sub = tr_fmt!("Na serwerze {}", "On {}", "Auf {}", server);
+        c.head(title, &sub);
+        c.label(web!("composer.event.name"));
+        c.field(Field::Name, INPUT);
+        self.say(c, Said::Name);
+        self.write_where(c, phone);
+        self.write_when(c, phone);
+        let optional = web!("composer.event.optional");
+        c.label_with(web!("composer.event.description"), optional, false);
+        c.field(Field::About, AREA);
+        self.say(c, Said::Text);
+        c.label(web!("composer.event.seats"));
+        let limits = [
+            (Field::Limited(false), web!("composer.event.noLimit")),
+            (Field::Limited(true), web!("composer.event.limit")),
+        ];
+        let x = Self::chips(c, coarse, limits.into_iter());
+        let row = chip_tall(coarse);
+        if self.limited {
+            // 8 px after the chips, where a further chip would be 6 away.
+            let y = c.y;
+            c.y += 50 * (row - SEATS.1);
+            c.part(Field::Count, x + 2, SEATS.0, SEATS.1);
+            c.y = y + 50 * row - HINT_LINE / 2;
+            let unit = web!("composer.event.seatsUnit");
+            let x = x + 2 + SEATS.0 as i32 + 8;
+            c.text((x, c.wide), unit, HINT, HINT_LINE, DIM);
+            c.y = y;
+        }
+        c.y += 100 * row;
+        if self.limited {
+            Self::note(c, web!("composer.event.seatsHint"), DIM);
+        }
+        self.say(c, Said::Seats);
+        c.label(web!("composer.event.repeat"));
+        let repeats = (0..REPEATS.len()).map(|i| (Field::Repeat(i), repeat_label(i)));
+        Self::chips(c, coarse, repeats);
+        c.y += 100 * row;
+        if !self.announced {
+            c.label_with(web!("composer.event.announce"), optional, false);
+            c.field(Field::Announce, fields::select_tall(phone));
+            self.say(c, Said::Announce);
+        }
+        if !error.is_empty() {
+            c.text((0, c.wide), error, HINT, HINT_LINE, RED);
+        }
+        c.foot((Field::Cancel, web!("common.cancel")), (Field::Save, save));
+    }
+    /// Two cards to choose between, then the channel or the address.
+    fn write_where(&self, c: &mut Column<Field>, phone: bool) {
+        c.label(web!("composer.event.where"));
+        let wide = if phone {
+            c.wide
         } else {
-            draw(s, left, y, &d.body, 14, INK);
+            c.wide.saturating_sub(8) / 2
+        };
+        let tall = |voice| {
+            let lines = DETAIL.line_count(kind_words(voice).1, kind_room(wide));
+            2200 + 2240 + 200 + 2000 * lines
+        };
+        let (first, second) = (tall(true), tall(false));
+        if phone {
+            c.part(Field::Kind(true), 0, wide, px(first) as u32);
+            c.y += first + 800;
+            c.part(Field::Kind(false), 0, wide, px(second) as u32);
+            c.y += second;
+        } else {
+            // One is as tall as the other.
+            let both = first.max(second);
+            c.part(Field::Kind(true), 0, wide, px(both) as u32);
+            c.part(
+                Field::Kind(false),
+                (c.wide - wide) as i32,
+                wide,
+                px(both) as u32,
+            );
+            c.y += both;
         }
-        if focused {
-            s.fill(Rect::new(left + caret as i32, y - 1, 1, 20), LILAC);
-        }
-    });
-}
-/// A field of several rows: wrapped text, scrolled to keep the caret in view.
-pub(super) fn area_box(s: &mut Surface, r: Rect, d: &Draft, focused: bool) {
-    s.rounded(r, 10, FIELD);
-    s.border(r, 10, 1, if focused { LILAC } else { LINE });
-    let inner = Rect::new(
-        r.x + 12,
-        r.y + 10,
-        r.width.saturating_sub(24),
-        r.height - 20,
-    );
-    let base = d.body.as_ptr() as usize;
-    let lines: Vec<(usize, &str)> = wrap(&d.body, 14, inner.width.max(1))
-        .map(|l| ((l.as_ptr() as usize).saturating_sub(base), l))
-        .collect();
-    let at = lines
-        .iter()
-        .rposition(|(start, _)| *start <= d.caret)
-        .unwrap_or(0);
-    let rows = (inner.height / 20).max(1) as usize;
-    let first = (at + 1).saturating_sub(rows);
-    s.with_clip(inner, |s| {
-        for (i, (start, line)) in lines.iter().enumerate().skip(first).take(rows) {
-            let y = inner.y + ((i - first) * 20) as i32;
-            draw(s, inner.x, y + 1, line, 14, INK);
-            if focused && i == at {
-                let end = (d.caret - start).min(line.len());
-                let x = inner.x + caret_x(line, 14, end) as i32;
-                s.fill(Rect::new(x, y, 1, 20), LILAC);
+        if self.voice && self.voices.is_empty() {
+            Self::note(c, web!("composer.event.noVoiceChannels"), DIM);
+        } else {
+            c.y += 600;
+            if self.voice {
+                c.field(Field::Channel, fields::select_tall(phone));
+            } else {
+                c.field(Field::Place, INPUT);
             }
         }
-    });
+        self.say(c, Said::Place);
+    }
+    /// The day, then the start and the end, which take a little more.
+    fn write_when(&self, c: &mut Column<Field>, phone: bool) {
+        c.label(web!("composer.event.when"));
+        let day = if phone {
+            c.wide
+        } else {
+            (c.wide.saturating_sub(10) * 100 + 117) / 235
+        };
+        c.part(Field::Day, 0, day, INPUT);
+        let x = if phone {
+            c.y += 5200;
+            0
+        } else {
+            day as i32 + 10
+        };
+        let times = (c.wide as i32 - x).max(0) as u32;
+        let half = times.saturating_sub(8) / 2;
+        c.part(Field::Start, x, half, INPUT);
+        c.part(Field::End, x + (times - half) as i32, half, INPUT);
+        c.y += 100 * INPUT;
+        if self.open {
+            // It hangs off the row, over whatever lies below.
+            let wide = MONTH.min(c.wide);
+            let tall = self.calendar.height(wide.saturating_sub(30)) + 30;
+            let y = c.y;
+            c.y += 600;
+            let r = c.part(Field::Month, 0, wide, tall);
+            c.reach = r.y + tall as i32;
+            c.y = y;
+        }
+        let (hint, problem) = self.hint();
+        if !hint.is_empty() {
+            Self::note(c, &hint, if problem { RED } else { DIM });
+        }
+        self.say(c, Said::Start);
+        self.say(c, Said::End);
+    }
 }
-fn select_box(s: &mut Surface, r: Rect, text: &str, icon: &str, focused: bool) {
-    s.rounded(r, 10, FIELD);
-    s.border(r, 10, 1, if focused { LILAC } else { LINE });
-    let inner = Rect::new(r.x + 12, r.y, r.width.saturating_sub(44), r.height);
-    s.with_clip(inner, |s| {
-        draw(s, inner.x, r.y + centred(14, r.height), text, 14, INK)
-    });
-    stellarr_ui::icons::draw(
-        s,
-        icon,
-        r.x + r.width as i32 - 28,
-        r.y + (r.height as i32 - 16) / 2,
-        16,
-        DIM,
-    );
-}
+
 impl ChatScene {
+    fn event_sheet(&self) -> Option<&EventSheet> {
+        let t = &self.tools;
+        t.is_open().then_some(())?;
+        t.agenda.as_deref()?.event.as_deref()
+    }
+    fn event_sheet_mut(&mut self) -> Option<&mut EventSheet> {
+        self.tools.agenda.as_deref_mut()?.event.as_deref_mut()
+    }
     fn event_layout(&self) -> Option<Layout> {
         let t = &self.tools;
-        let sheet = t.agenda.as_deref()?.event.as_deref()?;
-        if !t.is_open() || t.transferring {
-            return None;
-        }
-        let g = &self.geometry;
-        let w = g.w.saturating_sub(24).min(480);
-        let pad: u32 = if w >= 400 { 24 } else { 16 };
-        let inner = w.saturating_sub(2 * pad);
-        let wide = g.w >= 767;
-        let mut texts = vec![];
-        let mut items: Vec<(Field, Rect)> = vec![];
-        let mut calendar = None;
-        let mut y = 0;
-        let text = |texts: &mut Vec<_>, x: i32, y: i32, s: String, size: u32, c: Color| {
-            texts.push((x, y, s, size, c))
-        };
-        let lines = |texts: &mut Vec<_>, y: &mut i32, s: &str, size: u32, c: Color| {
-            // `.hint` is 12.5 px, whose baseline is a pixel under the one of 12.
-            let lead = if size == 12 { 2 } else { 1 };
-            for line in wrap(s, size, inner.max(1)) {
-                texts.push((0, *y + lead, line.to_owned(), size, c));
-                *y += LINE_H;
-            }
-        };
-        text(&mut texts, 0, y + 1, t.title.clone(), 20, INK);
-        y += 30;
-        let server = self
-            .shell
-            .servers
-            .get(self.shell.server)
-            .cloned()
-            .unwrap_or_default();
-        lines(
-            &mut texts,
-            &mut y,
-            &tr_fmt!("Na serwerze {}", "On {}", "Auf {}", server),
-            13,
-            DIM,
-        );
-        y += GAP;
-        let caption = |texts: &mut Vec<_>, y: &mut i32, name: &str, optional: bool| {
-            let name = if optional {
-                format!("{name} · {}", web!("composer.event.optional"))
-            } else {
-                name.into()
-            };
-            texts.push((0, *y, name, 13, DIM));
-            *y += LABEL;
-        };
-        let options = |items: &mut Vec<(Field, Rect)>, y: &mut i32| {
-            for i in 0..sheet.options().len() {
-                items.push((Field::Option(i), Rect::new(0, *y, inner, ROW)));
-                *y += ROW as i32;
-            }
-        };
-        caption(&mut texts, &mut y, web!("composer.event.name"), false);
-        items.push((Field::Name, Rect::new(0, y, inner, INPUT)));
-        y += INPUT as i32 + GAP;
-        caption(&mut texts, &mut y, web!("composer.event.where"), false);
-        let half = inner.saturating_sub(10) / 2;
-        if inner >= 300 {
-            items.push((Field::Kind(true), Rect::new(0, y, half, OPTION)));
-            items.push((
-                Field::Kind(false),
-                Rect::new(half as i32 + 10, y, half, OPTION),
-            ));
-            y += OPTION as i32 + 10;
-        } else {
-            for voice in [true, false] {
-                items.push((Field::Kind(voice), Rect::new(0, y, inner, OPTION)));
-                y += OPTION as i32 + 8;
-            }
-            y += 2;
-        }
-        if !sheet.voice {
-            items.push((Field::Place, Rect::new(0, y, inner, INPUT)));
-            y += INPUT as i32;
-        } else if sheet.voices.is_empty() {
-            lines(
-                &mut texts,
-                &mut y,
-                web!("composer.event.noVoiceChannels"),
-                13,
-                DIM,
-            );
-        } else {
-            items.push((Field::Channel, Rect::new(0, y, inner, INPUT)));
-            y += INPUT as i32;
-            if sheet.menu == Some(Menu::Channel) {
-                y += 4;
-                options(&mut items, &mut y);
-            }
-        }
-        y += GAP;
-        caption(&mut texts, &mut y, web!("composer.event.when"), false);
-        let until = width(web!("composer.event.until"), 13) as i32 + 16;
-        let (day_w, times_x, times_y) = if wide {
-            let d = (inner.saturating_sub(10) as f32 / 2.35) as u32;
-            (d, d as i32 + 10, y)
-        } else {
-            (inner, 0, y + INPUT as i32 + 10)
-        };
-        items.push((Field::Day, Rect::new(0, y, day_w, INPUT)));
-        let times_w = (inner as i32 - times_x).max(0);
-        let field_w = ((times_w - until) / 2).max(0) as u32;
-        items.push((Field::Start, Rect::new(times_x, times_y, field_w, INPUT)));
-        text(
-            &mut texts,
-            times_x + field_w as i32 + 8,
-            times_y + centred(13, INPUT),
-            web!("composer.event.until").into(),
-            13,
-            DIM,
-        );
-        items.push((
-            Field::End,
-            Rect::new(times_x + field_w as i32 + until, times_y, field_w, INPUT),
-        ));
-        if sheet.open {
-            // A popover hanging off the day field, over whatever lies below.
-            let w = inner.min(300).saturating_sub(20);
-            let top = y + INPUT as i32 + 16;
-            calendar = Some(Rect::new(10, top, w, sheet.calendar.height(w)));
-        }
-        y = times_y + INPUT as i32 + 8;
-        let (hint, problem) = sheet.hint();
-        lines(
-            &mut texts,
-            &mut y,
-            &hint,
-            12,
-            if problem { RED } else { DIM },
-        );
-        y += GAP;
-        caption(&mut texts, &mut y, web!("composer.event.description"), true);
-        items.push((Field::About, Rect::new(0, y, inner, AREA)));
-        y += AREA as i32 + GAP;
-        caption(&mut texts, &mut y, web!("composer.event.seats"), false);
-        let mut x = 0;
-        for (on, name) in [
-            (false, web!("composer.event.noLimit")),
-            (true, web!("composer.event.limit")),
-        ] {
-            let cw = width(name, 13) + 28;
-            items.push((Field::Limited(on), Rect::new(x, y, cw, CHIP)));
-            x += cw as i32 + 8;
-        }
-        if sheet.limited {
-            items.push((Field::Count, Rect::new(x + 4, y - 5, 72, INPUT)));
-            text(
-                &mut texts,
-                x + 86,
-                y + 8,
-                web!("composer.event.seatsUnit").into(),
-                13,
-                DIM,
-            );
-            y += INPUT as i32 - 5 + 6;
-            lines(
-                &mut texts,
-                &mut y,
-                web!("composer.event.seatsHint"),
-                12,
-                DIM,
-            );
-        } else {
-            y += CHIP as i32;
-        }
-        y += GAP;
-        caption(&mut texts, &mut y, web!("composer.event.repeat"), false);
-        let mut x = 0;
-        for i in 0..REPEATS.len() {
-            let cw = width(repeat_label(i), 13) + 28;
-            if x > 0 && x + cw as i32 > inner as i32 {
-                x = 0;
-                y += CHIP as i32 + 8;
-            }
-            items.push((Field::Repeat(i), Rect::new(x, y, cw, CHIP)));
-            x += cw as i32 + 8;
-        }
-        y += CHIP as i32 + GAP;
-        if !sheet.announced {
-            caption(&mut texts, &mut y, web!("composer.event.announce"), true);
-            items.push((Field::Announce, Rect::new(0, y, inner, INPUT)));
-            y += INPUT as i32;
-            if sheet.menu == Some(Menu::Announce) {
-                y += 4;
-                options(&mut items, &mut y);
-            }
-            y += GAP;
-        }
-        let message = if t.busy {
-            tr!(
-                "Wysyłanie żądania…",
-                "Sending request…",
-                "Anfrage wird gesendet…"
+        let sheet = self.event_sheet()?;
+        let window = (self.geometry.w, self.geometry.h);
+        let server = self.shell.servers.get(self.shell.server);
+        let server = server.map_or("", String::as_str);
+        let save = t.choices.first().map_or("", |(name, _)| name);
+        let error = if t.busy { "" } else { &t.error };
+        let paper = laid(window, sheet.scroll, |c| {
+            let names = (t.title.as_str(), server, save);
+            sheet.write(c, window.0 <= 767, self.shell.coarse, names, error);
+        });
+        let calendar = paper.rect(Field::Month).map(|r| {
+            Rect::new(
+                r.x + 15,
+                r.y + 15,
+                r.width.saturating_sub(30),
+                r.height - 30,
             )
-        } else {
-            t.error.as_str()
+        });
+        Some(Layout { paper, calendar })
+    }
+    /// What the open list, or the one the keyboard is on, offers.
+    fn event_offers(&self) -> Option<(Field, Vec<String>, Option<usize>)> {
+        let sheet = self.event_sheet()?;
+        let field = sheet.listing.unwrap_or(sheet.focus);
+        let (names, chosen) = sheet.offers(field)?;
+        Some((field, names, chosen))
+    }
+    /// The lists of channels, and the keys of their closed fields.
+    fn event_list_event(&mut self, e: &Event, l: &Layout) -> bool {
+        let Some((field, names, chosen)) = self.event_offers() else {
+            return false;
         };
-        if !message.is_empty() {
-            lines(
-                &mut texts,
-                &mut y,
-                message,
-                13,
-                if t.busy { DIM } else { RED },
-            );
-            y += 8;
+        let Some(r) = l.rect(field) else { return false };
+        let offers: Vec<_> = names.iter().map(|name| Offer::new(name)).collect();
+        let at = Spot {
+            field: r,
+            choices: &offers,
+            chosen,
+            window: (self.geometry.w, self.geometry.h),
+            pointer: self.pointer,
+        };
+        let now = Timestamp::now().as_millisecond().max(0) as u64;
+        let sheet = self.event_sheet_mut().unwrap();
+        let pick = sheet.list.event(e, &at, now);
+        sheet.listing = sheet.list.is_open().then_some(field);
+        match pick {
+            Picked::Ignored => return false,
+            Picked::Used | Picked::Closed => {}
+            Picked::Chosen(i) => sheet.choose(field, i),
         }
-        let order = buttons(t);
-        let total: u32 = order
-            .iter()
-            .map(|i| (width(label(t, *i), 14) + 32).min(inner) + 8)
-            .sum::<u32>()
-            .saturating_sub(8);
-        let mut x = inner.saturating_sub(total) as i32;
-        for i in order {
-            let bw = (width(label(t, i), 14) + 32).min(inner);
-            items.push((Field::Choice(i), Rect::new(x, y, bw, BUTTON)));
-            x += bw as i32 + 8;
-        }
-        y += BUTTON as i32;
-        let reach = calendar.map_or(0, |r| r.y + r.height as i32 + 10);
-        let content = y.max(reach).max(0) as u32;
-        let available = g.h.saturating_sub(24);
-        let h = (content + 2 * pad).min(available.max(120));
-        let frame = Rect::new(
-            ((g.w - w) / 2) as i32,
-            (12 + available.saturating_sub(h) / 2) as i32,
-            w,
-            h,
-        );
-        let body = Rect::new(
-            frame.x + pad as i32,
-            frame.y + pad as i32,
-            inner,
-            h.saturating_sub(2 * pad),
-        );
-        let limit = content.saturating_sub(body.height);
-        let dy = body.y - sheet.scroll.min(limit) as i32;
-        let shift = |r: Rect| Rect::new(r.x + body.x, r.y + dy, r.width, r.height);
-        Some(Layout {
-            frame,
-            body,
-            texts: texts
-                .into_iter()
-                .map(|(x, y, s, size, c)| (x + body.x, y + dy, s, size, c))
-                .collect(),
-            items: items.into_iter().map(|(f, r)| (f, shift(r))).collect(),
-            calendar: calendar.map(shift),
-            limit,
-        })
+        true
     }
     pub(in crate::chat_ops) fn draw_event_sheet(&self, s: &mut Surface) -> bool {
         let layout = self.event_layout();
@@ -840,172 +766,180 @@ impl ChatScene {
             "event",
             &crate::dialog::SHEET,
             self.appearance.tones.scrim_strong,
-            layout.map(|l| (l.frame, l)),
-            |s, l| self.paint_event_sheet(s, &l),
+            layout.map(|l| (l.paper.card, l)),
+            |s, l| {
+                self.paint_paper(s, &l.paper, |s| self.paint_event_parts(s, &l));
+                self.paint_event_list(s, &l);
+            },
         );
         open
     }
-    fn paint_event_sheet(&self, s: &mut Surface, l: &Layout) {
-        let t = &self.tools;
-        let sheet = t.agenda.as_deref().unwrap().event.as_deref().unwrap();
-        s.rounded(l.frame, 16, PANEL);
-        s.border(l.frame, 16, 1, LINE);
-        s.with_clip(l.body, |s| {
-            for (x, y, text, size, color) in &l.texts {
-                draw(s, *x, *y, text, *size, *color);
-            }
-            let blocked = !sheet.ready() || t.busy;
-            let options = sheet.options();
-            for (field, r) in &l.items {
-                let focused = sheet.focus == *field;
-                match *field {
-                    Field::Name => input_box(
-                        s,
-                        *r,
-                        &sheet.name,
-                        focused,
-                        web!("composer.event.namePlaceholder"),
-                    ),
-                    Field::Place => input_box(
-                        s,
-                        *r,
-                        &sheet.place,
-                        focused,
-                        web!("composer.event.placePlaceholder"),
-                    ),
-                    Field::About => area_box(s, *r, &sheet.about, focused),
-                    f @ (Field::Start | Field::End | Field::Count) => {
-                        input_box(s, *r, sheet.draft(f).unwrap(), focused, "")
+    fn paint_event_list(&self, s: &mut Surface, l: &Layout) {
+        let sheet = self.event_sheet().unwrap();
+        let Some((field, names, chosen)) = self.event_offers().filter(|_| sheet.list.is_open())
+        else {
+            return;
+        };
+        let offers: Vec<_> = names.iter().map(|name| Offer::new(name)).collect();
+        if let Some(r) = l.rect(field) {
+            let at = Spot {
+                field: r,
+                choices: &offers,
+                chosen,
+                window: (self.geometry.w, self.geometry.h),
+                pointer: self.pointer,
+            };
+            self.kit(Place::Room, ROOM).list(s, &sheet.list, &at);
+        }
+    }
+    /// What the pointer is on, unless a list lies over the sheet.
+    fn event_hot(&self, l: &Layout) -> Option<Under> {
+        let (sheet, (x, y)) = (self.event_sheet()?, self.pointer?);
+        (!sheet.list.is_open()).then(|| l.hit(sheet, x, y))
+    }
+    fn paint_event_parts(&self, s: &mut Surface, l: &Layout) {
+        let sheet = self.event_sheet().unwrap();
+        let tones = &self.appearance.tones;
+        let (hot, kit) = (self.event_hot(l), self.kit(Place::Room, ROOM));
+        let state = |field: Field| State {
+            hot: hot == Some(Under::Field(field)),
+            down: sheet.down == Some(Under::Field(field)),
+            focus: self.keyed(sheet.focus == field),
+            off: false,
+        };
+        for &(field, r) in &l.paper.parts {
+            let focused = sheet.focus == field;
+            let ime = if focused { &self.preedit } else { "" };
+            match field {
+                Field::Name | Field::Place | Field::Start | Field::End | Field::Count => {
+                    let refused = field == Field::Count && sheet.seats().is_none();
+                    let lit = focused;
+                    self.paint_well(s, r, Well { lit, refused });
+                    let words = event_words(field, r);
+                    let hint = match field {
+                        Field::Name => web!("composer.event.namePlaceholder"),
+                        Field::Place => web!("composer.event.placePlaceholder"),
+                        Field::Start | Field::End => "--:--",
+                        _ => "",
+                    };
+                    let draft = sheet.draft(field).unwrap();
+                    typed(draft, ime).paint(s, words, hint, focused);
+                    if matches!(field, Field::Start | Field::End) {
+                        let y = r.y + (r.height as i32 - 16) / 2;
+                        icon(s, "clock", r.x + r.width as i32 - 30, y, 16, INK);
                     }
-                    Field::Kind(voice) => {
-                        let on = sheet.voice == voice;
-                        s.rounded(*r, 10, if on { OVER } else { FIELD });
-                        s.border(
-                            *r,
-                            10,
-                            1,
-                            if focused {
-                                LILAC
-                            } else if on {
-                                BRAND
-                            } else {
-                                LINE
-                            },
-                        );
-                        let dot = Rect::new(r.x + 12, r.y + 20, 16, 16);
-                        s.rounded(dot, 8, if on { BRAND } else { FIELD });
-                        s.border(dot, 8, 1, if on { BRAND } else { DIM });
-                        let (title, detail) = if voice {
-                            (
-                                web!("composer.event.voice"),
-                                web!("composer.event.voiceDetail"),
-                            )
-                        } else {
-                            (
-                                web!("composer.event.elsewhere"),
-                                web!("composer.event.elsewhereDetail"),
-                            )
-                        };
-                        let text = Rect::new(r.x + 38, r.y, r.width.saturating_sub(46), r.height);
-                        s.with_clip(text, |s| {
-                            draw(s, text.x, r.y + 8, title, 14, INK);
-                            draw(s, text.x, r.y + 33, detail, 12, DIM);
-                        });
+                    if field == Field::End {
+                        let until = web!("composer.event.until");
+                        TEXT.draw(s, r.x + 12, TEXT.line(r.y, r.height), until, DIM);
                     }
-                    Field::Channel => select_box(s, *r, &sheet.channel_name(), "caret", focused),
-                    Field::Announce => select_box(s, *r, &sheet.announce_name(), "caret", focused),
-                    Field::Day => select_box(
-                        s,
-                        *r,
-                        &day_label(sheet.calendar.day),
-                        "calendar",
-                        focused || sheet.open,
-                    ),
-                    Field::Option(i) => {
-                        let chosen = sheet.chosen(i);
-                        s.fill(*r, if chosen { OVER } else { FIELD });
-                        if focused {
-                            s.border(*r, 6, 1, LILAC)
-                        }
-                        let name = options.get(i).map_or("", String::as_str);
-                        s.with_clip(*r, |s| draw(s, r.x + 14, r.y + 9, name, 14, INK));
-                        if chosen {
-                            stellarr_ui::icons::draw(
-                                s,
-                                "check",
-                                r.x + r.width as i32 - 28,
-                                r.y + 10,
-                                16,
-                                BRAND,
-                            )
-                        }
-                    }
-                    Field::Limited(_) | Field::Repeat(_) => {
-                        let (on, name) = match *field {
-                            Field::Limited(on) => (
-                                sheet.limited == on,
-                                if on {
-                                    web!("composer.event.limit")
-                                } else {
-                                    web!("composer.event.noLimit")
-                                },
-                            ),
-                            Field::Repeat(i) => (sheet.repeat == i, repeat_label(i)),
-                            _ => unreachable!(),
-                        };
-                        s.rounded(*r, 16, if on { BRAND } else { OVER });
-                        if focused {
-                            s.border(*r, 16, 1, LILAC)
-                        }
-                        draw(
-                            s,
-                            r.x + 14,
-                            r.y + 8,
-                            name,
-                            13,
-                            if on { ON_BRAND } else { INK },
-                        );
-                    }
-                    Field::Choice(i) => {
-                        let primary = i == 0;
-                        let (fill, ink) = match (primary, blocked) {
-                            (true, false) => (BRAND, ON_BRAND),
-                            (true, true) => (OVER, DIM),
-                            _ => (OVER, INK),
-                        };
-                        s.rounded(*r, 10, fill);
-                        if focused {
-                            s.border(*r, 10, 1, LILAC)
-                        }
-                        let name = label(t, i);
-                        s.with_clip(*r, |s| {
-                            let dx = r.width.saturating_sub(width(name, 14)) / 2;
-                            draw(s, r.x + dx as i32, r.y + 11, name, 14, ink)
-                        });
-                    }
-                    Field::Calendar(_) => {}
                 }
+                Field::About => {
+                    let well = Well {
+                        lit: focused,
+                        refused: false,
+                    };
+                    self.paint_well(s, r, well);
+                    Area::new(&sheet.about, ime, about_words(r)).paint(s, focused);
+                }
+                Field::Kind(voice) => {
+                    let on = sheet.voice == voice;
+                    let ground = if on { tones.accent_soft } else { FIELD };
+                    s.rounded(r, 10, ground);
+                    s.border(r, 10, 1, if on { BRAND } else { tones.line_subtle });
+                    self.paint_event_kind(s, r, voice, on);
+                    if state(field).focus {
+                        kit.ring(s, r, 10);
+                    }
+                }
+                Field::Channel | Field::Announce => {
+                    let name = if field == Field::Channel {
+                        sheet.channel_name()
+                    } else {
+                        sheet.announce_name()
+                    };
+                    let open = sheet.list.is_open() && sheet.listing == Some(field);
+                    let offer = Offer::new(&name);
+                    kit.select(s, r, Some(&offer), "", open, state(field));
+                }
+                Field::Day => {
+                    // A press leaves its frame as it is, the keyboard lights
+                    // it.
+                    let well = Well {
+                        lit: state(field).focus,
+                        refused: false,
+                    };
+                    self.paint_well(s, r, well);
+                    let room = r.width.saturating_sub(15 + 8 + 16 + 15);
+                    let day = day_label(sheet.calendar.day);
+                    let day = crate::shell::ellipsize_face(&day, TEXT, room);
+                    TEXT.draw(s, r.x + 15, TEXT.line(r.y, r.height), &day, INK);
+                    let y = r.y + (r.height as i32 - 16) / 2;
+                    icon(s, "calendar", r.x + r.width as i32 - 31, y, 16, DIM);
+                }
+                Field::Limited(_) | Field::Repeat(_) => {
+                    let (on, name) = match field {
+                        Field::Limited(true) => (sheet.limited, web!("composer.event.limit")),
+                        Field::Limited(_) => (!sheet.limited, web!("composer.event.noLimit")),
+                        Field::Repeat(i) => (sheet.repeat == i, repeat_label(i)),
+                        _ => unreachable!(),
+                    };
+                    s.rounded(r, 8, if on { tones.accent_soft } else { FIELD });
+                    s.border(r, 8, 1, if on { BRAND } else { tones.line_subtle });
+                    let ink = if on { INK } else { BODY };
+                    CHIP.draw(s, r.x + 13, CHIP.line(r.y, r.height), name, ink);
+                    if state(field).focus {
+                        kit.ring(s, r, 8);
+                    }
+                }
+                Field::Cancel => {
+                    self.paint_sheet_foot(s, r, web!("common.cancel"), false, state(field));
+                }
+                Field::Save => {
+                    let name = self.tools.choices.first().map_or("", |(name, _)| name);
+                    let off = !sheet.ready() || self.tools.busy;
+                    let state = State {
+                        off,
+                        ..state(field)
+                    };
+                    self.paint_sheet_foot(s, r, name, true, state);
+                }
+                Field::Month | Field::Calendar(_) => {}
             }
-            if let Some(r) = l.calendar {
-                let back = Rect::new(r.x - 10, r.y - 10, r.width + 20, r.height + 20);
-                s.rounded(back, 12, PANEL);
-                s.border(back, 12, 1, LINE);
-                let focus = match sheet.focus {
-                    Field::Calendar(part) => Some(part),
-                    _ => None,
-                };
-                sheet.calendar.draw(s, r, focus);
-            }
-        });
+        }
+        if let (Some(r), Some(card)) = (l.calendar, l.rect(Field::Month)) {
+            s.shadow(card, 14, 4, 14, tones.elev_pop);
+            s.rounded(card, 14, PANEL);
+            s.border(card, 14, 1, tones.line_subtle);
+            let focus = match sheet.focus {
+                Field::Calendar(part) => Some(part),
+                _ => None,
+            };
+            sheet.calendar.draw(s, r, focus);
+        }
+    }
+    /// The mark and the words of one of the two places.
+    fn paint_event_kind(&self, s: &mut Surface, r: Rect, voice: bool, on: bool) {
+        let dot = Rect::new(r.x + 13, r.y + 13, 16, 16);
+        if on {
+            s.rounded(dot, 8, BRAND);
+            s.rounded(Rect::new(dot.x + 5, dot.y + 5, 6, 6), 3, ON_BRAND);
+        } else {
+            // 1.5 px, which a browser draws 1 px thick at 100 %.
+            s.border(dot, 8, 1, self.appearance.tones.line_strong);
+        }
+        let (name, detail) = kind_words(voice);
+        let x = r.x + 39;
+        let line = KIND.line_below(2240, r.y + 11, 0);
+        KIND.draw(s, x, line, name, INK);
+        let lines = DETAIL.wrap(detail, kind_room(r.width));
+        for (i, words) in lines.enumerate() {
+            let under = 2240 + 200 + 2000 * i as i32;
+            let line = DETAIL.line_below(2000, r.y + 11, under);
+            DETAIL.draw(s, x, line, words, DIM);
+        }
     }
     fn focus_event(&mut self, field: Field, select: bool) {
-        let layout = self.event_layout();
-        let Some(sheet) = self
-            .tools
-            .agenda
-            .as_deref_mut()
-            .and_then(|s| s.event.as_deref_mut())
-        else {
+        let Some(sheet) = self.event_sheet_mut() else {
             return;
         };
         sheet.focus = field;
@@ -1013,189 +947,276 @@ impl ChatScene {
             d.anchor = Some(0);
             d.caret = d.body.len();
         }
-        let Some(l) = layout else { return };
-        if let Some(r) = l.rect(field) {
-            let top = r.y - l.body.y;
-            let bottom = top + r.height as i32 - l.body.height as i32;
-            let delta = if top < 0 { top } else { bottom.max(0) };
-            sheet.scroll = sheet
-                .scroll
-                .min(l.limit)
-                .saturating_add_signed(delta)
-                .min(l.limit);
+        let Some(l) = self.event_layout() else { return };
+        let r = l.rect(field);
+        if let (Some(sheet), Some(r)) = (self.event_sheet_mut(), r) {
+            sheet.scroll = l.paper.follow(r);
         }
     }
     fn press_event(&mut self, field: Field) {
-        let Some(sheet) = self
-            .tools
-            .agenda
-            .as_deref_mut()
-            .and_then(|s| s.event.as_deref_mut())
-        else {
+        let busy = self.tools.busy;
+        let Some(sheet) = self.event_sheet_mut() else {
             return;
         };
-        let run = sheet.press(field);
-        let focus = sheet.focus;
-        match run {
-            Some(0) if !sheet.ready() => {}
-            Some(i) => self.choose(i),
-            None => self.focus_event(focus, false),
+        match field {
+            Field::Cancel => self.close_event_sheet(),
+            Field::Save => {
+                if sheet.ready() && !busy {
+                    self.choose(0)
+                }
+            }
+            field => {
+                sheet.press(field);
+                let focus = sheet.focus;
+                self.focus_event(focus, false);
+            }
         }
     }
-    /// Pointer, keyboard and text for the open event sheet.
+    fn close_event_sheet(&mut self) {
+        self.preedit.clear();
+        self.tools = Tools::default();
+    }
+    /// Where in a field's words a press lands.
+    fn event_caret(&self, l: &Layout, field: Field, (x, y): (i32, i32)) -> Option<usize> {
+        let draft = self.event_sheet()?.draft(field)?;
+        let r = l.paper.rect(field)?;
+        Some(if field == Field::About {
+            Area::new(draft, "", about_words(r)).at(x, y)
+        } else {
+            typed(draft, "").at(event_words(field, r), x)
+        })
+    }
+    /// Pointer, keyboard and text for the open event sheet, also while it is
+    /// being saved.
     pub(in crate::chat_ops) fn event_sheet_event(&mut self, e: &Event) -> bool {
-        let Some(layout) = self.event_layout() else {
+        let Some(l) = self.event_layout() else {
             return false;
         };
-        let t = &mut self.tools;
-        let sheet = t
-            .agenda
-            .as_deref_mut()
-            .unwrap()
-            .event
-            .as_deref_mut()
-            .unwrap();
-        let focus = sheet.focus;
-        let typing = sheet.draft(focus).is_some();
-        match (e, focus) {
-            (Event::Text(value), _) if typing => {
-                sheet.type_text(value);
-                t.error.clear();
-                return true;
-            }
-            (Event::Text(value), _) if value == " " => {
-                self.press_event(focus);
-                return true;
-            }
-            (Event::Key(k @ (Key::Up | Key::Down)), _) if sheet.step(*k == Key::Up) => {
-                return true;
-            }
-            (
-                Event::Key(
-                    k @ (Key::Left
-                    | Key::Right
-                    | Key::Home
-                    | Key::End
-                    | Key::Backspace
-                    | Key::Delete
-                    | Key::SelectAll),
-                ),
-                _,
-            ) if typing => {
-                let d = sheet.input(focus).unwrap();
-                if *k == Key::SelectAll {
-                    d.anchor = Some(0);
-                    d.caret = d.body.len();
-                } else {
-                    d.edit(*k)
-                }
-                t.error.clear();
-                return true;
-            }
-            (Event::Extend(k), _) if typing => {
-                sheet.input(focus).unwrap().move_key(*k, true);
-                return true;
-            }
-            (Event::Key(k), Field::Calendar(part)) if sheet.calendar.key(part, *k) => {
-                return true;
-            }
-            _ => {}
-        }
         match e {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
+            Event::Leave | Event::Blur => self.pointer = None,
+            _ => {}
+        }
+        if self.event_list_event(e, &l) {
+            return true;
+        }
+        let at = self.pointer;
+        let sheet = self.event_sheet().unwrap();
+        let (focus, marking) = (sheet.focus, sheet.marking);
+        let typing = sheet.draft(focus).is_some();
+        let under = at.map(|(x, y)| l.hit(sheet, x, y));
+        let pressed = match under {
+            Some(Under::Field(field)) => Some(field),
+            _ => None,
+        };
+        // What is marked goes on from the field the press began in.
+        let marked = if marking { Some(focus) } else { pressed };
+        let caret = marked
+            .zip(at)
+            .and_then(|(f, at)| self.event_caret(&l, f, at));
+        let line_up = |c: &Self, up| {
+            let r = about_words(l.paper.rect(Field::About)?);
+            let draft = &c.event_sheet()?.about;
+            Some(Area::new(draft, "", r).step(up))
+        };
+        let composing = !self.preedit.is_empty();
+        match e {
+            Event::Move(..) => {
+                let sheet = self.event_sheet_mut().unwrap();
+                if let (true, Some(to), Some(d)) = (marking, caret, sheet.input(focus)) {
+                    d.jump(to, true);
+                }
+            }
             Event::Leave | Event::Blur => {
-                self.pointer = None;
-                sheet.down = None;
+                self.preedit.clear();
+                let sheet = self.event_sheet_mut().unwrap();
+                (sheet.down, sheet.marking) = (None, false);
             }
             Event::Down => {
-                sheet.down = self.pointer.and_then(|(x, y)| layout.hit(sheet, x, y));
+                self.preedit.clear();
+                let sheet = self.event_sheet_mut().unwrap();
+                sheet.down = under;
                 // A press outside the open month closes it; its own field
-                // toggles it on release instead.
-                let inside = self
-                    .pointer
-                    .is_some_and(|(x, y)| layout.calendar.is_some_and(|r| r.contains(x, y)));
-                if sheet.open && !inside && sheet.down != Some(Target::Field(Field::Day)) {
+                // does so itself, when the press ends.
+                let inside = matches!(
+                    under,
+                    Some(
+                        Under::Day(_)
+                            | Under::Field(Field::Month | Field::Calendar(_) | Field::Day)
+                    )
+                );
+                if sheet.open && !inside {
                     sheet.open = false;
                     if matches!(sheet.focus, Field::Calendar(_)) {
                         sheet.focus = Field::Day
                     }
                 }
-            }
-            Event::Up => {
-                let hit = self.pointer.and_then(|(x, y)| layout.hit(sheet, x, y));
-                let Some(target) = sheet.down.take().filter(|d| Some(*d) == hit) else {
+                let Some(field) = pressed.filter(|f| *f != Field::Month) else {
                     return true;
                 };
-                match target {
-                    Target::Day(day) => {
+                sheet.focus = field;
+                if let (Some(to), Some(d)) = (caret, sheet.input(field)) {
+                    d.jump(to, false);
+                    sheet.marking = true;
+                }
+            }
+            // A press has to end where it began, beside the card too.
+            Event::Up => {
+                let sheet = self.event_sheet_mut().unwrap();
+                sheet.marking = false;
+                match sheet.down.take().filter(|from| under == Some(*from)) {
+                    Some(Under::Beside) => self.close_event_sheet(),
+                    Some(Under::Day(day)) => {
                         if sheet.calendar.choose(day) {
                             sheet.open = false;
                             sheet.focus = Field::Day;
                         }
                     }
-                    Target::Field(field) if sheet.draft(field).is_some() => {
-                        sheet.menu = None;
-                        self.focus_event(field, false)
-                    }
-                    Target::Field(field) => {
-                        sheet.focus = field;
+                    Some(Under::Field(field)) if sheet.draft(field).is_none() => {
                         self.press_event(field)
                     }
+                    _ => {}
                 }
             }
-            Event::Scroll(d) => {
-                sheet.scroll = sheet
-                    .scroll
-                    .min(layout.limit)
-                    .saturating_add_signed((*d).clamp(-240, 240) as i32)
-                    .min(layout.limit)
+            Event::Scroll(by) | Event::Wheel(by) => {
+                self.event_sheet_mut().unwrap().scroll = l.paper.scrolled(*by);
             }
-            Event::Key(k @ (Key::PageUp | Key::PageDown)) => {
-                let page = layout.body.height.saturating_sub(30).max(1) as i32;
-                let sign = if *k == Key::PageUp { -1 } else { 1 };
-                sheet.scroll = sheet
-                    .scroll
-                    .min(layout.limit)
-                    .saturating_add_signed(sign * page)
-                    .min(layout.limit)
+            Event::Preedit(text) => {
+                if typing {
+                    self.preedit.clone_from(text);
+                }
+            }
+            Event::Text(text) => {
+                self.preedit.clear();
+                if typing {
+                    self.event_sheet_mut().unwrap().type_text(text);
+                } else if text == " " {
+                    self.press_event(focus);
+                }
+            }
+            Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if composing => {}
+            Event::Key(k @ (Key::Up | Key::Down)) | Event::Extend(k @ (Key::Up | Key::Down))
+                if focus == Field::About =>
+            {
+                let to = line_up(self, *k == Key::Up);
+                let extend = matches!(e, Event::Extend(_));
+                let sheet = self.event_sheet_mut().unwrap();
+                if let Some(to) = to {
+                    sheet.about.jump(to, extend);
+                }
+            }
+            Event::Key(k @ (Key::PageUp | Key::PageDown)) if focus != CALENDAR => {
+                let page = i64::from(l.paper.view.height.saturating_sub(40));
+                let by = if *k == Key::PageUp { -page } else { page };
+                self.event_sheet_mut().unwrap().scroll = l.paper.scrolled(by);
             }
             Event::Tab { reverse } => {
-                let order = layout.order();
-                let at = order.iter().position(|f| *f == focus).unwrap_or(0);
-                let n = order.len().max(1);
-                let next = if *reverse {
-                    (at + n - 1) % n
-                } else {
-                    (at + 1) % n
+                let mut order = l.order();
+                let ready = self.event_sheet().unwrap().ready() && !self.tools.busy;
+                order.retain(|f| *f != Field::Save || ready);
+                let n = order.len();
+                let next = match (order.iter().position(|f| *f == focus), reverse) {
+                    (Some(i), false) => (i + 1) % n,
+                    (Some(i), true) => (i + n - 1) % n,
+                    (None, _) => 0,
                 };
-                if let Some(field) = order.get(next).copied() {
-                    self.focus_event(field, true)
-                }
+                self.focus_event(order[next], true);
             }
             Event::Key(Key::Enter) if focus == Field::About => {
-                if let Some(d) = sheet.input(Field::About) {
-                    put(d, "\n", MAX_ABOUT)
-                }
+                self.event_sheet_mut().unwrap().type_text("\n");
             }
+            // The web's form is sent by Enter in any of its lines.
+            Event::Key(Key::Enter | Key::Submit) if typing => self.press_event(Field::Save),
             Event::Key(Key::Enter | Key::Submit) => self.press_event(focus),
             Event::Key(Key::Escape) => {
-                if let Some(menu) = sheet.menu.take() {
-                    sheet.focus = if menu == Menu::Channel {
-                        Field::Channel
-                    } else {
-                        Field::Announce
-                    };
-                } else if sheet.open {
+                let sheet = self.event_sheet_mut().unwrap();
+                if sheet.open {
                     sheet.open = false;
                     sheet.focus = Field::Day;
                 } else {
-                    self.tools = Tools::default()
+                    self.close_event_sheet();
                 }
             }
-            _ => {}
+            e => {
+                let sheet = self.event_sheet_mut().unwrap();
+                if let Event::Key(k) = e {
+                    if let Field::Calendar(part) = focus {
+                        sheet.calendar.key(part, *k);
+                        return true;
+                    }
+                    if matches!(k, Key::Up | Key::Down) {
+                        sheet.step(*k == Key::Up);
+                        return true;
+                    }
+                }
+                let copied = sheet.input(focus).and_then(|d| edit(d, e)).flatten();
+                if let Some(text) = copied {
+                    self.action = Some(Action::Copy(text));
+                }
+            }
         }
         true
     }
+    /// The pointer over the sheet.
+    pub(super) fn event_sheet_cursor(&self) -> Option<Cursor> {
+        let l = self.event_layout()?;
+        let sheet = self.event_sheet()?;
+        Some(match self.event_hot(&l) {
+            Some(Under::Field(Field::Month)) => Cursor::Default,
+            Some(Under::Field(field)) if sheet.draft(field).is_some() => Cursor::Text,
+            Some(Under::Field(_) | Under::Day(_)) => Cursor::Pointer,
+            _ => Cursor::Default,
+        })
+    }
+    /// Where an input method puts its window.
+    pub(super) fn event_sheet_ime(&self) -> Option<(i32, i32)> {
+        let sheet = self.event_sheet()?;
+        let draft = sheet.draft(sheet.focus)?;
+        let r = self.event_layout()?.paper.rect(sheet.focus)?;
+        Some(if sheet.focus == Field::About {
+            Area::new(draft, &self.preedit, about_words(r)).place()
+        } else {
+            typed(draft, &self.preedit).place(event_words(sheet.focus, r))
+        })
+    }
+}
+
+/// The name of a place to meet and what is said of it.
+fn kind_words(voice: bool) -> (&'static str, &'static str) {
+    if voice {
+        (
+            web!("composer.event.voice"),
+            web!("composer.event.voiceDetail"),
+        )
+    } else {
+        (
+            web!("composer.event.elsewhere"),
+            web!("composer.event.elsewhereDetail"),
+        )
+    }
+}
+/// What a card `wide` px wide leaves its words beside the mark.
+fn kind_room(wide: u32) -> u32 {
+    wide.saturating_sub(26 + 16 + 10)
+}
+fn chip_tall(coarse: bool) -> u32 {
+    if coarse { 44 } else { 32 }
+}
+/// Where a line of text is typed in the box of its field.
+fn event_words(field: Field, r: Rect) -> Rect {
+    match field {
+        Field::Start => inside(r, 11, 32),
+        Field::End => inside(r, 31, 32),
+        _ => inside(r, 15, 15),
+    }
+}
+fn about_words(r: Rect) -> Rect {
+    Rect::new(
+        r.x + 15,
+        r.y + 11,
+        r.width.saturating_sub(30),
+        r.height.saturating_sub(22),
+    )
 }
 
 #[cfg(test)]
@@ -1374,7 +1395,7 @@ mod tests {
     }
     #[test]
     fn the_month_is_a_popover_and_the_description_takes_lines() {
-        let mut c = ChatScene::connected(680, 800, "S".into(), "Me".into(), vec!["general".into()]);
+        let mut c = ChatScene::connected(800, 800, "S".into(), "Me".into(), vec!["general".into()]);
         super::super::events::editor_at(
             &mut c.tools,
             editor(None),
@@ -1416,7 +1437,7 @@ mod tests {
         c.event(Event::Text("Termos".into()), 0);
         assert_eq!(form(&mut c).about.body, "Koc\nTermos");
         form(&mut c).name = picker::draft("Piknik".into());
-        assert!(c.draw_event_sheet(&mut Surface::new(680, 800)));
+        assert!(c.draw_event_sheet(&mut Surface::new(800, 800)));
         assert_eq!(form(&mut c).data().unwrap().description, "Koc\nTermos");
     }
     #[test]
@@ -1477,14 +1498,7 @@ mod tests {
         assert_eq!(sheet(&c).focus, Field::Day);
         c.event(Event::Tab { reverse: false }, 0);
         c.event(Event::Text("19:45".into()), 0);
-        let r = c
-            .event_layout()
-            .unwrap()
-            .items
-            .iter()
-            .find(|i| i.0 == Field::Repeat(2))
-            .unwrap()
-            .1;
+        let r = c.event_layout().unwrap().rect(Field::Repeat(2)).unwrap();
         for e in [Event::Move(r.x + 4, r.y + 4), Event::Down, Event::Up] {
             c.event(e, 0);
         }

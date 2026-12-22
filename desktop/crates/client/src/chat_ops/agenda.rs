@@ -40,6 +40,8 @@ pub enum View {
     Editor(Box<events::Editor>),
     People(events::Page),
     Changed(&'static str, Request),
+    /// An event's sheet was refused for these of its fields.
+    Refused(Vec<String>),
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

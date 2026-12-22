@@ -1,11 +1,13 @@
 //! The agenda's own dialog surfaces: the inbox, an event's card, the list
-//! of coming events, the event form and the scheduled messages. Buttons
+//! of coming events, the forms of a poll and of an event and the scheduled
+//! messages. Buttons
 //! stay `Tools` choices, so busy state and results follow the shared
 //! dialog path.
 use super::*;
 use event_card::{List, Window};
 use event_sheet::EventSheet;
 use inbox::Inbox;
+use poll_sheet::PollSheet;
 use queue::Queue;
 
 /// The surface the agenda's dialog shows: one of these is set.
@@ -13,6 +15,8 @@ use queue::Queue;
 pub(in crate::chat_ops) struct Sheet {
     /// The event form.
     pub event: Option<Box<EventSheet>>,
+    /// The poll form.
+    pub poll: Option<Box<PollSheet>>,
     /// The inbox card, drawn in place of the dialog.
     pub inbox: Option<Box<Inbox>>,
     /// One event's card over the room.
@@ -56,10 +60,41 @@ impl Sheet {
             ..Self::default()
         }
     }
+    pub(in crate::chat_ops) fn poll(form: PollSheet) -> Self {
+        Self {
+            poll: Some(Box::new(form)),
+            ..Self::default()
+        }
+    }
+}
+impl Tools {
+    /// The server will not take these fields of what the open sheet sent.
+    pub(in crate::chat_ops) fn refused(&mut self, fields: &[String]) {
+        let sheet = self.agenda.as_deref_mut();
+        let known = sheet.is_some_and(|sheet| match (&mut sheet.poll, &mut sheet.event) {
+            (Some(poll), _) => poll.refuse(fields),
+            (_, Some(event)) => event.refuse(fields),
+            _ => false,
+        });
+        if !known {
+            self.failed(stellarr_client::chat_ops::agenda::events::OTHER)
+        }
+    }
+    /// A request failed: `why` in the words the open sheet has for it, or
+    /// as it is.
+    pub(in crate::chat_ops) fn failed(&mut self, why: &'static str) {
+        self.error = match self.agenda.as_deref() {
+            Some(Sheet { poll: Some(_), .. }) => web!("composer.poll.problem.other"),
+            Some(Sheet { event: Some(_), .. }) => event_sheet::failure(why),
+            _ => language::worker_message(why),
+        }
+        .into();
+    }
 }
 impl ChatScene {
     pub(in crate::chat_ops) fn draw_agenda(&self, s: &mut Surface) -> bool {
-        let open = self.draw_event_sheet(s)
+        let open = self.draw_poll_sheet(s)
+            || self.draw_event_sheet(s)
             || self.draw_inbox(s)
             || self.draw_event_card(s)
             || self.draw_events_list(s)
@@ -80,11 +115,11 @@ impl ChatScene {
         if sheet.inbox.as_ref().is_some_and(|i| !i.scheduled) {
             return self.inbox_event(e);
         }
-        if sheet.inbox.is_none()
-            && sheet.list.is_none()
-            && sheet.event.is_none()
-            && sheet.queue.is_none()
-        {
+        // What is written may be read over and changed meanwhile.
+        if sheet.poll.is_some() || sheet.event.is_some() {
+            return self.poll_sheet_event(e) || self.event_sheet_event(e);
+        }
+        if sheet.inbox.is_none() && sheet.list.is_none() && sheet.queue.is_none() {
             return false;
         }
         match e {
@@ -95,10 +130,20 @@ impl ChatScene {
         }
         true
     }
+    /// The pointer over a form, None without one.
+    pub(crate) fn agenda_cursor(&self) -> Option<Cursor> {
+        self.poll_sheet_cursor()
+            .or_else(|| self.event_sheet_cursor())
+    }
+    /// Where an input method puts its window while a form is written in.
+    pub(crate) fn agenda_ime(&self) -> Option<(i32, i32)> {
+        self.poll_sheet_ime().or_else(|| self.event_sheet_ime())
+    }
     /// Pointer, keyboard and text for the open agenda sheet. Returns false
     /// when no sheet is open, so the shared dialog handles the event.
     pub(in crate::chat_ops) fn agenda_event(&mut self, e: &Event) -> bool {
-        self.event_sheet_event(e)
+        self.poll_sheet_event(e)
+            || self.event_sheet_event(e)
             || self.inbox_event(e)
             || self.event_card_event(e)
             || self.events_list_event(e)

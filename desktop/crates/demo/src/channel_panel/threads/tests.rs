@@ -580,7 +580,11 @@ fn poll_form_and_scheduled_files_keep_root() {
         c.event(Event::Text(value.into()), 0);
         c.event(Event::Key(Key::Enter), 0);
     }
-    select(&mut c, 3);
+    // Past the new third answer, its buttons and the choices to "send".
+    for _ in 0..7 {
+        c.event(Event::Tab { reverse: false }, 0);
+    }
+    c.event(Event::Key(Key::Enter), 0);
     let Some(Action::Chat(0, Op::ThreadPost(root, op))) = c.take_action() else {
         panic!()
     };

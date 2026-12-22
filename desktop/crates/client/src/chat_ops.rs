@@ -149,7 +149,7 @@ pub enum Op {
     Reply(String, String, String),
     Poll {
         question: String,
-        answers: Vec<String>,
+        answers: Vec<polls::Written>,
         multiple: bool,
         duration: &'static str,
         nonce: String,
@@ -266,12 +266,21 @@ pub enum ResultView {
         refusal: uploads::Refusal,
     },
     Done,
+    /// The server will not take what a sheet sent, for these of its fields,
+    /// named as the server's validation names them.
+    Refused(Vec<String>),
     Error(&'static str),
 }
 
 #[derive(Deserialize)]
 struct Rows {
     messages: Vec<Message>,
+}
+
+/// The fields a validation problem is about, if it names any.
+fn refused_fields(problem: &serde_json::Value) -> Option<Vec<String>> {
+    let fields = problem["errors"].as_object()?;
+    (!fields.is_empty()).then(|| fields.keys().cloned().collect())
 }
 
 fn verify(channel: &str, rows: &[Message]) -> ResultWire<()> {
@@ -715,6 +724,7 @@ pub(crate) async fn run(
         }
         _ => None,
     };
+    let mut polling = false;
     let body = match op {
         Op::Integration(id) => return integration::load(api, cache, &id).await,
         Op::Board(r) => {
@@ -753,7 +763,10 @@ pub(crate) async fn run(
         Op::Agenda(request) => {
             return agenda::execute_for(api, &scope, request, reply)
                 .await
-                .map(ResultView::Agenda);
+                .map(|view| match view {
+                    agenda::View::Refused(fields) => ResultView::Refused(fields),
+                    view => ResultView::Agenda(view),
+                });
         }
         Op::SuggestCommands(token) => {
             let admin::Panel::Commands(list) =
@@ -901,10 +914,7 @@ pub(crate) async fn run(
             duration,
             nonce,
         } => {
-            let answers: Vec<_> = answers
-                .iter()
-                .map(|a| json!({"text":a,"emoji":null}))
-                .collect();
+            polling = true;
             json!({"content":"","clientMessageId":nonce,"poll":{"question":question,"answers":answers,"multiple":multiple,"duration":duration}})
         }
         Op::ThreadPost(..)
@@ -941,7 +951,15 @@ pub(crate) async fn run(
         }
     };
     let body = reply_body(body, reply.as_deref());
-    let m: Message = read(api.session(api.client.post(api.path(channel)).json(&body))).await?;
+    let request = api.session(api.client.post(api.path(channel)).json(&body));
+    let m: Message = if polling {
+        match polls::post(request).await? {
+            Ok(m) => m,
+            Err(fields) => return Ok(ResultView::Refused(fields)),
+        }
+    } else {
+        read(request).await?
+    };
     if let Some(root) = reply
         && m.reply_to.as_ref().is_none_or(|q| q.id != root)
     {

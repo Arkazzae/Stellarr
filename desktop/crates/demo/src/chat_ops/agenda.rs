@@ -1,8 +1,10 @@
 mod event_card;
 mod event_sheet;
 mod events;
+mod fields;
 mod inbox;
 pub(crate) mod picker;
+mod poll_sheet;
 mod queue;
 pub(crate) mod send_menu;
 mod sheet;
@@ -202,6 +204,8 @@ pub(super) fn show(t: &mut Tools, view: View, width: u32) {
         View::Editor(editor) => return events::editor(t, *editor),
         // Only the card asks who signed up; its own replies never reach here.
         View::People(_) => return,
+        // The open sheet takes these before the answers come here.
+        View::Refused(_) => return,
         View::Meeting(e) => {
             event_card::show_event(t, *e);
             return;

@@ -1,120 +1,13 @@
-//! Editable controls shared by poll, profile, role and command forms.
+//! Editable controls shared by profile, role and command forms.
 use super::*;
-fn durations() -> [(&'static str, &'static str); 6] {
-    [
-        ("1h", web!("channel.slowMode.3600")),
-        ("4h", tr!("4 godziny", "4 hours", "4 Stunden")),
-        ("8h", tr!("8 godzin", "8 hours", "8 Stunden")),
-        ("1d", web!("composer.poll.duration.1d")),
-        ("3d", web!("composer.poll.duration.3d")),
-        ("1w", tr!("1 tydzień", "1 week", "1 Woche")),
-    ]
-}
 
 #[derive(Default)]
 pub(super) struct Form {
     pub private: bool,
     pub fields: Vec<Draft>,
-    pub multiple: bool,
-    pub duration: usize,
 }
 
 impl Tools {
-    pub(super) fn poll(&mut self, focus: usize) {
-        if self.form.fields.is_empty() {
-            self.form.fields = (0..3).map(|_| Draft::default()).collect();
-            self.form.duration = 3;
-        }
-        let mut choices = vec![(web!("composer.poll.question").into(), Pick::Field(0))];
-        for i in 1..self.form.fields.len() {
-            choices.push((
-                tr_fmt!("Odpowiedź {i}", "Answer {i}", "Antwort {i}"),
-                Pick::Field(i),
-            ));
-        }
-        if self.form.fields.len() < 11 {
-            choices.push((
-                tr!("+ Dodaj odpowiedź", "+ Add answer", "+ Antwort hinzufügen").into(),
-                Pick::Add,
-            ))
-        }
-        if self.form.fields.len() > 3 {
-            choices.push((
-                tr!(
-                    "Usuń ostatnią odpowiedź",
-                    "Remove last answer",
-                    "Letzte Antwort entfernen"
-                )
-                .into(),
-                Pick::Remove,
-            ))
-        }
-        choices.push((
-            tr_fmt!(
-                "Czas trwania    ·    {}",
-                "Duration    ·    {}",
-                "Dauer    ·    {}",
-                durations()[self.form.duration].1
-            ),
-            Pick::Duration,
-        ));
-        choices.push((
-            tr_fmt!(
-                "Wiele odpowiedzi    ·    {}",
-                "Multiple answers    ·    {}",
-                "Mehrfachauswahl    ·    {}",
-                if self.form.multiple {
-                    tr!("tak", "yes", "ja")
-                } else {
-                    tr!("nie", "no", "nein")
-                }
-            ),
-            Pick::Multiple,
-        ));
-        choices.push((
-            tr!("Opublikuj ankietę", "Post poll", "Umfrage veröffentlichen").into(),
-            Pick::Create,
-        ));
-        let form = std::mem::take(&mut self.form);
-        self.show(web!("composer.poll.title"), "", choices);
-        self.form = form;
-        self.selected = focus.min(self.choices.len() - 1);
-    }
-    pub(super) fn poll_op(&mut self) -> Option<Op> {
-        let mut values = self.form.fields.iter().map(|f| f.body.trim().to_owned());
-        let question = values.next()?;
-        let answers: Vec<_> = values.collect();
-        if !(1..=300).contains(&question.encode_utf16().count()) {
-            self.error = tr!(
-                "Pytanie musi zawierać 1–300 znaków.",
-                "Question must be 1–300 characters.",
-                "Frage muss 1–300 Zeichen haben."
-            )
-            .into();
-            self.selected = 0;
-            return None;
-        }
-        if let Some(i) = answers
-            .iter()
-            .position(|v| !(1..=55).contains(&v.encode_utf16().count()))
-        {
-            self.error = tr!(
-                "Wpisz odpowiedź (1–55 znaków).",
-                "Enter an answer (1–55 characters).",
-                "Antwort eingeben (1–55 Zeichen)."
-            )
-            .into();
-            self.selected = i + 1;
-            return None;
-        }
-        Some(Op::Poll {
-            question,
-            answers,
-            multiple: self.form.multiple,
-            duration: durations()[self.form.duration].0,
-            nonce: self.nonce.clone(),
-        })
-    }
     pub(super) fn field_input(&mut self, e: &Event) -> bool {
         let Some((_, Pick::Field(i))) = self.choices.get(self.selected) else {
             return false;

@@ -583,6 +583,9 @@ impl ChatScene {
         if let Some(cursor) = self.account_cursor() {
             return cursor;
         }
+        if let Some(cursor) = self.agenda_cursor() {
+            return cursor;
+        }
         if self.appearance.open && !self.tools.is_open() {
             return self.security_cursor().unwrap_or(self.appearance.cursor());
         }

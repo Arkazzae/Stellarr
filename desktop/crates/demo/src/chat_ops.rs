@@ -111,10 +111,7 @@ enum Pick {
     Submit(Box<admin::Edit>),
     Run(Op),
     Field(usize),
-    Add,
-    Remove,
-    Duration,
-    Multiple,
+    /// Sends the poll on the sheet.
     Create,
     Reply(String),
     Detail(Arc<Wire>),
@@ -459,10 +456,6 @@ impl ChatScene {
         )
     }
     #[cfg(test)]
-    pub(super) fn poll_question(&self) -> &str {
-        &self.tools.form.fields[0].body
-    }
-    #[cfg(test)]
     pub(super) fn choice_labels(&self) -> Vec<&str> {
         self.tools.choices.iter().map(|p| p.0.as_str()).collect()
     }
@@ -480,16 +473,6 @@ impl ChatScene {
                 Pick::Reply(id),
             )],
         );
-    }
-    /// **/poll**: the form, with the question already written, for the
-    /// channel or the open thread.
-    pub(super) fn open_poll(&mut self, question: &str) {
-        self.tools = Tools {
-            thread: self.panel.reply_target(),
-            ..Tools::default()
-        };
-        self.tools.poll(0);
-        self.tools.form.fields[0] = Draft::kept(question);
     }
     /// **/event**: the form for a new event.
     pub(super) fn compose_event(&mut self) {
@@ -715,9 +698,10 @@ impl ChatScene {
                 if e == stellarr_client::chat_ops::agenda::account::CHANGED {
                     self.want_scheduled()
                 }
-                self.tools.error = language::worker_message(e).into();
+                self.tools.failed(e);
                 self.inbox_failed()
             }
+            ResultView::Refused(fields) => self.tools.refused(&fields),
             ResultView::Done => {
                 if let Some((_, m)) = self.tools.thread_row.clone() {
                     self.thread_metadata(i, &m.id)
@@ -952,33 +936,10 @@ impl ChatScene {
                 self.tools.selected = (i + 1).min(self.tools.choices.len() - 1);
                 return;
             }
-            Pick::Add => {
-                let pos = self.tools.form.fields.len();
-                if pos < 11 {
-                    self.tools.form.fields.push(Draft::default());
-                }
-                self.tools.poll(pos);
-                return;
-            }
-            Pick::Remove => {
-                if self.tools.form.fields.len() > 3 {
-                    self.tools.form.fields.pop();
-                }
-                self.tools.poll(0);
-                return;
-            }
-            Pick::Duration => {
-                self.tools.form.duration = (self.tools.form.duration + 1) % 6;
-                self.tools.poll(i);
-                return;
-            }
-            Pick::Multiple => {
-                self.tools.form.multiple = !self.tools.form.multiple;
-                self.tools.poll(i);
-                return;
-            }
             Pick::Create => {
-                let Some(op) = self.tools.poll_op() else {
+                let sheet = self.tools.agenda.as_deref_mut();
+                let poll = sheet.and_then(|s| s.poll.as_deref_mut());
+                let Some(op) = poll.and_then(|p| p.op(nonce)) else {
                     return;
                 };
                 op
@@ -1448,25 +1409,14 @@ mod tests {
             scene.event(Event::Text(value.into()), 0);
             scene.event(Event::Key(Key::Enter), 0);
         }
-        scene.event(Event::Key(Key::Enter), 0);
-        scene.event(Event::Text("C".into()), 0);
-        let index = |scene: &ChatScene, predicate: fn(&Pick) -> bool| {
-            scene
-                .tools
-                .choices
-                .iter()
-                .position(|(_, p)| predicate(p))
-                .unwrap()
-        };
-        scene.choose(index(&scene, |p| matches!(p, Pick::Remove)));
-        scene.choose(index(&scene, |p| matches!(p, Pick::Duration)));
-        scene.choose(index(&scene, |p| matches!(p, Pick::Multiple)));
-        scene.tools.selected = index(&scene, |p| matches!(p, Pick::Create));
         scene.draw(&mut Surface::new(840, 600));
-        scene.event(Event::Key(Key::Enter), 0);
-        assert!(
-            matches!(scene.take_action(),Some(Action::Chat(0,Op::Poll{answers,multiple:true,duration:"3d",..})) if answers==["A","B"])
-        );
+        // Enter past the last answer added one, which stays empty.
+        scene.choose(0);
+        let Some(Action::Chat(0, Op::Poll { answers, .. })) = scene.take_action() else {
+            panic!("the poll goes out")
+        };
+        let answers: Vec<_> = answers.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(answers, ["A", "B"]);
         scene.chat_result(0, ResultView::Done);
         scene.open_channel_panel(0);
         scene.take_action();

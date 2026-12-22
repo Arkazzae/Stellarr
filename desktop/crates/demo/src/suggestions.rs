@@ -19,7 +19,7 @@ mod running;
 mod sheet;
 mod when;
 use arguments::Active;
-pub(crate) use arguments::Part;
+pub(crate) use arguments::{Part, Typed};
 use commands::Listing;
 use people::People;
 use sheet::Sheet;

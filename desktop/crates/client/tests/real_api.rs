@@ -474,7 +474,12 @@ async fn real_api() {
                 parent.clone(),
                 Box::new(Op::Poll {
                     question: "Which?".into(),
-                    answers: vec!["One".into(), "Two".into()],
+                    answers: ["One", "Two"]
+                        .map(|text| stellarr_client::chat_ops::polls::Written {
+                            text: text.into(),
+                            emoji: None,
+                        })
+                        .to_vec(),
                     duration: "1d",
                     multiple: false,
                     nonce: new_message_id(),

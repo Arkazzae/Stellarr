@@ -74,7 +74,7 @@ impl Draft {
             _ => {}
         }
     }
-    fn jump(&mut self, pos: usize, extend: bool) {
+    pub(super) fn jump(&mut self, pos: usize, extend: bool) {
         self.anchor = extend.then_some(self.anchor.unwrap_or(self.caret));
         self.caret = pos;
     }
@@ -245,7 +245,10 @@ impl Lines {
 
 impl ChatScene {
     pub fn channel_emoji(&mut self, values: &[String]) -> bool {
-        if self.account_emoji(values) || self.reaction_picker_emoji(values) {
+        if self.account_emoji(values)
+            || self.reaction_picker_emoji(values)
+            || self.poll_sheet_emoji(values)
+        {
             return true;
         }
         if self.emoji.is_open() {
@@ -286,7 +289,8 @@ impl ChatScene {
         if self.shell.card.is_some() {
             return self.profile_ime();
         }
-        if let Some(at) = self.account_ime().or_else(|| self.board_ime()) {
+        let card = (self.account_ime()).or_else(|| self.board_ime());
+        if let Some(at) = card.or_else(|| self.agenda_ime()) {
             return Some(at);
         }
         if self.gifs.open() {

@@ -68,6 +68,8 @@ pub const MOVED: &str = "Ten termin już minął, a karta pokazuje następny. Sp
 pub const FORBIDDEN: &str = "Nie możesz tego zrobić w tym wydarzeniu.";
 pub const LIMIT: &str = "Ten serwer ma już tyle nadchodzących wydarzeń, ile może.";
 pub const LIVE: &str = "Trwające wydarzenie nie zmienia czasu ani miejsca.";
+/// It changed since its sheet was opened.
+pub const STALE: &str = "Wydarzenie się zmieniło. Otwórz je ponownie.";
 pub const OTHER: &str = "Nie udało się. Spróbuj jeszcze raz.";
 /// What a refused event request comes to, from its status and code.
 fn refusal(status: u16, code: Option<&str>) -> Option<&'static str> {
@@ -84,7 +86,21 @@ fn refusal(status: u16, code: Option<&str>) -> Option<&'static str> {
 }
 /// Sends an event request; a refusal comes back in the card's words.
 pub(super) async fn send(request: reqwest::RequestBuilder) -> ResultWire<reqwest::Response> {
+    answer(request.send().await.map_err(|_| crate::NETWORK)?).await
+}
+/// Sends the sheet, and answers with the fields of it the server will not
+/// take where it names them.
+async fn save(
+    request: reqwest::RequestBuilder,
+) -> ResultWire<Result<reqwest::Response, Vec<String>>> {
     let response = request.send().await.map_err(|_| crate::NETWORK)?;
+    if response.status().as_u16() == 400 {
+        let problem = crate::http::decode(response).await.unwrap_or_default();
+        return super::super::refused_fields(&problem).map(Err).ok_or(OTHER);
+    }
+    answer(response).await.map(Ok)
+}
+async fn answer(response: reqwest::Response) -> ResultWire<reqwest::Response> {
     let status = response.status().as_u16();
     if !matches!(status, 403 | 404 | 409) {
         crate::http::status(status)?;
@@ -115,7 +131,7 @@ async fn load(api: &Api, scope: &Scope, id: &str) -> ResultWire<Meeting> {
 async fn fresh(api: &Api, scope: &Scope, v: &Version) -> ResultWire<Meeting> {
     let e = load(api, scope, &v.id).await?;
     if Version::from(&e) != *v || !matches!(e.state.as_str(), "upcoming" | "live") {
-        return Err("Wydarzenie się zmieniło. Otwórz je ponownie.");
+        return Err(STALE);
     }
     Ok(e)
 }
@@ -241,8 +257,11 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
                 None => (api.client.post(base), None),
             };
             let data = body(&d, old.as_ref())?;
-            let mut raw: Value =
-                crate::http::decode(send(api.session(req).json(&data)).await?).await?;
+            let response = match save(api.session(req).json(&data)).await? {
+                Ok(response) => response,
+                Err(fields) => return Ok(View::Refused(fields)),
+            };
+            let mut raw: Value = crate::http::decode(response).await?;
             if let Some(wrapper) = raw.get_mut("event") {
                 raw = wrapper.take();
             }
