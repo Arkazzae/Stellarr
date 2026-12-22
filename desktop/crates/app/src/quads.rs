@@ -173,23 +173,26 @@ impl Quads {
             // Holding the revision this frame started from, the texture
             // needs only the rows the frame wrote.
             let (clean, rows) = list.atlas_rows();
-            let rows = if *revision == clean { rows } else { 0..height };
-            let mut dest = atlas.as_image_copy();
-            dest.origin.y = rows.start;
-            self.uploaded += u64::from(rows.len() as u32 * width);
-            queue.write_texture(
-                dest,
-                &data[(rows.start * width) as usize..(rows.end * width) as usize],
-                w::TexelCopyBufferLayout {
-                    bytes_per_row: Some(width),
-                    ..Default::default()
-                },
-                w::Extent3d {
-                    width,
-                    height: rows.len() as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
+            let all = 0..height;
+            let rows = if *revision == clean { rows } else { vec![all] };
+            for rows in rows {
+                let mut dest = atlas.as_image_copy();
+                dest.origin.y = rows.start;
+                self.uploaded += u64::from(rows.len() as u32 * width);
+                queue.write_texture(
+                    dest,
+                    &data[(rows.start * width) as usize..(rows.end * width) as usize],
+                    w::TexelCopyBufferLayout {
+                        bytes_per_row: Some(width),
+                        ..Default::default()
+                    },
+                    w::Extent3d {
+                        width,
+                        height: rows.len() as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
             *revision = list.atlas_revision();
         }
         let data = list.sprites();
@@ -1438,6 +1441,53 @@ mod tests {
                  (upload + draw + wait; software raster on {name})"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU, or lavapipe through VK_ICD_FILENAMES and WGPU_BACKEND=vulkan"]
+    fn letters_draw_as_the_cpu_does_however_full_the_atlas_is() {
+        let (device, queue, name) = headless();
+        println!("adapter: {name}");
+        let mut quads = Quads::new(&device);
+        let target = canvas(&device, W, H);
+        let mut list = Surface::scaled_recorder(W, H, 1., 2048);
+        let words = |s: &mut Surface, text: &str| {
+            s.fill(Rect::new(0, 0, W, H), Color::rgb(20, 30, 40));
+            for (i, size) in [11, 13, 15, 18, 24, 30].into_iter().enumerate() {
+                let y = 6 + 34 * i as i32;
+                stellarr_ui::text::draw(s, 4, y, text, size, Color::rgb(220, 230, 240));
+            }
+        };
+        let mut frame = |text: &str, crowded: bool| {
+            list.draw_frame(|s| {
+                if crowded {
+                    for _ in 0..2 {
+                        s.mask(
+                            Rect::new(0, 0, 2048, 1008),
+                            &[0; 2048 * 1008],
+                            Color::rgb(1, 2, 3),
+                        );
+                    }
+                }
+                words(s, text)
+            });
+            render((&device, &queue), &mut quads, &target, &list);
+            let mut cpu = Surface::new(W, H);
+            words(&mut cpu, text);
+            let (delta, differ, at) = compare(&read(&device, &queue, &target), &cpu);
+            println!("{text}, crowded {crowded}: {differ} pixels differ by up to {delta}");
+            assert!(delta <= 2, "GPU differs from the CPU by {delta} at {at}");
+            quads.uploaded() - (list.commands().len() * size_of::<Instance>()) as u64
+        };
+        let atlas = 2048 * 2048;
+        assert!(frame("Zażółć gęślą jaźń", false) >= atlas);
+        assert_eq!(frame("Zażółć gęślą jaźń", false), 0);
+        // New letters upload the shelves they lie on, not all between.
+        let few = frame("Zażółć gęślą jaźń 0123", false);
+        assert!(few > 0 && few < atlas / 4, "{few}");
+        // Room for some letters only, then for all of them again.
+        frame("Größe 456", true);
+        frame("Größe 456", false);
     }
 
     #[test]

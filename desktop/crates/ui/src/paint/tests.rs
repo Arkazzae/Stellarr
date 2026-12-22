@@ -241,19 +241,110 @@ fn a_repack_empties_every_slot_filled_before_it() {
 }
 
 #[test]
-fn every_letter_and_icon_fits_the_atlas_at_once() {
+fn every_baked_mask_fits_the_atlas_at_once() {
     let masks: Vec<_> = crate::text::every_letter()
         .chain(crate::icons::every_mask())
         .filter(|m| m.0 > 0)
         .collect();
-    // Out of order, as a long session meets them: shelves mix the sizes.
-    let mut s = Surface::recorder(64, 64);
-    for i in 0..masks.len() {
-        let (w, h, alpha) = masks[i * 7919 % masks.len()];
-        s.glyph(Rect::new(0, 0, w, h), i as u32, alpha, WHITE);
+    // In the order they were baked, and out of order, as a session meets
+    // them: no session at scale 1 can ask for more letters than these.
+    for step in [1, 7919] {
+        let mut s = Surface::recorder(64, 64);
+        for i in 0..masks.len() {
+            let (w, h, alpha) = masks[i * step % masks.len()];
+            s.glyph(Rect::new(0, 0, w, h), i as u32, alpha, WHITE);
+        }
+        assert!(!s.atlas_overflowed(), "no room for {} masks", masks.len());
+        assert_eq!(s.atlas_revision(), masks.len() as u64);
     }
-    assert!(!s.atlas_overflowed(), "no room for {} masks", masks.len());
-    assert_eq!(s.atlas_revision(), masks.len() as u64);
+}
+
+/// What the GPU makes of a draw list of fills and masks, in device pixels.
+fn replayed(list: &Surface) -> Surface {
+    let mut replay = Surface::new(list.device_width(), list.device_height());
+    let (atlas, stride, _) = list.atlas();
+    for c in list.commands() {
+        let Some((x, y)) = c.mask else {
+            assert_eq!((c.radius, c.stroke, c.picture), (0, None, None));
+            replay.with_clip(c.clip, |s| s.fill(c.rect, c.color));
+            continue;
+        };
+        let bytes: Vec<u8> = (y..y + c.rect.height)
+            .flat_map(|row| &atlas[(row * stride + x) as usize..][..c.rect.width as usize])
+            .copied()
+            .collect();
+        replay.with_clip(c.clip, |s| s.mask(c.rect, &bytes, c.color));
+    }
+    replay
+}
+
+/// Takes the atlas's room but for its last 16 rows, with masks that show
+/// nothing.
+fn crowd(s: &mut Surface) {
+    let Some(rows) = s.recording.is_some().then(|| s.atlas().2) else {
+        return;
+    };
+    let blocks = rows / 1024;
+    for i in 0..blocks {
+        let tall = if i + 1 == blocks { 1008 } else { 1024 };
+        let block = Rect::new(0, 0, 2048, tall);
+        s.device_mask(block, (0, i.into()), WHITE, || {
+            vec![0; 2048 * tall as usize]
+        });
+    }
+}
+
+#[test]
+fn a_full_atlas_costs_no_frame_a_mask() {
+    let words = |s: &mut Surface| {
+        s.fill(Rect::new(0, 0, 300, 200), Color::rgb(20, 30, 40));
+        for (i, size) in [11, 13, 15, 18, 24, 30].into_iter().enumerate() {
+            let face = crate::text::Face::new(size, 600);
+            let ink = Color::rgba(200, 220, 240, 255 - 40 * i as u8);
+            let y = 6 + 32 * i as i32;
+            face.draw(s, 4, y, "Zażółć gęślą jaźń 0123456789, ÄÖÜß", ink);
+            crate::icons::draw(s, "caret", 270, y, 18, WHITE);
+        }
+    };
+    let both = |s: &mut Surface| {
+        crowd(s);
+        words(s)
+    };
+    let fills = |s: &Surface| s.commands().iter().filter(|c| c.mask.is_none()).count();
+    // From the largest texture side every GPU has to one with room to spare.
+    for (scale, largest) in [(1., 2048), (1., 8192), (1.5, 2048), (1.5, 8192)] {
+        let at = format!("at {scale} within {largest}");
+        let mut cpu = Surface::scaled(300, 200, scale);
+        words(&mut cpu);
+        let mut s = Surface::scaled_recorder(300, 200, scale, largest);
+        let mut frame = |paint: &dyn Fn(&mut Surface), what: &str| {
+            s.draw_frame(paint);
+            assert!(replayed(&s).pixels() == cpu.pixels(), "{what} {at}");
+            (fills(&s), s.atlas_revision())
+        };
+        let (_, cold) = frame(&words, "a cold atlas");
+        assert_eq!(frame(&words, "a warm atlas"), (1, cold));
+        // Earlier frames left no room: the frame starts the atlas over and
+        // the next ones find everything in it.
+        let mut full = Surface::scaled_recorder(300, 200, scale, largest);
+        full.draw_frame(crowd);
+        assert!(!full.atlas_overflowed(), "{at}");
+        full.draw_frame(words);
+        assert!(
+            replayed(&full).pixels() == cpu.pixels(),
+            "a full atlas {at}"
+        );
+        assert!(!full.atlas_overflowed(), "{at}");
+        assert_eq!(fills(&full), 1, "{at}");
+        let packed = full.atlas_revision();
+        full.draw_frame(words);
+        assert_eq!(full.atlas_revision(), packed, "{at}");
+        // One frame alone needs more than the atlas has: what finds no room
+        // is drawn as fills.
+        let (spilled, _) = frame(&both, "a frame too large");
+        assert!(spilled > 1000, "{spilled} fills {at}");
+        assert_eq!(frame(&words, "the frame after").0, 1);
+    }
 }
 
 #[test]
@@ -262,14 +353,15 @@ fn a_frame_names_only_the_atlas_rows_it_wrote() {
     crate::text::draw(&mut s, 0, 0, "Ab", 16, WHITE);
     let first = s.atlas_rows();
     assert_eq!(first.0, 0);
-    assert!(first.1.start == 0 && !first.1.is_empty());
+    let end = first.1.last().unwrap().end;
+    assert_eq!(first.1, [0..end], "shelves side by side are one piece");
     s.reset();
     crate::text::draw(&mut s, 0, 0, "Ab", 16, WHITE);
     assert!(s.atlas_rows().1.is_empty());
     let revision = s.atlas_revision();
     s.reset();
     s.mask(Rect::new(0, 0, 2048, 3), &[9; 2048 * 3], WHITE);
-    assert_eq!(s.atlas_rows(), (revision, first.1.end..first.1.end + 3));
+    assert_eq!(s.atlas_rows(), (revision, vec![end..end + 4]));
 }
 
 #[test]

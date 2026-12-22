@@ -1348,15 +1348,7 @@ impl State {
         let reduce = scene.reduced_motion(calm.on());
         let behind = tick(scene, ticked, now, role);
         win.canvas.frame(now, reduce);
-        win.canvas.reset();
-        paint(role, scene, &mut win.canvas);
-        // Masks that found no room in the atlas: the frame draws again from
-        // an empty one, which then holds only what it shows.
-        if win.canvas.atlas_overflowed() {
-            win.canvas.repack();
-            win.canvas.reset();
-            paint(role, scene, &mut win.canvas);
-        }
+        win.canvas.draw_frame(|s| paint(role, scene, s));
         let drawn = Instant::now();
         gpu.submit(&frame, &win.canvas);
         let submitted = Instant::now();

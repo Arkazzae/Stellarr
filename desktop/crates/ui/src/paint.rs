@@ -754,10 +754,11 @@ impl Surface {
 
     fn mask_device(&mut self, rect: Rect, alpha: &[u8], color: Color) {
         if let Some(rec) = self.recording.as_mut() {
-            if self.clip.intersection(rect).is_some()
-                && let Some(at) = rec.custom(rect, alpha)
-            {
-                self.record(rect, color, 0, None, Some(at));
+            if self.clip.intersection(rect).is_some() {
+                match rec.custom(rect, alpha) {
+                    Some(at) => self.record(rect, color, 0, None, Some(at)),
+                    None => self.spill(rect, alpha, color),
+                }
             }
             return;
         }

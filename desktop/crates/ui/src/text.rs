@@ -673,12 +673,15 @@ impl Cut {
         }
     }
 }
-/// Size and bytes of every cut's ASCII and tabular figures at every phase.
+/// Size and bytes of every mask of every cut.
 #[cfg(test)]
 pub(crate) fn every_letter() -> impl Iterator<Item = (u32, u32, &'static [u8])> {
     CUTS.iter().flat_map(|cut| {
-        let glyphs = cut.glyphs[..95].iter().chain(&cut.figures);
-        let places = glyphs.flat_map(|g| (0..PHASES).map(|phase| cut.place(g, phase)));
+        let glyphs = cut.glyphs.iter().chain(&cut.figures);
+        let places = glyphs.flat_map(|g| {
+            let phases = if g.phased { PHASES } else { 1 };
+            (0..phases).map(|phase| cut.place(g, phase))
+        });
         places.map(move |p| (p.w.into(), p.h.into(), p.mask(cut)))
     })
 }

@@ -18,10 +18,8 @@ pub struct Command {
 
 /// The atlas's width, and its rows' length in bytes.
 pub(crate) const SIDE: u32 = 2048;
-/// Atlas rows at scale 1: room for every icon and every cut's ASCII at all
-/// four phases at once, see `every_letter_and_icon_fits_the_atlas_at_once`.
-/// Whatever finds no room starts the atlas over, see
-/// [Surface::atlas_overflowed].
+/// Atlas rows at scale 1: room for every baked glyph phase and icon at
+/// once, see `every_baked_mask_fits_the_atlas_at_once`.
 pub(crate) const ROWS_1X: u32 = 2 * SIDE;
 
 /// Atlas rows for a scale: masks drawn at the device size take the square
@@ -32,6 +30,18 @@ fn atlas_rows(scale: f32, largest: u32) -> u32 {
     (ROWS_1X * share.clamp(1., 4.) as u32)
         .min(largest)
         .max(SIDE)
+}
+
+/// The height of the shelf a mask lies on. Masks share a shelf only with
+/// others nearly as tall, so the atlas is nine tenths full before it is out
+/// of room; one shelf for all heights left it more than half empty.
+fn shelf(height: u32) -> u32 {
+    let step = match height {
+        0..=16 => 2,
+        17..=48 => 4,
+        _ => 16,
+    };
+    height.next_multiple_of(step)
 }
 
 /// A mask made while drawing, by whatever made it: its maker's tag and the
@@ -62,8 +72,10 @@ pub(super) struct Recorder {
     rows: u32,
     /// Masks made while drawing, by key, where the atlas holds them.
     keyed: HashMap<MaskKey, (u32, u32)>,
-    /// A mask found no room this frame; see [Surface::atlas_overflowed].
+    /// A mask found no room since the last repack.
     overflowed: bool,
+    /// Masks that find no room are drawn as fills, see [Surface::draw_frame].
+    spill: bool,
     pub(super) images: Vec<u8>,
     /// Pictures kept on the GPU between frames, below `images`.
     pub(super) kept: super::kept::Kept,
@@ -87,12 +99,13 @@ pub(super) struct Recorder {
     /// Hot slots filled since the last repack, the only ones it must empty.
     filled: Vec<u32>,
     glyphs: HashMap<(usize, u32, u32), (u32, u32)>,
-    x: u32,
-    y: u32,
+    /// The open shelf of each height: its first free column and its row.
+    shelves: HashMap<u32, (u32, u32)>,
+    /// The first row under every shelf.
     bottom: u32,
     revision: u64,
-    /// Rows written since the last reset, over the revision it left.
-    dirty: Range<u32>,
+    /// Shelves written since the last reset, over the revision it left.
+    dirty: Vec<Range<u32>>,
     clean: u64,
     has_custom_masks: bool,
     lookups: usize,
@@ -105,6 +118,7 @@ impl Recorder {
             rows,
             keyed: HashMap::new(),
             overflowed: false,
+            spill: false,
             images: Vec::new(),
             kept: super::kept::Kept::new(largest),
             refused: 0,
@@ -119,11 +133,10 @@ impl Recorder {
             hot: vec![CachedGlyph::default(); HOT].into_boxed_slice(),
             filled: Vec::new(),
             glyphs: HashMap::with_capacity(768),
-            x: 0,
-            y: 0,
+            shelves: HashMap::new(),
             bottom: 0,
             revision: 0,
-            dirty: 0..0,
+            dirty: Vec::new(),
             clean: 0,
             has_custom_masks: false,
             lookups: 0,
@@ -230,38 +243,38 @@ impl Recorder {
         self.insert(rect, alpha)
     }
 
-    /// Packs a mask on the current shelf, or on a new one. With no room
-    /// left the frame goes on without it and says so, see
-    /// [Surface::atlas_overflowed].
+    /// Packs a mask on the open shelf of its height, or on a new one. None
+    /// with no room left, which [Surface::draw_frame] sees to.
     fn insert(&mut self, rect: Rect, alpha: &[u8]) -> Option<(u32, u32)> {
         let Rect { width, height, .. } = rect;
-        if width > SIDE - self.x {
-            self.x = 0;
-            self.y = self.bottom;
-        }
-        if width > SIDE || height > self.rows - self.y {
-            self.overflowed = true;
-            return None;
-        }
-        let at = (self.x, self.y);
+        let tall = shelf(height).min(self.rows).max(height);
+        let (x, y) = match self.shelves.get(&tall) {
+            Some(&(x, y)) if width <= SIDE - x => (x, y),
+            _ if width <= SIDE && tall <= self.rows - self.bottom => {
+                let y = self.bottom;
+                self.bottom += tall;
+                (0, y)
+            }
+            _ => {
+                self.overflowed = true;
+                return None;
+            }
+        };
+        self.shelves.insert(tall, (x + width, y));
         for (dy, line) in alpha
             .chunks_exact(width as usize)
             .take(height as usize)
             .enumerate()
         {
-            let start = (self.y as usize + dy) * SIDE as usize + self.x as usize;
+            let start = (y as usize + dy) * SIDE as usize + x as usize;
             self.atlas[start..start + line.len()].copy_from_slice(line);
         }
-        let rows = self.y..self.y + height;
-        self.dirty = if self.dirty.is_empty() {
-            rows
-        } else {
-            self.dirty.start.min(rows.start)..self.dirty.end.max(rows.end)
-        };
-        self.x += width;
-        self.bottom = self.bottom.max(self.y + height);
+        let rows = y..y + tall;
+        if !self.dirty.contains(&rows) {
+            self.dirty.push(rows);
+        }
         self.revision += 1;
-        Some(at)
+        Some((x, y))
     }
 
     /// Forgets where every mask was packed; the next frame packs what it
@@ -272,8 +285,7 @@ impl Recorder {
         for slot in self.filled.drain(..) {
             self.hot[slot as usize] = CachedGlyph::default();
         }
-        self.x = 0;
-        self.y = 0;
+        self.shelves.clear();
         self.bottom = 0;
         self.has_custom_masks = false;
         self.overflowed = false;
@@ -299,8 +311,8 @@ impl Surface {
 
     /// Record opaque clears, fills, shapes and masks without a CPU framebuffer.
     /// Every baked glyph and icon fits the atlas at once. Additional custom
-    /// masks use frame-local space; a frame whose masks exceed the atlas
-    /// says so, see [Surface::atlas_overflowed].
+    /// masks use frame-local space; [Surface::draw_frame] sees to a frame
+    /// whose masks exceed the atlas.
     pub fn recorder(width: u32, height: u32) -> Self {
         Self::scaled_recorder(width, height, 1., ROWS_1X)
     }
@@ -340,7 +352,7 @@ impl Surface {
         rec.videos.clear();
         rec.behinds.clear();
         rec.layers.clear();
-        rec.dirty = 0..0;
+        rec.dirty.clear();
         rec.clean = rec.revision;
         // Arbitrary caller-owned mask slices cannot serve as persistent keys.
         // Repack after these frames to avoid accumulating stale custom masks.
@@ -349,17 +361,50 @@ impl Surface {
         }
     }
 
-    /// Whether a mask found no room in the atlas since the last repack, so
-    /// the frame lacks it. Drawing the frame again after [Surface::repack]
-    /// packs only what it shows.
+    /// Records one frame that lacks no mask. The atlas keeps what earlier
+    /// frames drew; when that leaves a mask of this one no room, `paint`
+    /// runs again over an empty atlas, which then holds only what the frame
+    /// shows. A mask that finds no room even there is drawn as fills.
+    pub fn draw_frame(&mut self, mut paint: impl FnMut(&mut Self)) {
+        self.reset();
+        paint(self);
+        if self.atlas_overflowed() {
+            let rec = self.recording.as_mut().expect("requires recorder");
+            rec.repack();
+            rec.spill = true;
+            self.reset();
+            paint(self);
+            self.recording.as_mut().expect("requires recorder").spill = false;
+        }
+    }
+
+    /// Whether a mask found no room in the atlas since the last repack.
     pub fn atlas_overflowed(&self) -> bool {
         self.recording.as_ref().is_some_and(|rec| rec.overflowed)
     }
 
-    /// Empties the atlas; the next frame packs only what it draws.
-    pub fn repack(&mut self) {
-        if let Some(rec) = self.recording.as_mut() {
-            rec.repack();
+    /// Draws a mask the atlas has no room for as fills, one for each run of
+    /// equal coverage in a row: many commands, but the same pixels.
+    pub(super) fn spill(&mut self, rect: Rect, alpha: &[u8], color: Color) {
+        if !self.recording.as_ref().is_some_and(|rec| rec.spill) {
+            return;
+        }
+        let color = self.resolve(color);
+        for (dy, line) in alpha
+            .chunks_exact(rect.width as usize)
+            .take(rect.height as usize)
+            .enumerate()
+        {
+            let y = rect.y.saturating_add(dy as i32);
+            let mut x = rect.x;
+            for run in line.chunk_by(|a, b| a == b) {
+                let a = ((u32::from(color.a) * u32::from(run[0]) + 127) / 255) as u8;
+                if a > 0 {
+                    let run = Rect::new(x, y, run.len() as u32, 1);
+                    self.record(run, Color { a, ..color }, 0, None, None);
+                }
+                x = x.saturating_add(run.len() as i32);
+            }
         }
     }
 
@@ -381,11 +426,20 @@ impl Surface {
         self.recording.as_ref().expect("requires recorder").revision
     }
 
-    /// The atlas rows this frame wrote and the revision they were written
-    /// over. A copy that holds that revision needs only these rows.
-    pub fn atlas_rows(&self) -> (u64, Range<u32>) {
+    /// The atlas rows this frame wrote, from the top, and the revision they
+    /// were written over. A copy that holds that revision needs only these.
+    pub fn atlas_rows(&self) -> (u64, Vec<Range<u32>>) {
         let rec = self.recording.as_ref().expect("requires recorder");
-        (rec.clean, rec.dirty.clone())
+        let mut rows = rec.dirty.clone();
+        rows.sort_unstable_by_key(|r| r.start);
+        rows.dedup_by(|next, last| {
+            let touch = next.start == last.end;
+            if touch {
+                last.end = next.end;
+            }
+            touch
+        });
+        (rec.clean, rows)
     }
 
     /// Pictures this frame left out because the sprite space was full.
@@ -489,7 +543,7 @@ impl Surface {
             hit.at
         } else {
             let Some(at) = rec.miss(slot, key, rect, alpha) else {
-                return;
+                return self.spill(rect, alpha, color);
             };
             at
         };
@@ -536,7 +590,7 @@ impl Surface {
                     return;
                 }
                 let Some(at) = rec.insert(rect, &alpha) else {
-                    return;
+                    return self.spill(rect, &alpha, color);
                 };
                 rec.keyed.insert(key, at);
                 at

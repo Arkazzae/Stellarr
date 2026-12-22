@@ -1189,7 +1189,8 @@ mod tests {
             c.draw(&mut s);
             if i >= 10 {
                 samples.push(t.elapsed().as_nanos());
-                written += s.atlas_rows().1.len() * 2048;
+                let rows: usize = s.atlas_rows().1.iter().map(|r| r.len()).sum();
+                written += rows * 2048;
             }
         }
         samples.sort_unstable();
