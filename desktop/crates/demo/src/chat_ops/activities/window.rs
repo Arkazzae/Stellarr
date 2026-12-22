@@ -435,6 +435,32 @@ impl ChatScene {
         }
         Some(Target::Body)
     }
+    /// What of the activity's window or its full screen is there, when
+    /// nothing lies over it.
+    fn window_target_at(&self, at: (i32, i32)) -> Option<Target> {
+        let mode = self.activity_mode()?;
+        let covered = mode == Mode::Stage || self.activity_covered(mode) || self.picker_shown();
+        let session = self.activity.session.as_ref();
+        let asked = session.is_some_and(|s| s.end.is_some() || s.consent.is_some());
+        if covered || asked {
+            return None;
+        }
+        self.session_hit(&self.session_parts()?, at)
+    }
+    pub(crate) fn window_page_at(&self, x: i32, y: i32) -> bool {
+        self.window_target_at((x, y)) == Some(Target::Body)
+    }
+    /// Over the bar that moves the window, or the corner that sizes it.
+    pub(crate) fn window_grip_at(&self, x: i32, y: i32) -> bool {
+        let hit = self.window_target_at((x, y));
+        matches!(hit, Some(Target::Grab | Target::Size))
+    }
+    /// The pointer moves or sizes the window, or holds a volume in its
+    /// settings.
+    pub(crate) fn window_held(&self) -> bool {
+        let session = self.activity.session.as_ref();
+        session.is_some_and(|s| s.drag.is_some())
+    }
     /// The stops in the order Tab visits them: the body, then the app's.
     pub(super) fn session_order(&self, parts: &Parts) -> Vec<Target> {
         let mut order = vec![];

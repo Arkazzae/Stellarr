@@ -165,7 +165,9 @@ fn preview_composer() {
                 "channel-idle" => c.focus.focused = None,
                 "channel-typed" => c.activate(Control::Reply(1)),
                 "channel-edit" => c.activate(Control::Edit(2)),
-                "channel-coarse" => c.pointer_coarse(true),
+                "channel-coarse" => {
+                    c.pointer_coarse(true);
+                }
                 "channel-format" => {
                     c.event(Event::Text("Pogrubię to".into()), 0);
                     c.activate(Control::Format)

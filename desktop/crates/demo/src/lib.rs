@@ -49,6 +49,7 @@ pub mod drafts;
 mod editor;
 mod embeds;
 mod face;
+mod finger;
 mod fixture;
 mod gifs;
 mod images;

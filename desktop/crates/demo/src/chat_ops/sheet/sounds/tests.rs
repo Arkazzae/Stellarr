@@ -206,6 +206,7 @@ fn editing_trims_a_saved_sound_and_closes_when_it_goes() {
     let y = r.y + r.height as i32 / 2;
     s.event(Event::Move(r.x + 10, y), 0);
     s.event(Event::Down, 0);
+    assert!(s.grip_under(r.x + 10, y) && s.holds_pointer());
     s.event(Event::Move(plot.x + plot.width as i32 + 40, y), 0);
     s.event(Event::Up, 0);
     let d = s.sheet.sound.as_ref().unwrap();

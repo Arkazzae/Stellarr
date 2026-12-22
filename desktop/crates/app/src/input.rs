@@ -16,7 +16,6 @@ pub struct Input {
     composing: bool,
     /// The talk key while it is held: its chord, for the release.
     talk: Option<Chord>,
-    pad_touch: Option<u64>,
     /// Files the last paste brought, for the scene to take.
     pub pasted: Vec<std::path::PathBuf>,
     /// A picture the last paste brought, for the scene to take.
@@ -269,44 +268,6 @@ impl Input {
         scale: f64,
         chat: Option<&mut ChatScene>,
     ) -> Option<Event> {
-        if let WindowEvent::Touch(t) = &event {
-            use winit::event::TouchPhase;
-            let position = t.location.to_logical::<f64>(scale);
-            let accepted = match t.phase {
-                TouchPhase::Started if self.pad_touch.is_none() => true,
-                _ => self.pad_touch == Some(t.id),
-            };
-            if !accepted {
-                return None;
-            }
-            if matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                self.pad_touch = None
-            }
-            let chat = chat?;
-            let (x, y) = (position.x.floor() as i32, position.y.floor() as i32);
-            if !chat.pad_touch(x, y) && !chat.channel_touch(x, y, t.phase == TouchPhase::Started) {
-                return None;
-            }
-            return match t.phase {
-                TouchPhase::Started => {
-                    self.pad_touch = Some(t.id);
-                    Some(Event::Down)
-                }
-                TouchPhase::Moved => Some(Event::Move(
-                    position.x.floor() as i32,
-                    position.y.floor() as i32,
-                )),
-                TouchPhase::Ended => Some(Event::Up),
-                TouchPhase::Cancelled => Some(Event::Leave),
-            };
-        }
-        if matches!(event, WindowEvent::CursorMoved { .. })
-            && self.pad_touch.is_none()
-            && let Some(chat) = chat
-        {
-            chat.pointer_coarse(false);
-            return self.translate(event, scale);
-        }
         // Only the chord's own modifiers let the talk key go: one it is held
         // with coming up, or seen gone when its key-up was missed.
         if let WindowEvent::ModifiersChanged(mods) = &event

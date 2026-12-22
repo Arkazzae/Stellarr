@@ -1181,6 +1181,11 @@ impl ChatScene {
             .map(|b| b.1)
     }
 
+    /// The pointer holds the watched screen's volume.
+    pub(crate) fn share_volume_held(&self) -> bool {
+        self.shell.stage.sliding
+    }
+
     /// The watched screen's volume: pressed or dragged along its track, or
     /// stepped by the keys while it has the keyboard. True when spent.
     fn share_volume_event(&mut self, event: &Event) -> bool {

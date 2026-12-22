@@ -585,6 +585,13 @@ impl ChatScene {
     pub(crate) fn sound_deadline(&self) -> Option<u64> {
         self.sheet.playing.as_ref().map(|p| p.next)
     }
+    /// Over the wave's edges or what is kept between them.
+    pub(crate) fn trim_at(&self, x: i32, y: i32) -> bool {
+        self.server_sheet_in_front() && matches!(self.sheet_frame().hit(x, y), Some(Hit::Trim(_)))
+    }
+    pub(crate) fn trim_held(&self) -> bool {
+        self.sheet.sound.as_ref().is_some_and(|s| s.grab.is_some())
+    }
 
     /// Takes the pointer while it holds a part of the waveform, and the
     /// arrow keys while one is focused. False lets the event through.

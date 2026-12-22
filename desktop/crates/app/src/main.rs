@@ -15,6 +15,7 @@ mod quads;
 mod session;
 #[cfg(feature = "shots")]
 mod shots;
+mod touch;
 use session::Session;
 
 use std::{
@@ -22,7 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 use stellarr_demo::{
-    Advance, Cursor, Edge, Event, PIP_SIZE, POPOUT_SIZE, PipInput, accessibility::Snapshot,
+    Advance, ChatScene, Cursor, Edge, Event, PIP_SIZE, POPOUT_SIZE, PipInput,
+    accessibility::Snapshot,
 };
 use stellarr_ui::paint::Surface;
 use winit::{
@@ -325,6 +327,7 @@ struct Win {
     gpu: Option<gpu::Gpu>,
     canvas: Surface,
     input: input::Input,
+    fingers: touch::Fingers,
     drawable: bool,
     hidden: bool,
     /// After a frame the surface could not give: when to ask again, and
@@ -339,6 +342,37 @@ struct Win {
     uploads: Vec<(u64, usize)>,
     /// How long each resize that laid the view out again took.
     resizes: Vec<Duration>,
+}
+
+/// What a window shows, under a finger.
+struct Shown<'a> {
+    scene: &'a mut Session,
+    role: Role,
+    now: u64,
+    changed: bool,
+}
+impl touch::Glass for Shown<'_> {
+    fn send(&mut self, event: Event) {
+        self.changed |= match self.role {
+            Role::Main => self.scene.event(event, self.now),
+            Role::Popout => self.scene.popout_event(event, self.now),
+            // The system moves and sizes the window with a pointer only.
+            Role::Pip => self
+                .scene
+                .shortcut_scene()
+                .is_some_and(|chat| chat.pip_event(event) == PipInput::Redraw),
+        };
+    }
+    fn ask(&mut self, question: &dyn Fn(&ChatScene) -> bool) -> bool {
+        let Some(chat) = self.scene.shortcut_scene() else {
+            return false;
+        };
+        match self.role {
+            Role::Main => question(chat),
+            Role::Popout => chat.with_popout(|chat| question(chat)).unwrap_or(false),
+            Role::Pip => false,
+        }
+    }
 }
 
 /// A panic while a frame is out leaves its swapchain image acquired: wgpu
@@ -396,6 +430,7 @@ impl Win {
             gpu: Some(gpu),
             canvas,
             input: Default::default(),
+            fingers: Default::default(),
             drawable: false,
             hidden: false,
             retry: None,
@@ -831,6 +866,9 @@ impl State {
             _ => {}
         }
         let now = self.now();
+        if mode == Mode::Interactive && self.pointed(role, &event, now) {
+            return Ok(());
+        }
         if role == Role::Main {
             return self.handle_main(events, event, mode, now);
         }
@@ -840,6 +878,52 @@ impl State {
             self.close(role);
         }
         Ok(())
+    }
+
+    /// A finger on a window, or the pointer in it, one of which the layout
+    /// is for. True when that is all of the event.
+    fn pointed(&mut self, role: Role, event: &WindowEvent, now: u64) -> bool {
+        let Self {
+            main,
+            popout,
+            pip,
+            scene,
+            ..
+        } = self;
+        let win = match role {
+            Role::Main => Some(main),
+            Role::Popout => popout.as_mut(),
+            Role::Pip => pip.as_mut(),
+        };
+        let Some(win) = win else { return false };
+        let mut changed = false;
+        let finger = match event {
+            WindowEvent::Touch(t) => {
+                let mut shown = Shown {
+                    scene: &mut *scene,
+                    role,
+                    now,
+                    changed: false,
+                };
+                win.fingers.touch(t, win.window.scale_factor(), &mut shown);
+                changed = shown.changed;
+                true
+            }
+            WindowEvent::CursorMoved { .. } if win.fingers.echo() => return true,
+            WindowEvent::CursorMoved { .. } => false,
+            _ => return false,
+        };
+        // Its controls grow for a finger once it has lifted: what it came
+        // down on stays under it until then.
+        if !win.fingers.down()
+            && let Some(chat) = scene.shortcut_scene()
+        {
+            changed |= chat.pointer_coarse(finger);
+        }
+        if changed {
+            self.redraw(Cause::Input);
+        }
+        finger
     }
 
     fn handle_main(

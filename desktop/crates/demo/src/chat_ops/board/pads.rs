@@ -766,15 +766,10 @@ impl ChatScene {
         p.scroll = 0;
     }
 
-    /// A finger over the open panel presses and scrolls it. False while
-    /// there is none in this window.
-    pub fn pad_touch(&mut self, x: i32, y: i32) -> bool {
-        if self.board_layout().is_none() {
-            return false;
-        }
-        self.pointer_coarse(true);
-        self.pointer = Some((x, y));
-        true
+    /// The pointer holds the panel's volume.
+    pub(crate) fn board_volume_held(&self) -> bool {
+        let held = self.shell.board.panel.held;
+        matches!(held, Some(Held::On(Some(Part::Volume), ..)))
     }
     /// The pointer over the panel; None leaves it to what is under it.
     pub(crate) fn board_cursor(&self) -> Option<Cursor> {

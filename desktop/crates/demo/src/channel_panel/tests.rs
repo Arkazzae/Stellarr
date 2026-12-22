@@ -681,23 +681,9 @@ fn screen_reader_reads_the_panel_and_moves_its_focus() {
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.panel.open);
     assert_eq!(c.focus.focused, Some(Control::History));
-    // The docked panel leaves the conversation in view for touch; the drawer
-    // covers it. Taps reach the panel either way.
-    c.open_channel_panel(1);
-    token(&mut c);
-    let field = c.geometry.field;
-    let (fx, fy) = (field.x + 10, field.y + field.height as i32 / 2);
-    assert!(c.channel_touch(fx, fy, true));
-    let close = c.close_rect();
-    assert!(c.channel_touch(close.x + 4, close.y + 4, true));
-    c.close_channel_panel();
     // Below 1280 px the drawer covers the room, so only the panel is read.
     c.resize(1000, 720);
     c.open_channel_panel(1);
-    let field = c.geometry.field;
-    assert!(!c.channel_touch(field.x + 10, field.y + field.height as i32 / 2, true));
-    let close = c.close_rect();
-    assert!(c.channel_touch(close.x + 4, close.y + 4, true));
     let tree = Snapshot::new(1., None, Some(&c));
     assert!(
         tree.items

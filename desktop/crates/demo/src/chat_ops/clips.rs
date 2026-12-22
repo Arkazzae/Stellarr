@@ -74,6 +74,13 @@ pub(crate) struct Clips {
     pub(crate) route: Option<Route>,
 }
 
+impl Clips {
+    /// The pointer holds a player's place or its volume.
+    pub(crate) fn held(&self) -> bool {
+        self.drag.is_some()
+    }
+}
+
 /// How a file plays here, if it does: sound or video within the limits.
 pub(crate) fn plays(f: &Attachment) -> Option<Kind> {
     media::playable(f)

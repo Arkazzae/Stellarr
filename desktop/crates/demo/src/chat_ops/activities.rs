@@ -839,7 +839,7 @@ impl ChatScene {
     }
     /// The call banner and the call's open panel are drawn over the activity
     /// too: the pointer over them is theirs.
-    fn under_banner(&self, at: Option<(i32, i32)>) -> bool {
+    pub(crate) fn under_banner(&self, at: Option<(i32, i32)>) -> bool {
         at.is_some_and(|(x, y)| {
             self.banner().is_some_and(|(r, ..)| r.contains(x, y)) || self.pop_covers(x, y)
         })

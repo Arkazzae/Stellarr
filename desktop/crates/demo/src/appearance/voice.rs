@@ -279,6 +279,10 @@ impl ChatScene {
         let l = self.settings_layout();
         self.drag(e, &l) || self.list_event(e, &l, now_ms) || self.knob_event(e, &l)
     }
+    /// The pointer holds one of the settings' sliders.
+    pub(crate) fn dial_held(&self) -> bool {
+        self.appearance.voice.held.is_some()
+    }
     /// A slider follows the pointer that pressed it, wherever it goes.
     fn drag(&mut self, e: &Event, l: &Layout) -> bool {
         let Some(knob) = self.appearance.voice.held else {

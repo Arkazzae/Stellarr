@@ -577,48 +577,14 @@ fn code_pointer_grid_and_copy_use_the_same_source_boundaries() {
 impl ChatScene {
     /// A narrow window always uses the sheet. Above 767 logical pixels the
     /// active pointer decides, independently of rails or sidebar widths.
-    pub fn pointer_coarse(&mut self, coarse: bool) {
-        if self.shell.coarse != coarse {
+    /// True when that changes anything.
+    pub fn pointer_coarse(&mut self, coarse: bool) -> bool {
+        let changed = self.shell.coarse != coarse;
+        if changed {
             self.shell.coarse = coarse;
             self.relayout()
         }
-    }
-    pub fn channel_touch(&mut self, x: i32, y: i32, begin: bool) -> bool {
-        // The viewer takes every touch: a finger swipes from one picture to
-        // the next.
-        if self.gallery_open() && !self.stage_panel() && self.banner().is_none() {
-            if begin {
-                self.pointer_coarse(true)
-            }
-            self.pointer = Some((x, y));
-            return true;
-        }
-        // Taps reach the list panel's own controls, docked or as a drawer.
-        let in_panel = self.panel.open && !self.panel.reading() && self.panel_rect().contains(x, y);
-        if self.live.is_none()
-            || self.social.open
-            || self.gallery_open()
-            || self.appearance.open
-            || self.emoji.is_open()
-            || (self.panel_covers_room() && !in_panel)
-            || self.shell.drawer
-            || self.overlay()
-            || self.shell.card.is_some()
-            || self.room_in_call()
-            || self.suggesting()
-        {
-            return false;
-        }
-        if begin {
-            self.pointer_coarse(true)
-        }
-        self.pointer = Some((x, y));
-        !begin
-            || in_panel
-            || self.entry_layer_open()
-            || self.tools.is_open()
-            || self.geometry.field.contains(x, y)
-            || matches!(self.hit(), Some(Control::More(_) | Control::Preview(..)))
+        changed
     }
 }
 

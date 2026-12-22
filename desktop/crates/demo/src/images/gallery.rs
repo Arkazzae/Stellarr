@@ -191,6 +191,18 @@ impl ChatScene {
     pub fn gallery_open(&self) -> bool {
         self.images.gallery.is_some()
     }
+    /// On the picture, which a finger swipes to the next one or moves about.
+    pub(crate) fn gallery_grip(&self, x: i32, y: i32) -> bool {
+        self.images.gallery.as_ref().is_some_and(|g| {
+            let room = places(self.gallery_page(), g.many()).room;
+            let shown = self.viewed().map(|(_, whole)| g.place(room, whole));
+            g.menu.is_none() && shown.is_some_and(|r| r.contains(x, y))
+        })
+    }
+    pub(crate) fn gallery_held(&self) -> bool {
+        let held = self.images.gallery.as_ref().and_then(|g| g.held);
+        held.is_some_and(|held| held != Held::Page)
+    }
     pub fn next_frame(&self) -> Option<u64> {
         self.images
             .gallery

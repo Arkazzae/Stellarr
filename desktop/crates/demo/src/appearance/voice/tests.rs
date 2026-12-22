@@ -125,6 +125,7 @@ fn a_slider_follows_the_hand_off_its_track_and_the_keys() {
     c.event(Event::Move(r.x + r.width as i32 / 2, r.y + 10), 0);
     c.event(Event::Down, 0);
     assert_eq!(call(&c).dial(Dial::Volume), 50);
+    assert!(c.holds_pointer());
     c.event(Event::Move(r.x - 300, r.y + 200), 0);
     assert_eq!(call(&c).dial(Dial::Volume), 0);
     c.event(Event::Up, 0);

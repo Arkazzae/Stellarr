@@ -405,10 +405,18 @@ fn your_own_activity_moves_between_window_room_full_screen_and_background() {
     shot(&c, "window-1280");
     // Carry the window by its bar; it stays in the room's column.
     let grab = session_target(&c, window::Target::Grab).unwrap();
+    // A finger takes the bar and the corner at once, and the page has its own
+    // gestures.
+    let page = c.session_parts().unwrap().page();
+    assert!(c.grip_under(grab.x + 10, grab.y + 10));
+    assert!(!c.grip_under(page.x + 20, page.y + 20) && c.page_under(page.x + 20, page.y + 20));
+    assert!(!c.page_under(grab.x + 10, grab.y + 10));
     c.event(Event::Move(grab.x + 10, grab.y + 10), 0);
     c.event(Event::Down, 0);
+    assert!(c.holds_pointer());
     c.event(Event::Move(-5000, -5000), 0);
     c.event(Event::Up, 0);
+    assert!(!c.holds_pointer());
     let frame = c.activity.session.as_ref().unwrap().frame;
     assert_eq!((frame.x, frame.y), (c.geometry.viewport.x + 8, 8));
     let choice = choice(&c, 2);

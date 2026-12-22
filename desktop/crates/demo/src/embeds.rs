@@ -1281,7 +1281,7 @@ mod tests {
                 let link = c.preview_rects(0).next().unwrap().1;
                 assert!(r.intersection(link).is_none());
                 assert_eq!(r.width, 44);
-                assert!(c.channel_touch(r.x + 22, r.y + 22, true));
+                c.event(Event::Move(r.x + 22, r.y + 22), 0);
                 c.event(Event::Down, 0);
                 c.event(Event::Up, 0);
                 rows.insert(0, row(0));

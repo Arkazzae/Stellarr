@@ -131,6 +131,13 @@ pub(crate) struct Layout {
     pub track: Option<Rect>,
 }
 
+impl Menu {
+    /// The pointer holds its volume.
+    pub(crate) fn slides(&self) -> bool {
+        self.sliding
+    }
+}
+
 impl ChatScene {
     pub fn set_developer_mode(&mut self, on: bool) {
         self.shell.developer = on

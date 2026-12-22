@@ -258,6 +258,13 @@ impl ChatScene {
         self.shell.stage.slot.held
     }
 
+    /// Over the activity's page on the stage, with nothing over the stage.
+    pub(crate) fn stage_page_at(&self, x: i32, y: i32) -> bool {
+        self.shell.stage.activity.is_some()
+            && !self.call_covered()
+            && !self.pop_covers(x, y)
+            && self.activity_rect().is_some_and(|r| r.contains(x, y))
+    }
     /// The slot while the activity shows on the stage.
     pub(crate) fn activity_rect(&self) -> Option<Rect> {
         let v = self.voice.as_ref()?;
