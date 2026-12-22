@@ -156,7 +156,29 @@ fn clipboard_clip() -> Option<Clip> {
         image.bytes.into_owned(),
     )))
 }
+/// The words on the clipboard, as if they were typed.
+fn clipboard_words() -> Option<Event> {
+    let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
+    (text.len() <= 300_000).then_some(Event::Text(text))
+}
 impl Input {
+    /// Takes the files or the picture on the clipboard, where the scene's
+    /// field has room for them.
+    fn takes_clip(&mut self, chat: &ChatScene) -> bool {
+        match chat.pastes_files().then(clipboard_clip).flatten() {
+            Some(Clip::Files(paths)) => self.pasted = paths,
+            Some(Clip::Picture(picture)) => self.picture = Some(picture),
+            None => return false,
+        }
+        true
+    }
+    /// What Ctrl+V brings, chosen in a menu.
+    pub fn paste(&mut self, chat: Option<&ChatScene>) -> Option<Event> {
+        if chat.is_some_and(|chat| self.takes_clip(chat)) {
+            return None;
+        }
+        clipboard_words()
+    }
     /// Files are held over the window, or taken away: the next drop counts
     /// from its first file.
     pub fn hold_files(&mut self) {
@@ -373,13 +395,8 @@ impl Input {
                     && !m.alt_key()
                     && !key.repeat
                     && matches!(&key.logical_key, WKey::Character(c) if c.eq_ignore_ascii_case("v"))
-                    && chat.pastes_files()
-                    && let Some(clip) = clipboard_clip()
+                    && self.takes_clip(chat)
                 {
-                    match clip {
-                        Clip::Files(paths) => self.pasted = paths,
-                        Clip::Picture(picture) => self.picture = Some(picture),
-                    }
                     return None;
                 }
             }
@@ -514,11 +531,7 @@ impl Input {
                                 self.modifiers.control_key()
                             }) =>
                     {
-                        let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
-                        if text.len() > 300_000 {
-                            return None;
-                        }
-                        Event::Text(text)
+                        return clipboard_words();
                     }
                     WKey::Named(ContextMenu) => Event::Key(Key::Menu),
                     WKey::Named(F10) if self.modifiers.shift_key() => Event::Key(Key::Menu),

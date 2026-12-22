@@ -3,6 +3,7 @@
 //! and the second step. Each page is one column composed in [pages]; the
 //! same pass measures it for hit tests and paints it.
 use super::*;
+use crate::field_menu::{self, FieldMenu, Fields, Took};
 use crate::{appearance::DeviceTheme, controls::Select};
 use std::time::{Duration, Instant};
 use stellarr_client::{
@@ -50,6 +51,8 @@ pub enum LoginAction {
     Cancel,
     /// Text the person asked to copy: an invite link, a key or recovery codes.
     Copy(Secret),
+    /// The words cut or copied out of a field.
+    Clip(Secret),
     /// Recovery codes the person asked to save, under the web's file name.
     Download {
         name: String,
@@ -278,6 +281,9 @@ pub struct Login {
     kept: fn(&str) -> bool,
     /// The steps stand in a dialog over the settings, not on a page.
     dialog: Option<Dialog>,
+    pub(super) field_menu: FieldMenu,
+    /// Its paste was chosen, which the app carries out.
+    pastes: bool,
 }
 impl Drop for Login {
     fn drop(&mut self) {
@@ -377,6 +383,8 @@ impl Login {
             certificate: None,
             kept: stellarr_client::keeps_session,
             dialog: None,
+            field_menu: FieldMenu::default(),
+            pastes: false,
         };
         let origin = origin.trim().to_owned();
         login.set(Field::Origin, &origin);
@@ -433,6 +441,7 @@ impl Login {
         self.focus.pressed = None;
         self.rest();
         self.scroll = self.scroll.min(self.max_scroll());
+        self.field_menu.close();
     }
 
     fn draft(&self, f: Field) -> &Draft {
@@ -780,6 +789,9 @@ impl Login {
     }
 
     pub fn cursor(&self) -> Cursor {
+        if let Some(cursor) = self.field_menu.cursor(self.window()) {
+            return cursor;
+        }
         match self.hovered() {
             Some(Id::Field(_)) => Cursor::Text,
             Some(_) => Cursor::Pointer,
@@ -795,15 +807,32 @@ impl Login {
                 .is_some_and(|w| w.kind == WayKind::Recovery)
     }
 
+    /// Whether what is typed in a field shows as dots now.
+    fn dotted(&self, f: Field) -> bool {
+        f.masked() && !(f == Field::Password && self.shown)
+    }
     /// The text shown in a field and the caret's byte index in it.
     fn shown_value(&self, f: Field) -> (String, usize) {
         let d = self.draft(f);
-        if f.masked() && !(f == Field::Password && self.shown) {
+        if self.dotted(f) {
             let n = d.body[..d.caret].chars().count();
             ("•".repeat(d.body.chars().count()), n * '•'.len_utf8())
         } else {
             (d.body.clone(), d.caret)
         }
+    }
+    /// What is selected in the text shown in a field.
+    fn shown_selection(&self, f: Field) -> std::ops::Range<usize> {
+        let d = self.draft(f);
+        let at = |n: usize| {
+            if self.dotted(f) {
+                d.body[..n].chars().count() * '•'.len_utf8()
+            } else {
+                n
+            }
+        };
+        let picked = d.selection();
+        at(picked.start)..at(picked.end)
     }
     /// Whether the message on the page is about `f`.
     fn invalid(&self, f: Field) -> bool {
@@ -834,6 +863,7 @@ impl Login {
             id,
             value: &shown.0,
             caret: (self.focus.focused == Some(id) && !self.busy).then_some(shown.1),
+            picked: self.shown_selection(f),
             placeholder,
             invalid: self.invalid(f),
             lead: match f {
@@ -874,7 +904,9 @@ impl Login {
         Some((x, inner.y + inner.height as i32))
     }
 
-    fn place_caret(&mut self, f: Field) {
+    /// Puts the caret where the pointer is, and selects up to there from
+    /// where it was with `extend`.
+    fn place_caret(&mut self, f: Field, extend: bool) {
         let Some(r) = self.rect(Id::Field(f)) else {
             return;
         };
@@ -889,9 +921,9 @@ impl Login {
         let origin = inner.x - input.shift(inner.width);
         let x = self.pointer.0.saturating_sub(origin).max(0) as u32;
         let at = input.script.caret_at(&shown.0, x);
-        let dots = f.masked() && !(f == Field::Password && self.shown);
+        let dots = self.dotted(f);
         let d = self.draft_mut(f);
-        d.anchor = None;
+        d.anchor = extend.then_some(d.anchor.unwrap_or(d.caret));
         d.caret = if dots {
             d.body
                 .char_indices()
@@ -955,6 +987,15 @@ impl Login {
 
     pub fn event(&mut self, event: Event) -> Option<LoginAction> {
         self.fresh = false;
+        match field_menu::event(self, &event, 0) {
+            Took::Left => {}
+            Took::Kept => return None,
+            Took::Gives(key) => return self.event(Event::Key(key)),
+            Took::Pastes => {
+                self.pastes = true;
+                return None;
+            }
+        }
         if let Event::Move(x, y) = event {
             self.pointer = (x, y);
         }
@@ -979,6 +1020,8 @@ impl Login {
             Event::Move(..) => {
                 if let Some(held) = self.drag {
                     self.dragged(held)
+                } else if let Some(Id::Field(f)) = self.focus.pressed {
+                    self.place_caret(f, true)
                 }
             }
             Event::Leave => self.pointer = (-1, -1),
@@ -995,7 +1038,7 @@ impl Login {
                 self.focus.hovered = self.hovered();
                 self.focus.press();
                 if let Some(Id::Field(f)) = self.focus.focused {
-                    self.place_caret(f);
+                    self.place_caret(f, false);
                 }
             }
             Event::Up => {
@@ -1045,7 +1088,7 @@ impl Login {
                     _ => self.activate(Id::Submit),
                 };
             }
-            Event::Key(key) => {
+            Event::Key(key) | Event::Extend(key) => {
                 let Some(Id::Field(f)) = self.focus.focused else {
                     return None;
                 };
@@ -1058,10 +1101,20 @@ impl Login {
                         d.body.pop();
                         d.caret = d.body.len();
                     }
-                } else {
-                    self.draft_mut(f).edit(key);
+                } else if !matches!(key, Key::Cut | Key::Copy) || f.read() {
+                    let extend = matches!(event, Event::Extend(_));
+                    let r = self.rect(Id::Field(f)).unwrap_or_default();
+                    let copied = self.draft_mut(f).key_at(r, false, false, key, extend);
+                    if key == Key::Cut {
+                        self.edited(f);
+                    }
+                    if let Some(text) = copied {
+                        return Some(LoginAction::Clip(Secret::new(text)));
+                    }
                 }
-                self.edited(f);
+                if !matches!(key, Key::Cut | Key::Copy | Key::SelectAll) {
+                    self.edited(f);
+                }
             }
             Event::Text(value) => return self.text(value),
             _ => {}
@@ -1623,5 +1676,44 @@ impl Login {
             self.focus.pressed = None;
             self.reveal(id);
         }
+    }
+}
+
+impl Fields for Login {
+    fn field_menu(&mut self) -> &mut FieldMenu {
+        &mut self.field_menu
+    }
+    fn tree(&self) -> accessibility::Snapshot {
+        accessibility::Snapshot::new(1., Some(self), None)
+    }
+    fn on_field(&self) -> bool {
+        !self.busy && !self.apps.is_open()
+    }
+    fn caret(&self) -> Option<(i32, i32)> {
+        self.ime_position()
+    }
+    fn window(&self) -> ((u32, u32), bool) {
+        ((self.w, self.h), false)
+    }
+    fn give(&mut self, event: Event, _now: u64) {
+        self.event(event);
+    }
+}
+impl Login {
+    pub(super) fn field_menu_open(&self) -> bool {
+        self.field_menu.is_open()
+    }
+    pub(super) fn point_field_menu(&mut self, i: usize) -> bool {
+        self.field_menu.point(i)
+    }
+    pub(super) fn describe_field_menu(&self, tree: &mut accessibility::Snapshot) {
+        self.field_menu.describe(tree, self.window())
+    }
+    fn paint_field_menu(&self, s: &mut Surface, theme: &DeviceTheme) {
+        self.field_menu.paint(s, &theme.tones, self.window())
+    }
+    /// Whether a field is to have what the clipboard holds, once.
+    pub fn takes_paste(&mut self) -> bool {
+        std::mem::take(&mut self.pastes)
     }
 }

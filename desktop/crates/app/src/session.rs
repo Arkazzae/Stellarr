@@ -260,6 +260,16 @@ fn busy() -> &'static str {
         "Warteschlange voll. Erneut versuchen."
     )
 }
+/// Puts words on the clipboard. The app keeps it open, as on X11 what was
+/// copied is only there while its owner is.
+fn clip(clipboard: &mut Option<arboard::Clipboard>, words: &str) -> bool {
+    if clipboard.is_none() {
+        *clipboard = arboard::Clipboard::new().ok()
+    }
+    clipboard
+        .as_mut()
+        .is_some_and(|c| c.set_text(words).is_ok())
+}
 /// Writes the recovery codes the person chose to save, readable by them alone
 /// where the system allows it.
 fn save_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
@@ -767,6 +777,15 @@ impl Session {
         }
     }
 
+    /// Whether a field's menu asked for what the clipboard holds.
+    pub fn takes_paste(&mut self) -> bool {
+        match (&mut self.login, &mut self.chat) {
+            (Some(login), _) => login.takes_paste(),
+            (None, Some(chat)) => chat.takes_paste(),
+            _ => false,
+        }
+    }
+
     /// Carries out what the account screens asked for.
     fn login_action(&mut self, action: Option<LoginAction>) {
         if let Some(login) = &mut self.login {
@@ -846,15 +865,13 @@ impl Session {
                     }
                 }
                 Some(LoginAction::Copy(text)) => {
-                    // Keep ownership of the selection alive on X11.
-                    if self.clipboard.is_none() {
-                        self.clipboard = arboard::Clipboard::new().ok()
+                    login.copied(clip(&mut self.clipboard, text.reveal()));
+                }
+                Some(LoginAction::Clip(text)) => {
+                    // The page's own copy button says "copied" for itself only.
+                    if !clip(&mut self.clipboard, text.reveal()) {
+                        login.copied(false);
                     }
-                    let copied = self
-                        .clipboard
-                        .as_mut()
-                        .is_some_and(|c| c.set_text(text.reveal()).is_ok());
-                    login.copied(copied);
                 }
                 Some(LoginAction::Download { name, text }) => {
                     if let Some(done) = save_codes(&name, &text) {
@@ -1017,14 +1034,7 @@ impl Session {
                 Action::CopySecret(secret) => secret.reveal().to_owned(),
                 _ => unreachable!(),
             };
-            // Keep ownership of the selection alive on X11.
-            if self.clipboard.is_none() {
-                self.clipboard = arboard::Clipboard::new().ok()
-            }
-            if !self
-                .clipboard
-                .as_mut()
-                .is_some_and(|c| c.set_text(text).is_ok())
+            if !clip(&mut self.clipboard, &text)
                 // An open step says it beside its button.
                 && !(secret && chat.security_not_copied())
             {

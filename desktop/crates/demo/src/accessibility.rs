@@ -84,6 +84,8 @@ pub(super) enum Target {
     /// The phone's sheet of a message's actions, and its stops.
     ActionSheet,
     ActionStop(usize),
+    /// The menu of a field, and one of its entries.
+    FieldMenu(Option<usize>),
 }
 
 #[derive(PartialEq)]
@@ -118,10 +120,12 @@ impl Snapshot {
         if let Some(login) = login {
             tree.scope.0 = login.access_scope;
             login.accessible_login(&mut tree);
+            login.describe_field_menu(&mut tree);
         } else if let Some(chat) = chat {
             tree.scope = (chat.shell.access_scope, chat.active);
             chat.accessible_chat(&mut tree);
             chat.accessible_live(&mut tree);
+            chat.describe_field_menu(&mut tree);
         }
         tree
     }
@@ -235,6 +239,10 @@ impl Item {
     // The host validates this item against a fresh snapshot before dispatch.
     pub fn focus(&self, login: Option<&mut Login>, chat: Option<&mut ChatScene>) -> bool {
         match (&self.target, login, chat) {
+            (Target::FieldMenu(Some(i)), Some(login), _) => return login.point_field_menu(*i),
+            (Target::FieldMenu(Some(i)), None, Some(chat)) => return chat.field_menu.point(*i),
+            (_, Some(login), _) if login.field_menu_open() => return false,
+            (_, None, Some(chat)) if chat.field_menu.is_open() => return false,
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
             (Target::CropStop(stop), None, Some(chat)) => return chat.crop_focus(*stop),
             (Target::SheetStop(k), None, Some(chat)) => return chat.server_sheet_focus(*k),

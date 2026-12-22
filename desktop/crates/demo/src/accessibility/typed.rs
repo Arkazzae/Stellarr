@@ -36,6 +36,69 @@ pub struct Run {
     pub joined: bool,
 }
 
+/// A field as its menu needs to know it, without its words.
+pub(crate) struct Field {
+    pub focused: bool,
+    /// None where nobody may have what is typed.
+    pub picked: Option<Picked>,
+    /// Under its beginning.
+    pub foot: (i32, i32),
+}
+/// How many letters are typed in a field, and before which of them the
+/// selection began and the caret is.
+pub(crate) struct Picked {
+    pub long: usize,
+    pub anchor: usize,
+    pub caret: usize,
+}
+impl Typed {
+    fn picked(&self) -> Picked {
+        let long = |runs: &[Run]| -> usize {
+            let letters = runs.iter().map(|r| r.node.character_lengths().len());
+            letters.sum()
+        };
+        let place = |(run, letter): (usize, usize)| long(&self.runs[..run]) + letter;
+        Picked {
+            long: long(&self.runs),
+            anchor: place(self.anchor),
+            caret: place(self.caret),
+        }
+    }
+}
+impl Item {
+    fn field(&self) -> Option<Field> {
+        let secret = match self.node.role() {
+            Role::TextInput | Role::MultilineTextInput | Role::SearchInput => false,
+            Role::PasswordInput => true,
+            _ => return None,
+        };
+        let r = self.node.bounds()?;
+        let typed = self.typed.as_ref().filter(|_| !secret);
+        Some(Field {
+            focused: self.focused,
+            picked: typed.map(Typed::picked),
+            foot: (r.x0 as i32, r.y1 as i32),
+        })
+    }
+}
+impl Snapshot {
+    /// The field at a place, and the one that has the keyboard. The tree is
+    /// to be in the window's own pixels.
+    pub(crate) fn field_at(&self, x: i32, y: i32) -> Option<Field> {
+        let (x, y) = (f64::from(x), f64::from(y));
+        let here = |i: &&Item| {
+            let r = i.node.bounds();
+            r.is_some_and(|r| r.x0 <= x && x < r.x1 && r.y0 <= y && y < r.y1)
+        };
+        let mut fields = self.items.iter().rev().filter(here);
+        fields.find_map(Item::field)
+    }
+    pub(crate) fn field_in_use(&self) -> Option<Field> {
+        let mut focused = self.items.iter().rev().filter(|i| i.focused);
+        focused.find_map(Item::field)
+    }
+}
+
 impl Snapshot {
     /// Gives the field pushed last what is typed in it.
     pub(crate) fn typed(&mut self, draft: &Draft, wrap: Wrap) {

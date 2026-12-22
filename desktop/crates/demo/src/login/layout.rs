@@ -256,6 +256,7 @@ impl Login {
             s.fill(Rect::new(thumb.x + 3, y, 3, tall), ink);
         }
         self.draw_apps(s, &kit());
+        self.paint_field_menu(s, theme);
         self.keep_moving(s);
     }
     /// Asks for the frames that a countdown and the wheel's scroll need.

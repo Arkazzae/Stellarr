@@ -558,6 +558,7 @@ impl ChatScene {
             self.paint_drop_overlay(s);
             self.paint_menu(s);
             self.paint_consent(s);
+            self.paint_field_menu(s);
             self.draw_incoming(s)
         })
     }

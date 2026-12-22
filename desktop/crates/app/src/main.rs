@@ -1040,20 +1040,7 @@ impl State {
                     main.window.scale_factor(),
                     self.scene.shortcut_scene(),
                 );
-                // Pasted files go in one by one, as dropped ones do, and a
-                // pasted picture as one file.
-                let mut pasted = false;
-                for path in std::mem::take(&mut self.main.input.pasted) {
-                    pasted |= self.scene.event(Event::Drop(path), now);
-                }
-                if let Some((width, height, rgba)) = self.main.input.picture.take()
-                    && let Some(chat) = self.scene.shortcut_scene()
-                {
-                    pasted |= chat.paste_picture(width, height, rgba);
-                }
-                if pasted {
-                    self.redraw(Cause::Input);
-                }
+                self.take_pasted(now);
                 for action in actions {
                     let hover = matches!(action, Event::Move(..) | Event::Leave);
                     if self.scene.event(action, now) {
@@ -1069,10 +1056,34 @@ impl State {
                         .window
                         .set_cursor(cursor_icon(self.scene.cursor()));
                 }
+                if self.scene.takes_paste() {
+                    let chat = self.scene.shortcut_scene();
+                    let words = self.main.input.paste(chat.as_deref());
+                    self.take_pasted(now);
+                    if words.is_some_and(|words| self.scene.event(words, now)) {
+                        self.redraw(Cause::Input);
+                    }
+                }
             }
             _ => {}
         }
         Ok(())
+    }
+    /// Pasted files go in one by one, as dropped ones do, and a pasted
+    /// picture as one file.
+    fn take_pasted(&mut self, now: u64) {
+        let mut pasted = false;
+        for path in std::mem::take(&mut self.main.input.pasted) {
+            pasted |= self.scene.event(Event::Drop(path), now);
+        }
+        if let Some((width, height, rgba)) = self.main.input.picture.take()
+            && let Some(chat) = self.scene.shortcut_scene()
+        {
+            pasted |= chat.paste_picture(width, height, rgba);
+        }
+        if pasted {
+            self.redraw(Cause::Input);
+        }
     }
 
     fn handle_other(
@@ -1133,6 +1144,14 @@ impl State {
                             Cause::Input
                         });
                     }
+                }
+                // The stage's window has no field to take pasted files.
+                if self.scene.takes_paste()
+                    && let Some(win) = &mut self.popout
+                    && let Some(words) = win.input.paste(None)
+                    && self.scene.popout_event(words, now)
+                {
+                    self.redraw(Cause::Input);
                 }
                 if let (Some(chat), Some(win)) = (self.scene.shortcut_scene(), &self.popout) {
                     win.window.set_cursor(cursor_icon(chat.popout_cursor()));

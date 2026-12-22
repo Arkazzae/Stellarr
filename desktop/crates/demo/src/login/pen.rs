@@ -101,6 +101,8 @@ pub(super) struct Input<'a> {
     pub id: Id,
     pub value: &'a str,
     pub caret: Option<usize>,
+    /// What is selected in it, shown with the caret.
+    pub picked: std::ops::Range<usize>,
     pub placeholder: &'a str,
     pub invalid: bool,
     pub lead: Lead,
@@ -480,14 +482,15 @@ impl<'a> Pen<'a> {
                     let ink = kit.faint(DIM, 204);
                     f.script.draw(s, text.x, text.y, f.placeholder, ink);
                 }
+                let stands = |at| x + f.script.caret_x(f.value, at) as i32;
+                if f.caret.is_some() && !f.picked.is_empty() {
+                    let (a, b) = (stands(f.picked.start), stands(f.picked.end));
+                    let wide = (b - a).max(0) as u32;
+                    s.fill(Rect::new(a, text.y, wide, text.height), BRAND);
+                }
                 f.script.draw(s, x, text.y, f.value, INK);
                 if let Some(at) = f.caret {
-                    caret(
-                        s,
-                        x + f.script.caret_x(f.value, at) as i32,
-                        text,
-                        (f.value, at),
-                    );
+                    caret(s, stands(at), text, (f.value, at));
                 }
             });
             if let Some((label, t, state)) = toggle {

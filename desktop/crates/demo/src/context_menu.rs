@@ -4,6 +4,7 @@
 //! and input; where its card and rows lie, how they look and how the card
 //! comes in is the same for all of them, and is here.
 use super::*;
+use crate::appearance::Tones;
 use std::hash::Hash;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{Calm, FAST, Keyframes, Pose, STANDARD};
@@ -19,6 +20,8 @@ const SHEET_MARGIN: i32 = 12;
 const ICON: u32 = 15;
 const NARROWEST: u32 = 188;
 const WIDEST: u32 = 260;
+/// How much of an entry that is off shows, as of any control.
+const OFF: f32 = 0.45;
 
 /// `.ctx-title`: 12/600.
 pub(crate) fn title_face() -> Face {
@@ -169,6 +172,8 @@ pub(crate) struct Entry<'a> {
     /// An icon on the right, where the entry opens something more.
     pub more: Option<&'a str>,
     pub danger: bool,
+    /// It has nothing to act on now, so it is grey and takes no press.
+    pub off: bool,
 }
 impl Entry<'_> {
     /// How much room it takes.
@@ -180,9 +185,80 @@ impl Entry<'_> {
     }
 }
 
+/// The `card` of the menu `name` with its rows painted in it. `id` tells one
+/// opening from the next, which comes in anew.
+pub(crate) fn paint_card(
+    s: &mut Surface,
+    tones: &Tones,
+    name: &str,
+    id: impl Hash,
+    card: Rect,
+    rows: impl FnOnce(&mut Surface),
+) {
+    let sheet = s.width() < SHEET_UNDER;
+    let pose = s.play(name, id, if sheet { &SHEET_IN } else { &IN });
+    s.group(pose, card, |s| {
+        s.shadow(card, 10, 4, 14, tones.elev_pop);
+        s.rounded(card, 10, PANEL);
+        s.with_clip(card, rows);
+    });
+}
+/// An entry in its row; `on` is the one the arrows and the pointer both move.
+/// `id` is the entry's own among all menus.
+pub(crate) fn paint_entry(
+    s: &mut Surface,
+    tones: &Tones,
+    id: impl Hash + Copy,
+    r: Rect,
+    entry: &Entry,
+    on: bool,
+) {
+    if entry.off {
+        let entry = Entry {
+            off: false,
+            ..*entry
+        };
+        return s.group(Pose::faded(OFF), r, |s| {
+            paint_entry(s, tones, id, r, &entry, false)
+        });
+    }
+    let soft = tones.danger_soft;
+    let (wash, ink, mark) = match (entry.danger, on) {
+        (true, true) => (soft, RED, RED),
+        (true, false) => (Color::default(), RED, RED),
+        (false, true) => (OVER, INK, BODY),
+        (false, false) => (Color::default(), BODY, DIM),
+    };
+    let wash = s.ease("menu entry wash", id, wash, FAST);
+    let ink = s.ease("menu entry ink", id, ink, FAST);
+    s.rounded(r, 6, wash);
+    let middle = |size: u32| r.y + (r.height as i32 - size as i32) / 2;
+    let (mut x, mut end) = (r.x + 9, r.x + r.width as i32 - 9);
+    if let Some(name) = entry.icon {
+        icon(s, name, x, middle(ICON), ICON, mark);
+        x += ICON as i32 + 10;
+    }
+    if let Some(name) = entry.more {
+        end -= ICON as i32;
+        icon(s, name, end, middle(ICON), ICON, DIM);
+        end -= 12;
+    }
+    if let Some(detail) = entry.detail {
+        end -= width(detail, 12) as i32;
+        let line = LineBox::centred(12, r.y, r.height);
+        draw(s, end, line, detail, 12, DIM);
+        end -= 12;
+    }
+    let line = LineBox::centred(14, r.y, r.height);
+    view::label(s, x, line, end, entry.label, 14, ink);
+}
+/// The rule between two groups, in its row.
+pub(crate) fn paint_rule(s: &mut Surface, tones: &Tones, r: Rect) {
+    let rule = Rect::new(r.x + 4, r.y + 5, r.width.saturating_sub(8), 1);
+    s.fill(rule, tones.line_subtle);
+}
+
 impl ChatScene {
-    /// The `card` of the menu `name` with its rows painted in it. `id` tells
-    /// one opening from the next, which comes in anew.
     pub(crate) fn paint_context_menu(
         &self,
         s: &mut Surface,
@@ -191,16 +267,8 @@ impl ChatScene {
         card: Rect,
         rows: impl FnOnce(&mut Surface),
     ) {
-        let sheet = s.width() < SHEET_UNDER;
-        let pose = s.play(name, id, if sheet { &SHEET_IN } else { &IN });
-        s.group(pose, card, |s| {
-            self.rail_pop_shadow(s, card, 10, 255);
-            s.rounded(card, 10, PANEL);
-            s.with_clip(card, rows);
-        });
+        paint_card(s, &self.appearance.tones, name, id, card, rows)
     }
-    /// An entry in its row; `on` is the one the arrows and the pointer both
-    /// move. `id` is the entry's own among all menus.
     pub(crate) fn paint_context_entry(
         &self,
         s: &mut Surface,
@@ -209,40 +277,10 @@ impl ChatScene {
         entry: &Entry,
         on: bool,
     ) {
-        let soft = self.appearance.tones.danger_soft;
-        let (wash, ink, mark) = match (entry.danger, on) {
-            (true, true) => (soft, RED, RED),
-            (true, false) => (Color::default(), RED, RED),
-            (false, true) => (OVER, INK, BODY),
-            (false, false) => (Color::default(), BODY, DIM),
-        };
-        let wash = s.ease("menu entry wash", id, wash, FAST);
-        let ink = s.ease("menu entry ink", id, ink, FAST);
-        s.rounded(r, 6, wash);
-        let middle = |size: u32| r.y + (r.height as i32 - size as i32) / 2;
-        let (mut x, mut end) = (r.x + 9, r.x + r.width as i32 - 9);
-        if let Some(name) = entry.icon {
-            icon(s, name, x, middle(ICON), ICON, mark);
-            x += ICON as i32 + 10;
-        }
-        if let Some(name) = entry.more {
-            end -= ICON as i32;
-            icon(s, name, end, middle(ICON), ICON, DIM);
-            end -= 12;
-        }
-        if let Some(detail) = entry.detail {
-            end -= width(detail, 12) as i32;
-            let line = LineBox::centred(12, r.y, r.height);
-            draw(s, end, line, detail, 12, DIM);
-            end -= 12;
-        }
-        let line = LineBox::centred(14, r.y, r.height);
-        view::label(s, x, line, end, entry.label, 14, ink);
+        paint_entry(s, &self.appearance.tones, id, r, entry, on)
     }
-    /// The rule between two groups, in its row.
     pub(crate) fn paint_context_rule(&self, s: &mut Surface, r: Rect) {
-        let rule = Rect::new(r.x + 4, r.y + 5, r.width.saturating_sub(8), 1);
-        s.fill(rule, self.appearance.tones.line_subtle);
+        paint_rule(s, &self.appearance.tones, r)
     }
     /// The menu's name over its entries, in its row.
     pub(crate) fn paint_context_title(&self, s: &mut Surface, r: Rect, title: &str) {

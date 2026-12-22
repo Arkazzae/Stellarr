@@ -125,6 +125,11 @@ impl ChatScene {
         self.panel.stop = None;
         self.panel.focused = true;
     }
+    /// The arrows went from the field to one of the messages.
+    pub(crate) fn thread_message_picked(&self) -> bool {
+        let reader = self.panel.reader.as_ref();
+        self.panel.focused && reader.is_some_and(|t| t.selected.is_some() && !t.edit_keys)
+    }
     /// The ring on the button the keyboard is on.
     pub(super) fn paint_thread_stop(&self, s: &mut Surface, r: Rect, laid: &ThreadBox) {
         // The bar's button, the chips', the time's × and the wide

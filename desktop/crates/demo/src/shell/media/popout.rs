@@ -30,6 +30,7 @@ pub(crate) struct Popout {
     pointer: Option<(i32, i32)>,
     press: Option<Control>,
     focus: Focus<Control>,
+    field_menu: crate::field_menu::FieldMenu,
     /// Its view is the scene's, and the main window's waits here.
     pub(crate) active: bool,
     /// Asked to come to the front.
@@ -56,6 +57,7 @@ impl Popout {
             pointer: None,
             press: None,
             focus: Focus::default(),
+            field_menu: Default::default(),
             active: false,
             raise: true,
             closing: false,
@@ -207,6 +209,7 @@ impl ChatScene {
         std::mem::swap(&mut self.shell.media_open, &mut p.media_open);
         std::mem::swap(&mut self.shell.share_warning, &mut p.share_warning);
         std::mem::swap(&mut self.shell.media_focus, &mut p.media_focus);
+        std::mem::swap(&mut self.field_menu, &mut p.field_menu);
     }
     /// While the stage has its own window, the call's panels open there,
     /// and it comes to the front. False when there is no such window.
@@ -339,6 +342,7 @@ impl ChatScene {
         self.with_popout(|c| {
             if (c.geometry.w, c.geometry.h) != (w, h) {
                 c.geometry = Geometry::alone(w, h);
+                c.field_menu.close();
             }
             c.sync_stage_tiles();
         });
@@ -346,14 +350,19 @@ impl ChatScene {
     /// An input in the stage's window: its member menu, the call's keys and
     /// its question, then the stage, as the main window's reach them.
     pub fn popout_event(&mut self, event: Event, now: u64) -> bool {
-        self.with_popout(|c| {
-            c.pointer_event(&event)
-                || c.menu_event(&event)
-                || c.voice_event(&event)
-                || c.bar_event(&event)
-                || c.call_view_event(&event, now)
+        self.with_popout(|c| match c.field_menu_event(&event, now) {
+            Some(redraw) => redraw,
+            None => c.popout_input(event, now),
         })
         .unwrap_or(false)
+    }
+    /// The same, past the menu of a field.
+    pub(crate) fn popout_input(&mut self, event: Event, now: u64) -> bool {
+        self.pointer_event(&event)
+            || self.menu_event(&event)
+            || self.voice_event(&event)
+            || self.bar_event(&event)
+            || self.call_view_event(&event, now)
     }
     pub fn draw_popout(&mut self, s: &mut Surface) {
         self.with_popout(|c| {
@@ -362,11 +371,12 @@ impl ChatScene {
                 c.paint_call_view(s);
                 c.paint_share_question(s);
                 c.paint_menu(s);
+                c.paint_field_menu(s);
             })
         });
     }
     pub fn popout_cursor(&mut self) -> Cursor {
-        self.with_popout(|c| match c.pop_cursor() {
+        self.with_popout(|c| match c.field_menu_cursor().or_else(|| c.pop_cursor()) {
             Some(cursor) => cursor,
             None if c.call_hit().is_some() => Cursor::Pointer,
             None => Cursor::Default,
