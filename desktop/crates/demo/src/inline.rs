@@ -58,7 +58,7 @@ pub(crate) enum Hit {
     Copy(String),
 }
 
-fn erase(words: &mut String) {
+pub(super) fn erase(words: &mut String) {
     drop(stellarr_client::social::Secret::new(std::mem::take(words)));
 }
 fn url(input: &str) -> bool {
@@ -293,20 +293,31 @@ impl Rich {
         gifs: &gifs::Browser,
         emoji: &Catalog,
     ) -> Option<Box<Self>> {
-        let parsed = Self::parse_catalog(content, Some(emoji));
-        let Some(raw) = raw else { return parsed };
+        let Some(raw) = raw else {
+            return Self::parse_catalog(content, Some(emoji));
+        };
         // A GIF is a member's message that is its page and nothing else: a
         // bot's words never make a reader's client fetch one.
         let gif = raw.integration.is_none().then(|| gifs.card(content));
-        let gif = gif.flatten();
-        if raw.embeds.is_empty() && gif.is_none() || content.contains("||") {
-            return parsed;
-        }
-        let cards: Vec<_> = match gif {
+        let cards = match gif.flatten() {
             Some(gif) => vec![gif],
             None => raw.embeds.iter().filter_map(embeds::Card::new).collect(),
         };
-        if cards.is_empty() {
+        Self::with_cards(content, cards, emoji)
+    }
+    /// A private message. None of its links gets a card, as on the web, and
+    /// one that is a GIF's page is that GIF.
+    pub(super) fn private(
+        content: &str,
+        gifs: &gifs::Browser,
+        emoji: &Catalog,
+    ) -> Option<Box<Self>> {
+        Self::with_cards(content, gifs.card(content).into_iter().collect(), emoji)
+    }
+    /// `content` with `cards` in place of the links they stand for.
+    fn with_cards(content: &str, cards: Vec<embeds::Card>, emoji: &Catalog) -> Option<Box<Self>> {
+        let parsed = Self::parse_catalog(content, Some(emoji));
+        if cards.is_empty() || content.contains("||") {
             return parsed;
         }
         let mut rich = parsed.unwrap_or_else(|| {
@@ -628,7 +639,16 @@ impl Row {
         if !self.body.contains(':') {
             return false;
         }
-        let mut rich = Rich::channel(&self.body, self.wire().map(|m| m.as_ref()), gifs, emoji);
+        self.parse_again(gifs, emoji);
+        true
+    }
+    /// The words anew, with what was revealed in them.
+    pub(crate) fn parse_again(&mut self, gifs: &gifs::Browser, emoji: &Catalog) {
+        let mut rich = if self.private().is_some() {
+            Rich::private(&self.body, gifs, emoji)
+        } else {
+            Rich::channel(&self.body, self.wire().map(|m| m.as_ref()), gifs, emoji)
+        };
         if let (Some(next), Some(old)) = (&mut rich, &self.rich) {
             next.revealed.clone_from(&old.revealed);
         }
@@ -636,7 +656,6 @@ impl Row {
             self.wipe_rich();
         }
         self.rich = rich;
-        true
     }
     /// Overwrites the row's words before it goes: a private message must not
     /// stay behind in freed memory.
@@ -645,6 +664,8 @@ impl Row {
         self.wipe_rich();
     }
     fn wipe_rich(&mut self) {
+        let cards = self.rich.iter_mut().flat_map(|r| &mut r.cards);
+        cards.for_each(embeds::Card::wipe);
         for block in self.rich.iter_mut().flat_map(|r| &mut r.blocks) {
             match block {
                 Block::Text(p) => {

@@ -59,6 +59,8 @@ pub(super) enum RowPart {
     Fetch(usize),
     /// A part of a sound's or a video's player.
     Clip(usize, ClipPart),
+    /// A part of the card of a message that is a GIF.
+    Card(usize),
     /// Whose it is, by the name, or by the face, where the keyboard has no
     /// second stop.
     Author(bool),
@@ -350,6 +352,7 @@ impl ChatScene {
             Control::Picture(i, n) => (i, RowPart::Picture(n)),
             Control::Fetch(i, n) => (i, RowPart::Fetch(n)),
             Control::Clip(i, n, part) => (i, RowPart::Clip(n, part)),
+            Control::Preview(i, k) => (i, RowPart::Card(k)),
             _ => return (false, false),
         };
         let p = &self.social;
@@ -362,7 +365,7 @@ impl ChatScene {
     }
     /// The control of a file that has the keyboard, or that the pointer is
     /// on.
-    pub(crate) fn private_spot(&self) -> Option<Control> {
+    pub(crate) fn private_control(&self) -> Option<Control> {
         let p = &self.social;
         let keyed = p.home.focus.as_ref().filter(|_| self.keyboard_led());
         let Button::Row(id, part) = keyed.or(p.hover.as_ref())? else {
@@ -493,6 +496,7 @@ impl ChatScene {
             if self.social.talk.laid.is_some() {
                 self.social.talk = Talk::default();
                 self.forget_sealed();
+                self.leave_gifs();
             }
             return;
         };
@@ -522,6 +526,7 @@ impl ChatScene {
         if !same {
             talk.older = Older::default();
             talk.left_at = None;
+            self.leave_gifs();
         }
         // What was opened goes with the conversation and with its keys.
         if !same || !facts.readable() {
@@ -634,13 +639,14 @@ impl ChatScene {
     /// words are its own.
     fn private_row(&self, id: PrivateId, message: Option<&Message>, words: bool) -> Row {
         let author = message.map(|m| &m.author);
+        let said = message.filter(|_| words).map_or("", |m| &m.content);
         let mut row = Row::channel(
             crate::Message {
                 raw: None,
                 id: "",
                 name: author.map_or("", |a| &a.display_name),
                 created_at: message.map_or("", |m| &m.created_at),
-                content: message.filter(|_| words).map_or("", |m| &m.content),
+                content: "",
                 edited: false,
                 own: author.is_some_and(|a| a.id == self.shell.me_id),
                 author_id: author.map_or("", |a| &a.id),
@@ -651,6 +657,8 @@ impl ChatScene {
             &self.gifs,
             &self.images.emoji,
         );
+        row.body = said.into();
+        row.rich = inline::Rich::private(said, &self.gifs, &self.images.emoji);
         if let Some(meta) = &mut row.remote {
             meta.private = Some(Box::new(Private {
                 id,
@@ -668,6 +676,17 @@ impl ChatScene {
         let Some(laid) = &talk.laid else { return };
         for (i, row) in talk.rows.iter_mut().enumerate() {
             if row.refresh_emoji(&self.gifs, emoji) {
+                (talk.timeline).set_height(i, row.height(laid.column, laid.style));
+            }
+        }
+    }
+    /// The GIFs' provider came or went, or was switched.
+    pub(crate) fn refresh_private_gifs(&mut self) {
+        let talk = &mut self.social.talk;
+        let Some(laid) = &talk.laid else { return };
+        for (i, row) in talk.rows.iter_mut().enumerate() {
+            if row.body.trim_start().starts_with("https://") {
+                row.parse_again(&self.gifs, &self.images.emoji);
                 (talk.timeline).set_height(i, row.height(laid.column, laid.style));
             }
         }
@@ -763,8 +782,8 @@ impl ChatScene {
                     let front = self.private_front();
                     front.and_then(|f| f.author(i)).map(|[_, name]| (name, 4))
                 }
-                // The card draws its button's, and the player its parts'.
-                RowPart::Fetch(_) | RowPart::Clip(..) | RowPart::Text => None,
+                // Cards and players draw those of their own parts.
+                RowPart::Fetch(_) | RowPart::Clip(..) | RowPart::Card(_) | RowPart::Text => None,
             };
             if let Some((r, radius)) = ring {
                 self.rail_ring(s, r, radius, 0, false);
@@ -870,6 +889,13 @@ impl ChatScene {
                     push(RowPart::Clip(n, part), self.clip_reach(part, r));
                 }
             }
+            for (c, r) in self.preview_rects(i) {
+                if let Control::Preview(_, k) = c
+                    && !self.preview_rests(c)
+                {
+                    push(RowPart::Card(k), r);
+                }
+            }
             for (n, r) in self.placed_files(i) {
                 use crate::chat_ops::parts::{Stands, is_picture};
                 let f = &private.files[n];
@@ -916,6 +942,10 @@ impl ChatScene {
                 let of = self.social.talk.rows[i].carried(n)?;
                 self.clip_press(&of, part);
             }
+            RowPart::Card(k) => {
+                let press = self.card_press(&self.social.talk.rows[i], self.material(i), k);
+                self.press_card(press, None);
+            }
             RowPart::Open(n) => return self.social.file_op(id, n, true),
             RowPart::Picture(n) => {
                 // The row has a smaller copy, and the file itself is opened
@@ -945,6 +975,7 @@ impl ChatScene {
             RowPart::Clip(n, part) => {
                 Some(self.clip_words(self.social.private_file(id, n)?, part).0)
             }
+            RowPart::Card(k) => self.preview_name(self.social.talk.place(id)?, k),
             RowPart::Open(_) => {
                 Some(tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen").into())
             }

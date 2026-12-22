@@ -144,7 +144,7 @@ impl ChatScene {
             return button.contains(x, y).then_some((button, &file.id));
         }
         let at = if self.social.open {
-            self.private_spot()
+            self.private_control()
         } else {
             let keyed = self.focus.focused.filter(|_| self.keyboard_led());
             keyed.or(self.focus.hovered)

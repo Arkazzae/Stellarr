@@ -367,8 +367,9 @@ impl ChatScene {
             return;
         }
         if let Some(page) = self.images.gallery.as_ref().and_then(|g| g.gif.as_ref()) {
+            // The GIF is of a message on screen, a channel's or a private one.
             if !self
-                .room()
+                .front()
                 .messages
                 .iter()
                 .any(|r| r.body.contains(page) && !r.body.contains("||"))

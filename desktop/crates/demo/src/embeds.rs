@@ -304,6 +304,14 @@ impl Card {
             layout: Cell::default(),
         })
     }
+    /// Overwrites the address of a GIF from a private message, see
+    /// [Row::wipe].
+    pub(super) fn wipe(&mut self) {
+        inline::erase(&mut self.url);
+        if let Kind::Gif(g) = &mut self.kind {
+            inline::erase(&mut g.id);
+        }
+    }
     /// The server's copy of the page's picture, by its path.
     pub(super) fn thumb(&self) -> Option<&str> {
         self.thumb.as_deref()
@@ -715,7 +723,7 @@ impl ChatScene {
     }
 
     /// Draws the cards of `row`, which is row `channel_index` of the channel
-    /// or one of the open thread's.
+    /// or conversation on screen, or one of the open thread's.
     pub(super) fn draw_previews(
         &self,
         s: &mut Surface,
@@ -726,7 +734,9 @@ impl ChatScene {
         if row.cards().is_empty() {
             return;
         }
+        let private = row.private().map(|p| p.id());
         let message = row.wire().map_or("", |m| m.id.as_str());
+        let message = private.map_or(message, |id| id.text());
         let targets = self.row_targets(row, area);
         let cards = row.card_rects(area, self.appearance.style);
         for (n, (card, l, r)) in cards.enumerate() {
@@ -747,15 +757,18 @@ impl ChatScene {
                     continue;
                 }
                 let key = channel_index.map(|i| Control::Preview(i, k));
-                let hot = match key {
-                    Some(_) => self.focus.hovered == key,
-                    None => self.pointed(false).is_some_and(|(x, y)| at.contains(x, y)),
+                let (hot, keyed) = match key {
+                    Some(c) => self.on_row(c),
+                    None => (
+                        self.pointed(false).is_some_and(|(x, y)| at.contains(x, y)),
+                        false,
+                    ),
                 };
                 if hot && shown.hot.is_none() {
                     shown.hot = Some(act);
                     shown.held = key.is_some() && self.focus.pressed == key;
                 }
-                if key.is_some() && self.focus.focused == key && self.keyboard_led() {
+                if keyed && self.keyboard_led() {
                     ring = Some((act, at));
                 }
             }

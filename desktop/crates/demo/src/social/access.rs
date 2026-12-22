@@ -155,6 +155,7 @@ impl ChatScene {
                     Some(f) => self.clip_words(f, *part).1,
                     None => continue,
                 },
+                Button::Row(_, talk::RowPart::Card(_)) => Role::Link,
                 _ => Role::Button,
             };
             // Typing goes to the field while nothing else holds the focus.

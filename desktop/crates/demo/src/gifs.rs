@@ -53,8 +53,22 @@ impl Browser {
             ..Default::default()
         }
     }
-    pub(super) fn asking(&self) -> bool {
-        self.pending.is_some()
+    /// One of an instance with GIPHY, which the account has off.
+    pub(super) fn held() -> Self {
+        Self {
+            provider: Some(Provider {
+                name: "GIPHY".into(),
+                template: None,
+                credit: "GIPHY".into(),
+                attribution: None,
+            }),
+            settled: true,
+            ..Default::default()
+        }
+    }
+    /// The GIF on its way.
+    pub(super) fn wanted(&self) -> Option<&str> {
+        self.pending.as_deref()
     }
 }
 /// A picture on show, an animated one at its present frame.
@@ -430,6 +444,15 @@ impl ChatScene {
             _ => {}
         }
     }
+    /// Lets go of a conversation's GIFs, and of the ones loaded by hand
+    /// wherever they were: the web forgets those with the page they were on.
+    pub(super) fn leave_gifs(&mut self) {
+        let by_hand = !self.gifs.by_hand.is_empty();
+        self.gifs.close();
+        if by_hand {
+            self.apply_gif_cards(self.active);
+        }
+    }
     /// Gives the GIFs on view the room they turned out to need.
     fn measure_gifs(&mut self) {
         let seen = &self.gifs.visible;
@@ -441,6 +464,18 @@ impl ChatScene {
             };
             (row.found(&card.url) != Some(shape)).then(|| (card.url.clone(), shape))
         };
+        if self.social.open {
+            let mut found = vec![];
+            if let Some((rows, timeline)) = self.social.talk_rows() {
+                for i in timeline.visible() {
+                    if let Some((url, shape)) = shape(&rows[i]) {
+                        found.push((i, url, shape));
+                    }
+                }
+            }
+            self.social.measured(found);
+            return;
+        }
         let thread: Vec<_> = self.panel.visible_thread_rows().filter_map(shape).collect();
         let room = &self.rooms[self.active];
         let found: Vec<_> = room
@@ -464,6 +499,7 @@ impl ChatScene {
     // parsed with the provider as part of the ordinary row merge.
     pub(super) fn apply_gif_cards(&mut self, index: usize) {
         self.refresh_thread_gifs(index);
+        self.refresh_private_gifs();
         let gifs = &self.gifs;
         let room = &mut self.rooms[index];
         for (i, row) in room.messages.iter_mut().enumerate() {
@@ -519,10 +555,15 @@ impl ChatScene {
         if self.gifs.hidden {
             return;
         }
-        let covered =
-            self.social.open || self.appearance.open || self.room_in_call() || self.no_text();
+        let private = self.social.open;
+        let away = if private {
+            self.social.talk_rows().is_none()
+        } else {
+            self.room_in_call() || self.no_text()
+        };
+        let covered = self.appearance.open || away;
         let under = self.tools.is_open() || self.shell.drawer || self.overlay();
-        if (covered || under || self.gallery_open()) && self.gifs.open() {
+        if (private || covered || under || self.gallery_open()) && self.gifs.open() {
             self.gifs.close_picker();
         }
         if covered {
@@ -556,11 +597,16 @@ impl ChatScene {
                 .collect::<Vec<_>>()
         } else {
             let room = &self.rooms[self.active];
-            room.timeline
-                .visible()
-                .filter(|_| show_room)
-                .map(|i| &room.messages[i])
-                .chain(self.panel.visible_thread_rows())
+            let shown = if private {
+                self.social.talk_rows()
+            } else {
+                show_room.then_some((room.messages.as_slice(), &room.timeline))
+            };
+            let thread = (!private).then(|| self.panel.visible_thread_rows());
+            shown
+                .into_iter()
+                .flat_map(|(rows, timeline)| &rows[timeline.visible()])
+                .chain(thread.into_iter().flatten())
                 .flat_map(|row| row.cards())
                 .filter_map(|card| card.loads())
                 .filter(|id| b.enabled || b.by_hand.contains(*id))
@@ -876,13 +922,7 @@ fn press_card_part(c: &mut ChatScene, k: usize) {
 fn a_held_gif_comes_by_hand_and_only_in_its_channel() {
     let page = "https://giphy.com/gifs/test-Xy1";
     let mut c = channel_with(page);
-    c.gifs.provider = Some(Provider {
-        name: "GIPHY".into(),
-        template: None,
-        credit: "GIPHY".into(),
-        attribution: None,
-    });
-    c.gifs.settled = true;
+    c.gifs = Browser::held();
     c.apply_gif_cards(0);
     c.tick_gifs(0);
     assert!(!c.gif_offered() && c.gifs.pending.is_none());

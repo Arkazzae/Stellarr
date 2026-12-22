@@ -46,6 +46,11 @@ fn open(messages: Vec<Message>, cursor: Option<&str>) -> ChatScene {
     let mut scene = chat();
     scene.open_social();
     scene.take_action();
+    scene.social_result(plain(messages, cursor));
+    scene
+}
+/// The server's answer with that conversation.
+fn plain(messages: Vec<Message>, cursor: Option<&str>) -> View {
     let mut list = state();
     list.conversations[0].encryption = Some(Encryption {
         state: "off".into(),
@@ -53,12 +58,7 @@ fn open(messages: Vec<Message>, cursor: Option<&str>) -> ChatScene {
         enabled_at: None,
         current_epoch_id: None,
     });
-    scene.social_result(View::Conversation(
-        list,
-        "dm".into(),
-        part(messages, cursor),
-    ));
-    scene
+    View::Conversation(list, "dm".into(), part(messages, cursor))
 }
 fn row<'a>(scene: &'a ChatScene, id: &str) -> &'a Row {
     &scene.private_front().unwrap().messages[row_of(scene, id)]
@@ -147,6 +147,46 @@ fn a_link_is_asked_about_and_opens_where_it_says() {
         Some(Action::OpenWeb("https://example.org/a".into()))
     );
     assert!(!scene.tools.is_open() && scene.social.open);
+}
+
+#[test]
+fn a_message_that_is_a_gif_asks_for_it_only_when_it_may() {
+    let page = "https://giphy.com/gifs/test-Xy1";
+    let words = [page.into(), format!("Zobacz {page}"), format!("||{page}||")];
+    let said = || -> Vec<_> {
+        let each = words.iter().enumerate();
+        each.map(|(i, words)| message(&i.to_string(), 10 * i, words))
+            .collect()
+    };
+    let mut scene = open(said(), None);
+    scene.gifs = crate::gifs::Browser::held();
+    scene.refresh_private_gifs();
+    let cards = |id| row(&scene, id).cards().len();
+    assert_eq!(["0", "1", "2"].map(cards), [1, 0, 0]);
+    // The account has GIPHY off: it hears of the message once this one GIF
+    // is asked for, and the card leads to its page meanwhile.
+    scene.tick_gifs(0);
+    assert_eq!(scene.gifs.wanted(), None);
+    let press = |scene: &mut ChatScene, part| {
+        let wanted = |b: &Button| matches!(b, Button::Row(_, at) if *at == part);
+        let mut buttons = scene.social_buttons().into_iter();
+        let (_, r, _) = buttons.find(|(b, ..)| wanted(b)).unwrap();
+        press_at(scene, (r.x + 3, r.y + 3));
+    };
+    press(&mut scene, RowPart::Card(1));
+    assert_eq!(scene.take_action(), Some(Action::OpenWeb(page.into())));
+    press(&mut scene, RowPart::Card(0));
+    scene.tick_gifs(16);
+    assert_eq!(scene.gifs.wanted(), Some("Xy1"));
+    // The next time it is as it was.
+    assert!(scene.leave_direct());
+    scene.settle_talk();
+    scene.open_social();
+    scene.take_action();
+    scene.social_result(plain(said(), None));
+    scene.tick_gifs(32);
+    assert_eq!(scene.gifs.wanted(), None);
+    assert_eq!(row(&scene, "0").cards()[0].loads(), None);
 }
 
 #[test]
@@ -473,13 +513,15 @@ fn an_encrypted_conversation_asks_nobody_for_what_it_holds() {
     // The picture and the video's still are asked for by what opens them
     // here, and no address.
     assert_eq!(wants.list(), ["sealed:photo", "sealed:frame"]);
-    assert!(!scene.gifs.asking());
+    // A message that is a GIF's page is that GIF, as on the web, and nothing
+    // else it says leads anywhere.
+    assert!(scene.gifs.wanted().is_none_or(|id| id == "star-1"));
     assert!(scene.take_action().is_none());
     let front = scene.private_front().unwrap();
-    for row in front.messages {
-        assert!(row.wire().is_none());
-        assert!(row.rich.as_ref().is_none_or(|r| r.cards.is_empty()));
-    }
+    assert!(front.messages.iter().all(|row| row.wire().is_none()));
+    let cards: Vec<_> = front.messages.iter().flat_map(Row::cards).collect();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].loads(), Some("star-1"));
     let shut = row(&scene, "5");
     assert!(shut.notice().is_some() && shut.body.is_empty() && shut.files().is_empty());
     // The picture stands as a card, by its name, until it is opened here.
