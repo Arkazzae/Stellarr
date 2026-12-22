@@ -5,7 +5,7 @@
 use super::*;
 use crate::accessibility::Snapshot;
 use crate::chat_ops::card::{
-    BIG, Card, Entry, Mark, Now, Pen, Piece, Row, Said, Stir, Stop, end, foot, type_in,
+    BIG, Card, Entry, Fit, Mark, Now, Pen, Piece, Row, Said, Stir, Stop, end, foot, type_in,
 };
 use crate::controls::{Look, Place, Well};
 use crate::dialog::{CREATE, Entrance, SHORT, show};
@@ -19,80 +19,6 @@ mod invite;
 mod place;
 #[cfg(test)]
 mod tests;
-
-/// A dialog's place in the window, before its height is known.
-struct Fit {
-    /// Under 768 px it fills the window, with no edge of its own.
-    full: bool,
-    window: Rect,
-    wide: u32,
-    /// What it leaves of the window's width and height.
-    spare: u32,
-}
-impl Fit {
-    /// `.act-modal .am-card`, `most` wide.
-    fn of(chat: &ChatScene, most: u32) -> Self {
-        Self::within(chat, most, 64)
-    }
-    fn within(chat: &ChatScene, most: u32, spare: u32) -> Self {
-        let window = Rect::new(0, 0, chat.geometry.w, chat.geometry.h);
-        let full = window.width < 768;
-        let wide = if full {
-            window.width
-        } else {
-            most.min(window.width - spare)
-        };
-        Self {
-            full,
-            window,
-            wide,
-            spare,
-        }
-    }
-    /// The tallest it may be.
-    fn most(&self) -> u32 {
-        if self.full {
-            self.window.height
-        } else {
-            self.window.height.saturating_sub(self.spare)
-        }
-    }
-    /// The card, `tall` high, in the middle of the window.
-    fn card(&self, tall: u32) -> Rect {
-        let tall = if self.full {
-            self.window.height
-        } else {
-            tall.min(self.most())
-        };
-        let over = |a: u32, b: u32| (a.saturating_sub(b) as i32 + 1) / 2;
-        Rect::new(
-            over(self.window.width, self.wide),
-            self.window.y + over(self.window.height, tall),
-            self.wide,
-            tall,
-        )
-    }
-    /// The width of the card's own edge.
-    fn edge(&self) -> i32 {
-        i32::from(!self.full)
-    }
-    fn finish(&self, at: Rect, pen: Pen<Hit>, title: &str, detail: &str) -> Card<Hit> {
-        Card {
-            at,
-            full: self.full,
-            radius: 16,
-            ground: ROOM,
-            line: LINE,
-            pieces: pen.pieces,
-            stops: pen.stops,
-            view: Rect::default(),
-            wheel: Rect::default(),
-            max: 0,
-            title: title.into(),
-            detail: detail.into(),
-        }
-    }
-}
 
 /// `.dlg-who`: a name over a quieter line, each cut to end by `end`, in the
 /// middle of `row`.
@@ -162,9 +88,7 @@ impl ChatScene {
         }
         Some(card)
     }
-    /// The head of a short dialog on the card `at`: the cross in its corner,
-    /// the title and the sentence under it, centred over a list to pick from.
-    /// The pen it returns stands under them.
+    /// The head of a short dialog, whose cross closes the sheet.
     fn short_head(
         &self,
         fit: &Fit,
@@ -173,45 +97,13 @@ impl ChatScene {
         detail: &str,
         centred: bool,
     ) -> Pen<Hit> {
-        let edge = fit.edge();
-        let wide = fit.window.width > fit.window.height;
-        let (size, inset, top, left, right) = match (fit.full, centred) {
-            (true, true) => (44, 8, if wide { 12 } else { 18 }, 56, 56),
-            (true, false) => (44, 8, if wide { 12 } else { 18 }, 16, 64),
-            (false, true) => (36, 14, 24, 64, 64),
-            (false, false) => (36, 14, 24, 24, 64),
-        };
-        let inner = at.width - 2 * edge as u32;
-        let mut p = Pen::new(at.x + edge + left, at.y + edge + top, inner);
-        p.w = inner.saturating_sub((left + right) as u32);
-        let cross = Rect::new(
-            at.x + at.width as i32 - edge - inset - size,
-            at.y + edge + inset,
-            size as u32,
-            size as u32,
-        );
-        let locked = self.dialog_locked();
-        p.stop(
-            cross,
-            Hit::Close,
-            locked,
-            Said::button(web!("common.close")),
-        );
-        p.pieces.push(Piece::Cross(cross, Hit::Close, locked));
-        let head = if centred && !fit.full { 24 } else { 20 };
-        let small = if fit.full { 13 } else { 14 };
-        let (face, words) = (Face::new(head, 700), Face::regular(small));
-        if centred {
-            p.middle(title, face, head * 125, INK, p.w);
-            p.skip(6);
-            // `42ch`.
-            p.middle(detail, words, small * 145, BODY, words.width("0") * 42);
-        } else {
-            p.para(title, face, head * 125, INK);
-            p.skip(6);
-            p.para(detail, words, small * 145, BODY);
-        }
-        p
+        fit.head(
+            at,
+            title,
+            detail,
+            centred,
+            (Hit::Close, self.dialog_locked()),
+        )
     }
     /// `.dlg-search`, for the query.
     fn search_well(&self, p: &mut Pen<Hit>, full: bool, name: &str, hint: &str, off: bool) {

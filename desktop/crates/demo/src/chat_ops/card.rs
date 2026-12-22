@@ -797,6 +797,130 @@ impl<H: Clone + PartialEq> Pen<H> {
     }
 }
 
+/// A dialog's place in the window, before its height is known.
+pub(crate) struct Fit {
+    /// Under 768 px it fills the window, with no edge of its own.
+    pub full: bool,
+    pub window: Rect,
+    pub wide: u32,
+    /// What it leaves of the window's width and height.
+    pub spare: u32,
+}
+impl Fit {
+    /// `.act-modal .am-card`, `most` wide.
+    pub fn of(chat: &ChatScene, most: u32) -> Self {
+        Self::within(chat, most, 64)
+    }
+    pub fn within(chat: &ChatScene, most: u32, spare: u32) -> Self {
+        let window = Rect::new(0, 0, chat.geometry.w, chat.geometry.h);
+        let full = window.width < 768;
+        let wide = if full {
+            window.width
+        } else {
+            most.min(window.width - spare)
+        };
+        Self {
+            full,
+            window,
+            wide,
+            spare,
+        }
+    }
+    /// The tallest it may be.
+    pub fn most(&self) -> u32 {
+        if self.full {
+            self.window.height
+        } else {
+            self.window.height.saturating_sub(self.spare)
+        }
+    }
+    /// The card, `tall` high, in the middle of the window.
+    pub fn card(&self, tall: u32) -> Rect {
+        let tall = if self.full {
+            self.window.height
+        } else {
+            tall.min(self.most())
+        };
+        let over = |a: u32, b: u32| (a.saturating_sub(b) as i32 + 1) / 2;
+        Rect::new(
+            over(self.window.width, self.wide),
+            self.window.y + over(self.window.height, tall),
+            self.wide,
+            tall,
+        )
+    }
+    /// The width of the card's own edge.
+    pub fn edge(&self) -> i32 {
+        i32::from(!self.full)
+    }
+    pub fn finish<H>(&self, at: Rect, pen: Pen<H>, title: &str, detail: &str) -> Card<H> {
+        Card {
+            at,
+            full: self.full,
+            radius: 16,
+            ground: ROOM,
+            line: LINE,
+            pieces: pen.pieces,
+            stops: pen.stops,
+            view: Rect::default(),
+            wheel: Rect::default(),
+            max: 0,
+            title: title.into(),
+            detail: detail.into(),
+        }
+    }
+    /// The head of a short dialog on the card `at`: the cross in its corner,
+    /// the title and the sentence under it, centred over a list to pick from.
+    /// The pen it returns stands under them.
+    pub fn head<H: Clone + PartialEq>(
+        &self,
+        at: Rect,
+        title: &str,
+        detail: &str,
+        centred: bool,
+        (close, locked): (H, bool),
+    ) -> Pen<H> {
+        let edge = self.edge();
+        let wide = self.window.width > self.window.height;
+        let (size, inset, top, left, right) = match (self.full, centred) {
+            (true, true) => (44, 8, if wide { 12 } else { 18 }, 56, 56),
+            (true, false) => (44, 8, if wide { 12 } else { 18 }, 16, 64),
+            (false, true) => (36, 14, 24, 64, 64),
+            (false, false) => (36, 14, 24, 24, 64),
+        };
+        let inner = at.width - 2 * edge as u32;
+        let mut p = Pen::new(at.x + edge + left, at.y + edge + top, inner);
+        p.w = inner.saturating_sub((left + right) as u32);
+        let cross = Rect::new(
+            at.x + at.width as i32 - edge - inset - size,
+            at.y + edge + inset,
+            size as u32,
+            size as u32,
+        );
+        p.stop(
+            cross,
+            close.clone(),
+            locked,
+            Said::button(web!("common.close")),
+        );
+        p.pieces.push(Piece::Cross(cross, close, locked));
+        let head = if centred && !self.full { 24 } else { 20 };
+        let small = if self.full { 13 } else { 14 };
+        let (face, words) = (Face::new(head, 700), Face::regular(small));
+        if centred {
+            p.middle(title, face, head * 125, INK, p.w);
+            p.skip(6);
+            // `42ch`.
+            p.middle(detail, words, small * 145, BODY, words.width("0") * 42);
+        } else {
+            p.para(title, face, head * 125, INK);
+            p.skip(6);
+            p.para(detail, words, small * 145, BODY);
+        }
+        p
+    }
+}
+
 /// The pointer and the keyboard over an open card.
 pub(crate) struct Now<'a, H> {
     pub pointer: Option<(i32, i32)>,
@@ -1104,13 +1228,24 @@ impl ChatScene {
         let y = tile.face.line(r.y, r.height);
         tile.face.draw(s, x, y, &letters, tile.ink);
     }
-    /// A card's dialog and its stops, for a screen reader. Names and values
-    /// someone typed are read only when they read as names.
+    /// The card of a dialog around servers, for a screen reader.
     pub(crate) fn read_card<H: Clone + PartialEq>(
         &self,
         tree: &mut Snapshot,
         card: &Card<H>,
         focus: Option<&H>,
+    ) {
+        self.read_card_as(tree, card, focus, Target::ServerSheet, Target::SheetStop)
+    }
+    /// A card's dialog, `whole`, and its stops, for a screen reader. Names
+    /// and values someone typed are read only when they read as names.
+    pub(crate) fn read_card_as<H: Clone + PartialEq>(
+        &self,
+        tree: &mut Snapshot,
+        card: &Card<H>,
+        focus: Option<&H>,
+        whole: Target,
+        at: fn(usize) -> Target,
     ) {
         let mut dialog = Node::new(Role::Dialog);
         dialog.set_modal();
@@ -1118,17 +1253,11 @@ impl ChatScene {
         if !card.detail.is_empty() {
             dialog.set_description(card.detail.clone());
         }
-        tree.plain(Target::ServerSheet, card.at, dialog);
+        tree.plain(whole, card.at, dialog);
         for (k, stop) in card.stops.iter().enumerate() {
             let role = stop.said.role;
             let focused = focus == Some(&stop.hit);
-            let node = tree.control(
-                Target::SheetStop(k),
-                stop.at,
-                role,
-                &stop.said.name,
-                focused,
-            );
+            let node = tree.control(at(k), stop.at, role, &stop.said.name, focused);
             if stop.off {
                 node.set_disabled();
             }
