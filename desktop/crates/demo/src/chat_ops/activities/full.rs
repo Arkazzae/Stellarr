@@ -7,6 +7,7 @@ use super::window::Target;
 use super::*;
 use crate::shell::fade;
 use stellarr_ui::motion::{Calm, FAST, Pose, SLOW, Timing};
+use stellarr_ui::paint::Backdrop;
 
 /// `.act-dock`: its height with its border, how far it stands over the bottom
 /// edge, and the strip of the edge that brings it up (`.act-wake`).
@@ -27,6 +28,11 @@ pub(super) const STAYS: u64 = u64::MAX;
 /// still where the system asks for less motion.
 const SLIDE: Timing = SLOW.calm(Calm::None);
 const LIFT: Timing = FAST.calm(Calm::None);
+/// `.act-dock`'s `backdrop-filter`, behind its own colour.
+const GLASS: Backdrop = Backdrop {
+    blur: 14.,
+    saturate: 1.2,
+};
 
 impl Session {
     /// The pointer is on the dock or at its edge, its settings are open, or
@@ -143,6 +149,7 @@ impl ChatScene {
             let away = (DOCK + 24) as f32 * (1. - up);
             s.group(Pose::faded(up).moved(0., away), r, |s| {
                 s.shadow(r, 18, 14, 40, Color::rgba(0, 0, 0, 128));
+                s.backdrop(r, 18, GLASS);
                 s.rounded(r, 18, fade(tones.surface_pop, 224));
                 s.border(r, 18, 1, line);
                 for pair in buttons.windows(2) {
