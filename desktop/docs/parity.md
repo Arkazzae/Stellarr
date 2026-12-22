@@ -141,7 +141,7 @@ As on the web, private messages have no reactions, replies, edits or link cards.
 
 Known differences:
 
-- The web draws a hover toolbar over private messages whose buttons do nothing. The app leaves it out, and the dots on a phone with it.
+- The web draws a hover toolbar over private messages whose buttons do nothing, and lists the same actions under the dots on a phone. The app leaves the toolbar out, and its dots offer saving a file and copying.
 - **Kopiuj identyfikator** is in the message menu with **Tryb dewelopera** on, where the web leaves it out.
 - The device remembers which conversations were encrypted on it, and none of them takes plain text until its switch-off is accepted here once, also after a restart.
 - While your own call is still plain, the lock beside the name stays away, where the web's follows the conversation's switch.
