@@ -122,11 +122,11 @@ impl ChatScene {
         let Some(v) = self.voice.as_ref().filter(|_| self.shell.share_warning) else {
             return false;
         };
-        let [chats, sound @ ..] = media::share_risks(v);
+        let risks = media::share_risks(v);
         let mut card = Node::new(Role::Dialog);
         card.set_modal();
         card.set_label(v.share_warning());
-        card.set_description(chats);
+        card.set_description(risks[0]);
         let on = self.shell.media_focus;
         let buttons = self.media_buttons();
         let held = buttons.iter().any(|(c, ..)| on == Some(*c));
@@ -137,8 +137,8 @@ impl ChatScene {
             let name = name.trim_end_matches([' ', '›']);
             tree.control(Target::Shell(c), r, Role::Button, name, on == Some(c));
         }
-        let told = format!("{}. {}", v.share_label(), sound.join(" "));
-        tree.live(Line::Share, told.trim_end(), Live::Polite);
+        let told = format!("{}. {}", v.share_label(), risks[1..].join(" "));
+        tree.live(Line::Share, &told, Live::Polite);
         true
     }
     /// A reader moved the focus to an answer of the question.

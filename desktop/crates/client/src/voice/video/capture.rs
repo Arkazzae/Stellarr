@@ -462,6 +462,9 @@ enum Input {
     /// A screen or window chosen in the desktop portal.
     #[cfg(target_os = "linux")]
     Portal,
+    /// A screen or window the system hands over itself.
+    #[cfg(target_os = "macos")]
+    Shown(Screen),
     /// Pictures a test hands over as a system would.
     #[cfg(test)]
     Handed(Arc<feed::Feed>),
@@ -497,6 +500,10 @@ impl Input {
             return Ok(Self::Portal);
             #[cfg(not(target_os = "linux"))]
             return Err(ERROR);
+        }
+        #[cfg(target_os = "macos")]
+        if source == Source::Screen {
+            return Ok(Self::Shown(routes.screen.clone()));
         }
         let selected = routes.selected[2]
             .clone()
@@ -782,6 +789,10 @@ impl Opener {
             Input::Portal => {
                 let (stdout, width, height) = portal::open(self.permit.clone(), p)?;
                 Ok(Frames::raw(stdout, width, height, p))
+            }
+            #[cfg(target_os = "macos")]
+            Input::Shown(screen) => {
+                mac::screen::open(screen, p, &self.permit).map(|fed| Frames::fed(fed, p))
             }
             #[cfg(test)]
             Input::Handed(feed) => {

@@ -229,9 +229,20 @@ fn run(permit: &Permit, samples: Queue, _failed: Flag) -> ResultWire<()> {
     Ok(())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
-fn run(_: &Permit, _: Queue, _: Flag) -> ResultWire<()> {
-    Err(DEVICE)
+/// ScreenCaptureKit leaves out what this app plays itself, the call with it.
+#[cfg(target_os = "macos")]
+fn run(permit: &Arc<Permit>, samples: Queue, _failed: Flag) -> ResultWire<()> {
+    let _heard = crate::voice::video::mac::screen::listen(permit, move |pairs| {
+        let mut q = samples.lock().unwrap();
+        q.extend(pairs);
+        let late = q.len().saturating_sub(N * 5);
+        q.drain(..late);
+    })
+    .map_err(|_| DEVICE)?;
+    while !permit.revoked() {
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

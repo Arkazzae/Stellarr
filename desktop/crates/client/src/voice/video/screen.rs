@@ -9,7 +9,18 @@ pub(super) fn wayland() -> bool {
 pub(in crate::voice) enum Screen {
     Desktop,
     Portal,
-    #[cfg(any(windows, test))]
+    /// One of the Mac's displays, by the name the system gives it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Display {
+        id: u32,
+        name: String,
+    },
+    /// The Mac keeps the screen from the app until the person allows it in
+    /// its settings; the question before a share leads there.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Kept,
+    /// On macOS `hwnd` is the window's number.
+    #[cfg(any(windows, target_os = "macos", test))]
     Window {
         hwnd: usize,
         pid: u32,
@@ -50,7 +61,7 @@ impl Screen {
     pub(super) fn gdi_input(&self) -> ResultWire<String> {
         match self {
             Self::Desktop => Ok("desktop".into()),
-            #[cfg(any(windows, test))]
+            #[cfg(any(windows, target_os = "macos", test))]
             Self::Window { hwnd, .. } if *hwnd != 0 && self.valid() => Ok(format!("hwnd={hwnd}")),
             _ => Err(ERROR),
         }
@@ -59,7 +70,8 @@ impl Screen {
         match self {
             Self::Desktop => crate::tr!("Cały pulpit", "Entire desktop", "Gesamter Desktop"),
             Self::Portal => crate::tr!("Wybór systemowy", "System picker", "Systemauswahl"),
-            #[cfg(any(windows, test))]
+            Self::Display { .. } | Self::Kept => crate::tr!("Ekran", "Screen", "Bildschirm"),
+            #[cfg(any(windows, target_os = "macos", test))]
             Self::Window { .. } => crate::tr!("Okno", "Window", "Fenster"),
         }
     }
@@ -75,6 +87,13 @@ impl Controller {
         if self.tx.is_closed() {
             self.screens.extend([Screen::Desktop, Screen::Portal]);
         } else {
+            #[cfg(target_os = "macos")]
+            if mac::screen::allowed() {
+                mac::screen::list(&mut self.screens);
+            } else {
+                self.screens.push(Screen::Kept);
+            }
+            #[cfg(not(target_os = "macos"))]
             self.screens.push(Screen::default());
             if cfg!(target_os = "linux") && self.screens[0].desktop() {
                 self.screens.push(Screen::Portal);
@@ -106,9 +125,11 @@ impl Controller {
     pub fn can_share_audio(&self) -> bool {
         !self.sharing()
             && !self.screens.is_empty()
-            && (self.routes.screen.desktop() || self.routes.screen.portal())
+            && (self.routes.screen.desktop()
+                || self.routes.screen.portal()
+                || matches!(self.routes.screen, Screen::Display { .. }))
             && (self.tx.is_closed()
-                || cfg!(windows)
+                || cfg!(any(windows, target_os = "macos"))
                 || (cfg!(target_os = "linux")
                     && env::current_exe()
                         .is_ok_and(|p| p.with_file_name("stellarr-monitor").is_file())))
@@ -124,6 +145,19 @@ impl Controller {
                 .sharing
                 .as_ref()
                 .is_some_and(|permit| permit.system && !permit.revoked())
+    }
+    /// Whether the system keeps the screen from the app, so that all the
+    /// question before a share can do is lead to its settings.
+    pub fn share_kept(&self) -> bool {
+        self.routes.screen == Screen::Kept
+    }
+    /// Opens the system's settings where the person lets the app record the
+    /// screen.
+    pub fn open_share_settings(&self) {
+        #[cfg(target_os = "macos")]
+        if !self.tx.is_closed() {
+            mac::screen::open_settings();
+        }
     }
     pub fn share_kind(&self) -> &'static str {
         self.routes.screen.kind()
@@ -143,7 +177,15 @@ impl Controller {
                 "Choose screen or window",
                 "Bildschirm oder Fenster wählen"
             ),
-            #[cfg(any(windows, test))]
+            Screen::Display { .. } => {
+                crate::tr!("Udostępnić ekran?", "Share screen?", "Bildschirm teilen?")
+            }
+            Screen::Kept => crate::tr!(
+                "Zezwól na nagrywanie ekranu",
+                "Allow screen recording",
+                "Bildschirmaufnahme erlauben"
+            ),
+            #[cfg(any(windows, target_os = "macos", test))]
             Screen::Window { .. } => {
                 crate::tr!("Udostępnić okno?", "Share window?", "Fenster teilen?")
             }
@@ -160,9 +202,29 @@ impl Controller {
                 "Im Systemdialog auswählen"
             )
             .into(),
-            #[cfg(any(windows, test))]
+            Screen::Display { name, .. } => name.clone(),
+            Screen::Kept => crate::tr!(
+                "Prywatność i ochrona w ustawieniach Maca",
+                "Privacy & Security in the Mac's settings",
+                "Datenschutz & Sicherheit in den Mac-Einstellungen"
+            )
+            .into(),
+            // The Mac's names say the app too.
+            #[cfg(any(windows, target_os = "macos", test))]
+            Screen::Window { title, .. } if cfg!(target_os = "macos") => title.clone(),
+            #[cfg(any(windows, target_os = "macos", test))]
             Screen::Window { hwnd, title, .. } => format!("#{hwnd:x} · {title}"),
         }
+    }
+}
+
+#[cfg(feature = "fixtures")]
+impl Controller {
+    /// The question before a share as on a Mac that keeps the screen from
+    /// the app.
+    pub fn fixture_share_kept(&mut self) {
+        self.screens = vec![Screen::Kept];
+        self.routes.screen = Screen::Kept;
     }
 }
 

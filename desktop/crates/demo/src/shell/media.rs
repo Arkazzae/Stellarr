@@ -159,7 +159,13 @@ impl ChatScene {
                     && !v.sharing()
                     && !self.social.private_fields() =>
             {
-                v.capture(Some(Source::Screen));
+                if v.share_kept() {
+                    v.open_share_settings();
+                    v.cancel_share();
+                    self.shell.media_focus = on.map(|_| Share);
+                } else {
+                    v.capture(Some(Source::Screen));
+                }
                 self.shell.share_warning = false;
             }
             Camera => v.toggle_camera(),
@@ -222,7 +228,12 @@ impl ChatScene {
         };
         if self.shell.share_warning {
             add(Media, web!("friends.cancel"), 0, false);
-            add(ConfirmShare, tr!("Udostępnij", "Share", "Teilen"), 0, true);
+            let go = if v.share_kept() {
+                tr!("Otwórz ustawienia", "Open settings", "Einstellungen öffnen")
+            } else {
+                tr!("Udostępnij", "Share", "Teilen")
+            };
+            add(ConfirmShare, go, 0, true);
             if v.can_share_audio() {
                 add(
                     ShareAudio,
@@ -290,15 +301,41 @@ impl ChatScene {
     }
 }
 
-/// What the question before a share warns of, on three lines at most.
-pub(super) fn share_risks(v: &stellarr_client::voice::Controller) -> [&'static str; 3] {
-    if v.sharing_audio() {
-        [
+/// What the question before a share warns of, on three lines at most, or
+/// how to let the app record the screen, on four.
+pub(super) fn share_risks(v: &stellarr_client::voice::Controller) -> Vec<&'static str> {
+    if v.share_kept() {
+        return vec![
             tr!(
-                "Uwaga na prywatne czaty i alerty.",
-                "Check private chats and alerts.",
-                "Achte auf private Chats und Hinweise."
+                "Włącz Stellarr na liście, którą otworzy przycisk.",
+                "Turn on Stellarr in the list the button opens.",
+                "Schalte Stellarr in der Liste ein, die der Knopf öffnet."
             ),
+            tr!(
+                "Potem zakończ Stellarr i otwórz go ponownie.",
+                "Then quit Stellarr and open it again.",
+                "Beende Stellarr danach und öffne es erneut."
+            ),
+            tr!(
+                "Jest już włączony, na przykład po aktualizacji?",
+                "Is it on already, as after an update?",
+                "Ist es schon eingeschaltet, etwa nach einem Update?"
+            ),
+            tr!(
+                "Usuń go z listy i dodaj jeszcze raz.",
+                "Remove it from the list and add it again.",
+                "Entferne es aus der Liste und füge es wieder hinzu."
+            ),
+        ];
+    }
+    let mut lines = vec![tr!(
+        "Uwaga na prywatne czaty i alerty.",
+        "Check private chats and alerts.",
+        "Achte auf private Chats und Hinweise."
+    )];
+    // Only the Mac's own capture leaves out what this app plays.
+    lines.extend(match (v.sharing_audio(), cfg!(target_os = "macos")) {
+        (true, false) => vec![
             tr!(
                 "Słychać domyślne wyjście systemu,",
                 "Shares default system output,",
@@ -309,22 +346,26 @@ pub(super) fn share_risks(v: &stellarr_client::voice::Controller) -> [&'static s
                 "including other apps and this call.",
                 "auch andere Apps und diesen Anruf."
             ),
-        ]
-    } else {
-        [
+        ],
+        (true, true) => vec![
             tr!(
-                "Uwaga na prywatne czaty i alerty.",
-                "Check private chats and alerts.",
-                "Achte auf private Chats und Hinweise."
+                "Słychać dźwięk systemu, także inne aplikacje,",
+                "Shares system sound, including other apps,",
+                "Teilt den Systemton, auch andere Apps,"
             ),
             tr!(
-                "Dźwięk systemu pozostanie wyłączony.",
-                "System audio stays off.",
-                "Systemton bleibt aus."
+                "ale nie Stellarr ani tę rozmowę.",
+                "but not Stellarr or this call.",
+                "aber weder Stellarr noch diesen Anruf."
             ),
-            "",
-        ]
-    }
+        ],
+        (false, _) => vec![tr!(
+            "Dźwięk systemu pozostanie wyłączony.",
+            "System audio stays off.",
+            "Systemton bleibt aus."
+        )],
+    });
+    lines
 }
 
 #[cfg(test)]
@@ -447,6 +488,36 @@ mod tests {
         let voice = scene.voice.as_ref().unwrap();
         assert!(voice.current.is_none() && voice.source().is_none() && voice.sources.is_empty());
         assert!(!scene.shell.media_open);
+    }
+    #[test]
+    fn voice_share_kept_by_the_system_leads_to_its_settings() {
+        for (w, h) in [(320, 300), (1100, 680)] {
+            let mut scene = call(w, h);
+            enter(&mut scene, Share);
+            scene.voice.as_mut().unwrap().fixture_share_kept();
+            let card = scene.media_rect();
+            let end = card.x + card.width as i32;
+            let buttons = scene.media_buttons();
+            assert_eq!(
+                buttons.iter().map(|b| (b.0, b.2)).collect::<Vec<_>>(),
+                [(Media, "Anuluj"), (ConfirmShare, "Otwórz ustawienia")]
+            );
+            // The steps end above the buttons.
+            let steps = share_risks(scene.voice.as_ref().unwrap());
+            assert_eq!(steps.len(), 4);
+            assert!(card.y + 68 + steps.len() as i32 * 21 <= buttons[0].1.y);
+            if w == 1100 {
+                let fits = |t: &&str| card.x + 12 + (width(t, 13) as i32) < end - 12;
+                assert!(steps.iter().all(fits));
+            }
+            enter(&mut scene, ConfirmShare);
+            let v = scene.voice.as_ref().unwrap();
+            assert!(v.source().is_none() && !v.sharing() && v.share_choices() == 0);
+            assert!(!scene.shell.share_warning);
+            // Asked again, the question starts anew.
+            enter(&mut scene, Share);
+            assert!(!scene.voice.as_ref().unwrap().share_kept());
+        }
     }
     #[test]
     #[ignore = "records CPU command costs of a connected call outside the stage"]

@@ -77,7 +77,7 @@ pub(super) struct Routes {
 impl Controller {
     pub fn can_share_screen(&self) -> bool {
         // Detached fixtures exercise the UI without opening hardware.
-        self.tx.is_closed() || cfg!(any(windows, target_os = "linux"))
+        self.tx.is_closed() || cfg!(any(windows, target_os = "linux", target_os = "macos"))
     }
     /// The devices listed last, by name.
     pub fn devices(&self, kind: DeviceKind) -> &[String] {
