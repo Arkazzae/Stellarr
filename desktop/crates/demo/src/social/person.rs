@@ -67,7 +67,8 @@ impl ChatScene {
         if row.detail.is_empty() {
             return least;
         }
-        (8 + LINE_13 + 2 + detail_height(&detail_lines(row, w)) + 8).max(least)
+        let name = LINE_13 * name_lines(row, w).len() as i32;
+        (8 + name + 2 + detail_height(&detail_lines(row, w)) + 8).max(least)
     }
     fn person_sheet(&self, u: &User) -> Sheet {
         let w = self.person_span().1;
@@ -323,14 +324,14 @@ impl ChatScene {
             );
         } else {
             icon(s, glyph, r.x + 8, r.y + 9, 16, mark);
-            let end = end - row.switch.map_or(0, |_| SWITCH.0 as i32 + 8);
-            let face = Face::new(13, 500);
-            let room = (end - left).max(0) as u32;
-            let name = crate::shell::ellipsize_face(row.label, face, room);
-            let y = r.y + 8 + centred(13, LINE_13 as u32);
-            view::label_face(s, left, y, end, &name, face, ink);
+            let mut top = r.y + 8;
+            for line in name_lines(row, r.width as i32) {
+                let y = top + centred(13, LINE_13 as u32);
+                NAME.draw(s, left, y, line, ink);
+                top += LINE_13;
+            }
             let tone = self.said(row.tone);
-            let top = r.y + 8 + LINE_13 + 2;
+            top += 2;
             for (i, line) in detail_lines(row, r.width as i32).iter().enumerate() {
                 let y = top + detail_offset(i) + centred_in(12, 1680, 17);
                 draw(s, left, y, line, 12, tone);
@@ -358,10 +359,19 @@ fn switch_track(row: Rect) -> Rect {
     let right = row.x + row.width as i32 - 8;
     Rect::new(right - SWITCH.0 as i32, row.y + 10, SWITCH.0, SWITCH.1)
 }
+/// The name of a row with a second line, which wraps too.
+const NAME: Face = Face::new(13, 500);
+fn name_lines(row: &room::Row, w: i32) -> Vec<&'static str> {
+    NAME.wrap(row.label, row_text(row, w)).collect()
+}
+/// The room for text in a row `w` wide.
+fn row_text(row: &room::Row, w: i32) -> u32 {
+    let taken = 40 + row.switch.map_or(0, |_| SWITCH.0 as i32 + 8);
+    (w - taken).max(40) as u32
+}
 /// The second line of a row `w` wide: 12 px at 1.4.
 fn detail_lines(row: &room::Row, w: i32) -> Vec<String> {
-    let taken = 40 + row.switch.map_or(0, |_| SWITCH.0 as i32 + 8);
-    wrap(&row.detail, 12, (w - taken).max(40) as u32)
+    wrap(&row.detail, 12, row_text(row, w))
         .map(str::to_owned)
         .collect()
 }
