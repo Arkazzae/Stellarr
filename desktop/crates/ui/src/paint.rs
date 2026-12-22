@@ -7,6 +7,7 @@
 use std::ops::Range;
 mod backdrop;
 mod cast;
+mod fitted;
 mod kept;
 mod layer;
 mod print;

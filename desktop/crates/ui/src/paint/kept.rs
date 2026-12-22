@@ -72,8 +72,9 @@ impl std::fmt::Debug for Picture<'_> {
     }
 }
 
-/// The part of a picture kept: all of it, or the crop a cover drew.
-type Key = (u64, [u32; 4]);
+/// The part of a picture kept: all of it, or the crop a cover drew. Then the
+/// width, height and corners it was scaled to, 0 where it was not.
+type Key = (u64, [u32; 4], [u32; 3]);
 
 struct Entry {
     version: u64,
@@ -191,9 +192,45 @@ impl Kept {
     /// unless it already is, at this version. None when the space is full.
     pub(super) fn place(&mut self, picture: &Picture, part: Rect) -> Option<Rect> {
         let crop = [part.x as u32, part.y as u32, part.width, part.height];
-        let size = part.width as usize * part.height as usize;
-        let start = match self.entries.get_mut(&(picture.id, crop)) {
-            Some(entry) if entry.version == picture.version => {
+        let key = (picture.id, crop, [0; 3]);
+        self.hold(key, picture.version, (part.width, part.height), |to| {
+            let (x, y) = (part.x as usize, part.y as usize);
+            let (width, row) = (picture.width as usize, 4 * part.width as usize);
+            for (line, to) in to.chunks_exact_mut(row).enumerate() {
+                let from = 4 * ((y + line) * width + x);
+                to.copy_from_slice(&picture.rgba[from..from + row]);
+            }
+        })
+    }
+
+    /// [Kept::place] for `part` scaled to `size` with corners of `radius`:
+    /// scaled when it is first drawn so, not again while it stays.
+    pub(super) fn place_scaled(
+        &mut self,
+        picture: &Picture,
+        part: Rect,
+        size: (u32, u32),
+        radius: u32,
+    ) -> Option<Rect> {
+        let crop = [part.x as u32, part.y as u32, part.width, part.height];
+        let key = (picture.id, crop, [size.0, size.1, radius]);
+        self.hold(key, picture.version, size, |to| {
+            to.copy_from_slice(&super::fitted::scaled(picture, part, size, radius))
+        })
+    }
+
+    /// Where what `key` names lies, `width` by `height` px; `fill` writes it
+    /// unless it is there already, at this version.
+    fn hold(
+        &mut self,
+        key: Key,
+        version: u64,
+        (width, height): (u32, u32),
+        fill: impl FnOnce(&mut [u8]),
+    ) -> Option<Rect> {
+        let size = width as usize * height as usize;
+        let start = match self.entries.get_mut(&key) {
+            Some(entry) if entry.version == version => {
                 if entry.used != self.frame {
                     entry.used = self.frame;
                     self.drawn += size;
@@ -205,13 +242,7 @@ impl Kept {
                     return None;
                 }
                 let start = self.next;
-                let (x, y) = (part.x as usize, part.y as usize);
-                let (width, row) = (picture.width as usize, 4 * part.width as usize);
-                for line in 0..part.height as usize {
-                    let from = 4 * ((y + line) * width + x);
-                    let to = 4 * start + line * row;
-                    self.pixels[to..to + row].copy_from_slice(&picture.rgba[from..from + row]);
-                }
+                fill(&mut self.pixels[4 * start..4 * (start + size)]);
                 let side = SPRITE_SIDE as usize;
                 let rows = (start / side) as u32..(start + size).div_ceil(side) as u32;
                 self.dirty = if self.dirty.is_empty() {
@@ -222,10 +253,9 @@ impl Kept {
                 self.revision += 1;
                 self.next += size;
                 self.drawn += size;
-                let version = picture.version;
                 let used = self.frame;
                 self.entries.insert(
-                    (picture.id, crop),
+                    key,
                     Entry {
                         version,
                         start,
@@ -239,8 +269,8 @@ impl Kept {
         Some(Rect::new(
             (start % side) as i32,
             (SPRITE_ROWS as usize + start / side) as i32,
-            part.width,
-            part.height,
+            width,
+            height,
         ))
     }
 }

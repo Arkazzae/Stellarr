@@ -1,5 +1,5 @@
 //! Native coverage masks and artwork baked by desktop/tools/bake-art.mjs.
-use crate::paint::{Color, ICON_SLOT, Picture, Rect, Surface};
+use crate::paint::{ART, ART_HEIGHT, ART_WIDTH, Color, ICON_SLOT, Picture, Rect, Surface};
 use std::sync::OnceLock;
 const SIZES: [u32; 11] = [10, 12, 13, 14, 15, 16, 18, 20, 22, 24, 32];
 const MASKS: &[u8] = include_bytes!("art/icons.bin");
@@ -208,12 +208,15 @@ pub fn avatar_index(id: &str) -> usize {
     h = (h ^ (h >> 13)).wrapping_mul(0xc2b2ae35);
     ((h ^ (h >> 16)) % 20) as usize
 }
+/// The side the mascots are baked at. One drawn larger than that takes its
+/// own file, which the client has.
+pub const AVATAR: u32 = 48;
+/// A mascot's face, cut round, on nothing.
 pub fn avatar(s: &mut Surface, index: usize, x: i32, y: i32, size: u32) {
     let i = (index % 20) as i32;
-    s.picture(
-        Rect::new(x, y, size, size),
-        Rect::new(400 + i % 2 * 52, 104 + i / 2 * 48, 48, 48),
-    );
+    let baked = Rect::new(400 + i % 2 * 52, 104 + i / 2 * 48, AVATAR, AVATAR);
+    let art = Picture::fixed(ART_WIDTH, ART_HEIGHT, ART);
+    s.fitted(Rect::new(x, y, size, size), art, baked, 0);
 }
 pub fn login_scene(s: &mut Surface, r: Rect) {
     s.picture(r, Rect::new(0, 0, 400, 600));
