@@ -1,10 +1,12 @@
 mod cameras;
 mod renewal;
+pub(super) use renewal::random;
 #[cfg(test)]
 pub(super) use renewal::{GIVEN_PAUSE, TEST_PAUSE};
 mod tcp;
 mod turn;
 use super::*;
+use reseat::{Place, Turn};
 use std::net::SocketAddr;
 use str0m::{
     Candidate, Event as RtcEvent, IceConnectionState, Input, Output as RtcOutput, Reason, Rtc,
@@ -592,6 +594,12 @@ const ICE_GRACE: Duration = Duration::from_secs(10);
 // 51–52).
 const EPOCH_LOOKUP: Duration = Duration::from_secs(2);
 
+// How long keys wait that the chat could not ask the server for.
+#[cfg(not(test))]
+const ASK_AGAIN: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const ASK_AGAIN: Duration = Duration::from_millis(100);
+
 /// When each epoch a frame named was last looked for.
 #[derive(Default)]
 pub(super) struct Lookups(HashMap<u16, Instant>);
@@ -616,32 +624,13 @@ pub(super) async fn run(
     crypto: Option<sframe::Session>,
     requests: &KeyRequests,
 ) -> ResultWire<()> {
-    let ip = link
-        .ws
-        .get_ref()
-        .get_ref()
-        .local_addr()
-        .map_err(|_| NETWORK)?
-        .ip();
-    let socket = match UdpSocket::bind((ip, 0)).await {
-        Ok(s) => Some(s),
-        Err(_) if ip.is_ipv4() => None,
-        Err(_) => return Err(NETWORK),
-    };
-    let local = socket
-        .as_ref()
-        .map(UdpSocket::local_addr)
-        .transpose()
-        .map_err(|_| NETWORK)?
-        .unwrap_or(SocketAddr::new(ip, 0));
+    let Place {
+        mut ip,
+        mut hub,
+        mut socket,
+        mut local,
+    } = Place::of(&link.ws).await?;
     let mut udp_retry = Instant::now();
-    let hub = link
-        .ws
-        .get_ref()
-        .get_ref()
-        .peer_addr()
-        .map_err(|_| NETWORK)?
-        .ip();
     let mut tcp = tcp::Fallback::new(ip, hub);
     let mut relay = turn::Relay::new();
     let start = Instant::now();
@@ -698,13 +687,13 @@ pub(super) async fn run(
     let mut captures: [Option<video::Capture>; 2] = [None, None];
     // The call's video clock: a camera turned off and on goes on in time.
     let clock = Instant::now();
-    let site = cameras::Site {
+    let site = |ip, hub, link: &Link| cameras::Site {
         api: link.api.clone(),
         ip,
         hub,
         clock,
     };
-    let mut shown = cameras::Cameras::new(site, link.channel.clone());
+    let mut shown = cameras::Cameras::new(site(ip, hub, link), link.channel.clone());
     shown.order(&current.cameras);
     let mut published = [false; 2];
     let mut decoders: Vec<Remote> = vec![];
@@ -728,22 +717,65 @@ pub(super) async fn run(
     // The epoch a frame named, and the one a plain call follows with.
     let (mut looking, mut following): (Option<Asked>, Option<Asked>) = (None, None);
     let mut lookups = Lookups::default();
+    // When keys the chat could not ask for are asked for again.
+    let mut again: Option<Instant> = None;
     loop {
+        let turn = link.turn();
+        match turn {
+            // The media goes on for as long as it stands.
+            Some(Turn::Lost) => {
+                chimes.away();
+                out.emit(Event::Voice(Update::Reconnecting(target.generation, true)))
+                    .await;
+            }
+            Some(Turn::Refused) => {
+                out.emit(Event::Voice(Update::RejoinFailed(target.generation)))
+                    .await
+            }
+            // As the web's `rejoinAfterReconnect`: what the others missed is
+            // said again, and the seat gets a media session of its own.
+            Some(Turn::Seated) => {
+                let Ok(place) = Place::of(&link.ws).await else {
+                    link.lose();
+                    continue;
+                };
+                (ip, hub, socket, local) = (place.ip, place.hub, place.socket, place.local);
+                shown.moved(site(ip, hub, link));
+                if active
+                    && let Some(sound) = chimes.connected(Instant::now(), current.board.arrivals)
+                {
+                    sounds.play(sound)
+                }
+                roster_seq = None;
+                // Nobody repeats what this side missed of the keys either.
+                link.rekey = peer.crypto.is_some();
+                link.follow = target.direct && peer.crypto.is_none();
+                link.state(muted, published, peer.watching.as_ref()).await?;
+                out.emit(Event::Voice(Update::Reconnecting(target.generation, false)))
+                    .await;
+            }
+            None => {}
+        }
+        let seated = turn == Some(Turn::Seated);
         let follows = followed.take();
-        if std::mem::take(&mut lost) || follows.is_some() {
+        if std::mem::take(&mut lost) || follows.is_some() || seated {
             let now = Instant::now();
             // As the web's (webrtcSfu.ts `replace`): the lost connection
             // closes at once, so nothing of it plays, and the next session
             // waits its pause. The microphone, the captures, the keys and
             // the clocks the packets are timed by go on into it. One that
             // follows into encryption opens at once and counts as no loss.
+            // Without a seat nothing opens: the next seat gets its session at
+            // once, with a fresh run (webrtcSfu.ts `waitingForHub`, `seated`).
             if let Some(session) = follows {
                 // An encrypted call sends its pictures in one layer, as the
                 // web's does.
                 peer.encrypt(session)?;
                 restate = true;
                 replacements.fresh(now);
-            } else if replacements.lost(now, renewal::random()) {
+            } else if seated {
+                replacements.fresh(now);
+            } else if !link.away() && replacements.lost(now, random()) {
                 out.emit(Event::Voice(Update::MediaLost(target.generation)))
                     .await;
             }
@@ -1066,8 +1098,12 @@ pub(super) async fn run(
                 deaf=current.deaf;
                 link.deaf=deaf;
                 if !target.direct && let Some(id)=link.board.apply(&current.board,deaf){
-                   link.call("PlaySoundboard",json!([link.channel,id])).await?;
-                   link.board.request(link.id);
+                   if link.away(){
+                       out.emit(Event::Voice(Update::BoardError(target.generation))).await;
+                   }else{
+                       link.call("PlaySoundboard",json!([link.channel,id])).await?;
+                       link.board.request(link.id);
+                   }
                 }
                 for (n,sound) in &current.fx{
                     if *n>sounds_seen{sounds_seen= *n;sounds.play(*sound);}
@@ -1082,7 +1118,7 @@ pub(super) async fn run(
                 if session_up && unmuted && (!target.direct || link.directory.ready()){peer.keep(Instant::now())?;}
                 if changed{link.state(muted,published,peer.watching.as_ref()).await?;}
             }
-            call=shown.next_call()=>{
+            call=shown.next_call(), if !link.away()=>{
                 let id=link.aside(call.method,call.args).await?;
                 shown.sent(id,call.of);
             }
@@ -1138,6 +1174,8 @@ pub(super) async fn run(
             _=sleep_until(deadline.into())=>lost|=peer.look(Instant::now()).is_err(),
             answer=async{asked.as_mut().unwrap().await}, if asked.is_some()=>{
                 asked=None;
+                // The chat has no connection yet either: asked again later.
+                if matches!(answer,Ok(Err(NETWORK))){again=Some(Instant::now()+ASK_AGAIN);}
                 // Keys that cannot be had leave the call on the epoch it has.
                 if let Ok(Ok(epoch))=answer
                     && let Some(session)=&mut peer.crypto
@@ -1177,6 +1215,7 @@ pub(super) async fn run(
             }
             answer=async{following.as_mut().unwrap().await}, if following.is_some()=>{
                 following=None;
+                if matches!(answer,Ok(Err(NETWORK))){again=Some(Instant::now()+ASK_AGAIN);}
                 // No keys to follow with: the call stays as it is.
                 if let Ok(Ok(epoch))=answer
                     && let Ok(session)=epoch.session(&target.id,&target.peer_id)
@@ -1203,7 +1242,12 @@ pub(super) async fn run(
                     switch=None;
                     if let Some(session)=&mut peer.crypto{session.switch(sequence)?;}
                 }
-                if last_message.elapsed()>Duration::from_secs(45){return Err(LOST)}
+                if again.is_some_and(|at|Instant::now()>=at){
+                    again=None;
+                    link.rekey|=peer.crypto.is_some();
+                    link.follow|=target.direct && peer.crypto.is_none();
+                }
+                if link.silent(last_message){continue}
                 // The activity's own camera, which the settings' preview shows
                 // too while it holds the device.
                 let mirrored=shown.tick(&current.routes);
@@ -1215,7 +1259,7 @@ pub(super) async fn run(
                 }
                 // A call whose first session never comes up ends; the
                 // sessions that replace one have a time of their own.
-                if !active && !replacements.renewing() && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
+                if !active && !link.away() && !replacements.renewing() && start.elapsed()>Duration::from_secs(18){return Err(CONNECT)}
                 if target.direct && !link.directory.ready() {
                     // Only a call the other side never agreed on ends: one
                     // that encrypts while the other does not goes on.
@@ -1384,6 +1428,31 @@ mod tests {
             simulcast: true,
         };
         assert_eq!(peer.video(Source::Camera, picture, now), Ok(()));
+    }
+    // A new media session, after a lost one or on a seat taken again from
+    // another network, goes on under the same keys, and no counter starts
+    // over: a frame sealed twice under one would open the key.
+    #[test]
+    fn no_frame_key_counts_from_the_start_again_on_a_new_session() {
+        let now = Instant::now();
+        let at = |n| format!("192.0.2.{n}:45000").parse().unwrap();
+        let (mut peer, _) = Peer::new(at(9), now, false).unwrap();
+        peer.encrypt(sframe::fixture("me", "peer")).unwrap();
+        let mut seen = HashMap::<u64, u64>::new();
+        for session in 0..4 {
+            for _ in 0..3 {
+                for track in 0..4 {
+                    let crypto = peer.crypto.as_mut().unwrap();
+                    let (key, counter) = crypto.next(track);
+                    let last = seen.insert(key, counter);
+                    assert!(last.is_none_or(|last| counter == last + 1));
+                    crypto.seal(track, Codec::Opus, vec![0; 20]).unwrap();
+                }
+            }
+            peer.renew(at(10 + session), now).unwrap();
+        }
+        // One key for each track, all along.
+        assert!(seen.len() == 4 && seen.values().all(|last| *last == 11));
     }
     #[test]
     fn layered_subscriptions_are_the_webs() {

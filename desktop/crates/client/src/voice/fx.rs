@@ -200,6 +200,12 @@ impl Watch {
         self.me = me;
         chime.then_some(Fx::Join)
     }
+    /// The call lost its connection to the hub. Who came and went meanwhile
+    /// is not told, as on the web: the next list is the room walked into.
+    pub fn away(&mut self) {
+        self.peers = None;
+        self.pending.clear();
+    }
     /// Who is in the room now. The first list is the room you walked into;
     /// later ones bring departures at once and arrivals after their wait.
     pub fn roster<'a>(

@@ -128,7 +128,7 @@ impl Renewal {
 }
 
 /// A number in [0, 1) to spread the pauses with.
-pub(super) fn random() -> f64 {
+pub(in crate::voice) fn random() -> f64 {
     let mut bytes = [0; 2];
     let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes);
     f64::from(u16::from_le_bytes(bytes)) / 65_536.

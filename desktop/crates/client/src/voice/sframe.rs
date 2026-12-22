@@ -337,6 +337,12 @@ impl Session {
             key.mid.clear()
         }
     }
+    /// What the next frame of a track is sealed under: its key id and the
+    /// counter, which together must never come again.
+    #[cfg(test)]
+    pub fn next(&self, track: usize) -> (u64, u64) {
+        (self.send[track].id, self.send[track].counter)
+    }
     pub fn seal(&mut self, track: usize, codec: Codec, data: Vec<u8>) -> ResultWire<Vec<u8>> {
         self.send.get_mut(track).ok_or(INVALID)?.seal(codec, data)
     }

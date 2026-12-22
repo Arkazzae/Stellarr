@@ -45,6 +45,12 @@ impl Directory {
             ..Default::default()
         }
     }
+    /// The connection that told all this is lost. Whom it named stays until
+    /// the next one lists the seats, from a server that may count its lists
+    /// from the start.
+    pub fn unseat(&mut self) {
+        (self.seq, self.roster) = (None, None)
+    }
     pub fn paired(&self) -> bool {
         self.seated.len() == 2
             && self.seated.contains_key(&self.peer_id)

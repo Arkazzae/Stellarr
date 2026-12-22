@@ -9,6 +9,10 @@ pub(super) const SWITCHED: &str =
 /// The call could not replace its lost media session, and keeps its seat
 /// (voiceClient.mediaServerLost).
 pub(super) const MEDIA_LOST: &str = "Utracono połączenie z serwerem mediów. Połącz się ponownie.";
+/// The hub refused the seat a lost connection had held
+/// (voiceClient.rejoinFailed).
+pub(super) const REJOIN_FAILED: &str =
+    "Nie udało się wrócić do kanału głosowego. Spróbuj dołączyć ponownie.";
 /// The call goes on without somebody's sound (voiceClient.incomingAudioMissing).
 const UNHEARD: &str = "Połączenie z serwerem mediów działa, ale dźwięk od co najmniej jednej osoby do Ciebie nie dociera.";
 
@@ -104,6 +108,15 @@ impl Problem {
         Self {
             kind: Kind::Transport,
             message: MEDIA_LOST,
+            seat,
+        }
+    }
+    /// The hub would not give the seat back after a lost connection: joining
+    /// again starts over.
+    pub(super) fn rejoin_failed(seat: Option<Seat>) -> Self {
+        Self {
+            kind: Kind::Signaling,
+            message: REJOIN_FAILED,
             seat,
         }
     }

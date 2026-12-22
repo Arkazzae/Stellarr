@@ -175,6 +175,11 @@ impl Controller {
         self.plays.iter().filter_map(|p| p.until).min()
     }
 }
+/// How far the server's clock is ahead of this one, by its answer `now` to a
+/// question asked at `before`.
+pub(in crate::voice) fn ahead(now: i64, before: i64) -> i64 {
+    now.saturating_sub((before + now_ms()) / 2)
+}
 struct Playing {
     id: Option<String>,
     pcm: Pcm,
@@ -198,7 +203,13 @@ pub(in crate::voice) struct Stage {
 }
 impl Stage {
     pub fn clock(&mut self, now: i64, before: i64) {
-        self.clock = now.saturating_sub((before + now_ms()) / 2)
+        self.clock = ahead(now, before)
+    }
+    /// The call has another connection to the hub, which answers none of the
+    /// last one's calls; `clock` is what it said of its own.
+    pub fn renew(&mut self, clock: Option<i64>) {
+        self.pending.clear();
+        self.clock = clock.unwrap_or(self.clock);
     }
     pub fn response(&mut self, f: &Value) -> bool {
         let Some(id) = f["id"].as_u64() else {

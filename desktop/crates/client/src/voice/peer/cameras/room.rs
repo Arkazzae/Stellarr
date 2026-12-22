@@ -25,13 +25,15 @@ pub(super) struct Want {
     pub run: Option<u64>,
 }
 /// What the room hears.
-#[derive(Debug)]
 pub(super) enum Word {
     Want(Want),
     /// The server gave the session that was asked for.
     Opened,
     /// It refused the session or something said to it, or closed it.
     Failed,
+    /// The call has another connection to the server, and this room's
+    /// session went with the last one.
+    Moved(Site),
     Signal(String, Value),
     /// The next picture of your camera.
     Picture(video::Encoded),
@@ -144,6 +146,10 @@ impl Room {
                         }
                         self.take(want)
                     }
+                    Some(Word::Moved(site)) => {
+                        self.site = site;
+                        *next = Next::Now
+                    }
                     Some(_) => {}
                 },
                 _ = sleep_until(at.unwrap_or_else(Instant::now).into()), if at.is_some() => {}
@@ -161,6 +167,10 @@ impl Room {
                     Word::Want(want) => self.take(want),
                     Word::Opened => break,
                     Word::Failed => return Some(false),
+                    Word::Moved(site) => {
+                        self.site = site;
+                        return Some(false);
+                    }
                     Word::Signal(..) | Word::Picture(_) => {}
                 },
                 _ = sleep_until(late.into()) => return Some(false),
@@ -263,6 +273,10 @@ impl Room {
                         }
                     }
                     Word::Failed => return Some(()),
+                    Word::Moved(site) => {
+                        self.site = site;
+                        return Some(());
+                    }
                     Word::Opened => {}
                 },
                 packet = relay.receive() => if relay.input(&mut link.rtc, packet).is_err() {

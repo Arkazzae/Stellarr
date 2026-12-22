@@ -1,3 +1,4 @@
+mod reseat;
 use super::*;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -412,7 +413,6 @@ enum End {
     Moved,
     Replaced,
     Revoked,
-    Disconnect,
     AuthLost,
     Permissions,
     Leave,
@@ -699,7 +699,6 @@ async fn exercise(end: End) {
                         End::Kick=>ws.send(Message::text(r#"{"type":"event","name":"VoiceChannelKicked","data":{"channelId":"room"}}"#)).await.unwrap(),
                         End::Permissions=>ws.send(Message::text(r#"{"type":"event","name":"PermissionsChanged","data":{"serverId":"srv"}}"#)).await.unwrap(),
                         End::AuthLost=>ws.send(Message::text(r#"{"type":"event","name":"SessionEnded","data":{}}"#)).await.unwrap(),
-                        End::Disconnect=>ws.close(None).await.unwrap(),
                         End::Leave|End::Switch=>{
                             ui.select(if matches!(end,End::Leave){None}else{Some(1)});
                             assert!(!matches!(ws.next().await,Some(Ok(Message::Text(_)))));
@@ -760,7 +759,6 @@ async fn hub_wire_and_cleanup() {
         End::Revoked,
         End::AuthLost,
         End::Permissions,
-        End::Disconnect,
         End::Leave,
         End::Switch,
         End::Locked,

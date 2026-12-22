@@ -2077,7 +2077,7 @@ impl Session {
                         chat.server_icon(chat.active_server(), context.server.icon_url);
                         chat.composer_permissions(context.permissions);
                         if let Some(v) = &mut chat.voice {
-                            v.members = context.voice;
+                            v.seat_lists(context.voice);
                         }
                     }
                     let known = self.ids.len();

@@ -8,7 +8,7 @@ mod decode;
 pub use decode::Pcm;
 mod live;
 pub use live::Play;
-pub(super) use live::{Controls, Stage, now_ms};
+pub(super) use live::{Controls, Stage, ahead, now_ms};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

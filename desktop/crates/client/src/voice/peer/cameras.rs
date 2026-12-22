@@ -195,6 +195,17 @@ impl Cameras {
             }
         }
     }
+    /// The call has its seat again on another connection. The session the
+    /// room had went with the last one, and so did what was asked on it.
+    pub fn moved(&mut self, site: Site) {
+        self.site = site.clone();
+        self.calls.clear();
+        self.sent.clear();
+        if let Some(room) = &mut self.room {
+            room.session = None;
+            let _ = room.words.send(Word::Moved(site));
+        }
+    }
     /// The next call to make over the call's socket. Nothing is lost when
     /// this is dropped before it gives one.
     pub async fn next_call(&mut self) -> Call {

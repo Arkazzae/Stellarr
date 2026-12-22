@@ -32,6 +32,7 @@ mod directory;
 mod media;
 mod outbox;
 mod peer;
+mod reseat;
 pub(crate) mod sframe;
 #[cfg(test)]
 mod tests;
@@ -122,6 +123,12 @@ pub enum Update {
     Unsteady(u64, bool),
     Roster(Roster),
     Connected(u64),
+    /// The call lost its connection to the hub and is on its way back to
+    /// its seat, or has it again.
+    Reconnecting(u64, bool),
+    /// The hub answers again and refused the seat. The call stays, and you
+    /// can join again.
+    RejoinFailed(u64),
     /// The call gave up replacing its lost media session, as the web's
     /// after three in a row; the seat stays until you join again.
     MediaLost(u64),
@@ -210,6 +217,8 @@ pub struct Controller {
     unsteady: bool,
     /// The call gave up its media session; see [Update::MediaLost].
     media_lost: bool,
+    /// The call is on its way back to its seat.
+    reconnecting: bool,
     /// Somebody's sound is not arriving, and whether the notice of it was
     /// put away since it began.
     unheard: bool,
@@ -301,6 +310,7 @@ fn fresh_controller(
             link: Default::default(),
             unsteady: false,
             media_lost: false,
+            reconnecting: false,
             unheard: false,
             put_away: false,
             opened_mic: false,
@@ -558,6 +568,7 @@ impl Controller {
         self.link = Default::default();
         self.unsteady = false;
         self.media_lost = false;
+        self.reconnecting = false;
         (self.unheard, self.put_away) = (false, false);
         self.activity = None;
         self.playing.clear();
@@ -717,6 +728,17 @@ impl Controller {
     /// Whether the seat stands without sound, until the call is joined again.
     pub fn media_lost(&self) -> bool {
         self.media_lost
+    }
+    /// Whether the call lost its connection to the hub and has no seat yet.
+    /// What the media server still sends goes on meanwhile.
+    pub fn reconnecting(&self) -> bool {
+        self.reconnecting
+    }
+    /// Who sits in each room, as the server just listed them. Lists that
+    /// follow count from its own start, which may be a new one.
+    pub fn seat_lists(&mut self, members: HashMap<String, Vec<Member>>) {
+        self.members = members;
+        self.sequences.clear();
     }
     /// Classified like the web client's link quality, from readings every two seconds.
     pub fn link_quality(&self) -> Quality {
@@ -922,6 +944,23 @@ impl Controller {
                     self.problem = None
                 }
             }
+            // The server may have started anew and count its lists from the
+            // start. With the seat back, what was wrong before is over.
+            Update::Reconnecting(g, away) if g == self.generation => {
+                self.reconnecting = away;
+                self.media_lost &= away;
+                self.sequences.clear();
+                if !away
+                    && self.problem.as_ref().is_some_and(|p| {
+                        [problem::MEDIA_LOST, problem::REJOIN_FAILED].contains(&p.message)
+                    })
+                {
+                    self.problem = None
+                }
+            }
+            Update::RejoinFailed(g) if g == self.generation => {
+                self.problem = Some(problem::Problem::rejoin_failed(self.seat()))
+            }
             // As the web's: the seat stays, and joining again from the
             // notice starts over.
             Update::MediaLost(g) if g == self.generation => {
@@ -1046,6 +1085,9 @@ struct Link {
     // a later disagreement waits rather than ends it.
     agreed: bool,
     ws: Hub,
+    /// How the call stands with the hub, and what just became of that.
+    line: reseat::Line,
+    turn: Option<reseat::Turn>,
     direct: bool,
     encrypted: bool,
     server: String,
@@ -1073,16 +1115,19 @@ struct Link {
     announced: Vec<String>,
 }
 impl Link {
+    /// Calls a method of the hub. Without a seat nobody would hear it, and
+    /// all of it is said anew once the call has one again.
     async fn call(&mut self, method: &str, args: Value) -> ResultWire<()> {
+        if self.away() {
+            return Ok(());
+        }
         self.id += 1;
         let message = json!({"type":"call","id":self.id,"method":method,"args":args});
-        timeout(
-            Duration::from_secs(3),
-            self.ws.send(Message::text(message.to_string())),
-        )
-        .await
-        .map_err(|_| NETWORK)?
-        .map_err(|_| NETWORK)
+        let sent = self.ws.send(Message::text(message.to_string()));
+        match timeout(Duration::from_secs(3), sent).await {
+            Ok(Ok(())) => Ok(()),
+            _ => self.unsent(),
+        }
     }
     /// Calls for an activity's cameras; its answer waits in `answers`.
     async fn aside(&mut self, method: &str, args: Value) -> ResultWire<u64> {
@@ -1092,8 +1137,8 @@ impl Link {
     }
     async fn read(&mut self) -> ResultWire<Value> {
         loop {
-            match self.ws.next().await {
-                Some(Ok(Message::Text(t))) => {
+            match self.heard().await {
+                Some(Message::Text(t)) => {
                     let v: Value = serde_json::from_str(&t).map_err(|_| INVALID)?;
                     if v["type"] == "event" {
                         let name = v["name"].as_str();
@@ -1258,7 +1303,7 @@ impl Link {
                     }
                     return Ok(v);
                 }
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                Some(Message::Ping(_) | Message::Pong(_)) => continue,
                 _ => return Err(LOST),
             }
         }
@@ -1336,6 +1381,8 @@ async fn join(
             follow: false,
             agreed: false,
             ws: socket::open(api).await?,
+            line: Default::default(),
+            turn: None,
             direct: target.direct,
             encrypted: target.encrypted,
             server: api.server.clone(),
@@ -1391,6 +1438,7 @@ async fn join(
         link.simulcast = opened["cameraSimulcast"] == true;
         link.directory.joined = false;
         link.state(true, [false; 2], None).await?;
+        link.seated();
         Ok((link, crypto))
     })
     .await
