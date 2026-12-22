@@ -129,6 +129,8 @@ pub enum Update {
     /// The hub answers again and refused the seat. The call stays, and you
     /// can join again.
     RejoinFailed(u64),
+    /// The hub would not pass on how this side stands. The call goes on.
+    SignalFailed(u64),
     /// The call gave up replacing its lost media session, as the web's
     /// after three in a row; the seat stays until you join again.
     MediaLost(u64),
@@ -952,7 +954,12 @@ impl Controller {
                 self.sequences.clear();
                 if !away
                     && self.problem.as_ref().is_some_and(|p| {
-                        [problem::MEDIA_LOST, problem::REJOIN_FAILED].contains(&p.message)
+                        [
+                            problem::MEDIA_LOST,
+                            problem::REJOIN_FAILED,
+                            problem::SIGNAL_FAILED,
+                        ]
+                        .contains(&p.message)
                     })
                 {
                     self.problem = None
@@ -960,6 +967,9 @@ impl Controller {
             }
             Update::RejoinFailed(g) if g == self.generation => {
                 self.problem = Some(problem::Problem::rejoin_failed(self.seat()))
+            }
+            Update::SignalFailed(g) if g == self.generation => {
+                self.problem = Some(problem::Problem::signal_failed(self.seat()))
             }
             // As the web's: the seat stays, and joining again from the
             // notice starts over.
@@ -1107,6 +1117,8 @@ struct Link {
     gone: bool,
     /// The hub just opened the next session.
     opened: bool,
+    /// The hub refused to pass on how this side stands.
+    unsaid: bool,
     id: u64,
     /// Members whose own join sound the server announced; the call's
     /// generic join sound skips them, as the web does.
@@ -1268,8 +1280,15 @@ impl Link {
                     if self.board.response(&v) {
                         return Ok(v);
                     }
+                    // With a seat, only how this side stands is said without
+                    // waiting for the answer, and its refusal ends nothing
+                    // (webrtc.ts `send`).
                     if v["type"] == "error" {
-                        return Err(CONNECT);
+                        if matches!(self.line, reseat::Line::Joining) {
+                            return Err(CONNECT);
+                        }
+                        self.unsaid = true;
+                        return Ok(Value::Null);
                     }
                     if v["type"] == "event" && v["data"]["channelId"] == self.channel {
                         match v["name"].as_str() {
@@ -1389,6 +1408,7 @@ async fn join(
             answers: Vec::new(),
             gone: false,
             opened: false,
+            unsaid: false,
             id: 0,
             announced: Vec::new(),
         };

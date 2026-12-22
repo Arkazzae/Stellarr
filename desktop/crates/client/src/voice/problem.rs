@@ -13,6 +13,10 @@ pub(super) const MEDIA_LOST: &str = "Utracono połączenie z serwerem mediów. P
 /// (voiceClient.rejoinFailed).
 pub(super) const REJOIN_FAILED: &str =
     "Nie udało się wrócić do kanału głosowego. Spróbuj dołączyć ponownie.";
+/// The hub would not pass on how this side stands
+/// (voiceClient.signalingFailed).
+pub(super) const SIGNAL_FAILED: &str =
+    "Sygnalizacja głosowa zawiodła. Sprawdź połączenie i dołącz ponownie.";
 /// The call goes on without somebody's sound (voiceClient.incomingAudioMissing).
 const UNHEARD: &str = "Połączenie z serwerem mediów działa, ale dźwięk od co najmniej jednej osoby do Ciebie nie dociera.";
 
@@ -117,6 +121,14 @@ impl Problem {
         Self {
             kind: Kind::Signaling,
             message: REJOIN_FAILED,
+            seat,
+        }
+    }
+    /// The others may not know how this side stands: joining again says it.
+    pub(super) fn signal_failed(seat: Option<Seat>) -> Self {
+        Self {
+            kind: Kind::Signaling,
+            message: SIGNAL_FAILED,
             seat,
         }
     }

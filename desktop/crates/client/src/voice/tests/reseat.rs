@@ -281,6 +281,36 @@ async fn a_refused_seat_is_told_and_asked_for_on_the_next_connection() {
     .await
 }
 
+#[tokio::test]
+async fn a_refused_word_about_this_side_is_told_and_ends_nothing() {
+    against(room, no_keys, |mut call, _ends, _| async move {
+        let mut ws = call.greet().await;
+        seat_with_offer(&mut ws).await;
+        call.ui.update(Update::Connected(1));
+        let refused = |id: &Value| json!({"type":"error","id":id,"code":"refused","message":"Invalid voice signal."});
+        say(&mut ws, refused(&json!(4))).await;
+        call.until(|u| matches!(u, Update::SignalFailed(1))).await;
+        assert_eq!(call.ui.problem.as_ref().unwrap().message, problem::SIGNAL_FAILED);
+        assert!(call.ui.connected && call.ui.current == Some(0));
+        // The way back says it again, so the notice goes with it.
+        drop(ws);
+        let mut ws = call.greet().await;
+        say(&mut ws, json!({"type":"ready"})).await;
+        answer(&mut ws, "GetRtcClock", json!(board::now_ms())).await;
+        answer(&mut ws, "JoinVoice", Value::Null).await;
+        let state = request(&mut ws).await;
+        assert_eq!(state["method"], "SendVoiceSignal");
+        call.until(away(false)).await;
+        assert!(call.ui.problem.is_none());
+        // Refused there too, the seat still gets its session.
+        say(&mut ws, refused(&state["id"])).await;
+        answer(&mut ws, "OpenMediaSession", json!({"sessionId":"sid2"})).await;
+        answer(&mut ws, "SendMediaSignal", Value::Null).await;
+        call.until(|u| matches!(u, Update::SignalFailed(1))).await;
+    })
+    .await
+}
+
 fn epoch(id: &str, sequence: u64) -> Value {
     json!({
         "encryption": {"state": "on", "currentEpochId": id},

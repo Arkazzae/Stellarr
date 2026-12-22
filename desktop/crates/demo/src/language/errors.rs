@@ -120,6 +120,7 @@ messages! {
     ("Moderator zmienił Twój kanał. Rozłączono głos. Wybierz kanał, aby dołączyć.", "A moderator moved you. Voice disconnected. Select a channel to join.", "Moderator hat dich verschoben. Sprachverbindung getrennt. Kanal zum Beitreten wählen."),
     ("Połączenie głosowe zostało zakończone.", "Voice session ended.", "Sprachverbindung beendet."),
     ("Nie udało się wrócić do kanału głosowego. Spróbuj dołączyć ponownie.", "Could not return to the voice channel. Try joining again.", "Ich konnte nicht zum Sprachkanal zurückkehren. Versuchen Sie, wieder beizutreten."),
+    ("Sygnalizacja głosowa zawiodła. Sprawdź połączenie i dołącz ponownie.", "Voice signalling failed. Check your connection and join again.", "Die Sprachsignalisierung ist fehlgeschlagen. Überprüfen Sie Ihre Verbindung und treten Sie erneut bei."),
     ("Utracono połączenie z serwerem mediów. Połącz się ponownie.", "Lost the connection to the media server. Reconnect to continue.", "Die Verbindung zum Medienserver verloren. Verbinden Sie sich, um weiterzumachen."),
     ("Nie udało się połączyć z kanałem głosowym.", "Could not join voice channel.", "Beitritt zum Sprachkanal fehlgeschlagen."),
     ("Nie można odtworzyć dźwięku na kanale.", "Cannot play sound in channel.", "Ton im Kanal nicht abspielbar."),

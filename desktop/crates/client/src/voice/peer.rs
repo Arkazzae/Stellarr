@@ -1167,6 +1167,9 @@ pub(super) async fn run(
                     }
                 }
                 lost|=std::mem::take(&mut link.gone);
+                if std::mem::take(&mut link.unsaid){
+                    out.emit(Event::Voice(Update::SignalFailed(target.generation))).await;
+                }
                 // The hub opened the next session: its connection is offered.
                 if std::mem::take(&mut link.opened) && let Some(offer)=offer.take(){
                     if std::mem::take(&mut restate){link.state(muted,published,peer.watching.as_ref()).await?;}
