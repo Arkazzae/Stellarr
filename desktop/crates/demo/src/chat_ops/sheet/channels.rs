@@ -110,14 +110,15 @@ struct Stand {
     shelves: Vec<Shelf>,
     /// The top and height of each section with its channels.
     sections: Vec<(i32, i32)>,
-    tall: i32,
+    end: i32,
 }
 impl Stand {
-    fn new(order: &Layout, w: u32, touch: bool) -> Self {
+    /// From `rest` 64ths of a pixel under its place, as [`Frame::rest`].
+    fn new(order: &Layout, w: u32, touch: bool, rest: i32) -> Self {
         let mut lines = vec![];
         let mut shelves = vec![];
         let mut sections = vec![];
-        let mut y = 0;
+        let mut y = rest;
         let mut add = |y: &mut i32, what: What, group: usize, ruled: bool, tall: i32| {
             let line = Line {
                 what,
@@ -183,7 +184,7 @@ impl Stand {
             lines,
             shelves,
             sections,
-            tall: y,
+            end: y,
         }
     }
     /// Where a channel or a section stands with all it holds.
@@ -430,7 +431,7 @@ impl ChatScene {
     pub(super) fn channel_at(&self, f: &Frame, sort: &Sort, at: At) -> Option<Lift> {
         let order = shown(self.sheet.context.as_ref()?);
         let list = f.tree?;
-        let stand = Stand::new(&order, list.width, f.touch);
+        let stand = Stand::new(&order, list.width, f.touch, f.tree_rest);
         Lift::new(&order, &stand, sort, at, list.y)
     }
     /// What the pointer or the keyboard carries through the list.
@@ -479,7 +480,7 @@ impl ChatScene {
             c.menu.sections.clone_from(&next.sections);
         }
         let next = next.as_ref().unwrap_or(&order);
-        let stand = Stand::new(next, list.width, f.touch);
+        let stand = Stand::new(next, list.width, f.touch, f.tree_rest);
         if let Some((top, _)) = stand.place_of(next, d.sort())
             && top != lift.top
         {
@@ -550,8 +551,10 @@ struct Tree {
 impl Piece for Tree {
     fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
         let order = &self.order;
-        let stand = Stand::new(order, at.width, f.touch);
-        f.tree = Some(Rect::new(at.x, at.y, at.width, snap(stand.tall) as u32));
+        let rest = f.rest;
+        let stand = Stand::new(order, at.width, f.touch, rest);
+        f.tree_rest = rest;
+        f.tree = Some(Rect::new(at.x, at.y, at.width, snap(stand.end) as u32));
         let lift = self.hold.as_ref();
         let lift = lift.and_then(|(sort, to)| Lift::new(order, &stand, sort, *to, at.y));
         let back = self.settling.as_ref().filter(|_| lift.is_none());
@@ -677,8 +680,8 @@ impl Piece for Tree {
             }
         }
         f.paint.append(&mut over);
-        f.spare = stand.tall - px(snap(stand.tall));
-        snap(stand.tall) as u32
+        f.spare = stand.end - px(snap(stand.end)) - rest;
+        snap(stand.end) as u32
     }
     fn ruled(&self) -> bool {
         false
@@ -689,7 +692,7 @@ impl Piece for Tree {
     }
     #[cfg(test)]
     fn words(&self) -> String {
-        let stand = Stand::new(&self.order, 700, false);
+        let stand = Stand::new(&self.order, 700, false, 0);
         let line = |line: &Line| match line.what {
             What::Caption => web!("srv.channels.loose").to_owned(),
             What::Section(i) => format!("[{}]", self.order.sections[i].name),

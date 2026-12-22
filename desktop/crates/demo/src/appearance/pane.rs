@@ -565,6 +565,7 @@ impl ChatScene {
                     icon: item.icon,
                     on: active,
                     danger,
+                    ..PaneTab::default()
                 };
                 return self.paint_settings_tab(s, &l.shell, rect, tab, state);
             }

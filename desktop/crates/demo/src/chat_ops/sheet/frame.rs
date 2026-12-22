@@ -112,6 +112,8 @@ pub(super) struct Frame {
     pub sorts: Vec<(Rect, Sort)>,
     /// The list of channels in their sections.
     pub tree: Option<Rect>,
+    /// How far under its whole pixel that list begins, in 64ths.
+    pub tree_rest: i32,
     /// The plot of the sound page's waveform.
     pub wave: Option<Rect>,
     /// The create dialog's preview column.
@@ -122,6 +124,8 @@ pub(super) struct Frame {
     /// What the height of the piece placed last leaves out, in 64ths of a
     /// pixel.
     pub spare: i32,
+    /// How far under its whole pixel the next piece begins, in the same.
+    pub rest: i32,
 }
 impl Frame {
     /// Whether a control can be used now: an open menu takes the input from
@@ -236,7 +240,7 @@ fn row_face(scope: &Scope, control: &Control) -> Face {
     }
 }
 /// `.sc-h`: a section's name over its box, 8 px above it.
-const HEADING: Words = Words::new(14, 600, 160, INK);
+pub(super) const HEADING: Words = Words::new(14, 600, 160, INK);
 /// `.ss-tag`: 11/650.
 fn tag_face() -> Face {
     Face::new(11, 650)
@@ -340,11 +344,13 @@ impl ChatScene {
             max: 0,
             sorts: vec![],
             tree: None,
+            tree_rest: 0,
             wave: None,
             aside,
             head,
             menu: None,
             spare: 0,
+            rest: 0,
         };
         let close = if full {
             Rect::new(bar.x + bar.width as i32 - 52, bar.y + 12, 44, 44)
@@ -435,11 +441,13 @@ impl ChatScene {
             max: 0,
             sorts: vec![],
             tree: None,
+            tree_rest: 0,
             wave: None,
             aside: None,
             head: vec![],
             menu: None,
             spare: 0,
+            rest: 0,
             shell: Some((shell, list)),
         };
         self.place_body(&mut f);
@@ -734,6 +742,7 @@ impl ChatScene {
                         y += i32::from(under && piece.under_rule()) * edge;
                     }
                     let begins = piece.begins();
+                    f.rest = rest;
                     y += piece.place(f, Rect::new(ix, y, iw, 0)) as i32;
                     rest += std::mem::take(&mut f.spare);
                     if begins {
@@ -742,7 +751,9 @@ impl ChatScene {
                 }
                 Block::Loose(piece) => {
                     close(&mut f.paint, &mut card, &mut y);
+                    f.rest = rest;
                     y += piece.place(f, Rect::new(x0, y, w, 0)) as i32;
+                    rest += std::mem::take(&mut f.spare);
                 }
                 Block::Break => close(&mut f.paint, &mut card, &mut y),
                 Block::Title(text) => {
@@ -1173,12 +1184,13 @@ impl ChatScene {
                 ..State::default()
             };
             s.with_clip(shell.nav, |s| {
-                for (r, p) in &f.tabs {
+                for ((r, p), rest) in f.tabs.iter().zip(&list.rest) {
                     let tab = PaneTab {
                         label: p.label(),
                         icon: p.icon(),
                         on: *p == sheet.pane,
-                        danger: Danger::No,
+                        rest: *rest,
+                        ..PaneTab::default()
                     };
                     let state = State {
                         hot: hover_at(*r) && hover_at(shell.nav),
@@ -1191,8 +1203,8 @@ impl ChatScene {
                 let tab = PaneTab {
                     label: self.sheet_delete().map_or("", |d| d.0),
                     icon: "trash",
-                    on: false,
                     danger: Danger::Always,
+                    ..PaneTab::default()
                 };
                 self.paint_settings_tab(s, shell, r, tab, state(r, &Hit::Delete));
             }

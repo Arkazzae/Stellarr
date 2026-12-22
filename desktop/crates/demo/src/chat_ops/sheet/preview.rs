@@ -11,7 +11,7 @@ use crate::shell::ellipsize_face;
 use stellarr_client::chat_ops::admin::Room;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::Pose;
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 /// How many of a group's channels the slice draws on each side of the one
 /// it shows.
@@ -205,7 +205,8 @@ impl Preview {
                 let room = r.width.saturating_sub(12);
                 let text = ellipsize_face(&text.to_uppercase(), face, room);
                 let ink = if *shade == Shade::On { INK } else { DIM };
-                face.draw(s, r.x + 8, r.y + centred(11, r.height), &text, ink);
+                let y = LineBox::centred(11, r.y, r.height);
+                face.draw(s, r.x + 8, y, &text, ink);
             }
             Line::Row(voice, name, shade) => {
                 let on = *shade == Shade::On;
@@ -214,7 +215,7 @@ impl Preview {
                 }
                 // `.ch-place-mark`: 16 px, 8 before and after it.
                 let face = Face::regular(13);
-                let y = r.y + centred(13, r.height);
+                let y = LineBox::centred(13, r.y, r.height);
                 if *voice {
                     icon(s, "speaker", r.x + 9, r.y + 9, 14, DIM);
                 } else {
@@ -227,7 +228,8 @@ impl Preview {
             Line::Empty(text) => {
                 let face = Face::regular(13);
                 let text = ellipsize_face(text, face, r.width.saturating_sub(16));
-                face.draw(s, r.x + 8, r.y + centred(13, r.height), &text, DIM);
+                let y = LineBox::centred(13, r.y, r.height);
+                face.draw(s, r.x + 8, y, &text, DIM);
             }
         }
     }
@@ -239,7 +241,7 @@ impl Preview {
         icon(s, glyph, r.x + 20, r.y + 16, 18, DIM);
         let (x, end) = (r.x + 50, r.x + r.width as i32 - 20);
         let face = Face::new(16, 550);
-        let y = r.y + centred(16, HEAD as u32 - 1);
+        let y = LineBox::in_head(16, 16 * 160, r.y, HEAD as u32);
         s.with_clip(
             Rect::new(x, r.y, (end - x).max(0) as u32, HEAD as u32),
             |s| face.draw(s, x, y, name, INK),
@@ -252,7 +254,7 @@ impl Preview {
             );
             let face = Face::regular(13);
             let topic = ellipsize_face(topic, face, (end - x - 13) as u32);
-            let y = r.y + centred(13, HEAD as u32 - 1);
+            let y = LineBox::in_head(13, 13 * 160, r.y, HEAD as u32);
             face.draw(s, x + 13, y, &topic, DIM);
         }
         let tones = &c.appearance.colors;

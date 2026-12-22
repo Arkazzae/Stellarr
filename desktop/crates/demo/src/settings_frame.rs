@@ -14,7 +14,7 @@ use crate::controls::{Place, State};
 use crate::shell::Bar;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 mod save_bar;
 pub(crate) use save_bar::{SaveBar, SavePlace, flashed};
@@ -80,6 +80,8 @@ pub(crate) struct SettingsShell {
 pub(crate) struct PaneList {
     pub captions: Vec<(&'static str, i32)>,
     pub rows: Vec<Rect>,
+    /// How far under a row's whole pixel it begins, in 64ths.
+    pub rest: Vec<i32>,
     /// How far it scrolls, and how far it is scrolled.
     pub most: i32,
     pub at: i32,
@@ -104,6 +106,8 @@ pub(crate) struct PaneTab<'a> {
     /// Its pane is the open one.
     pub on: bool,
     pub danger: Danger,
+    /// Its place in [`PaneList::rest`].
+    pub rest: i32,
 }
 
 impl SettingsShell {
@@ -277,11 +281,13 @@ impl SettingsShell {
                     let (from, to) = (snap(pos), snap(pos + long));
                     let tab = Rect::new(nav.x + from, nav.y + 5, (to - from) as u32, 44);
                     list.rows.push(tab);
+                    list.rest.push(0);
                     pos += long + px(4);
                 } else {
                     let y = nav.y + snap(pos);
                     list.rows
                         .push(Rect::new(nav.x + 12, y, nav.width.saturating_sub(24), 34));
+                    list.rest.push(pos - px(snap(pos)));
                     pos += px(34);
                 }
             }
@@ -557,7 +563,10 @@ impl ChatScene {
         icon(s, tab.icon, r.x + lead, y, 18, mark);
         if !alone {
             let face = tab_face(shell.phone(), tab.on);
-            let y = r.y + centred(face.size(), r.height);
+            // Its line rounds on its own, not with the row.
+            let (size, line) = (face.size(), 160 * face.size());
+            let over = (100 * r.height as i32 - line as i32) / 2 + tab.rest * 100 / 64;
+            let y = LineBox::below(size, line, r.y, over);
             let end = r.x + r.width as i32 - lead + 1;
             view::label_face(s, r.x + 39, y, end, tab.label, face, ink);
         }
@@ -639,6 +648,8 @@ mod tests {
         assert_eq!((all.most, all.at), (0, 0));
         assert_eq!(all.rows[0], Rect::new(173, 150, 227, 34));
         assert_eq!(all.rows[4].y, 329);
+        // Two captions of 19.19 px above it: Chrome has it at 329.38.
+        assert_eq!((all.rest[0], all.rest[4]), (12, 24));
         assert!(tall.list_bar(&all).is_none());
         let short = SettingsShell::of(1440, 400, true);
         let some = list(&short, 12, i32::MAX);

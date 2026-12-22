@@ -10,7 +10,7 @@ use crate::view::initials;
 use stellarr_client::chat_ops::agenda::clock;
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{FAST, Pose};
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 /// `.ss-meet-k`, the name, how many people there are, and the description.
 const KEY: Words = Words::new(12, 600, 160, DIM);
@@ -40,6 +40,8 @@ pub(super) struct Meet {
     people: String,
     /// What is told of the server, and whether it stands out.
     chips: Vec<(String, bool)>,
+    /// [`Frame::rest`] where it is placed.
+    rest: i32,
 }
 /// Where it all stands, down from the top in 64ths of a pixel.
 struct Met {
@@ -51,7 +53,8 @@ struct Met {
     copy: Rect,
     copy_top: i32,
     detail: i32,
-    chips: Vec<(i32, i32, u32)>,
+    /// Each from its left end to its right, and how far down.
+    chips: Vec<(i32, i32, i32)>,
     tall: i32,
 }
 impl Meet {
@@ -84,6 +87,7 @@ impl Meet {
             about: form.value(1).to_owned(),
             people,
             chips,
+            rest: 0,
         }
     }
     fn about(&self) -> &str {
@@ -114,12 +118,13 @@ impl Meet {
         let row = CHIP.line() + px(6);
         let mut chips = vec![];
         for (chip, _) in &self.chips {
-            let chip = (CHIP.face().width(chip) + 20).min(room);
-            if at.0 > 0 && at.0 + chip as i32 > room as i32 {
+            let chip = CHIP.face().run_advance(chip) as i32 + px(20);
+            let chip = chip.min(px(room as i32));
+            if at.0 > 0 && at.0 + chip > px(room as i32) {
                 at = (0, at.1 + row + px(6));
             }
-            chips.push((at.0, at.1, chip));
-            at.0 += chip as i32 + 6;
+            chips.push((at.0, at.0 + chip, at.1));
+            at.0 += chip + px(6);
         }
         let copy = at.1 + row;
         let (card_top, copy_top, tall) = if beside {
@@ -143,11 +148,14 @@ impl Meet {
     }
 }
 impl Piece for Meet {
-    fn place(self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
-        let tall = self.lay(at.width).tall;
-        let r = Rect::new(at.x, at.y, at.width, snap(tall) as u32);
+    fn place(mut self: Box<Self>, f: &mut Frame, at: Rect) -> u32 {
+        self.rest = f.rest;
+        let end = self.rest + self.lay(at.width).tall;
+        let r = Rect::new(at.x, at.y, at.width, snap(end) as u32);
         f.paint.push(Paint::Own(r, self));
-        snap(tall + px(24)) as u32
+        let end = end + px(24);
+        f.spare = end - px(snap(end)) - f.rest;
+        snap(end) as u32
     }
     #[cfg(test)]
     fn words(&self) -> String {
@@ -159,7 +167,7 @@ impl Drawn for Meet {
     fn draw(&self, c: &ChatScene, s: &mut Surface, r: Rect, _: State) {
         let met = self.lay(r.width);
         let tones = &c.appearance.tones;
-        let top = px(r.y) + met.card.0;
+        let top = px(r.y) + self.rest + met.card.0;
         let end = snap(top + met.card.1);
         let card = Rect::new(r.x, snap(top), met.inner + 42, (end - snap(top)) as u32);
         s.rounded(card, 14, CARD);
@@ -198,7 +206,7 @@ impl Drawn for Meet {
         c.kit(Place::Sheet, CARD).button(s, join, &deed, at);
 
         let (x, w) = (r.x + met.copy.x, met.copy.width);
-        let top = px(r.y) + met.copy_top;
+        let top = px(r.y) + self.rest + met.copy_top;
         for (at, line) in TITLE.lines(web!("srv.invitePreview.title"), top, w) {
             TITLE.face().draw(s, x, at, line, INK);
         }
@@ -206,9 +214,10 @@ impl Drawn for Meet {
         for (at, line) in SENTENCE.lines(detail, top + met.detail, w) {
             SENTENCE.face().draw(s, x, at, line, DIM);
         }
-        for ((chip, on), (left, down, wide)) in self.chips.iter().zip(&met.chips) {
+        for ((chip, on), (left, right, down)) in self.chips.iter().zip(&met.chips) {
             let (from, to) = (snap(top + down), snap(top + down + CHIP.line() + px(6)));
-            let r = Rect::new(x + left, from, *wide, (to - from) as u32);
+            let (left, right) = (snap(*left), snap(*right));
+            let r = Rect::new(x + left, from, (right - left) as u32, (to - from) as u32);
             let (ground, ink) = if *on {
                 (tones.accent_soft, LILAC)
             } else {
@@ -216,7 +225,7 @@ impl Drawn for Meet {
             };
             s.rounded(r, r.height / 2, ground);
             let face = CHIP.face();
-            let chip = crate::shell::ellipsize_face(chip, face, wide - 20);
+            let chip = crate::shell::ellipsize_face(chip, face, r.width.saturating_sub(19));
             face.draw(s, r.x + 10, CHIP.at(top + down + px(3)), &chip, ink);
         }
     }
@@ -225,7 +234,8 @@ impl Drawn for Meet {
 pub(super) fn letters(s: &mut Surface, r: Rect, name: &str, face: Face, ink: Color) {
     let letters = initials(name);
     let x = r.x + (r.width as i32 - face.width(&letters) as i32) / 2;
-    face.draw(s, x, r.y + centred(face.size(), r.height), &letters, ink);
+    let y = LineBox::centred(face.size(), r.y, r.height);
+    face.draw(s, x, y, &letters, ink);
 }
 
 /// The server's picture among its settings, by what a press on it does.
@@ -358,7 +368,7 @@ pub(super) const ABOUT_MOST: usize = 280;
 
 #[cfg(test)]
 mod tests {
-    use super::super::frame::Hit;
+    use super::super::frame::{HEADING, Hit};
     use super::super::tests::{ADMIN, click, full, next, opened, scoped, shown, typed};
     use super::*;
 
@@ -448,5 +458,17 @@ mod tests {
         let (pill, end, middle) = beside.unwrap();
         assert_eq!(pill.x, end + 8);
         assert!((pill.y + pill.height as i32 / 2 - middle).abs() <= 2);
+    }
+
+    /// Chrome has the card from 121.55 to 324.23 at 1280 by 800, and the
+    /// line of the heading after it from 348.23.
+    #[test]
+    fn the_card_begins_between_two_pixels_as_in_the_browser() {
+        let f = opened(1280, 800, ADMIN, "me", Pane::Overview).sheet_frame();
+        let first = f.paint.iter().find_map(|p| match p {
+            Paint::Heading(_, y, _) => Some(*y),
+            _ => None,
+        });
+        assert_eq!(first, Some(HEADING.at(px(348))));
     }
 }
