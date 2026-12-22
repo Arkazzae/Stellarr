@@ -2,7 +2,6 @@ use super::*;
 use crate::images::{Picture, gallery};
 use reqwest::multipart::{Form, Part};
 use std::path::PathBuf;
-use stellarr_cache::Attachment;
 use zeroize::Zeroize;
 
 const ERROR: &str = "Nie udało się przesłać pliku E2EE (limit 64 MiB).";
@@ -200,17 +199,9 @@ impl Vault {
                         .map(Opened::Preview)
                         .ok_or("Nie można wyświetlić obrazu.");
                 }
-                let meta = Attachment {
-                    is_voice_message: false,
-                    id: file.id.clone(),
-                    name: file.name.clone(),
-                    size: file.size,
-                    content_type: file.mime.clone(),
-                    preview_url: None,
-                    ..Default::default()
-                };
                 let dir = crate::system::downloads().ok_or(ERROR)?;
-                let path = crate::chat_ops::save(&dir, &meta, plain).map_err(|_| ERROR)?;
+                let path = stellarr_downloads::save(&dir, &file.name, &file.mime, plain)
+                    .map_err(|_| ERROR)?;
                 Ok(Opened::Saved(PendingSave(Some(path))))
             })
             .await

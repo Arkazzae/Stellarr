@@ -7,7 +7,7 @@
 
 use crate::cef::{self, Object, Ref, Text, call, lib, zeroed};
 use crate::note;
-use crate::{downloads, host, state, tell, watchdog};
+use crate::{host, state, tell, watchdog};
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::path::{Path, PathBuf};
@@ -675,10 +675,10 @@ unsafe extern "C" fn before_download(
             return 0;
         }
         let mut saving = SAVING.lock().unwrap();
-        let name = downloads::safe_name(&suggested);
-        let Some(path) =
-            downloads::free_path(folder, &name, |p| saving.values().any(|taken| taken == p))
-        else {
+        let name = stellarr_downloads::safe_name(&suggested, "");
+        let Some(path) = stellarr_downloads::free_path(folder, &name, |p| {
+            saving.values().any(|taken| taken == p)
+        }) else {
             note(3, format!("download not saved: no free name for {name}"));
             return 0;
         };
@@ -725,6 +725,7 @@ unsafe extern "C" fn download_updated(
         } else {
             PathBuf::from(saved)
         };
+        stellarr_downloads::mark(&path);
         tell(FromHelper::Downloaded {
             name: path
                 .file_name()

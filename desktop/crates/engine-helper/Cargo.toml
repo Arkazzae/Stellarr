@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 # The bindings exist for Linux and Windows; elsewhere the crate is empty.
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
+stellarr-downloads = { path = "../downloads" }
 stellarr-engine = { path = "../engine" }
 libloading = "0.8.9"
 serde_json = "1"

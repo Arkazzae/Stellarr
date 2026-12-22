@@ -19,7 +19,7 @@ use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 pub use stellarr_cache::{Answer, Attachment, Embed, Poll, Reaction, Seconds};
@@ -1051,7 +1051,8 @@ pub(crate) async fn upload(api: &Api, source: uploads::Source) -> ResultWire<Att
 
 pub(crate) async fn download(api: &Api, file: &Attachment, dir: &Path) -> ResultWire<PathBuf> {
     let bytes = read_asset(api, file).await?;
-    save(dir, file, &bytes).map_err(|_| "Nie udało się zapisać pliku w folderze Pobrane.")
+    stellarr_downloads::save(dir, &file.name, &file.content_type, &bytes)
+        .map_err(|_| "Nie udało się zapisać pliku w folderze Pobrane.")
 }
 async fn read_asset(api: &Api, file: &Attachment) -> ResultWire<Vec<u8>> {
     if !valid_id(&file.id) || file.size > LIMIT {
@@ -1076,45 +1077,6 @@ async fn read_asset(api: &Api, file: &Attachment) -> ResultWire<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) fn save(dir: &Path, file: &Attachment, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    // Restrict extensions to passive media and never open downloads automatically.
-    let ext = match file.content_type.as_str() {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        "image/gif" => "gif",
-        "audio/mpeg" => "mp3",
-        "audio/ogg" => "ogg",
-        "audio/wav" => "wav",
-        "video/mp4" => "mp4",
-        "video/webm" => "webm",
-        _ => "bin",
-    };
-    let stem = Path::new(&file.name)
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .chars()
-        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
-        .take(64)
-        .collect::<String>();
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("stellarr-{stem}-{}.{ext}", crate::new_message_id()));
-    let mut options = std::fs::OpenOptions::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut f = options.write(true).create_new(true).open(&path)?;
-    if let Err(e) = f.write_all(bytes).and_then(|_| f.flush()) {
-        drop(f);
-        let _ = std::fs::remove_file(&path);
-        return Err(e);
-    }
-    Ok(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1127,25 +1089,5 @@ mod tests {
         assert!(valid_batch(&paths[..MAX_ATTACHMENTS]));
         assert!(!valid_batch(&paths));
         assert!(!valid_batch(&[paths[0].clone(), paths[0].clone()]));
-    }
-    #[test]
-    fn downloaded_names_are_confined_unique_and_non_executable() {
-        let dir = std::env::temp_dir().join(crate::new_message_id());
-        let file = Attachment {
-            is_voice_message: false,
-            id: "file".into(),
-            name: "../../../evil.sh".into(),
-            content_type: "text/html".into(),
-            size: 3,
-            preview_url: None,
-            ..Default::default()
-        };
-        let first = save(&dir, &file, b"one").unwrap();
-        let second = save(&dir, &file, b"two").unwrap();
-        assert_ne!(first, second);
-        assert_eq!(first.parent(), Some(dir.as_path()));
-        assert_eq!(first.extension().unwrap(), "bin");
-        assert_eq!(std::fs::read(first).unwrap(), b"one");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

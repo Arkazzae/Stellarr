@@ -553,7 +553,7 @@ fn what_reaches_an_activity_through_the_engine() {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["probe.txt", "probe (2).txt"]
+        ["probe.txt", "probe (1).txt"]
     );
     // The same file, however the engine spells its folder: Windows may give
     // the temporary folder's long name where the app gave its short one.
@@ -561,6 +561,15 @@ fn what_reaches_an_activity_through_the_engine() {
         let same = |p: &Path| std::fs::canonicalize(p).unwrap();
         assert_eq!(same(Path::new(path)), same(&downloads.join(name)));
         assert_eq!(std::fs::read_to_string(path).unwrap(), "probe");
+        // Windows knows it for a file from the internet.
+        #[cfg(windows)]
+        {
+            let mark = std::fs::read(format!("{path}:Zone.Identifier")).unwrap();
+            assert!(
+                String::from_utf8_lossy(&mark).contains("ZoneId=3"),
+                "{mark:?}"
+            );
+        }
     }
 
     // The session, answered by the app through the host page: the dock, a

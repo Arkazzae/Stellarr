@@ -4585,6 +4585,7 @@ dependencies = [
  "sonora",
  "stellarr-cache",
  "stellarr-denoise",
+ "stellarr-downloads",
  "stellarr-media",
  "str0m",
  "symphonia",
@@ -4653,6 +4654,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "stellarr-downloads"
+version = "0.1.0"
+
+[[package]]
 name = "stellarr-engine"
 version = "0.1.0"
 dependencies = [
@@ -4674,6 +4679,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "serde_json",
+ "stellarr-downloads",
  "stellarr-engine",
  "stellarr-ui",
  "tokio",

@@ -1,10 +1,7 @@
 //! A foreground, user-initiated download. Independent of avatar prefetch and
 //! the socket worker, with one active decode and at most one waiting request.
 use super::*;
-use crate::{
-    chat_ops,
-    http::{read, valid_id},
-};
+use crate::http::{read, valid_id};
 use image::{
     AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
@@ -292,16 +289,8 @@ async fn fetch(api: &Api, photo: &Photo) -> Option<PhotoResult> {
             if hash != expected {
                 return None;
             }
-            let file = stellarr_cache::Attachment {
-                id: String::new(),
-                name,
-                size: bytes.len() as u64,
-                content_type: format.to_mime_type().into(),
-                preview_url: None,
-                is_voice_message: false,
-                ..Default::default()
-            };
-            chat_ops::save(&crate::system::downloads()?, &file, &bytes).ok()?;
+            let dir = crate::system::downloads()?;
+            stellarr_downloads::save(&dir, &name, format.to_mime_type(), &bytes).ok()?;
             Some(PhotoResult::Saved)
         } else {
             Some(PhotoResult::Loaded(picture(&bytes, format)?, hash))

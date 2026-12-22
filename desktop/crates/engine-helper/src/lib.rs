@@ -16,7 +16,6 @@ pub mod cef;
 // The signatures are CEF's, argument for argument.
 #[allow(clippy::too_many_arguments)]
 mod browser;
-mod downloads;
 #[allow(clippy::too_many_arguments)]
 mod host;
 mod sandbox;
