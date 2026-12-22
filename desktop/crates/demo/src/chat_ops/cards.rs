@@ -4,6 +4,7 @@ use super::parts::Stands;
 use super::*;
 use crate::accessibility::{Snapshot, Target as Access};
 use crate::chat_ops::saves::Save;
+use crate::transcript::Front;
 use accesskit::{Node, Role};
 use stellarr_client::chat_ops::Attachment;
 use stellarr_ui::motion::FAST;
@@ -32,18 +33,33 @@ pub(crate) enum Hit {
     /// landed, 0 to 1.
     Clip(usize, super::ClipPart, f64),
 }
+impl Front<'_> {
+    /// Row `i`'s files where they lie in the window.
+    pub(crate) fn files(&self, i: usize) -> impl Iterator<Item = (usize, Rect)> {
+        let (area, style) = (self.material(i), self.style);
+        let parts = self.messages[i].parts(area.width, style);
+        parts
+            .flat_map(move |p| p.tiles(style))
+            .map(move |(n, r)| (n, Rect::new(area.x + r.x, area.y + r.y, r.width, r.height)))
+    }
+}
 impl ChatScene {
-    /// The download button of file `n` of row `i`.
-    pub(crate) fn file_buttons(&self, i: usize) -> Vec<(Control, Rect)> {
-        let row = &self.front().messages[i];
+    /// The download buttons under row `i` of `front`.
+    pub(crate) fn fetch_stops(&self, front: &Front, i: usize) -> Vec<(Control, Rect)> {
+        let row = &front.messages[i];
         let card = |f: &Attachment| row.stands(f) == Stands::Card;
         if !row.files().iter().any(card) {
             return vec![];
         }
-        self.placed_files(i)
+        front
+            .files(i)
             .filter(|(n, _)| card(&row.files()[*n]))
             .map(|(n, r)| (Control::Fetch(i, n), download_button(r, self.shell.coarse)))
             .collect()
+    }
+    /// The same under a row on screen.
+    pub(crate) fn file_buttons(&self, i: usize) -> Vec<(Control, Rect)> {
+        self.fetch_stops(&self.front(), i)
     }
     /// The picture or the download button of row `i` under the pointer.
     pub(crate) fn file_at(&self, i: usize, x: i32, y: i32) -> Option<Control> {
@@ -61,23 +77,29 @@ impl ChatScene {
             }
         }
     }
-    /// What a reader hears of the download button of file `n` of row `i`.
-    pub(crate) fn fetch_name(&self, i: usize, n: usize) -> Option<String> {
-        let f = self.front().messages.get(i)?.files().get(n)?;
+    /// What a reader hears of the download button of file `n` of row `i` of
+    /// `front`.
+    pub(crate) fn fetch_name(&self, front: &Front, i: usize, n: usize) -> Option<String> {
+        let f = front.messages.get(i)?.files().get(n)?;
         Some(self.save_name(&f.id, &f.name))
     }
-    /// The pictures of row `i` inside `area`, read by their names as the
-    /// web's `alt` is. One that nobody measured takes no room until its file
-    /// is in, and has its name all the same. A conversation's others are
-    /// stops, read as such.
-    pub(crate) fn accessible_pictures(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-        let front = self.front();
+    /// The pictures of row `i` of `front` inside `area`, read by their names
+    /// as the web's `alt` is. One that nobody measured takes no room until
+    /// its file is in, and has its name all the same. A conversation's others
+    /// are stops, read as such.
+    pub(crate) fn accessible_pictures(
+        &self,
+        tree: &mut Snapshot,
+        front: &Front,
+        i: usize,
+        area: Rect,
+    ) {
         let row = &front.messages[i];
         let picture = |f: &Attachment| row.stands(f) == Stands::Picture;
         if !row.files().iter().any(picture) {
             return;
         }
-        for (n, r) in self.placed_files(i) {
+        for (n, r) in front.files(i) {
             let f = &row.files()[n];
             let bare = r.width == 0 || r.height == 0;
             let r = Rect::new(r.x, r.y, r.width.max(1), r.height.max(1));
@@ -166,7 +188,10 @@ impl ChatScene {
         }
         let (hot, focused) = match key {
             Some((i, n)) => self.on_row(Control::Fetch(i, n)),
-            None => (over(button), false),
+            None => {
+                let held = matches!(self.thread_file_keyed(f), Some(Control::Fetch(..)));
+                (over(button), held)
+            }
         };
         let running = matches!(save, Some(Save::Running(_)));
         let (back, ink) = if hot && !running {

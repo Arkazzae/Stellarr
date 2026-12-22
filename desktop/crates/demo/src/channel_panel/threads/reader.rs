@@ -778,12 +778,15 @@ impl ChatScene {
             }
             let front = t.front(b, &self.geometry, self.appearance.style);
             let marks = self.marks(List::Thread);
+            let held = self.thread_held_row();
             s.with_clip(b, |s| {
                 for n in t.timeline.visible() {
-                    let lit = t.selected == Some(n) || t.hover.is_some_and(|(m, _)| m == n);
+                    let lit = held == Some(n) || t.hover.is_some_and(|(m, _)| m == n);
                     self.paint_row(s, &front, n, &marks, lit)
                 }
                 self.paint_thread_poll_tip(s, &front);
+                self.paint_thread_word(s, &front);
+                self.paint_head_ring(s, &front);
                 self.paint_thread_bars(s, &front, t);
                 self.paint_thread_scroll_bar(s, t);
                 self.paint_thread_jump(s, t)

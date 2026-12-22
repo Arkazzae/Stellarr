@@ -122,28 +122,24 @@ impl ChatScene {
         self.reply_ref(&self.front(), i)
             .is_some_and(|r| r.name.is_some() && r.area.contains(x, y))
     }
-    /// The stops over the channel's row `i`, in the order of the web's page.
-    pub(crate) fn head_stops(&self, i: usize) -> Vec<(HeadStop, Rect)> {
-        let front = self.front();
-        if front.private() {
-            return vec![];
-        }
-        let reply = self.reply_ref(&front, i).filter(|r| r.name.is_some());
+    /// The stops over row `i` of `front`, in the order of the web's page.
+    pub(crate) fn head_stops(&self, front: &Front, i: usize) -> Vec<(HeadStop, Rect)> {
+        let reply = self.reply_ref(front, i).filter(|r| r.name.is_some());
         let mut stops: Vec<_> = reply
             .map(|r| (HeadStop::Reply, r.area))
             .into_iter()
             .collect();
-        if let Some([face, name]) = self.author_places(i) {
+        if let Some([face, name]) = front.author(i) {
             stops.extend([(HeadStop::Face, face), (HeadStop::Name, name)]);
         }
         stops
     }
-    fn head_rect(&self, i: usize, stop: HeadStop) -> Option<Rect> {
-        let mut stops = self.head_stops(i).into_iter();
+    fn head_rect(&self, front: &Front, i: usize, stop: HeadStop) -> Option<Rect> {
+        let mut stops = self.head_stops(front, i).into_iter();
         stops.find(|(s, _)| *s == stop).map(|(_, r)| r)
     }
     pub(crate) fn press_head(&mut self, i: usize, stop: HeadStop) {
-        if self.head_rect(i, stop).is_some() {
+        if self.head_rect(&self.channel_front(), i, stop).is_some() {
             match stop {
                 HeadStop::Reply => self.open_answered(i),
                 HeadStop::Face => self.open_author(i, true),
@@ -152,10 +148,15 @@ impl ChatScene {
         }
     }
     /// The ring on the line, face or name the keyboard is on.
-    pub(crate) fn paint_head_ring(&self, s: &mut Surface) {
-        if let Some(Control::Head(i, stop)) = self.focus.focused
+    pub(crate) fn paint_head_ring(&self, s: &mut Surface, front: &Front) {
+        let held = if front.thread() {
+            self.thread_keyed()
+        } else {
+            self.focus.focused
+        };
+        if let Some(Control::Head(i, stop)) = held
             && self.keyed(true)
-            && let Some(r) = self.head_rect(i, stop)
+            && let Some(r) = self.head_rect(front, i, stop)
         {
             let radius = match stop {
                 HeadStop::Reply => 6,

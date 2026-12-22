@@ -4,6 +4,7 @@
 //! address no longer written out, so a press on it opens that address.
 use super::*;
 use crate::chat_ops::parts::{Shape, boxed};
+use crate::transcript::Front;
 use crate::view::label_face;
 use std::{cell::Cell, sync::Arc};
 use stellarr_client::{
@@ -634,12 +635,25 @@ impl ChatScene {
         let numbered = targets.into_iter().enumerate();
         numbered.map(move |(k, (_, _, r))| (Control::Preview(i, k), r))
     }
-    fn channel_act(&self, i: usize, k: usize) -> Option<(&Card, Act)> {
-        let row = self.front().messages.get(i)?;
+    /// The keyboard's stops among the cards of row `i` of `front`.
+    pub(super) fn preview_stops(&self, front: &Front, i: usize) -> Vec<(Control, Rect)> {
+        let row = &front.messages[i];
+        if row.cards().is_empty() {
+            return vec![];
+        }
+        let targets = self.row_targets(row, front.material(i)).into_iter();
+        targets
+            .enumerate()
+            .filter(|(_, (_, act, _))| *act != Act::Rest)
+            .map(|(k, (_, _, r))| (Control::Preview(i, k), r))
+            .collect()
+    }
+    fn card_act<'a>(&self, front: &Front<'a>, i: usize, k: usize) -> Option<(&'a Card, Act)> {
+        let row = front.messages.get(i)?;
         if row.cards().is_empty() {
             return None;
         }
-        let (n, act, _) = *self.row_targets(row, self.material(i)).get(k)?;
+        let (n, act, _) = *self.row_targets(row, front.material(i)).get(k)?;
         Some((&row.cards()[n], act))
     }
     /// Whether `c` is a part of a card that only lights it.
@@ -647,12 +661,12 @@ impl ChatScene {
         let Control::Preview(i, k) = c else {
             return false;
         };
-        self.channel_act(i, k)
+        self.card_act(&self.front(), i, k)
             .is_none_or(|(_, act)| act == Act::Rest)
     }
-    /// What a reader hears for target `k` of row `i`'s cards.
-    pub(super) fn preview_name(&self, i: usize, k: usize) -> Option<String> {
-        let (card, act) = self.channel_act(i, k)?;
+    /// What a reader hears for target `k` of the cards of row `i` of `front`.
+    pub(super) fn preview_name(&self, front: &Front, i: usize, k: usize) -> Option<String> {
+        let (card, act) = self.card_act(front, i, k)?;
         Some(match (&card.kind, act) {
             (_, Act::Rest) => return None,
             (Kind::Page(_), _) => format!("{} ({})", card.title, card.host),
@@ -747,6 +761,7 @@ impl ChatScene {
         let message = row.wire().map_or("", |m| m.id.as_str());
         let message = private.map_or(message, |id| id.text());
         let targets = self.row_targets(row, area);
+        let beside = self.thread_row_keyed(row);
         let cards = row.card_rects(area, self.appearance.style);
         for (n, (card, l, r)) in cards.enumerate() {
             if channel_index.is_some() && r.intersection(self.front().view).is_none() {
@@ -770,7 +785,7 @@ impl ChatScene {
                     Some(c) => self.on_row(c),
                     None => (
                         self.pointed(false).is_some_and(|(x, y)| at.contains(x, y)),
-                        false,
+                        matches!(beside, Some(Control::Preview(_, at)) if at == k),
                     ),
                 };
                 if hot && shown.hot.is_none() {

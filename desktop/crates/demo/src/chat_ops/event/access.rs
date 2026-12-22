@@ -2,17 +2,23 @@
 //! and how many are coming, then its place, its menu and its button.
 use super::*;
 use crate::accessibility::{Snapshot, Target};
+use crate::transcript::Front;
 use accesskit::{HasPopup, Node, Role, Toggled};
 
 impl ChatScene {
-    /// The event in channel row `i`, inside `area`.
-    pub(crate) fn accessible_event(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-        let Some(c) = self.front().messages[i].event_card.as_deref() else {
+    /// The event in row `i` of `front`.
+    pub(crate) fn accessible_event(&self, tree: &mut Snapshot, front: &Front, i: usize) {
+        let row = &front.messages[i];
+        let Some(c) = row.event_card.as_deref() else {
             return;
         };
-        self.read_event(tree, c, &self.event_place(i), area, |_, part| {
-            let control = Control::Meeting(i, part);
-            (Target::Shell(control), self.focus.focused == Some(control))
+        let at = if front.thread() {
+            self.thread_event_place(row, front.event(i))
+        } else {
+            self.event_place(i)
+        };
+        self.read_event(tree, c, &at, front.view, |_, part| {
+            self.row_node(front, Control::Meeting(i, part))
         });
     }
     /// The card at `at`, as far as `area` shows it. `target` has what the

@@ -5,6 +5,7 @@ use super::canvas::Fold;
 use super::listing::Button;
 use super::*;
 use crate::controls::Place;
+use crate::transcript::Front;
 
 /// One of them, counted among its kind from the message's start. The links
 /// under a covered spoiler count too, so uncovering it renames none.
@@ -226,23 +227,27 @@ impl Row {
 }
 
 impl ChatScene {
-    /// The stops in the words of row `i`, where they stand in the window.
-    pub(crate) fn row_words(&self, i: usize) -> Vec<(Stop, Vec<Rect>)> {
-        let front = self.front();
+    /// The stops in the words of row `i` of `front`, where they stand in the
+    /// window.
+    pub(crate) fn words_of(&self, front: &Front, i: usize) -> Vec<(Stop, Vec<Rect>)> {
         let Some(row) = front.messages.get(i) else {
             return vec![];
         };
-        let held = match self.focus.focused {
+        let keyed = if front.thread() {
+            self.thread_keyed()
+        } else {
+            self.focus.focused
+        };
+        let held = match keyed {
             Some(Control::Words(n, stop)) if n == i => Some(stop),
             _ => None,
         };
-        row.word_stops(
-            front.text(),
-            front.row_y(i) + row.body_top(front.style) as i32,
-            front.column,
-            row.body_type(front.style),
-            held,
-        )
+        let ((x, y), size) = (front.words(i), row.body_type(front.style));
+        row.word_stops(x, y, front.column, size, held)
+    }
+    /// The same of a row on screen.
+    pub(crate) fn row_words(&self, i: usize) -> Vec<(Stop, Vec<Rect>)> {
+        self.words_of(&self.front(), i)
     }
     pub(crate) fn press_words(&mut self, i: usize, stop: Stop) {
         let row = self.front().messages.get(i);

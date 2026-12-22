@@ -25,6 +25,7 @@ mod toolbar;
 
 use action_sheet::ActionSheet;
 pub(crate) use chips::{Pop, popped};
+use chips::{chip_name, chip_stops};
 pub(crate) use confirm::Deleting;
 pub(crate) use edit::{EditInput, EditPart, EditSave, Editing};
 pub(crate) use front::{Front, Marks, Origin};
@@ -34,7 +35,7 @@ pub(crate) use jumbo::pictographic;
 pub(crate) use menu::Item as MenuEntry;
 pub(crate) use menu::{DmTarget, MessageMenu};
 pub(crate) use older::{OLDER_BAND, older_button, older_words};
-pub(crate) use toolbar::{Button, bar_layout, bar_level};
+pub(crate) use toolbar::{Button, bar_level};
 
 /// Thumbs up, heart and tears of joy: what a toolbar offers before this
 /// device has reacted with anything (`DEFAULT_QUICK_REACTIONS`).
@@ -153,6 +154,15 @@ pub(crate) fn entry_of(c: Control) -> Option<usize> {
         _ => None,
     }
 }
+/// The same with the phone's dots and what hangs under a message's words.
+pub(crate) fn row_control(c: Control) -> Option<usize> {
+    match c {
+        Control::More(i) | Control::Preview(i, _) | Control::Clip(i, ..) | Control::Fetch(i, _) => {
+            Some(i)
+        }
+        c => entry_of(c),
+    }
+}
 
 /// The same message control on row `j`, once the rows have moved.
 pub(crate) fn entry_moved(c: Control, j: usize) -> Control {
@@ -174,6 +184,10 @@ pub(crate) fn entry_moved(c: Control, j: usize) -> Control {
         Meeting(_, part) => Meeting(j, part),
         Words(_, stop) => Words(j, stop),
         Head(_, stop) => Head(j, stop),
+        More(_) => More(j),
+        Preview(_, k) => Preview(j, k),
+        Clip(_, n, part) => Clip(j, n, part),
+        Fetch(_, n) => Fetch(j, n),
         other => other,
     }
 }
@@ -637,11 +651,7 @@ impl ChatScene {
         }
         None
     }
-    /// Keyboard stops of the visible messages, in the web's DOM order: the
-    /// answered message, the author's face and name, the toolbar's buttons,
-    /// which its stand-in hands focus to, the editor, the links and spoilers
-    /// in the words, the previews, the players and the chips. A phone keeps
-    /// its disclosure.
+    /// Keyboard stops of the channel's messages on screen, first to last.
     pub(crate) fn entry_stops(&self, list: &mut Vec<(Control, Rect)>) {
         if !self.entries_open() {
             return;
@@ -651,53 +661,65 @@ impl ChatScene {
         if let Some(r) = self.older_rect().filter(seen) {
             list.push((Control::Older, r));
         }
-        for i in self.room().timeline.visible() {
-            if !seen(&self.entry_rect(i)) {
-                continue;
-            }
-            let head = self.head_stops(i).into_iter().filter(|(_, r)| seen(r));
-            list.extend(head.map(|(stop, r)| (Control::Head(i, stop), r)));
-            if let Some(r) = self.more_rect(i) {
-                list.push((Control::More(i), r))
-            } else {
-                list.extend(self.toolbar_buttons(i));
-            }
-            list.extend(self.inline_edit_controls(i));
-            list.extend(self.row_words(i).into_iter().filter_map(|(stop, boxes)| {
-                let r = boxes.into_iter().find(seen)?;
-                Some((Control::Words(i, stop), r))
-            }));
-            let cards = self.preview_rects(i).filter(|(_, r)| seen(r));
-            list.extend(cards.filter(|(c, _)| !self.preview_rests(*c)));
-            list.extend(self.clip_controls(i).into_iter().filter(|(_, r)| seen(r)));
-            list.extend(self.file_buttons(i).into_iter().filter(|(_, r)| seen(r)));
-            list.extend(self.poll_controls(i).into_iter().filter(|(_, r)| seen(r)));
-            list.extend(self.event_controls(i).into_iter().filter(|(_, r)| seen(r)));
-            list.extend(self.chip_rects(i).into_iter().filter(|(_, r)| seen(r)));
+        let front = self.channel_front();
+        for i in front.timeline.visible() {
+            self.row_stops(&front, i, list);
         }
         list.extend(self.given_controls().into_iter().filter(|(_, r)| seen(r)));
     }
-    /// What a reader hears for a message control.
-    pub(crate) fn entry_control_name(&self, c: Control) -> Option<String> {
+    /// The stops of row `i` of `front` as far as it shows, in the web's DOM
+    /// order: the answered message, the author's face and name, the
+    /// toolbar's buttons, which its stand-in hands focus to, the editor, the
+    /// links and spoilers in the words, the previews, the players and the
+    /// chips. A phone keeps its disclosure.
+    pub(crate) fn row_stops(&self, front: &Front, i: usize, list: &mut Vec<(Control, Rect)>) {
+        let seen = |r: &Rect| r.intersection(front.view).is_some();
+        if !seen(&front.entry_rect(i)) {
+            return;
+        }
+        let head = self.head_stops(front, i).into_iter();
+        let head = head.filter(|(_, r)| seen(r));
+        list.extend(head.map(|(stop, r)| (Control::Head(i, stop), r)));
+        if let Some((_, buttons)) = self.bar_over(front, i) {
+            list.extend(buttons.into_iter().map(|(b, r)| (b.on_row(i), r)));
+        } else if self.has_dots(&front.messages[i]) {
+            list.push((Control::More(i), front.dots(i)))
+        }
+        list.extend(self.edit_stops(front, i));
+        let words = self.words_of(front, i).into_iter();
+        list.extend(words.filter_map(|(stop, boxes)| {
+            let r = boxes.into_iter().find(seen)?;
+            Some((Control::Words(i, stop), r))
+        }));
+        let under = (self.preview_stops(front, i).into_iter())
+            .chain(self.clip_stops(front, i))
+            .chain(self.fetch_stops(front, i))
+            .chain(self.poll_stops(front, i))
+            .chain(self.event_stops(front, i))
+            .chain(chip_stops(front, i));
+        list.extend(under.filter(|(_, r)| seen(r)));
+    }
+    /// What a reader hears for a control of a message of `front`.
+    pub(crate) fn entry_control_name(&self, front: &Front, c: Control) -> Option<String> {
         match c {
             Control::Older => Some(self.older_name().into()),
             Control::Given(_) => Some(web!("integration.command.dismiss").into()),
-            Control::ReactionChip(i, n) => self.chip_name(i, n),
+            Control::ReactionChip(i, n) => chip_name(front.messages.get(i)?, n),
             Control::EditField(_) => Some(web!("message.edit.label").into()),
             Control::EditCancel(_) => Some(web!("common.cancel").into()),
             Control::EditSave(_) => Some(web!("common.save").into()),
             Control::More(_) => Some(web!("message.actions").into()),
-            Control::Preview(i, n) => self.preview_name(i, n),
-            Control::Fetch(i, n) => self.fetch_name(i, n),
-            Control::Words(i, stop) => self.front().messages.get(i)?.word_name(stop),
-            c => self.toolbar_label(c),
+            Control::Preview(i, n) => self.preview_name(front, i, n),
+            Control::Fetch(i, n) => self.fetch_name(front, i, n),
+            Control::Words(i, stop) => front.messages.get(i)?.word_name(stop),
+            c => self.toolbar_label(front, c),
         }
     }
     /// Everything that hangs over the transcript's rows.
     pub(crate) fn paint_entries_over(&self, s: &mut Surface) {
         self.paint_poll_tips(s);
         self.paint_words_ring(s);
-        self.paint_head_ring(s);
+        self.paint_head_ring(s, &self.channel_front());
         self.paint_toolbar(s);
     }
     /// The phone's dots over row `i` of `front`: lit under the pointer and

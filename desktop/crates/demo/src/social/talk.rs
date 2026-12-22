@@ -1097,11 +1097,15 @@ impl ChatScene {
     /// What a reader hears of a part of a message.
     pub(super) fn row_part_name(&self, id: &PrivateId, part: RowPart) -> Option<String> {
         match part {
-            RowPart::Fetch(n) => self.fetch_name(self.social.talk.place(id)?, n),
+            RowPart::Fetch(n) => {
+                self.fetch_name(&self.private_front()?, self.social.talk.place(id)?, n)
+            }
             RowPart::Clip(n, part) => {
                 Some(self.clip_words(self.social.private_file(id, n)?, part).0)
             }
-            RowPart::Card(k) => self.preview_name(self.social.talk.place(id)?, k),
+            RowPart::Card(k) => {
+                self.preview_name(&self.private_front()?, self.social.talk.place(id)?, k)
+            }
             RowPart::Open(_) => {
                 Some(tr!("Pokaż podgląd", "Show preview", "Vorschau anzeigen").into())
             }

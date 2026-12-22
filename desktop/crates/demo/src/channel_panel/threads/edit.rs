@@ -232,13 +232,13 @@ impl ChatScene {
             return;
         };
         let pointed = t.hover.filter(|(m, _)| *m == n).and_then(|(_, part)| part);
-        let keys = t.edit_keys && self.panel.focused && self.panel.stop.is_none();
+        let keyed = self.thread_keyed();
         let look = |part: EditPart| {
             let target = RowTarget::Entry(Part::Edit(part));
             State {
                 hot: pointed == Some(Part::Edit(part)),
                 down: t.down.as_ref().is_some_and(|d| *d == (n, target)),
-                focus: part == EditPart::Field && keys,
+                focus: keyed == Some(part.on_row(n)),
                 off: false,
             }
         };

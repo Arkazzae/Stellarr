@@ -6,6 +6,7 @@
 //! conversation, in the panel's media or on the viewer's page.
 use super::*;
 use crate::social::PrivateId;
+use crate::transcript::Front;
 use stellarr_client::chat_ops::Attachment;
 use stellarr_client::media::{self, Clip, Kind, Route, clock};
 use stellarr_ui::text::Face;
@@ -429,7 +430,7 @@ impl ChatScene {
     /// Whether the pointer is on the band of a video in channel row `i`.
     fn clip_on_band(&self, i: usize, n: usize) -> bool {
         self.pointer.is_some_and(|(x, y)| {
-            self.clip_cards(i)
+            self.clip_cards(&self.front(), i)
                 .into_iter()
                 .any(|(at, card)| at == n && self.clip_band(inner(card)).contains(x, y))
         })
@@ -477,15 +478,14 @@ impl ChatScene {
             None => vec![],
         }
     }
-    /// The cards of the players in row `i`, with their attachment.
-    fn clip_cards(&self, i: usize) -> Vec<(usize, Rect)> {
-        let front = self.front();
+    /// The cards of the players in row `i` of `front`, with their attachment.
+    fn clip_cards(&self, front: &Front, i: usize) -> Vec<(usize, Rect)> {
         let row = &front.messages[i];
         let files = row.files();
         if !files.iter().any(|f| plays(f).is_some()) {
             return vec![];
         }
-        let area = self.material(i);
+        let area = front.material(i);
         row.parts(area.width, front.style)
             .filter(|p| plays(&files[p.first]).is_some())
             .map(|p| {
@@ -495,10 +495,10 @@ impl ChatScene {
             })
             .collect()
     }
-    /// The players' parts in row `i`, for the pointer and the keyboard.
-    pub(crate) fn clip_controls(&self, i: usize) -> Vec<(Control, Rect)> {
-        let files = self.front().messages[i].files();
-        self.clip_cards(i)
+    /// The players' parts in row `i` of `front`, for the keyboard.
+    pub(crate) fn clip_stops(&self, front: &Front, i: usize) -> Vec<(Control, Rect)> {
+        let files = front.messages[i].files();
+        self.clip_cards(front, i)
             .into_iter()
             .flat_map(|(n, card)| {
                 self.clip_parts(&files[n], card)
@@ -506,6 +506,11 @@ impl ChatScene {
                     .map(move |(part, r)| (Control::Clip(i, n, part), r))
             })
             .collect()
+    }
+
+    /// The same in a row on screen, for the pointer too.
+    pub(crate) fn clip_controls(&self, i: usize) -> Vec<(Control, Rect)> {
+        self.clip_stops(&self.front(), i)
     }
 
     /// A press on a part, from the pointer, the keyboard or a thread row.
@@ -755,7 +760,8 @@ impl ChatScene {
             Owner::Channel(id) => {
                 let mut rows = self.room().messages.iter();
                 let row = rows.position(|r| r.wire().is_some_and(|w| w.id == *id));
-                if let Some(i) = row {
+                // The open thread kept its place.
+                if let Some(i) = row.filter(|_| !self.panel_has_focus()) {
                     self.focus.focused = Some(Control::Clip(i, of.n, Part::Full));
                 }
             }
@@ -1183,20 +1189,20 @@ mod access {
                 Part::Download => (self.save_name(&f.id, &name), Role::Button),
             }
         }
-        /// The players of row `i` inside `area`.
-        pub(crate) fn accessible_clips(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-            let files = self.front().messages[i].files();
-            for (c, r) in self.clip_controls(i) {
+        /// The players of row `i` of `front`.
+        pub(crate) fn accessible_clips(&self, tree: &mut Snapshot, front: &Front, i: usize) {
+            let files = front.messages[i].files();
+            for (c, r) in self.clip_stops(front, i) {
                 let Control::Clip(_, n, part) = c else {
                     continue;
                 };
-                let Some(r) = r.intersection(area) else {
+                let Some(r) = r.intersection(front.view) else {
                     continue;
                 };
                 let f = &files[n];
                 let (name, role) = self.clip_words(f, part);
-                let focused = self.focus.focused == Some(c);
-                let node = tree.control(Target::Shell(c), r, role, &name, focused);
+                let (at, focused) = self.row_node(front, c);
+                let node = tree.control(at, r, role, &name, focused);
                 self.clip_node(node, f, part);
             }
         }

@@ -44,8 +44,8 @@ pub(super) enum Target {
     PanelStatus,
     /// A stop of the thread reader, by its place in the reader's order.
     Thread(usize),
-    /// A stop in the words of one of the thread's messages, by its row.
-    ThreadWords(usize, crate::inline::stops::Stop),
+    /// A control of one of the thread's messages, by its row.
+    ThreadEntry(Control),
     /// A name on the call stage that takes no click.
     Stage,
     /// The settings sheet, and a control of its open pane by position.
@@ -404,11 +404,12 @@ impl Item {
                 chat.blur_activity();
                 return chat.focus_thread_stop(*i);
             }
-            (Target::ThreadWords(i, stop), None, Some(chat))
+            (Target::ThreadEntry(c), None, Some(chat))
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
             {
+                chat.emoji.rest();
                 chat.blur_activity();
-                return chat.focus_thread_words(*i, *stop);
+                return chat.focus_thread_entry(*c);
             }
             (Target::Activity(stop), None, Some(chat))
                 if chat.preedit.is_empty() && chat.shell.menu.is_none() =>
@@ -1235,63 +1236,11 @@ impl ChatScene {
         tree.inside = room;
         self.accessible_field_emoji(tree, false);
         tree.inside = log.or_else(|| Some(self.accessible_part(tree, Part::Log, g.viewport)));
-        let (front, v) = (self.channel_front(), g.viewport);
-        let mut rows = front.timeline.visible().peekable();
-        // The older-history button, the toolbars, the editor and the chips,
-        // in the order Tab visits them, each after its own message.
+        // The older-history button and what the messages have to press.
         let mut stops = vec![];
         self.entry_stops(&mut stops);
-        let mut read = |tree: &mut Snapshot, last: usize| {
-            while let Some(i) = rows.next_if(|i| *i <= last) {
-                self.accessible_message(tree, &front, i, &stops);
-                self.accessible_clips(tree, i, v);
-                self.accessible_pictures(tree, i, v);
-                self.accessible_poll(tree, i, v);
-                self.accessible_event(tree, i, v);
-            }
-        };
-        for &(c, r) in &stops {
-            match c {
-                More(i) | Preview(i, _) | Clip(i, ..) | Fetch(i, _) => read(tree, i),
-                c => {
-                    if let Some(i) = transcript::entry_of(c) {
-                        read(tree, i);
-                    }
-                }
-            }
-            // What stands over a message and in its words was read with it.
-            if matches!(c, Words(..) | Head(..)) {
-                continue;
-            }
-            let Some(name) = self.entry_control_name(c) else {
-                continue;
-            };
-            let field = r;
-            let Some(r) = r.intersection(v) else { continue };
-            let role = match c {
-                EditField(_) => Role::MultilineTextInput,
-                Preview(..) => Role::Link,
-                _ => Role::Button,
-            };
-            let focused = self.focus.focused == Some(c) && !aside;
-            let node = tree.control(Target::Shell(c), r, role, &name, focused);
-            if role == Role::Link {
-                node.add_action(Request::Click);
-            }
-            if let Fetch(i, n) = c
-                && let Some(m) = front.messages[i].wire()
-            {
-                self.save_node(node, &m.attachments[n].id);
-            }
-            self.entry_state(c, node);
-            if let EditField(i) = c
-                && let Some(edit) = &front.messages[i].edit
-            {
-                tree.typed(&edit.draft, typed::Wrap::Message(field, edit.hand()));
-            }
-        }
-        read(tree, usize::MAX);
-        self.accessible_given(tree, v);
+        self.accessible_rows(tree, &self.channel_front(), &stops);
+        self.accessible_given(tree, g.viewport);
     }
 }
 

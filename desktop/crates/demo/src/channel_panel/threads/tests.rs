@@ -132,6 +132,16 @@ pub(super) fn load(c: &mut ChatScene, expanded: bool, count: usize) {
     };
     c.lookup_result(0, token, ResultView::Thread(id, rows(count)))
 }
+/// Goes on with Tab until the keyboard is on `stop`.
+fn tab_to(c: &mut ChatScene, reverse: bool, stop: Hit) {
+    for _ in 0..99 {
+        c.event(Event::Tab { reverse }, 0);
+        if c.panel.stop == Some(stop) {
+            return;
+        }
+    }
+    panic!("Tab does not come to {stop:?}")
+}
 #[test]
 fn replies_stay_on_root_and_leave_channel_draft_alone() {
     let mut c = scene(1440, 900);
@@ -147,10 +157,9 @@ fn replies_stay_on_root_and_leave_channel_draft_alone() {
         c.finish_send(0, None);
         assert_eq!(c.room().draft.body, "channel");
     }
-    // Shift+Tab goes from the field through the plus and Close to expand.
-    for _ in 0..3 {
-        c.event(Event::Tab { reverse: true }, 0);
-    }
+    // Shift+Tab goes from the field through the plus and the messages to
+    // expand.
+    tab_to(&mut c, true, Hit::Expand);
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.panel_rect().width > PANEL_WIDTH);
     c.event(Event::Text("retry".into()), 0);
@@ -1238,8 +1247,9 @@ fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
     c.event(Event::Tab { reverse: true }, 0);
     assert_eq!(c.panel.stop, Some(Hit::Extras));
     c.event(Event::Tab { reverse: true }, 0);
-    assert_eq!(c.panel.stop, Some(Hit::Close));
-    c.event(Event::Tab { reverse: true }, 0);
+    let last = Control::Reply(2);
+    assert_eq!(c.panel.stop, Some(Hit::Entry(last)));
+    tab_to(&mut c, true, Hit::Expand);
     c.event(Event::Key(Key::Enter), 0);
     assert!(c.panel_rect().width > PANEL_WIDTH);
     assert_eq!(names(&c)[0], web!("room.restoreThread"));
@@ -1248,8 +1258,7 @@ fn tab_walks_the_reader_in_the_web_order_and_keys_press_its_buttons() {
     assert_eq!(c.panel.stop, None);
     assert_eq!(c.thread_caption(), "a");
     // Space presses Close as a click would.
-    c.event(Event::Tab { reverse: true }, 0);
-    c.event(Event::Tab { reverse: true }, 0);
+    tab_to(&mut c, true, Hit::Close);
     c.event(Event::Text(" ".into()), 0);
     assert!(!c.panel.reading());
 }
@@ -1284,7 +1293,7 @@ fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
         Snapshot::new(1., None, Some(c))
             .items
             .iter()
-            .filter(|i| matches!(i.target(), Target::ThreadWords(..)))
+            .filter(|i| matches!(i.target(), Target::ThreadEntry(Control::Words(..))))
             .map(|i| {
                 let name = i.node.label().or(i.node.value()).unwrap();
                 (name.to_owned(), i.focused)
@@ -1301,14 +1310,20 @@ fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     shown(&mut c, &list);
     c.panel.focused = false;
     assert!(c.tab_into_panel(false));
-    // Close leads into the messages, and they to the field's plus.
+    // The messages lead to the field's plus.
     let tab = |c: &mut ChatScene| {
         c.event(Event::Tab { reverse: false }, 0);
+        while !matches!(
+            c.panel.stop,
+            None | Some(Hit::Entry(Control::Words(..)) | Hit::Extras)
+        ) {
+            c.event(Event::Tab { reverse: false }, 0);
+        }
         c.panel.stop
     };
     let (link, spoiler) = (Stop::Link(0), Stop::Spoiler(0));
-    assert_eq!(tab(&mut c), Some(Hit::Close));
-    assert_eq!(tab(&mut c), Some(Hit::Words(1, link)));
+    let on = |i, stop| Some(Hit::Entry(Control::Words(i, stop)));
+    assert_eq!(tab(&mut c), on(1, link));
     // A link takes Enter alone.
     c.take_action();
     c.event(Event::Text(" ".into()), 0);
@@ -1316,7 +1331,7 @@ fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     c.event(Event::Key(Key::Enter), 0);
     let map = Action::OpenWeb("https://mapy.example/noc".into());
     assert_eq!(c.take_action(), Some(map));
-    assert_eq!(tab(&mut c), Some(Hit::Words(1, spoiler)));
+    assert_eq!(tab(&mut c), on(1, spoiler));
     let label = web!("message.spoiler").to_owned();
     assert_eq!(words(&c), [("mapa".to_owned(), false), (label, true)]);
     // Uncovered, it keeps the keyboard while it is read, also when a reply
@@ -1328,19 +1343,160 @@ fn links_and_covered_spoilers_in_a_thread_take_the_keyboard() {
     earlier.id = "z".into();
     list.insert(1, earlier);
     shown(&mut c, &list);
-    assert_eq!(c.panel.stop, Some(Hit::Words(2, spoiler)));
+    assert_eq!(c.panel.stop, on(2, spoiler));
     assert_eq!(words(&c)[1], hidden);
     c.thread_changed(0, ThreadChange::Removed("z".into()));
-    assert_eq!(c.panel.stop, Some(Hit::Words(1, spoiler)));
+    assert_eq!(c.panel.stop, on(1, spoiler));
     assert_eq!(tab(&mut c), Some(Hit::Extras));
     // A reader's own focus goes to the link and nowhere it is not.
     let at = |c: &ChatScene, stop| {
         let mut items = Snapshot::new(1., None, Some(c)).items.into_iter();
-        items.find(|i| *i.target() == Target::ThreadWords(1, stop))
+        items.find(|i| *i.target() == Target::ThreadEntry(Control::Words(1, stop)))
     };
     assert!(at(&c, spoiler).is_none());
     assert!(at(&c, link).unwrap().focus(None, Some(&mut c)));
-    assert_eq!(c.panel.stop, Some(Hit::Words(1, link)));
+    assert_eq!(c.panel.stop, on(1, link));
+}
+
+/// The thread's first three messages with everything a message can carry: a
+/// poll, a file and reactions, a link's card and a voice note.
+fn laden(w: u32, h: u32) -> ChatScene {
+    let mut c = scene(w, h);
+    load(&mut c, false, 3);
+    let mut list = rich_rows(3);
+    let mut note = list[1].attachments[0].clone();
+    note.id = "note".into();
+    note.is_voice_message = true;
+    note.content_type = "audio/ogg".into();
+    note.duration_seconds = Some(stellarr_client::chat_ops::Seconds(12.));
+    list[2].attachments.push(note);
+    c.thread_result(ResultView::Thread("0".into(), list));
+    c
+}
+
+#[test]
+fn what_a_threads_messages_have_to_press_is_reached_read_and_pressed() {
+    use crate::accessibility::{Snapshot, Target};
+    use crate::chat_ops::ClipPart;
+    use crate::transcript::HeadStop;
+    use Control::*;
+    let mut c = laden(1440, 900);
+    c.panel.focused = false;
+    assert!(c.tab_into_panel(false));
+    let mut walked = vec![];
+    while c.panel.stop != Some(Hit::Extras) {
+        if let Some(Hit::Entry(c)) = c.panel.stop {
+            walked.push(c);
+        }
+        c.event(Event::Tab { reverse: false }, 0);
+    }
+    let tree = Snapshot::new(1., None, Some(&c));
+    let read = |i: &crate::accessibility::Item| match i.target() {
+        Target::ThreadEntry(c) => Some(*c),
+        _ => None,
+    };
+    let told: Vec<_> = tree.items.iter().filter_map(read).collect();
+    assert_eq!(told.len(), walked.len());
+    assert!(walked.iter().all(|c| told.contains(c)), "{walked:?}");
+    let some = |want: fn(&Control) -> bool| walked.iter().copied().find(want).unwrap();
+    let name = some(|c| matches!(c, Head(1, HeadStop::Name)));
+    let card = some(|c| matches!(c, Preview(2, _)));
+    let play = some(|c| matches!(c, Clip(2, _, ClipPart::Play)));
+    let change = some(|c| matches!(c, Poll(0, PollPart::Change)));
+    // A reader's press puts the keyboard there and gives it Enter.
+    let press = |c: &mut ChatScene, on: Control| {
+        let tree = Snapshot::new(1., None, Some(c));
+        let mut items = tree.items.iter();
+        let item = items.find(|i| *i.target() == Target::ThreadEntry(on));
+        assert!(item.unwrap().focus(None, Some(c)), "{on:?}");
+        c.event(Event::Key(Key::Enter), 0);
+        c.take_action()
+    };
+    let asked = press(&mut c, Fetch(1, 0));
+    assert!(matches!(asked, Some(Action::Chat(0, Op::Download(_, f))) if f == "plan"));
+    let asked = press(&mut c, ReactionChip(1, 1));
+    assert!(matches!(asked, Some(Action::Chat(0, Op::React(id, _, true))) if id == "1"));
+    let asked = press(&mut c, play);
+    assert!(matches!(asked, Some(Action::Chat(0, Op::Play(_, f))) if f == "note"));
+    assert!(matches!(press(&mut c, card), Some(Action::OpenWeb(_))));
+    c.event(Event::Text(" ".into()), 0);
+    assert!(c.take_action().is_none(), "a link takes Enter alone");
+    assert!(matches!(press(&mut c, name), Some(Action::Social(_))));
+    assert!(c.shell.card.is_some());
+    c.event(Event::Key(Key::Escape), 0);
+    assert_eq!(c.panel.stop, Some(Hit::Entry(name)));
+    // The button that went with its press leaves the keyboard at its
+    // message.
+    assert_eq!(press(&mut c, change), None);
+    c.event(Event::Tab { reverse: false }, 0);
+    let Some(Hit::Entry(on)) = c.panel.stop else {
+        panic!("still in the messages")
+    };
+    assert_eq!(row_control(on), Some(0));
+    press(&mut c, Reply(1));
+    assert!(c.panel.focused && c.panel.stop.is_none(), "in the field");
+}
+
+#[test]
+fn the_ring_shows_what_the_keyboard_is_on_in_a_threads_messages() {
+    let mut c = laden(1440, 900);
+    // Tab was used last, so the focus is visible.
+    c.event(Event::Tab { reverse: false }, 0);
+    let stops = c.thread_row_stops();
+    let shots: Vec<_> = stops
+        .iter()
+        .map(|&(stop, _)| {
+            c.panel.stop = Some(Hit::Entry(stop));
+            let mut s = Surface::new(1440, 900);
+            c.draw(&mut s);
+            s
+        })
+        .collect();
+    let around = |s: &Surface, r: Rect| -> Vec<u8> {
+        let across = 4 * (r.width as usize + 8);
+        (r.y - 4..r.y + r.height as i32 + 4)
+            .flat_map(|y| {
+                let from = 4 * (y * 1440 + r.x - 4) as usize;
+                s.pixels()[from..from + across].to_vec()
+            })
+            .collect()
+    };
+    let head = |c: Control| matches!(c, Control::Head(..));
+    for (&(stop, r), shot) in stops.iter().zip(&shots) {
+        // Another stop of the same message, whose wash is the same.
+        let other = stops.iter().position(|&(o, _)| {
+            o != stop && row_control(o) == row_control(stop) && head(o) == head(stop)
+        });
+        let bare = &shots[other.expect("a second stop")];
+        assert_ne!(around(shot, r), around(bare, r), "{stop:?}");
+    }
+}
+
+#[test]
+fn tab_goes_from_a_threads_editor_to_its_buttons_and_back() {
+    use crate::accessibility::{Snapshot, Target};
+    let mut c = scene(1440, 900);
+    load(&mut c, false, 4);
+    c.open_thread_edit("3");
+    let lit = |c: &ChatScene, on: Control| {
+        let tree = Snapshot::new(1., None, Some(c));
+        let mut lit = tree.items.iter().filter(|i| i.focused);
+        let there = lit.next().map(|i| i.target()) == Some(&Target::ThreadEntry(on));
+        there && lit.next().is_none()
+    };
+    assert!(lit(&c, Control::EditField(3)));
+    c.event(Event::Tab { reverse: false }, 0);
+    assert!(lit(&c, Control::EditCancel(3)));
+    c.event(Event::Tab { reverse: true }, 0);
+    c.event(Event::Text("!".into()), 0);
+    let edit = |c: &ChatScene| {
+        let row = c.panel.thread_row(3).unwrap();
+        row.edit.as_ref().map(|e| e.draft.body.clone())
+    };
+    assert_eq!(edit(&c).unwrap(), "Kto idzie dziś na nocny spacer?!");
+    c.event(Event::Tab { reverse: false }, 0);
+    c.event(Event::Key(Key::Enter), 0);
+    assert!(edit(&c).is_none() && c.panel.reading());
 }
 
 /// One of the author's messages for later on the first channel: a reply to
@@ -1452,12 +1608,10 @@ fn pokaz_over_the_thread_field_is_a_tab_stop_with_the_bars_words() {
             })
             .collect()
     };
-    // Nothing waits: Close leads to the plus.
+    // Nothing waits: the messages lead to the plus.
     c.panel.focused = false;
     assert!(c.tab_into_panel(false));
-    c.event(Event::Tab { reverse: false }, 0);
-    c.event(Event::Tab { reverse: false }, 0);
-    assert_eq!(c.panel.stop, Some(Hit::Extras));
+    tab_to(&mut c, false, Hit::Extras);
     assert!(
         named(&c)
             .iter()
@@ -1956,7 +2110,7 @@ fn words(c: &ChatScene, n: usize) -> (i32, i32) {
 }
 /// The buttons of the toolbar over message `n`.
 fn bar(c: &ChatScene, n: usize) -> Vec<(crate::transcript::Button, Rect)> {
-    c.thread_bar(&c.thread_front().unwrap(), n).unwrap().1
+    c.bar_over(&c.thread_front().unwrap(), n).unwrap().1
 }
 
 /// The names of the open message menu's entries, and the lit one.
@@ -2117,7 +2271,7 @@ fn a_still_pointer_keeps_its_thread_message_through_a_reread_and_a_wheel() {
     // the thumb: the toolbar stays, and the next press is the same one.
     c.chat_result(0, ResultView::Done);
     c.thread_result(ResultView::Thread("0".into(), rows(4)));
-    assert_eq!(c.thread_toolbar_row(), Some(1));
+    assert_eq!(c.thread_toolbar_rows(), [None, Some(1)]);
     c.event(Event::Down, 0);
     c.event(Event::Up, 0);
     assert!(thumbs_up(&mut c));
@@ -2128,11 +2282,11 @@ fn a_still_pointer_keeps_its_thread_message_through_a_reread_and_a_wheel() {
     let n = c.panel.reader.as_ref().unwrap().timeline.visible().end - 2;
     let (x, y) = words(&c, n);
     c.event(Event::Move(x, y), 0);
-    assert_eq!(c.thread_toolbar_row(), Some(n));
+    assert_eq!(c.thread_toolbar_rows(), [None, Some(n)]);
     let t = c.panel.reader.as_ref().unwrap();
     let step = t.timeline.row_y(n) - t.timeline.row_y(n - 3);
     c.event(Event::Scroll(-step), 0);
-    assert_eq!(c.thread_toolbar_row(), Some(n - 3));
+    assert_eq!(c.thread_toolbar_rows(), [None, Some(n - 3)]);
 }
 
 #[test]
@@ -2143,7 +2297,7 @@ fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
     let b = c.thread_body();
     let (x, y) = words(&c, 1);
     c.event(Event::Move(x, y), 0);
-    assert_eq!(c.thread_toolbar_row(), Some(1));
+    assert_eq!(c.thread_toolbar_rows(), [None, Some(1)]);
     let kinds = |c: &ChatScene, n: usize| -> Vec<Button> {
         bar(c, n).into_iter().map(|(k, _)| k).collect()
     };
@@ -2161,7 +2315,7 @@ fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
     // is in.
     let (x, y) = words(&c, 3);
     c.event(Event::Move(x, y), 0);
-    assert_eq!(c.thread_toolbar_row(), Some(3));
+    assert_eq!(c.thread_toolbar_rows(), [None, Some(3)]);
     assert_eq!(
         kinds(&c, 3)[4..],
         [Button::Reply, Button::Edit, Button::Delete]
@@ -2180,18 +2334,18 @@ fn the_channels_toolbar_hangs_over_the_thread_message_under_the_pointer() {
     let pick = own[3].1;
     click(&mut c, pick.x + 14, pick.y + 14);
     assert_eq!(c.engaged(), Some((Source::Thread, "3")));
-    assert_eq!(c.thread_toolbar_row(), Some(3));
+    assert_eq!(c.thread_toolbar_rows(), [None, Some(3)]);
     click(&mut c, pick.x + 14, pick.y + 14);
     assert!(c.engaged().is_none());
     // Off the messages it goes.
     c.event(Event::Move(b.x + 4, b.y + b.height as i32 + 30), 0);
-    assert_eq!(c.thread_toolbar_row(), None);
+    assert_eq!(c.thread_toolbar_rows(), [None, None]);
     // A phone keeps the dots instead.
     let mut c = scene(680, 900);
     load(&mut c, true, 4);
     let (x, y) = words(&c, 1);
     c.event(Event::Move(x, y), 0);
-    assert_eq!(c.thread_toolbar_row(), None);
+    assert_eq!(c.thread_toolbar_rows(), [None, None]);
 }
 
 #[test]

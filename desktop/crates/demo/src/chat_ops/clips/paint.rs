@@ -230,7 +230,7 @@ impl ChatScene {
     }
     /// Draws a player in place of the file card; false when the file is
     /// not one that plays. `key` is the row and attachment of a channel
-    /// row, whose parts take the keyboard.
+    /// row; an open thread's has none.
     pub(crate) fn draw_clip_card(
         &self,
         s: &mut Surface,
@@ -269,7 +269,10 @@ impl ChatScene {
             Home::Panel(i) => self.panel.keyed(PanelTarget::Sound(i, part)),
             _ if !self.keyboard_led() => false,
             Home::Row(i, n) => self.on_row(Control::Clip(i, n, part)).1,
-            Home::Thread => false,
+            Home::Thread => {
+                let held = self.thread_file_keyed(c.f);
+                matches!(held, Some(Control::Clip(_, _, at)) if at == part)
+            }
             Home::Page | Home::Window => self.clip_screen().is_some_and(|v| v.focus == Some(part)),
         }
     }

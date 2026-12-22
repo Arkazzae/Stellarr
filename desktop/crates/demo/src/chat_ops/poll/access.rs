@@ -5,13 +5,13 @@ use crate::accessibility::{Snapshot, Target};
 use accesskit::{Node, Role, Toggled};
 
 impl ChatScene {
-    /// The poll in channel row `i`, inside `area`.
-    pub(crate) fn accessible_poll(&self, tree: &mut Snapshot, i: usize, area: Rect) {
-        let row = &self.front().messages[i];
+    /// The poll in row `i` of `front`.
+    pub(crate) fn accessible_poll(&self, tree: &mut Snapshot, front: &Front, i: usize) {
+        let (row, area) = (&front.messages[i], front.view);
         let Some((p, c)) = row.poll_state() else {
             return;
         };
-        let at = self.poll_place(i);
+        let at = self.poll_at_row(front, i);
         let l = layout(p, c, at.w);
         let kind = kind_words(p, c);
         let Some(card) = moved(l.card, at.x, at.y).intersection(area) else {
@@ -43,9 +43,8 @@ impl ChatScene {
                 let button = l.buttons.iter().find(|b| b.part == part);
                 button.map_or("", |b| b.label).into()
             };
-            let control = Control::Poll(i, part);
-            let focused = self.focus.focused == Some(control);
-            let node = tree.control(Target::Shell(control), r, Role::Button, &name, focused);
+            let (target, focused) = self.row_node(front, Control::Poll(i, part));
+            let node = tree.control(target, r, Role::Button, &name, focused);
             if let Some(a) = answer.filter(|_| vote) {
                 node.set_toggled(Toggled::from(c.picked.contains(&a.id)));
             }

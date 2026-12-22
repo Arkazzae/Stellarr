@@ -4,6 +4,7 @@
 //! it. The card is laid out from a corner and a width, so the channel and a
 //! thread draw and press the same one.
 use super::*;
+use crate::transcript::Front;
 use stellarr_client::chat_ops::{
     Poll,
     agenda::{
@@ -639,11 +640,19 @@ struct Ask {
 }
 
 impl ChatScene {
+    /// Where row `i` of `front` draws its card.
+    fn poll_at_row(&self, front: &Front, i: usize) -> Place {
+        if front.thread() {
+            self.thread_poll_place(&front.messages[i], front.poll(i))
+        } else {
+            self.poll_place(i)
+        }
+    }
     /// Where row `i` of the channel draws its card, with the keyboard on it
     /// while its focus is visible.
     fn poll_place(&self, i: usize) -> Place {
-        let (front, area) = (self.front(), self.material(i));
-        let files = front.messages[i].files_height(area.width, front.style);
+        let front = self.front();
+        let area = front.poll(i);
         let part = |c: Option<Control>| match c {
             Some(Control::Poll(j, part)) if i == j => Some(part),
             _ => None,
@@ -651,23 +660,27 @@ impl ChatScene {
         Place {
             thread: false,
             x: area.x,
-            y: area.y + files as i32,
+            y: area.y,
             w: area.width,
             pointer: self.pointer.filter(|_| part(self.focus.hovered).is_some()),
             focus: part(self.focus.focused).filter(|_| self.focus_visible()),
         }
     }
-    /// The parts of channel row `i`'s card, for the pointer and the keyboard.
-    pub(crate) fn poll_controls(&self, i: usize) -> Vec<(Control, Rect)> {
-        let row = &self.front().messages[i];
+    /// The parts of the card of row `i` of `front`, for the keyboard.
+    pub(crate) fn poll_stops(&self, front: &Front, i: usize) -> Vec<(Control, Rect)> {
+        let row = &front.messages[i];
         if row.poll_card.is_none() {
             return vec![];
         }
-        let at = self.poll_place(i);
-        row.poll_parts((at.x, at.y), at.w)
+        let at = front.poll(i);
+        row.poll_parts((at.x, at.y), at.width)
             .into_iter()
             .map(|(part, r)| (Control::Poll(i, part), r))
             .collect()
+    }
+    /// The same of a row on screen, for the pointer too.
+    pub(crate) fn poll_controls(&self, i: usize) -> Vec<(Control, Rect)> {
+        self.poll_stops(&self.front(), i)
     }
     /// A click or Enter on a part of channel row `i`'s card.
     pub(crate) fn poll_activate(&mut self, i: usize, part: Part) {
@@ -805,7 +818,7 @@ impl ChatScene {
             let spot = Spot { thread, row, part };
             self.poll_at(spot)?.poll_voters_of(part).map(|_| spot)
         };
-        if let Some((row, part)) = self.thread_poll_hover() {
+        if let Some((row, part)) = self.thread_poll_spot() {
             return spot(true, row, part);
         }
         let keyboard = self.focus.focused.filter(|_| self.focus_visible());

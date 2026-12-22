@@ -96,12 +96,14 @@ fn the_way_down_shows_up_in_a_thread_and_names_what_arrived() {
     c.event(Event::Text("ok".into()), 0);
     assert_eq!(c.thread_caption(), "ok");
     // Nothing new: the round arrow again. The keyboard finds it after the
-    // header's buttons.
+    // header's buttons and what the messages have to press.
     c.event(Event::Move(body.x + 90, body.y + 90), 0);
     c.event(Event::Scroll(-300), 0);
     assert_eq!(c.thread_jump().unwrap().width, 34);
     assert!(c.tab_into_thread(false));
-    for _ in 0..2 {
+    let rows = c.thread_row_stops().len();
+    assert!(rows > 0);
+    for _ in 0..rows + 2 {
         c.event(Event::Tab { reverse: false }, 0);
     }
     assert_eq!(c.panel.stop, Some(Hit::Latest));

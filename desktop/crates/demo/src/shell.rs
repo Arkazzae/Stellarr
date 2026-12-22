@@ -654,11 +654,8 @@ impl ChatScene {
     }
     /// The phone's dots on the channel's row `i`.
     pub(super) fn more_rect(&self, i: usize) -> Option<Rect> {
-        let row = &self.room().messages[i];
-        if !self.geometry.compact_actions || row.wire().is_none() || row.outgoing() {
-            return None;
-        }
-        Some(self.channel_front().dots(i))
+        let front = self.channel_front();
+        self.has_dots(&front.messages[i]).then(|| front.dots(i))
     }
     pub(super) fn group(&self, i: usize) -> &str {
         if let Some(nav) = &self.shell.navigation {

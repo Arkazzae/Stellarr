@@ -14,6 +14,7 @@ mod reader;
 mod scroll;
 mod transcript;
 use super::*;
+use crate::transcript::{entry_moved, row_control};
 use Control::*;
 use entries::Part;
 pub(super) use opening::Opening;
@@ -307,9 +308,11 @@ impl ChatScene {
                     reader.selected = reader
                         .selected
                         .and_then(|n| (n != at).then_some(n - usize::from(n > at)));
-                    if let Some(Hit::Words(n, stop)) = self.panel.stop {
-                        self.panel.stop =
-                            (n != at).then_some(Hit::Words(n - usize::from(n > at), stop));
+                    if let Some(Hit::Entry(c)) = self.panel.stop
+                        && let Some(n) = row_control(c)
+                    {
+                        let moved = entry_moved(c, n - usize::from(n > at));
+                        self.panel.stop = (n != at).then_some(Hit::Entry(moved));
                     }
                     self.retain_gallery();
                     self.reflow_thread();
@@ -361,9 +364,11 @@ impl ChatScene {
         }
         let (held, near) = (r.held(), r.at_bottom());
         let selection = r.selected.take().map(|n| r.rows[n].id(n));
-        // The keyboard stays on the words it was on.
-        let words = match self.panel.stop {
-            Some(Hit::Words(n, stop)) => r.rows.get(n).map(|row| (row.id(n), stop)),
+        // The keyboard stays on the message it was on.
+        let keyed = match self.panel.stop {
+            Some(Hit::Entry(c)) => {
+                row_control(c).and_then(|n| r.rows.get(n).map(|row| (row.id(n), c)))
+            }
             _ => None,
         };
         // The pointer stays on the message it was on, and on its toolbar.
@@ -446,8 +451,9 @@ impl ChatScene {
                 .position(|row| row.wire().is_some_and(|m| m.id == id))
         };
         r.selected = selection.and_then(find);
-        if matches!(self.panel.stop, Some(Hit::Words(..))) {
-            self.panel.stop = words.and_then(|(id, stop)| Some(Hit::Words(find(id)?, stop)));
+        if matches!(self.panel.stop, Some(Hit::Entry(_))) {
+            let moved = keyed.and_then(|(id, c)| Some(entry_moved(c, find(id)?)));
+            self.panel.stop = moved.map(Hit::Entry);
         }
         r.hover = hovered.and_then(find).map(|n| (n, None));
         r.edit_keys &= r.rows.iter().any(|row| row.edit.is_some());

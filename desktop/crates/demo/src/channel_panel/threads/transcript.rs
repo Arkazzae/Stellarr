@@ -18,16 +18,6 @@ pub(crate) enum Target {
 }
 
 impl Front<'_> {
-    /// Row `n`'s files where they lie in the window.
-    fn files(&self, n: usize) -> impl Iterator<Item = (usize, Rect)> {
-        let (area, style) = (self.material(n), self.style);
-        let parts = self.messages[n].parts(area.width, style);
-        let tiles = parts.flat_map(move |p| p.tiles(style));
-        tiles.map(move |(i, r)| {
-            let r = Rect::new(area.x + r.x, area.y + r.y, r.width, r.height);
-            (i, r)
-        })
-    }
     /// The file of row `n` under `at`, else the first one it has.
     fn file_at(&self, n: usize, at: Option<(i32, i32)>) -> Option<usize> {
         let under = |r: Rect| at.is_some_and(|(x, y)| r.contains(x, y));

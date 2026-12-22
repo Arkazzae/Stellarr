@@ -1,6 +1,7 @@
 //! How an event looks, after `EventCard.module.css`.
 use super::*;
 use crate::controls::{self, State};
+use crate::transcript::Front;
 use stellarr_ui::icons::draw as icon;
 
 /// `.leaf`: the weekday and the day, on a card and in the list.
@@ -200,34 +201,35 @@ impl ChatScene {
     /// Where row `i` of the channel draws its card, with the keyboard on it
     /// while its focus is visible: under the files and the poll.
     pub(super) fn event_place(&self, i: usize) -> Place {
-        let (front, area) = (self.front(), self.material(i));
-        let row = &front.messages[i];
-        let files = row.files_height(area.width, front.style);
-        let above = files + row.poll_height(area.width);
+        let area = self.front().event(i);
         let part = |c: Option<Control>| match c {
             Some(Control::Meeting(j, part)) if i == j => Some(part),
             _ => None,
         };
         Place {
             x: area.x,
-            y: area.y + above as i32,
+            y: area.y,
             w: area.width,
             pointer: self.pointer.filter(|_| part(self.focus.hovered).is_some()),
             down: part(self.focus.pressed).is_some(),
             focus: part(self.focus.focused).filter(|_| self.focus_visible()),
         }
     }
-    /// The parts of channel row `i`'s card, for the pointer and the keyboard.
-    pub(crate) fn event_controls(&self, i: usize) -> Vec<(Control, Rect)> {
-        let row = &self.front().messages[i];
+    /// The parts of the card of row `i` of `front`, for the keyboard.
+    pub(crate) fn event_stops(&self, front: &Front, i: usize) -> Vec<(Control, Rect)> {
+        let row = &front.messages[i];
         if row.event_card.is_none() {
             return vec![];
         }
-        let at = self.event_place(i);
-        let parts = row.event_parts((at.x, at.y), at.w).into_iter();
+        let at = front.event(i);
+        let parts = row.event_parts((at.x, at.y), at.width).into_iter();
         parts
             .map(|(part, r)| (Control::Meeting(i, part), r))
             .collect()
+    }
+    /// The same of a row on screen, for the pointer too.
+    pub(crate) fn event_controls(&self, i: usize) -> Vec<(Control, Rect)> {
+        self.event_stops(&self.front(), i)
     }
     /// A click or Enter on a part of channel row `i`'s card.
     pub(crate) fn event_activate(&mut self, i: usize, part: Part) {

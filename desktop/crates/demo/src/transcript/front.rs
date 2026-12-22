@@ -155,6 +155,25 @@ impl<'a> Front<'a> {
         let y = self.row_end(i) - style.pad as i32 - row.extra_height(w, style) as i32;
         Rect::new(self.text(), y, w, row.material_height(w, style))
     }
+    /// The corner of row `i`'s poll, under the files, and the width it may
+    /// take.
+    pub(crate) fn poll(&self, i: usize) -> Rect {
+        let area = self.material(i);
+        let files = self.messages[i].files_height(area.width, self.style);
+        Rect {
+            y: area.y + files as i32,
+            ..area
+        }
+    }
+    /// The same of its event, which stands under the poll.
+    pub(crate) fn event(&self, i: usize) -> Rect {
+        let area = self.poll(i);
+        let poll = self.messages[i].poll_height(area.width);
+        Rect {
+            y: area.y + poll as i32,
+            ..area
+        }
+    }
     /// Where row `i`'s words start, which its editor takes over.
     pub(crate) fn words(&self, i: usize) -> (i32, i32) {
         let top = self.row_y(i) + self.messages[i].body_top(self.style) as i32;

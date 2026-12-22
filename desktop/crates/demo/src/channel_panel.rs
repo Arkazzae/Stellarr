@@ -156,9 +156,8 @@ enum Hit {
     DropTime,
     /// Composer actions shared with the channel row.
     Tool(Control),
-    /// A link, a covered spoiler or a copy button in the words of a message,
-    /// by its row.
-    Words(usize, inline::stops::Stop),
+    /// A control of one of the messages, by its row there.
+    Entry(Control),
 }
 
 #[derive(Default)]

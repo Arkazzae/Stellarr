@@ -10,6 +10,8 @@ pub(crate) enum Part {
     /// The channel's messages, inside `Room`, or a conversation's.
     Log,
     Thread,
+    /// The thread's messages, inside `Thread`.
+    Replies,
     Panel,
     People,
     /// A channel's menu.
@@ -57,7 +59,7 @@ impl Part {
         match self {
             Self::Servers | Self::Rail | Self::Talks => Role::Navigation,
             Self::Room => Role::Main,
-            Self::Log => Role::Log,
+            Self::Log | Self::Replies => Role::Log,
             Self::Thread | Self::Panel | Self::People => Role::Complementary,
             Self::Nearby | Self::Profile | Self::Chat => Role::Complementary,
             Self::Menu => Role::Menu,
@@ -124,7 +126,7 @@ impl ChatScene {
                     "Nachrichten in #{channel}"
                 ));
             }
-            Part::Thread => node.set_label(web!("room.thread")),
+            Part::Thread | Part::Replies => node.set_label(web!("room.thread")),
             Part::Panel => node.set_label(web!("room.channelMaterials")),
             Part::People => node.set_label(web!("roster.people")),
             Part::Menu => node.set_label(self.channel_menu_name().unwrap_or_default()),

@@ -77,13 +77,25 @@ impl Row {
     }
 }
 
+/// The chips of row `i` of `front` where they are drawn.
+pub(super) fn chip_stops(front: &Front, i: usize) -> impl Iterator<Item = (Control, Rect)> {
+    let chips = front.chips(i).into_iter().enumerate();
+    chips.map(move |(n, r)| (Control::ReactionChip(i, n as u8), r))
+}
+/// `message.reactionCount`: the emoji and how many reacted with it.
+pub(super) fn chip_name(row: &Row, n: u8) -> Option<String> {
+    let (emoji, count, _) = row.reactions().nth(usize::from(n))?;
+    Some(tr_fmt!(
+        "{emoji}, liczba reakcji: {count}",
+        "{emoji}, reactions: {count}",
+        "{emoji}, Reaktionen: {count}"
+    ))
+}
+
 impl ChatScene {
     /// The chips of the channel's row `i` where they are drawn.
     pub(crate) fn chip_rects(&self, i: usize) -> Vec<(Control, Rect)> {
-        let chips = self.channel_front().chips(i).into_iter().enumerate();
-        chips
-            .map(|(n, r)| (Control::ReactionChip(i, n as u8), r))
-            .collect()
+        chip_stops(&self.channel_front(), i).collect()
     }
     /// `.react-chip`: raised, or tinted and edged with the accent when one
     /// is yours; the pointer brings the others a stronger line and lifts
@@ -149,15 +161,5 @@ impl ChatScene {
                 view::reaction_face().draw(s, x + 5, y + 4, &count.to_string(), color);
             });
         }
-    }
-    /// `message.reactionCount`: the emoji and how many reacted with it.
-    pub(crate) fn chip_name(&self, i: usize, n: u8) -> Option<String> {
-        let row = self.room().messages.get(i)?;
-        let (emoji, count, _) = row.reactions().nth(usize::from(n))?;
-        Some(tr_fmt!(
-            "{emoji}, liczba reakcji: {count}",
-            "{emoji}, reactions: {count}",
-            "{emoji}, Reaktionen: {count}"
-        ))
     }
 }

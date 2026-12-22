@@ -306,7 +306,7 @@ fn rows_make_room_for_their_players_at_1280_and_narrow() {
             assert!(cw <= column.min(420), "{w}: {cw} in {column}");
             assert_eq!(row.extra_height(column, c.appearance.style), 6 + ch);
             // Every part lies on the card, inside the column.
-            let cards = c.clip_cards(i);
+            let cards = c.clip_cards(&c.front(), i);
             let [(0, card)] = cards[..] else {
                 panic!("{cards:?}")
             };
@@ -791,7 +791,7 @@ fn preview_players() {
         let p = c.clip_player(&c.clip_attachment("v3").unwrap());
         p.clip.state.error();
         c.scroll_by(i64::MIN);
-        let stage = c.clip_cards(0)[0].1;
+        let stage = c.clip_cards(&c.front(), 0)[0].1;
         c.event(Event::Move(stage.x + 40, stage.y + 40), 0);
         shot(&c, "playing", w, h);
         // Full screen.

@@ -147,8 +147,8 @@ impl ChatScene {
                     self.go_to_side(tree, &mut sides, Area::Log);
                     if let Some(front) = &front {
                         self.accessible_message(tree, front, i, &[]);
+                        self.accessible_pictures(tree, front, i, clip);
                     }
-                    self.accessible_pictures(tree, i, clip);
                     continue;
                 }
                 Step::Control(i, within) => (i, within),

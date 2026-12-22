@@ -1219,7 +1219,8 @@ fn tab_walks_each_message_toolbar_then_its_chips() {
     c.focus.focused = Some(Reply(1));
     assert_eq!(c.toolbar_rows(), [Some(1), None]);
     assert_eq!(
-        c.entry_control_name(Quick(0, 1)).as_deref(),
+        c.entry_control_name(&c.channel_front(), Quick(0, 1))
+            .as_deref(),
         Some(tr_fmt!("Zareaguj: {}", "React: {}", "Reagieren: {}", "❤️").as_str())
     );
 }

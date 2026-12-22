@@ -40,8 +40,8 @@ pub(crate) enum Button {
     Delete,
 }
 impl Button {
-    /// The channel's control for this button on row `i`.
-    pub(super) fn on_row(self, i: usize) -> Control {
+    /// The control this button is on row `i`.
+    pub(crate) fn on_row(self, i: usize) -> Control {
         match self {
             Button::Quick(k) => Control::Quick(i, k),
             Button::Pick => Control::Pick(i),
@@ -56,7 +56,7 @@ impl Button {
 
 /// The pill over `entry`'s top-right corner for these slots, and each
 /// button in it; `None` slots are the rule.
-pub(crate) fn bar_layout(entry: Rect, slots: &[Option<Button>]) -> (Rect, Vec<(Button, Rect)>) {
+fn bar_layout(entry: Rect, slots: &[Option<Button>]) -> (Rect, Vec<(Button, Rect)>) {
     let inner: i32 = slots
         .iter()
         .map(|s| if s.is_some() { BUTTON as i32 } else { RULE })
@@ -171,14 +171,26 @@ impl ChatScene {
         );
         out
     }
-    /// Row `i`'s pill and its buttons; none on a phone.
-    fn toolbar_layout(&self, i: usize) -> Option<(Rect, Vec<(Button, Rect)>)> {
+    /// The pill over row `i` of `front` and its buttons; none on a phone.
+    pub(crate) fn bar_over(&self, front: &Front, i: usize) -> Option<(Rect, Vec<(Button, Rect)>)> {
         if self.geometry.compact_actions {
             return None;
         }
-        let row = (self.room().messages.get(i)).filter(|row| !row.outgoing())?;
-        let slots = self.toolbar_slots_for(row, Source::Channel);
-        Some(bar_layout(self.entry_rect(i), &slots))
+        let row = front.messages.get(i).filter(|row| !row.outgoing())?;
+        let source = if front.thread() {
+            Source::Thread
+        } else {
+            Source::Channel
+        };
+        let slots = self.toolbar_slots_for(row, source);
+        Some(bar_layout(front.entry_rect(i), &slots))
+    }
+    /// Whether `row` has the phone's dots in the toolbar's place.
+    pub(crate) fn has_dots(&self, row: &Row) -> bool {
+        self.geometry.compact_actions && row.wire().is_some() && !row.outgoing()
+    }
+    fn toolbar_layout(&self, i: usize) -> Option<(Rect, Vec<(Button, Rect)>)> {
+        self.bar_over(&self.channel_front(), i)
     }
     pub(crate) fn toolbar_rect(&self, i: usize) -> Option<Rect> {
         self.toolbar_layout(i).map(|(bar, _)| bar)
@@ -205,7 +217,7 @@ impl ChatScene {
             _ => false,
         }
     }
-    pub(crate) fn toolbar_label(&self, c: Control) -> Option<String> {
+    pub(crate) fn toolbar_label(&self, front: &Front, c: Control) -> Option<String> {
         Some(match c {
             Control::Quick(_, k) => {
                 let quick = self.quick_reactions();
@@ -216,7 +228,7 @@ impl ChatScene {
             Control::Reply(_) => web!("message.action.reply").into(),
             Control::Thread(_) => web!("message.action.thread").into(),
             Control::Edit(_) => web!("message.action.edit").into(),
-            Control::Pin(i) if self.room().messages.get(i).is_some_and(Row::pinned) => {
+            Control::Pin(i) if front.messages.get(i).is_some_and(Row::pinned) => {
                 web!("message.action.unpin").into()
             }
             Control::Pin(_) => web!("message.action.pin").into(),

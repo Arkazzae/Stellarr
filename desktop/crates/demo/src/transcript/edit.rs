@@ -49,8 +49,8 @@ pub(crate) enum EditPart {
     Save,
 }
 impl EditPart {
-    /// The channel's control for this part on row `i`.
-    fn on_row(self, i: usize) -> Control {
+    /// The control this part is on row `i`.
+    pub(crate) fn on_row(self, i: usize) -> Control {
         match self {
             EditPart::Field => Control::EditField(i),
             EditPart::Cancel => Control::EditCancel(i),
@@ -260,20 +260,21 @@ fn button_width(label: &str) -> u32 {
 }
 
 impl ChatScene {
-    /// Where row `i`'s editor starts: the message's text would start there.
-    fn edit_origin(&self, i: usize) -> (i32, i32) {
-        self.channel_front().words(i)
-    }
-    /// The field, Cancel and Save of row `i`'s editor.
-    pub(crate) fn inline_edit_controls(&self, i: usize) -> Vec<(Control, Rect)> {
-        let Some(edit) = self.room().messages.get(i).and_then(|r| r.edit.as_ref()) else {
+    /// The field, Cancel and Save of the editor on row `i` of `front`.
+    pub(super) fn edit_stops(&self, front: &Front, i: usize) -> Vec<(Control, Rect)> {
+        let Some(edit) = front.messages.get(i).and_then(|r| r.edit.as_ref()) else {
             return vec![];
         };
-        let (x, y) = self.edit_origin(i);
+        // It starts where the message's text would.
+        let (x, y) = front.words(i);
         edit.rects(x, y)
             .into_iter()
             .map(|(part, r)| (part.on_row(i), r))
             .collect()
+    }
+    /// The same of the channel's row `i`.
+    pub(crate) fn inline_edit_controls(&self, i: usize) -> Vec<(Control, Rect)> {
+        self.edit_stops(&self.channel_front(), i)
     }
     fn refit_row(&mut self, i: usize) {
         let (col, style) = (self.geometry.column(), self.appearance.style);

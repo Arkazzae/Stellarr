@@ -2,6 +2,8 @@
 //! a thread: the lines drawn over a message, then the message itself.
 use super::*;
 use crate::accessibility::live::{Log, Place, TAIL};
+use crate::accessibility::parts::Part;
+use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::{parts::Stands, plays};
 use crate::embeds::Card;
@@ -197,14 +199,12 @@ impl ChatScene {
             Control::Head(n, stop) if n == i => Some((stop, r)),
             _ => None,
         });
-        let aside = self.panel_has_focus();
         let button = |tree: &mut Snapshot, stop: HeadStop, r: Rect, name: &str| {
             let Some(r) = r.intersection(clip) else {
                 return;
             };
-            let c = Control::Head(i, stop);
-            let focused = self.focus.focused == Some(c) && !aside;
-            let node = tree.control(Target::Shell(c), r, Role::Button, name, focused);
+            let (at, focused) = self.row_node(front, Control::Head(i, stop));
+            let node = tree.control(at, r, Role::Button, name, focused);
             match stop {
                 HeadStop::Reply => node.set_description(web!("message.goTo")),
                 _ => node.set_has_popup(HasPopup::Dialog),
@@ -244,9 +244,7 @@ impl ChatScene {
         let author = self.author_of(row);
         let whose = !row.grouped || front.timeline.visible().next() == Some(i);
         let whose = whose.then_some(author);
-        // A thread's polls, pictures and players have no nodes of their own.
-        let thread = front.thread();
-        let words = row.spoken(whose, &row.whole(!thread));
+        let words = row.spoken(whose, &row.whole(true));
         let height = front.timeline.height(i).saturating_sub(from);
         say(tree, row.target(i, None), strip(from, height), clip, &words);
         for (stop, r) in head {
@@ -264,35 +262,80 @@ impl ChatScene {
                 && n == i
                 && let Some(r) = r.intersection(clip)
             {
-                let focused = self.focus.focused == Some(c) && !aside;
+                let (at, focused) = self.row_node(front, c);
                 let lit = self.lit_language(front.list(), i, stop);
-                word(tree, Target::Shell(c), r, row, stop, focused, lit);
+                word(tree, at, r, row, stop, focused, lit);
             }
         }
-        if !thread {
-            return;
+    }
+    /// What the control `c` of a message of `front` is in the tree, and
+    /// whether it has the keyboard.
+    pub(crate) fn row_node(&self, front: &Front, c: Control) -> (Target, bool) {
+        if front.thread() {
+            return (Target::ThreadEntry(c), self.thread_keyed() == Some(c));
         }
-        for (stop, boxes) in self.thread_row_words(i) {
-            if let Some(r) = boxes.iter().find_map(|r| r.intersection(clip)) {
-                let focused = self.thread_word_focused() == Some((i, stop));
-                let lit = self.lit_language(front.list(), i, stop);
-                word(
-                    tree,
-                    Target::ThreadWords(i, stop),
-                    r,
-                    row,
-                    stop,
-                    focused,
-                    lit,
-                );
+        let focused = self.focus.focused == Some(c) && !self.panel_has_focus();
+        (Target::Shell(c), focused)
+    }
+    /// The messages of `front` on screen, each followed by its own among
+    /// `stops`, which come in the order Tab visits them.
+    pub(crate) fn accessible_rows(
+        &self,
+        tree: &mut Snapshot,
+        front: &Front,
+        stops: &[(Control, Rect)],
+    ) {
+        let mut rows = front.timeline.visible().peekable();
+        let mut read = |tree: &mut Snapshot, last: usize| {
+            while let Some(i) = rows.next_if(|i| *i <= last) {
+                self.accessible_message(tree, front, i, stops);
+                self.accessible_clips(tree, front, i);
+                self.accessible_pictures(tree, front, i, front.view);
+                self.accessible_poll(tree, front, i);
+                self.accessible_event(tree, front, i);
+            }
+        };
+        for &(c, field) in stops {
+            if let Some(i) = row_control(c) {
+                read(tree, i);
+            }
+            // What stands over a message and in its words was read with it.
+            if matches!(c, Control::Words(..) | Control::Head(..)) {
+                continue;
+            }
+            let name = self.entry_control_name(front, c);
+            let (Some(name), Some(r)) = (name, field.intersection(front.view)) else {
+                continue;
+            };
+            let role = match c {
+                Control::EditField(_) => Role::MultilineTextInput,
+                Control::Preview(..) => Role::Link,
+                _ => Role::Button,
+            };
+            let (at, focused) = self.row_node(front, c);
+            let node = tree.control(at, r, role, &name, focused);
+            if role == Role::Link {
+                node.add_action(Request::Click);
+            }
+            if let Control::Fetch(i, n) = c
+                && let Some(m) = front.messages[i].wire()
+            {
+                self.save_node(node, &m.attachments[n].id);
+            }
+            self.entry_state(front, c, node);
+            if let Control::EditField(i) = c
+                && let Some(edit) = &front.messages[i].edit
+            {
+                tree.typed(&edit.draft, Wrap::Message(field, edit.hand()));
             }
         }
+        read(tree, usize::MAX);
     }
 
     /// Which reactions are yours and whether the message is pinned, as the
     /// web's buttons say it, and what opens something.
-    pub(crate) fn entry_state(&self, c: Control, node: &mut Node) {
-        let row = |i: usize| self.room().messages.get(i);
+    fn entry_state(&self, front: &Front, c: Control, node: &mut Node) {
+        let row = |i: usize| front.messages.get(i);
         let mine = |i, emoji: &str| {
             row(i).is_some_and(|r| r.reactions().any(|(e, _, mine)| mine && e == emoji))
         };
@@ -347,12 +390,14 @@ impl ChatScene {
 
     /// The thread's messages between its header and its field.
     pub(crate) fn accessible_thread_messages(&self, tree: &mut Snapshot) {
-        let Some(front) = self.thread_front() else {
+        let front = self.thread_front();
+        let Some(front) = front.filter(|front| !front.messages.is_empty()) else {
             return;
         };
-        for i in front.timeline.visible() {
-            self.accessible_message(tree, &front, i, &[]);
-        }
+        self.accessible_part(tree, Part::Replies, front.view);
+        let outer = tree.enter();
+        self.accessible_rows(tree, &front, &self.thread_row_stops());
+        tree.leave(outer);
     }
 }
 

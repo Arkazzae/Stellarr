@@ -1,8 +1,8 @@
 //! The reader's keyboard, as the web's thread panel has it: Tab walks the
-//! header's buttons, the links and spoilers in the messages, the way back
-//! down, the chips' buttons, **Pokaż** on the bar of scheduled replies, the
-//! plus, the field, the field's buttons and Send, and Enter or Space presses
-//! the button with the ring as a click would.
+//! header's buttons, what the messages have to press, as the channel's do,
+//! the way back down, the chips' buttons, **Pokaż** on the bar of scheduled
+//! replies, the plus, the field, the field's buttons and Send, and Enter or
+//! Space presses the button with the ring as a click would.
 use super::reader::ThreadBox;
 use super::*;
 use crate::accessibility::live::Line;
@@ -12,23 +12,35 @@ use crate::chat_ops::cards;
 use crate::composer::{self, voice::Knob};
 use crate::inline::stops::Stop;
 use crate::select::List;
-use crate::transcript::EditPart;
-use accesskit::{Node, Role};
+use crate::transcript::{self, EditPart};
+use accesskit::Role;
+use stellarr_client::chat_ops::Attachment;
+
+/// How many stops stand in the header, over the messages: Expand and Close.
+const HEAD: usize = 2;
 
 impl ChatScene {
     /// The reader's stops in the web panel's order. `None` is the field,
     /// which takes the typing.
     fn thread_stops(&self, laid: &ThreadBox) -> Vec<Option<Hit>> {
-        let mut stops = vec![Some(Hit::Expand), Some(Hit::Close)];
+        let mut stops = self.thread_frame(laid);
+        let rows = self.thread_row_stops().into_iter();
+        stops.splice(HEAD..HEAD, rows.map(|(c, _)| Some(Hit::Entry(c))));
+        stops
+    }
+    /// What the messages on screen have to press, first to last.
+    pub(crate) fn thread_row_stops(&self) -> Vec<(Control, Rect)> {
+        let mut stops = vec![];
         if let Some(front) = self.thread_front() {
-            let seen =
-                |boxes: &[Rect]| (boxes.iter()).any(|r| r.intersection(front.view).is_some());
             for n in front.timeline.visible() {
-                let words = self.thread_row_words(n).into_iter();
-                let words = words.filter(|(_, boxes)| seen(boxes));
-                stops.extend(words.map(|(stop, _)| Some(Hit::Words(n, stop))));
+                self.row_stops(&front, n, &mut stops);
             }
         }
+        stops
+    }
+    /// The stops round the messages: the header's, then those under them.
+    fn thread_frame(&self, laid: &ThreadBox) -> Vec<Option<Hit>> {
+        let mut stops = vec![Some(Hit::Expand), Some(Hit::Close)];
         // The way back down stands under the messages.
         stops.extend(self.thread_jump().map(|_| Some(Hit::Latest)));
         // The chips stand over the bar, and the bar over the field, before
@@ -85,8 +97,8 @@ impl ChatScene {
             Some(Hit::ShowScheduled) => self.thread_waiting_show(laid.base()),
             Some(Hit::Chip(n, part)) => laid.chips.at(n, part),
             Some(Hit::DropTime) => laid.time.map(|(_, remove)| remove),
-            // The words of a message have rings of their own.
-            Some(Hit::Discard | Hit::Style(_) | Hit::Words(..)) => None,
+            // What a message has to press has rings of its own.
+            Some(Hit::Discard | Hit::Style(_) | Hit::Entry(_)) => None,
         }
     }
     /// The cursor over the reader, at a place inside it.
@@ -107,7 +119,7 @@ impl ChatScene {
             Some(RowTarget::CardAction(cards::Hit::Image(_))) => return Cursor::ZoomIn,
             Some(_) => return Cursor::Pointer,
         }
-        let mut stops = self.thread_stops(&laid).into_iter();
+        let mut stops = self.thread_frame(&laid).into_iter();
         let at = |stop| self.thread_stop_rect(r, &laid, stop);
         match stops.find(|&stop| at(stop).is_some_and(|r| r.contains(x, y))) {
             Some(Some(_)) => Cursor::Pointer,
@@ -129,10 +141,16 @@ impl ChatScene {
             let laid = self.thread_box(r);
             let stops = self.thread_stops(&laid);
             let n = stops.len();
-            let at = stops
-                .iter()
-                .position(|s| *s == self.panel.stop)
-                .unwrap_or(0);
+            let on = self.thread_keyed().map(Hit::Entry).or(self.panel.stop);
+            let row = |stop: &Option<Hit>| match stop {
+                Some(Hit::Entry(c)) => transcript::row_control(*c),
+                _ => None,
+            };
+            // What left its message, as a vote's button does, leaves the
+            // keyboard at the message.
+            let left = || stops.iter().position(|s| row(s) == row(&on));
+            let at = stops.iter().position(|s| *s == on).or_else(left);
+            let at = at.unwrap_or(0);
             // Beside the room the thread is one stop in the page's ring, as
             // the channel's panel is.
             let edge = if *reverse { 0 } else { n - 1 };
@@ -144,14 +162,17 @@ impl ChatScene {
                 }
                 return Some(true);
             }
-            self.panel.stop = stops[if *reverse {
-                (at + n - 1) % n
-            } else {
-                (at + 1) % n
-            }];
+            let by = if *reverse { n - 1 } else { 1 };
+            self.thread_go(stops[(at + by) % n]);
             return Some(true);
         }
         let stop = self.panel.stop?;
+        if let (Event::Key(key), Hit::Entry(Control::Clip(n, i, part))) = (e, stop)
+            && let Some(of) = self.panel.thread_row(n).and_then(|row| row.carried(i))
+            && self.clip_key(&of, part, *key)
+        {
+            return Some(true);
+        }
         let space = matches!(e, Event::Text(t) if t == " ");
         let press = matches!(e, Event::Key(Key::Enter)) || space;
         if !press {
@@ -161,10 +182,11 @@ impl ChatScene {
             }
             return None;
         }
-        if let Hit::Words(n, stop) = stop {
+        if let Hit::Entry(c) = stop {
             // A link takes Enter alone, as in a browser.
-            if !(space && matches!(stop, Stop::Link(_))) {
-                self.press_thread_words(n, stop);
+            let link = matches!(c, Control::Preview(..) | Control::Words(_, Stop::Link(_)));
+            if !(space && link) {
+                self.press_thread_entry(c);
             }
             return Some(true);
         }
@@ -183,6 +205,19 @@ impl ChatScene {
         self.thread_event(&Event::Up);
         self.panel.pointer = pointer;
         Some(true)
+    }
+    /// Puts the keyboard on a stop of the reader. The editor over a message
+    /// takes the typing as the field does.
+    fn thread_go(&mut self, stop: Option<Hit>) {
+        let editor = matches!(stop, Some(Hit::Entry(Control::EditField(_))));
+        if let Some(t) = &mut self.panel.reader
+            && (editor || stop.is_none())
+        {
+            t.edit_keys = editor;
+        }
+        self.focus = Focus::default();
+        self.panel.focused = true;
+        self.panel.stop = stop.filter(|_| !editor);
     }
     /// The keyboard is on the button `c` of the thread's box.
     pub(crate) fn thread_tool_keyed(&self, c: Control) -> bool {
@@ -215,7 +250,8 @@ impl ChatScene {
             || matches!(
                 self.panel.stop,
                 None | Some(
-                    Hit::Latest
+                    Hit::Entry(_)
+                        | Hit::Latest
                         | Hit::ShowScheduled
                         | Hit::Chip(..)
                         | Hit::DropTime
@@ -226,48 +262,102 @@ impl ChatScene {
         {
             return;
         }
-        if let Some((n, stop)) = self.thread_word_focused() {
-            s.with_clip(self.thread_body(), |s| {
-                self.ring_word_boxes(s, stop, self.thread_row_words(n))
-            });
-        }
         if let Some(at) = self.thread_stop_rect(r, laid, self.panel.stop) {
             self.ring(s, at)
         }
     }
-    /// The stop in a message's words that has the keyboard, by its row.
-    pub(crate) fn thread_word_focused(&self) -> Option<(usize, Stop)> {
+    /// The control of a message that has the keyboard, by its row in the
+    /// thread: the editor's field too, while it takes the typing.
+    pub(crate) fn thread_keyed(&self) -> Option<Control> {
+        if !self.panel.focused {
+            return None;
+        }
+        let t = self.panel.reader.as_ref()?;
         match self.panel.stop {
-            Some(Hit::Words(n, stop)) if self.panel.focused => Some((n, stop)),
+            Some(Hit::Entry(c)) => Some(c),
+            None if t.edit_keys => t.editing().map(Control::EditField),
             _ => None,
         }
     }
-    /// The stops in the words of the thread's message `n`, where they stand
-    /// in the window.
-    pub(crate) fn thread_row_words(&self, n: usize) -> Vec<(Stop, Vec<Rect>)> {
-        let Some(front) = self.thread_front().filter(|f| n < f.messages.len()) else {
-            return vec![];
+    /// The same while it is on the thread's message `row`.
+    pub(crate) fn thread_row_keyed(&self, row: &Row) -> Option<Control> {
+        let c = self.thread_keyed()?;
+        let held = self.panel.thread_row(transcript::row_control(c)?)?;
+        std::ptr::eq(held, row).then_some(c)
+    }
+    /// The same while it is on file `f` of one of the thread's messages.
+    pub(crate) fn thread_file_keyed(&self, f: &Attachment) -> Option<Control> {
+        let c = self.thread_keyed()?;
+        let (Control::Fetch(n, i) | Control::Clip(n, i, _)) = c else {
+            return None;
         };
-        let held = self.thread_word_focused().filter(|&(at, _)| at == n);
-        let (row, (x, y)) = (&front.messages[n], front.words(n));
-        let size = row.body_type(front.style);
-        row.word_stops(x, y, front.column, size, held.map(|(_, stop)| stop))
+        let held = self.panel.thread_row(n)?.files().get(i)?;
+        std::ptr::eq(held, f).then_some(c)
     }
-    fn press_thread_words(&mut self, n: usize, stop: Stop) {
-        let rows = self.panel.reader.as_ref().map(|t| &t.rows);
-        if let Some(hit) = rows.and_then(|rows| rows.get(n)?.word_press(stop)) {
-            self.activate_thread_row(n, super::transcript::Target::Text(hit));
+    /// The stop in a message's words that has the keyboard, by its row.
+    pub(crate) fn thread_word_focused(&self) -> Option<(usize, Stop)> {
+        match self.thread_keyed()? {
+            Control::Words(n, stop) => Some((n, stop)),
+            _ => None,
         }
     }
-    /// A reader moved the focus to a stop in a message's words.
-    pub(crate) fn focus_thread_words(&mut self, n: usize, stop: Stop) -> bool {
-        if !self.thread_row_words(n).iter().any(|(s, _)| *s == stop) {
-            return false;
+    /// The ring on the link, spoiler or code in the thread's words that has
+    /// the keyboard.
+    pub(super) fn paint_thread_word(&self, s: &mut Surface, front: &transcript::Front) {
+        if let Some((n, stop)) = self.thread_word_focused() {
+            self.ring_word_boxes(s, stop, self.words_of(front, n))
         }
-        self.focus = Focus::default();
-        self.panel.focused = true;
-        self.panel.stop = Some(Hit::Words(n, stop));
-        true
+    }
+    /// Presses a control of one of the messages, as a click on it does. One
+    /// that left does nothing.
+    fn press_thread_entry(&mut self, c: Control) {
+        let mut stops = self.thread_row_stops().into_iter();
+        let at = stops.find(|(stop, _)| *stop == c).map(|(_, r)| r);
+        let (Some(n), Some(r)) = (transcript::row_control(c), at) else {
+            return;
+        };
+        let row = self.panel.thread_row(n);
+        let target = match c {
+            Control::Words(_, stop) => {
+                let Some(hit) = row.and_then(|row| row.word_press(stop)) else {
+                    return;
+                };
+                RowTarget::Text(hit)
+            }
+            Control::Clip(_, i, part) => {
+                if let Some(of) = row.and_then(|row| row.carried(i)) {
+                    self.clip_press(&of, part)
+                }
+                return;
+            }
+            Control::Head(..) => RowTarget::Profile,
+            Control::Preview(_, k) => RowTarget::Card(k),
+            Control::Fetch(_, i) => RowTarget::CardAction(cards::Hit::Download(i)),
+            Control::More(_) => RowTarget::Entry(Part::Dots),
+            Control::ReactionChip(_, k) => RowTarget::Entry(Part::Chip(k)),
+            Control::Poll(_, part) => RowTarget::Entry(Part::Poll(part)),
+            Control::Meeting(_, part) => RowTarget::Entry(Part::Event(part, r)),
+            Control::EditCancel(_) => RowTarget::Entry(Part::Edit(EditPart::Cancel)),
+            Control::EditSave(_) => RowTarget::Entry(Part::Edit(EditPart::Save)),
+            _ => {
+                let front = self.thread_front();
+                let bar = front.and_then(|front| self.bar_over(&front, n));
+                let mut buttons = bar.into_iter().flat_map(|(_, buttons)| buttons);
+                let Some((button, _)) = buttons.find(|(b, _)| b.on_row(n) == c) else {
+                    return;
+                };
+                RowTarget::Entry(Part::Button(button))
+            }
+        };
+        self.activate_thread_row(n, target)
+    }
+    /// A reader moved the focus to a control of one of the messages.
+    pub(crate) fn focus_thread_entry(&mut self, c: Control) -> bool {
+        let there = self.thread_row_stops().iter().any(|(stop, _)| *stop == c);
+        if there {
+            self.thread_go(Some(Hit::Entry(c)));
+        }
+        there
     }
     /// Tab from the page lands on the reader's first stop, Shift+Tab on
     /// its last.
@@ -277,21 +367,17 @@ impl ChatScene {
         let Some(&stop) = (if reverse { stops.last() } else { stops.first() }) else {
             return false;
         };
-        self.focus = Focus::default();
-        self.panel.focused = true;
-        self.panel.stop = stop;
+        self.thread_go(stop);
         true
     }
-    /// A reader moved the focus to the `i`th stop.
+    /// A reader moved the focus to the `i`th stop round the messages.
     pub(crate) fn focus_thread_stop(&mut self, i: usize) -> bool {
         let r = self.thread_rect();
         let laid = self.thread_box(r);
-        let Some(&stop) = self.thread_stops(&laid).get(i) else {
+        let Some(&stop) = self.thread_frame(&laid).get(i) else {
             return false;
         };
-        self.focus = Focus::default();
-        self.panel.focused = true;
-        self.panel.stop = stop;
+        self.thread_go(stop);
         true
     }
     /// The reader's header, its messages, then the buttons and the field
@@ -311,19 +397,9 @@ impl ChatScene {
                 .thread_place()
                 .is_some_and(|place| self.sending_later(&place));
         let (mut picked, mut listed) = (None, false);
-        for (i, stop) in self.thread_stops(&laid).into_iter().enumerate() {
-            // Expand and Close stand in the header, over the messages.
-            if i == 2 {
+        for (i, stop) in self.thread_frame(&laid).into_iter().enumerate() {
+            if i == HEAD {
                 self.accessible_thread_messages(tree);
-                // The editor over a message, while it has the keys.
-                if let Some((field, edit)) = self.thread_edit_keys()
-                    && let Some(at) = field.intersection(self.thread_body())
-                {
-                    let mut node = Node::new(Role::MultilineTextInput);
-                    node.set_label(web!("message.edit.label"));
-                    tree.push(Access::Thread(usize::MAX), at, node, true);
-                    tree.typed(&edit.draft, Wrap::Message(field, edit.hand()));
-                }
                 let before = tree.items.len();
                 picked = self.accessible_suggestions(tree);
                 listed = tree.items.len() > before;
