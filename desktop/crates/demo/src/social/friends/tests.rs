@@ -1320,6 +1320,33 @@ fn a_call_from_a_locked_chat_unlocks_it_first() {
     assert!(scene.voice.as_ref().unwrap().current.is_none());
 }
 
+/// `.view`: the room comes in from Friends, and stays where it is from one
+/// conversation to the next.
+#[test]
+fn a_conversation_comes_in_from_friends_and_not_from_another() {
+    use stellarr_ui::motion::{Reduce, STANDARD};
+    let mut scene = home(1280, 720);
+    let mut s = Surface::recorder(1280, 720);
+    // Half way through its 200 ms.
+    let mut comes = |scene: &ChatScene, now| {
+        for now in [now, now + 100] {
+            s.frame(now, Reduce::Off);
+            s.reset();
+            scene.draw(&mut s);
+        }
+        let mut groups = s.layers().iter();
+        groups.any(|l| (l.opacity - STANDARD.at(0.5)).abs() < 0.001)
+    };
+    comes(&scene, 1000);
+    assert!(!comes(&scene, 2000));
+    for (now, id, expected) in [(3000, "dm", true), (4000, "dm1", false)] {
+        scene.social_result(View::Conversation(friends(), id.into(), page(false)));
+        assert!(scene.social.current().is_some_and(|c| c.id == id));
+        assert_eq!(comes(&scene, now), expected, "{id}");
+        assert!(!comes(&scene, now + 500));
+    }
+}
+
 #[test]
 fn a_call_that_cannot_be_made_says_why_under_the_header() {
     for (w, h) in [(320, 640), (621, 640), (1280, 720)] {

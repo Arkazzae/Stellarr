@@ -6,7 +6,7 @@ use stellarr_ui::motion::{BASE, Keyframes, Pose, SLOW, STANDARD};
 use stellarr_ui::text::{Face, LineBox, centred, centred_in};
 use transcript::{Front, Marks, Spot};
 
-/// `viewIn`: how the room comes in after a call or the private messages.
+/// `viewIn`: how the room of either side comes in.
 const VIEW_IN: Keyframes<Pose> = Keyframes::new(
     SLOW.ms,
     STANDARD,
@@ -702,13 +702,15 @@ impl ChatScene {
         }
     }
     fn paint_scene(&self, s: &mut Surface) {
-        // The channel and the call each come in anew when they take the room;
+        // The channel and the call each come in anew when they take the room,
+        // and a private conversation when it opens from anywhere but another;
         // one behind a picture or in full screen only waits.
-        let call = self.room_in_call();
-        let entrance = if self.social.open {
+        let entrance = if self.friends_shown() {
             Pose::REST
         } else {
-            s.play("room.view", call, &VIEW_IN)
+            let private = self.social.open;
+            let call = !private && self.room_in_call();
+            s.play("room.view", (private, call), &VIEW_IN)
         };
         // Reserve the transient sprite atlas for live video. A gallery or
         // attachment behind the call must not displace a visible participant.
@@ -743,7 +745,7 @@ impl ChatScene {
             return;
         }
         if self.social.open {
-            self.draw_social(s);
+            self.draw_social(s, entrance);
             self.paint_words_note(s, select::List::Private);
             self.paint_code_menu(s);
             self.paint_code_list(s);

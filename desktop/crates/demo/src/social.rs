@@ -42,6 +42,7 @@ use stellarr_client::encryption::{
     BACKUP_DELETED, BACKUP_MISSING, Backup, NO_KEPT_KEY, Report, Task, Verification,
 };
 use stellarr_client::social::{Conversation, Message, Op, Page, STOPPED, Secret, State, View};
+use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{centred, in_input};
 pub(crate) use talk::{Private, PrivateId};
 use view::label;
@@ -2121,8 +2122,9 @@ impl ChatScene {
         }
         self.action = Some(Action::Social(op));
     }
-    pub(super) fn draw_social(&self, s: &mut Surface) {
-        let place = self.talk_place();
+    /// The messages side. `entrance` is how far the open conversation has
+    /// come in under its header.
+    pub(super) fn draw_social(&self, s: &mut Surface, entrance: Pose) {
         self.paint_ground(s, self.room_span().0, self.geometry.w as i32);
         if self.draw_home(s) {
             self.draw_dialog(s);
@@ -2130,13 +2132,22 @@ impl ChatScene {
             return;
         }
         self.draw_room_head(s);
-        self.paint_call_view(s);
-        self.draw_chat_column(s);
         let controls = self.social_layer();
-        if matches!(place, beside::Place::Room | beside::Place::Column) {
-            self.draw_talk(s, controls);
+        let (place, room) = (self.talk_place(), self.dm_call_room());
+        if place == beside::Place::Room {
+            // The rail beside it stays where it is.
+            let edge = self.side_width();
+            let (rail, talk) = controls.into_iter().partition(|(_, r, _)| r.x < edge);
+            self.draw_layer(s, rail);
+            s.group(entrance, room, |s| self.draw_talk(s, talk));
         } else {
-            self.draw_layer(s, controls);
+            s.group(entrance, room, |s| self.paint_call_view(s));
+            self.draw_chat_column(s);
+            if place == beside::Place::Column {
+                self.draw_talk(s, controls);
+            } else {
+                self.draw_layer(s, controls);
+            }
         }
         self.paint_dm_activity(s);
         self.draw_side_drawers(s);

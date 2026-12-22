@@ -297,7 +297,7 @@ fn the_drawer_slides_and_a_column_does_not() {
     use stellarr_ui::motion::Reduce;
     let paint = |scene: &ChatScene, s: &mut Surface, at: u64| {
         s.frame(at, Reduce::Off);
-        scene.draw_social(s);
+        scene.draw_social(s, Pose::REST);
         // The times in the rail go on by the minute.
         s.next_frame().filter(|next| next - at < 60_000)
     };
@@ -659,7 +659,9 @@ fn preview_the_chat_beside_a_call() {
             scene.receive_theme(Some(theme.clone()));
             let shot = |scene: &ChatScene, name: &str| {
                 let mut s = Surface::new(w, 800);
-                s.with_palette(scene.appearance.colors, |s| scene.draw_social(s));
+                s.with_palette(scene.appearance.colors, |s| {
+                    scene.draw_social(s, Pose::REST)
+                });
                 preview(&s, &format!("beside-{name}-{w}-{}", u8::from(light)));
             };
             scene.social.read_local("dm");
@@ -709,7 +711,9 @@ fn preview_the_chat_beside_a_call() {
             (245, "out"),
         ] {
             s.frame(1000 + at, Reduce::Off);
-            s.with_palette(scene.appearance.colors, |s| scene.draw_social(s));
+            s.with_palette(scene.appearance.colors, |s| {
+                scene.draw_social(s, Pose::REST)
+            });
             if !name.is_empty() {
                 preview(&s, &format!("beside-slide-{name}-{w}-0"));
             } else if at == 0 && !scene.chat_open() {
@@ -723,7 +727,9 @@ fn preview_the_chat_beside_a_call() {
     press(&mut scene, Button::Chat);
     scene.social_result(View::Error(stellarr_client::encryption::CODE_CHANGED));
     let mut s = Surface::new(1280, 800);
-    s.with_palette(scene.appearance.colors, |s| scene.draw_social(s));
+    s.with_palette(scene.appearance.colors, |s| {
+        scene.draw_social(s, Pose::REST)
+    });
     preview(&s, "beside-locked-1280-0");
 }
 
