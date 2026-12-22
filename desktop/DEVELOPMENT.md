@@ -24,7 +24,7 @@
 - Ustawienie autostartu dotyczy konkretnej instalacji i użytkownika systemu. Windows korzysta z wpisu Run w HKCU, Linux z XDG Autostart. Sprawdzić ponowne logowanie, zmianę położenia AppImage i dwie instalacje. Pozostają testy [kluczy dostępu](docs/passkeys.md) na urządzeniach, powrotu z SSO, łączenia kont oraz zmian dostępu przy otwartym formularzu administracyjnym.
 - Po `EncryptionAccountChanged` klient porównuje tożsamość, urządzenie i kopię odzyskiwania. Błąd albo przekroczenie 500 ms od rozpoczęcia sprawdzania blokuje rozmowę. Osobne połączenie głosowe natychmiast zatrzymuje szyfrowane media. Rozłączenie usuwa z pamięci klucze rozmowy, odszyfrowane dane i prywatne szkice. Po powrocie trzeba ponownie odblokować rozmowę i świadomie wznowić połączenie.
 - DM obsługuje do dziesięciu plików. Podgląd zaszyfrowanego obrazu działa w pamięci, poza wspólną pamięcią podręczną. Po utracie potwierdzenia ostatniej wysyłki ręczne ponowienie sprawdza stan ochrony i wykorzystuje te same przesłane pliki oraz zaszyfrowaną kopertę. Zmiana pliku na dysku wymaga ponownego wyboru. Najpierw sprawdzić, czy wiadomość dotarła. [Zasady ochrony DM i testy](docs/direct-security.md) opisują też zachowanie po zmianie urządzenia.
-- Pobrane pliki pozostają po wylogowaniu. Ustawienie `STELLARR_CACHE_DIR` włącza zapis jawnej historii kanałów na dysku. [Instrukcja klienta](README.md#history-synchronization-and-privacy) opisuje zakres zapisu.
+- Pobrane pliki pozostają po wylogowaniu. Ustawienie `STELLARR_CACHE_DIR` włącza zapis jawnej historii kanałów na dysku. [Instrukcja klienta](docs/guide.md#history-synchronization-and-privacy) opisuje zakres zapisu.
 
 ## Powiadomienia, terminy i polecenia
 
