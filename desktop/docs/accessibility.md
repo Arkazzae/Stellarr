@@ -50,4 +50,4 @@ cargo test --locked -p stellarr-desktop accessibility_cost -- --ignored --nocapt
 cargo run --locked -p stellarr-desktop -- --smoke-test
 ```
 
-Dla implementacji z 4b4da54a, na Apple M5, macOS 27 arm64, w profilu testowym bez optymalizacji, po 10 seriach rozgrzewki wykonano 100 serii na widoku 1280 × 800 z 1000 wpisów na kanał. W każdej serii mierzono średni czas pojedynczego sprawdzenia. Przy wyłączonym moście (1000 sprawdzeń) p50 i p95 wyniosły 8 ns. Przy aktywnym moście i niezmienionym widoku (10 sprawdzeń) p50 wyniosło 116,75 µs, p95 216,28 µs, maksimum 472,63 µs. Pomiar pomija systemowy adapter, odczyt mowy, rysowanie i sieć. Test okna na Metal dał osiem zgodnych klatek. Testy syntetyczne zdarzeń i klatek nie potwierdzają działania NVDA ani Orki na sprzęcie docelowym.
+Testy syntetyczne zdarzeń i klatek nie potwierdzają działania NVDA ani Orki na sprzęcie docelowym.

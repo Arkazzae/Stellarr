@@ -64,7 +64,7 @@ No known differences.
 
 **Web:** `components/roster/`, `containers/MiniProfileContainer.tsx`. **Desktop:** `roster.rs`, `roster/card.rs`, `roster/menu.rs`. See [profiles](profiles.md).
 
-In your call the member menu adds the person's volume, **Bramka** and **Odszumianie**, with the web's defaults and storage per account. The [media guide](media.md#per-person-sound) says how their sound is processed.
+In your call the member menu adds the person's volume, **Bramka** and **Odszumianie**, with the web's defaults and storage per account. The [media guide](media.md#per-person-sound) says how their sound is processed. Cards of people, bots and webhooks are read to screen readers in full.
 
 Known differences:
 
@@ -115,6 +115,8 @@ Known differences:
 ## Search, pins, media and threads
 
 **Web:** `components/room/panels/`, `containers/useThreadLayout.ts`. **Desktop:** `channel_panel.rs`, `channel_panel/`. See [threads](threads.md).
+
+In a thread, the author, toolbar, links, spoilers, code, cards, players, files, polls, events and reactions of each message on screen are Tab stops and are read to screen readers, and Tab leaves a docked thread at both ends.
 
 Known differences:
 
