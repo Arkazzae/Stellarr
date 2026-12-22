@@ -24,6 +24,7 @@ A start with a kept session and a server switch show the web's outline of the ap
 Known differences:
 
 - **Zmień adres serwera** under the card is the app's own, as the app has no address bar.
+- The app says when its server is older than it expects. The web client comes from its server and needs no such notice.
 - When the app's connection stops on an error inside the app, **Połączenie przerwał błąd aplikacji** offers to connect again.
 
 ## Sign-in, registration, recovery
