@@ -10,6 +10,7 @@ use crate::accessibility::{Snapshot, Target as Access};
 use crate::controls::{self, Answer, Asking, Place, Reply, Stop, Subject};
 use crate::dialog::{QUESTION, show};
 use stellarr_client::chat_ops::appearance::{Backdrop, Imported};
+use stellarr_ui::icons::draw as icon;
 
 /// What is asked, with what "yes" needs.
 pub(super) enum Asked {
@@ -155,7 +156,9 @@ impl ChatScene {
                 let keyed = self.keyboard_led();
                 let state = |stop| open.asking.state(&laid, stop, open.pointer, keyed);
                 let kit = self.kit(Place::Dialog, ROOM);
-                kit.question(s, &shown, &laid, state, |s, r| kit.tile(s, r, "palette"))
+                kit.question(s, &shown, &laid, state, |s, r| {
+                    kit.tile(s, r, |s, r| icon(s, "palette", r.x + 4, r.y + 4, 18, BODY))
+                })
             },
         );
     }

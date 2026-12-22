@@ -1,6 +1,5 @@
 //! What each pane shows, as blocks the frame lays out, and what its controls do.
 use super::*;
-use crate::chat_ops::person::Moderation;
 use crate::controls::{self, Look};
 use stellarr_client::voice::board::Request as Board;
 
@@ -9,7 +8,7 @@ pub(super) enum Act {
     Public(bool),
     PickIcon,
     Transfer,
-    /// The transfer card's pick: who the server goes to.
+    /// Who the server goes to, once picked.
     HandOver(Option<String>),
     /// Asks again for a list that did not come.
     Reread,
@@ -351,77 +350,25 @@ impl ChatScene {
             }
             Act::UploadEmoji | Act::SaveEmoji if !busy => self.emoji_acts(act),
             Act::CancelEmoji => self.emoji_acts(act),
-            Act::DeleteEmoji(e) => self.sheet_ask(
-                tr_fmt!("Usunąć :{}:?", "Delete :{}:?", ":{}: löschen?", e.shortcode),
-                tr!(
-                    "Wiadomości z tym emoji pokażą jego kod.",
-                    "Messages with this emoji will show its code.",
-                    "Nachrichten mit diesem Emoji zeigen dann den Code."
-                ),
-                web!("common.remove"),
-                Act::DeleteEmoji(e),
-            ),
-            Act::DeleteRole(id) => {
-                let Some(c) = &self.sheet.context else { return };
-                self.sheet_ask(
-                    web!("srv.roles.deleteTitle"),
-                    roles::after_delete(c, &id),
-                    web!("settings.deleteRole"),
-                    Act::DeleteRole(id),
-                )
+            Act::DeleteEmoji(_)
+            | Act::DeleteRole(_)
+            | Act::Kick(..)
+            | Act::Ban(..)
+            | Act::DeleteChannel(_)
+            | Act::DeleteSection(_) => self.ask_in_sheet(act),
+            Act::RemoveSound(..) if !self.sounds_busy() => self.ask_in_sheet(act),
+            Act::RotateHook(_) | Act::DeleteHook(_) | Act::BotUninstall | Act::DeleteServer
+                if !busy =>
+            {
+                self.ask_in_sheet(act)
             }
-            Act::Kick(id, name) => self.sheet_ask(
-                tr_fmt!("Wyrzucić {name}?", "Kick {name}?", "{name} entfernen?"),
-                tr!(
-                    "Ta osoba może wrócić z nowym zaproszeniem.",
-                    "They can come back with a new invite.",
-                    "Diese Person kann mit einer neuen Einladung zurückkehren."
-                ),
-                web!("common.kick"),
-                Act::Kick(id, name),
-            ),
-            Act::Ban(id, name) => {
-                self.sheet_ask(
-                    tr_fmt!("Zbanować {name}?", "Ban {name}?", "{name} sperren?"),
-                    tr!(
-                        "Ta osoba nie wróci, dopóki ban nie zostanie zdjęty. Powód jest opcjonalny.",
-                        "They cannot come back until the ban is lifted. The reason is optional.",
-                        "Diese Person kann erst nach Aufhebung der Sperre zurückkehren. Der Grund ist optional."
-                    ),
-                    web!("common.ban"),
-                    Act::Ban(id, name),
-                );
-                if let Some(q) = &mut self.sheet.confirm {
-                    q.typed = Some(String::new());
-                }
+            Act::Transfer if !busy && !self.heirs().is_empty() => {
+                self.ask_in_sheet(Act::HandOver(None))
             }
             Act::Revoke(id) if !busy => {
                 self.apply_locally(&Act::Revoke(id.clone()));
                 self.sheet_send(Wait::Write, Op::Moderate(Task::Revoke(id)));
                 self.sheet.refusal = Some(web!("settings.inviteActionFailed"));
-            }
-            Act::RemoveSound(id, name) if !self.sounds_busy() => {
-                let Some(sound) = self
-                    .sheet
-                    .board
-                    .as_ref()
-                    .and_then(|b| b.sounds.iter().find(|s| s.id == id))
-                else {
-                    return;
-                };
-                let detail = format!(
-                    "{}  {} · {}. {}",
-                    sound.glyph,
-                    sound.name,
-                    sounds::seconds(sound.trim_end_seconds - sound.trim_start_seconds),
-                    web!("settings.deleteSoundDescription")
-                );
-                self.sheet_ask(
-                    web!("settings.deleteSoundTitle"),
-                    detail,
-                    web!("common.remove"),
-                    Act::RemoveSound(id, name),
-                )
             }
             Act::Unban(id, name) if !busy => {
                 self.apply_locally(&Act::Unban(id.clone(), name));
@@ -467,25 +414,6 @@ impl ChatScene {
                     perms.push(key.into())
                 }
             }
-            // The people are read again, so the card offers who is there now.
-            Act::Transfer if !busy => {
-                let wait = Wait::List(Pane::Overview);
-                if !self.sheet.waiting(wait) {
-                    self.sheet_send(wait, Op::Admin(Request::Ownership(None)))
-                }
-            }
-            Act::DeleteServer if !busy => {
-                let Some(c) = &self.sheet.context else { return };
-                self.sheet.confirm = Some(Confirm {
-                    title: web!("srv.delete.title").into(),
-                    detail: web!("srv.delete.detail").into(),
-                    button: web!("srv.delete.button").into(),
-                    act: Act::DeleteServer,
-                    typed: Some(c.menu.server.name.clone()),
-                    field: Draft::default(),
-                });
-                self.sheet.focus = Some(Hit::Typed);
-            }
             Act::Reread => self.reread_sheet(),
             Act::CreateHook
             | Act::RenameHook(_)
@@ -493,7 +421,6 @@ impl ChatScene {
             | Act::CancelRename
             | Act::CopyHook
             | Act::CloseIssued => self.hook_acts(act),
-            Act::RotateHook(_) | Act::DeleteHook(_) if !busy => self.hook_acts(act),
             Act::BotOpen(_)
             | Act::BotBack
             | Act::BotRoom(_)
@@ -501,7 +428,6 @@ impl ChatScene {
             | Act::BotChannels
             | Act::BotAcceptVersion
             | Act::BotAcceptOperator
-            | Act::BotUninstall
             | Act::Visit(_) => self.bot_acts(act),
             Act::AddSound
             | Act::EditSound(_)
@@ -525,13 +451,6 @@ impl ChatScene {
             Act::EditChannel(id) => {
                 self.open_channel_settings(&id);
             }
-            Act::DeleteChannel(id) => self.sheet_ask(
-                web!("confirm.deleteChannelTitle"),
-                web!("confirm.deleteChannelDescription"),
-                web!("channel.delete"),
-                Act::DeleteChannel(id),
-            ),
-            Act::DeleteSection(id) => self.ask_section_delete(id),
             Act::Pick(slot) => self.pick(slot),
             Act::Mute(muted) if !busy => self.mute(muted),
             Act::Grant(key, grant) => {
@@ -568,233 +487,4 @@ impl ChatScene {
             _ => {}
         }
     }
-    /// Sends what a question card confirmed.
-    pub(super) fn confirmed(&mut self) {
-        let Some(q) = self.sheet.confirm.take() else {
-            return;
-        };
-        let reason = q.field.body.trim().to_owned();
-        if !q.ready() {
-            self.sheet.confirm = Some(q);
-            return;
-        }
-        if q.act == Act::BotUninstall {
-            return self.bot_uninstall();
-        }
-        self.apply_locally(&q.act);
-        let (wait, op) = match q.act {
-            Act::DeleteEmoji(e) => (
-                Wait::Write,
-                Op::Admin(Request::Assets(Assets::DeleteEmoji(e))),
-            ),
-            Act::DeleteRole(id) => {
-                self.sheet.role = None;
-                self.sheet.form = Form::default();
-                (Wait::Write, Op::Moderate(Task::DeleteRole(id)))
-            }
-            // The member menu's path, which trims the reason as the web does.
-            Act::Kick(id, _) => match self.moderation_op(&id, Moderation::Kick) {
-                Some(op) => (Wait::Write, op),
-                None => return,
-            },
-            Act::Ban(id, _) => match self.moderation_op(&id, Moderation::Ban(reason)) {
-                Some(op) => (Wait::Write, op),
-                None => return,
-            },
-            Act::RotateHook(id) => match self.hook(&id) {
-                Some(hook) => (
-                    Wait::Write,
-                    Op::Admin(Request::Webhooks(webhooks::Action::Rotate(hook))),
-                ),
-                None => return,
-            },
-            Act::DeleteHook(id) => match self.hook(&id) {
-                Some(hook) => {
-                    if let Some(h) = &mut self.sheet.hooks {
-                        h.list.retain(|x| x.id != id)
-                    }
-                    if self.sheet.issued.as_ref().is_some_and(|i| i.hook.id == id) {
-                        self.sheet.issued = None;
-                    }
-                    (
-                        Wait::Write,
-                        Op::Admin(Request::Webhooks(webhooks::Action::Delete(hook))),
-                    )
-                }
-                None => return,
-            },
-            // The card is the confirmation the web asks for, so the phrase
-            // the client checks is the change's own.
-            Act::DeleteServer => {
-                let Some(c) = &self.sheet.context else { return };
-                let server = &c.menu.server;
-                let change = Handover::Delete(ServerKey {
-                    id: server.id.clone(),
-                    name: server.name.clone(),
-                });
-                (Wait::Save, ownership_op(change))
-            }
-            Act::HandOver(Some(id)) => {
-                let Some((key, people)) = &self.sheet.heirs else {
-                    return;
-                };
-                let Some(heir) = people.iter().find(|m| m.user.id == id) else {
-                    return;
-                };
-                (
-                    Wait::Save,
-                    ownership_op(Handover::Transfer(key.clone(), heir.clone())),
-                )
-            }
-            Act::RemoveSound(id, _) => {
-                self.sheet_send(Wait::Write, Op::Board(Box::new(Board::Remove(id))));
-                self.sheet.refusal = Some(web!("settings.soundDeleteFailed"));
-                return;
-            }
-            Act::DeleteChannel(id) => (Wait::Write, Op::Moderate(Task::DeleteChannel(id))),
-            Act::DeleteSection(id) => {
-                let Some(section) = self
-                    .sheet
-                    .context
-                    .as_ref()
-                    .and_then(|c| c.menu.sections.iter().find(|s| s.id == id).cloned())
-                else {
-                    return;
-                };
-                (
-                    Wait::Write,
-                    Op::Admin(Request::Access(Access::Delete(section))),
-                )
-            }
-            _ => return,
-        };
-        self.sheet_send(wait, op)
-    }
-    /// Shows a confirmed removal or change before the server answers. An
-    /// error reloads the sheet, which puts back what the server kept.
-    fn apply_locally(&mut self, act: &Act) {
-        let s = &mut self.sheet;
-        match act {
-            Act::Kick(id, _) | Act::Ban(id, _) => {
-                if let Some(c) = &mut s.context {
-                    c.members.retain(|m| &m.user.id != id)
-                }
-            }
-            Act::Assign(user, role) => {
-                if let Some(m) = s
-                    .context
-                    .as_mut()
-                    .and_then(|c| c.members.iter_mut().find(|m| &m.user.id == user))
-                {
-                    m.role_id.clone_from(role);
-                    m.role_ids = vec![role.clone()];
-                }
-            }
-            Act::DeleteRole(id) => {
-                if let Some(c) = &mut s.context {
-                    c.roles.retain(|r| &r.id != id)
-                }
-            }
-            Act::Revoke(id) => {
-                if let Some(list) = &mut s.invites {
-                    list.retain(|i| &i.id != id)
-                }
-            }
-            Act::Unban(id, _) => {
-                if let Some(list) = &mut s.bans {
-                    list.retain(|b| &b.user_id != id)
-                }
-            }
-            Act::DeleteEmoji(e) => {
-                if let Some(list) = &mut s.emoji {
-                    list.retain(|x| x.id != e.id)
-                }
-            }
-            Act::RemoveSound(id, _) => {
-                if let Some(board) = &mut s.board {
-                    Arc::make_mut(board).sounds.retain(|x| &x.id != id)
-                }
-            }
-            _ => {}
-        }
-    }
-    /// Opens the transfer card on the people just read.
-    pub(super) fn offer_heirs(&mut self, people: ownership::Directory) {
-        // Answers that land after the viewer moved on open nothing.
-        if self.sheet.pane != Pane::Overview || self.sheet.confirm.is_some() {
-            return;
-        }
-        if people.people.is_empty() {
-            self.sheet.error = tr!(
-                "Na serwerze nie ma nikogo, komu można go przekazać.",
-                "There is no one on the server to hand it to.",
-                "Auf dem Server ist niemand, dem er übergeben werden kann."
-            )
-            .into();
-            return;
-        }
-        self.sheet.heirs = Some((people.server, people.people));
-        self.sheet.confirm = Some(Confirm {
-            title: web!("srv.transfer.title").into(),
-            detail: web!("srv.transfer.detail").into(),
-            button: web!("srv.transfer.confirm").into(),
-            act: Act::HandOver(None),
-            typed: Some(String::new()),
-            field: Draft::default(),
-        });
-        self.sheet.focus = Some(Hit::Typed);
-    }
-    /// The open card's options. The transfer card lists the people whose
-    /// name matches what is typed, a few at a time, with the pick ticked.
-    pub(super) fn card_choices(&self) -> Vec<(String, String)> {
-        let s = &self.sheet;
-        let Some(Confirm {
-            act: Act::HandOver(picked),
-            field,
-            ..
-        }) = &s.confirm
-        else {
-            return vec![];
-        };
-        let Some((_, people)) = &s.heirs else {
-            return vec![];
-        };
-        let query = field.body.trim().to_lowercase();
-        let role = |id: &str| {
-            let c = s.context.as_ref()?;
-            let member = c.members.iter().find(|m| m.user.id == id)?;
-            c.roles
-                .iter()
-                .find(|r| r.id == member.role_id)
-                .map(|r| r.name.clone())
-        };
-        people
-            .iter()
-            .filter(|m| {
-                query.is_empty()
-                    || m.user.display_name.to_lowercase().contains(&query)
-                    || m.user.username.to_lowercase().contains(&query)
-            })
-            .take(HEIRS_SHOWN)
-            .map(|m| {
-                let mark = if picked.as_deref() == Some(m.user.id.as_str()) {
-                    "✓  "
-                } else {
-                    ""
-                };
-                let label = match role(&m.user.id) {
-                    Some(role) => format!("{mark}{}  ·  {role}", m.user.display_name),
-                    None => format!("{mark}{}", m.user.display_name),
-                };
-                (label, m.user.id.clone())
-            })
-            .collect()
-    }
-}
-/// How many people the transfer card lists at once; typing narrows them.
-pub(super) const HEIRS_SHOWN: usize = 5;
-fn ownership_op(change: Handover) -> Op {
-    let phrase = change.phrase();
-    let verified = change.verify(&phrase).map(Box::new);
-    Op::Admin(Request::Ownership(verified))
 }

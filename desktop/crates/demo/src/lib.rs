@@ -571,6 +571,9 @@ impl ChatScene {
         if self.sheet.open && !self.tools.is_open() {
             return self.server_sheet_cursor();
         }
+        if let Some(cursor) = self.ask_cursor() {
+            return cursor;
+        }
         if self.direct_in_front() {
             if self.shell.card.is_some() {
                 return Cursor::Default;

@@ -61,18 +61,8 @@ impl Meet {
             "" => server.name.clone(),
             typed => typed.to_owned(),
         };
-        let people = language::counted(
-            c.members.len() as u64,
-            ["osoba", "osoby", "osób"],
-            ["person", "people"],
-            ["Person", "Personen"],
-        );
-        let rooms = language::counted(
-            c.menu.channels.len() as u64,
-            ["kanał", "kanały", "kanałów"],
-            ["channel", "channels"],
-            ["Kanal", "Kanäle"],
-        );
+        let people = roles::people(c.members.len());
+        let rooms = channels::rooms(c.menu.channels.len());
         let open = if server.is_public {
             web!("srv.public")
         } else {
@@ -284,7 +274,13 @@ impl Drawn for Count {
 
 impl ChatScene {
     /// The server's picture, or its letters on the accent, `radius` round.
-    pub(super) fn server_mark(&self, s: &mut Surface, r: Rect, radius: u32, face: Face) {
+    pub(in crate::chat_ops) fn server_mark(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        radius: u32,
+        face: Face,
+    ) {
         let path = self.shell.server_icons.get(&self.shell.server);
         if path.is_some_and(|path| self.draw_server_tile(s, path, r, radius)) {
             return;
@@ -329,7 +325,8 @@ impl ChatScene {
         let Some(owner) = c.owner() else { return };
         b.push(Block::Section(web!("srv.ownership").into()));
         let (title, ends) = if self.owner() {
-            let give = button(web!("srv.transfer.button"), Act::Transfer, Tone::Plain);
+            let give = button(web!("srv.transfer.button"), Act::Transfer, Tone::Plain)
+                .off(self.heirs().is_empty());
             (
                 web!("srv.ownerYou").to_owned(),
                 vec![rows::End::Button(give)],

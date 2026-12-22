@@ -1,5 +1,5 @@
 use super::super::tests::{
-    ADMIN, choose, click, full, handed_to_kuba, hooks_listed, opened, press, shown, typed,
+    ADMIN, answer, choose, click, full, handed_to_kuba, hooks_listed, opened, press, shown, typed,
 };
 use super::*;
 use stellarr_client::from_json;
@@ -90,7 +90,7 @@ fn webhooks_issue_an_address_once_and_edit_in_place() {
     // Rotating asks first and shows the new address the same way.
     press(&mut s, |a| *a == Act::RotateHook("h1".into()));
     assert!(s.take_action().is_none());
-    click(&mut s, Hit::Yes);
+    answer(&mut s, true);
     assert!(matches!(hook_sent(&mut s), Some(webhooks::Action::Rotate(h)) if h.id == "h1"));
     s.chat_result(
         0,
@@ -102,7 +102,7 @@ fn webhooks_issue_an_address_once_and_edit_in_place() {
     assert!(s.sheet.issued.as_ref().unwrap().rotated);
     // Deleting it drops its address from the screen at once.
     press(&mut s, |a| *a == Act::DeleteHook("h1".into()));
-    click(&mut s, Hit::Yes);
+    answer(&mut s, true);
     assert!(s.sheet.issued.is_none());
     assert!(!shown(&s).contains("Testy"));
     assert!(matches!(hook_sent(&mut s), Some(webhooks::Action::Delete(h)) if h.id == "h1"));

@@ -1,4 +1,5 @@
 use super::*;
+use asking::HEIR;
 use panes::{Block, Control};
 use stellarr_client::chat_ops::admin::{Server, bots};
 use stellarr_client::from_json;
@@ -220,6 +221,31 @@ pub(super) fn from_menu(s: &mut ChatScene, control: &Act, item: &str) {
     let menu = s.sheet_frame().menu.expect("an open menu");
     let at = menu.items.iter().position(|i| i.label == item);
     click(s, Hit::Item(at.expect("the item")));
+}
+/// Gives the open question an answer with the pointer.
+pub(super) fn answer(s: &mut ChatScene, yes: bool) {
+    let q = s.sheet.confirm.as_ref().expect("a question");
+    let l = q.laid((s.geometry.w, s.geometry.h));
+    let r = if yes { l.yes.expect("a deed") } else { l.no };
+    for e in [Event::Move(r.x + 9, r.y + 9), Event::Down, Event::Up] {
+        s.event(e, 0);
+    }
+}
+/// What a reader is told of the open question.
+pub(super) fn asked(s: &ChatScene) -> String {
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(s));
+    let words = tree.items.iter().flat_map(|i| {
+        let node = &i.node;
+        [node.label(), node.description(), node.value()].map(|t| t.unwrap_or("").to_owned())
+    });
+    words
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+/// Whether the open question waits for the server.
+fn running(s: &ChatScene) -> bool {
+    s.sheet.confirm.as_ref().is_some_and(|q| q.runs())
 }
 /// Opens the list of a picked value and takes an option with the keyboard.
 pub(super) fn choose(s: &mut ChatScene, slot: usize, f: impl Fn(&picks::Picked) -> bool) {
@@ -496,50 +522,38 @@ fn removals_wait_for_confirmation() {
     );
     assert!(s.sheet.confirm.is_some());
     assert!(s.take_action().is_none());
-    // The question takes all of the window back, the sheet with it.
-    let mut surface = Surface::recorder(1280, 800);
-    s.paint_server_sheet(&mut surface);
-    let behind: Vec<_> = (surface.backdrops().iter())
-        .map(|b| (b.sigma, b.rect))
-        .collect();
-    let window = Rect::new(0, 0, 1280, 800);
-    assert_eq!(behind, [(12., window), (8., window)]);
-    click(&mut s, Hit::No);
+    answer(&mut s, false);
     assert!(s.sheet.confirm.is_none());
     from_menu(&mut s, &Act::MemberMenu("kuba".into()), web!("common.ban"));
-    typed(&mut s, Hit::Typed, "spam");
-    click(&mut s, Hit::Yes);
+    s.event(Event::Text("spam".into()), 0);
+    answer(&mut s, true);
     assert!(matches!(
         s.take_action(),
         Some(Action::Chat(0, Op::Moderate(Task::Ban(id, reason)))) if id == "kuba" && reason == "spam"
     ));
-    assert!(
-        !s.sheet
-            .context
-            .as_ref()
-            .unwrap()
-            .members
-            .iter()
-            .any(|m| m.user.id == "kuba"),
-        "shown at once"
-    );
-    // A refused write reads the server again, which brings the member back.
+    let there = |s: &ChatScene| {
+        let c = s.sheet.context.as_ref().unwrap();
+        c.members.iter().any(|m| m.user.id == "kuba")
+    };
+    // The card stays for the answer, whatever is pressed, and tells of a
+    // refusal itself. The server is read again then.
+    s.event(Event::Key(Key::Escape), 0);
+    s.sheet_close_requested();
+    assert!(running(&s) && there(&s));
     s.chat_result(0, ResultView::Error("Brak uprawnień."));
-    s.event(Event::Move(2, 2), 0);
+    assert!(!running(&s) && asked(&s).contains(web!("confirm.banFailed")));
+    assert!(s.sheet.error.is_empty());
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(MODERATOR))));
+    // The next try works, and takes the member off the pane at once.
+    answer(&mut s, true);
     assert!(matches!(
         s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
+        Some(Action::Chat(0, Op::Moderate(Task::Ban(_, reason)))) if reason == "spam"
     ));
-    s.chat_result(0, ResultView::Admin(Panel::Sheet(full(MODERATOR))));
-    assert!(
-        s.sheet
-            .context
-            .as_ref()
-            .unwrap()
-            .members
-            .iter()
-            .any(|m| m.user.id == "kuba")
-    );
+    s.chat_result(0, ResultView::Moderated(Moderated::Done));
+    assert!(s.sheet.confirm.is_none() && !there(&s));
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
 
     click(&mut s, Hit::Nav(Pane::Bans));
     click(&mut s, Hit::Act(Act::Unban("zed".into(), "Zed".into())));
@@ -845,7 +859,7 @@ fn deleting_asks_first_and_sections_must_be_empty() {
     let mut s = scoped(ADMIN, |s| s.open_channel_settings("c1"));
     click(&mut s, Hit::Delete);
     assert!(s.take_action().is_none());
-    click(&mut s, Hit::Yes);
+    answer(&mut s, true);
     assert!(matches!(
         s.take_action(),
         Some(Action::Chat(0, Op::Moderate(Task::DeleteChannel(id)))) if id == "c1"
@@ -854,19 +868,38 @@ fn deleting_asks_first_and_sections_must_be_empty() {
     assert!(!s.sheet.open);
 
     let mut s = scoped(ADMIN, |s| s.open_section_settings("g1"));
+    // One with channels gets a word on what to do first, and no "yes".
     click(&mut s, Hit::Delete);
-    assert!(s.sheet.confirm.is_none());
-    assert!(!s.sheet.error.is_empty());
-    let mut empty = full(ADMIN);
-    empty.menu.channels.retain(|r| r.id != "c2");
+    let blocked = web!("confirm.sectionBlockedTitle");
+    let told = asked(&s);
+    assert!(told.contains(blocked) && told.contains("Przy ognisku"));
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.sheet.confirm.is_none() && s.take_action().is_none());
+    let empty = || {
+        let mut c = full(ADMIN);
+        c.menu.channels.retain(|r| r.id != "c2");
+        ResultView::Admin(Panel::Sheet(c))
+    };
     s.sheet.queue.push_back(Wait::Load);
-    s.chat_result(0, ResultView::Admin(Panel::Sheet(empty)));
+    s.chat_result(0, empty());
+    let delete = |s: &mut ChatScene| {
+        answer(s, true);
+        assert!(matches!(
+            s.take_action(),
+            Some(Action::Chat(0, Op::Admin(Request::Access(Access::Delete(x))))) if x.id == "g1" && x.name == "Głosowe"
+        ));
+    };
     click(&mut s, Hit::Delete);
-    click(&mut s, Hit::Yes);
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Access(Access::Delete(x))))) if x.id == "g1" && x.name == "Głosowe"
-    ));
+    delete(&mut s);
+    // Somebody put a channel there meanwhile: it says that instead.
+    let filled = stellarr_client::chat_ops::admin::access::NOT_EMPTY;
+    s.chat_result(0, ResultView::Error(filled));
+    assert!(asked(&s).contains(blocked));
+    answer(&mut s, false);
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
+    s.chat_result(0, empty());
+    click(&mut s, Hit::Delete);
+    delete(&mut s);
     s.chat_result(0, ResultView::Admin(Panel::Access(Rules::Deleted)));
     assert!(!s.sheet.open);
 }
@@ -1122,9 +1155,8 @@ fn preview_channel_dialogs() {
 fn bans_share_the_member_menu_path_and_its_menu_stays_shut() {
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Members);
     from_menu(&mut s, &Act::MemberMenu("kuba".into()), web!("common.ban"));
-    click(&mut s, Hit::Typed);
     s.event(Event::Text(format!("  {}", "x".repeat(300))), 0);
-    click(&mut s, Hit::Yes);
+    answer(&mut s, true);
     assert!(matches!(
         s.take_action(),
         Some(Action::Chat(0, Op::Moderate(Task::Ban(id, reason)))) if id == "kuba" && reason == "x".repeat(198)
@@ -1188,15 +1220,14 @@ fn deleting_the_server_asks_for_its_name() {
     assert!(s.sheet_frame().rect(&Hit::Delete).is_none());
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
     click(&mut s, Hit::Delete);
-    assert_eq!(s.sheet.focus, Some(Hit::Typed));
     // A wrong name keeps the card and sends nothing.
     s.event(Event::Text("Ognisk".into()), 0);
-    click(&mut s, Hit::Yes);
-    assert!(s.sheet.confirm.is_some());
+    answer(&mut s, true);
+    assert!(s.sheet.confirm.is_some() && !running(&s));
     assert!(s.take_action().is_none());
-    typed(&mut s, Hit::Typed, "Ognisko");
-    click(&mut s, Hit::Yes);
-    assert!(s.sheet.confirm.is_none());
+    s.event(Event::Text("o".into()), 0);
+    answer(&mut s, true);
+    assert!(running(&s));
     assert!(ownership_sent(&mut s));
     s.chat_result(
         0,
@@ -1207,75 +1238,67 @@ fn deleting_the_server_asks_for_its_name() {
 
 #[test]
 fn transfer_picks_someone_who_is_still_there() {
-    let s = opened(1280, 800, ADMIN, "me", Pane::Overview);
-    assert!(
-        !s.blocks()
-            .iter()
-            .any(|b| matches!(b, Block::Item { buttons, .. }
-            if buttons.iter().any(|x| x.act == Act::Transfer)))
-    );
+    let offered = |s: &ChatScene| {
+        let f = s.sheet_frame();
+        f.rect(&Hit::Act(Act::Transfer)).is_some()
+    };
+    assert!(!offered(&opened(1280, 800, ADMIN, "me", Pane::Overview)));
     let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    let sent = |s: &mut ChatScene| match next(s) {
+        Some(Op::Admin(Request::Ownership(change))) => change,
+        other => panic!("unexpected {other:?}"),
+    };
+    let review = |people| ResultView::Admin(Panel::Ownership(ownership::View::Review(people)));
     press(&mut s, |a| *a == Act::Transfer);
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Ownership(None))))
-    ));
-    s.chat_result(
-        0,
-        ResultView::Admin(Panel::Ownership(ownership::View::Review(heirs()))),
-    );
-    assert_eq!(s.card_choices().len(), 2);
-    // Typing narrows the people; the button waits for a pick.
-    s.event(Event::Text("ku".into()), 0);
-    let names = s.card_choices();
-    assert_eq!(names.len(), 1);
-    assert!(names[0].0.starts_with("Kuba") && names[0].0.contains("Członek"));
-    click(&mut s, Hit::Yes);
-    assert!(s.take_action().is_none());
-    click(&mut s, Hit::Choice(0));
-    assert!(s.card_choices()[0].0.starts_with('✓'));
-    click(&mut s, Hit::Yes);
-    assert!(ownership_sent(&mut s));
-    // Someone left meanwhile: the API refuses and the sheet says so, then
-    // reads again.
-    s.chat_result(0, ResultView::Error("Dane zmieniły się."));
-    assert!(s.sheet.open && !s.sheet.error.is_empty());
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
-    ));
+    // "Yes" waits for somebody, who comes from a list with their role.
+    answer(&mut s, true);
+    assert!(next(&mut s).is_none() && !running(&s));
+    let heirs_listed: Vec<_> = (s.heirs().into_iter())
+        .map(|o| (o.label, o.detail))
+        .collect();
+    assert_eq!(heirs_listed.len(), 2);
+    assert!(heirs_listed.contains(&("Kuba".into(), "Członek".into())));
+    let kuba = s.heirs().iter().position(|o| o.value == "kuba").unwrap();
+    s.event(Event::Key(Key::Enter), 0);
+    assert_eq!(s.open_pick().map(|p| p.0), Some(HEIR));
+    s.event(Event::Key(Key::Home), 0);
+    for _ in 0..kuba {
+        s.event(Event::Key(Key::Down), 0);
+    }
+    assert!(asked(&s).contains("Kuba"), "the list is read as it moves");
+    s.event(Event::Key(Key::Enter), 0);
+    assert!(s.open_pick().is_none() && asked(&s).contains("Kuba"));
+    // The people are read before it goes, and Kuba left meanwhile.
+    answer(&mut s, true);
+    assert_eq!(sent(&mut s), None);
+    let mut left = heirs();
+    left.people.retain(|m| m.user.id != "kuba");
+    s.chat_result(0, review(left));
+    assert!(!running(&s) && asked(&s).contains(web!("srv.transfer.failed")));
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
     s.chat_result(0, ResultView::Admin(Panel::Sheet(full(ADMIN))));
-    // A transfer that lands reads the sheet again.
+    // Back again, the server goes to them and is read again.
+    answer(&mut s, true);
+    assert_eq!(sent(&mut s), None);
+    s.chat_result(0, review(heirs()));
+    let people = heirs();
+    let to = (people.people.into_iter())
+        .find(|m| m.user.id == "kuba")
+        .unwrap();
+    let change = Handover::Transfer(people.server, to);
+    let phrase = change.phrase();
+    assert_eq!(sent(&mut s), change.verify(&phrase).map(Box::new));
+    assert!(running(&s), "until the server has said");
+    let changed = ownership::View::Changed { deleted: false };
+    s.chat_result(0, ResultView::Admin(Panel::Ownership(changed)));
+    assert!(s.sheet.confirm.is_none());
+    assert!(matches!(next(&mut s), Some(Op::Admin(Request::Sheet))));
+    // With nobody else there, nothing opens.
+    let mut alone = full(ADMIN);
+    alone.members.retain(|m| m.user.id == "owner");
+    s.chat_result(0, ResultView::Admin(Panel::Sheet(alone)));
     press(&mut s, |a| *a == Act::Transfer);
-    s.take_action();
-    s.chat_result(
-        0,
-        ResultView::Admin(Panel::Ownership(ownership::View::Review(heirs()))),
-    );
-    click(&mut s, Hit::Choice(1));
-    click(&mut s, Hit::Yes);
-    assert!(ownership_sent(&mut s));
-    s.chat_result(
-        0,
-        ResultView::Admin(Panel::Ownership(ownership::View::Changed {
-            deleted: false,
-        })),
-    );
-    assert!(matches!(
-        s.take_action(),
-        Some(Action::Chat(0, Op::Admin(Request::Sheet)))
-    ));
-    // Nobody to hand it to: no card, a message instead.
-    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
-    press(&mut s, |a| *a == Act::Transfer);
-    s.take_action();
-    let mut empty = heirs();
-    empty.people.clear();
-    s.chat_result(
-        0,
-        ResultView::Admin(Panel::Ownership(ownership::View::Review(empty))),
-    );
-    assert!(s.sheet.confirm.is_none() && !s.sheet.error.is_empty());
+    assert!(s.sheet.confirm.is_none());
 }
 
 /// The sheet as read after Ola handed the server to Kuba elsewhere.
@@ -1469,7 +1492,7 @@ fn a_reader_has_the_sheet_alone_and_acts_only_inside_it() {
 #[test]
 fn a_reader_in_a_delete_question_cannot_confirm_it_from_behind() {
     use crate::accessibility::{Snapshot, Target as Access};
-    use accesskit::Role;
+    use crate::controls::Stop;
     let tree = |s: &ChatScene| Snapshot::new(1., None, Some(s));
     let mut s = scene(1280, 800, ADMIN, "me");
     let before = tree(&s);
@@ -1482,23 +1505,19 @@ fn a_reader_in_a_delete_question_cannot_confirm_it_from_behind() {
     click(&mut s, Hit::Delete);
     // The question is read, with its two answers and nothing under it.
     let t = tree(&s);
-    assert!(t.items.iter().any(|i| i.node.role() == Role::AlertDialog));
-    let answers: Vec<_> = t
-        .items
-        .iter()
-        .filter(|i| matches!(i.target(), Access::SheetStop(_)))
-        .map(|i| i.node.label().unwrap_or_default().to_owned())
-        .collect();
-    assert_eq!(answers.len(), 2, "{answers:?}");
-    while s.sheet.focus != Some(Hit::Yes) {
-        s.event(Event::Tab { reverse: false }, 0);
-    }
+    let read = |i: usize, stop| *t.items[i].target() == Access::Question(stop);
+    assert_eq!(t.items.len(), 3);
+    assert!(read(0, None) && read(1, Some(Stop::No)) && read(2, Some(Stop::Yes)));
+    // A reader can move to an answer.
+    let on = |s: &ChatScene| tree(s).items.iter().position(|i| i.focused);
+    assert_eq!(on(&s), Some(1));
+    assert!(t.items[2].focus(None, Some(&mut s)));
+    assert_eq!(on(&s), Some(2));
     // Everything a reader held before the sheet opened is refused, so the
     // click that would follow never becomes the sheet's Enter.
     for item in &before.items {
         assert!(!item.focus(None, Some(&mut s)));
     }
-    assert!(s.take_action().is_none());
-    assert_eq!(s.sheet.focus, Some(Hit::Yes));
-    assert!(s.sheet.confirm.is_some());
+    assert!(s.take_action().is_none() && s.sheet.confirm.is_some());
+    assert_eq!(on(&s), Some(2));
 }

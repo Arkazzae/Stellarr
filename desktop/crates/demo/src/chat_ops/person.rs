@@ -1,3 +1,5 @@
+use super::ask::{Ask, Sends, Words};
+use super::confirm::About;
 use super::*;
 use crate::roster::{MenuItem, Origin};
 use stellarr_client::chat_ops::admin::{
@@ -72,115 +74,67 @@ impl ChatScene {
             Pick::Relationship(id.clone(), Box::new(SocialOp::Open(id.clone()))),
         ));
         if self.suggestions.allowed("moderateMembers") {
-            choices.push(moderation::confirm(
-                tr_fmt!(
-                    "Usuń z serwera · {}",
-                    "Kick from server · {}",
-                    "Vom Server entfernen · {}",
-                    member.display_name
-                ),
-                Task::Kick(id.clone()),
-            ));
+            let label = tr_fmt!(
+                "Usuń z serwera · {}",
+                "Kick from server · {}",
+                "Vom Server entfernen · {}",
+                member.display_name
+            );
+            choices.push((label, Pick::Confirm(MenuItem::Kick, id.clone())));
         }
         if self.suggestions.allowed("manageBans") {
-            choices.push(moderation::confirm(
-                tr_fmt!(
-                    "Zablokuj na serwerze · {}",
-                    "Ban from server · {}",
-                    "Auf Server sperren · {}",
-                    member.display_name
-                ),
-                Task::Ban(id, String::new()),
-            ));
+            let label = tr_fmt!(
+                "Zablokuj na serwerze · {}",
+                "Ban from server · {}",
+                "Auf Server sperren · {}",
+                member.display_name
+            );
+            choices.push((label, Pick::Confirm(MenuItem::Ban, id)));
         }
         self.tools.show(member.display_name.clone(), "", choices);
     }
-    /// The question the web client asks before a destructive member action:
-    /// the question, its consequence, who it is about, Cancel first.
+    /// The question before a member's menu does what cannot be taken back.
     pub(crate) fn confirm_deed(&mut self, item: MenuItem, id: String, origin: Origin) {
+        self.ask_about_person(item, id, origin, "")
+    }
+    fn ask_about_person(&mut self, item: MenuItem, id: String, origin: Origin, reason: &str) {
         let Some(name) = self.person_name(&id).map(str::to_owned) else {
             return;
         };
-        let (title, description, confirm) = match item {
-            MenuItem::RemoveFriend => (
-                web!("confirm.removeFriendTitle"),
-                web!("confirm.removeFriendDescription"),
-                web!("common.remove"),
-            ),
-            MenuItem::Block => (
-                web!("confirm.blockTitle"),
-                web!("confirm.blockDescription"),
-                web!("common.block"),
-            ),
-            MenuItem::KickChannel => (
-                web!("confirm.kickChannelTitle"),
-                web!("confirm.kickChannelDescription"),
-                web!("voiceBar.disconnect"),
-            ),
-            MenuItem::Kick => (
-                web!("confirm.kickTitle"),
-                web!("confirm.kickDescription"),
-                web!("common.kick"),
-            ),
-            MenuItem::Ban => (
-                web!("confirm.banTitle"),
-                web!("confirm.banDescription"),
-                web!("common.ban"),
-            ),
+        let words = match item {
+            MenuItem::RemoveFriend => Words::remove_friend(),
+            MenuItem::Block => Words::block(),
+            MenuItem::KickChannel => Words::kick_from_channel(),
+            MenuItem::Kick => Words::kick(),
+            MenuItem::Ban => Words::ban(),
             _ => return,
         };
-        let subject = match self.shell.members.iter().find(|m| m.id == id) {
-            Some(m) if !m.username.is_empty() => format!("{name} · @{}", m.username),
-            _ => name,
-        };
-        let w = self.geometry.w;
-        let mut rows = vec![(web!("friends.cancel").into(), Pick::Close)];
-        admin::bots::info(&mut rows, description, w);
-        rows.push((subject, Pick::Info));
-        let ban = item == MenuItem::Ban;
-        if ban {
-            admin::bots::info(&mut rows, web!("confirm.banHint"), w);
-        }
-        rows.push((
-            confirm.into(),
-            Pick::Deed(Box::new(Deed { item, id, origin })),
-        ));
-        let hint = if ban {
-            format!(
-                "{} · {}",
-                web!("confirm.reasonLabel"),
-                web!("confirm.reasonPlaceholder")
-            )
-        } else {
-            String::new()
-        };
+        let member = self.shell.members.iter().find(|m| m.id == id);
+        let about = About::person(&id, &name, member.map_or("", |m| m.username.as_str()));
+        let deed = Deed { item, id, origin };
+        let ask = Ask::new(words, Sends::Person(deed)).about(about);
         // The menu opens only with no sheet up, so a thread destination is a
         // leftover and must not wrap the request into a thread post.
         self.tools.thread = None;
         self.tools.thread_row = None;
-        self.tools.show(title, &hint, rows);
-        self.tools.choices.pop();
-        self.tools.deed = true;
+        self.tools.show(words.title, "", vec![]);
+        self.tools.raise(if item == MenuItem::Ban {
+            ask.reason(reason)
+        } else {
+            ask
+        });
     }
     /// **/kick** and **/ban**: the same question, with the reason given.
     pub(crate) fn ask_removal(&mut self, ban: bool, id: &str, reason: &str) {
         let item = if ban { MenuItem::Ban } else { MenuItem::Kick };
-        self.confirm_deed(item, id.to_owned(), Origin::Row { more: false });
-        if self.tools.is_open() {
-            self.tools.edit = Draft::kept(reason);
-        }
+        self.ask_about_person(item, id.to_owned(), Origin::Row { more: false }, reason);
     }
     /// Rechecks a confirmed action against the current member, seat and
-    /// rights, then returns the request to send.
-    pub(super) fn deed_op(&mut self, deed: Deed) -> Option<Op> {
+    /// rights, then returns the request to send. None when they changed
+    /// meanwhile, or when it went out already.
+    pub(super) fn deed_op(&mut self, deed: Deed, reason: String) -> Option<Op> {
         let Deed { item, id, origin } = deed;
         if !self.offers(&id, origin, item) {
-            self.tools.error = tr!(
-                "Profil zmienił się. Otwórz go ponownie.",
-                "Profile changed. Open it again.",
-                "Profil geändert. Bitte erneut öffnen."
-            )
-            .into();
             return None;
         }
         Some(match item {
@@ -194,10 +148,7 @@ impl ChatScene {
                 return None;
             }
             MenuItem::Kick => self.moderation_op(&id, Moderation::Kick)?,
-            MenuItem::Ban => {
-                let reason = self.tools.edit.body.clone();
-                self.moderation_op(&id, Moderation::Ban(reason))?
-            }
+            MenuItem::Ban => self.moderation_op(&id, Moderation::Ban(reason))?,
             MenuItem::KickChannel => self.moderation_op(&id, Moderation::Disconnect)?,
             _ => return None,
         })

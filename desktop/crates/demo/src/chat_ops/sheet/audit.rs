@@ -774,11 +774,13 @@ impl ChatScene {
                 on: log.who.is_none(),
                 label: web!("srv.audit.everyone").into(),
                 value: String::new(),
+                ..Picked::default()
             });
             out.extend(people.into_iter().map(|(id, name)| Picked {
                 on: log.who.as_deref() == Some(id),
                 label: name.into(),
                 value: id.into(),
+                ..Picked::default()
             }));
             return out;
         }
@@ -787,6 +789,7 @@ impl ChatScene {
             on: log.what.is_none(),
             label: web!("srv.audit.all").into(),
             value: String::new(),
+            ..Picked::default()
         });
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
             if kinds.contains(&kind) {
@@ -794,6 +797,7 @@ impl ChatScene {
                     on: log.what == Some(kind),
                     label: kind.label().into(),
                     value: i.to_string(),
+                    ..Picked::default()
                 });
             }
         }

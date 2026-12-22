@@ -1,5 +1,7 @@
 //! Entry points the rails call into dialogs owned elsewhere. Each is one call
 //! so it can follow those dialogs when they move.
+use super::ask::{Ask, Sends, Words};
+use super::confirm::About;
 use super::*;
 
 impl ChatScene {
@@ -29,13 +31,13 @@ impl ChatScene {
         if !self.suggestions.allowed("manageChannels") {
             return;
         }
-        let title = tr_fmt!(
-            "Usuń kanał #{}",
-            "Delete channel #{}",
-            "Kanal #{} löschen",
-            room.name
-        );
-        self.tools.confirmation(title, Task::DeleteChannel(room.id));
+        let section = self.section_name(&room);
+        let about = About::channel(&room.name, room.kind == "voice", section);
+        let op = Op::Moderate(Task::DeleteChannel(room.id));
+        let words = Words::delete_channel();
+        self.tools.show(words.title, "", vec![]);
+        self.tools
+            .raise(Ask::new(words, Sends::Op(op)).about(about));
     }
     /// Saves a personal channel mute without a dialog. The bell changes at
     /// once; the answer replaces the marks with the server's list, and a

@@ -1,5 +1,5 @@
 use super::super::sorting::Sort;
-use super::super::tests::{ADMIN, act, click, full, next, opened, shown, typed};
+use super::super::tests::{ADMIN, act, answer, asked, click, full, next, opened, shown, typed};
 use super::*;
 use stellarr_client::from_json;
 use stellarr_client::voice::board::{
@@ -98,10 +98,10 @@ fn soundboard_rows_follow_management() {
         &mut s,
         Hit::Act(Act::RemoveSound("b1".into(), "Dźwięk b1".into())),
     );
-    let q = s.sheet.confirm.as_ref().unwrap();
-    assert_eq!(q.title, web!("settings.deleteSoundTitle"));
-    assert!(q.detail.contains("Dźwięk b1") && q.detail.contains("1,5 s"));
-    click(&mut s, Hit::Yes);
+    let asked = asked(&s);
+    assert!(asked.contains(web!("settings.deleteSoundTitle")));
+    assert!(asked.contains("Dźwięk b1") && asked.contains("1,5 s"));
+    answer(&mut s, true);
     assert!(matches!(board_sent(&mut s), Some(BoardOp::Remove(id)) if id == "b1"));
     s.chat_result(0, ResultView::Error("Brak dostępu."));
     assert_eq!(s.sheet.error, web!("settings.soundDeleteFailed"));

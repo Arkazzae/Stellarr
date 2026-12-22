@@ -1,5 +1,5 @@
 use super::super::tests::{
-    ADMIN, bot_sent, catalogue, click, full, handed_to_kuba, opened, press, shown,
+    ADMIN, answer, bot_sent, catalogue, click, full, handed_to_kuba, opened, press, shown,
 };
 use super::*;
 use stellarr_client::chat_ops::admin::bots;
@@ -116,7 +116,7 @@ fn bots_install_after_review_and_manage_what_waits() {
     // Uninstalling asks first.
     press(&mut s, |a| *a == Act::BotUninstall);
     assert!(s.take_action().is_none());
-    click(&mut s, Hit::Yes);
+    answer(&mut s, true);
     assert!(matches!(
         bot_sent(&mut s),
         Some(bots::Action::Apply {

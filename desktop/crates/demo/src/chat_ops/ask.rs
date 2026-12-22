@@ -1,77 +1,54 @@
-//! A question over what is open, on the web's question card, and what its
-//! "yes" sends. While that runs the card stays, and a refusal is told on it.
+//! A question over what is open, and what its "yes" sends. While that runs
+//! the card stays, and a refusal is told on it.
+use super::confirm::{Confirm, Heard};
 use super::*;
-use crate::accessibility::{Snapshot, Target};
-use crate::controls::{Answer, Asked, Asking, Place, Question, Reply, Stop};
+use crate::accessibility::Snapshot;
+use crate::controls::{Answer, Stop};
 
-#[derive(Clone, Copy)]
-pub(in crate::chat_ops) struct Words {
-    pub title: &'static str,
-    pub detail: &'static str,
-    pub yes: &'static str,
-    /// "Yes" while it runs.
-    pub busy: &'static str,
-    /// What a refusal reads.
-    pub failure: &'static str,
-    /// "Yes" destroys something.
-    pub danger: bool,
+pub(in crate::chat_ops) use super::confirm::Words;
+
+/// What "yes" sends.
+pub(in crate::chat_ops) enum Sends {
+    Op(Op),
+    /// About a member, checked again before it goes out.
+    Person(person::Deed),
 }
-pub(in crate::chat_ops) struct Ask {
-    words: Words,
-    /// What "yes" sends.
-    op: Op,
-    asking: Asking,
-}
+pub(in crate::chat_ops) type Ask = Confirm<Sends>;
 impl Ask {
-    pub(in crate::chat_ops) fn op(&self) -> &Op {
-        &self.op
+    pub(in crate::chat_ops) fn op(&self) -> Option<&Op> {
+        match &self.deed {
+            Sends::Op(op) => Some(op),
+            Sends::Person(_) => None,
+        }
     }
 }
 
 impl Tools {
     /// Puts a question over what is open.
     pub(in crate::chat_ops) fn ask(&mut self, words: Words, op: Op) {
+        self.raise(Ask::new(words, Sends::Op(op)))
+    }
+    pub(in crate::chat_ops) fn raise(&mut self, ask: Ask) {
         self.error.clear();
-        self.ask = Some(Box::new(Ask {
-            words,
-            op,
-            asking: Asking::new(false),
-        }));
+        self.ask = Some(Box::new(ask));
     }
 }
 impl ChatScene {
-    /// The open question as it stands, and where its card is.
-    fn asked(&self) -> Option<(Question<'static>, Asked, Asking)> {
-        let (t, g) = (&self.tools, &self.geometry);
-        let Ask { words, asking, .. } = t.ask.as_deref().filter(|_| t.is_open())?;
-        let q = Question {
-            title: words.title,
-            detail: words.detail,
-            about: None,
-            field: None,
-            failed: (!t.busy && !t.error.is_empty()).then_some(words.failure),
-            yes: if t.busy { words.busy } else { words.yes },
-            no: web!("common.cancel"),
-            danger: words.danger,
-            busy: t.busy,
-        };
-        Some((q, asking.laid(&q, (g.w, g.h)), *asking))
+    fn asked(&self) -> Option<&Ask> {
+        self.tools.ask.as_deref().filter(|_| self.tools.is_open())
     }
     /// What the open question offers, as its boxes: "Cancel", then "yes".
     #[cfg(test)]
     pub(crate) fn ask_answers(&self) -> Option<[Rect; 2]> {
-        self.asked().and_then(|(_, l, _)| Some([l.no, l.yes?]))
+        let l = self.asked()?.laid((self.geometry.w, self.geometry.h));
+        Some([l.no, l.yes?])
     }
     fn ask_answered(&mut self, answer: Answer) {
-        let t = &mut self.tools;
         if answer == Answer::Yes {
-            let Some(ask) = &t.ask else { return };
-            let op = ask.op.clone();
-            t.page = None;
-            t.busy = true;
-            t.error.clear();
-            self.action = Some(Action::Chat(self.active, op));
-        } else if t.agenda.is_some() {
+            return self.ask_agreed();
+        }
+        let t = &mut self.tools;
+        if t.agenda.is_some() {
             // Back to what asked.
             t.ask = None;
             t.error.clear();
@@ -79,55 +56,67 @@ impl ChatScene {
             *t = Tools::default();
         }
     }
+    fn ask_agreed(&mut self) {
+        let Some(ask) = self.tools.ask.as_deref() else {
+            return;
+        };
+        let op = match &ask.deed {
+            Sends::Op(op) => Some(op.clone()),
+            Sends::Person(deed) => {
+                let (deed, reason) = (deed.clone(), ask.typed().to_owned());
+                self.deed_op(deed, reason)
+            }
+        };
+        let t = &mut self.tools;
+        let Some(ask) = t.ask.as_deref_mut() else {
+            return;
+        };
+        let Some(op) = op else {
+            return ask.refuse();
+        };
+        ask.start();
+        t.page = None;
+        t.busy = true;
+        t.error.clear();
+        self.action = Some(Action::Chat(self.active, op));
+    }
     /// An open question takes every input.
     pub(in crate::chat_ops) fn ask_event(&mut self, e: &Event) -> bool {
-        let Some((q, l, mut asking)) = self.asked() else {
+        if self.asked().is_none() {
+            return false;
+        }
+        let Some(mut ask) = self.tools.ask.take() else {
             return false;
         };
-        match e {
-            Event::Move(x, y) => self.pointer = Some((*x, *y)),
-            Event::Leave | Event::Blur => self.pointer = None,
-            _ => {}
-        }
-        let reply = asking.hear(&q, &l, self.pointer, e);
-        if let Some(ask) = &mut self.tools.ask {
-            ask.asking = asking;
-        }
-        if let Reply::Answered(answer) = reply {
+        let heard = self.hear_confirm(&mut ask, e);
+        self.tools.ask = Some(ask);
+        if let Heard::Answered(answer) = heard {
             self.ask_answered(answer)
         }
         true
     }
-    /// Asked for every frame, so that a closed question leaves as it came.
     pub(in crate::chat_ops) fn paint_ask(&self, s: &mut Surface) {
-        crate::dialog::show(
-            s,
-            "question",
-            &crate::dialog::QUESTION,
-            self.appearance.tones.scrim_strong,
-            self.asked().map(|asked| (asked.1.card, asked)),
-            |s, (q, l, asking)| {
-                let (pointer, keyed) = (self.pointer, self.keyboard_led());
-                let state = |stop| asking.state(&l, stop, pointer, keyed);
-                self.kit(Place::Dialog, ROOM)
-                    .question(s, &q, &l, state, |_, _| {})
-            },
-        );
+        self.paint_confirm(s, "question", self.asked(), false)
     }
     /// The open question for a reader. False without one.
     pub(crate) fn accessible_ask(&self, tree: &mut Snapshot) -> bool {
-        let Some((q, l, asking)) = self.asked() else {
+        let Some(ask) = self.asked() else {
             return false;
         };
-        q.read(tree, &l, asking.at, Target::Question, |_| {});
+        ask.read(tree, (self.geometry.w, self.geometry.h), None);
         true
     }
-    /// A reader moved to an answer.
+    pub(crate) fn ask_cursor(&self) -> Option<Cursor> {
+        let window = (self.geometry.w, self.geometry.h);
+        Some(self.asked()?.cursor(window, self.pointer))
+    }
+    /// A reader moved to an answer, here or over the server's settings.
     pub(crate) fn ask_focus(&mut self, stop: Stop) -> bool {
-        let there = !self.tools.busy && self.asked().is_some();
-        if let Some(ask) = self.tools.ask.as_deref_mut().filter(|_| there) {
-            ask.asking.at = stop;
+        if self.server_sheet_in_front() {
+            return self.sheet_question_focus(stop);
         }
-        there
+        let there = self.asked().is_some();
+        let ask = self.tools.ask.as_deref_mut().filter(|_| there);
+        ask.is_some_and(|ask| ask.stand(stop))
     }
 }

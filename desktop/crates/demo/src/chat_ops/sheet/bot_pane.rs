@@ -144,7 +144,7 @@ fn party(label: &'static str, p: &Party) -> Block {
 }
 
 impl ChatScene {
-    fn bot(&self, id: &str) -> Option<&Entry> {
+    pub(super) fn bot(&self, id: &str) -> Option<&Entry> {
         let list = self.sheet.bots.list.as_ref()?;
         list.bots.iter().find(|e| e.app.id == id)
     }
@@ -427,28 +427,6 @@ impl ChatScene {
             }
             Act::BotAcceptVersion => self.bot_apply(ChangeSet::AcceptVersion),
             Act::BotAcceptOperator => self.bot_apply(ChangeSet::AcceptOperator),
-            Act::BotUninstall => {
-                let Some(name) = self
-                    .sheet
-                    .bots
-                    .open
-                    .as_deref()
-                    .and_then(|id| self.bot(id))
-                    .map(|e| e.app.name.clone())
-                else {
-                    return;
-                };
-                self.sheet_ask(
-                    web!("srv.bots.uninstall.title"),
-                    format!(
-                        "{} · {}",
-                        isolate(&name),
-                        web!("srv.bots.uninstall.description")
-                    ),
-                    web!("srv.bots.uninstall"),
-                    Act::BotUninstall,
-                );
-            }
             _ => {}
         }
     }
@@ -463,7 +441,7 @@ impl ChatScene {
                 .collect()
         })
     }
-    /// The uninstall card's answer.
+    /// "Yes" to taking the open bot off.
     pub(super) fn bot_uninstall(&mut self) {
         self.bot_apply(ChangeSet::Remove)
     }

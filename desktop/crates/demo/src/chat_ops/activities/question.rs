@@ -111,13 +111,13 @@ impl ChatScene {
             kit.question(s, &words.question(), &card, state, |s, r| {
                 let Some(about) = &words.about else { return };
                 // `.tile`: its icon 26 px in it, or the mark of any activity.
-                match self.activity_icon(&about.install) {
+                kit.tile(s, r, |s, r| match self.activity_icon(&about.install) {
                     Some(icon) => {
-                        s.rounded(r, 10, OVER);
-                        s.kept_bitmap(within(r, 26, (icon.width, icon.height)), icon, false);
+                        let r = within(r, 26, (icon.width, icon.height));
+                        s.kept_bitmap(r, icon, false);
                     }
-                    None => kit.tile(s, r, "game"),
-                }
+                    None => icon(s, "game", r.x + 4, r.y + 4, 18, BODY),
+                })
             })
         });
     }

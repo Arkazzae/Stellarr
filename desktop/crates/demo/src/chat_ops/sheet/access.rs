@@ -24,7 +24,7 @@ impl ChatScene {
     }
 
     /// The controls a reader reaches, in the order Tab walks them: only the
-    /// question's while one is asked, and only the items of an open menu.
+    /// items of an open menu.
     fn sheet_stops(f: &Frame) -> Vec<(Rect, Hit, bool)> {
         f.targets
             .iter()
@@ -36,7 +36,7 @@ impl ChatScene {
     /// Moves the sheet's focus to its k-th control, as assistive technology
     /// asks, and brings it into view.
     pub(crate) fn server_sheet_focus(&mut self, k: usize) -> bool {
-        if !self.server_sheet_in_front() {
+        if !self.server_sheet_in_front() || self.sheet.confirm.is_some() {
             return false;
         }
         if self.importing() {
@@ -68,6 +68,9 @@ impl ChatScene {
         if self.dialog_here() {
             return self.accessible_dialog(tree);
         }
+        if self.accessible_sheet_question(tree) {
+            return;
+        }
         let f = self.sheet_frame();
         let s = &self.sheet;
         let mut dialog = Node::new(Role::Dialog);
@@ -86,16 +89,6 @@ impl ChatScene {
             }
         }
         tree.plain(Access::ServerSheet, f.dialog, dialog);
-        if let (Some(card), Some(q)) = (f.card, &s.confirm) {
-            let mut node = Node::new(Role::AlertDialog);
-            node.set_modal();
-            node.set_label(q.title.as_str());
-            if !q.detail.is_empty() {
-                node.set_description(q.detail.as_str());
-            }
-            tree.plain(Access::ServerSheet, card, node);
-        }
-        let choices = self.card_choices();
         for (k, (r, hit, _)) in Self::sheet_stops(&f).into_iter().enumerate() {
             let focused = s.focus.as_ref() == Some(&hit);
             let painted = f.paint.iter().find(|p| p.stop() == Some(r));
@@ -124,33 +117,6 @@ impl ChatScene {
                     self.sheet_delete()
                         .map_or("", |(label, _)| label)
                         .to_owned(),
-                    true,
-                ),
-                (Hit::Yes, _) => (
-                    Role::Button,
-                    s.confirm
-                        .as_ref()
-                        .map(|q| q.button.clone())
-                        .unwrap_or_default(),
-                    true,
-                ),
-                (Hit::No, _) => (Role::Button, web!("common.cancel").to_owned(), true),
-                (Hit::Typed, _) => (
-                    Role::TextInput,
-                    tr!(
-                        "Wpisz, aby potwierdzić",
-                        "Type to confirm",
-                        "Zum Bestätigen eingeben"
-                    )
-                    .to_owned(),
-                    false,
-                ),
-                (Hit::Choice(i), _) => (
-                    Role::MenuItemRadio,
-                    choices
-                        .get(*i)
-                        .map(|(name, _)| name.clone())
-                        .unwrap_or_default(),
                     true,
                 ),
                 (Hit::Query, _) => (
@@ -317,7 +283,6 @@ impl ChatScene {
             let typed = match &hit {
                 Hit::Field(i) => Some(s.field(*i).unwrap_or(&empty)),
                 Hit::Query => Some(&s.query),
-                Hit::Typed => s.confirm.as_ref().map(|q| &q.field),
                 _ => None,
             };
             if let Some(draft) = typed {

@@ -221,6 +221,7 @@ impl Item {
             (Target::Login(i), Some(login), _) => login.focus_login(*i),
             (Target::CropStop(stop), None, Some(chat)) => return chat.crop_focus(*stop),
             (Target::SheetStop(k), None, Some(chat)) => return chat.server_sheet_focus(*k),
+            (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
             // Nothing behind the sheet takes a reader's focus, or the click
             // that follows it, while the sheet holds the input.
             (_, None, Some(chat)) if chat.server_sheet_in_front() => return false,
@@ -237,7 +238,6 @@ impl Item {
             (Target::DeleteQuestion(Some(stop)), None, Some(chat)) => {
                 return chat.delete_question_focus(*stop);
             }
-            (Target::Question(Some(stop)), None, Some(chat)) => return chat.ask_focus(*stop),
             (Target::Account(part), None, Some(chat)) => return chat.account_focus(*part),
             (Target::ActionStop(k), None, Some(chat)) => return chat.action_sheet_focus(*k),
             (Target::Board(part), None, Some(chat)) => return chat.board_focus(*part),

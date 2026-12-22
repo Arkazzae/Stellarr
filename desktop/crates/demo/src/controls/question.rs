@@ -22,7 +22,7 @@ pub(crate) enum Subject<'a> {
     /// section without any. It has no picture.
     Section {
         name: &'a str,
-        channels: &'a [(&'a str, bool)],
+        channels: &'a [(String, bool)],
         empty: &'a str,
     },
 }
@@ -39,10 +39,11 @@ pub(crate) struct Line<'a> {
 pub(crate) enum Needs {
     /// An empty answer will do, and the label says so.
     Nothing,
-    /// Some words, and whether there are any.
-    Words(bool),
     /// Exactly these words, and whether they are there: a tick says so.
     Match(bool),
+    /// One of a list, and whether one was picked. The scene paints its closed
+    /// list there and has its keys.
+    Pick(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -143,6 +144,11 @@ impl Subject<'_> {
             Subject::Quote { text, .. } => {
                 NAME_LINE + 200 + QUOTE_LINE * SMALL.line_count(text, room).clamp(1, 2)
             }
+            Subject::Section {
+                channels: [],
+                empty: "",
+                ..
+            } => CAPTION_LINE + 200,
             Subject::Section { channels: [], .. } => CAPTION_LINE + 400 + UNDER_LINE,
             Subject::Section { channels, .. } => {
                 CAPTION_LINE + 200 + channels.len() as u32 * (200 + CHANNEL_LINE)
@@ -160,10 +166,15 @@ impl Subject<'_> {
             Subject::Section {
                 name,
                 channels: [],
+                empty: "",
+            } => (*name).to_owned(),
+            Subject::Section {
+                name,
+                channels: [],
                 empty,
             } => format!("{name}, {empty}"),
             Subject::Section { name, channels, .. } => {
-                let channels: Vec<_> = channels.iter().map(|(name, _)| *name).collect();
+                let channels: Vec<_> = channels.iter().map(|(name, _)| name.as_str()).collect();
                 format!("{name}: {}", channels.join(", "))
             }
         }
@@ -209,12 +220,17 @@ impl Question<'_> {
         let mut hint = 0;
         let field = self.field.map(|line| {
             let from = label + LABEL_LINE + 700;
-            y = from + 4600;
+            y = from + line.tall(w);
             hint = y + 700;
             if !line.hint.is_empty() {
                 y = hint + SMALL.line_count(line.hint, room) * SMALL_LINE;
             }
-            px(from)
+            // A list is no wider than in the settings.
+            let wide = match line.needs {
+                Needs::Pick(_) if !phone => room.min(320),
+                _ => room,
+            };
+            (px(from), wide, (px(from + line.tall(w)) - px(from)) as u32)
         });
         let whole = y.div_ceil(100);
         let told = self.failed.map_or(0, |why| {
@@ -257,7 +273,7 @@ impl Question<'_> {
             lead: about
                 .filter(|_| led)
                 .map(|r| Rect::new(r.x + 13, r.y + (r.height as i32 - 36) / 2, 36, 36)),
-            field: field.map(|y| Rect::new(x, body.y + y, room, 46)),
+            field: field.map(|(y, wide, tall)| Rect::new(x, body.y + y, wide, tall)),
             no,
             yes,
             over: (whole - shown) as i32,
@@ -277,7 +293,7 @@ impl Question<'_> {
     pub fn ready(&self) -> bool {
         let filled = self.field.is_none_or(|line| match line.needs {
             Needs::Nothing => true,
-            Needs::Words(there) | Needs::Match(there) => there,
+            Needs::Match(there) | Needs::Pick(there) => there,
         });
         !self.yes.is_empty() && !self.busy && filled
     }
@@ -307,7 +323,11 @@ impl Question<'_> {
         if let (Some(line), Some(r)) = (&self.field, l.field) {
             let stop = Stop::Field;
             let on = at == stop;
-            let node = tree.control(target(Some(stop)), r, Role::TextInput, line.label, on);
+            let role = match line.needs {
+                Needs::Pick(_) => Role::ComboBox,
+                _ => Role::TextInput,
+            };
+            let node = tree.control(target(Some(stop)), r, role, line.label, on);
             if !line.hint.is_empty() {
                 node.set_description(line.hint);
             }
@@ -447,6 +467,7 @@ impl Asking {
             Event::Key(Key::Escape) => return q.dismissed(),
             Event::Key(Key::Enter | Key::Submit) => {
                 return match self.at {
+                    Stop::Field if q.picks() => Reply::Field,
                     Stop::No => q.dismissed(),
                     Stop::Field | Stop::Yes => q.agreed(),
                 };
@@ -492,7 +513,24 @@ impl Asking {
         }];
     }
 }
+impl Line<'_> {
+    /// How tall its box is in a window `w` wide, in hundredths of a pixel: a
+    /// line of its text at 1.6, 11 px over and under it and its border.
+    fn tall(&self, w: u32) -> u32 {
+        match self.needs {
+            Needs::Pick(_) => 100 * select_height(w),
+            _ => 2400 + 160 * typed_face(w).size(),
+        }
+    }
+}
+/// What a field on a card is typed in, larger on a phone.
+pub(crate) fn typed_face(window: u32) -> Face {
+    Face::new(if window <= 767 { 16 } else { 14 }, 400)
+}
 impl Question<'_> {
+    fn picks(&self) -> bool {
+        (self.field.as_ref()).is_some_and(|line| matches!(line.needs, Needs::Pick(_)))
+    }
     /// Escape, "no" and a press beside the card. Once the answer was given
     /// closing would hide whether it worked.
     fn dismissed(&self) -> Reply {
@@ -592,10 +630,12 @@ impl Kit<'_> {
             let x = x + LABEL.width(line.label) as i32 + 6;
             SMALL.draw(s, x, at, web!("confirm.optional"), DIM);
         }
-        self.field(s, r, Well::Set, state(Stop::Field), false);
+        if !q.picks() {
+            self.field(s, r, Well::Set, state(Stop::Field), false);
+        }
         if line.needs == Needs::Match(true) {
             let x = r.x + r.width as i32 - 13 - 16;
-            icon(s, "tick", x, r.y + 15, 16, MINT);
+            icon(s, "tick", x, r.y + (r.height as i32 - 16) / 2, 16, MINT);
         }
         words(s, SMALL, SMALL_LINE, l.hint, line.hint, DIM);
     }
@@ -640,7 +680,7 @@ impl Kit<'_> {
             } => {
                 cut(s, x, (CAPTION_LINE, 0), &name.to_uppercase(), CAPTION, DIM);
                 let second = CAPTION_LINE + 400;
-                if channels.is_empty() {
+                if channels.is_empty() && !empty.is_empty() {
                     cut(s, x, (UNDER_LINE, second), empty, SMALL, DIM);
                 }
                 for (i, (name, voice)) in channels.iter().enumerate() {
@@ -659,11 +699,10 @@ impl Kit<'_> {
         }
     }
     /// `.tile`: what a question is about when it has no picture of its own,
-    /// an icon by its name.
-    pub fn tile(&self, s: &mut Surface, r: Rect, name: &str) {
+    /// such as an icon, painted into the middle 26 px.
+    pub fn tile(&self, s: &mut Surface, r: Rect, paint: impl FnOnce(&mut Surface, Rect)) {
         s.rounded(r, 10, OVER);
-        let (x, y) = (r.width as i32 - 18, r.height as i32 - 18);
-        icon(s, name, r.x + x / 2, r.y + y / 2, 18, BODY);
+        paint(s, Rect::new(r.x + 5, r.y + 5, 26, 26));
     }
 }
 

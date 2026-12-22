@@ -27,7 +27,7 @@ fn swatches() -> [(&'static str, &'static str); 9] {
         ("#58a6ff", web!("theme.accent.sky")),
     ]
 }
-fn people(n: usize) -> String {
+pub(super) fn people(n: usize) -> String {
     language::counted(
         n as u64,
         ["osoba", "osoby", "osób"],

@@ -647,30 +647,6 @@ impl ChatScene {
         self.sheet.muted = Some(muted);
         self.sheet_send(Wait::Write, op);
     }
-    /// Only an empty section can be deleted; the API refuses the rest.
-    pub(super) fn ask_section_delete(&mut self, id: String) {
-        let used = self.sheet.context.as_ref().is_some_and(|c| {
-            c.menu
-                .channels
-                .iter()
-                .any(|r| r.section_id.as_deref() == Some(id.as_str()))
-        });
-        if used {
-            self.sheet.error = tr!(
-                "Można usunąć tylko pustą sekcję. Najpierw przenieś z niej kanały.",
-                "Only an empty section can be deleted. Move its channels out first.",
-                "Nur ein leerer Bereich kann gelöscht werden. Verschiebe zuerst seine Kanäle."
-            )
-            .into();
-            return;
-        }
-        self.sheet_ask(
-            web!("confirm.deleteSectionTitle"),
-            web!("section.deleteWarning"),
-            web!("section.delete"),
-            Act::DeleteSection(id),
-        );
-    }
 }
 /// IDs the client accepts in a request path.
 fn valid_key(scope: &Scope) -> bool {

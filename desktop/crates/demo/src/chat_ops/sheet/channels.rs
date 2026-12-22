@@ -50,7 +50,7 @@ fn words_at(w: u32, touch: bool, indent: i32, mark: bool) -> (i32, u32) {
 fn edit(act: Act, said: String) -> Button {
     button(web!("common.edit"), act, Tone::Plain).said(said)
 }
-fn counted(n: usize) -> String {
+pub(super) fn rooms(n: usize) -> String {
     language::counted(
         n as u64,
         ["kanał", "kanały", "kanałów"],
@@ -145,7 +145,7 @@ impl Stand {
             };
             if let Some(section) = section {
                 let (_, room) = words_at(w, touch, 0, false);
-                let tall = row(SECTION, &section.name, &counted(held().count()), room);
+                let tall = row(SECTION, &section.name, &rooms(held().count()), room);
                 add(&mut y, What::Section(group - 1), group, true, tall);
             } else {
                 add(&mut y, What::Caption, 0, false, px(PAD) + CAPTION.line());
@@ -617,7 +617,7 @@ impl Piece for Tree {
                             language::filled(web_form!("settings.editSection"), &name),
                         ),
                     ));
-                    let small = counted(count);
+                    let small = self::rooms(count);
                     let (x, _) = words_at(at.width, f.touch, 0, false);
                     body(Inside::Row(SECTION, None, section.name.clone(), small), x)
                 }

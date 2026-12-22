@@ -129,6 +129,8 @@ impl Target {
         .ok_or(INVALID)
     }
 }
+/// The answer to deleting a section that still has channels.
+pub const NOT_EMPTY: &str = "Można usunąć tylko pustą sekcję.";
 const STALE: &str = "Lista sekcji zmieniła się. Otwórz ustawienia ponownie.";
 fn reordered(
     current: &[Section],
@@ -187,7 +189,7 @@ pub(super) async fn execute(api: &Api, scope: &Scope, action: Action) -> ResultW
                 .await
                 .map_err(|_| NETWORK)?;
             if result.status().as_u16() == 409 {
-                return Err("Można usunąć tylko pustą sekcję.");
+                return Err(NOT_EMPTY);
             }
             crate::http::status(result.status().as_u16())?;
             View::Deleted

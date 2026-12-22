@@ -213,32 +213,6 @@ impl ChatScene {
                     Op::Admin(Request::Webhooks(webhooks::Action::Rename(hook, name))),
                 );
             }
-            Act::RotateHook(id) => {
-                let Some(hook) = self.hook(&id) else { return };
-                self.sheet_ask(
-                    web!("srv.webhooks.rotate.title"),
-                    format!(
-                        "{} · {}",
-                        hook.name,
-                        web!("srv.webhooks.rotate.description")
-                    ),
-                    web!("srv.webhooks.rotate.confirm"),
-                    Act::RotateHook(id),
-                );
-            }
-            Act::DeleteHook(id) => {
-                let Some(hook) = self.hook(&id) else { return };
-                self.sheet_ask(
-                    web!("srv.webhooks.delete.title"),
-                    format!(
-                        "{} · {}",
-                        hook.name,
-                        web!("srv.webhooks.delete.description")
-                    ),
-                    web!("common.remove"),
-                    Act::DeleteHook(id),
-                );
-            }
             // The address leaves only by an explicit copy, and not while the
             // screen is shared.
             Act::CopyHook => {

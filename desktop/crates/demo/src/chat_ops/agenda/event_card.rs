@@ -314,7 +314,7 @@ impl ChatScene {
     /// Returns the view when nothing here asked for it.
     pub(in crate::chat_ops) fn event_card_result(&mut self, view: View) -> Option<View> {
         self.hear_events(&view);
-        let asked = self.tools.ask.as_deref().map(ask::Ask::op);
+        let asked = self.tools.ask.as_deref().and_then(ask::Ask::op);
         let Some(Op::Agenda(Request::Calendar(Calendar::Cancel(v)))) = asked else {
             return Some(view);
         };
@@ -1113,7 +1113,9 @@ mod tests {
             }
             if layer == 2 {
                 c.ask_event_cancel("e".into());
-                c.tools.error = "To wydarzenie już się skończyło albo zostało odwołane.".into();
+                answer(&mut c, true);
+                let gone = ResultView::Error(stellarr_client::chat_ops::agenda::events::OTHER);
+                c.chat_result(0, gone);
             }
             let mut s = Surface::new(w, h);
             c.draw(&mut s);

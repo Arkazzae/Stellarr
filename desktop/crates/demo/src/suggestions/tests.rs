@@ -263,7 +263,10 @@ fn a_command_needs_its_right_and_a_removal_is_confirmed() {
         key(&mut c, Key::Enter);
         assert!(!c.commanding() && c.tools.is_open(), "{typed}: asks first");
         assert!(c.take_action().is_none());
-        key(&mut c, Key::Up);
+        // A ban begins in its reason, where Enter answers.
+        if typed == "/kick" {
+            c.event(Event::Tab { reverse: false }, 0);
+        }
         key(&mut c, Key::Enter);
         assert_eq!(c.take_action(), Some(Action::Chat(0, Op::Moderate(task))));
         // As on the web, the card closes and nothing opens after it.

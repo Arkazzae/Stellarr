@@ -26,10 +26,6 @@ pub(super) enum Hit {
     Field(usize),
     Query,
     Act(Act),
-    Yes,
-    No,
-    Typed,
-    Choice(usize),
     /// A row of the open menu.
     Item(usize),
     /// A channel's, section's or sound's handle.
@@ -107,7 +103,6 @@ pub(super) struct Frame {
     pub body: Rect,
     pub pad: i32,
     pub save: Option<Rect>,
-    pub card: Option<Rect>,
     /// Targets in tab order; the flag marks those that scroll with the pane.
     pub targets: Vec<(Rect, Hit, bool)>,
     pub tabs: Vec<(Rect, Pane)>,
@@ -129,14 +124,10 @@ pub(super) struct Frame {
     pub spare: i32,
 }
 impl Frame {
-    /// Whether a control can be used now: a question and an open menu each
-    /// take the input from everything else.
+    /// Whether a control can be used now: an open menu takes the input from
+    /// everything else.
     pub(super) fn reaches(&self, h: &Hit) -> bool {
-        if self.card.is_some() {
-            matches!(h, Hit::Yes | Hit::No | Hit::Typed | Hit::Choice(_))
-        } else {
-            self.menu.is_some() == matches!(h, Hit::Item(_))
-        }
+        self.menu.is_some() == matches!(h, Hit::Item(_))
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         // The save bar covers the column under it.
@@ -250,10 +241,6 @@ const HEADING: Words = Words::new(14, 600, 160, INK);
 fn tag_face() -> Face {
     Face::new(11, 650)
 }
-/// The confirm dialog's title is 20/700, kept at 18 here.
-fn card_title() -> Face {
-    Face::new(18, 700)
-}
 
 impl ChatScene {
     /// Whose buttons the pane has: the settings sheet's (`.sv`), the
@@ -347,7 +334,6 @@ impl ChatScene {
             body: main,
             pad,
             save: None,
-            card: None,
             targets: vec![],
             tabs: vec![],
             paint: vec![],
@@ -389,7 +375,6 @@ impl ChatScene {
         if !making {
             self.place_create_buttons(&mut f);
         }
-        self.place_card(&mut f);
         self.place_sheet_menu(&mut f);
         f
     }
@@ -444,7 +429,6 @@ impl ChatScene {
             body: view,
             pad: shell.x - view.x,
             save: save.map(|at| at.bar),
-            card: None,
             targets,
             tabs,
             paint: vec![],
@@ -467,7 +451,6 @@ impl ChatScene {
                 }
             }
         }
-        self.place_card(&mut f);
         self.place_sheet_menu(&mut f);
         f
     }
@@ -1138,60 +1121,12 @@ impl ChatScene {
             }
         };
     }
-    fn place_card(&self, f: &mut Frame) {
-        let Some(q) = &self.sheet.confirm else { return };
-        let d = f.dialog;
-        let w = d.width.saturating_sub(32).min(440);
-        let x = d.x + (d.width - w) as i32 / 2;
-        let inner = w - 48;
-        let mut h = 24
-            + faced_height(&q.title, card_title(), inner, 24)
-            + 8
-            + text_height(&q.detail, 14, inner, 20)
-            + 20;
-        let typed = q.typed.is_some();
-        if typed {
-            h += 50;
-        }
-        let choices = self.card_choices().len();
-        // The transfer card keeps its height while typing narrows the list.
-        let slots = match (&q.act, &self.sheet.heirs) {
-            (Act::HandOver(_), Some((_, people))) => people.len().min(panes::HEIRS_SHOWN),
-            _ => choices,
-        };
-        h += slots as u32 * 44 + 40 + 24;
-        let y = d.y + (d.height.saturating_sub(h) / 2) as i32;
-        let card = Rect::new(x, y, w, h);
-        f.card = Some(card);
-        let cy = y + h as i32 - 64;
-        // What is typed sits above the options it narrows.
-        let list = cy - slots as i32 * 44;
-        if typed {
-            f.targets
-                .push((Rect::new(x + 24, list - 50, inner, 40), Hit::Typed, false));
-        }
-        for i in 0..choices {
-            f.targets.push((
-                Rect::new(x + 24, list + i as i32 * 44, inner, 38),
-                Hit::Choice(i),
-                false,
-            ));
-        }
-        // The answers share the row, so the harmless one is never the small
-        // one.
-        let alone = q.button.is_empty();
-        let bw = if alone { inner } else { (inner - 10) / 2 };
-        f.targets
-            .push((Rect::new(x + 24, cy, bw, 40), Hit::No, false));
-        if !alone {
-            let r = Rect::new(x + 24 + (inner - bw) as i32, cy, bw, 40);
-            f.targets.push((r, Hit::Yes, false));
-        }
-    }
-
-    /// The open sheet over the window. The settings come in as the web's.
     pub(crate) fn paint_server_sheet(&self, s: &mut Surface) {
         self.draw_sheet_dialog(s);
+        self.paint_open_sheet(s);
+        self.paint_sheet_question(s);
+    }
+    fn paint_open_sheet(&self, s: &mut Surface) {
         if !self.sheet.open || self.dialog_here() {
             return;
         }
@@ -1212,13 +1147,16 @@ impl ChatScene {
         } else {
             self.appearance.tones.line_subtle
         };
-        // Nothing under an open list or menu is pointed at.
-        let covered = self.sheet.picks.over || f.menu.is_some() || self.sheet.colour.is_some();
+        // Nothing under an open list, menu or question is pointed at, and a
+        // question has the keyboard too.
+        let asked = self.sheet.confirm.is_some();
+        let covered =
+            self.sheet.picks.over || f.menu.is_some() || self.sheet.colour.is_some() || asked;
         let hover_at = |r: Rect| !covered && self.pointer.is_some_and(|(x, y)| r.contains(x, y));
         let d = f.dialog;
         let radius = if f.full { 0 } else { 18 };
         let sheet = &self.sheet;
-        let focus = sheet.focus.as_ref();
+        let focus = sheet.focus.as_ref().filter(|_| !asked);
         let target = |h: &Hit| f.rect(h).map(|(r, _)| r);
         if let Some((shell, list)) = &f.shell {
             let (title, detail) = self.bar_text();
@@ -1580,10 +1518,9 @@ impl ChatScene {
             let bar = f.scroll_bar(what, sheet.scroll);
             self.paint_settings_bar(s, bar, what, &sheet.grip);
         }
-        // Keyboard focus outside text fields; the card shows its own.
+        // Keyboard focus outside text fields.
         if let Some(h) = focus
-            && !matches!(h, Hit::Field(_) | Hit::Query | Hit::Typed)
-            && !matches!(h, Hit::Yes | Hit::No | Hit::Choice(_) | Hit::Item(_))
+            && !matches!(h, Hit::Field(_) | Hit::Query | Hit::Item(_))
             && !matches!(h, Hit::Nav(_) | Hit::Delete | Hit::Close)
             && !(f.shell.is_some() && matches!(h, Hit::Save | Hit::Reset))
             && self.keyed(true)
@@ -1603,8 +1540,7 @@ impl ChatScene {
             kit.ring(s, r, radius);
         }
         self.draw_sound_picker(s, &f);
-        self.draw_card(s, &f);
-        self.draw_picks(s, &f);
+        self.draw_picks(s, Some(&f));
         self.draw_role_colour(s, &f);
         self.draw_sheet_menu(s, &f);
     }
@@ -1689,110 +1625,6 @@ impl ChatScene {
             });
         }
     }
-    fn draw_card(&self, s: &mut Surface, f: &Frame) {
-        let (Some(card), Some(q)) = (f.card, &self.sheet.confirm) else {
-            return;
-        };
-        let c = &self.appearance.colors;
-        let window = Rect::new(0, 0, s.width(), s.height());
-        s.backdrop(window, 0, crate::dialog::NEAR);
-        s.fill(window, self.appearance.tones.scrim_strong);
-        s.rounded(card, 16, OVER);
-        s.border(card, 16, 1, LINE);
-        let inner = card.width - 48;
-        let mut y = card.y + 24;
-        for line in card_title().wrap(&q.title, inner) {
-            let lead = centred_in(card_title().size(), 2400, 24);
-            card_title().draw(s, card.x + 24, y + lead, line, INK);
-            y += 24;
-        }
-        y += 8;
-        for line in wrap(&q.detail, 14, inner) {
-            draw(s, card.x + 24, y + centred_in(14, 2000, 20), line, 14, BODY);
-            y += 20;
-        }
-        let hover_at = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-        let choices = self.card_choices();
-        let kit = self.kit(Place::Dialog, OVER);
-        for (r, hit, _) in &f.targets {
-            match hit {
-                Hit::Typed => {
-                    let on = self.sheet.focus == Some(Hit::Typed);
-                    let state = State {
-                        focus: on,
-                        ..State::default()
-                    };
-                    kit.field(s, *r, Well::Set, state, false);
-                    typing(
-                        s,
-                        *r,
-                        (&q.field.body, q.field.caret),
-                        on,
-                        false,
-                        match q.act {
-                            Act::DeleteServer => web!("srv.delete.field"),
-                            Act::HandOver(_) => web!("srv.transfer.placeholder"),
-                            _ => tr!(
-                                "Powód (opcjonalnie)",
-                                "Reason (optional)",
-                                "Grund (optional)"
-                            ),
-                        },
-                        (Face::regular(14), Face::regular(14)),
-                    );
-                }
-                Hit::Choice(i) => {
-                    let label = choices.get(*i).map_or("", |c| c.0.as_str());
-                    s.rounded(*r, 8, mix(c[10], c[4], if hover_at(*r) { 12 } else { 6 }));
-                    draw(s, r.x + 14, r.y + centred(14, r.height), label, 14, INK);
-                }
-                Hit::Yes | Hit::No => {
-                    let yes = *hit == Hit::Yes;
-                    let label = if yes {
-                        q.button.as_str()
-                    } else {
-                        web!("common.cancel")
-                    };
-                    let danger = yes
-                        && matches!(
-                            q.act,
-                            Act::Ban(..)
-                                | Act::Kick(..)
-                                | Act::DeleteRole(_)
-                                | Act::DeleteEmoji(_)
-                                | Act::RemoveSound(..)
-                                | Act::DeleteChannel(_)
-                                | Act::DeleteSection(_)
-                                | Act::DeleteServer
-                                | Act::RotateHook(_)
-                                | Act::DeleteHook(_)
-                                | Act::BotUninstall
-                        );
-                    let look = match (yes, danger) {
-                        (false, _) => Look::Plain,
-                        (true, false) => Look::Primary,
-                        (true, true) => Look::Destroy,
-                    };
-                    let hot = hover_at(*r);
-                    let state = State {
-                        hot,
-                        down: hot && self.sheet.pressed.as_ref() == Some(hit),
-                        focus: self.keyed(self.sheet.focus.as_ref() == Some(hit)),
-                        // Until the card has what it asks for.
-                        off: yes && !q.ready(),
-                    };
-                    kit.button(s, *r, &controls::Button::new(look, label), state);
-                }
-                _ => {}
-            }
-        }
-        if let Some(h @ Hit::Choice(_)) = &self.sheet.focus
-            && self.keyed(true)
-            && let Some((r, _)) = f.rect(h)
-        {
-            kit.ring(s, r, 8);
-        }
-    }
     fn mark(&self, s: &mut Surface, r: Rect, mark: &Mark) {
         match mark {
             Mark::None => {}
@@ -1841,11 +1673,14 @@ impl ChatScene {
         if self.sheet.picks.over || self.sheet.colour.is_some() {
             return Cursor::Pointer;
         }
+        if let Some(cursor) = self.sheet_question_cursor() {
+            return cursor;
+        }
         if self.sheet_carries() {
             return Cursor::Grabbing;
         }
         match self.pointer.and_then(|(x, y)| self.sheet_frame().hit(x, y)) {
-            Some(Hit::Field(_) | Hit::Query | Hit::Typed) => Cursor::Text,
+            Some(Hit::Field(_) | Hit::Query) => Cursor::Text,
             Some(Hit::Grip(_)) => Cursor::Grab,
             Some(_) => Cursor::Pointer,
             None => Cursor::Default,
@@ -1869,10 +1704,9 @@ impl ChatScene {
         if self.sheet_menu_event(e, &f, now_ms)
             || self.pick_event(e, &f, now_ms)
             || self.role_colour_event(e, &f)
+            || self.sheet_question_event(e)
+            || self.sheet_bar_event(e, &f)
         {
-            return;
-        }
-        if f.card.is_none() && self.sheet_bar_event(e, &f) {
             return;
         }
         if self.trim_event(e, &f) || self.sort_event(e, &f, now_ms) {
@@ -1886,7 +1720,7 @@ impl ChatScene {
             }
             Event::Down => {
                 let hit = self.pointer.and_then(|(x, y)| f.hit(x, y));
-                if matches!(hit, Some(Hit::Field(_) | Hit::Query | Hit::Typed)) {
+                if matches!(hit, Some(Hit::Field(_) | Hit::Query)) {
                     self.sheet.focus = hit.clone();
                 }
                 self.sheet.pressed = hit;
@@ -1905,7 +1739,7 @@ impl ChatScene {
                 if let Some((_, list)) = f.shell.as_ref().filter(|(shell, _)| over(shell.nav)) {
                     let at = i64::from(list.at) + d;
                     self.sheet.strip = Some(at.clamp(0, i64::from(list.most)) as i32);
-                } else if self.sheet.confirm.is_none() {
+                } else {
                     self.sheet.scroll =
                         (self.sheet.scroll as i64 + d).clamp(0, f.max as i64) as i32;
                 }
@@ -1953,7 +1787,6 @@ impl ChatScene {
                 }
                 Some(Hit::Field(i)) if i >= LOOSE => {}
                 Some(Hit::Field(_)) => self.save_sheet(),
-                Some(Hit::Typed) => self.confirmed(),
                 Some(Hit::Query) | None => {}
                 Some(h) => self.sheet_activate(h),
             },
@@ -2050,7 +1883,6 @@ impl ChatScene {
             }
             Some(Hit::Field(i)) => s.form.fields.get_mut(i),
             Some(Hit::Query) => Some(&mut s.query),
-            Some(Hit::Typed) => s.confirm.as_mut().map(|q| &mut q.field),
             _ => None,
         }
     }
@@ -2073,7 +1905,6 @@ impl ChatScene {
             (Some(Hit::Field(_)), Pane::Sounds) => sounds::NAME_LIMIT,
             (Some(Hit::Field(1)), Pane::Room) => overview::ABOUT_MOST,
             (Some(Hit::Field(_)), Pane::Room) => 60,
-            (Some(Hit::Typed), _) => 200,
             _ => 100,
         };
         let area = matches!(self.sheet.focus, Some(Hit::Field(i)) if self.sheet_area(i));
@@ -2133,23 +1964,9 @@ impl ChatScene {
                 }
             }
             Hit::Back => self.sheet_close_requested(),
-            Hit::Field(_) | Hit::Query | Hit::Typed | Hit::Grip(_) | Hit::Trim(_) => {}
+            Hit::Field(_) | Hit::Query | Hit::Grip(_) | Hit::Trim(_) => {}
             Hit::Act(act) => self.sheet_act(act),
             Hit::Item(i) => self.choose_sheet_item(i),
-            Hit::Yes => self.confirmed(),
-            Hit::No => {
-                self.sheet.confirm = None;
-                self.sheet.focus = None;
-            }
-            Hit::Choice(i) => {
-                let Some((_, heir)) = self.card_choices().get(i).cloned() else {
-                    return;
-                };
-                if let Some(q) = &mut self.sheet.confirm {
-                    q.act = Act::HandOver(Some(heir));
-                    self.sheet.focus = Some(Hit::Yes);
-                }
-            }
         }
     }
 }

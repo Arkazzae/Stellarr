@@ -13,10 +13,6 @@ use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
 use stellarr_ui::text::{Face, baseline, centred, centred_in};
 mod colour;
-#[allow(
-    dead_code,
-    reason = "the settings' questions with a field take it next"
-)]
 mod question;
 mod range;
 #[allow(dead_code, reason = "the panes with a list of choices take it next")]
@@ -28,9 +24,11 @@ mod tests;
 #[allow(dead_code, reason = "the panes with a disabled control take it next")]
 mod tip;
 pub(crate) use colour::{Anchor, Colour, Tint};
+pub(crate) use question::{
+    Answer, Asked, Asking, Line, Needs, Question, Reply, Stop, Subject, typed_face,
+};
 #[allow(unused_imports, reason = "as the modules above")]
 pub(crate) use {
-    question::{Answer, Asked, Asking, Line, Needs, Question, Reply, Stop, Subject},
     select::{Choice, Pick, Select, Spot, select_height},
     slider::Range,
 };

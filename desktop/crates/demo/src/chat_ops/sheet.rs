@@ -5,6 +5,7 @@
 //! checks permissions and role hierarchy again.
 use super::*;
 mod access;
+mod asking;
 mod audit;
 mod bans;
 mod bot_pane;
@@ -35,6 +36,7 @@ mod sounds;
 #[cfg(test)]
 mod tests;
 mod unread;
+use super::confirm::Confirm;
 use crate::settings_frame::{Grip, flashed};
 use frame::Hit;
 use panes::Act;
@@ -231,6 +233,8 @@ enum Wait {
     Order,
     Save,
     Write,
+    /// What the open question confirmed; its card stays for the answer.
+    Deed,
     /// A recording decoded for the sound's page.
     Wave,
     /// A saved sound's clip, read to be heard.
@@ -319,28 +323,6 @@ impl Form {
     }
 }
 
-/// A question card over the sheet. Nothing is sent until it is confirmed.
-pub(super) struct Confirm {
-    title: String,
-    detail: String,
-    button: String,
-    act: Act,
-    /// The exact text that must be typed first, such as the server's name.
-    typed: Option<String>,
-    field: Draft,
-}
-impl Confirm {
-    /// Whether the confirm button does anything yet: a typed name must
-    /// match, and the transfer card needs someone picked.
-    fn ready(&self) -> bool {
-        let typed = self
-            .typed
-            .as_ref()
-            .is_none_or(|t| t.is_empty() || self.field.body.trim() == t);
-        typed && !matches!(self.act, Act::HandOver(None))
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Sheet {
     pub(crate) open: bool,
@@ -389,7 +371,8 @@ pub(crate) struct Sheet {
     /// What the pane says when the write on its way is refused, where the
     /// web has words for it.
     refusal: Option<&'static str>,
-    confirm: Option<Confirm>,
+    /// The question over the sheet. Nothing is sent until it is answered.
+    confirm: Option<Confirm<Act>>,
     focus: Option<Hit>,
     pressed: Option<Hit>,
     scroll: i32,
@@ -402,9 +385,6 @@ pub(crate) struct Sheet {
     /// A pane asked for before the sheet knew whether the viewer owns the
     /// server.
     wanted: Option<Pane>,
-    /// The people the server can be handed to, read when the transfer card
-    /// opens.
-    heirs: Option<(ServerKey, Vec<ownership::Member>)>,
     /// The pane's own fields, from `LOOSE` up.
     loose: Vec<Draft>,
     hooks: Option<HookList>,
@@ -467,7 +447,8 @@ impl Sheet {
         self.waits().any(|w| w == wait)
     }
     fn busy(&self) -> bool {
-        self.waits().any(|w| matches!(w, Wait::Save | Wait::Write))
+        self.waits()
+            .any(|w| matches!(w, Wait::Save | Wait::Write | Wait::Deed))
     }
     fn dirty(&self) -> bool {
         self.form.dirty()
@@ -626,7 +607,7 @@ impl ChatScene {
         }
     }
     fn sheet_send(&mut self, wait: Wait, op: Op) {
-        if matches!(wait, Wait::Save | Wait::Write) {
+        if matches!(wait, Wait::Save | Wait::Write | Wait::Deed) {
             self.sheet.error.clear();
             self.sheet.refusal = None;
             self.sheet.saved = false;
@@ -914,7 +895,10 @@ impl ChatScene {
             self.sheet.moved_from = Some(lost);
         }
         for wait in &mut self.sheet.queue {
-            *wait = Wait::Stale;
+            // A question still waits for the answer to its deed.
+            if *wait != Wait::Deed {
+                *wait = Wait::Stale;
+            }
         }
     }
     /// Reads everything again. Lists stay on screen until the answer.
@@ -944,6 +928,10 @@ impl ChatScene {
             self.reload_sheet();
             return None;
         }
+        let (wait, result) = match wait {
+            Wait::Deed => (Wait::Write, self.deed_answered(result)?),
+            _ => (wait, result),
+        };
         let s = &mut self.sheet;
         match (wait, result) {
             (Wait::Create, result) => self.making_read(result),
@@ -1142,9 +1130,6 @@ impl ChatScene {
                 // A write landed; read again what it may have changed.
                 self.reload_sheet();
             }
-            (_, ResultView::Admin(Panel::Ownership(ownership::View::Review(people)))) => {
-                self.offer_heirs(people)
-            }
             (_, ResultView::Admin(Panel::Ownership(ownership::View::Changed { deleted }))) => {
                 if deleted {
                     self.close_server_settings();
@@ -1156,7 +1141,6 @@ impl ChatScene {
                 } else {
                     // The viewer now holds the default role; the read that
                     // follows closes what they may no longer open.
-                    s.heirs = None;
                     self.notice(tr!(
                         "Przekazano serwer.",
                         "Ownership was transferred.",
@@ -1203,7 +1187,14 @@ impl ChatScene {
         self.server_icon(self.shell.server, Some(url));
     }
     pub(crate) fn sheet_close_requested(&mut self) {
-        if self.sheet.confirm.take().is_some() || self.close_sheet_menu() {
+        if let Some(asked) = &self.sheet.confirm {
+            // Its answer is on the way.
+            if !asked.runs() {
+                self.sheet.confirm = None;
+            }
+            return;
+        }
+        if self.close_sheet_menu() {
             return;
         }
         if self.sheet.scope.creates() {
@@ -1295,22 +1286,6 @@ impl ChatScene {
             (Scope::Section(_), Pane::Room) => Some(web!("section.saveFailed")),
             _ => None,
         };
-    }
-    fn sheet_ask(
-        &mut self,
-        title: impl Into<String>,
-        detail: impl Into<String>,
-        button: impl Into<String>,
-        act: Act,
-    ) {
-        self.sheet.confirm = Some(Confirm {
-            title: title.into(),
-            detail: detail.into(),
-            button: button.into(),
-            act,
-            typed: None,
-            field: Draft::default(),
-        });
     }
 }
 fn wait_first() -> &'static str {

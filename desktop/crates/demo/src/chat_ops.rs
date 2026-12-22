@@ -12,6 +12,7 @@ mod board;
 pub(crate) mod card;
 pub(crate) mod cards;
 mod clips;
+mod confirm;
 pub(crate) mod parts;
 pub(crate) use board::{Part as BoardPart, Soundboard};
 #[cfg(test)]
@@ -97,7 +98,6 @@ enum Pick {
     ConfirmEnd(String),
     Giphy(bool),
     Relationship(String, Box<stellarr_client::social::Op>),
-    Deed(Box<person::Deed>),
     ThreadCode(usize),
     IntegrationLink(String),
     OpenWeb(String),
@@ -106,8 +106,8 @@ enum Pick {
     Asset(Box<admin::assets::Step>),
     Info,
     Agenda(Box<agenda::Step>),
-    Confirm(String, Task),
-    Apply(Task),
+    /// Asks before a member's menu item is done.
+    Confirm(roster::MenuItem, String),
     Edit(Box<admin::Edit>),
     Submit(Box<admin::Edit>),
     Run(Op),
@@ -178,7 +178,6 @@ pub(super) struct Tools {
     first: usize,
     down: Option<usize>,
     busy: bool,
-    deed: bool,
     transferring: bool,
     cancel_down: bool,
     error: String,
@@ -596,11 +595,15 @@ impl ChatScene {
             return;
         }
         self.tools.busy = false;
-        if self.tools.deed && !matches!(result, ResultView::Error(_)) {
-            // A member action closes behind a confirmed success, as on web.
-            self.tools = Tools::default();
-            self.notice("");
-            return;
+        if let Some(ask) = self.tools.ask.as_deref_mut() {
+            if matches!(result, ResultView::Error(_)) {
+                ask.refuse()
+            } else if ask.op().is_none() {
+                // A member was dealt with, and the card closes.
+                self.tools = Tools::default();
+                self.notice("");
+                return;
+            }
         }
         if let Some(key) = self.tools.thread.clone()
             && matches!(
@@ -837,10 +840,6 @@ impl ChatScene {
                 self.relationship(id, *op);
                 return;
             }
-            Pick::Deed(deed) => match self.deed_op(*deed) {
-                Some(op) => op,
-                None => return,
-            },
             Pick::Close => {
                 self.tools = Tools::default();
                 return;
@@ -953,12 +952,10 @@ impl ChatScene {
                     return;
                 }
             },
-            Pick::Confirm(title, task) => {
-                self.tools.confirmation(title, task);
-                return;
+            Pick::Confirm(item, id) => {
+                let more = roster::Origin::Row { more: false };
+                return self.confirm_deed(item, id, more);
             }
-            Pick::Apply(Task::Ban(user, _)) => Op::Moderate(Task::Ban(user, text.into())),
-            Pick::Apply(task) => Op::Moderate(task),
             Pick::Field(_) => {
                 self.tools.selected = (i + 1).min(self.tools.choices.len() - 1);
                 return;
@@ -1142,7 +1139,6 @@ impl ChatScene {
             Event::Move(x, y) => {
                 self.pointer = Some((*x, *y));
                 if t.form.fields.is_empty()
-                    && !t.choices.iter().any(|(_, p)| matches!(p, Pick::Apply(_)))
                     && let Some(i) = hit(self.pointer)
                 {
                     t.selected = i
@@ -1190,9 +1186,6 @@ impl ChatScene {
                 t.error.clear();
                 t.selected = if t.message.is_some() {
                     t.choices.len() - 2
-                } else if t.deed {
-                    // A typed ban reason means the person meant to confirm.
-                    t.choices.len() - 1
                 } else {
                     0
                 };

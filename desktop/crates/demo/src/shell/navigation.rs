@@ -323,16 +323,18 @@ impl ChatScene {
             return (vec![], muted.len());
         };
         let rooms = || nav.layout.rooms.iter().filter(|r| muted.contains(&r.id));
-        let section = |r: &admin::Room| {
-            let id = r.section_id.as_ref()?;
-            let s = nav.layout.sections.iter().find(|s| s.id == *id)?;
-            Some(s.name.as_str())
-        };
         let here = rooms().filter(|r| r.kind != "voice");
         (
-            here.map(|r| (r, section(r))).collect(),
+            here.map(|r| (r, self.section_name(r))).collect(),
             muted.len() - rooms().count(),
         )
+    }
+    /// The section a channel stands in.
+    pub(crate) fn section_name(&self, room: &admin::Room) -> Option<&str> {
+        let nav = self.shell.navigation.as_ref()?;
+        let id = room.section_id.as_ref()?;
+        let section = nav.layout.sections.iter().find(|s| s.id == *id)?;
+        Some(section.name.as_str())
     }
 
     pub(crate) fn empty_section(&self, i: usize) -> bool {
