@@ -546,7 +546,7 @@ impl ChatScene {
         self.focus.pressed = None;
     }
 
-    pub(super) fn reveal_rail(&mut self, c: Control) {
+    pub(in crate::shell) fn reveal_rail(&mut self, c: Control) {
         if let Some(r) = self.rail_rect(c) {
             self.reveal_box(r.y, r.height.min(self.rail_sizes().row) as i32);
         }
@@ -554,11 +554,7 @@ impl ChatScene {
     /// Scrolls just far enough for a box of the screen to be in the rail.
     fn reveal_box(&mut self, top: i32, height: i32) {
         let rail = self.geometry.rail;
-        let delta = if top < rail.y {
-            top - rail.y
-        } else {
-            (top + height - rail.y - rail.height as i32).max(0)
-        };
+        let delta = into_view(rail.y, rail.height as i32, top, height);
         let max = (self.nav(|_, _| {}) - rail.height as i32).max(0);
         self.shell.rail_y = (self.shell.rail_y + delta).clamp(0, max);
     }

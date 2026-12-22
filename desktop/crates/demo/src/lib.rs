@@ -989,7 +989,7 @@ impl ChatScene {
                 // Wrapping past the ring's end enters a docked channel panel.
                 let wrapped = focused.is_some() && next == self.next(None, reverse);
                 if !(wrapped && self.tab_into_panel(reverse)) {
-                    self.focus.focused = next;
+                    self.focus_shown(next);
                 }
             }
             Event::Scroll(delta) => {

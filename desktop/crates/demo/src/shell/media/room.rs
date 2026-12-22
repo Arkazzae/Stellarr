@@ -411,7 +411,7 @@ impl ChatScene {
         if self.social.open {
             self.dm_tab_in(reverse);
         } else {
-            self.focus.focused = self.next(None, reverse);
+            self.focus_shown(self.next(None, reverse));
         }
         true
     }

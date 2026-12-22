@@ -441,4 +441,37 @@ mod tests {
             s.washed_entries()[1].is_some()
         }));
     }
+
+    #[test]
+    fn tab_reaches_every_row_and_brings_it_into_view() {
+        // The members as faces only, and whole.
+        for width in [1280, 1440] {
+            let mut s = scene(40);
+            s.resize(width, 600);
+            s.servers((0..30).map(|i| format!("Serwer {i}")).collect(), 0);
+            let people = (0..40).map(|i| (format!("o{i}"), format!("Osoba {i}"), i < 20));
+            s.members(people.collect());
+            for reverse in [false, true] {
+                let mut seen = std::collections::HashSet::new();
+                for _ in 0..400 {
+                    s.event(Event::Tab { reverse }, 0);
+                    let c = s.focus.focused.unwrap();
+                    let clip = match c {
+                        Channel(_) => s.geometry.rail,
+                        Server(_) => s.server_clip(),
+                        Person(_) => {
+                            let top = s.roster_top();
+                            Rect::new(0, top, width, 600 - top as u32)
+                        }
+                        _ => continue,
+                    };
+                    let (_, r) = s.controls().into_iter().find(|p| p.0 == c).unwrap();
+                    let (end, last) = (r.y + r.height as i32, clip.y + clip.height as i32);
+                    assert!(r.y >= clip.y && end <= last, "{c:?} {r:?} {clip:?}");
+                    seen.insert(format!("{c:?}"));
+                }
+                assert_eq!(seen.len(), 40 + 30 + 40, "{width} {reverse}");
+            }
+        }
+    }
 }

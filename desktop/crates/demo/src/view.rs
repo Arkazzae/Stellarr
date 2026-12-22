@@ -465,7 +465,7 @@ impl ChatScene {
     /// row at its foot with `foot`.
     fn paint_rail(&self, s: &mut Surface, foot: bool) {
         let mut list = vec![];
-        self.frame_controls(&mut list);
+        self.frame_controls(false, &mut list);
         let g = &self.geometry;
         let rail = g.rail;
         let x = rail.x;

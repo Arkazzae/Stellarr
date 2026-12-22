@@ -1229,7 +1229,7 @@ impl ChatScene {
                 let edge = if *reverse { 0 } else { targets.len() - 1 };
                 if at == Some(edge) && self.panel.docked(self.geometry.w) {
                     self.blur_panel();
-                    self.focus.focused = self.next(None, *reverse);
+                    self.focus_shown(self.next(None, *reverse));
                     return true;
                 }
                 moved = Some(step(if *reverse { -1 } else { 1 }))

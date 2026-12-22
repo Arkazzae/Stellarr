@@ -746,7 +746,7 @@ impl ChatScene {
         end - r.y
     }
     /// The server tiles and what stands over and under the rail's list.
-    pub(super) fn frame_controls(&self, list: &mut Vec<(Control, Rect)>) {
+    pub(super) fn frame_controls(&self, all: bool, list: &mut Vec<(Control, Rect)>) {
         let g = &self.geometry;
         let tile = (g.servers.width as i32 - 46) / 2;
         if self.live.is_some() {
@@ -760,7 +760,7 @@ impl ChatScene {
                 46,
                 46,
             );
-            if r.intersection(self.server_clip()).is_some() {
+            if all || r.intersection(self.server_clip()).is_some() {
                 list.push((Server(i), r))
             }
         }
@@ -872,6 +872,11 @@ impl ChatScene {
         }
     }
     pub(super) fn controls(&self) -> Vec<(Control, Rect)> {
+        self.controls_of(false)
+    }
+    /// The controls on the screen, or with `all` the rows scrolled out of
+    /// their lists too: Tab goes to every row, as in the web's page.
+    fn controls_of(&self, all: bool) -> Vec<(Control, Rect)> {
         let g = &self.geometry;
         let mut list = Vec::new();
         let covered = self.shell.drawer || self.overlay();
@@ -882,7 +887,7 @@ impl ChatScene {
         }
         if !self.shell.drawer && self.roster_shown() {
             list.push((Roster, self.roster_toggle()));
-            self.roster_rows(|i, r| {
+            self.people_rows(all, |i, r| {
                 list.push((Person(i), r));
                 if let Some(more) = self.person_more(r) {
                     list.push((PersonMore(i), more));
@@ -890,7 +895,7 @@ impl ChatScene {
             });
         }
         if self.rail_shown() {
-            self.frame_controls(&mut list);
+            self.frame_controls(all, &mut list);
             if self.overlay() {
                 list.retain(|(c, _)| !matches!(c, Server(_) | Social | Directory | Launch(_)));
             }
@@ -918,14 +923,15 @@ impl ChatScene {
             let cogs = self.suggestions.allowed("manageChannels")
                 && (self.shell.coarse || near(&self.focus.hovered) || near(&self.focus.focused));
             self.nav(|c, r| {
-                if dragging || r.intersection(g.rail).is_some() {
+                let shown = |r: Rect| all || r.intersection(g.rail).is_some();
+                if dragging || shown(r) {
                     list.push((c, r));
                     if cogs && let Some(cog) = self.row_cog(c, r) {
                         list.push(cog);
                     }
                     list.extend(self.voice_mark(c, r));
                     if let Some((button, r)) = self.caption_button(c, r)
-                        && r.intersection(g.rail).is_some()
+                        && shown(r)
                     {
                         list.push((button, r));
                     }
@@ -1036,7 +1042,7 @@ impl ChatScene {
         })
     }
     pub(super) fn next(&self, current: Option<Control>, reverse: bool) -> Option<Control> {
-        let mut list = self.controls();
+        let mut list = self.controls_of(true);
         list.retain(|&(c, _)| match c {
             VoiceMark(i) => !self.voice_mark_full(i),
             _ => !c.rests(),
@@ -1068,6 +1074,41 @@ impl ChatScene {
             .position(|(c, _)| Some(*c) == current)
             .map_or(0, |i| i + 1);
         list.get(n).or_else(|| list.first()).map(|p| p.0)
+    }
+    /// Gives a control the keyboard, from Tab: a row scrolled out of its
+    /// list comes into view, no further than a browser would bring it.
+    pub(super) fn focus_shown(&mut self, c: Option<Control>) {
+        self.focus.focused = c;
+        let Some(c) = c else { return };
+        let was = (self.shell.rail_y, self.shell.server_y, self.shell.roster_y);
+        match c {
+            Server(i) => {
+                let clip = self.server_clip();
+                let top = 79 + i as i32 * 56 - self.shell.server_y;
+                self.shell.server_y += into_view(clip.y, clip.height as i32, top, 46);
+            }
+            Person(i) | PersonMore(i) => {
+                let mut row = None;
+                self.people_rows(true, |n, r| {
+                    if n == i {
+                        row = Some(r)
+                    }
+                });
+                let Some(r) = row else { return };
+                let top = self.roster_top();
+                let tall = self.geometry.h as i32 - top;
+                self.shell.roster_y += into_view(top, tall, r.y, r.height as i32);
+            }
+            RailSettings(Some(i)) => self.reveal_rail(Group(i)),
+            ChannelCog(i) | ThreadList(i) => self.reveal_rail(Channel(i)),
+            VoiceCog(i) | VoiceMark(i) => self.reveal_rail(Voice(i)),
+            Events | VoiceGroup | Group(_) | Channel(_) | ThreadRow(..) | Voice(_)
+            | Occupant(..) => self.reveal_rail(c),
+            _ => return,
+        }
+        if was != (self.shell.rail_y, self.shell.server_y, self.shell.roster_y) {
+            self.refresh();
+        }
     }
     pub(super) fn scroll_panel(&mut self, d: i64) -> bool {
         let Some((x, _)) = self.pointer else {
@@ -1674,6 +1715,15 @@ impl ChatScene {
             }
             self.focus.pressed = None;
         }
+    }
+}
+/// How far a list scrolls, as a browser does with `nearest`, for a box of
+/// the screen at `top` to be in its view, `tall` from `from` down.
+pub(super) fn into_view(from: i32, tall: i32, top: i32, height: i32) -> i32 {
+    if top < from {
+        top - from
+    } else {
+        (top + height - from - tall).max(0)
     }
 }
 mod media;
