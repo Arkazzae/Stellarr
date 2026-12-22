@@ -190,6 +190,17 @@ fn a_provider_that_did_not_confirm_is_asked_again() {
 }
 
 #[test]
+fn a_key_is_broken_between_its_groups() {
+    let groups = ["DEMO", "EXAM", "PLEO", "NLYX", "DE"];
+    let wide = |text| stellarr_ui::text::mono::width_tracked(text, 13, 40);
+    let lines = |text| pen::key_lines(&groups, wide(text));
+    assert_eq!(lines("DEMO EXAM PLE"), ["DEMO EXAM", "PLEO NLYX", "DE"]);
+    assert_eq!(lines("DEMO EXAM PLEO NLYX DE").len(), 1);
+    // Nothing is lost where not even one fits.
+    assert_eq!(lines("D"), groups);
+}
+
+#[test]
 fn a_key_can_be_copied_while_its_code_is_checked() {
     let mut login = dialog(390, 844);
     login.enrollment(choose(true, true));

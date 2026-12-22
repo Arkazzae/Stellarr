@@ -721,7 +721,7 @@ impl Login {
         } else {
             web!("auth.enroll.copy")
         };
-        p.key(web!("auth.enroll.key"), &groups.join(" "), Id::Copy, copy);
+        p.key(web!("auth.enroll.key"), &groups, Id::Copy, copy);
         p.space(16);
     }
 
@@ -771,12 +771,13 @@ impl Login {
 
     pub(super) fn codes_page(&self, p: &mut Pen) {
         self.header(p, web!("auth.codes.title"), web!("auth.codes.description"));
+        const TRACKING: u32 = 20;
         let room = pen::plate_room(p.w);
         let codes = self.codes.iter();
         let lines: Vec<&str> = codes
-            .flat_map(|c| mono::wrap(c.reveal(), 13, room))
+            .flat_map(|c| mono::wrap_tracked(c.reveal(), 13, TRACKING, room))
             .collect();
-        p.plate(&lines, 600);
+        p.plate_tracked(&lines, 600, TRACKING);
         p.space(16);
         let copy = if self.copied {
             web!("auth.codes.copied")

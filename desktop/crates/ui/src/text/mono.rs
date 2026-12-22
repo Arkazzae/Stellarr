@@ -30,6 +30,16 @@ pub fn run_advance(text: &str, size: u32) -> u64 {
 pub fn width(text: &str, size: u32) -> u32 {
     nearest(run_advance(text, size))
 }
+/// CSS `letter-spacing` after each sign, in thousandths of the size.
+fn gap(size: u32, tracking: u32) -> u64 {
+    (u64::from(64 * size * tracking) + 500) / 1000
+}
+/// [width] of what [draw_tracked] draws, with the space after its last sign,
+/// as in a browser.
+pub fn width_tracked(text: &str, size: u32, tracking: u32) -> u32 {
+    let signs = units(text).count() as u64;
+    nearest(run_advance(text, size).saturating_add(signs * gap(size, tracking)))
+}
 fn nearest(advance: u64) -> u32 {
     (advance.saturating_add(32) / 64).min(u32::MAX.into()) as u32
 }
@@ -67,6 +77,24 @@ pub fn draw(
 ) {
     draw_run(surface, i64::from(x) << 6, y, text, size, color)
 }
+/// [draw] with `tracking` thousandths of the size after each sign.
+pub fn draw_tracked(
+    surface: &mut Surface,
+    (x, y): (i32, impl Into<LineBox>),
+    text: &str,
+    size: u32,
+    tracking: u32,
+    color: Color,
+) {
+    let (at, gap) = (stand(surface, y, size), gap(size, tracking));
+    ink(surface, i64::from(x) << 6, at, text, (size, gap), color)
+}
+/// Where the face stands on the line `y`.
+fn stand(surface: &Surface, y: impl Into<LineBox>, size: u32) -> Stand {
+    let face = fallback::fixed();
+    y.into()
+        .stand_fixed(size, surface.scale(), (face.ascent, face.descent))
+}
 /// [draw] from a pen position in 1/64 px, see [run_advance].
 pub fn draw_run(
     surface: &mut Surface,
@@ -76,10 +104,8 @@ pub fn draw_run(
     size: u32,
     color: Color,
 ) {
-    let face = fallback::fixed();
-    let line = y.into();
-    let at = line.stand_fixed(size, surface.scale(), (face.ascent, face.descent));
-    ink(surface, x, at, text, size, color)
+    let at = stand(surface, y, size);
+    ink(surface, x, at, text, (size, 0), color)
 }
 /// [draw_run] for code in a sentence: on the baseline of the text whose line
 /// `y` is, as [Face](super::Face) draws `size` px there.
@@ -92,13 +118,20 @@ pub fn draw_beside(
     color: Color,
 ) {
     let at = y.into().stand(size, surface.scale());
-    ink(surface, x, at, text, size, color)
+    ink(surface, x, at, text, (size, 0), color)
 }
-fn ink(surface: &mut Surface, mut x: i64, at: Stand, text: &str, size: u32, color: Color) {
+fn ink(
+    surface: &mut Surface,
+    mut x: i64,
+    at: Stand,
+    text: &str,
+    (size, gap): (u32, u64),
+    color: Color,
+) {
     let color = surface.resolve(color);
     let (cell, end) = (cell(size), i64::from(surface.width()) << 6);
     for (_, g) in units(text) {
-        let step = (cells(g) * cell) as i64;
+        let step = (cells(g) * cell + gap) as i64;
         if x >= end {
             break;
         }
@@ -110,7 +143,17 @@ fn ink(surface: &mut Surface, mut x: i64, at: Stand, text: &str, size: u32, colo
 }
 /// Break a single logical source line without dropping indentation.
 pub fn wrap(line: &str, size: u32, max_width: u32) -> impl Iterator<Item = &str> {
-    let max = (64 * u64::from(max_width) / cell(size).max(1)).max(1);
+    wrap_tracked(line, size, 0, max_width)
+}
+/// [wrap] for [draw_tracked]; a wide sign counts as two with their space.
+pub fn wrap_tracked(
+    line: &str,
+    size: u32,
+    tracking: u32,
+    max_width: u32,
+) -> impl Iterator<Item = &str> {
+    let step = cell(size) + gap(size, tracking);
+    let max = (64 * u64::from(max_width) / step.max(1)).max(1);
     let mut iter = units(line);
     let mut start = Some(0);
     let mut column = 0;
@@ -145,6 +188,28 @@ fn monospace_caret_and_wrap_share_the_grid() {
         wrap(text, 15, room).collect::<Vec<_>>(),
         ["  iW", "界a\u{301}", "👋🏽"]
     );
+}
+
+/// Every sign of a tracked line is where its share of the space puts it.
+#[test]
+fn a_tracked_line_keeps_its_space_after_each_sign() {
+    let white = Color::rgb(255, 255, 255);
+    // 0.04 em of 13 px, in 1/64 px.
+    let (text, step) = ("AB-9", cell(13) + 33);
+    let whole = width_tracked(text, 13, 40);
+    assert_eq!(u64::from(whole), (4 * step + 32) / 64);
+    assert_eq!(width_tracked(text, 13, 0), width(text, 13));
+    let room = (3 * step).div_ceil(64) as u32;
+    let lines = wrap_tracked(text, 13, 40, room);
+    assert_eq!(lines.collect::<Vec<_>>(), ["AB-", "9"]);
+    let mut tracked = Surface::new(80, 24);
+    draw_tracked(&mut tracked, (4, 2), text, 13, 40, white);
+    let mut placed = Surface::new(80, 24);
+    for (i, sign) in ["A", "B", "-", "9"].into_iter().enumerate() {
+        let x = (4 << 6) + i as i64 * step as i64;
+        draw_run(&mut placed, x, 2, sign, 13, white);
+    }
+    assert!(tracked.pixels() == placed.pixels());
 }
 
 /// Parts of a line drawn one after another put every letter where the whole

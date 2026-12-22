@@ -149,6 +149,15 @@ fn toggle_width(label: &str) -> i32 {
     TOGGLE.width(label) as i32 + 24
 }
 
+/// The `letter-spacing` of a key to type by hand.
+const KEY: u32 = 40;
+/// A key's groups in lines `room` wide, as many whole ones as fit.
+pub(super) fn key_lines(groups: &[&str], room: u32) -> Vec<String> {
+    let wide = |n: usize| mono::width_tracked(&groups[..n].join(" "), 13, KEY);
+    let fits = (1..=groups.len()).rev().find(|&n| wide(n) <= room);
+    let lines = groups.chunks(fits.unwrap_or(1));
+    lines.map(|line| line.join(" ")).collect()
+}
 /// Room for text in a plate of a column `w` wide.
 pub(super) fn plate_room(w: u32) -> u32 {
     w.saturating_sub(34)
@@ -1034,8 +1043,12 @@ impl<'a> Pen<'a> {
         }
     }
 
-    /// Lines of a secret in a box, such as recovery codes, a `gap` apart.
+    /// Lines to compare or to write down in a box, a `gap` apart.
     pub fn plate(&mut self, lines: &[&str], gap: i32) {
+        self.plate_tracked(lines, gap, 0)
+    }
+    /// The same with the letters' `tracking`, as recovery codes have.
+    pub fn plate_tracked(&mut self, lines: &[&str], gap: i32, tracking: u32) {
         let line = body(13);
         let n = lines.len() as i32;
         let high = 3000 + n * line + (n - 1).max(0) * gap;
@@ -1045,18 +1058,19 @@ impl<'a> Pen<'a> {
             p.s.border(r, 10, 1, LINE);
             for (i, text) in lines.iter().enumerate() {
                 let y = text_y(13, self.y + 1500 + i as i32 * (line + gap), line);
-                Script::Mono(13).draw(p.s, r.x + 17, y, text, INK);
+                mono::draw_tracked(p.s, (r.x + 17, y), text, 13, tracking, INK);
             }
         }
         self.y += high;
     }
-    /// A key to type by hand, under `label`, with its Copy beside it.
-    pub fn key(&mut self, label: &str, key: &str, id: Id, copy: &str) {
+    /// The groups of a key to type by hand, under `label`, with its Copy
+    /// beside it, which works while the page waits.
+    pub fn key(&mut self, label: &str, groups: &[&str], id: Id, copy: &str) {
         self.label(label, None, None);
         let b = Button::new(Look::Plain, copy);
         let wide = crate::controls::Place::Auth.width(&b);
         let boxed = self.w.saturating_sub(wide + 8);
-        let lines: Vec<&str> = mono::wrap(key, 13, boxed.saturating_sub(26)).collect();
+        let lines = key_lines(groups, boxed.saturating_sub(26));
         let line = body(13);
         let text = 2200 + line * lines.len() as i32;
         let high = text.max(100 * CONTROL);
@@ -1067,7 +1081,7 @@ impl<'a> Pen<'a> {
             p.s.border(r, 10, 1, LINE);
             for (i, text) in lines.iter().enumerate() {
                 let y = text_y(13, top + 1100 + line * i as i32, line);
-                Script::Mono(13).draw(p.s, r.x + 13, y, text.trim_start(), INK);
+                mono::draw_tracked(p.s, (r.x + 13, y), text, 13, KEY, INK);
             }
         }
         let y = px(self.y + (high - 100 * CONTROL) / 2);
