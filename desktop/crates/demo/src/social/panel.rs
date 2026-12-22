@@ -162,8 +162,12 @@ impl ChatScene {
             return Some(out);
         } else if self.rail_only() {
             self.rail_controls(&mut out);
-        } else if self.chat_drawer() {
-            self.chat_controls(&mut out);
+        } else {
+            if self.chat_drawer() {
+                self.chat_controls(&mut out);
+            } else {
+                self.panel_controls(&mut out);
+            }
             if self.side_width() > 0 {
                 let (x, _) = self.dm_rail_span();
                 let mut rail = Controls::new();
@@ -171,11 +175,9 @@ impl ChatScene {
                 rail.retain(|(_, r, _)| r.x >= x);
                 out.extend(rail);
             }
-            let scrim = self.chat_scrim().into_iter();
+            let scrim = self.drawer_scrim().into_iter();
             out.extend(scrim.map(|r| (Button::Scrim, r, "")));
             return Some(out);
-        } else {
-            self.panel_controls(&mut out);
         }
         out.push((Button::Scrim, Rect::new(0, 0, w, h), ""));
         Some(out)
@@ -273,7 +275,9 @@ impl ChatScene {
         }
         let whole = Rect::new(0, 0, self.geometry.w, h);
         if self.floating() {
-            s.fill(whole, self.appearance.tones.scrim);
+            for r in self.drawer_scrim() {
+                s.fill(r, self.appearance.tones.scrim);
+            }
         }
         if p.friends.menu.is_some() {
             self.draw_menu(s)

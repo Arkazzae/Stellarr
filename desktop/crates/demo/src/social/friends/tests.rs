@@ -689,6 +689,35 @@ fn dm_profile_track_opens_by_default_from_1440_and_toggles_from_1024() {
     paint(&narrow);
 }
 
+/// From 768 px up the conversations stay in reach beside the profile's
+/// drawer, with their search, and the keyboard presses what it stands on.
+#[test]
+fn the_profile_drawer_leaves_the_rail_beside_it() {
+    let open = |w| {
+        let mut scene = dm(w, 800, friends());
+        press(&mut scene, |b| *b == Button::Who);
+        assert!(scene.floating(), "{w}");
+        scene
+    };
+    let find = |b: &Button| *b == Button::Find;
+    let phone = open(700);
+    assert!(!has(&phone, find) && has(&phone, |b| *b == Button::Scrim));
+    let mut scene = open(800);
+    press(&mut scene, find);
+    scene.event(Event::Text("ma".into()), 0);
+    assert_eq!(scene.social.home.recent.body, "ma");
+    assert!(scene.floating() && scene.social.field.body.is_empty());
+    let keys: [fn() -> Event; 2] = [|| Event::Text(" ".into()), || Event::Key(Key::Enter)];
+    for key in keys {
+        let mut scene = open(800);
+        scene.event(key(), 0);
+        assert!(scene.floating(), "nothing has the keyboard");
+        scene.dm_tab_to(Button::HideProfile);
+        scene.event(key(), 0);
+        assert!(!scene.floating());
+    }
+}
+
 #[test]
 fn calling_a_friend_opens_the_chat_and_rings_only_when_allowed() {
     let mut scene = home(1280, 720);

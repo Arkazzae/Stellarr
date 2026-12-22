@@ -298,9 +298,9 @@ impl ChatScene {
         let x = r.x + self.chat_edge() + r.width as i32 - pad - 32;
         Rect::new(x, y, 32, 32)
     }
-    /// What the drawer's scrim covers: all but the messages rail, which
-    /// stays lit and in reach over it on web.
-    pub(super) fn chat_scrim(&self) -> Vec<Rect> {
+    /// What the scrim of the chat's or the profile's drawer covers: all but
+    /// the messages rail, which stays lit and in reach over it on web.
+    pub(super) fn drawer_scrim(&self) -> Vec<Rect> {
         let (w, h) = (self.geometry.w, self.geometry.h);
         if self.side_width() == 0 {
             return vec![Rect::new(0, 0, w, h)];
@@ -334,7 +334,7 @@ impl ChatScene {
         let r = self.chat_panel();
         let scrim = self.appearance.tones.scrim;
         s.group(Pose::faded(1. - away), r, |s| {
-            for r in self.chat_scrim() {
+            for r in self.drawer_scrim() {
                 s.fill(r, scrim);
             }
         });

@@ -240,7 +240,7 @@ impl ChatScene {
                 && p.security.is_none()
                 && p.friends.ask.is_none()
                 && (!self.rail_only() || in_drawer)
-                && !self.floating()
+                && (!self.floating() || in_drawer && self.side_width() > 0)
                 && self.shell.card.is_none()
                 && !self.menu_card().is_some_and(|card| card.contains(x, y))
         })
@@ -531,6 +531,11 @@ impl ChatScene {
         }
         let drawer = self.rail_only();
         let floating = self.floating();
+        // The profile's drawer leaves the rail beside the room in reach.
+        let (rail, width) = self.dm_rail_span();
+        let on_rail = self.side_width() > 0
+            && (self.pointer.or(self.social.home.mouse))
+                .is_some_and(|(x, _)| x >= rail && x < rail + width as i32);
         let keys = self.field_has_keys();
         if matches!(event, Event::Key(Key::Escape))
             && self.call_side().is_some()
@@ -544,6 +549,7 @@ impl ChatScene {
             return None;
         }
         let p = &mut self.social;
+        let focused = (p.home.focus.as_ref()).is_some_and(|b| controls.iter().any(|c| c.0 == *b));
         match event {
             Event::Move(..) => p.home.focus = None,
             Event::Tab { reverse } => {
@@ -621,7 +627,7 @@ impl ChatScene {
                 self.focus_on(Button::Tab(TABS[to]));
                 return None;
             }
-            Event::Scroll(d) if !floating => {
+            Event::Scroll(d) if !floating || on_rail => {
                 // The pointer the wheel began over, while it glides on.
                 let at = self.pointer.or(p.home.mouse)?;
                 let d = d.clamp(-100_000, 100_000) as i32;
@@ -629,7 +635,7 @@ impl ChatScene {
             }
             Event::Key(Key::Enter) => {
                 let page = p.conversation.is_none();
-                if floating || p.friends.ask.is_some() && p.home.focus.is_none() {
+                if floating && !focused || p.friends.ask.is_some() && p.home.focus.is_none() {
                     return None;
                 }
                 match p.home.focus.clone() {
@@ -652,8 +658,12 @@ impl ChatScene {
                 }
             }
             Event::Text(_) | Event::Key(_) | Event::Extend(_) if !p.busy() => {
-                if floating || p.friends.ask.is_some() || p.friends.menu.is_some() {
+                if p.friends.ask.is_some() || p.friends.menu.is_some() {
                     return None;
+                }
+                if floating && !p.home.find {
+                    let press = focused && matches!(&event, Event::Text(t) if t == " ");
+                    return press.then_some(Event::Key(Key::Enter));
                 }
                 let page = p.conversation.is_none();
                 if !p.home.find && !drawer && !page {
