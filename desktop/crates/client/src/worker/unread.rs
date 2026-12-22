@@ -70,7 +70,7 @@ impl Marks {
     pub fn retain(&mut self, ids: &[String]) {
         self.rooms.retain(|room, _| ids.contains(room));
     }
-    fn count(&self, room: &str) -> u32 {
+    pub fn count(&self, room: &str) -> u32 {
         self.rooms.get(room).map_or(0, |c| c.pending.len() as u32)
     }
     /// Counts from the channel's newest rows alone. Of what was counted

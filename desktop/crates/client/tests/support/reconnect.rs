@@ -1,0 +1,307 @@
+//! What the client keeps while the server cannot say what the viewer sees:
+//! after a lost connection, and after a change it could not look at.
+use super::*;
+use stellarr_cache::{Cache, HistoryPage, Scope};
+
+const OTHER: &str = "other";
+
+/// A signed-in client that is live in `general`, with the rows of `general`
+/// and `other` kept on this device.
+struct Live {
+    server: Server,
+    client: Client,
+    rx: mpsc::Receiver<()>,
+    ws: Option<WebSocket<TcpStream>>,
+    dir: std::path::PathBuf,
+}
+impl Drop for Live {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn quiet(cursor: &str) -> Value {
+    json!({"changes":[],"nextCursor":cursor,"hasMore":false,"resetRequired":false})
+}
+/// The bootstrap of a server with a call room and these channels.
+fn seen(rooms: &[&str]) -> Value {
+    let mut channels = vec![json!({"kind":"voice","id":"v","name":"Call"})];
+    channels.extend(
+        rooms
+            .iter()
+            .map(|id| json!({"kind":"text","id":id,"name":id})),
+    );
+    json!({"user":{"id":"user","displayName":"Test"},
+        "server":{"id":"srv","name":"Server"},"channels":channels})
+}
+
+impl Live {
+    fn new() -> Self {
+        let server = Server::new();
+        let dir = std::env::temp_dir().join(new_message_id());
+        let scope = |id: &str| Scope {
+            origin: server.origin.clone(),
+            server_id: "srv".into(),
+            user_id: "user".into(),
+            channel_id: id.into(),
+        };
+        let mut other = message("8");
+        other["channelId"] = json!(OTHER);
+        for (id, row) in [("general", message("1")), (OTHER, other)] {
+            let mut cache = Cache::new(scope(id), 1000);
+            assert!(cache.replace(HistoryPage {
+                messages: vec![serde_json::from_value(row).unwrap()],
+                next_cursor: None,
+                sync_cursor: "1".into(),
+            }));
+            cache.save(&dir).unwrap();
+        }
+        let (client, rx) = server.client(Some(dir.clone()));
+        server.reply(server.accept(), "POST /api/auth/login", json!({}));
+        let mut live = Self {
+            server,
+            client,
+            rx,
+            ws: None,
+            dir,
+        };
+        live.answer(seen(&["general", OTHER]));
+        let (sync, hub) = history_and_hub(&live.server);
+        live.server.reply(sync, SYNC, quiet("1"));
+        live.ws = Some(live.server.join(hub));
+        live.read_again(quiet("1"));
+        while !matches!(live.next(), Event::Bootstrap { .. }) {}
+        live.wait_live();
+        live
+    }
+    fn next(&self) -> Event {
+        channel_event(&self.client, &self.rx, Instant::now() + LIMIT)
+    }
+    /// Waits until the client is live and returns the rows it showed last.
+    /// The session neither ends nor starts over on the way.
+    fn wait_live(&self) -> Vec<String> {
+        let mut rows = vec![];
+        loop {
+            match self.next() {
+                Event::Status("Live") => return rows,
+                Event::Snapshot { messages, .. } => {
+                    rows = messages.iter().map(|m| m.id.clone()).collect();
+                }
+                Event::Bootstrap { .. } => panic!("started over"),
+                Event::Ended(reason) | Event::Error(reason) => panic!("{reason}"),
+                _ => {}
+            }
+        }
+    }
+    fn say(&mut self, name: &str, data: Value) {
+        let event = json!({"type":"event","name":name,"data":data});
+        let ws = self.ws.as_mut().unwrap();
+        ws.send(Message::text(event.to_string())).unwrap();
+    }
+    /// The hub goes away and comes back.
+    fn reconnect(&mut self) {
+        drop(self.ws.take());
+        self.reconnecting();
+        self.ws = Some(self.server.join(self.server.accept()));
+    }
+    fn reconnecting(&self) {
+        let event = self.next();
+        assert!(
+            matches!(event, Event::Status("Reconnecting")),
+            "{event:?} instead"
+        );
+    }
+    fn answer(&self, data: Value) {
+        self.server
+            .reply(self.server.accept(), "GET /api/bootstrap", data);
+    }
+    fn refuse(&self, status: &str) {
+        let asked = self.server.accept();
+        self.server
+            .answer(asked, "GET /api/bootstrap", status, Some(json!({})));
+    }
+    /// The request arrives and its answer is lost.
+    fn lose(&self) {
+        let asked = self.server.accept();
+        self.server.respond_nothing(asked, "GET /api/bootstrap");
+    }
+    /// The reads of the open channel once it is joined.
+    fn read_again(&self, journal: Value) {
+        self.server.reply(
+            self.server.accept(),
+            HISTORY,
+            json!({"messages":[message("1")],"syncCursor":"1","nextCursor":null}),
+        );
+        self.server.reply(self.server.accept(), SYNC, journal);
+    }
+    fn kept(&self, id: &str) -> bool {
+        let scope = Scope {
+            origin: self.server.origin.clone(),
+            server_id: "srv".into(),
+            user_id: "user".into(),
+            channel_id: id.into(),
+        };
+        Cache::load(&self.dir, scope, 1000).is_ok_and(|c| !c.is_empty())
+    }
+}
+const HISTORY: &str = "GET /api/channels/general/messages";
+const SYNC: &str = "GET /api/channels/general/messages/sync?after=1";
+
+/// After a reconnect the server's answer fails once, as `fail` makes it, and
+/// comes the next time. Session, history and what is on screen stay.
+fn comes_back(fail: impl FnOnce(&Live), patience: Duration) {
+    let mut live = Live::new();
+    live.reconnect();
+    fail(&live);
+    let event = channel_event(&live.client, &live.rx, Instant::now() + patience);
+    assert!(
+        matches!(event, Event::Status("Reconnecting")),
+        "{event:?} instead"
+    );
+    // The hub is back, but who may read what is not known yet: nothing it
+    // says is taken.
+    let mut unseen = message("2");
+    unseen["author"]["id"] = json!("them");
+    unseen["createdAt"] = json!("2025-01-01T10:00:01Z");
+    live.say("MessageCreated", unseen.clone());
+    live.say("PresenceChanged", json!({"userId":"them","presence":"dnd"}));
+    assert!(live.kept("general") && live.kept(OTHER));
+    live.answer(seen(&["general", OTHER]));
+    assert!(matches!(live.next(), Event::ChannelLayout { .. }));
+    let mut journal = quiet("2");
+    journal["changes"] = json!([{"kind":"upsert","cursor":"2","messageId":"2","message":unseen}]);
+    live.read_again(journal);
+    assert_eq!(live.wait_live(), ["1", "2"]);
+    assert!(live.client.command(Command::Older("general".into())));
+}
+
+#[test]
+fn a_connection_lost_while_the_server_is_asked_ends_nothing() {
+    comes_back(Live::lose, LIMIT);
+}
+#[test]
+fn a_bad_gateway_ends_nothing() {
+    comes_back(|live| live.refuse("502 Bad Gateway"), LIMIT);
+}
+#[test]
+fn a_server_that_is_not_ready_ends_nothing() {
+    comes_back(|live| live.refuse("503 Service Unavailable"), LIMIT);
+}
+/// Every instance answers this address, so a proxy did.
+#[test]
+fn a_proxy_that_knows_no_server_ends_nothing() {
+    comes_back(|live| live.refuse("404 Not Found"), LIMIT);
+}
+/// The server takes the request and never answers it.
+#[test]
+fn a_server_that_does_not_answer_in_time_ends_nothing() {
+    let held = std::cell::RefCell::new(None);
+    comes_back(
+        |live| *held.borrow_mut() = Some(live.server.accept()),
+        Duration::from_secs(15) + LIMIT,
+    );
+}
+
+#[test]
+fn a_refused_connection_ends_nothing() {
+    let mut live = Live::new();
+    let address = live.server.socket.local_addr().unwrap();
+    // Nobody listens at the server's address, while the hub is still there.
+    live.server.socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    live.say("ChannelAccessChanged", json!({"serverId":"srv"}));
+    assert!(matches!(live.next(), Event::Withheld(_)));
+    live.reconnecting();
+    assert!(live.kept("general") && live.kept(OTHER));
+    live.server.socket = TcpListener::bind(address).unwrap();
+    live.answer(seen(&["general", OTHER]));
+    live.read_again(quiet("1"));
+    assert_eq!(live.wait_live(), ["1"]);
+}
+
+#[test]
+fn only_a_refusal_ends_the_session_and_takes_the_history() {
+    for (status, reason) in [
+        ("401 Unauthorized", "Sesja wygasła. Zaloguj się ponownie."),
+        (
+            "403 Forbidden",
+            "Zmienił się dostęp do kanału. Zaloguj się ponownie.",
+        ),
+    ] {
+        let mut live = Live::new();
+        live.reconnect();
+        live.lose();
+        live.reconnecting();
+        assert!(live.kept("general") && live.kept(OTHER));
+        live.refuse(status);
+        let event = live.next();
+        assert!(
+            matches!(event, Event::Ended(why) if why == reason),
+            "{status}: {event:?}"
+        );
+        assert!(!live.kept("general") && !live.kept(OTHER));
+        assert!(!live.client.command(Command::Older("general".into())));
+    }
+}
+
+#[test]
+fn a_change_nobody_could_look_at_withholds_what_it_may_have_taken() {
+    let mut live = Live::new();
+    live.say("ChannelAccessChanged", json!({"serverId":"srv"}));
+    live.lose();
+    // Any room may be gone, so none is shown and none is lost.
+    let Event::Withheld(layout) = live.next() else {
+        panic!("still shown")
+    };
+    assert!(layout.rooms.is_empty());
+    live.reconnecting();
+    let rooms = ["v", "general", OTHER].map(|id| json!({"id":id,"sectionId":null}));
+    live.say(
+        "ChannelLayoutChanged",
+        json!({"serverId":"srv","channels":rooms}),
+    );
+    live.refuse("502 Bad Gateway");
+    live.reconnecting();
+    assert!(live.kept("general") && live.kept(OTHER));
+    // The server answers: one room was taken, and only that goes.
+    live.answer(seen(&["general"]));
+    let Event::ChannelLayout { layout, .. } = live.next() else {
+        panic!("no rooms")
+    };
+    let ids: Vec<_> = layout.rooms.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["v", "general"]);
+    live.read_again(quiet("1"));
+    assert_eq!(live.wait_live(), ["1"]);
+    assert!(live.kept("general") && !live.kept(OTHER));
+}
+
+#[test]
+fn a_lost_connection_hides_what_a_change_may_have_taken_until_it_is_back() {
+    let mut live = Live::new();
+    // The new order leaves one room out, and then the server is gone.
+    let rooms = ["v", "general"].map(|id| json!({"id":id,"sectionId":null}));
+    live.say(
+        "ChannelLayoutChanged",
+        json!({"serverId":"srv","channels":rooms}),
+    );
+    live.lose();
+    drop(live.ws.take());
+    let Event::Withheld(layout) = live.next() else {
+        panic!("still shown")
+    };
+    let ids: Vec<_> = layout.rooms.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["v", "general"]);
+    live.reconnecting();
+    live.reconnecting();
+    // A room opened now is read, but no answer takes it from the viewer.
+    assert!(live.client.command(Command::Select(OTHER.into())));
+    assert!(matches!(live.next(), Event::Status("Syncing")));
+    let asked = live.server.accept();
+    let read = "GET /api/channels/other/messages/sync?after=1";
+    live.server
+        .answer(asked, read, "404 Not Found", Some(json!({})));
+    assert!(matches!(
+        live.next(),
+        Event::Error(stellarr_client::NETWORK)
+    ));
+    assert!(live.kept(OTHER));
+}

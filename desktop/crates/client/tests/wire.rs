@@ -155,6 +155,14 @@ impl Server {
         }
     }
 
+    /// Takes the whole request and closes the connection without a word.
+    fn respond_nothing(&self, stream: TcpStream, path: &str) {
+        let mut reader = BufReader::new(stream);
+        let mut head = String::new();
+        while reader.read_line(&mut head).unwrap() > 0 && !head.ends_with("\r\n\r\n") {}
+        assert!(head.starts_with(&format!("{path} HTTP/1.1\r\n")));
+    }
+
     #[allow(clippy::result_large_err)]
     fn join(&self, socket: TcpStream) -> WebSocket<TcpStream> {
         let mut ws = accept_hdr(socket, |request: &Request, mut response: Response| {
@@ -1918,3 +1926,6 @@ fn social_list_keeps_the_last_message_for_the_messages_rail() {
     );
     assert!(list.conversations[1].last_message.is_none());
 }
+
+#[path = "support/reconnect.rs"]
+mod reconnect;

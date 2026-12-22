@@ -248,6 +248,9 @@ pub enum Event {
         layout: Arc<chat_ops::admin::order::Layout>,
         context: Option<Box<NavigationContext>>,
     },
+    /// The rooms still sure to be the viewer's while what they see changed
+    /// and the server cannot be asked. The next `ChannelLayout` ends it.
+    Withheld(Arc<chat_ops::admin::order::Layout>),
     ServerUpdated(ServerInfo),
     SwitchFailed,
     Presence(String, String),

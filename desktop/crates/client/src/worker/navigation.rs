@@ -57,6 +57,32 @@ fn permutation(layout: &Layout, name: &str, data: &Value) -> Option<Layout> {
     Some(next)
 }
 
+/// What of `layout` is beyond doubt after a hub event that is no reordering.
+/// The layouts name everything the viewer still sees; any other change may
+/// have taken every room.
+fn sure(layout: &Layout, name: &str, data: &Value) -> Layout {
+    let mut left = layout.clone();
+    match name {
+        "ChannelLayoutChanged" => {
+            let listed = data["channels"].as_array();
+            left.rooms
+                .retain(|r| listed.is_some_and(|l| l.iter().any(|c| c["id"] == *r.id)));
+        }
+        "SectionOrderChanged" => {
+            let listed = data["sectionIds"].as_array();
+            let sections = |id: &str| listed.is_some_and(|l| l.iter().any(|s| s == id));
+            left.sections.retain(|s| sections(&s.id));
+            left.rooms
+                .retain(|r| r.section_id.as_deref().is_none_or(sections));
+        }
+        _ => {
+            left.rooms.clear();
+            left.sections.clear();
+        }
+    }
+    left
+}
+
 impl crate::ServerInfo {
     pub(super) fn queue_icon(&self, images: &crate::images::Sender) {
         if let Some(path) = &self.icon_url {
@@ -66,16 +92,14 @@ impl crate::ServerInfo {
 }
 
 impl Chat<'_> {
-    pub(super) async fn navigation_event(
-        &mut self,
-        name: &str,
-        data: Value,
-    ) -> ResultWire<Option<Bootstrap>> {
+    /// Takes a change of the rail, or returns what of it is still sure when
+    /// only the server can say what the viewer sees now.
+    pub(super) async fn navigation_event(&mut self, name: &str, data: Value) -> Option<Layout> {
         if data
             .get("serverId")
             .is_some_and(|id| id != &self.api.server)
         {
-            return Ok(None);
+            return None;
         }
         if name == "ServerUpdated" {
             if let Ok(server) = serde_json::from_value::<crate::ServerInfo>(data)
@@ -84,9 +108,11 @@ impl Chat<'_> {
                 server.queue_icon(&self.images);
                 self.out.emit(Event::ServerUpdated(server)).await;
             }
-            return Ok(None);
+            return None;
         }
-        if let Some(next) = permutation(&self.layout, name, &data) {
+        if self.shown.is_none()
+            && let Some(next) = permutation(&self.layout, name, &data)
+        {
             if *self.layout != next {
                 self.layout = Arc::new(next);
                 self.out
@@ -96,24 +122,27 @@ impl Chat<'_> {
                     })
                     .await;
             }
-            return Ok(None);
+            return None;
         }
-        self.resync_navigation().await
+        Some(sure(&self.layout, name, &data))
     }
 
-    pub(super) async fn resync_navigation(&mut self) -> ResultWire<Option<Bootstrap>> {
-        let mut api = (*self.api).clone();
-        // Fail closed on an unverifiable visibility change, including a lost
-        // connection. The session exit path also clears persisted history.
-        let mut data = api
-            .bootstrap()
-            .await
-            .map_err(|e| if e == SESSION { SESSION } else { ACCESS })?;
-        if self.refresh_layout(&mut data).await? {
-            Ok(Some(data))
-        } else {
-            Ok(None)
+    /// Takes what is not in `sure` off the screen until the server says what
+    /// the viewer sees now. The rooms, their transcripts on this device and
+    /// their drafts are kept for its answer: only that removes anything.
+    pub(super) async fn withhold(&mut self, sure: &Layout) {
+        let before = self.shown.as_ref().unwrap_or(&self.layout);
+        let mut left = (**before).clone();
+        recheck::keep(&mut left, sure);
+        if left == **before {
+            return;
         }
+        if !left.rooms.iter().any(|r| r.id == self.channel()) {
+            self.authorized = false;
+        }
+        let left = Arc::new(left);
+        self.shown = Some(left.clone());
+        self.out.emit(Event::Withheld(left)).await;
     }
 
     /// Leaves the open room when the viewer can no longer read it: the
@@ -181,6 +210,17 @@ impl Chat<'_> {
                 context: Some(Box::new(context)),
             })
             .await;
+        // The rail forgot the counts of what it could not show.
+        if let Some(shown) = self.shown.take() {
+            for id in self
+                .ids
+                .iter()
+                .filter(|id| !shown.rooms.iter().any(|r| r.id == **id))
+            {
+                let count = self.marks.count(id);
+                self.out.emit(Event::Unread(id.clone(), count)).await;
+            }
+        }
         // What another session read meanwhile, and where a channel that came
         // back was left.
         for (id, at) in std::mem::take(&mut data.channel_reads) {
@@ -193,5 +233,54 @@ impl Chat<'_> {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat_ops::admin::{Room, access::Section};
+    use serde_json::json;
+
+    #[test]
+    fn a_change_leaves_sure_only_what_it_names() {
+        let room = |(id, section): (&str, Option<&str>)| Room {
+            section_id: section.map(Into::into),
+            id: id.into(),
+            name: id.into(),
+            topic: String::new(),
+            user_limit: 0,
+            kind: "text".into(),
+        };
+        let layout = Layout {
+            rooms: [("a", None), ("b", Some("s")), ("c", Some("t"))]
+                .map(room)
+                .into(),
+            sections: ["s", "t"]
+                .map(|id| Section {
+                    id: id.into(),
+                    name: id.into(),
+                })
+                .into(),
+        };
+        let left = |name: &str, data: Value| {
+            let left = sure(&layout, name, &data);
+            let rooms: String = left.rooms.iter().map(|r| r.id.as_str()).collect();
+            let sections: String = left.sections.iter().map(|s| s.id.as_str()).collect();
+            (rooms, sections)
+        };
+        let says = |rooms: &str, sections: &str| (rooms.to_owned(), sections.to_owned());
+        // A new room is no loss, a missing one is.
+        let channels = json!({"channels":[{"id":"c"},{"id":"new"},{"id":"a"}]});
+        assert_eq!(left("ChannelLayoutChanged", channels), says("ac", "st"));
+        let order = json!({"sectionIds":["t","new"]});
+        assert_eq!(left("SectionOrderChanged", order), says("ac", "t"));
+        for (name, data) in [
+            ("ChannelAccessChanged", json!({"serverId":"srv"})),
+            ("PermissionsChanged", json!({"permissions":["viewChannel"]})),
+        ] {
+            assert_eq!(left(name, data), says("", ""), "{name}");
+        }
+        assert_eq!(left("ChannelLayoutChanged", json!({})), says("", "st"));
     }
 }

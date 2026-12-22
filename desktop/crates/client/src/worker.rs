@@ -2,6 +2,7 @@ mod catchup;
 mod navigation;
 mod presence;
 mod previews;
+mod recheck;
 mod typing;
 mod unread;
 use crate::{
@@ -188,6 +189,9 @@ pub async fn run(
             ids,
             save_at: None,
             authorized: true,
+            offline: false,
+            recheck: recheck::Recheck::default(),
+            shown: None,
         };
         // This channel has just passed the bootstrap visibility check. Restored
         // rows can be rendered while the first journal read is in flight.
@@ -279,6 +283,12 @@ struct Chat<'a> {
     servers: Vec<String>,
     save_at: Option<Instant>,
     authorized: bool,
+    /// The connection is lost, or what the viewer sees could not be read
+    /// again yet.
+    offline: bool,
+    recheck: recheck::Recheck,
+    /// The rail on screen while it holds less than `layout`.
+    shown: Option<Arc<crate::chat_ops::admin::order::Layout>>,
 }
 
 /// Answers what a direct call asks the chat task, as the web's call key
@@ -445,6 +455,7 @@ impl Chat<'_> {
         }
         let before = self.cache.sync_cursor().map(str::to_owned);
         let result = self.refresh().await;
+        let result = self.believed(result);
         if let Err(error @ (SESSION | ACCESS)) = result {
             return Err(error);
         }
@@ -477,9 +488,20 @@ impl Chat<'_> {
         Ok(())
     }
 
+    /// A refused channel ends nothing while what the viewer sees is asked, or
+    /// is to be asked once the connection is back: that answer says it, and a
+    /// proxy may have given this one.
+    fn believed<T>(&self, result: ResultWire<T>) -> ResultWire<T> {
+        match result {
+            Err(ACCESS) if self.offline || self.recheck.reading() => Err(NETWORK),
+            result => result,
+        }
+    }
+
     async fn older(&mut self) -> ResultWire<()> {
         if let Some(cursor) = self.cache.older_cursor().map(str::to_owned) {
-            match self.api.history(self.channel(), Some(&cursor)).await {
+            let page = self.api.history(self.channel(), Some(&cursor)).await;
+            match self.believed(page) {
                 Ok(page) => {
                     if !self.cache.prepend(&cursor, page) {
                         self.out.emit(Event::Error(INVALID)).await
@@ -976,8 +998,12 @@ impl Chat<'_> {
             mut updates,
         } = socket::start(self.api.clone(), self.channel().into(), own.connect());
         let mut rehydrate = !self.cache.is_empty();
-        let mut disconnected = false;
         let mut joined = false;
+        // An update of the hub's that the worker gives itself, ahead of those
+        // that wait.
+        let mut replay = None;
+        // The hub was away: what it did not say is read again.
+        let mut missed = false;
         // What every channel is read for starts once a connection.
         let mut counted = false;
         let period = Duration::from_secs(30);
@@ -1027,7 +1053,8 @@ impl Chat<'_> {
                 // Honor queued revocations and cancellation before promoting a
                 // completed upload to a non-cancellable message submission.
                 biased;
-                _ = repair.tick(), if transfer.is_none() && direct.is_none() => {
+                _ = repair.tick(), if transfer.is_none() && direct.is_none()
+                    && !self.recheck.waiting() && !self.recheck.reading() => {
                     self.reconcile(joined).await?;
                     if joined { self.catchup.retry(); }
                     continue;
@@ -1042,9 +1069,48 @@ impl Chat<'_> {
                     self.out.emit(Event::Changed(std::mem::take(&mut changes))).await;
                     continue;
                 }
-                update = updates.recv() => {
+                _ = sleep_until(self.recheck.next().unwrap_or_else(Instant::now)), if self.recheck.waiting() => {
+                    self.recheck.begin(&self.api);
+                    continue;
+                }
+                answer = self.recheck.answer(), if self.recheck.reading() => {
+                    let mut data = match answer {
+                        Ok(data) => data,
+                        Err(error) if crate::http::refusal(error) => return Err(error),
+                        Err(_) => {
+                            if let Some(sure) = self.recheck.sure.take() { self.withhold(&sure).await; }
+                            replay = Some(self.recheck.lost());
+                            continue;
+                        }
+                    };
+                    self.recheck.settled();
+                    if self.refresh_layout(&mut data).await? { return Ok(Some(data)); }
+                    let back = std::mem::take(&mut self.offline);
+                    if back {
+                        missed = true;
+                        self.resume_direct().await?;
+                    }
+                    if self.leave_lost_room(&select)? {
+                        // The empty subscription's own answer goes on from here.
+                        transfer = None;
+                        joined = false;
+                    } else if back {
+                        replay = self.recheck.room.clone().map(Update::Joined);
+                    }
+                    continue;
+                }
+                // What the hub says while the server is asked waits for the
+                // answer, which may be older.
+                update = async {
+                    match replay.take() {
+                        Some(update) => Some(update),
+                        None => updates.recv().await,
+                    }
+                }, if !self.recheck.reading() => {
                     let update = update.ok_or(NETWORK)?;
-                    if let Update::Event(name, data) = &update {
+                    if let Update::Event(name, data) = &update
+                        && !self.recheck.waiting()
+                    {
                         badge_due |= crate::badge::stirred(name);
                         if let Some(entry) = crate::attention::Entry::heard(name, data) {
                             self.out.emit(Event::Entry(entry)).await;
@@ -1052,19 +1118,15 @@ impl Chat<'_> {
                     }
                     match update {
                         Update::Joined(channel) if channel == self.channel() => {
-                            if disconnected {
+                            self.recheck.room = Some(channel.clone());
+                            if self.offline {
+                                self.recheck.begin(&self.api);
+                                continue;
+                            }
+                            if std::mem::take(&mut missed) {
                                 self.wallpaper.send_replace(crate::images::wallpaper::Refresh::Account);
                                 changes = crate::live::Changes::all();
                                 notify_at = Some(Instant::now());
-                                disconnected = false;
-                                if let Some(next) = self.resync_navigation().await? { return Ok(Some(next)); }
-                                self.resume_direct().await?;
-                                // The room was lost meanwhile: the empty
-                                // subscription's own answer goes on from here.
-                                if self.leave_lost_room(&select)? {
-                                    transfer = None;
-                                    continue;
-                                }
                             }
                             if !counted {
                                 counted = true;
@@ -1077,6 +1139,7 @@ impl Chat<'_> {
                             self.reconcile(true).await?;
                         }
                         Update::Retrying => {
+                            let hub = self.recheck.disconnected();
                             self.catchup.stop();
                             counted = false;
                             reads.clear();
@@ -1086,11 +1149,11 @@ impl Chat<'_> {
                             social_dirty = false;
                             badge = None;
                             badge_due = false;
-                            if !disconnected && (self.vault.tracked() || self.vault.opened.is_some()) {
+                            if !self.offline && (self.vault.tracked() || self.vault.opened.is_some()) {
                                 self.out.emit(Event::Social(self.vault.invalidate())).await;
                             }
-                            disconnected = true;
-                            own.disconnected();
+                            self.offline = true;
+                            if !hub { own.disconnected(); }
                             if direct.take().is_some() {
                                 self.out.emit(Event::Social(View::Error("Utracono połączenie. Transfer przerwany."))).await;
                             }
@@ -1103,14 +1166,19 @@ impl Chat<'_> {
                         }
                         Update::End(error) => return Err(error),
                         Update::Event(name,data) if navigation::handles(&name) => {
-                            if let Some(next) = self.navigation_event(&name, data).await? {
-                                return Ok(Some(next));
-                            }
-                            if self.leave_lost_room(&select)? {
-                                transfer = None;
-                                joined = false;
+                            if let Some(sure) = self.navigation_event(&name, data).await {
+                                if self.recheck.waiting() {
+                                    self.withhold(&sure).await;
+                                } else {
+                                    self.recheck.doubt(sure);
+                                    if !self.offline { self.recheck.begin(&self.api); }
+                                }
                             }
                         }
+                        // Everything is read anew after the next answer. Only
+                        // the end of the viewer's access does not wait.
+                        Update::Event(name, _) if self.recheck.waiting()
+                            && !matches!(name.as_str(), "SessionEnded" | "ServerAccessRevoked" | "ServerMemberRemoved") => {}
                         Update::Event(name,_) if name=="SocialChanged"=>social_dirty=true,
                         Update::Event(name,data) if name=="PresenceChanged"
                             && data["userId"]==self.cache.scope().user_id
@@ -1321,7 +1389,7 @@ impl Chat<'_> {
                 }
                 Some(Command::Badge) => badge_due = true,
                 Some(Command::Refresh(batch)) => {
-                    if !disconnected {
+                    if !self.offline {
                         for read in batch {
                             if reads.len() < 12
                                 && read.matches(self.cache.scope())
@@ -1375,7 +1443,7 @@ impl Chat<'_> {
                             .await;
                     }
                 }
-                Some(Command::Social(_)) if disconnected => {
+                Some(Command::Social(_)) if self.offline => {
                     self.out
                         .emit(Event::Social(View::Error(
                             "Poczekaj na ponowne połączenie.",
@@ -1593,7 +1661,7 @@ impl Chat<'_> {
                             change,
                         )) = op
                         {
-                            if disconnected {
+                            if self.offline {
                                 Err(NETWORK)
                             } else {
                                 chat_ops::agenda::account::apply(
@@ -1651,7 +1719,15 @@ impl Chat<'_> {
                     }
                     if layout_change && !refused {
                         let mut api = (*self.api).clone();
-                        let mut updated = api.bootstrap().await?;
+                        let mut updated = match api.bootstrap().await {
+                            // The change is made. What it left is asked again.
+                            Err(error) if !crate::http::refusal(error) => {
+                                self.out.emit(Event::Chat(id, view)).await;
+                                replay = Some(self.recheck.lost());
+                                continue;
+                            }
+                            data => data?,
+                        };
                         if updated.user.id != self.cache.scope().user_id {
                             return Err(ACCESS);
                         }
@@ -1688,7 +1764,14 @@ impl Chat<'_> {
                         ResultView::Moderated(chat_ops::moderation::View::ChannelDeleted)
                     ) {
                         let mut api = (*self.api).clone();
-                        let mut updated = api.bootstrap().await?;
+                        let mut updated = match api.bootstrap().await {
+                            Err(error) if !crate::http::refusal(error) => {
+                                self.out.emit(Event::Chat(id, view)).await;
+                                replay = Some(self.recheck.lost());
+                                continue;
+                            }
+                            data => data?,
+                        };
                         if updated.user.id != self.cache.scope().user_id {
                             return Err(ACCESS);
                         }

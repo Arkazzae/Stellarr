@@ -72,12 +72,20 @@ pub(crate) fn origin(input: &str) -> ResultWire<String> {
     Ok(url.origin().ascii_serialization())
 }
 
+const OUTDATED: &str = "Wymagana aktualizacja aplikacji.";
+
+/// The server's own refusal, which asking again does not change. Everything
+/// else may be the way to it: a lost connection, a proxy, a server starting.
+pub(crate) fn refusal(error: &str) -> bool {
+    matches!(error, SESSION | ACCESS | OUTDATED)
+}
+
 pub(crate) fn status(code: u16) -> ResultWire<()> {
     match code {
         200..=299 => Ok(()),
         401 => Err(SESSION),
         403 | 404 => Err(ACCESS),
-        426 => Err("Wymagana aktualizacja aplikacji."),
+        426 => Err(OUTDATED),
         429 => Err("Zbyt wiele żądań. Spróbuj ponownie później."),
         500..=599 => Err(NETWORK),
         _ => Err("Serwer odrzucił żądanie."),
@@ -372,8 +380,15 @@ impl Api {
         }
     }
     pub async fn bootstrap(&mut self) -> ResultWire<Bootstrap> {
-        let data: Bootstrap =
-            read(self.session(self.client.get(format!("{}/api/bootstrap", self.origin)))).await?;
+        let request = self.session(self.client.get(format!("{}/api/bootstrap", self.origin)));
+        let response = request.send().await.map_err(|_| NETWORK)?;
+        // Every instance has this page. A proxy says otherwise while the
+        // server behind it is not up.
+        if response.status() == 404 {
+            return Err(NETWORK);
+        }
+        status(response.status().as_u16())?;
+        let data: Bootstrap = decode(response).await?;
         if !self.server.is_empty() && !self.server.eq_ignore_ascii_case(&data.server.id) {
             return Err(ACCESS);
         }

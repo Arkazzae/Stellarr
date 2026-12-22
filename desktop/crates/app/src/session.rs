@@ -116,6 +116,7 @@ fn reach(update: &Update) -> Option<Cause> {
         | Update::ChallengeMessage(_)
         | Update::Chat(..)
         | Update::ChannelLayout { .. }
+        | Update::Withheld(_)
         | Update::ServerUpdated(_)
         | Update::SwitchFailed
         | Update::Profile(_)
@@ -1853,6 +1854,17 @@ impl Session {
                 {
                     chat.rename_server(i, server.name);
                     chat.server_icon(i, server.icon_url);
+                }
+            }
+            Update::Withheld(layout) => {
+                if let Some(chat) = &mut self.chat {
+                    for (count, id) in self.unread.iter_mut().zip(&self.ids) {
+                        if !layout.rooms.iter().any(|r| r.id == *id) {
+                            *count = 0;
+                        }
+                    }
+                    chat.withhold(layout, &self.ids);
+                    chat.unread(shown(&self.unread, self.open));
                 }
             }
             Update::ChannelLayout { layout, context } => {
