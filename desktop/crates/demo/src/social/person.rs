@@ -429,6 +429,44 @@ mod tests {
     }
 
     #[test]
+    fn the_columns_choice_outlives_the_conversation_and_the_app() {
+        let name = format!("stellarr-dm-layout-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let file = dir.join("layout-v1.json");
+        let start = |w| {
+            let mut scene = chat();
+            scene.resize(w, 720);
+            scene.kept_layout(Some(file.clone()));
+            scene.open_social();
+            let page = page(false);
+            scene.social_result(View::Conversation(friends(), "dm".into(), page));
+            scene
+        };
+        let open = |w| start(w).profile_width() > 0;
+        assert!(open(1440) && !open(1280), "untouched, it follows the width");
+        let mut scene = start(1440);
+        scene.friends_nav(&Button::HideProfile);
+        assert_eq!(scene.profile_width(), 0);
+        // Leaving for the server side and back changes nothing.
+        assert!(scene.leave_direct());
+        scene.open_social();
+        let page = page(false);
+        scene.social_result(View::Conversation(friends(), "dm".into(), page));
+        assert!(scene.profile_width() == 0 && !open(1440));
+        // The drawer of a narrower window is no choice of the column's.
+        let mut narrow = start(800);
+        narrow.friends_nav(&Button::Who);
+        assert!(narrow.floating() && !open(1440));
+        // The members keep a choice of their own in the same file.
+        let mut scene = start(1280);
+        scene.show_roster(false);
+        scene.friends_nav(&Button::Who);
+        assert!(open(1440) && open(1280));
+        assert_eq!(start(1280).shell.layout.roster, Some(false));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn every_row_is_reached_however_low_the_window_is() {
         for (w, h) in [
             (1440, 300),

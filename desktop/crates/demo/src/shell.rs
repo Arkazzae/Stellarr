@@ -532,8 +532,12 @@ impl ChatScene {
             return;
         }
         self.shell.layout.roster = Some(open);
+        self.keep_layout();
+    }
+    /// Writes the panels' arrangement down. One that cannot be written still
+    /// holds until the app quits.
+    pub(super) fn keep_layout(&self) {
         if let Some(file) = &self.shell.layout_file {
-            // One that cannot be written still holds until the app quits.
             let _ = stellarr_client::layout::keep(file, self.shell.layout);
         }
     }

@@ -12,6 +12,9 @@ const BYTES: u64 = 1024;
 pub struct Layout {
     /// The members list beside the room, from 1024 px up.
     pub roster: Option<bool>,
+    /// The other person's profile beside a private conversation, from
+    /// 1024 px up.
+    pub dm_profile: Option<bool>,
 }
 
 /// Where the choices are kept, beside the app's other settings.

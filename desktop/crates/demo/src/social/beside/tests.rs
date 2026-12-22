@@ -141,7 +141,7 @@ fn the_call_beside_its_chat_is_laid_out_as_in_a_narrower_room() {
 #[test]
 fn chat_and_profile_share_the_side_and_end_with_the_call() {
     let mut scene = call(1280, 800);
-    scene.social.friends.wide = Some(true);
+    scene.shell.layout.dm_profile = Some(true);
     // The profile sits beside the conversation; the call starts without it.
     assert_eq!((scene.call_side(), scene.profile_width()), (None, 0));
     press(&mut scene, Button::Chat);

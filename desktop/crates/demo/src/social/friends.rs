@@ -24,8 +24,6 @@ pub(super) struct Friends {
     pub menu: Option<String>,
     pub ask: Option<Op>,
     pub call: Option<String>,
-    /// The DM profile track above 1024 px: None follows the width default.
-    pub wide: Option<bool>,
     /// The person whose locked conversation refused a call, for the notice
     /// under the header.
     pub refused: Option<String>,

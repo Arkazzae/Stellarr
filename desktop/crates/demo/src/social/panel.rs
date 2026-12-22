@@ -22,7 +22,7 @@ impl ChatScene {
         if self.call_has_room() {
             w >= 1024 && self.call_side() == Some(Side::Profile)
         } else if p.conversation.is_some() {
-            w >= 1024 && p.friends.wide.unwrap_or(w >= 1440)
+            w >= 1024 && self.shell.layout.dm_profile.unwrap_or(w >= 1440)
         } else {
             w >= 1200
         }
@@ -364,9 +364,14 @@ impl ChatScene {
                 p.home.tab = Tab::Add;
                 p.home.strip = None;
             }
-            Button::HideProfile if in_dm && wide => p.friends.wide = Some(false),
+            Button::HideProfile if in_dm && wide => {
+                self.shell.layout.dm_profile = Some(false);
+                self.keep_layout()
+            }
             Button::Profile(_) | Button::Who if in_dm && w >= 1024 => {
-                p.friends.wide = Some(!p.friends.wide.unwrap_or(w >= 1440));
+                let open = self.shell.layout.dm_profile.unwrap_or(w >= 1440);
+                self.shell.layout.dm_profile = Some(!open);
+                self.keep_layout()
             }
             Button::Profile(_) | Button::Who if in_dm => {
                 p.home.profile = match (&p.home.profile, p.current()) {
