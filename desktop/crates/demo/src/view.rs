@@ -686,7 +686,7 @@ impl ChatScene {
                 self.paint_pop(s);
             }
             self.paint_account_panel(s);
-            if self.conversation_list_open() || self.dock_board_open() {
+            if self.tools.is_open() && !self.appearance.open {
                 self.draw_tools(s);
             }
             self.paint_dm_menu(s);

@@ -186,9 +186,14 @@ impl ChatScene {
                     if let Some((_, Some(about))) = self.footer_words(*c) {
                         node.set_description(about)
                     }
-                    if *c == Control::AccountMenu {
+                    let opens = match c {
+                        Control::AccountMenu => Some(self.account_open()),
+                        Control::Notifications => Some(self.inbox_open()),
+                        _ => None,
+                    };
+                    if let Some(open) = opens {
                         node.set_has_popup(HasPopup::Dialog);
-                        node.set_expanded(self.account_open());
+                        node.set_expanded(open);
                     }
                 }
                 _ => {}

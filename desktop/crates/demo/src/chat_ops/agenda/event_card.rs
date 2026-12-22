@@ -360,6 +360,9 @@ impl ChatScene {
     /// Opens an event from a notice: here at once, or after switching to its
     /// server, as the web does.
     pub(in crate::chat_ops) fn open_event_on(&mut self, server: Option<usize>, id: String) {
+        if !self.show_server_side() {
+            return;
+        }
         match server.filter(|i| *i != self.shell.server) {
             Some(i) => {
                 self.tools = Tools::default();
@@ -686,7 +689,7 @@ impl ChatScene {
                 // A press outside the list closes it, as the web's popover.
                 if pointer.is_none_or(|(x, y)| !layout.frame.contains(x, y)) {
                     self.tools = Tools::default();
-                    return false;
+                    return true;
                 }
                 list.down = pointer.and_then(|(x, y)| layout.hit(x, y));
             }

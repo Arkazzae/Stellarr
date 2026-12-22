@@ -317,12 +317,24 @@ impl ChatScene {
                 Some((call.label(v).to_owned(), about.flatten()))
             }
             Control::Admin => Some((web!("common.openSettings").to_owned(), None)),
+            Control::Notifications => Some((self.bell_words(), None)),
             Control::AccountMenu => {
                 let (name, state) = self.account_words();
                 let state = (!state.is_empty()).then(|| state.to_owned());
                 Some((name.to_owned(), state))
             }
             _ => None,
+        }
+    }
+    /// The bell's name, with what waits in the inbox.
+    fn bell_words(&self) -> String {
+        match self.inbox_unread {
+            0 => web!("notifications.open").to_owned(),
+            n => tr_fmt!(
+                "Otwórz powiadomienia (nieprzeczytane: {n})",
+                "Open notifications (unread: {n})",
+                "Offene Benachrichtigungen (ungelesen: {n})"
+            ),
         }
     }
     /// The panel over the account row. What it stands over stays in reach,
@@ -594,9 +606,8 @@ impl ChatScene {
             self.accessible_activity(tree);
         }
         self.accessible_account(tree);
-        // The scheduled list over a conversation covers it, as the
-        // soundboard over the dock does.
-        if self.direct_in_front() && !self.conversation_list_open() && !self.dock_board_open() {
+        // A dialog opened on the messages side lies over it.
+        if self.direct_in_front() && !self.tools.is_open() {
             self.accessible_social(tree);
             return self.accessible_call(tree, layer);
         }
@@ -663,7 +674,6 @@ impl ChatScene {
             let mut identity = None;
             let mut about = None;
             let more;
-            let bell;
             let item: String;
             let name = match c {
                 Events => {
@@ -779,16 +789,10 @@ impl ChatScene {
                 Directory => web!("shell.addServerMore"),
                 Launch(k) => Self::launch_item(k).1,
                 History => web!("room.channelPanel"),
-                Notifications if self.inbox_unread > 0 => {
-                    bell = tr_fmt!(
-                        "Otwórz powiadomienia (nieprzeczytane: {})",
-                        "Open notifications (unread: {})",
-                        "Offene Benachrichtigungen (ungelesen: {})",
-                        self.inbox_unread
-                    );
-                    &bell
+                Notifications => {
+                    item = self.bell_words();
+                    &item
                 }
-                Notifications => web!("notifications.open"),
                 Search | Query => tr!("Szukaj", "Search", "Suchen"),
                 Prev => tr!("Poprzedni", "Previous", "Zurück"),
                 Next => tr!("Następny", "Next", "Weiter"),

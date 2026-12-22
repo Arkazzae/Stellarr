@@ -864,6 +864,7 @@ impl ChatScene {
                 if let agenda::Step::Channel(index) = *step
                     && index < self.rooms.len()
                     && self.live.is_some()
+                    && self.show_server_side()
                 {
                     self.tools = Tools::default();
                     if self.panel.open {
@@ -1101,6 +1102,9 @@ impl ChatScene {
             if self.agenda_busy_event(e) {
                 return true;
             }
+            if !self.tools.is_open() {
+                return false;
+            }
             if self.tools.transferring {
                 let hit = self
                     .pointer
@@ -1131,6 +1135,10 @@ impl ChatScene {
         }
         if self.agenda_event(e) {
             return true;
+        }
+        // A press beside the inbox closed it, and goes on.
+        if !self.tools.is_open() {
+            return false;
         }
         let (r, top, count) = self.tools_rect();
         let t = &mut self.tools;

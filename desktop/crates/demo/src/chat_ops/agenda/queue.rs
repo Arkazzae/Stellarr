@@ -528,8 +528,8 @@ impl ChatScene {
         let summary;
         if q.compact {
             let inbox = t.agenda.as_deref()?.inbox.as_deref()?;
-            let b = self.inbox_box();
-            (x, top, w, max_h) = b;
+            (x, w, max_h) = self.inbox_box();
+            top = 0;
             let close = Rect::new(x + w as i32 - 42, top + 8, 32, 32);
             spots.push((Spot::Close, close));
             head.push(Spot::Close);
@@ -695,9 +695,10 @@ impl ChatScene {
         let list_h = frame_h.saturating_sub((list_top - top) as u32);
         let limit = content.saturating_sub(list_h);
         let scroll = q.scroll.min(limit) as i32;
-        // The dialog stands in the middle, or as a sheet from the bottom.
+        // The dialog stands in the middle, or as a sheet from the bottom;
+        // the inbox beside its bell.
         let dy = if q.compact {
-            0
+            self.inbox_place(frame_h).y
         } else if g.w < 768 {
             g.h as i32 - frame_h as i32
         } else {
@@ -1338,9 +1339,11 @@ impl ChatScene {
                 }
                 if !l.frame.contains(x, y) && l.popover.is_none() && l.question.is_none() {
                     // A press outside closes it; past the inbox, it goes on.
-                    let compact = q.compact;
+                    if q.compact {
+                        return self.press_beside_inbox().unwrap_or(true);
+                    }
                     self.tools = Tools::default();
-                    return !compact;
+                    return true;
                 }
                 q.down = l.hit(x, y);
                 if q.down == Some(Spot::Field) {
@@ -1565,14 +1568,6 @@ impl ChatScene {
         };
         rows.iter_mut().for_each(&mut place);
         self.show_scheduled(rows);
-    }
-    /// The scheduled list a conversation's bar opened: the one dialog that
-    /// lies over the conversations and takes their input.
-    pub(crate) fn conversation_list_open(&self) -> bool {
-        self.tools.is_open()
-            && self
-                .queue()
-                .is_some_and(|q| matches!(q.source, Source::Conversation(_)))
     }
     /// Opens a conversation's scheduled messages, as the bar over the web's
     /// field does.

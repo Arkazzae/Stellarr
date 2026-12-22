@@ -9,9 +9,10 @@ const WIDTH: i32 = 200;
 const GAP: i32 = 8;
 const EDGE: i32 = 12;
 
-/// Beside a narrow control with their tops in line, to its right where the
-/// card fits and else to its left; under or over it where neither does.
-fn beside(anchor: Rect, (cw, ch): (i32, i32), (w, h): (i32, i32)) -> (i32, i32) {
+/// Where the web's `AnchoredCard` stands: beside a narrow control with their
+/// tops in line, to its right where the card fits and else to its left;
+/// under or over it where neither does.
+pub(crate) fn anchored(anchor: Rect, (cw, ch): (i32, i32), (w, h): (i32, i32)) -> (i32, i32) {
     let right = anchor.x + anchor.width as i32 + GAP;
     let left = anchor.x - GAP - cw;
     let (x, y) = if right + cw <= w - EDGE {
@@ -58,7 +59,7 @@ impl ChatScene {
         anchor.intersection(self.page_view())?;
         let height = 8 + self.menu_item_height() * self.menu_items(id).len() as i32;
         let window = (self.geometry.w as i32, self.geometry.h as i32);
-        let (x, y) = beside(anchor, (WIDTH, height), window);
+        let (x, y) = anchored(anchor, (WIDTH, height), window);
         Some(Rect::new(x, y, WIDTH as u32, height as u32))
     }
     pub(in crate::social) fn menu_controls(&self, out: &mut Controls) {

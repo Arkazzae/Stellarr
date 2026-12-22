@@ -486,7 +486,8 @@ fn from_768_px_the_header_is_one_row_and_its_tabs_scroll() {
     for tab in [Tab::Online, Tab::Blocked] {
         scene.navigate(&Button::Tab(tab));
         let r = at(&scene, |b| *b == Button::Tab(tab)).unwrap();
-        assert_eq!((r.y, r.width as i32), (10, scene.tab_width(tab)));
+        let whole = scene.tab_width(tab).min(scene.strip_view().width as i32);
+        assert_eq!((r.y, r.width as i32), (10, whole));
         assert!(r.x + r.width as i32 <= add.x - 12);
     }
     // The wheel over them brings the first back.
@@ -496,6 +497,37 @@ fn from_768_px_the_header_is_one_row_and_its_tabs_scroll() {
     scene.event(Event::Scroll(-500), 0);
     assert_eq!(scene.strip_scroll(), 0);
     paint(&scene);
+}
+
+#[test]
+fn the_bell_opens_the_inbox_over_the_page_and_lets_presses_through() {
+    let bell = Button::Footer(Control::Notifications);
+    for (w, side, gap) in [(1280, 34, 12), (360, 44, 8)] {
+        let mut scene = home(w, 720);
+        scene.inbox_unread = 120;
+        let r = at(&scene, |b| *b == bell).unwrap();
+        let add = at(&scene, |b| *b == Button::Tab(Tab::Add)).unwrap();
+        assert_eq!((r.width, r.height), (side, side));
+        assert_eq!(r.x + side as i32 + gap, add.x);
+        assert!(scene.strip_view().intersection(r).is_none());
+        press(&mut scene, |b| *b == bell);
+        assert!(scene.social.open && scene.inbox_open());
+        paint(&scene);
+        // The bell closes it again, though the first page is still read.
+        press(&mut scene, |b| *b == bell);
+        assert!(!scene.inbox_open(), "{w}");
+    }
+    let mut scene = home(1280, 720);
+    press(&mut scene, |b| *b == bell);
+    press(&mut scene, |b| *b == Button::Tab(Tab::All));
+    assert!(!scene.inbox_open());
+    assert!(scene.social.home.tab == Tab::All, "the press went on");
+    // Keys come back to the bell they opened it from.
+    scene.focus_on(bell.clone());
+    scene.event(Event::Key(Key::Enter), 0);
+    assert!(scene.inbox_open());
+    scene.event(Event::Key(Key::Escape), 0);
+    assert!(!scene.inbox_open() && scene.social.home.focus == Some(bell));
 }
 
 #[test]

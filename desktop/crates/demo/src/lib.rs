@@ -576,6 +576,22 @@ impl ChatScene {
         self.settle_voice();
         redraw
     }
+    /// Gives an open dialog its input. False leaves it to what lies under
+    /// it: a press beside the inbox or the soundboard closes them and still
+    /// lands, on what the pointer has come to since.
+    fn dialog_event(&mut self, event: &Event, now_ms: u64) -> bool {
+        let open = self.tools.is_open();
+        if self.tools_event(event) {
+            return true;
+        }
+        if open
+            && !self.tools.is_open()
+            && let Some((x, y)) = self.pointer
+        {
+            self.handle_event(Event::Move(x, y), now_ms);
+        }
+        false
+    }
     fn handle_event(&mut self, event: Event, now_ms: u64) -> bool {
         use Control::*;
         if self.pointer_event(&event) || self.consent_event(&event) {
@@ -612,16 +628,15 @@ impl ChatScene {
             return true;
         }
         if self.direct_in_front() {
-            // The scheduled list the bar over a conversation's field opens
-            // lies over the conversation.
-            if self.conversation_list_open() {
-                self.tools_event(&event);
-                return true;
-            }
-            // So does the soundboard the dock opened; a press beside its
-            // popover closes it and still lands, as on the server side.
-            if self.dock_board_open() && self.tools_event(&event) {
-                return true;
+            // A dialog this side opened lies over it and takes its input:
+            // the scheduled list, the inbox, the soundboard of the dock.
+            if self.tools.is_open() {
+                if let Some(beside) = self.beside_inbox(&event) {
+                    self.social_event(beside);
+                }
+                if self.dialog_event(&event, now_ms) {
+                    return true;
+                }
             }
             // A profile card opened from the friends lists takes the input
             // until it closes.
@@ -665,7 +680,7 @@ impl ChatScene {
         if self.entry_layer_event(&event) {
             return true;
         }
-        if self.tools_event(&event)
+        if self.dialog_event(&event, now_ms)
             || self.command_event(&event, now_ms)
             || self.people_event(&event, now_ms)
         {

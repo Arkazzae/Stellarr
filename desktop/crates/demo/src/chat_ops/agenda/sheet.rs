@@ -87,6 +87,9 @@ impl ChatScene {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave | Event::Blur => self.pointer = None,
             Event::Key(Key::Escape) => self.tools = Tools::default(),
+            Event::Down if sheet.inbox.as_ref().is_some_and(|i| !i.scheduled) => {
+                return self.press_beside_inbox().unwrap_or(true);
+            }
             _ => {}
         }
         true

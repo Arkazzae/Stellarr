@@ -9,6 +9,7 @@ use stellarr_ui::motion::{BASE, FAST, Keyframes, Pose, STANDARD};
 use stellarr_ui::text::{Face, LineBox};
 
 mod menu;
+pub(crate) use menu::anchored;
 mod nearby;
 mod page;
 #[cfg(test)]
@@ -145,6 +146,25 @@ impl ChatScene {
         let w = Face::new(13, 600).width(web!("friends.addFriend")) + 14 + 15 + 8 + 14;
         Rect::new(end - 20 - w as i32, 10, w, 32)
     }
+    /// The inbox's bell before it, while there is an inbox to open.
+    fn bell_rect(&self) -> Option<Rect> {
+        self.live.as_ref()?;
+        let add = self.add_place();
+        Some(if self.phone() {
+            Rect::new(add.x - 8 - 44, 4, 44, 44)
+        } else {
+            Rect::new(add.x - APART - 34, 9, 34, 34)
+        })
+    }
+    /// The bell on this side's header, where one shows.
+    pub(crate) fn dm_bell_place(&self) -> Option<Rect> {
+        let shown = self.social.conversation.is_none() && !self.rail_only();
+        self.bell_rect().filter(|_| shown)
+    }
+    /// Where the header's two buttons start.
+    fn tools_x(&self) -> i32 {
+        self.bell_rect().unwrap_or(self.add_place()).x
+    }
     /// The part of the header the tabs scroll in.
     pub(super) fn strip_view(&self) -> Rect {
         let (x, end) = self.room_span();
@@ -153,7 +173,7 @@ impl ChatScene {
         }
         let title = Self::title_face().width(web!("friends.title")) as i32;
         let left = self.title_x() + title + 20;
-        let right = self.add_place().x - APART;
+        let right = self.tools_x() - APART;
         Rect::new(left, 10, (right - left).max(0) as u32, 32)
     }
     fn tab_width(&self, tab: Tab) -> i32 {
@@ -214,6 +234,9 @@ impl ChatScene {
                 out.push((Button::Tab(tab), shown, tab_name(tab)))
             }
         }
+        if let Some(r) = self.bell_rect() {
+            out.push((Button::Footer(Control::Notifications), r, ""))
+        }
         out.push((
             Button::Tab(Tab::Add),
             self.add_place(),
@@ -237,7 +260,7 @@ impl ChatScene {
             LineBox::in_head(16, 2240, 0, 52)
         };
         let (words, face) = (web!("friends.title"), Self::title_face());
-        view::label_face(s, title, y, self.add_place().x - 8, words, face, INK);
+        view::label_face(s, title, y, self.tools_x() - 8, words, face, INK);
         let hot = |b: Button| self.social.hover.as_ref() == Some(&b);
         let on = |b: Button| self.social.home.focus.as_ref() == Some(&b);
         if self.phone() {
@@ -255,6 +278,9 @@ impl ChatScene {
             if on(Button::Drawer) {
                 self.rail_ring(s, r, 6, 2, false)
             }
+        }
+        if let Some(r) = self.bell_rect() {
+            self.paint_bell(s, r)
         }
         let add = Button::Tab(Tab::Add);
         let r = self.add_place();

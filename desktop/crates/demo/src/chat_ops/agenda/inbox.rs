@@ -288,15 +288,50 @@ impl Layout {
     }
 }
 impl ChatScene {
-    /// Where the inbox card stands under the bell: its left, top, width and
-    /// tallest height.
-    pub(super) fn inbox_box(&self) -> (i32, i32, u32, u32) {
+    /// Where the inbox card stands when it is `h` tall: beside its bell, as
+    /// the web's anchored card, or in the window's corner without one.
+    pub(super) fn inbox_place(&self, h: u32) -> Rect {
         let g = &self.geometry;
         let w = g.w.saturating_sub(24).min(WIDTH);
-        let x = (g.w - w - 12) as i32;
-        let top = crate::TOP + 6;
-        let max_h = (g.h as i32 - top - 12).max(160) as u32;
-        (x, top, w, max_h)
+        let corner = Rect::new(g.w as i32 - 12, crate::TOP - 2, 0, 0);
+        let bell = self.bell_place().unwrap_or(corner);
+        let (x, y) = crate::social::anchored(bell, (w as i32, h as i32), (g.w as i32, g.h as i32));
+        Rect::new(x, y, w, h)
+    }
+    /// The card's left, its width and the tallest it grows.
+    pub(super) fn inbox_box(&self) -> (i32, u32, u32) {
+        let r = self.inbox_place(0);
+        (r.x, r.width, self.geometry.h.saturating_sub(24).max(160))
+    }
+    pub(crate) fn inbox_open(&self) -> bool {
+        let sheet = self.tools.agenda.as_deref();
+        self.tools.is_open() && sheet.is_some_and(|s| s.inbox.is_some())
+    }
+    /// What the pointer's way over the open inbox is to the side under it:
+    /// the web's card is no modal, so beside it the pointer still lights
+    /// what it is on, and over it nothing.
+    pub(crate) fn beside_inbox(&self, e: &Event) -> Option<Event> {
+        let Event::Move(x, y) = e else {
+            return None;
+        };
+        let card = self.inbox_layout()?.frame;
+        Some(if card.contains(*x, *y) {
+            Event::Leave
+        } else {
+            Event::Move(*x, *y)
+        })
+    }
+    /// Closes the inbox for a press beside its card, and says whether that
+    /// is all of it: the bell only closes it, anything else is pressed too.
+    /// None for a press on the card.
+    pub(super) fn press_beside_inbox(&mut self) -> Option<bool> {
+        let on = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+        if on(self.inbox_layout()?.frame) {
+            return None;
+        }
+        let bell = self.bell_place().is_some_and(on);
+        self.tools = Tools::default();
+        Some(bell)
     }
     fn inbox_layout(&self) -> Option<Layout> {
         let t = &self.tools;
@@ -304,17 +339,21 @@ impl ChatScene {
         if !t.is_open() {
             return None;
         }
-        let (x, top, w, max_h) = self.inbox_box();
+        let (x, w, max_h) = self.inbox_box();
         let mut spots = vec![];
-        // The header: count on the left, actions on the right.
-        let close = Rect::new(x + w as i32 - 42, top + 8, 32, 32);
+        // The header: count on the left, actions on the right. The card's
+        // top is known once its height is.
+        let close = Rect::new(x + w as i32 - 42, 8, 32, 32);
         spots.push((Spot::Close, close));
-        for (i, (r, ..)) in tabs(inbox, x, top + HEAD as i32).into_iter().enumerate() {
+        for (i, (r, ..)) in tabs(inbox, x, HEAD as i32).into_iter().enumerate() {
             spots.push((Spot::Tab(i == 1), r));
         }
         if inbox.scheduled {
             // The list below the tabs is the scheduled messages' own.
             let q = self.queue_layout()?;
+            for (_, r) in &mut spots {
+                r.y += q.frame.y;
+            }
             return Some(Layout {
                 frame: q.frame,
                 list: q.list,
@@ -329,10 +368,7 @@ impl ChatScene {
         if inbox.unread > 0 {
             let label = web!("notifications.markAllRead");
             let bw = if w < 360 { 32 } else { width(label, 13) + 42 };
-            spots.push((
-                Spot::MarkAll,
-                Rect::new(close.x - 6 - bw as i32, top + 9, bw, 30),
-            ));
+            spots.push((Spot::MarkAll, Rect::new(close.x - 6 - bw as i32, 9, bw, 30)));
         }
         let inner = w.saturating_sub(15 + 12 + 2 * TOOL + 2 + 10);
         let mut y = 0_i32;
@@ -432,7 +468,11 @@ impl ChatScene {
         });
         let content = y.max(0) as u32;
         let list_h = content.min(max_h.saturating_sub(HEAD + TABS));
-        let frame = Rect::new(x, top, w, HEAD + TABS + list_h);
+        let frame = self.inbox_place(HEAD + TABS + list_h);
+        let top = frame.y;
+        for (_, r) in &mut spots {
+            r.y += top;
+        }
         let list = Rect::new(x, top + (HEAD + TABS) as i32, w, list_h);
         let limit = content.saturating_sub(list_h);
         let dy = list.y - inbox.scroll.min(limit) as i32;
@@ -785,6 +825,12 @@ impl ChatScene {
         let Some(layout) = self.inbox_layout() else {
             return false;
         };
+        // A press outside the card closes it, as the web's anchored card.
+        if matches!(e, Event::Down)
+            && let Some(taken) = self.press_beside_inbox()
+        {
+            return taken;
+        }
         let pointer = self.pointer;
         let inbox = self.inbox().unwrap();
         let focus = inbox.focus;
@@ -795,11 +841,6 @@ impl ChatScene {
                 self.pointer = None;
             }
             Event::Down => {
-                // A press outside the card closes it, as the web's anchored card.
-                if pointer.is_none_or(|(x, y)| !layout.frame.contains(x, y)) {
-                    self.tools = Tools::default();
-                    return false;
-                }
                 inbox.down = pointer.and_then(|(x, y)| layout.hit(x, y));
             }
             Event::Up => {
@@ -1164,6 +1205,50 @@ mod tests {
         let inbox = c.inbox().unwrap();
         assert!(inbox.items.iter().all(|n| n.read_at.is_some()));
         assert_eq!(inbox.unread, 0);
+    }
+    #[test]
+    fn the_card_stands_beside_its_bell_and_a_press_past_it_lands() {
+        let scene = |w, h| {
+            let rooms = vec!["general".into(), "trips".into()];
+            ChatScene::connected(w, h, "S".into(), "Me".into(), rooms)
+        };
+        let frame = |c: &ChatScene| c.inbox_layout().unwrap().frame;
+        let mut c = scene(1280, 800);
+        open(&mut c, vec![], 0, None);
+        let (card, bell) = (frame(&c), c.bell_place().unwrap());
+        assert_eq!((card.x + card.width as i32, card.y), (bell.x - 8, 12));
+        c.take_action();
+        let rows = c.controls();
+        let trips = rows.iter().find(|(k, _)| *k == Control::Channel(1));
+        let r = trips.unwrap().1;
+        for e in [Event::Move(r.x + 20, r.y + 8), Event::Down, Event::Up] {
+            c.event(e, 0);
+        }
+        assert!(!c.tools.is_open());
+        assert_eq!(c.take_action(), Some(Action::Select(1)));
+        // A phone has it under the bell, and a long one from the top.
+        let mut c = scene(360, 600);
+        open(&mut c, vec![], 0, None);
+        let bell = c.bell_place().unwrap();
+        assert_eq!(frame(&c).y, bell.y + bell.height as i32 + 8);
+        let many = (0..12).map(|i| notice(&format!("n{i}"), 20 - i, true, None));
+        open(&mut c, many.collect(), 0, None);
+        assert_eq!((frame(&c).y, frame(&c).height), (12, 576));
+    }
+    #[test]
+    fn what_a_row_opens_over_the_messages_shows_on_the_server_side() {
+        for (kind, dialog) in [("channel", false), ("event", true)] {
+            let mut c =
+                ChatScene::connected(1280, 800, "S".into(), "Me".into(), vec!["general".into()]);
+            c.open_social();
+            c.take_action();
+            open(&mut c, vec![notice("a", 2, true, Some(kind))], 0, None);
+            assert!(c.social.open);
+            press(&mut c, Spot::Row(0));
+            assert!(!c.social.open, "{kind}");
+            assert_eq!(c.tools.is_open(), dialog);
+            assert!(!c.inbox_open());
+        }
     }
     #[test]
     fn empty_inbox_and_times_read_like_the_web() {

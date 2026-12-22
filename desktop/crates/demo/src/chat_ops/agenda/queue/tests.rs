@@ -479,7 +479,7 @@ fn a_conversations_list_keeps_to_it_through_a_change() {
     c.take_scheduled(all());
     // Opened from the author's list at hand: nothing is read.
     c.open_conversation_scheduled("dm".into());
-    assert!(c.conversation_list_open());
+    assert!(c.tools.is_open());
     assert!(c.take_action().is_none());
     still(c.queue_mut().unwrap());
     assert_eq!(ids(&c), ["a", "b"]);
@@ -494,7 +494,7 @@ fn a_conversations_list_keeps_to_it_through_a_change() {
     c.hear_scheduled(Queued::Removed("a".into()));
     heard(&mut c, to("y", "other"));
     assert_eq!(ids(&c), ["b"]);
-    assert!(c.conversation_list_open());
+    assert!(c.tools.is_open());
     // Before the author's list is read, the dialog waits for it.
     let mut c = sized(1280, 800);
     c.open_conversation_scheduled("dm".into());
@@ -507,10 +507,6 @@ fn a_conversations_list_keeps_to_it_through_a_change() {
         .expect("the author's list is read");
     c.refreshed(&channels, read, Ok(Read::Agenda(View::AccountQueue(all()))));
     assert_eq!(ids(&c), ["a", "b"]);
-    // Other dialogs are not this one.
-    c.tools = Default::default();
-    c.open_scheduled();
-    assert!(!c.conversation_list_open());
 }
 #[test]
 fn the_inbox_counts_and_lists_what_waits() {

@@ -839,11 +839,11 @@ impl ChatScene {
                         || (!self.social.open && self.drawn_over(self.room_frame())))))
     }
     /// What the messages side draws over an activity: its rail as a drawer, a
-    /// step's card, a tool of its composer, the dock's soundboard and a
-    /// person's card.
+    /// step's card, a tool of its composer, a dialog, the inbox, the dock's
+    /// soundboard and a person's card.
     fn covered_in_messages(&self) -> bool {
         self.dm_rail_covered()
-            || self.dock_board_open()
+            || self.tools.is_open()
             || self.shell.card.is_some()
             || (self.geometry.w < 768 && self.dm_rail_shown())
     }

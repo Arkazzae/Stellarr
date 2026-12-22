@@ -118,8 +118,9 @@ impl ChatScene {
         let on = s.ease("header.pressed", std::mem::discriminant(&c), on, FAST);
         let on = (on * 255.).round() as u8;
         self.rail_wash(s, r, radius, OVER, hover.max(on));
-        if self.focus.focused == Some(c) {
-            self.rail_focus_ring(s, r, radius, 2, false);
+        // An open inbox has the keyboard, and gives it back to its bell.
+        if c != Notifications || !self.inbox_open() {
+            self.rail_focus_in(s, c, r, radius);
         }
         let accent = self.rail_tone(LILAC);
         let color = match on {
@@ -130,6 +131,36 @@ impl ChatScene {
         };
         let x = r.x + (r.width - size) as i32 / 2;
         icon(s, name, x, r.y + (r.height - size) as i32 / 2, size, color);
+    }
+    /// The inbox's bell and the count on its shoulder, on the header of
+    /// either side.
+    pub(super) fn paint_bell(&self, s: &mut Surface, r: Rect) {
+        self.pill(s, Notifications, r, "bell", 17, false);
+        if self.inbox_unread == 0 {
+            return;
+        }
+        // `.notification-badge`: 10 px at 700, inside a 2 px edge of the
+        // room's ground.
+        let mut buf = [0; 3];
+        let text = badge(self.inbox_unread, &mut buf);
+        let wide = weighted_width(text, 10, 700);
+        let w = (wide + 12).max(16);
+        let (x, y) = (r.x + r.width as i32 + 4 - w as i32, r.y - 2);
+        s.rounded(Rect::new(x, y, w, 16), 8, ROOM);
+        s.rounded(Rect::new(x + 2, y + 2, w - 4, 12), 6, BRAND);
+        let at = x + (w - wide) as i32 / 2;
+        let y = LineBox::centred_in(10, 1000, y, 16);
+        draw_weighted(s, at, y, text, 10, 700, ON_BRAND);
+    }
+    /// Where the bell stands on the header on screen.
+    pub(super) fn bell_place(&self) -> Option<Rect> {
+        if self.social.open {
+            return self.dm_bell_place();
+        }
+        let mut list = vec![];
+        self.header_controls(&mut list);
+        let bell = list.into_iter().find(|(c, _)| *c == Notifications);
+        bell.map(|(_, r)| r)
     }
     /// The call's channel and its topic, while the call has the room.
     fn call_title(&self) -> Option<(&str, &str)> {
@@ -160,22 +191,7 @@ impl ChatScene {
                 }
                 History => self.pill(s, c, r, "channelPanel", 16, self.panel_pressed()),
                 Roster => self.pill(s, c, r, "users", 16, self.overlay()),
-                Notifications => {
-                    self.pill(s, c, r, "bell", 17, false);
-                    if self.inbox_unread > 0 {
-                        // `.notification-badge`: 10 px at 700.
-                        let mut buf = [0; 3];
-                        let text = badge(self.inbox_unread, &mut buf);
-                        let wide = weighted_width(text, 10, 700);
-                        let w = (wide + 8).max(18);
-                        let x = r.x + r.width as i32 + 4 - w as i32;
-                        s.rounded(Rect::new(x - 2, r.y - 2, w + 4, 20), 10, ROOM);
-                        s.rounded(Rect::new(x, r.y, w, 16), 8, BRAND);
-                        let at = x + (w - wide) as i32 / 2;
-                        let y = LineBox::centred_in(10, 1000, r.y, 16);
-                        draw_weighted(s, at, y, text, 10, 700, ON_BRAND);
-                    }
-                }
+                Notifications => self.paint_bell(s, r),
                 _ => continue,
             }
             tools = tools.min(r.x);

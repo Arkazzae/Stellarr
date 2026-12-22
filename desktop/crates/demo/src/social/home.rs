@@ -703,6 +703,11 @@ impl ChatScene {
         self.focus.focused = Some(Control::Input);
         true
     }
+    /// Goes over to the server side, for what shows only there. False while
+    /// a security step holds the panel.
+    pub(crate) fn show_server_side(&mut self) -> bool {
+        !self.social.open || self.leave_direct()
+    }
     /// Back to the Friends page at once, as a link of the web's: the lists
     /// are there, and their news follow.
     fn go_friends(&mut self) {

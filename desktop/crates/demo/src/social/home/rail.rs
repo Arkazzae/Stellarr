@@ -35,13 +35,14 @@ impl ChatScene {
         self.geometry.h as i32 - 78
     }
     /// Whether something covers the rail and the call in its footer: a
-    /// step's card, a composer tool, the scheduled list, an open picture or
-    /// the settings. Beside a call the first two leave the call's own bar in
-    /// view.
+    /// step's card, a composer tool, a dialog such as the scheduled list, an
+    /// open picture or the settings. Beside a call the first two leave the
+    /// call's own bar in view. The inbox and the soundboard are no dialogs:
+    /// what lies beside them stays in reach.
     pub(crate) fn dm_rail_covered(&self) -> bool {
         let p = &self.social;
         (p.security.is_some() || p.extra.open()) && !self.call_has_room()
-            || self.conversation_list_open()
+            || self.tools.is_open() && !self.inbox_open() && !self.dock_board_open()
             || self.gallery_open()
             || self.appearance.open
     }

@@ -11,6 +11,7 @@ mod emoji;
 mod field;
 pub(crate) mod follow;
 mod friends;
+pub(crate) use friends::anchored;
 mod home;
 mod incoming;
 mod keys;
@@ -217,8 +218,9 @@ enum Button {
     Differ,
     /// The box that says the new recovery code was saved.
     Saved,
-    /// A control of the rail's footer, the server rail's own: your own
-    /// activity's row, the call's dock and the panel it opens.
+    /// A control of the server side's that stands here too: the rail's
+    /// footer, with your own activity's row, the call's dock and the panel
+    /// it opens, and the header's bell.
     Footer(Control),
     /// The way back to the newest message (`.tr-jump`).
     Latest,
