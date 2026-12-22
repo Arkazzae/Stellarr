@@ -10,7 +10,7 @@ mod attachments;
 mod board;
 pub(crate) mod cards;
 mod clips;
-pub(crate) use clips::{Clips, Part as ClipPart};
+pub(crate) use clips::{Clips, Part as ClipPart, plays};
 mod form;
 mod integration;
 mod live;

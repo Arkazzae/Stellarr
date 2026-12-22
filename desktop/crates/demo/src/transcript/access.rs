@@ -3,8 +3,10 @@
 use super::*;
 use crate::accessibility::live::{Log, Place, TAIL};
 use crate::accessibility::{Snapshot, Target};
+use crate::chat_ops::plays;
 use crate::inline::access::headed;
 use accesskit::{Node, Role};
+use stellarr_client::chat_ops::Attachment;
 
 /// A line over a message, read on its own as the web's page has it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,19 +43,21 @@ impl Row {
             headed(&[pin], body)
         }
     }
-    /// The words with what hangs under them: a poll by its question, a file
-    /// by its name.
-    fn whole(&self) -> String {
+    /// The words with what hangs under them: a poll with its answers and the
+    /// files by name. `players` are left out where they have nodes of their
+    /// own.
+    fn whole(&self, players: bool) -> String {
         let mut body = self.spoken_body();
         if let Some(m) = self.wire() {
-            let poll = m.poll.iter().map(|p| p.question.clone());
-            let files = m.attachments.iter().map(|f| {
-                if f.is_voice_message {
-                    web!("attachment.voiceMessage").to_owned()
-                } else {
-                    file_words(&f.name)
-                }
+            let poll = m.poll.iter().flat_map(|p| {
+                let answers = p.answers.iter().map(|a| a.text.clone());
+                std::iter::once(p.question.clone()).chain(answers)
             });
+            let files = m
+                .attachments
+                .iter()
+                .filter(|f| players || plays(f).is_none())
+                .map(attached);
             for words in poll.chain(files) {
                 if !body.is_empty() {
                     body.push('\n');
@@ -76,7 +80,7 @@ impl Row {
     fn told(&self) -> String {
         let over = (!self.grouped).then(|| [self.quoted(), self.used_command()]);
         let mut lines: Vec<String> = over.into_iter().flatten().flatten().collect();
-        lines.push(self.spoken(!self.grouped, &self.whole()));
+        lines.push(self.spoken(!self.grouped, &self.whole(true)));
         lines.join("\n")
     }
     /// The day the message starts and the line where unread ones begin,
@@ -138,7 +142,7 @@ impl ChatScene {
             }
         }
         let whose = !row.grouped || room.timeline.visible().next() == Some(i);
-        let words = row.spoken(whose, &row.spoken_body());
+        let words = row.spoken(whose, &row.whole(false));
         let height = room.timeline.height(i).saturating_sub(from);
         say(tree, Target::Message(id), strip(from, height), clip, &words);
     }
@@ -161,7 +165,7 @@ impl ChatScene {
         Some(Log {
             place: Place::Thread(root.to_owned()),
             rows: (from..rows.len())
-                .map(|i| (rows[i].id(i), rows[i].spoken(true, &rows[i].whole())))
+                .map(|i| (rows[i].id(i), rows[i].spoken(true, &rows[i].whole(true))))
                 .collect(),
         })
     }
@@ -194,9 +198,21 @@ impl ChatScene {
                 Target::Message(id),
                 r,
                 clip,
-                &row.spoken(true, &row.whole()),
+                &row.spoken(true, &row.whole(true)),
             );
         }
+    }
+}
+
+/// What a message carries, as the web's page has it: a picture and what
+/// plays by its name alone, a card by its label.
+pub(crate) fn attached(f: &Attachment) -> String {
+    if f.is_voice_message {
+        web!("attachment.voiceMessageLabel").to_owned()
+    } else if f.content_type.starts_with("image/") || plays(f).is_some() {
+        f.name.clone()
+    } else {
+        file_words(&f.name)
     }
 }
 

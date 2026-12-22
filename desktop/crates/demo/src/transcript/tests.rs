@@ -4,7 +4,7 @@ use std::sync::Arc;
 use stellarr_client::{
     Message as Wire, Reaction,
     chat_ops::{
-        Op, ResultView,
+        Answer, Attachment, Op, Poll, ResultView,
         integration::{Integration, Marker},
     },
     images::emoji::{Catalog, Icon},
@@ -137,6 +137,54 @@ fn a_reader_hears_a_message_as_it_is_on_screen() {
     assert!(words[used.unwrap() + 1].starts_with("nocny-bot, Bot, "));
     // The day stands over the first message.
     assert!(!words[0].starts_with("emil") && words[1].starts_with("emil"));
+}
+
+#[test]
+fn a_reader_finds_what_a_message_carries_by_name() {
+    let file = |name: &str, kind: &str| Attachment {
+        id: name.into(),
+        name: name.into(),
+        size: 10,
+        content_type: kind.into(),
+        ..Default::default()
+    };
+    let mut c = scene(1280, 1400);
+    let mut files = wire("a", "emil", "Z wczoraj");
+    files.attachments = vec![
+        file("niebo.png", "image/png"),
+        file("plan.pdf", "application/pdf"),
+        file("koncert.ogg", "audio/ogg"),
+    ];
+    let mut poll = wire("b", "mira", "");
+    poll.poll = Some(Poll {
+        question: "Kiedy gramy?".into(),
+        multiple: false,
+        voters: 0,
+        answers: ["Dziś", "Jutro"]
+            .iter()
+            .zip(0..)
+            .map(|(text, id)| Answer {
+                id,
+                text: (*text).into(),
+                emoji: None,
+                votes: 0,
+            })
+            .collect(),
+        ends_at: "2999-01-01T00:00:00Z".into(),
+        ended_at: None,
+        mine: None,
+    });
+    sync(&mut c, &[files, poll]);
+    let words = read(&c);
+    let has = |end: &str| words.iter().any(|w| w.ends_with(end));
+    // The recording has a player with its name, so the words leave it out.
+    let carried = ": Z wczoraj\nniebo.png\nZałącznik plan.pdf";
+    assert!(has(carried), "{words:?}");
+    assert!(has(": Kiedy gramy?\nDziś\nJutro"), "{words:?}");
+    let tree = crate::accessibility::Snapshot::new(1., None, Some(&c));
+    let named =
+        |i: &crate::accessibility::Item| i.node.label().is_some_and(|l| l.contains("koncert.ogg"));
+    assert!(tree.items.iter().any(named));
 }
 
 #[test]

@@ -9,7 +9,7 @@ use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::ActivityLayer;
 use crate::chat_ops::agenda::picker::Part;
 use crate::inline::access::{headed, spoken};
-use crate::transcript::access::file_words;
+use crate::transcript::access::{attached, file_words};
 use accesskit::{HasPopup, Live, Node, Role, Toggled};
 
 /// Icon buttons carry a glyph name where a label would be; it is never read.
@@ -29,7 +29,7 @@ impl Panel {
             spoken(&message.content)
         };
         let private = message.downloads().map(|(name, _)| file_words(name));
-        for file in private.chain(message.plain_files().map(|f| file_words(&f.name))) {
+        for file in private.chain(message.plain_files().map(|f| attached(&f))) {
             if !body.is_empty() {
                 body.push('\n');
             }
