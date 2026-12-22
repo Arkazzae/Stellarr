@@ -17,9 +17,10 @@ pub struct Command {
 
 /// The atlas's width, and its rows' length in bytes.
 pub(crate) const SIDE: u32 = 2048;
-/// Atlas rows at scale 1: room for every baked glyph phase and icon at
-/// once, see `every_baked_mask_fits_the_atlas_at_once`, with the rest left
-/// to masks a frame packs for itself.
+/// Atlas rows at scale 1: room for every icon and every cut's ASCII at all
+/// four phases at once, see `every_letter_and_icon_fits_the_atlas_at_once`.
+/// Whatever finds no room starts the atlas over, see
+/// [Surface::atlas_overflowed].
 pub(crate) const ROWS_1X: u32 = 2 * SIDE;
 
 /// Atlas rows for a scale: masks drawn at the device size take the square
@@ -35,25 +36,13 @@ fn atlas_rows(scale: f32, largest: u32) -> u32 {
 /// A mask made while drawing, by whatever made it: its maker's tag and the
 /// rest of what tells it apart. See [Surface::device_mask].
 pub(crate) type MaskKey = (u64, u64);
-/// Every baked mask has its own hot slot, numbered by its source and its
-/// place there: the four phases of each font cut come first, cut by cut,
-/// and the icon sizes after them. Hits then follow from what is
-/// drawn, not from where the binary keeps the bytes. A source has room
-/// for every character of a cut, tabular figures included, and for
-/// every icon, rounded up to 16.
-pub(crate) const PER_SOURCE: u32 = {
-    let glyphs = crate::text::GLYPHS + crate::text::FIGURES;
-    let most = if glyphs > crate::icons::COUNT {
-        glyphs
-    } else {
-        crate::icons::COUNT
-    };
-    most.next_multiple_of(16) as u32
-};
-pub(crate) const ICON_SOURCE: u32 = crate::text::BAKED * crate::text::PHASES as u32;
-/// The next power of two that holds every source's slots.
-const HOT: usize = (SOURCES * PER_SOURCE as usize).next_power_of_two();
-const SOURCES: usize = ICON_SOURCE as usize + crate::icons::SIZES.len();
+/// Every baked mask has its own hot slot, numbered by what it is: the font
+/// cuts' come first, cut by cut, then the icons' from here on, size by
+/// size. Hits then follow from what is drawn, not from where the binary
+/// keeps the bytes.
+pub(crate) const ICON_SLOT: u32 = crate::text::SLOTS;
+/// The next power of two that holds every slot.
+const HOT: usize = (ICON_SLOT as usize + crate::icons::SLOTS).next_power_of_two();
 
 #[derive(Default, Clone, Copy)]
 struct CachedGlyph {
@@ -424,7 +413,7 @@ impl Surface {
         }
     }
 
-    /// `id` is the mask's slot number, see [PER_SOURCE]. Off scale 1 the
+    /// `id` is the mask's slot number, see [ICON_SLOT]. Off scale 1 the
     /// mask is stretched to the device size: a stand-in for masks made at
     /// that size.
     pub(crate) fn glyph(&mut self, rect: Rect, id: u32, alpha: &'static [u8], color: Color) {

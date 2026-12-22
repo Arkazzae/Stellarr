@@ -1,7 +1,7 @@
 //! Native coverage masks and artwork baked by desktop/tools/bake-art.mjs.
-use crate::paint::{Color, ICON_SOURCE, PER_SOURCE, Rect, Surface};
+use crate::paint::{Color, ICON_SLOT, Rect, Surface};
 use std::sync::OnceLock;
-pub(crate) const SIZES: [u32; 11] = [10, 12, 13, 14, 15, 16, 18, 20, 22, 24, 32];
+const SIZES: [u32; 11] = [10, 12, 13, 14, 15, 16, 18, 20, 22, 24, 32];
 const MASKS: &[u8] = include_bytes!("art/icons.bin");
 /// Each icon's strokes, one icon a line in names.txt order, paths split by
 /// `|`; the brand's pictures have none. From tools/bake-art.mjs.
@@ -24,6 +24,8 @@ pub(crate) const COUNT: usize = {
     }
     n
 };
+/// The slots all of them take in the glyph cache, see paint::ICON_SLOT.
+pub(crate) const SLOTS: usize = COUNT * SIZES.len();
 /// @stellarr/icons names in the web client's default broken style. The brand
 /// mark from website/src/images/logo/small.svg keeps its original two colours.
 pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color) {
@@ -52,7 +54,7 @@ pub fn draw(s: &mut Surface, name: &str, x: i32, y: i32, size: u32, color: Color
     let offset = (size as i32 - side as i32) / 2;
     let r = Rect::new(x + offset, y + offset, side, side);
     let mut stamp = |id: usize, c| {
-        let slot = (ICON_SOURCE + rank as u32) * PER_SOURCE + id as u32;
+        let slot = ICON_SLOT + (rank * COUNT + id) as u32;
         s.glyph(r, slot, baked(rank, id), s.resolve(c));
     };
     if name == "brand" {
@@ -202,7 +204,6 @@ mod tests {
     fn every_mask_fits_the_atlas_and_keeps_its_cache_slot() {
         let names = include_str!("art/names.txt").lines();
         assert_eq!(names.clone().count(), COUNT);
-        assert!(COUNT as u32 <= PER_SOURCE);
         let mut list = Surface::recorder(32, 32);
         let mut pass = || {
             for size in SIZES {

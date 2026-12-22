@@ -16,8 +16,12 @@
 //   masks: every phase 0 mask in character order, then phases 1, 2 and 3 of
 //     the characters baked at four
 // Phase p is the glyph drawn p/4 px right of a whole pixel, as the browser
-// places text at quarter pixels. Cuts the web draws with tabular figures
-// end with the ten tabular digits, after the characters in characters.txt.
+// places text at quarter pixels. Every cut ends with the ten tabular digits,
+// CSS font-variant-numeric: tabular-nums, after the characters in
+// characters.txt.
+//
+// The cuts are the names in text/cuts.rs, size-weight. Names given on the
+// command line bake only those.
 //
 // The first 130 characters, Polish, German and the punctuation the client
 // writes, have all four phases and are cut at the line box. The rest of
@@ -34,7 +38,8 @@
 // Masks are cut from page text, which is what the web shows: canvas text
 // draws 10 to 17% more ink. Each cell is a line box of size + 4 px on a
 // whole pixel, so a glyph drawn at y sits where page text set at y with
-// that line height does, on Chrome's own baseline. Page text's coverage
+// that line height does, on Chrome's own baseline. Sizes with half a pixel
+// stand on the baseline of the whole size below. Page text's coverage
 // does not depend on the colours, so white on black reads it exactly, and a
 // check compares a few glyphs drawn in other colours with their masks.
 import { execFileSync } from "node:child_process";
@@ -68,10 +73,19 @@ const ORIGIN = 9;
 const COLUMNS = 26;
 // Glyphs whose page text ink the masks must match within 2%, in two colour pairs.
 const CHECKED = "0D21a";
-// Cuts the web draws with tabular figures, CSS font-variant-numeric: tabular-nums.
-const TABULAR = new Set(["11", "11-500", "11-semibold", "12"]);
 const DIGITS = "0123456789";
+const cuts = (await readFile(new URL("cuts.rs", target), "utf8")).match(/^cuts! \{([^}]*)\}/m)[1].match(/[\d.]+-\d+/g);
 const PAIRS = [["154,160,173", "34,35,39"], ["30,31,36", "250,250,252"]];
+
+// The line height that puts the baseline of the whole size's box, size + 4
+// px tall, under text half a pixel larger too: Chrome sets an ascent of 1 em
+// and a descent of 0.26 em, each on whole pixels, and splits what is left.
+function leading(size) {
+  const whole = Math.floor(size), ascent = Math.floor(size + 0.5), descent = (s) => Math.floor(0.26 * s + 0.49);
+  if (size === whole) return size + 4;
+  const baseline = whole + Math.floor((4 - descent(whole)) / 2);
+  return ascent + descent(size) + 2 * (baseline - ascent);
+}
 
 // The characters Outfit draws itself: their width does not depend on the
 // family after it.
@@ -100,11 +114,11 @@ async function setup(fonts, ranges) {
 }
 
 // Lays each character out once per phase, one cell apart, and returns the advances.
-async function lay(cells, size, weight, side, origin, columns, colours) {
+async function lay(cells, size, weight, leading, side, origin, columns, colours) {
   const tnum = ";font-variant-numeric:tabular-nums";
   document.body.textContent = "";
   document.body.style.background = `rgb(${colours[1]})`;
-  const style = `position:absolute;font:${weight} ${size}px/${size + 4}px Outfit;white-space:pre;-webkit-font-smoothing:antialiased;color:rgb(${colours[0]})`;
+  const style = `position:absolute;font:${weight} ${size}px/${leading}px Outfit;white-space:pre;-webkit-font-smoothing:antialiased;color:rgb(${colours[0]})`;
   cells.forEach(([char, phase], k) => {
     const div = document.createElement("div");
     div.style.cssText = `${style};left:${(k % columns) * side + origin}px;top:${Math.floor(k / columns) * side + origin}px;text-indent:${phase / 4}px${cells[k][2] ? tnum : ""}`;
@@ -188,7 +202,7 @@ function green(png) {
 }
 
 async function shoot(page, cells, size, weight, colours) {
-  const advances = await page.call(lay, cells, size, weight, SIDE, ORIGIN, COLUMNS, colours);
+  const advances = await page.call(lay, cells, size, weight, leading(size), SIDE, ORIGIN, COLUMNS, colours);
   const width = COLUMNS * SIDE, height = Math.ceil(cells.length / COLUMNS) * SIDE;
   await page.resize(width, height);
   const shot = await page.cmd("Page.captureScreenshot", {format: "png", clip: {x: 0, y: 0, width, height, scale: 1}});
@@ -203,9 +217,9 @@ async function shoot(page, cells, size, weight, colours) {
   return {advances, cell};
 }
 
-async function rasterize(page, size, weight, tabular) {
+async function rasterize(page, size, weight) {
   const set = Array.from(chars).map((c, i) => [c, false, i < PHASED ? PHASES : 1])
-    .concat(tabular ? Array.from(DIGITS, (c) => [c, true, PHASES]) : []);
+    .concat(Array.from(DIGITS, (c) => [c, true, PHASES]));
   const cells = set.flatMap(([char, tnum, count]) => Array.from({length: count}, (_, phase) => [char, phase, tnum]));
   const first = set.map((_, i) => set.slice(0, i).reduce((sum, [, , count]) => sum + count, 0));
   const {advances, cell} = await shoot(page, cells, size, weight, ["255,255,255", "0,0,0"]);
@@ -335,38 +349,28 @@ try {
   if (!chars.startsWith(base)) throw Error("Outfit lacks a base character");
   const left = Array.from(wanted).filter((c) => !chars.includes(c)).join("");
   console.log(`${Array.from(chars).length} characters; not in Outfit: ${left}`);
-  // Transcript authors and messages share a 15px line box in the web client.
-  // The heavier small cuts serve rail captions, badges and server marks, and
-  // cuts named by their weight serve the rest of the rail and room header.
-  // Names given on the command line bake only those masks.
-  // Plain sizes are the web's body weight, 400, up to 15 px and 600 from 16
-  // px up, where they serve headings. 16.5 px is the large message text.
-  const all = [12, 13, 14, 15, "15-semibold", 16, 18, 19, 20, 25, 28, "11-semibold", "13-semibold", "14-bold",
-    "10-700", "11-500", "13-550", "14-500", "14-600", "16-550", 11, "16.5-400"];
   const asked = process.argv.slice(2);
-  const names = asked.length ? all.filter((n) => asked.includes(String(n))) : all;
+  const odd = asked.find((name) => !cuts.includes(name));
+  if (odd) throw Error(`${odd} is not in text/cuts.rs`);
+  const names = asked.length ? asked : cuts;
   let worst = 0;
   for (const name of names) {
-    const size = parseFloat(name);
-    const cut = String(name).split("-")[1];
-    const weight = /^\d+$/.test(cut ?? "") ? Number(cut)
-      : cut === "bold" ? 700 : cut === "semibold" || size >= 16 ? 600 : 400;
-    const baked = await rasterize(page, size, weight, TABULAR.has(String(name)));
+    const [size, weight] = name.split("-").map(Number);
+    const baked = await rasterize(page, size, weight);
     worst = Math.max(worst, baked.worst);
     await writeFile(new URL(`${name}.bin`, target), encode(baked.glyphs, baked.pairs));
     const lost = [...baked.lost].filter(([, f]) => f >= 0.001).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const kerned = baked.pairs.flat().filter((k) => k).length;
     const [up, down] = [0, 1].map((side) => [...baked.reach].sort((a, b) => b[1][side] - a[1][side])[0] ?? ["", [0, 0]]);
-    console.log(`${name}: ${weight}, ${kerned} kerned pairs, page ink ${baked.ink.join(", ")}; line box cuts ${lost.map(([c, f]) => `${c} ${(f * 100).toFixed(2)}%`).join(", ") || "nothing"}; whole ink reaches ${up[1][0]} px above (${up[0]}) and ${down[1][1]} px below (${down[0]})`);
+    console.log(`${name}: ${kerned} kerned pairs, page ink ${baked.ink.join(", ")}; line box cuts ${lost.map(([c, f]) => `${c} ${(f * 100).toFixed(2)}%`).join(", ") || "nothing"}; whole ink reaches ${up[1][0]} px above (${up[0]}) and ${down[1][1]} px below (${down[0]})`);
   }
   const chrome = execFileSync(browser.executable, ["--version"], {encoding: "utf8"}).trim();
   const sha = (data) => createHash("sha256").update(data).digest("hex");
   await writeFile(new URL("bake.txt", target), [
     `command: node desktop/tools/bake-font.mjs${asked.length ? " " + asked.join(" ") : ""}`,
-    `masks: ${names.join(" ")}`,
     `characters: ${PHASED} at four phases, cut at the line box; ${Array.from(chars).length - PHASED} more of U+00A0 to U+017F with € ™ − at phase 0 with their whole ink; not in Outfit: ${left}`,
     "source: page text, white on black at 1x, -webkit-font-smoothing: antialiased",
-    `tabular figures: ${[...TABULAR].join(" ")}, from page text with font-variant-numeric: tabular-nums`,
+    "tabular figures: in every cut, from page text with font-variant-numeric: tabular-nums",
     "kerning: canvas pair widths in the web's Outfit faces, pairs with a space from page text, 1/64 px",
     `check: ${CHECKED} in ${PAIRS.map(([fg, bg]) => `rgb(${fg}) on rgb(${bg})`).join(" and ")} within ${(worst * 100).toFixed(2)}% of the masks' ink`,
     `chrome: ${chrome} (${browser.executable})`,

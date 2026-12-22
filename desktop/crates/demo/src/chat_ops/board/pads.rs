@@ -1,8 +1,8 @@
 //! Pointer, touch and keyboard use the same per-pad hit rectangles.
 use super::*;
-use crate::view::label;
+use crate::view::{label, label_face};
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::centred;
+use stellarr_ui::text::{Face, centred};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Hit {
@@ -405,13 +405,14 @@ impl ChatScene {
         }
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
-        label(
+        // `.sb-title`.
+        label_face(
             s,
             x,
-            r.y + 6 + centred(17, 34),
+            r.y + 6 + centred(13, 34),
             right - 96,
             tr!("Tablica dźwięków", "Soundboard", "Soundboard"),
-            17,
+            Face::new(13, 600),
             INK,
         );
         icon(s, "speaker", x, l.volume.y + 8, 18, BODY);

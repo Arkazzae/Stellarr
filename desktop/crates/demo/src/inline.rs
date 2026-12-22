@@ -465,8 +465,8 @@ impl Canvas<'_> {
                 .is_some_and(|s| self.y + 24 >= 0 && self.y < s.height() as i32)
     }
     fn prose(&mut self, p: &Prose, revealed: &[bool]) {
-        let Type { size, leading, .. } = self.style;
-        let face = self.style.face();
+        let (face, leading) = (self.style.face(), self.style.leading);
+        let size = face.size();
         let baseline = self.style.text() + stellarr_ui::text::baseline(size);
         for line in p.lines(face, self.column) {
             if self.visible() {

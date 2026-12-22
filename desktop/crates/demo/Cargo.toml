@@ -16,6 +16,7 @@ stellarr-engine = { path = "../engine" }
 unicode-segmentation = "1"
 
 [dev-dependencies]
+stellarr-ui = { path = "../ui", features = ["baked-only"] }
 stellarr-client = { path = "../client", features = ["fixtures"] }
 serde_json = "1"
 

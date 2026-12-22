@@ -11,7 +11,7 @@ mod record;
 pub use kept::{Picture, SPRITE_ROWS, SPRITE_SIDE};
 pub use layer::Layer;
 pub use record::Command;
-pub(crate) use record::{ICON_SOURCE, PER_SOURCE};
+pub(crate) use record::ICON_SLOT;
 mod video;
 pub use video::{Fit, Video, Yuv};
 

@@ -35,24 +35,18 @@ struct Fonts {
     inks: HashMap<u64, Option<Rc<Ink>>>,
 }
 
-/// The CSS size and weight the cut `source` was baked at, and whether it
-/// has tabular figures.
-fn face(source: u32) -> (f32, f32, bool) {
-    let source = (source as usize).min(super::FACES.len() - 1);
-    let (half, weight) = super::FACES[source];
-    (
-        f32::from(half) / 2.,
-        f32::from(weight),
-        source >= usize::from(super::TABULAR),
-    )
+/// The CSS size and weight the cut `source` was baked at.
+fn face(source: u32) -> (f32, f32) {
+    let (half, weight) = super::FACES[source as usize];
+    (f32::from(half) / 2., f32::from(weight))
 }
 
 thread_local! {
     static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
 }
 
-/// Draws the baked character `ch` of the cut `source` with its pen at `pen`
-/// in 1/64 logical pixels, on the line `at`, at the surface's scale. The
+/// Draws the baked character `ch` of `font`'s cut with its pen at `pen` in
+/// 1/64 logical pixels, on the line `at`, at the surface's scale. The
 /// pen lands on the nearest quarter of a device pixel and the baseline on a
 /// whole one, as the browser places text.
 pub(super) fn glyph(
@@ -60,7 +54,7 @@ pub(super) fn glyph(
     pen: i64,
     at: super::Stand,
     ch: char,
-    source: u32,
+    font: super::Font,
     color: Color,
 ) {
     // A character the bake lacks, a tab or a line break among them, takes
@@ -69,17 +63,18 @@ pub(super) fn glyph(
         return;
     }
     let scale = f64::from(surface.scale());
-    let (size, weight, tabular) = face(source);
+    let (size, weight) = face(font.source);
     let px = f64::from(size) * scale;
     let quarter = (pen as f64 * scale / 16.).round() as i64;
     let (x, phase) = (quarter >> 2, (quarter & 3) as u32);
     // The whole size: 16.5 px has the baseline of 16 px.
     let baseline = row(at.y, size as u32, scale) + i64::from(at.nudge);
+    let tabular = font.tabular && ch.is_ascii_digit();
     let key = u64::from(ch)
-        | u64::from(source) << 21
-        | u64::from(phase) << 26
-        | ((px * 64.).round() as u64) << 28;
-    let tabular = tabular && ch.is_ascii_digit();
+        | u64::from(phase) << 21
+        | u64::from(tabular) << 23
+        | u64::from(font.source) << 24
+        | ((px * 64.).round() as u64) << 32;
     let Some(ink) = ink(key, ch, px as f32, weight, tabular, phase) else {
         return;
     };
@@ -195,16 +190,21 @@ mod tests {
             inks: HashMap::new(),
         };
         for (source, cut) in super::super::CUTS.iter().enumerate() {
-            let (size, weight, tabular) = face(source as u32);
-            for ch in super::super::CHARACTERS.chars() {
-                let tabular = tabular && ch.is_ascii_digit();
+            let (size, weight) = face(source as u32);
+            let plain = super::super::CHARACTERS.chars().map(|ch| (ch, false));
+            for (ch, tabular) in plain.chain(('0'..='9').map(|ch| (ch, true))) {
                 let (font, id) = lookup(&mut fonts, ch, tabular).expect("in the font");
                 let coords: Vec<_> = font
                     .variations()
                     .normalized_coords(&[(*b"wght", weight)])
                     .collect();
                 let advance = font.glyph_metrics(&coords).scale(size).advance_width(id);
-                let baked = super::super::advance(cut, ch) as f32 / 64.;
+                let glyph = if tabular {
+                    &cut.figures[ch as usize - '0' as usize]
+                } else {
+                    &cut.glyphs[super::super::index(ch)]
+                };
+                let baked = f32::from(glyph.advance) / 64.;
                 assert!(
                     (advance - baked).abs() <= 0.02,
                     "{ch:?} in cut {source}: {advance} by the font, {baked} baked"
@@ -227,13 +227,12 @@ mod tests {
         };
         let mut worst = (1., 0);
         for (source, cut) in super::super::CUTS.iter().enumerate() {
-            let (size, weight, tabular) = face(source as u32);
+            let (size, weight) = face(source as u32);
             let (mut ours, mut baked) = (0u64, 0u64);
             for ch in super::super::CHARACTERS.chars().filter(|c| *c != ' ') {
-                let tabular = tabular && ch.is_ascii_digit();
-                let ink = rasterize(&mut fonts, ch, size, weight, tabular, 0).unwrap();
+                let ink = rasterize(&mut fonts, ch, size, weight, false, 0).unwrap();
                 ours += ink.alpha.iter().map(|&a| u64::from(a)).sum::<u64>();
-                let place = cut.glyphs[super::super::index(ch)].places[0];
+                let place = cut.place(&cut.glyphs[super::super::index(ch)], 0);
                 baked += place.mask(cut).iter().map(|&a| u64::from(a)).sum::<u64>();
             }
             let ratio = ours as f64 / baked as f64;
@@ -268,18 +267,23 @@ mod tests {
         Some((*rows.first()?, rows.last()? + 1))
     }
 
-    /// Every baked cut as text.rs resolves it, untracked.
+    /// Every baked cut as text.rs resolves it, and every eighth with
+    /// tabular figures.
     fn every_font() -> impl Iterator<Item = (u32, super::super::Font)> {
-        (0..super::super::FONT_CUTS).map(|source| {
-            let (half, _) = super::super::FACES[source as usize];
-            let font = super::super::Font {
-                source,
-                cut: &super::super::CUTS[source as usize],
-                size: u32::from(half) / 2,
-                track: 0,
-            };
-            (source, font)
-        })
+        (0..2 * super::super::FACES.len() as u32)
+            .filter(|n| n % 2 == 0 || n % 16 == 1)
+            .map(|n| {
+                let source = n / 2;
+                let (half, _) = super::super::FACES[source as usize];
+                let font = super::super::Font {
+                    source,
+                    cut: &super::super::CUTS[source as usize],
+                    size: u32::from(half) / 2,
+                    tabular: n % 2 == 1,
+                    track: 0,
+                };
+                (source, font)
+            })
     }
 
     fn draw(s: &mut Surface, x: i32, y: i32, text: &str, font: super::super::Font) {
@@ -328,7 +332,7 @@ mod tests {
     /// the difference of their baselines, stay on one at every scale.
     #[test]
     fn device_text_of_two_sizes_shares_a_baseline() {
-        let (_, body) = every_font().nth(3).unwrap();
+        let body = super::super::Face::new(15, 400).font();
         let line = |font: super::super::Font| {
             let (half, _) = super::super::FACES[font.source as usize];
             super::super::baseline(u32::from(half) / 2)
@@ -345,7 +349,7 @@ mod tests {
                 assert_eq!(
                     end(font, lower),
                     end(body, 10),
-                    "cut {source} beside cut 3 at {scale}"
+                    "cut {source} beside 15 px at {scale}"
                 );
             }
         }

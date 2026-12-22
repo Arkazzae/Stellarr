@@ -46,7 +46,7 @@ impl Default for Type {
 }
 impl From<Theme> for Type {
     fn from(t: Theme) -> Self {
-        // Nearest available baked masks to the web's 13.5, 15 and 16.5 px.
+        // 14 and 16 stand for the web's 13.5 and 16.5 px, see [Type::face].
         let size = (15 + t.size.clamp(-1, 1)) as u32;
         Self {
             size,
@@ -65,24 +65,24 @@ impl Type {
         let size = f64::from(self.size) + (f64::from(self.size) - 15.) / 2.;
         (size, if self.block == 4 { 1.45 } else { 1.6 })
     }
-    /// The web's `--msg-size` at weight 400: 13.5, 15 and 16.5 px. 13.5
-    /// has no cut and draws at 14.
+    /// The web's `--msg-size` at weight 400: 13.5, 15 and 16.5 px.
     pub fn face(self) -> stellarr_ui::text::Face {
-        let face = stellarr_ui::text::Face::new(self.size.min(16), 400);
-        if self.size >= 16 {
-            face.and_a_half()
-        } else {
-            face
+        let face = |size| stellarr_ui::text::Face::new(size, 400);
+        match self.size {
+            14 => face(13).and_a_half(),
+            16 => face(16).and_a_half(),
+            size => face(size),
         }
     }
     /// How far below the top of its line a message's text is drawn, as
-    /// Chrome sets it in the line. 16.5 px measures a pixel taller there
-    /// than the 16 px [Self::size] stands for.
+    /// Chrome sets it in the line. The half sizes measure a pixel taller
+    /// there than the size they are drawn on the baseline of.
     pub fn text(self) -> i32 {
-        if self.size == 16 {
-            (self.leading as i32 - 21) / 2 + 1
-        } else {
-            stellarr_ui::text::centred_in(self.size, 100 * self.leading, self.leading)
+        let leading = self.leading as i32;
+        match self.size {
+            14 => (leading - 18) / 2,
+            16 => (leading - 21) / 2 + 1,
+            size => stellarr_ui::text::centred_in(size, 100 * self.leading, self.leading),
         }
     }
 }

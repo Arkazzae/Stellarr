@@ -241,24 +241,18 @@ fn a_repack_empties_every_slot_filled_before_it() {
 }
 
 #[test]
-fn every_baked_mask_fits_the_atlas_at_once() {
-    let masks: Vec<_> = crate::text::every_mask()
+fn every_letter_and_icon_fits_the_atlas_at_once() {
+    let masks: Vec<_> = crate::text::every_letter()
         .chain(crate::icons::every_mask())
         .filter(|m| m.0 > 0)
         .collect();
-    // A shelf closes only when the next mask does not fit, so every closed
-    // shelf is fuller than the side less the widest mask, in any order.
-    let side = u64::from(super::record::SIDE);
-    let widest = u64::from(masks.iter().map(|m| m.0).max().unwrap());
-    let tallest = u64::from(masks.iter().map(|m| m.1).max().unwrap());
-    let columns: u64 = masks.iter().map(|m| u64::from(m.0)).sum();
-    let rows = (columns / (side - widest) + 1) * tallest;
-    let room = u64::from(super::record::ROWS_1X);
-    assert!(rows <= room, "{rows} rows for {} masks", masks.len());
+    // Out of order, as a long session meets them: shelves mix the sizes.
     let mut s = Surface::recorder(64, 64);
-    for (i, &(w, h, alpha)) in masks.iter().enumerate() {
+    for i in 0..masks.len() {
+        let (w, h, alpha) = masks[i * 7919 % masks.len()];
         s.glyph(Rect::new(0, 0, w, h), i as u32, alpha, WHITE);
     }
+    assert!(!s.atlas_overflowed(), "no room for {} masks", masks.len());
     assert_eq!(s.atlas_revision(), masks.len() as u64);
 }
 

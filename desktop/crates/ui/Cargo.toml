@@ -8,3 +8,9 @@ cosmic-text = "0.14"
 swash = "0.2"
 unicode-segmentation = "1"
 unicode-width = "0.2"
+
+[features]
+# Text in a size and weight that is not baked stops the program and says
+# which one. For the tests of the crates that draw with this one; without it
+# such text takes the nearest cut.
+baked-only = []
