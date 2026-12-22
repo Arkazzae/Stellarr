@@ -200,6 +200,7 @@ impl Login {
             Event::Text(text) => Event::Text(text.clone()),
             Event::Key(Key::Submit) => Event::Key(Key::Enter),
             Event::Key(key) => Event::Key(*key),
+            Event::Extend(key) => Event::Extend(*key),
             _ => return None,
         };
         // An open list has every press first.

@@ -27,6 +27,7 @@ mod layout;
 pub(crate) use pen::sticker;
 mod pages;
 mod pen;
+mod pick;
 mod steps;
 #[cfg(test)]
 mod tests;
@@ -274,6 +275,10 @@ pub struct Login {
     /// The system asks for less motion.
     calm: bool,
     pointer: (i32, i32),
+    /// The last press in a field, which the next ones and a drag go on from.
+    press: Option<pick::Press>,
+    /// How far the text of the field with the keyboard is scrolled left.
+    slid: i32,
     /// How far down its thumb the scrollbar is held.
     drag: Option<i32>,
     certificate: Option<Refusal>,
@@ -379,6 +384,8 @@ impl Login {
             glide: None,
             calm: false,
             pointer: (-1, -1),
+            press: None,
+            slid: 0,
             drag: None,
             certificate: None,
             kept: stellarr_client::keeps_session,
@@ -510,6 +517,7 @@ impl Login {
         self.scroll = 0;
         self.glide = None;
         self.drag = None;
+        self.field_menu.close();
         self.invite_open = false;
         self.copied = false;
         // The fields the web's pages focus as they open.
@@ -807,33 +815,6 @@ impl Login {
                 .is_some_and(|w| w.kind == WayKind::Recovery)
     }
 
-    /// Whether what is typed in a field shows as dots now.
-    fn dotted(&self, f: Field) -> bool {
-        f.masked() && !(f == Field::Password && self.shown)
-    }
-    /// The text shown in a field and the caret's byte index in it.
-    fn shown_value(&self, f: Field) -> (String, usize) {
-        let d = self.draft(f);
-        if self.dotted(f) {
-            let n = d.body[..d.caret].chars().count();
-            ("•".repeat(d.body.chars().count()), n * '•'.len_utf8())
-        } else {
-            (d.body.clone(), d.caret)
-        }
-    }
-    /// What is selected in the text shown in a field.
-    fn shown_selection(&self, f: Field) -> std::ops::Range<usize> {
-        let d = self.draft(f);
-        let at = |n: usize| {
-            if self.dotted(f) {
-                d.body[..n].chars().count() * '•'.len_utf8()
-            } else {
-                n
-            }
-        };
-        let picked = d.selection();
-        at(picked.start)..at(picked.end)
-    }
     /// Whether the message on the page is about `f`.
     fn invalid(&self, f: Field) -> bool {
         let Some((field, _)) = &self.problem else {
@@ -864,6 +845,7 @@ impl Login {
             value: &shown.0,
             caret: (self.focus.focused == Some(id) && !self.busy).then_some(shown.1),
             picked: self.shown_selection(f),
+            slid: self.slid,
             placeholder,
             invalid: self.invalid(f),
             lead: match f {
@@ -892,7 +874,7 @@ impl Login {
         let Some(Id::Field(f)) = self.focus.focused else {
             return None;
         };
-        if self.busy || f.secret() || (f == Field::Code && !self.code_is_text()) {
+        if self.busy || f.secret() || self.in_cells(f) {
             return None;
         }
         let r = self.rect(Id::Field(f))?;
@@ -904,36 +886,6 @@ impl Login {
         Some((x, inner.y + inner.height as i32))
     }
 
-    /// Puts the caret where the pointer is, and selects up to there from
-    /// where it was with `extend`.
-    fn place_caret(&mut self, f: Field, extend: bool) {
-        let Some(r) = self.rect(Id::Field(f)) else {
-            return;
-        };
-        if f == Field::Code && !self.code_is_text() {
-            let d = self.draft_mut(f);
-            d.caret = d.body.len();
-            return;
-        }
-        let shown = self.shown_value(f);
-        let input = self.input(f, &shown, "");
-        let inner = input.inner(r);
-        let origin = inner.x - input.shift(inner.width);
-        let x = self.pointer.0.saturating_sub(origin).max(0) as u32;
-        let at = input.script.caret_at(&shown.0, x);
-        let dots = self.dotted(f);
-        let d = self.draft_mut(f);
-        d.anchor = extend.then_some(d.anchor.unwrap_or(d.caret));
-        d.caret = if dots {
-            d.body
-                .char_indices()
-                .nth(at / '•'.len_utf8())
-                .map_or(d.body.len(), |(n, _)| n)
-        } else {
-            at
-        };
-    }
-
     fn rect(&self, id: Id) -> Option<Rect> {
         self.hits().into_iter().find(|h| h.id == id).map(|h| h.rect)
     }
@@ -943,6 +895,10 @@ impl Login {
     fn hovered(&self) -> Option<Id> {
         if self.drag.is_some() || self.apps.is_open() {
             return None;
+        }
+        // A drag in a field stays its own wherever the pointer goes.
+        if let Some(held @ Id::Field(_)) = self.focus.pressed {
+            return Some(held);
         }
         let ahead = self.glide.as_ref();
         let ahead = ahead.map_or(0, |run| run.target() as i32 - self.scrolled());
@@ -1020,8 +976,8 @@ impl Login {
             Event::Move(..) => {
                 if let Some(held) = self.drag {
                     self.dragged(held)
-                } else if let Some(Id::Field(f)) = self.focus.pressed {
-                    self.place_caret(f, true)
+                } else {
+                    self.drag_field()
                 }
             }
             Event::Leave => self.pointer = (-1, -1),
@@ -1035,10 +991,12 @@ impl Login {
                 if self.grab() {
                     return None;
                 }
+                let before = self.focus.focused;
+                self.focus.pressed = None;
                 self.focus.hovered = self.hovered();
                 self.focus.press();
-                if let Some(Id::Field(f)) = self.focus.focused {
-                    self.place_caret(f, false);
+                if let Some(id @ Id::Field(f)) = self.focus.focused {
+                    self.press_field(f, before == Some(id));
                 }
             }
             Event::Up => {
@@ -1069,9 +1027,10 @@ impl Login {
                 self.focus.focused = next.map(|i| hits[i].id);
                 if let Some(id) = self.focus.focused {
                     if let Id::Field(f) = id {
+                        // Tab selects all of the field it comes to.
                         let d = self.draft_mut(f);
                         d.caret = d.body.len();
-                        d.anchor = None;
+                        d.anchor = Some(0);
                     }
                     self.reveal(id);
                 }
@@ -1092,28 +1051,8 @@ impl Login {
                 let Some(Id::Field(f)) = self.focus.focused else {
                     return None;
                 };
-                if self.busy {
-                    return None;
-                }
-                if f == Field::Code && !self.code_is_text() {
-                    if matches!(key, Key::Backspace) {
-                        let d = self.draft_mut(f);
-                        d.body.pop();
-                        d.caret = d.body.len();
-                    }
-                } else if !matches!(key, Key::Cut | Key::Copy) || f.read() {
-                    let extend = matches!(event, Event::Extend(_));
-                    let r = self.rect(Id::Field(f)).unwrap_or_default();
-                    let copied = self.draft_mut(f).key_at(r, false, false, key, extend);
-                    if key == Key::Cut {
-                        self.edited(f);
-                    }
-                    if let Some(text) = copied {
-                        return Some(LoginAction::Clip(Secret::new(text)));
-                    }
-                }
-                if !matches!(key, Key::Cut | Key::Copy | Key::SelectAll) {
-                    self.edited(f);
+                if !self.busy {
+                    return self.key_field(f, key, matches!(event, Event::Extend(_)));
                 }
             }
             Event::Text(value) => return self.text(value),
@@ -1135,11 +1074,15 @@ impl Login {
             return None;
         }
         value.retain(|c| !c.is_control());
-        if f == Field::Code && !self.code_is_text() {
+        // A line break does not take the place of what is selected.
+        if value.is_empty() {
+            return None;
+        }
+        if self.in_cells(f) {
             let d = self.draft_mut(f);
             let before = d.body.len();
-            let room = 6usize.saturating_sub(before);
-            d.body.push_str(&check::digits(&value, room));
+            let room = 6usize.saturating_sub(before - d.selection().len());
+            d.insert(&check::digits(&value, room));
             d.caret = d.body.len();
             // At sign-in six digits are checked as soon as the last one
             // lands, once. Setting a step up, the box under them may follow.
@@ -1163,6 +1106,7 @@ impl Login {
         }
         d.insert(&value);
         self.edited(f);
+        self.follow(f);
         None
     }
 
@@ -1696,6 +1640,8 @@ impl Fields for Login {
         ((self.w, self.h), false)
     }
     fn give(&mut self, event: Event, _now: u64) {
+        // The second button's press does not count on from the first's.
+        self.press = None;
         self.event(event);
     }
 }

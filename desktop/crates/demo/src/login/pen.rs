@@ -103,6 +103,8 @@ pub(super) struct Input<'a> {
     pub caret: Option<usize>,
     /// What is selected in it, shown with the caret.
     pub picked: std::ops::Range<usize>,
+    /// How far the text was scrolled left before.
+    pub slid: i32,
     pub placeholder: &'a str,
     pub invalid: bool,
     pub lead: Lead,
@@ -127,11 +129,15 @@ impl Input<'_> {
             size + 4,
         )
     }
-    /// How far the text scrolls left so the caret stays inside the box.
+    /// How far the text is scrolled left: no further from where it was than
+    /// keeps the caret inside the box, and never past its end.
     pub fn shift(&self, room: u32) -> i32 {
-        self.caret.map_or(0, |at| {
-            (self.script.caret_x(self.value, at) as i32 + 2 - room as i32).max(0)
-        })
+        let Some(at) = self.caret else { return 0 };
+        let stands = |at| self.script.caret_x(self.value, at) as i32;
+        let least = |x: i32| x + 2 - room as i32;
+        let (end, caret) = (stands(self.value.len()), stands(at));
+        let slid = self.slid.min(least(end)).min(caret);
+        slid.max(least(caret)).max(0)
     }
 }
 const TOGGLE: Face = Face::new(13, 500);
@@ -483,13 +489,14 @@ impl<'a> Pen<'a> {
                     f.script.draw(s, text.x, text.y, f.placeholder, ink);
                 }
                 let stands = |at| x + f.script.caret_x(f.value, at) as i32;
-                if f.caret.is_some() && !f.picked.is_empty() {
+                let picked = f.caret.is_some() && !f.picked.is_empty();
+                if picked {
                     let (a, b) = (stands(f.picked.start), stands(f.picked.end));
                     let wide = (b - a).max(0) as u32;
                     s.fill(Rect::new(a, text.y, wide, text.height), BRAND);
                 }
                 f.script.draw(s, x, text.y, f.value, INK);
-                if let Some(at) = f.caret {
+                if let Some(at) = f.caret.filter(|_| !picked) {
                     caret(s, stands(at), text, (f.value, at));
                 }
             });
@@ -1097,11 +1104,11 @@ impl<'a> Pen<'a> {
 }
 
 /// The text caret. It blinks as the browser's does, from the start again
-/// after each change, and rests lit after five seconds without one, so that a
-/// page left open draws nothing.
+/// after each change, and rests lit after ten seconds without one, as in the
+/// message field, so that a page left open draws nothing.
 fn caret(s: &mut Surface, x: i32, text: Rect, typed: (&str, usize)) {
     const BLINK: Keyframes<f32> = Keyframes {
-        count: Some(5),
+        count: Some(10),
         ..Keyframes::new(
             1000,
             Curve::Linear,

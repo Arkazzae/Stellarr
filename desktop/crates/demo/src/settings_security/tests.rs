@@ -242,6 +242,28 @@ fn a_wrong_code_keeps_the_step_and_what_was_typed() {
 }
 
 #[test]
+fn a_new_methods_name_is_copied_and_its_code_is_not() {
+    let mut c = scene(1280, 800, Page::Login);
+    click(&mut c, Target::Way(Way::Totp));
+    c.take_action();
+    c.security_told(Told::Step(choose(true, true)));
+    c.security_told(Told::Step(enter()));
+    reach(&mut c, web!("auth.enroll.name"));
+    c.event(Event::Text("Laptop".into()), 0);
+    c.event(Event::Extend(Key::Home), 0);
+    c.event(Event::Key(Key::Copy), 0);
+    let Some(Action::CopySecret(name)) = c.take_action() else {
+        panic!("the name was not copied")
+    };
+    assert_eq!(name.reveal(), "Laptop");
+    reach(&mut c, web!("auth.mfa.code"));
+    c.event(Event::Text("1234".into()), 0);
+    c.event(Event::Key(Key::SelectAll), 0);
+    c.event(Event::Key(Key::Copy), 0);
+    assert!(c.take_action().is_none());
+}
+
+#[test]
 fn a_new_method_can_remember_this_device_as_on_the_web() {
     let mut c = scene(680, 800, Page::Login);
     click(&mut c, Target::Way(Way::Email));

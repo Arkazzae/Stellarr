@@ -221,6 +221,7 @@ impl ChatScene {
                 steps.copied(true);
                 Some(Action::CopySecret(text))
             }
+            LoginAction::Clip(text) => Some(Action::CopySecret(text)),
             LoginAction::Download { name, text } => Some(Action::SaveCodes { name, text }),
             LoginAction::Cancel | LoginAction::Enroll(Enroll::Acknowledge) => {
                 // The dialog closes at once, whatever the worker is at.

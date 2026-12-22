@@ -112,7 +112,7 @@ fn refused(raw: &'static str) -> String {
     language::worker_message(raw).to_owned()
 }
 /// A sign-in that went out and waits for its answer.
-fn signing_in(w: u32, h: u32) -> Login {
+pub(super) fn signing_in(w: u32, h: u32) -> Login {
     let mut login = Login::new(w, h, "https://example.test".into());
     type_in(&mut login, Field::Identifier, "qa");
     type_in(&mut login, Field::Password, "secret password");
