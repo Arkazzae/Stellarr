@@ -369,16 +369,16 @@ impl ChatScene {
         let x = r.x + 52;
         let space = (end - x).max(0);
         let handle = format!("@{}", u.username);
-        let face = Face::new(14, 500);
         let (name_w, handle_w) = share(
-            face.width(&u.display_name) as i32,
+            name_face().width(&u.display_name) as i32,
             width(&handle, 13) as i32,
             space,
         );
         let (y, under) = two_lines(r);
-        view::label_face(s, x, y, x + name_w, &u.display_name, face, INK);
-        let at = x + name_w + 8;
-        label(s, at, y, at + handle_w, &handle, 13, DIM);
+        view::label_face(s, x, y, x + name_w, &u.display_name, name_face(), INK);
+        let pen = handle_pen(x, &u.display_name, name_w);
+        let stop = ((pen >> 6) as i32 + handle_w + 1).min(end);
+        view::label_run(s, pen, y, stop, &handle, Face::regular(13), DIM);
         label(s, x, under, end, &self.state_line(row), 12, DIM);
     }
     pub(super) fn state_line(&self, row: &home::Row) -> String {
@@ -414,6 +414,20 @@ fn two_lines(r: Rect) -> (LineBox, LineBox) {
 }
 fn badge_width(n: usize) -> i32 {
     count_face().width(&n.to_string()).max(8) as i32 + 10
+}
+fn name_face() -> Face {
+    Face::new(14, 500)
+}
+/// Where a handle starts after a name that takes `shown` px from `x`, in
+/// 1/64 px: right after a whole name, which ends between two pixels.
+fn handle_pen(x: i32, name: &str, shown: i32) -> i64 {
+    let whole = shown >= name_face().width(name) as i32;
+    let name = if whole {
+        name_face().run_advance(name) as i64
+    } else {
+        i64::from(shown) << 6
+    };
+    (i64::from(x + 8) << 6) + name
 }
 /// How a name and the handle 8 px after it share `space`: both whole where
 /// they fit, else each gives way by its length. The handle never takes more

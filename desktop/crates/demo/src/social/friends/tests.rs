@@ -873,6 +873,14 @@ fn a_long_name_and_its_handle_share_the_row() {
     // They do not: each gives way by its length, the handle within its bound.
     assert_eq!(share(300, 100, 208), (150, 50));
     assert_eq!(share(100, 300, 208), (100, 93));
+    // Chrome's places after names that end between two pixels.
+    let at = |name, shown| handle_pen(68, name, shown) as f64 / 64.;
+    for (name, web) in [("Maya Lin", 132.438), ("Ola Kowalska", 160.453)] {
+        let shown = name_face().width(name) as i32;
+        let off = at(name, shown) - web;
+        assert!(off.abs() < 0.1, "{name} is {off} px off");
+        assert_eq!(at(name, 40), 116., "cut short");
+    }
 }
 
 #[test]
