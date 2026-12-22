@@ -55,6 +55,9 @@ pub(crate) enum Pick {
 #[derive(Default)]
 pub(crate) struct Select {
     open: bool,
+    /// A list of short names: one line a row, what it says and the tick of
+    /// the chosen one at the row's end.
+    quiet: bool,
     /// The row the arrows and the pointer share.
     lit: usize,
     scroll: u32,
@@ -73,6 +76,8 @@ enum Press {
 const GAP: i32 = 6;
 const EDGE: i32 = 12;
 const PAD: i32 = 5;
+/// The same in a quiet list, whose rows are 34 px tall, 44 under a finger.
+const QUIET_PAD: i32 = 4;
 /// How long a typed beginning waits for its next letter.
 const TYPING_MS: u64 = 600;
 
@@ -80,6 +85,8 @@ const TYPING_MS: u64 = 600;
 /// in the card.
 struct Laid<'a> {
     card: Rect,
+    /// The room around the rows.
+    edge: i32,
     /// How far it can scroll.
     limit: u32,
     captions: Vec<(i32, &'a str)>,
@@ -96,8 +103,8 @@ struct Row<'a> {
 impl Laid<'_> {
     fn row_at(&self, (x, y): (i32, i32), scroll: u32) -> Option<usize> {
         let inside = self.card.contains(x, y)
-            && x >= self.card.x + PAD
-            && x < self.card.x + self.card.width as i32 - PAD;
+            && x >= self.card.x + self.edge
+            && x < self.card.x + self.card.width as i32 - self.edge;
         let y = y - self.card.y + scroll as i32;
         let hit = |r: &Row| y >= r.y && y < r.y + r.height as i32;
         inside.then(|| self.rows.iter().position(hit)).flatten()
@@ -108,13 +115,17 @@ impl<'a> Spot<'a> {
     fn phone(&self) -> bool {
         self.window.0 <= 767
     }
-    fn faces(&self) -> (Face, Face) {
-        let size = if self.phone() { 15 } else { 14 };
+    fn faces(&self, quiet: bool) -> (Face, Face) {
+        let size = match (self.phone(), quiet) {
+            (true, _) => 15,
+            (false, true) => 13,
+            (false, false) => 14,
+        };
         (Face::new(size, 500), Face::new(12, 400))
     }
     /// The captions and rows in a list `width` px wide, and their height.
     fn rows(&self, width: u32) -> (Vec<(i32, &'a str)>, Vec<Row<'a>>, u32) {
-        let (label, detail) = self.faces();
+        let (label, detail) = self.faces(false);
         let phone = self.phone();
         let (pad, least) = if phone { (1000, 4400) } else { (800, 0) };
         // The row's padding, the tick's box and the gap after it.
@@ -148,17 +159,46 @@ impl<'a> Spot<'a> {
         }
         (captions, rows, px(y + 100 * PAD as u32) as u32)
     }
+    /// The same in a quiet list.
+    fn quiet_rows(&self) -> (Vec<(i32, &'a str)>, Vec<Row<'a>>, u32) {
+        let height = if self.phone() { 44 } else { 34 };
+        let mut y = 100 * QUIET_PAD as u32;
+        let (mut captions, mut rows) = (Vec::new(), Vec::new());
+        for choice in self.choices {
+            if let Some(group) = choice.group {
+                captions.push((px(y + 800), group));
+                y += 800 + 1920 + 400;
+            }
+            rows.push(Row {
+                y: px(y),
+                height,
+                label: vec![choice.label],
+                detail: vec![choice.detail],
+            });
+            y += 100 * height;
+        }
+        (captions, rows, px(y + 100 * QUIET_PAD as u32) as u32)
+    }
     /// Under the field, or above it where only that has the room.
-    fn laid(&self) -> Laid<'a> {
+    fn laid(&self, quiet: bool) -> Laid<'a> {
         let (w, h) = (self.window.0 as i32, self.window.1 as i32);
         let field = self.field;
-        let width = field.width.max(180);
+        let width = if quiet {
+            let most = (w - 2 * EDGE).max(0) as u32;
+            field.width.max(240).min(most)
+        } else {
+            field.width.max(180)
+        };
         let below = h - foot(field) - GAP - EDGE;
         let above = field.y - GAP - EDGE;
-        let (mut captions, mut rows, mut tall) = self.rows(width);
+        let (mut captions, mut rows, mut tall) = if quiet {
+            self.quiet_rows()
+        } else {
+            self.rows(width)
+        };
         let up = tall as i32 > below && above > below;
         let most = if up { above } else { below }.clamp(120, 320) as u32;
-        if tall > most {
+        if tall > most && !quiet {
             // The scroll bar takes its 8 px from the rows.
             (captions, rows, tall) = self.rows(width - 8);
         }
@@ -171,10 +211,11 @@ impl<'a> Spot<'a> {
         let x = field.x.min(w - EDGE - width as i32).max(EDGE);
         Laid {
             card: Rect::new(x, y, width, height),
+            edge: if quiet { QUIET_PAD } else { PAD },
             limit: tall - height,
             captions,
             rows,
-            size: self.faces().0.size(),
+            size: self.faces(quiet).0.size(),
             pad: if self.phone() { 10 } else { 8 },
         }
     }
@@ -188,6 +229,10 @@ impl Select {
     pub fn lit(&self) -> usize {
         self.lit
     }
+    /// Where the open list lies.
+    pub fn card(&self, at: &Spot) -> Option<Rect> {
+        self.open.then(|| at.laid(self.quiet).card)
+    }
     /// Opens the list on the choice there is.
     pub fn show(&mut self, chosen: Option<usize>) {
         *self = Self {
@@ -196,6 +241,11 @@ impl Select {
             seek: true,
             ..Self::default()
         };
+    }
+    /// The same with a list of short names, one line a row.
+    pub fn show_quiet(&mut self, chosen: Option<usize>) {
+        self.show(chosen);
+        self.quiet = true;
     }
     pub fn close(&mut self) {
         *self = Self::default();
@@ -279,7 +329,7 @@ impl Select {
                 _ => Pick::Ignored,
             };
         }
-        let laid = at.laid();
+        let laid = at.laid(self.quiet);
         self.scroll = self.offset(&laid);
         self.seek = false;
         let row = |p| laid.row_at(p, self.scroll);
@@ -459,7 +509,7 @@ impl Kit<'_> {
         if !select.open {
             return;
         }
-        let laid = at.laid();
+        let laid = at.laid(select.quiet);
         let card = laid.card;
         // `ui-dropdown-in`: it comes 4 px from the field.
         let up = card.y < at.field.y;
@@ -469,23 +519,23 @@ impl Kit<'_> {
     }
     fn rows(&self, s: &mut Surface, select: &Select, at: &Spot, laid: &Laid) {
         let scroll = select.offset(laid);
-        let (label, small) = at.faces();
+        let (label, small) = at.faces(select.quiet);
         let card = laid.card;
         s.shadow(card, 10, 4, 14, self.tones.elev_pop);
         s.rounded(card, 10, PANEL);
         let bar = 8 * u32::from(laid.limit > 0);
         s.with_clip(card, |s| {
             let top = card.y - scroll as i32;
-            let x = card.x + PAD + 9;
+            let x = card.x + laid.edge + if select.quiet { 10 } else { 9 };
             for (y, group) in &laid.captions {
                 let y = top + y + centred_in(12, 1920, 19);
                 Face::new(12, 600).draw(s, x, y, group, DIM);
             }
             for (i, row) in laid.rows.iter().enumerate() {
                 let r = Rect::new(
-                    card.x + PAD,
+                    card.x + laid.edge,
                     top + row.y,
-                    card.width - 2 * PAD as u32 - bar,
+                    card.width - 2 * laid.edge as u32 - bar,
                     row.height,
                 );
                 if foot(r) <= card.y || r.y >= foot(card) {
@@ -500,6 +550,32 @@ impl Kit<'_> {
                     s.rounded(r, 6, fade(OVER));
                 }
                 let ink = |c| wash(ground, self.real(c), keep);
+                if select.quiet {
+                    let chosen = at.chosen == Some(i);
+                    let color = match (chosen, lit) {
+                        (true, _) => LILAC,
+                        (_, true) => INK,
+                        _ => BODY,
+                    };
+                    let y = LineBox::centred_in(laid.size, 135 * laid.size, r.y, r.height);
+                    label.draw(s, x, y, choice.label, ink(color));
+                    let mut end = r.x + r.width as i32 - 10;
+                    if chosen {
+                        end -= 14;
+                        icon(
+                            s,
+                            "tick",
+                            end,
+                            r.y + (r.height as i32 - 14) / 2,
+                            14,
+                            ink(LILAC),
+                        );
+                        end -= 10;
+                    }
+                    let detail = end - small.width(choice.detail) as i32;
+                    small.draw(s, detail, y, choice.detail, ink(DIM));
+                    continue;
+                }
                 let y = r.y + laid.pad as i32;
                 if at.chosen == Some(i) {
                     icon(s, "tick", x, y + 2, 14, ink(LILAC));

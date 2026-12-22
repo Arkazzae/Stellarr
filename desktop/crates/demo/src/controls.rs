@@ -11,7 +11,7 @@ use super::*;
 use crate::appearance::{Tones, blend};
 use stellarr_ui::icons::draw as icon;
 use stellarr_ui::motion::{BASE, Curve, FAST, Keyframes, Pose, STANDARD, Timing};
-use stellarr_ui::text::{Face, baseline, centred, centred_in};
+use stellarr_ui::text::{Face, LineBox, baseline, centred, centred_in};
 mod colour;
 mod question;
 mod range;
