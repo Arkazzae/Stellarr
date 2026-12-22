@@ -727,10 +727,14 @@ fn the_menu_saves_the_file_under_the_pointer_else_the_first_one() {
         let (_, stops) = c.message_menu_nodes().unwrap();
         let save = stops.iter().find(|s| s.2 == web!("common.download"));
         c.activate(EntryMenu(save.unwrap().0));
-        match c.take_action() {
+        let file = match c.take_action() {
             Some(Action::Chat(0, Op::Download(m, f))) if m == "a" => f,
             other => panic!("{other:?}"),
-        }
+        };
+        // It is in, so the next press asks for it again.
+        let step = stellarr_client::chat_ops::saves::Step::Saved("plan.pdf".into());
+        c.saving(&file, step, 0);
+        file
     };
     let (_, second) = c.placed_files(0).nth(1).unwrap();
     assert_eq!(saves(&mut c, Some((second.x + 9, second.y + 9))), "f2");
