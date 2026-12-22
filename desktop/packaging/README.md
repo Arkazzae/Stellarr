@@ -56,7 +56,7 @@ A release without `stellarr-packages.asc` has an unsigned rpm. Once its digest m
 
 A newer version installs the same way over the old one. `sudo apt purge stellarr-desktop`, `sudo dnf remove stellarr-desktop` or `sudo zypper remove stellarr-desktop` removes it; your settings and keys in your home folder stay.
 
-The app lives in `/usr/lib/stellarr`, with the browser engine for activities and FFmpeg for video beside it. Activities run the engine in its own sandbox, which needs user namespaces. Ubuntu 24.04 and later restrict those with AppArmor, so the package installs a profile, `/etc/apparmor.d/stellarr-engine-helper`, that lets only the engine's helper create them. Older AppArmor, as on Ubuntu 22.04 and Debian 12, cannot read that profile and does not restrict user namespaces, so the package leaves it out there; an upgrade to a newer AppArmor installs it then. The package carries no setuid sandbox helper: where an administrator has turned user namespaces off, activities do not start.
+The app lives in `/usr/lib/stellarr`, with the browser engine for activities and FFmpeg for video beside it. Activities run the engine in its own sandbox, which needs user namespaces. Ubuntu 24.04 and later restrict those with AppArmor, so the package installs a profile, `/etc/apparmor.d/stellarr-engine-helper`, that lets only the engine's helper create them. Older AppArmor, as on Ubuntu 22.04 and Debian 12, cannot read that profile and does not restrict user namespaces, so the package leaves it out there; an upgrade to a newer AppArmor installs it then. The package carries no setuid sandbox helper: where an administrator has turned user namespaces off, activities do not start and YouTube videos open in the browser.
 
 ### Windows
 

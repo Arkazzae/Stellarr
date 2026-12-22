@@ -84,7 +84,7 @@ Volume and mute are the player's own. The sound goes where that of a file in a m
 
 The player runs in the [activities' engine](activities.md#strony-pakietów), on a page with the instance's address, since YouTube plays nothing for a page it cannot tell. That page can hold only YouTube's player and cannot go elsewhere. It uses HTTPS alone, and Chromium's local network checks and the app's own keep its requests from this computer and the local network. Behind a proxy only addresses written as numbers can be told apart. It gets no microphone, camera, clipboard, files, downloads or notices, and no session, cookie or token of yours. [What sites in links learn](guide.md#what-sites-in-links-learn) says what YouTube sees.
 
-The browser opens instead for a Vimeo link, where the engine is missing or does not start, and on a development instance without `https://`. A player that fails later gives the card its picture back, with a notice.
+The browser opens instead for a Vimeo link, where the engine is missing or does not start, and on a development instance without `https://`. The browser also opens where the system refuses the engine's sandbox, without which no player runs: on Ubuntu 24.04 and later the AppImage opens YouTube videos in the browser, and the deb plays them. A player that fails later gives the card its picture back, with a notice.
 
 ## Camera and screen controls
 
