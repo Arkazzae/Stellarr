@@ -1380,13 +1380,7 @@ impl ChatScene {
     /// The conversation's own controls, wherever it stands: its messages,
     /// its field and the note in place of the field.
     fn talk_controls(&self, controls: &mut Vec<(Button, Rect, &'static str)>) {
-        let p = &self.social;
-        let BoxArea {
-            x,
-            width,
-            end,
-            bottom,
-        } = self.social_area();
+        let BoxArea { x, width, .. } = self.social_area();
         if let Some(r) = self.dm_latest_rect() {
             controls.push((Button::Latest, r, "caret"));
         }
@@ -1425,27 +1419,6 @@ impl ChatScene {
             let bar = bar.into_iter();
             controls.extend(bar.map(|(c, r)| (Button::Write(c), r, "")));
             controls.push((Button::Input, row.frame, ""));
-        } else if p.editable() && p.security.is_none() {
-            controls.push((
-                Button::Emoji,
-                Rect::new(end - 82, bottom + 15, 36, 42),
-                "smiley",
-            ));
-            controls.push((
-                Button::Browse,
-                Rect::new(x, bottom + 15, 38, 42),
-                "paperclip",
-            ));
-            controls.push((
-                Button::Input,
-                Rect::new(x + 42, bottom + 15, width.saturating_sub(128), 42),
-                "",
-            ));
-            controls.push((
-                Button::Submit,
-                Rect::new(end - 42, bottom + 15, 42, 42),
-                "send",
-            ));
         }
     }
     pub(super) fn social_event(&mut self, event: Event) {
@@ -2244,74 +2217,26 @@ impl ChatScene {
             }
             let hovered =
                 p.hover.as_ref() == Some(&button) || p.home.focus.as_ref() == Some(&button);
-            s.rounded(
-                r,
-                9,
-                if button == Button::Submit {
-                    BRAND
-                } else if hovered {
-                    LINE
-                } else {
-                    ROOM
-                },
-            );
-            if matches!(
-                text,
-                "paperclip" | "x" | "send" | "smiley" | "history" | "phone"
-            ) {
+            s.rounded(r, 9, if hovered { LINE } else { ROOM });
+            if matches!(text, "x" | "history" | "phone") {
                 stellarr_ui::icons::draw(
                     s,
                     text,
                     r.x + (r.width as i32 - 18) / 2,
                     r.y + (r.height as i32 - 18) / 2,
                     18,
-                    if text == "send" { ON_BRAND } else { LILAC },
+                    LILAC,
                 );
                 continue;
             }
-            if button == Button::Input {
-                s.border(r, 9, 1, BRAND);
-                let field = &p.field;
-                let (value, at) = if p.backup_input() {
-                    (
-                        "•".repeat(field.body.chars().count()),
-                        field.body[..field.caret].chars().count() * '•'.len_utf8(),
-                    )
-                } else {
-                    (field.body.clone(), field.caret)
-                };
-                let offset = caret_x(&value, 15, at) as i32;
-                let start = r.x + 9 - (offset + 22 - r.width as i32).max(0);
-                let y = r.y + in_input(15, r.height);
-                s.with_clip(r, |s| {
-                    if field.body.is_empty() {
-                        label(
-                            s,
-                            start,
-                            y,
-                            r.x + r.width as i32 - 5,
-                            if p.conversation.is_some() {
-                                web!("composer.commands.group.message")
-                            } else {
-                                web!("friends.username")
-                            },
-                            15,
-                            DIM,
-                        )
-                    }
-                    draw(s, start, y, &value, 15, INK);
-                    s.fill(Rect::new(start + offset, y, 1, 19), INK)
-                })
-            } else {
-                draw(
-                    s,
-                    r.x + (r.width as i32 - width(text, 13) as i32) / 2,
-                    r.y + centred(13, r.height),
-                    text,
-                    13,
-                    if p.pending { DIM } else { INK },
-                );
-            }
+            draw(
+                s,
+                r.x + (r.width as i32 - width(text, 13) as i32) / 2,
+                r.y + centred(13, r.height),
+                text,
+                13,
+                if p.pending { DIM } else { INK },
+            );
         }
     }
 }
