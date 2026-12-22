@@ -160,12 +160,15 @@ impl ChatScene {
     /// The field of several lines on the open sheet, with the pointer.
     pub(crate) fn agenda_words(&self) -> Option<Written<'_>> {
         self.agenda_open().then_some(())?;
-        self.queue_words()
+        self.event_about().or_else(|| self.queue_words())
     }
     /// The button went up: a bar of that field is held no more.
     pub(crate) fn agenda_let_go(&mut self) {
         if let Some((_, words)) = self.queue_mut().and_then(|q| q.editing.as_mut()) {
             words.let_go()
+        }
+        if let Some(sheet) = self.event_sheet_mut() {
+            sheet.about.let_go()
         }
     }
     /// Pointer, keyboard and text for the open agenda sheet. Returns false

@@ -139,7 +139,8 @@ impl ChatScene {
             }
             if let Some(draft) = sheet.draft(field) {
                 let wrap = match field {
-                    Field::About => Wrap::Paragraphs,
+                    Field::About => (self.event_about())
+                        .map_or(Wrap::Paragraphs, |(r, hand, ..)| Wrap::Message(r, hand)),
                     _ => Wrap::One,
                 };
                 tree.typed(draft, wrap);

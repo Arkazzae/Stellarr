@@ -4,9 +4,8 @@
 //! or before the start is on the next day.
 use super::*;
 use crate::controls::{Choice as Offer, Pick as Picked, Place, Select, Spot, State};
-use fields::{
-    AREA_LINE, Area, Column, INPUT, Paper, TEXT, Well, edit, inside, laid, one_line, put, px, typed,
-};
+use crate::editor::Written;
+use fields::{Column, INPUT, Paper, TEXT, Well, edit, inside, laid, one_line, put, px, typed};
 use picker::{Hit, Part, Picker, read_time};
 use stellarr_client::chat_ops::agenda::{
     clock::{self, Date, TimeZone, Timestamp},
@@ -23,8 +22,9 @@ const MAX_PLACE: usize = 200;
 const MAX_ABOUT: usize = 1000;
 const MAX_SEATS: u32 = 999;
 const DAYS_AHEAD: i64 = 365;
-/// Three rows of the description with their padding.
+/// Three rows of the description with their padding, `.area`.
 const AREA: u32 = 83;
+const ABOUT_HAND: Hand = Hand::area(2030, 14, 10);
 /// The month's card under the day.
 const MONTH: u32 = 300;
 /// `.seats`.
@@ -703,7 +703,7 @@ impl ChatScene {
         t.is_open().then_some(())?;
         t.agenda.as_deref()?.event.as_deref()
     }
-    fn event_sheet_mut(&mut self) -> Option<&mut EventSheet> {
+    pub(super) fn event_sheet_mut(&mut self) -> Option<&mut EventSheet> {
         self.tools.agenda.as_deref_mut()?.event.as_deref_mut()
     }
     fn event_layout(&self) -> Option<Layout> {
@@ -841,9 +841,8 @@ impl ChatScene {
                         refused: false,
                     };
                     self.paint_well(s, r, well);
-                    let blink = focused && self.caret_lit(s);
-                    let about = Area::new(&sheet.about, ime, about_words(r), AREA_LINE);
-                    about.paint(s, focused, blink);
+                    let r = inside(r, 1, 1);
+                    self.paint_draft(s, r, &sheet.about, ABOUT_HAND, "", focused);
                 }
                 Field::Kind(voice) => {
                     let on = sheet.voice == voice;
@@ -981,15 +980,29 @@ impl ChatScene {
         self.preedit.clear();
         self.tools = Tools::default();
     }
-    /// Where in a field's words a press lands.
-    fn event_caret(&self, l: &Layout, field: Field, (x, y): (i32, i32)) -> Option<usize> {
+    /// Where in the words of a field of one line a press lands.
+    fn event_caret(&self, l: &Layout, field: Field, x: i32) -> Option<usize> {
         let draft = self.event_sheet()?.draft(field)?;
-        let r = l.paper.rect(field)?;
-        Some(if field == Field::About {
-            Area::new(draft, "", about_words(r), AREA_LINE).at(x, y)
-        } else {
-            typed(draft, "").at(event_words(field, r), x)
-        })
+        let r = l.paper.rect(field).filter(|_| field != Field::About)?;
+        Some(typed(draft, "").at(event_words(field, r), x))
+    }
+    /// The description, in its field inside the line round it.
+    pub(super) fn event_about(&self) -> Option<Written<'_>> {
+        let draft = &self.event_sheet()?.about;
+        let r = self.event_layout()?.paper.rect(Field::About)?;
+        Some((inside(r, 1, 1), ABOUT_HAND, draft, self.pointer))
+    }
+    /// The button goes down at `at` in it, or is held on there.
+    fn point_about(&mut self, l: &Layout, at: (i32, i32), drag: bool) {
+        let Some(r) = l.paper.rect(Field::About) else {
+            return;
+        };
+        let mut clicks = std::mem::take(&mut self.clicks);
+        if let Some(sheet) = self.event_sheet_mut() {
+            let field = (inside(r, 1, 1), ABOUT_HAND);
+            sheet.about.point(&mut clicks, field, at, drag);
+        }
+        self.clicks = clicks;
     }
     /// Pointer, keyboard and text for the open event sheet, also while it is
     /// being saved.
@@ -1018,14 +1031,12 @@ impl ChatScene {
         let marked = if marking { Some(focus) } else { pressed };
         let caret = marked
             .zip(at)
-            .and_then(|(f, at)| self.event_caret(&l, f, at));
-        let by_line = |c: &Self, key| {
-            let r = about_words(l.paper.rect(Field::About)?);
-            let draft = &c.event_sheet()?.about;
-            Some(Area::new(draft, "", r, AREA_LINE).step(key))
-        };
+            .and_then(|(f, (x, _))| self.event_caret(&l, f, x));
         let composing = !self.preedit.is_empty();
         match e {
+            Event::Move(x, y) if marking && focus == Field::About => {
+                self.point_about(&l, (*x, *y), true)
+            }
             Event::Move(..) => {
                 let sheet = self.event_sheet_mut().unwrap();
                 if let (true, Some(to), Some(d)) = (marking, caret, sheet.input(focus)) {
@@ -1064,6 +1075,10 @@ impl ChatScene {
                     d.jump(to, false);
                     sheet.marking = true;
                 }
+                if let (Field::About, Some(at)) = (field, at) {
+                    sheet.marking = true;
+                    self.point_about(&l, at, false)
+                }
             }
             // A press has to end where it began, beside the card too.
             Event::Up => {
@@ -1084,6 +1099,13 @@ impl ChatScene {
                 }
             }
             Event::Scroll(by) | Event::Wheel(by) => {
+                // The description scrolls first while it does not all show.
+                if let (Some(Field::About), Some((r, hand, about, _))) =
+                    (pressed, self.event_about())
+                    && about.roll(r, hand, *by, false)
+                {
+                    return true;
+                }
                 self.event_sheet_mut().unwrap().scroll = l.paper.scrolled(*by);
             }
             Event::Preedit(text) => {
@@ -1101,11 +1123,10 @@ impl ChatScene {
             }
             Event::Key(_) | Event::Extend(_) | Event::Tab { .. } if composing => {}
             Event::Key(k) | Event::Extend(k) if focus == Field::About && k.by_line() => {
-                let to = by_line(self, *k);
                 let extend = matches!(e, Event::Extend(_));
-                let sheet = self.event_sheet_mut().unwrap();
-                if let Some(to) = to {
-                    sheet.about.go(*k, to, extend);
+                if let Some(r) = l.paper.rect(focus) {
+                    let about = &mut self.event_sheet_mut().unwrap().about;
+                    about.key_at(inside(r, 1, 1), ABOUT_HAND, *k, extend);
                 }
             }
             Event::Key(k @ (Key::PageUp | Key::PageDown)) if focus != CALENDAR => {
@@ -1178,13 +1199,13 @@ impl ChatScene {
         if matches!(sheet.focus, Field::Start | Field::End | Field::Count) {
             return None;
         }
+        if sheet.focus == Field::About {
+            let (r, hand, about, _) = self.event_about()?;
+            return Some(self.draft_foot(r, about, hand));
+        }
         let draft = sheet.draft(sheet.focus)?;
         let r = self.event_layout()?.paper.rect(sheet.focus)?;
-        Some(if sheet.focus == Field::About {
-            Area::new(draft, &self.preedit, about_words(r), AREA_LINE).place()
-        } else {
-            typed(draft, &self.preedit).place(event_words(sheet.focus, r))
-        })
+        Some(typed(draft, &self.preedit).place(event_words(sheet.focus, r)))
     }
 }
 
@@ -1216,14 +1237,6 @@ fn event_words(field: Field, r: Rect) -> Rect {
         Field::End => inside(r, 31, 32),
         _ => inside(r, 15, 15),
     }
-}
-fn about_words(r: Rect) -> Rect {
-    Rect::new(
-        r.x + 15,
-        r.y + 11,
-        r.width.saturating_sub(30),
-        r.height.saturating_sub(22),
-    )
 }
 
 #[cfg(test)]
@@ -1443,6 +1456,14 @@ mod tests {
         c.event(Event::Key(Key::Enter), 0);
         c.event(Event::Text("Termos".into()), 0);
         assert_eq!(form(&mut c).about.body, "Koc\nTermos");
+        // The arrows and the pointer go from line to line.
+        c.event(Event::Key(Key::Up), 0);
+        assert_eq!(form(&mut c).about.caret, 3);
+        let (r, ..) = c.event_about().unwrap();
+        c.event(Event::Move(r.x + 14, r.y + 38), 0);
+        c.event(Event::Down, 0);
+        c.event(Event::Up, 0);
+        assert_eq!(form(&mut c).about.caret, 4);
         form(&mut c).name = picker::draft("Piknik".into());
         assert!(c.draw_event_sheet(&mut Surface::new(800, 800)));
         assert_eq!(form(&mut c).data().unwrap().description, "Koc\nTermos");
