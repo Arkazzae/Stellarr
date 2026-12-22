@@ -2,9 +2,9 @@
 
 ## Install a release
 
-Releases are on the [Releases page](https://github.com/Arkazzae/Stellarr/releases) under `desktop-vX.Y.Z` tags, the first being `desktop-v0.1.0`. Each has a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP, the sources of the FFmpeg they carry and of the AppImage's libfuse, and `SHA256SUMS`. All five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/docs/guide.md) covers sign-in, controls and optional plaintext storage.
+Releases are on the [Releases page](https://github.com/Arkazzae/Stellarr/releases) under `desktop-vX.Y.Z` tags, the first being `desktop-v0.1.0`. Each has a Linux AppImage, a deb for Debian and Ubuntu, an rpm for Fedora and openSUSE, a Windows per-user installer, a Windows portable ZIP, a disk image for macOS, the sources of the FFmpeg they carry and of the AppImage's libfuse, and `SHA256SUMS`. The disk image is for Macs with Apple silicon; the other five packages are x86-64 builds. The [client guide](https://github.com/Arkazzae/Stellarr/blob/dev/desktop/docs/guide.md) covers sign-in, controls and optional plaintext storage.
 
-The AppImage and the Windows packages are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
+The AppImage, the Windows packages and the disk image are **unsigned**. Download `SHA256SUMS` from the same release and compare the file name and SHA-256 digest before running the package. A mismatch means you should stop and check the download. The checksum alone cannot verify who published it. GitHub keeps a record of where each package was built: with the [GitHub CLI](https://cli.github.com/), `gh attestation verify Stellarr-x86_64.AppImage --repo Arkazzae/Stellarr` checks that the file came from this repository's release workflow.
 
 A release made with the Stellarr packages key also carries `stellarr-packages.asc`, the public key, and `SHA256SUMS.asc`, a signature of `SHA256SUMS`, and its rpm is signed. Import the key, check that its fingerprint matches the key committed as `desktop/packaging/linux/stellarr-packages.asc` in this repository, and check the signature before the digests:
 
@@ -16,7 +16,7 @@ gpg --verify SHA256SUMS.asc SHA256SUMS
 
 ### Servers the client accepts
 
-The client connects to an `https://` server whose certificate comes from a public certificate authority, such as Let's Encrypt, or from an authority the system's certificate store trusts. Any other certificate, such as a self-signed one, stops on **Połączenie nie jest prywatne** with the certificate's SHA-256 fingerprint. Compare it with the one from the server's administrator. **Zaufaj temu certyfikatowi** then trusts it for that address alone, port included. The trusted fingerprints are kept in `%APPDATA%\stellarr\certificates-v1.json` on Windows and `~/.config/stellarr/certificates-v1.json` on Linux, or under `$XDG_CONFIG_HOME` when it is set.
+The client connects to an `https://` server whose certificate comes from a public certificate authority, such as Let's Encrypt, or from an authority the system's certificate store trusts. Any other certificate, such as a self-signed one, stops on **Połączenie nie jest prywatne** with the certificate's SHA-256 fingerprint. Compare it with the one from the server's administrator. **Zaufaj temu certyfikatowi** then trusts it for that address alone, port included. The trusted fingerprints are kept in `%APPDATA%\stellarr\certificates-v1.json` on Windows, `~/Library/Application Support/stellarr/certificates-v1.json` on macOS and `~/.config/stellarr/certificates-v1.json` on Linux, or under `$XDG_CONFIG_HOME` when it is set.
 
 If a trusted address later presents another certificate that no authority vouches for, the client refuses it and shows **Certyfikat serwera się zmienił** with both fingerprints. Its main action is **Zmień adres serwera**. **Zaufaj nowemu certyfikatowi** replaces the trust for that address only; use it after you compare the new fingerprint with the administrator. A quick-start server makes its self-signed certificate again with a new key about once a year and when its address changes, so expect this card then. Both steps go to the log. Pages, the hub and TURN over TLS share the check.
 
@@ -77,6 +77,35 @@ For the portable archive, extract all files and run `stellarr-desktop.exe`. Choo
 
 Activities run the browser engine in Chromium's sandbox. `stellarr-engine-helper.exe` is CEF's start-up program: it sets the sandbox up and then loads `stellarr-engine-helper.dll` from its own folder, so keep it, that DLL and `chrome_elf.dll` beside `stellarr-desktop.exe`, with the `engine` folder. The processes that run page code have **Untrusted** integrity and a restricted token, and the GPU process has **Low**; the engine's main process and its network process run outside the sandbox, as in Chromium's defaults. To see it, add the **Integrity Level** column in Sysinternals Process Explorer (**View** > **Select Columns**) and expand `stellarr-desktop.exe`: the `stellarr-engine-helper.exe` processes with `--type=renderer` on their command line draw the pages. Task Manager names the engine's processes **CEF Bootstrap Application**. The helper stops at start-up when its full path is 260 characters or longer, so extract the portable archive to a short path.
 
+### macOS
+
+The disk image needs a Mac with Apple silicon and macOS 13 or later. In Terminal, in the download folder, compare the output with the line of `Stellarr-arm64.dmg` in `SHA256SUMS`.
+
+```sh
+shasum -a 256 Stellarr-arm64.dmg
+grep dmg SHA256SUMS
+```
+
+Open the disk image and drag **Stellarr** onto **Applications**. Start it from there, not from the disk image.
+
+The app has no Apple developer's signature, so the first time macOS says that it could not verify it and does not open it. Go on only when the digest matches:
+
+1. Choose **Done** in that window, not **Move to Trash**.
+2. Open **System Settings** > **Privacy & Security** and scroll down to **Security**.
+3. Beside the line that says Stellarr was blocked, choose **Open Anyway**. The button is there for about an hour after you tried to open the app.
+4. Confirm with your password or Touch ID, and choose **Open Anyway** once more.
+
+After that Stellarr opens like any other app, until the next version.
+
+To update, quit Stellarr, drag the new version onto **Applications**, choose **Replace** and open it through **Privacy & Security** again. macOS cannot tell that a new version comes from the same people as the last one, so it treats it as another app:
+
+- It asks for your login password once, because Stellarr wants to read its key in your keychain. Choose **Always Allow**. If you refuse, you have to sign in again, and to enter your recovery code for encrypted conversations.
+- It asks again for the microphone, the camera and the screen. If the screen stays black or a camera is refused although Stellarr is switched on in **Privacy & Security**, take Stellarr off that list with **−** and share again.
+
+On your own network, macOS 15 and later also asks whether Stellarr may find devices there. Allow it if your server or people you call are on the same network. The answer can be changed in **Privacy & Security** > **Local Network**.
+
+To remove the app, quit it and drag it from **Applications** to the Bin. Your settings and sealed keys stay in `~/Library/Application Support/stellarr` and the log in `~/Library/Logs/stellarr`; delete those folders to remove them too. The key they are sealed with is the item **Stellarr Desktop** in Keychain Access.
+
 ## Video support
 
 Every package carries FFmpeg 9.1 for video: `ffmpeg` beside `stellarr-desktop` (in `/usr/lib/stellarr` for the deb and rpm, in `usr/bin` inside the AppImage) and `ffmpeg.exe` beside `stellarr-desktop.exe` in the installer and the portable ZIP. [`ffmpeg.sh`](ffmpeg.sh) builds it from pinned, checksummed sources: LGPL 2.1 or later, linked statically, needing only glibc on Linux and Windows' own DLLs, without network protocols. It holds what the client uses: libvpx VP8 and VP9 for calls, the capture inputs below, and decoders for videos in messages, which can be WebM, Matroska, MP4, MOV or Ogg with VP8, VP9, H.264 or Theora pictures and Opus, Vorbis, MP3, FLAC, AAC or PCM sound. It also reads the sound files the client does not decode whole itself, such as HE-AAC and AAC with more than two channels in M4A. It decodes H.264 and AAC but cannot encode them, and has no HEVC or AV1. [FFMPEG.txt](FFMPEG.txt) holds its licences, sources and configure lines, and each release carries the sources themselves in `stellarr-desktop-X.Y.Z-ffmpeg-libfuse-sources.tar`.
@@ -98,9 +127,9 @@ CEF is under a [BSD licence](https://github.com/chromiumembedded/cef/blob/master
 
 ## Build packages
 
-Run the commands below from `desktop/` on an x86-64 host for the target OS. Output goes to `target/dist/`. rustup uses the Rust release that [`rust-toolchain.toml`](../rust-toolchain.toml) names, as CI does, and installs it on first use. With `SOURCE_DATE_EPOCH` unset, the scripts date every packaged file from the current commit, so the same executables give the same packages. Packages use the `ship` profile: one link-time optimised unit for all crates, without symbols. It builds several minutes slower than `--release`, which tests and everyday builds keep. These packages are unsigned.
+Run the commands below from `desktop/` on the target OS, on an x86-64 host for Linux and Windows and on Apple silicon for macOS. Output goes to `target/dist/`. rustup uses the Rust release that [`rust-toolchain.toml`](../rust-toolchain.toml) names, as CI does, and installs it on first use. With `SOURCE_DATE_EPOCH` unset, the scripts date every packaged file from the current commit, so the same executables give the same packages. Packages use the `ship` profile: one link-time optimised unit for all crates, without symbols. It builds several minutes slower than `--release`, which tests and everyday builds keep. These packages are unsigned.
 
-The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically, along with Rust crates whose licences ask to travel with the program. Every package carries [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [SONORA.txt](SONORA.txt), [OGG.txt](OGG.txt), [SYMPHONIA.txt](SYMPHONIA.txt), [CSSPARSER.txt](CSSPARSER.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), [FFMPEG.txt](FFMPEG.txt), the Outfit license (`OFL.txt`) and the project license. The AppImage adds [PULSE.txt](PULSE.txt) for the PulseAudio binding of its `stellarr-monitor` helper and [APPIMAGE.txt](APPIMAGE.txt) for the AppImage runtime it begins with, which has libfuse, under the LGPL, linked in. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application.
+The builds link Opus, SpeexDSP, RNNoise, GTCRN and PFFFT statically, along with Rust crates whose licences ask to travel with the program. Every package carries [OPUS.txt](OPUS.txt), [SPEEXDSP.txt](SPEEXDSP.txt), [RNNOISE.txt](RNNOISE.txt), [GTCRN.txt](GTCRN.txt), [PFFFT.txt](PFFFT.txt), [SONORA.txt](SONORA.txt), [OGG.txt](OGG.txt), [SYMPHONIA.txt](SYMPHONIA.txt), [CSSPARSER.txt](CSSPARSER.txt), [TURN.txt](TURN.txt), [ACCESSKIT.txt](ACCESSKIT.txt), [FFMPEG.txt](FFMPEG.txt), the Outfit license (`OFL.txt`) and the project license. The AppImage adds [PULSE.txt](PULSE.txt) for the PulseAudio binding of its `stellarr-monitor` helper and [APPIMAGE.txt](APPIMAGE.txt) for the AppImage runtime it begins with, which has libfuse, under the LGPL, linked in. The AppImage places them under `usr/share/doc/stellarr/`. The Windows installer and portable ZIP place them beside the application. The macOS app has them in `Contents/Resources/licences`, with [MACOS.txt](macos/MACOS.txt) for the crates that tie it to the system.
 
 ### Linux
 
@@ -186,12 +215,28 @@ To check startup on a Windows desktop with a graphics driver, run the following 
 (Start-Process target/dist/stellarr-desktop.exe -ArgumentList '--smoke-test' -Wait -PassThru).ExitCode
 ```
 
+### macOS
+
+Install Xcode's command line tools (`xcode-select --install`) and CMake.
+
+```sh
+export OPUS_NO_PKG=1
+export CMAKE_POLICY_VERSION_MINIMUM=3.5
+cargo build --locked --profile ship -p stellarr-desktop
+bash packaging/macos/package.sh
+```
+
+[`macos/package.sh`](macos/package.sh) puts `Stellarr.app` together, signs it and writes `target/dist/Stellarr-arm64.dmg`. It takes `ffmpeg` and `Stellarr Engine.app` from `target/ship/` when they are there and warns when they are not. The lowest macOS it runs on stands once, in [`.cargo/config.toml`](../.cargo/config.toml). The texts macOS shows when it asks for a permission are in [`macos/Info.plist`](macos/Info.plist) and, in each language, in `macos/*.lproj`. The same files give the same app, but not the same disk image byte for byte: macOS writes the time and a new identifier into each.
+
+The signature is ad hoc: Apple silicon runs nothing without one, and this one names nobody. macOS therefore knows the app by the digest of this very build, so every update is a new app to the keychain and to the permissions. A certificate from Apple would end that, and the way through **Open Anyway** with it.
+
+`bash packaging/macos/check.sh` looks the disk image over as a download: with the mark a browser leaves on it, it checks the signature, the version, what each file links to, the texts and licences, and starts the app's smoke test from the mounted image. CI does this in [`desktop-macos-package.yml`](../../.github/workflows/desktop-macos-package.yml) on macOS 26, where it builds the app, and on macOS 15.
 
 ## Release a version
 
 A release goes out under a new `desktop-vX.Y.Z` tag. The first is `desktop-v0.1.0`. Files of a published release are never uploaded again: a fix goes out as a new version under a new tag.
 
-1. Raise `version` in every `desktop/crates/*/Cargo.toml` to `X.Y.Z` and update `Cargo.lock` to match. The Windows executable and installer take their version from the `stellarr-desktop` crate.
+1. Raise `version` in every `desktop/crates/*/Cargo.toml` to `X.Y.Z` and update `Cargo.lock` to match. The Windows executable, the installer and the macOS app take their version from the `stellarr-desktop` crate.
 2. Write the release notes in `desktop/releases/X.Y.Z.md`. They become the text of the release, so give links as full URLs at the tag.
 3. Push the commit, let CI pass, then tag that commit and push the tag:
 
@@ -202,13 +247,17 @@ A release goes out under a new `desktop-vX.Y.Z` tag. The first is `desktop-v0.1.
 
 The tag starts [`desktop-release.yml`](../../.github/workflows/desktop-release.yml). It checks that every crate and the notes match the tag, builds and tests the packages from scratch as CI does, signs the rpm when the signing key is set, writes and signs `SHA256SUMS`, records where each package was built, and opens a **draft** release with the five packages, the FFmpeg and libfuse sources, `SHA256SUMS` and, when signed, `SHA256SUMS.asc` and `stellarr-packages.asc`. Nothing is public until you read the draft and publish it on the Releases page. The draft is not marked as the latest release, so the server release keeps that label unless you choose otherwise when publishing.
 
+The disk image for macOS is built from the same tag beside them and joins the draft when it is ready, with `SHA256SUMS` written and signed anew. No other package waits for it, because GitHub does not always have a Mac free. [`desktop-macos-again.yml`](../../.github/workflows/desktop-macos-again.yml) asks for one again, six times in all. If the draft still lacks `Stellarr-arm64.dmg` after that, open the tag's run on the Actions tab and choose **Re-run failed jobs**, as often as it takes. That builds the same commit and works until you publish the draft; a published release keeps its files. Before you publish, check that the disk image is in the draft.
+
 If the tag already has a release, a draft included, the workflow stops without touching it. To redo a draft that was never published, delete the draft, which leaves the tag, and re-run the tag's workflow run from the Actions tab. A published release stays as it is: raise the versions and tag again.
 
-To check the files of a downloaded release by hand, put the five packages, the FFmpeg and libfuse sources and `SHA256SUMS` in one directory and run the following command.
+To check the files of a downloaded release by hand, put the six packages, the FFmpeg and libfuse sources and `SHA256SUMS` in one directory and run the following command.
 
 ```sh
 sha256sum --check SHA256SUMS
 ```
+
+To go through a release without making one, push the commit to `desktop/release-rehearsal`. The same workflow builds every package for the version the crates have and leaves what the draft would hold as artifacts of the run: `rehearsed-release` and, with the disk image, `rehearsed-release-with-macos`. It opens no draft and records nothing.
 
 ### The signing key
 
