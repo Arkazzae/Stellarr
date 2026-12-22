@@ -73,7 +73,7 @@ impl<'a> ErrorNotice<'a> {
         let beside = screen.w > 620 && row > 0;
         let room = inner - GLYPH - GAP - if beside { row + GAP } else { 0 };
         let room = room.max(1) as u32;
-        let title: Vec<&str> = TITLE.wrap(self.title, room).collect();
+        let title: Vec<&str> = TITLE.wrap_words(self.title, room).collect();
         let words = pretty(WORDS, self.message, room);
         let copy = TITLE_LINE * title.len() as i32 + BELOW + WORDS_LINE * words.len() as i32;
         let least = if beside { high.max(GLYPH) } else { GLYPH };
