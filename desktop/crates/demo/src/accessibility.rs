@@ -73,6 +73,9 @@ pub(super) enum Target {
     CommandSheet(suggestions::Stop),
     /// The card of a new time, named by the month it shows.
     Month,
+    /// A control of that card, or a day in it, over the field of a private
+    /// conversation.
+    TalkTime(chat_ops::agenda::when::Spot),
     /// The card of an incoming call, and its two buttons: `true` declines.
     Ringing,
     Ring(bool),
@@ -358,6 +361,7 @@ impl Item {
             (Target::Gif(stop), None, Some(chat)) => return chat.focus_gif(*stop),
             (Target::Notice(stop), None, Some(chat)) => return chat.focus_notice(*stop),
             (Target::Scheduled(stop), None, Some(chat)) => return chat.focus_scheduled(*stop),
+            (Target::TalkTime(spot), None, Some(chat)) => return chat.talk_time_focus(*spot),
             (Target::EventForm(stop), None, Some(chat)) => return chat.focus_event_form(*stop),
             (Target::PollForm(stop), None, Some(chat)) => return chat.focus_poll_form(*stop),
             (Target::Meeting(k), None, Some(chat)) => return chat.focus_meeting(*k),

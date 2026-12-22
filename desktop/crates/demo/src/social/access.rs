@@ -12,6 +12,7 @@ use crate::accessibility::typed::Wrap;
 use crate::accessibility::{Snapshot, Target};
 use crate::chat_ops::ActivityLayer;
 use crate::chat_ops::agenda::picker::Part;
+use crate::chat_ops::agenda::when::Spot;
 use crate::inline::access::{headed, spoken};
 use crate::transcript::access::{attached, file_words, word};
 use accesskit::{HasPopup, Live, Node, Role, Toggled};
@@ -114,11 +115,7 @@ impl ChatScene {
         // The time popover over the field is a modal dialog named by its
         // month, as on the web; its controls follow.
         if let (Some(when), Some(card)) = (self.dm_when(), self.dm_when_card()) {
-            let mut node = Node::new(Role::Dialog);
-            node.set_label(when.picker.month());
-            node.set_modal();
-            tree.push(Target::Month, card.frame, node, false);
-            tree.enter();
+            when.read(tree, &card, Target::TalkTime);
         }
         // The send button's menu, named as the web names it; its rows follow.
         if let Some(layout) = self.dm_menu_layout() {
@@ -152,6 +149,10 @@ impl ChatScene {
                 Step::Control(i, within) => (i, within),
             };
             let (b, r, label) = &controls[i];
+            // Read with their popover.
+            if matches!(b, Button::When(_)) {
+                continue;
+            }
             groups.turn(tree, self.tools_of(b, label));
             use Button::{Browse, Emoji, Input, Write};
             if self.dm_composing() && matches!(b, Browse | Emoji | Input | Write(_)) {
@@ -181,7 +182,7 @@ impl ChatScene {
                     Role::SearchInput
                 }
                 Button::Input if self.dm_composing() => Role::MultilineTextInput,
-                Button::Input | Button::When(later::Spot::Pick(Part::Time)) => Role::TextInput,
+                Button::Input => Role::TextInput,
                 Button::SendLater(_) => Role::MenuItem,
                 Button::Find => Role::SearchInput,
                 Button::Saved => Role::CheckBox,
@@ -202,7 +203,6 @@ impl ChatScene {
                         || p.home.focus == Some(Button::Input))
                         && !p.home.find
                 }
-                Button::When(spot) => self.dm_when().is_some_and(|w| w.focus == *spot),
                 Button::SendLater(i) => self.dm_menu().is_some_and(|m| m.cursor == *i),
                 Button::Find => {
                     p.home.find && p.home.focus.as_ref().is_none_or(|f| *f == Button::Find)
@@ -352,10 +352,6 @@ impl ChatScene {
                 Button::Input if p.home.tab == Tab::Add => Some((&p.friends.add, Wrap::One)),
                 Button::Input => Some((&p.home.query, Wrap::One)),
                 Button::Find => Some((&p.home.recent, Wrap::One)),
-                Button::When(later::Spot::Pick(Part::Time)) => {
-                    let time = self.dm_when().and_then(|w| w.picker.time.as_ref());
-                    time.map(|draft| (draft, Wrap::One))
-                }
                 _ => None,
             };
             if let Some((draft, wrap)) = typed {
@@ -378,9 +374,6 @@ impl ChatScene {
             return tree.leave(None);
         }
         self.nobody_near(tree, &mut sides);
-        if let Some(when) = self.dm_when() {
-            when.say(tree);
-        }
         // A note in place of the composer says why writing waits.
         if p.security.is_none()
             && let Some((text, _)) = self.composer_off()
@@ -550,7 +543,7 @@ impl ChatScene {
             Button::Submit if self.dm_later_at().is_some() => web!("composer.schedule.send").into(),
             Button::Submit => web!("composer.send").into(),
             Button::DropTime => web!("composer.schedule.remove").into(),
-            Button::When(later::Spot::Pick(Part::Grid)) => self.dm_when_day()?,
+            Button::When(Spot::Pick(Part::Grid)) => self.dm_when_day()?,
             Button::SendLater(i) => self.dm_menu()?.name(*i)?,
             Button::Emoji => web!("emoji.open").into(),
             Button::Write(c) => crate::composer::writing_name(*c)?.into(),
@@ -682,11 +675,6 @@ impl ChatScene {
         match b {
             Button::Scrim | Button::Card => return false,
             Button::Row(_, part) if !part.stop() => return false,
-            Button::When(spot) => {
-                if let Some(when) = p.later.when.as_deref_mut() {
-                    when.focus = spot;
-                }
-            }
             Button::SendLater(i) => {
                 if let Some(menu) = p.later.menu.as_deref_mut() {
                     menu.cursor = i;
@@ -700,6 +688,11 @@ impl ChatScene {
         }
         self.social.hover = None;
         true
+    }
+    /// The same of a control or a day of the popover that picks a time.
+    pub(crate) fn talk_time_focus(&mut self, spot: Spot) -> bool {
+        let when = self.social.later.when.as_deref_mut();
+        when.is_some_and(|when| when.aim(spot))
     }
 }
 
@@ -745,6 +738,23 @@ mod tests {
         let item = named(&t, name);
         assert!(item.focus(None, Some(&mut *scene)), "{name}");
         scene.event(item.press(), 0);
+    }
+
+    #[test]
+    fn a_day_is_picked_from_the_month_over_a_private_field() {
+        crate::language::sign_in(crate::language::Locale::Pl);
+        let mut scene = crate::social::composer::dm_plain(1280, 800);
+        scene.event(Event::Text("Do jutra".into()), 0);
+        let when = crate::chat_ops::agenda::when::When::sample();
+        scene.social.later.when = Some(Box::new(when));
+        press(&mut scene, "czwartek, 24 grudnia 2026");
+        let t = tree(&scene);
+        assert!(named(&t, "czwartek, 24 grudnia 2026").focused);
+        // An arrow that leads nowhere is there all the same.
+        let back = named(&t, web!("composer.schedule.previousMonth"));
+        assert!(back.node.is_disabled());
+        press(&mut scene, web!("common.cancel"));
+        assert!(scene.dm_when().is_none());
     }
 
     #[test]

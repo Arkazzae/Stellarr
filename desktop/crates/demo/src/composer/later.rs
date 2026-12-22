@@ -652,6 +652,50 @@ mod tests {
         &scene.room().refusal
     }
 
+    /// Each day of the month is a button of a group, as on the web: one that
+    /// can be chosen by a reader's press, though Tab has a single stop there.
+    #[test]
+    fn a_reader_has_every_day_of_the_month() {
+        use accesskit::{Action as Request, AriaCurrent, Toggled};
+        let mut scene = scene(1280);
+        scene.run_named("schedule");
+        scene.timing.when = Some(Box::new(When::sample()));
+        let read = |scene: &ChatScene| Snapshot::new(1., None, Some(scene)).items;
+        let items = read(&scene);
+        let at = |name: &str| {
+            let place = items.iter().position(|i| i.node.label() == Some(name));
+            place.unwrap_or_else(|| panic!("{name}"))
+        };
+        let chosen = at("wtorek, 22 grudnia 2026");
+        let grid = items[chosen].inside.unwrap();
+        assert_eq!(items[grid].node.role(), Role::Group);
+        assert_eq!(items[grid].node.label(), Some("Grudzień 2026"));
+        let days: Vec<_> = items.iter().filter(|i| i.inside == Some(grid)).collect();
+        assert_eq!(days.len(), 31);
+        let on = Some(Toggled::True);
+        assert_eq!(days.iter().filter(|i| i.node.toggled() == on).count(), 1);
+        assert!(items[chosen].node.toggled() == on && items[chosen].focused);
+        let today = &items[at("poniedziałek, 21 grudnia 2026")].node;
+        assert_eq!(today.aria_current(), Some(AriaCurrent::Date));
+        assert!(!today.supports_action(Request::Focus));
+        let past = &items[at("niedziela, 20 grudnia 2026")];
+        assert!(past.node.is_disabled());
+        assert!(!past.focus(None, Some(&mut scene)));
+        let day = &items[at("czwartek, 24 grudnia 2026")];
+        assert!(day.node.supports_action(Request::Click));
+        assert!(day.focus(None, Some(&mut scene)));
+        scene.event(day.press(), 0);
+        let focused = |scene: &ChatScene| {
+            let item = read(scene).into_iter().find(|i| i.focused).unwrap();
+            (item.node.role(), item.node.label().unwrap().to_owned())
+        };
+        let day = "czwartek, 24 grudnia 2026".to_owned();
+        assert_eq!(focused(&scene), (Role::Button, day));
+        // With the chosen day in another month its grid has the keyboard.
+        key(&mut scene, Key::PageDown);
+        assert_eq!(focused(&scene), (Role::Group, "Styczeń 2027".into()));
+    }
+
     #[test]
     fn slash_schedule_gives_the_draft_a_time_that_its_send_schedules() {
         let mut inline = [false; 2];

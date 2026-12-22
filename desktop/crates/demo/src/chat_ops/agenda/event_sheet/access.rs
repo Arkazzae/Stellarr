@@ -9,9 +9,9 @@ use crate::accessibility::{Snapshot, Target as Access};
 use accesskit::{Action as Request, HasPopup, Invalid, Live, Node, Role, Toggled};
 use inbox::say;
 
-/// A place in the form, as the tree holds it.
+/// A place in the form, as the tree holds it, or a day of the open month.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Stop(Field);
+pub(crate) struct Stop(Field, Option<Date>);
 
 /// A label with the web's "opcjonalnie" after it.
 fn optional(name: &str) -> String {
@@ -113,7 +113,8 @@ impl ChatScene {
             groups.turn(tree, group.map(|name| (Role::Group, name)));
             groups.hold(tree, r);
             let focused = sheet.focus == field;
-            let node = tree.control(Access::EventForm(Stop(field)), r, role, &name, focused);
+            let at = Access::EventForm(Stop(field, None));
+            let node = tree.control(at, r, role, &name, focused);
             if role == Role::ComboBox {
                 node.add_action(Request::Click);
                 let open = sheet.list.is_open() && sheet.listing == Some(field);
@@ -151,8 +152,14 @@ impl ChatScene {
             tree.plain(Access::Month, area, card);
             tree.enter();
             for (part, r) in sheet.calendar.parts(area) {
-                if part != Part::Time {
-                    stop(tree, Field::Calendar(part), r);
+                match part {
+                    Part::Prev | Part::Next => stop(tree, Field::Calendar(part), r),
+                    Part::Grid => {
+                        let at = |day| Access::EventForm(Stop(CALENDAR, day));
+                        let focused = sheet.focus == CALENDAR;
+                        sheet.calendar.read_days(tree, area, focused, at);
+                    }
+                    Part::Time => {}
                 }
             }
             return true;
@@ -178,7 +185,13 @@ impl ChatScene {
         true
     }
     /// A reader moved the focus to a place in the form.
-    pub(crate) fn focus_event_form(&mut self, Stop(field): Stop) -> bool {
+    pub(crate) fn focus_event_form(&mut self, Stop(field, day): Stop) -> bool {
+        if let Some(day) = day {
+            let sheet = self.event_sheet_mut().filter(|sheet| sheet.open);
+            if !sheet.is_some_and(|sheet| sheet.calendar.choose(day)) {
+                return false;
+            }
+        }
         let ready = self.event_sheet().is_some_and(EventSheet::ready) && !self.tools.busy;
         let layout = self.event_layout();
         let there = layout.is_some_and(|l| l.order().contains(&field));

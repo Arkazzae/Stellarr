@@ -4,6 +4,8 @@
 //! today for a message or an event, those to come for a day to look back to.
 //! The note says when a message goes out or why it cannot.
 use super::*;
+use crate::accessibility::{Snapshot, Target};
+use accesskit::{Action, AriaCurrent, Node, Role, Toggled};
 use stellarr_client::chat_ops::agenda::clock::{self, Date, Problem, TimeZone, Timestamp};
 use stellarr_ui::text::{Face, LineBox, in_input};
 
@@ -160,6 +162,12 @@ pub(crate) fn short_date(day: Date) -> String {
         language::Locale::En => format!("{} {}", day.day(), EN[i]),
         language::Locale::De => format!("{}. {}", day.day(), DE[i]),
     }
+}
+/// "poniedziałek, 30 listopada 2026".
+fn day_name(day: Date) -> String {
+    let weekday = super::queue::weekday_name(day);
+    let date = clock::day_month(day, language::current());
+    format!("{weekday}, {date} {}", day.year())
 }
 impl Picker {
     /// Opens on `initial`, or tomorrow at 9:00.
@@ -432,9 +440,45 @@ impl Picker {
     /// The chosen day as the web names the grid's focused button:
     /// "poniedziałek, 30 listopada 2026".
     pub(crate) fn day_name(&self) -> String {
-        let weekday = super::queue::weekday_name(self.day);
-        let date = clock::day_month(self.day, language::current());
-        format!("{weekday}, {date} {}", self.day.year())
+        day_name(self.day)
+    }
+    /// The days in `r` for a reader, as the web's grid has them: a group
+    /// named by the month with a button for each. Only the chosen day takes
+    /// the keyboard, `focused` when it is there; a press on another chooses
+    /// it. The group has the keyboard itself while that day is in another
+    /// month. `at` gives the target of a day, and of the group for None.
+    pub(super) fn read_days(
+        &self,
+        tree: &mut Snapshot,
+        r: Rect,
+        focused: bool,
+        at: impl Fn(Option<Date>) -> Target,
+    ) {
+        let away = first_of(self.day) != self.view;
+        let mut grid = Node::new(Role::Group);
+        grid.set_label(self.month());
+        if away {
+            grid.add_action(Action::Focus);
+        }
+        tree.push(at(None), self.grid_rect(r), grid, focused && away);
+        let outer = tree.enter();
+        let today = self.today();
+        for (day, cell) in self.cells(r) {
+            let (chosen, name) = (day == self.day, day_name(day));
+            let held = focused && chosen;
+            let node = tree.control(at(Some(day)), cell, Role::Button, &name, held);
+            node.set_toggled(Toggled::from(chosen));
+            if !chosen {
+                node.remove_action(Action::Focus);
+            }
+            if day == today {
+                node.set_aria_current(AriaCurrent::Date);
+            }
+            if !self.allowed(day) {
+                node.set_disabled();
+            }
+        }
+        tree.leave(outer);
     }
     pub(crate) fn hit(&self, r: Rect, x: i32, y: i32) -> Option<Hit> {
         if Self::prev_rect(r).contains(x, y) {

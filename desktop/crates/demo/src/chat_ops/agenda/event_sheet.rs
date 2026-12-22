@@ -1620,11 +1620,11 @@ mod tests {
         // Out of view, a button is there all the same.
         press(&mut c, "Co tydzień");
         assert!(find(&c, "Co tydzień").node.toggled() == Some(accesskit::Toggled::True));
-        // The month is read alone, by the day the keyboard is on.
+        // The month is read alone, with the keyboard on the chosen day, and
+        // a press on another takes it.
         press(&mut c, "Dzień: pt., 27 listopada");
         assert_eq!(read(&c)[0].node.label(), Some("Listopad 2026"));
         assert!(find(&c, "piątek, 27 listopada 2026").focused);
-        c.event(Event::Key(Key::Right), 0);
         press(&mut c, "sobota, 28 listopada 2026");
         assert!(find(&c, "Dzień: sob., 28 listopada").focused);
         // What is missing keeps the form from being saved.

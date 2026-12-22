@@ -13,13 +13,16 @@ use crate::accessibility::{Snapshot, Target, live::Line, typed::Wrap};
 use crate::composer::{Look, POP_IN};
 use crate::controls::{self, Place, State};
 use accesskit::{Live, Node, Role};
-use stellarr_client::chat_ops::agenda::clock::{self, Timestamp};
+use stellarr_client::chat_ops::agenda::clock::{self, Date, Timestamp};
 use stellarr_ui::text::{Face, LineBox};
 
 /// The popover's controls, in the web's Tab order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Spot {
     Pick(Part),
+    /// A day of the grid, which is one stop for the keyboard, as a reader
+    /// presses it.
+    Day(Date),
     Cancel,
     Confirm,
 }
@@ -146,6 +149,12 @@ impl When {
     pub(crate) fn new(initial: Option<Timestamp>, coarse: bool) -> Self {
         Self::on(Picker::schedule(clock::zone(), None, initial).touch(coarse))
     }
+    /// Opened on the 21st of December 2026, on the day after.
+    #[cfg(test)]
+    pub(crate) fn sample() -> Self {
+        let now = "2026-12-21T11:00:00Z".parse().unwrap();
+        Self::on(Picker::schedule(clock::TimeZone::UTC, Some(now), None))
+    }
     pub(crate) fn on(picker: Picker) -> Self {
         Self {
             picker,
@@ -193,8 +202,7 @@ impl When {
         })
     }
     /// The six controls where they lie, with the web's names, one that can't
-    /// be pressed now included; the grid's name is its focused day's,
-    /// `day_name`.
+    /// be pressed now included; the grid is named by the days in it.
     fn places(&self, card: &Card) -> [(Spot, Rect, &'static str); 6] {
         let [prev, next, grid, time] = self.picker.parts(card.area).map(|(_, r)| r);
         [
@@ -237,12 +245,17 @@ impl When {
         tree.enter();
         let order = self.order();
         for (spot, r, label) in self.places(card) {
-            let (role, name) = match spot {
-                Spot::Pick(Part::Grid) => (Role::Button, p.day_name()),
-                Spot::Pick(Part::Time) => (Role::TextInput, label.to_owned()),
-                _ => (Role::Button, label.to_owned()),
+            let focused = self.focus == spot;
+            let role = match spot {
+                Spot::Pick(Part::Grid) => {
+                    let at = |day: Option<Date>| at(day.map_or(spot, Spot::Day));
+                    p.read_days(tree, card.area, focused, at);
+                    continue;
+                }
+                Spot::Pick(Part::Time) => Role::TextInput,
+                _ => Role::Button,
             };
-            let node = tree.control(at(spot), r, role, &name, self.focus == spot);
+            let node = tree.control(at(spot), r, role, label, focused);
             if !order.contains(&spot) {
                 node.set_disabled();
             }
@@ -254,16 +267,27 @@ impl When {
         }
         self.say(tree);
     }
-    /// A reader moved the focus to `spot`.
+    /// A reader moved the focus to `spot`, or chose a day.
     pub(crate) fn aim(&mut self, spot: Spot) -> bool {
+        if let Spot::Day(day) = spot {
+            return self.choose(day);
+        }
         let there = self.order().contains(&spot);
         if there {
             self.focus = spot;
         }
         there
     }
+    /// The keyboard goes to a day that may be chosen.
+    fn choose(&mut self, day: Date) -> bool {
+        let chosen = self.picker.choose(day);
+        if chosen {
+            self.focus = Spot::Pick(Part::Grid);
+        }
+        chosen
+    }
     /// Says what the time comes to, as the web does while it changes.
-    pub(crate) fn say(&self, tree: &mut Snapshot) {
+    fn say(&self, tree: &mut Snapshot) {
         tree.live(Line::When, self.picker.note().0, Live::Polite);
     }
     fn spot_at(&self, card: &Card, x: i32, y: i32) -> Option<Spot> {
@@ -297,9 +321,7 @@ impl When {
                     Some(Hit::Part(Part::Next)) => self.down = Some(Spot::Pick(Part::Next)),
                     Some(Hit::Part(part)) => self.focus = Spot::Pick(part),
                     Some(Hit::Day(day)) => {
-                        if self.picker.choose(day) {
-                            self.focus = Spot::Pick(Part::Grid);
-                        }
+                        self.choose(day);
                     }
                     None => self.down = self.spot_at(card, x, y),
                 }
@@ -356,6 +378,9 @@ impl When {
             Spot::Pick(Part::Prev) => self.picker.shift(-1),
             Spot::Pick(Part::Next) => self.picker.shift(1),
             Spot::Pick(part) => self.focus = Spot::Pick(part),
+            Spot::Day(day) => {
+                self.choose(day);
+            }
             Spot::Cancel => return Outcome::Cancelled,
             Spot::Confirm => {
                 if let Ok(at) = self.picker.checked() {
