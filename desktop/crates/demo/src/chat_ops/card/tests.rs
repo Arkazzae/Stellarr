@@ -222,3 +222,21 @@ fn a_short_dialog_is_as_tall_as_what_it_holds_and_scrolls_in_a_short_window() {
     assert_eq!(foot(at(&card, 3)) + 8, foot(card.view));
     assert!(foot(card.view) < at(&card, 1).y);
 }
+#[test]
+fn what_is_composed_stands_at_the_caret_until_it_is_typed() {
+    let r = Rect::new(100, 20, 300, 40);
+    let mut e = typing("raz trzy", None);
+    e.caret = 4;
+    e.picked = 0..4;
+    let plain = e.caret_foot(r);
+    let e = e.composing("dwa ");
+    assert_eq!((e.body.as_str(), e.caret), ("raz dwa trzy", 8));
+    assert!(e.composed == (4..8) && e.picked.is_empty());
+    let (x, y) = e.caret_foot(r);
+    assert!(x > plain.0 && y == plain.1 && r.contains(x, y));
+    // In a textarea the place goes down with the caret's line.
+    let mut e = typing("raz\ndwa", area(11));
+    let last = e.caret_foot(r).1;
+    e.caret = 0;
+    assert_eq!(last - e.caret_foot(r).1, 21);
+}

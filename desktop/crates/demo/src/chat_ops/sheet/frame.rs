@@ -737,6 +737,9 @@ impl ChatScene {
             return false;
         }
         self.recheck_sheet();
+        if self.hear_composing(e) {
+            return true;
+        }
         if self.sheet.open && !self.sheet_dialog_event(e) && !self.sound_picker_event(e) {
             self.sheet_input(e, now_ms);
         }

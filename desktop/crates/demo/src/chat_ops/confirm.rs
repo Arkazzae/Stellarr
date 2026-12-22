@@ -2,6 +2,7 @@
 //! the one thing it is about, the line it takes and how its deed goes.
 //! Whoever asks keeps a [`Confirm`] with the deed and gives it every input.
 //! No title names what the question is about: that is the row under it.
+use super::card::{Entry, type_in};
 use super::*;
 use crate::accessibility::{Snapshot, Target, typed::Wrap};
 use crate::controls::{
@@ -9,7 +10,7 @@ use crate::controls::{
     typed_face,
 };
 use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, LineBox, in_input};
+use stellarr_ui::text::{Face, LineBox};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Words {
@@ -390,33 +391,20 @@ impl<D> Confirm<D> {
             Some(Blank::Reason) => REASON_MOST,
             _ => NAME_MOST,
         };
-        let long = |t: &str| t.encode_utf16().count();
-        let d = &mut self.text;
-        let mut room = most.saturating_sub(long(&d.body) - long(&d.body[d.selection()]));
-        let fits = |c: &char| {
-            let fits = c.len_utf16() <= room;
-            room = room.saturating_sub(c.len_utf16());
-            fits
-        };
-        let text = text.replace(['\n', '\r', '\t'], " ");
-        let text: String = (text.chars().filter(|c| !c.is_control()))
-            .take_while(fits)
-            .collect();
-        if !text.is_empty() {
-            d.insert(&text);
-        }
+        let mut text = text.replace(['\n', '\r', '\t'], " ");
+        text.retain(|c| !c.is_control());
+        type_in(&mut self.text, &text, most);
     }
     /// An input for the line in `field`. Returns words to copy.
     fn write(&mut self, e: &Event, field: Rect, at: Option<(i32, i32)>, w: u32) -> Option<String> {
         if let Event::Text(text) = e {
             self.fill(text);
         }
-        let d = &mut self.text;
-        let pointed = at.map(|(x, _)| {
-            let face = typed_face(w);
-            let past = x - field.x - 14 + pushed(d, face, field);
-            face.caret_at(&d.body, past.max(0) as u32)
+        let pointed = at.map(|(x, y)| {
+            let (words, entry) = self.entry(field, w);
+            entry.at(words, true, x, y)
         });
+        let d = &mut self.text;
         match e {
             Event::Key(Key::SelectAll) => (d.anchor, d.caret) = (Some(0), d.body.len()),
             Event::Key(key @ (Key::Copy | Key::Cut)) => {
@@ -443,46 +431,29 @@ impl<D> Confirm<D> {
         }
         None
     }
-    /// What is typed, or what an empty line says, and the caret.
-    fn paint_typed(&self, s: &mut Surface, r: Rect, w: u32) {
-        let (face, d) = (typed_face(w), &self.text);
-        let inner = Rect::new(
-            r.x + 14,
-            r.y + 1,
-            r.width.saturating_sub(28),
-            r.height.saturating_sub(2),
-        );
-        let y = r.y + in_input(face.size(), r.height);
-        let on = self.asking.at == Stop::Field;
-        let left = inner.x - pushed(d, face, r);
-        let x = |at: usize| left + face.caret_x(&d.body, at) as i32;
-        let tall = face.size() + 6;
-        s.with_clip(inner, |s| {
-            let marked = d.selection();
-            if on && !marked.is_empty() {
-                let (from, to) = (x(marked.start), x(marked.end));
-                let wide = (to - from).max(0) as u32;
-                s.fill(Rect::new(from, y - 1, wide, tall), SOFT);
-            }
-            if d.body.is_empty() {
-                let hint = match self.blank {
-                    Some(Blank::Reason) => web!("confirm.reasonPlaceholder"),
-                    _ => "",
-                };
-                face.draw(s, inner.x, y, hint, DIM);
-            } else {
-                face.draw(s, left, y, &d.body, INK);
-            }
-            if on && marked.is_empty() && !self.runs() {
-                s.fill(Rect::new(x(d.caret), y - 1, 1, tall), INK);
-            }
-        });
+    /// What is typed in the line in `field`, or what an empty one says, and
+    /// the box of the words.
+    fn entry(&self, field: Rect, window: u32) -> (Rect, Entry<()>) {
+        let hint = match self.blank {
+            Some(Blank::Reason) => web!("confirm.reasonPlaceholder"),
+            _ => "",
+        };
+        // The tick of a name that matches stands at the end.
+        let tick = matches!(&self.blank, Some(Blank::Name(name)) if self.typed() == name);
+        let room = field.width.saturating_sub(if tick { 15 + 41 } else { 30 });
+        let words = Rect::new(field.x + 15, field.y, room, field.height);
+        let entry = Entry::new((), Some(&self.text), hint, typed_face(window));
+        (words, entry)
     }
-}
-/// How far a line is pushed left to keep its caret in the box `r`.
-fn pushed(d: &Draft, face: Face, r: Rect) -> i32 {
-    let at = face.caret_x(&d.body, d.caret);
-    at.saturating_sub(r.width.saturating_sub(30)) as i32
+    /// Where an input method puts its window, while the line has the keyboard.
+    pub fn ime(&self, window: (u32, u32), words: &str) -> Option<(i32, i32)> {
+        let line = matches!(self.blank, Some(Blank::Reason | Blank::Name(_)));
+        if !line || self.asking.at != Stop::Field || self.runs() {
+            return None;
+        }
+        let (r, entry) = self.entry(self.laid(window).field?, window.0);
+        Some(entry.composing(words).caret_foot(r))
+    }
 }
 
 impl ChatScene {
@@ -492,6 +463,9 @@ impl ChatScene {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave | Event::Blur => self.pointer = None,
             _ => {}
+        }
+        if self.hear_composing(e) {
+            return Heard::Used;
         }
         let window = (self.geometry.w, self.geometry.h);
         let mut asking = c.asking;
@@ -546,7 +520,9 @@ impl ChatScene {
                 let Some(field) = l.field else { return };
                 s.with_clip(l.body, |s| {
                     let Some(Blank::Heir(heir)) = &c.blank else {
-                        return c.paint_typed(s, field, window.0);
+                        let (words, entry) = c.entry(field, window.0);
+                        let on = c.asking.at == Stop::Field && !c.runs();
+                        return self.paint_entry(s, words, &entry, on);
                     };
                     let heir = heir.as_ref().map(|(name, role)| Offer {
                         detail: role,
@@ -634,6 +610,10 @@ mod tests {
         hear(&mut asked, Event::Up);
         hear(&mut asked, Event::Key(Key::Copy));
         assert_eq!(c.take_action(), Some(Action::Copy("spam".into())));
+        // An input method writes over the line, until the deed runs.
+        let (x, y) = asked.ime((1280, 800), "").unwrap();
+        assert!(field.contains(x, y));
+        assert!(asked.ime((1280, 800), "にほ").unwrap().0 > x);
         // Enter in the line answers.
         let enter = Event::Key(Key::Submit);
         assert_eq!(
@@ -647,6 +627,7 @@ mod tests {
         let mut c = scene();
         let mut asked = Confirm::new(WORDS, ()).reason("");
         asked.start();
+        assert!(asked.ime((1280, 800), "").is_none());
         let escape = Event::Key(Key::Escape);
         assert_eq!(c.hear_confirm(&mut asked, &escape), Heard::Used);
         c.hear_confirm(&mut asked, &Event::Text("x".into()));

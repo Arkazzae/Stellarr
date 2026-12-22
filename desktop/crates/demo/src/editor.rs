@@ -335,6 +335,16 @@ impl ChatScene {
         if self.shell.card.is_some() {
             return self.profile_ime();
         }
+        // What lies over the chat takes the keyboard from its field.
+        if self.importing() {
+            return self.import_ime();
+        }
+        if self.server_sheet_in_front() {
+            return self.settings_ime();
+        }
+        if let Some(at) = self.ask_ime() {
+            return Some(at);
+        }
         let card = (self.account_ime()).or_else(|| self.board_ime());
         if let Some(at) = card.or_else(|| self.agenda_ime()) {
             return Some(at);

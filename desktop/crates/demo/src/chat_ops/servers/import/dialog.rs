@@ -1042,6 +1042,18 @@ impl ChatScene {
         }
     }
 
+    /// Where an input method puts its window, while a name or a search of the
+    /// import has the keyboard. A browser keeps them out of a password.
+    pub(crate) fn import_ime(&self) -> Option<(i32, i32)> {
+        let focus = self.tools.import.as_ref()?.focus?;
+        if !matches!(focus, Hit::Name | Hit::Search) {
+            return None;
+        }
+        let laid = self.import_laid()?;
+        let (r, entry) = laid.card.entry(&focus)?;
+        Some(entry.clone().composing(&self.preedit).caret_foot(r))
+    }
+
     /// Input for the open import, which takes all of it.
     pub(crate) fn import_event(&mut self, e: &Event, now_ms: u64) -> bool {
         let Some(laid) = self.import_laid() else {
@@ -1052,6 +1064,9 @@ impl ChatScene {
             Event::Move(x, y) => self.pointer = Some((*x, *y)),
             Event::Leave | Event::Blur => self.pointer = None,
             _ => {}
+        }
+        if self.hear_composing(e) {
+            return true;
         }
         if self.import_month_event(e, card) || self.import_choice_event(e, card, now_ms) {
             return true;

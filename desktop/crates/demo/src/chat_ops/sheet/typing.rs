@@ -34,19 +34,7 @@ impl ChatScene {
     }
     /// The draft of the focused field, unless what it says is on its way.
     pub(super) fn sheet_draft(&mut self) -> Option<&mut Draft> {
-        let query = self.sheet.focus == Some(Hit::Query);
-        let fixed = match self.sheet.scope {
-            // The invite dialog's address is only there to be copied, and
-            // the search waits for a list.
-            Scope::Invite => !query,
-            Scope::Discover if query => self.sheet.listing.is_none(),
-            _ if self.dialog_here() => self.dialog_locked(),
-            _ => {
-                let sound = self.sheet.sound.is_some() && self.sheet.waiting(Wait::Save);
-                self.sheet.adding.sending || sound
-            }
-        };
-        if fixed {
+        if self.sheet_draft_fixed() {
             return None;
         }
         let s = &mut self.sheet;
@@ -60,6 +48,33 @@ impl ChatScene {
             Some(Hit::Query) => Some(&mut s.query),
             _ => None,
         }
+    }
+    /// Whether nothing can be typed in the focused field now.
+    fn sheet_draft_fixed(&self) -> bool {
+        let query = self.sheet.focus == Some(Hit::Query);
+        match self.sheet.scope {
+            // The invite dialog's address is only there to be copied, and
+            // the search waits for a list.
+            Scope::Invite => !query,
+            Scope::Discover if query => self.sheet.listing.is_none(),
+            _ if self.dialog_here() => self.dialog_locked(),
+            _ => {
+                let sound = self.sheet.sound.is_some() && self.sheet.waiting(Wait::Save);
+                self.sheet.adding.sending || sound
+            }
+        }
+    }
+    /// Where an input method puts its window, while a field of the settings,
+    /// of their dialogs or of the question over them has the keyboard.
+    pub(crate) fn settings_ime(&self) -> Option<(i32, i32)> {
+        if let Some(asked) = &self.sheet.confirm {
+            return asked.ime((self.geometry.w, self.geometry.h), &self.preedit);
+        }
+        if self.sheet_draft_fixed() {
+            return None;
+        }
+        let (r, entry) = self.sheet_entry_here()?;
+        Some(entry.composing(&self.preedit).caret_foot(r))
     }
     /// `maxlength` of the focused field, in the UTF-16 units it counts.
     fn sheet_draft_most(&self) -> usize {

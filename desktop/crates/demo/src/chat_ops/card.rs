@@ -103,6 +103,8 @@ pub(crate) struct Entry<H> {
     pub body: String,
     pub caret: usize,
     pub picked: Range<usize>,
+    /// What of `body` an input method still composes.
+    pub composed: Range<usize>,
     pub hint: String,
     pub face: Face,
     pub hint_face: Face,
@@ -121,6 +123,7 @@ impl<H> Entry<H> {
             body: draft.map_or_else(String::new, |d| d.body.clone()),
             caret: draft.map_or(0, |d| d.caret),
             picked: draft.map_or(0..0, Draft::selection),
+            composed: 0..0,
             hint: hint.into(),
             face,
             hint_face: face,
@@ -140,6 +143,32 @@ impl<H> Entry<H> {
             picked: dots(picked.start)..dots(picked.end),
             ..Self::new(hit, None, "", face)
         }
+    }
+    /// The words with what an input method composes at the caret.
+    pub fn composing(mut self, words: &str) -> Self {
+        if !words.is_empty() {
+            let from = self.caret.min(self.body.len());
+            self.body.insert_str(from, words);
+            self.caret = from + words.len();
+            self.composed = from..self.caret;
+            self.picked = self.caret..self.caret;
+        }
+        self
+    }
+    /// The foot of the caret in `r`, which an input method puts its window at.
+    pub fn caret_foot(&self, r: Rect) -> (i32, i32) {
+        let tall = self.face.size() as i32 + 5;
+        let Some(area) = self.area else {
+            let at = self.along_to(&self.shown(&self.body), self.shown_at(self.caret));
+            let y = r.y + in_input(self.face.size(), r.height) + tall;
+            return (r.x - self.pushed(true, r.width) + at as i32, y);
+        };
+        let (lines, most) = self.laid(r, area);
+        let i = self.caret_line(&lines);
+        let line = lines[i].clone();
+        let at = self.caret.min(line.end) - line.start;
+        let y = r.y - area.down.clamp(0, most) + area.line(self.face, i) + tall;
+        (r.x + self.along_to(&self.body[line], at) as i32, y)
     }
     /// How far into `text` the caret before byte `at` stands.
     fn along_to(&self, text: &str, at: usize) -> u32 {
@@ -356,6 +385,12 @@ impl<H> Entry<H> {
             mono::draw(s, x, y, &text, face.size(), self.ink);
         } else {
             face.draw(s, x, y, &text, self.ink);
+        }
+        let composed = self.composed.start.max(line.start)..self.composed.end.min(line.end);
+        if on && composed.start < composed.end {
+            let (a, b) = (stands(composed.start), stands(composed.end));
+            let under = y + tall as i32 - 2;
+            s.fill(Rect::new(a, under, (b - a).max(0) as u32, 1), self.ink);
         }
         if caret && self.picked.is_empty() {
             let at = stands(self.caret.min(line.end));
@@ -1161,9 +1196,35 @@ impl ChatScene {
         }
         dragged
     }
+    /// Keeps what an input method composes in a field. True for what is the
+    /// method's alone: while it composes, the keys are too.
+    pub(crate) fn hear_composing(&mut self, e: &Event) -> bool {
+        match e {
+            Event::Preedit(words) => {
+                self.preedit.clone_from(words);
+                true
+            }
+            Event::Text(_) | Event::Down | Event::Blur => {
+                self.preedit.clear();
+                false
+            }
+            Event::Key(_) | Event::Extend(_) | Event::Tab { .. } => !self.preedit.is_empty(),
+            _ => false,
+        }
+    }
     /// What is typed in a field, and the scrollbar of a textarea.
-    pub(crate) fn paint_entry<H>(&self, s: &mut Surface, r: Rect, entry: &Entry<H>, on: bool) {
-        entry.paint(s, r, on);
+    pub(crate) fn paint_entry<H: Clone>(
+        &self,
+        s: &mut Surface,
+        r: Rect,
+        entry: &Entry<H>,
+        on: bool,
+    ) {
+        if on && !self.preedit.is_empty() {
+            entry.clone().composing(&self.preedit).paint(s, r, on);
+        } else {
+            entry.paint(s, r, on);
+        }
         self.paint_settings_bar(s, entry.bar(r), Scroller::Field, &self.sheet.grip);
     }
     /// Paints a card alone: its scrim and its way in and out are

@@ -107,3 +107,25 @@ fn space_presses_the_focused_control() {
     s.event(Event::Text(" ".into()), 0);
     assert!(s.take_action().is_some() || s.sheet.confirm.is_some());
 }
+
+#[test]
+fn an_input_method_composes_in_the_focused_field() {
+    let mut s = opened(1280, 800, ADMIN, "owner", Pane::Overview);
+    // A key that talks still does while nothing is typed in.
+    assert!(s.ime_position().is_none() && !s.typing());
+    click(&mut s, NAME);
+    s.event(Event::Key(Key::End), 0);
+    let (r, _) = s.sheet_frame().rect(&NAME).unwrap();
+    let (x, y) = s.ime_position().expect("a place for its window");
+    assert!(s.typing() && r.contains(x, y));
+    s.event(Event::Preedit("にほ".into()), 0);
+    // It moves along with what is composed, which is not in the name yet, and
+    // the keys are the method's.
+    assert!(s.ime_position().unwrap().0 > x);
+    s.event(Event::Key(Key::Backspace), 0);
+    s.event(Event::Key(Key::Left), 0);
+    assert_eq!(draft(&s, 0).0, "Ognisko");
+    s.event(Event::Preedit(String::new()), 0);
+    s.event(Event::Text("日本".into()), 0);
+    assert_eq!(draft(&s, 0).0, "Ognisko日本");
+}

@@ -106,6 +106,12 @@ impl ChatScene {
         ask.read(tree, (self.geometry.w, self.geometry.h), None);
         true
     }
+    /// Where an input method puts its window, while the open question takes
+    /// words.
+    pub(crate) fn ask_ime(&self) -> Option<(i32, i32)> {
+        self.asked()?
+            .ime((self.geometry.w, self.geometry.h), &self.preedit)
+    }
     pub(crate) fn ask_cursor(&self) -> Option<Cursor> {
         let window = (self.geometry.w, self.geometry.h);
         Some(self.asked()?.cursor(window, self.pointer))
