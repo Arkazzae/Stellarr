@@ -629,6 +629,10 @@ mod tests {
             let back = tree.items.iter().find(|i| i.node.label() == Some(back));
             let off = back.expect("the arrow").node.is_disabled();
             assert_eq!(off, !popover.picker.can_back());
+            // What the time comes to is told as it changes.
+            let note = tree.items.iter().find(|i| i.node.live().is_some());
+            let note = note.and_then(|i| i.node.label()).unwrap();
+            assert!(note.contains(web!("composer.schedule.limit")), "{note}");
             assert!(
                 tree.items
                     .iter()
@@ -689,6 +693,10 @@ mod tests {
             ));
             key(&mut scene, Key::Enter);
             assert!(scene.take_action().is_none(), "one at a time");
+            assert_eq!(
+                named(&scene, Control::Send).as_deref(),
+                Some(web!("composer.sending"))
+            );
             assert_eq!(scene.room().draft.body, "Lunch");
             saved(&mut scene, tag);
             assert!(scene.room().draft.body.is_empty());

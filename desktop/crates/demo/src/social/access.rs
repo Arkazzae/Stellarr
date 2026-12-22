@@ -357,6 +357,9 @@ impl ChatScene {
             return tree.leave(None);
         }
         self.nobody_near(tree, &mut sides);
+        if let Some(when) = self.dm_when() {
+            when.say(tree);
+        }
         // A note in place of the composer says why writing waits.
         if p.security.is_none()
             && let Some((text, _)) = self.composer_off()
@@ -365,7 +368,7 @@ impl ChatScene {
         {
             self.go_to_side(tree, &mut sides, self.talk_side());
             let mut node = Node::new(Role::Label);
-            node.set_label(text);
+            node.set_value(text);
             tree.push(Target::Read, r, node, false);
         }
         tree.leave(None);

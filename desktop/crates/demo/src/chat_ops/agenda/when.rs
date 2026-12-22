@@ -248,7 +248,7 @@ impl When {
                 tree.typed(time, Wrap::One);
             }
         }
-        tree.live(Line::When, p.note().0, Live::Polite);
+        self.say(tree);
     }
     /// A reader moved the focus to `spot`.
     pub(crate) fn aim(&mut self, spot: Spot) -> bool {
@@ -257,6 +257,10 @@ impl When {
             self.focus = spot;
         }
         there
+    }
+    /// Says what the time comes to, as the web does while it changes.
+    pub(crate) fn say(&self, tree: &mut Snapshot) {
+        tree.live(Line::When, self.picker.note().0, Live::Polite);
     }
     fn spot_at(&self, card: &Card, x: i32, y: i32) -> Option<Spot> {
         if card.cancel.contains(x, y) {

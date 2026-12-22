@@ -1053,6 +1053,7 @@ impl ChatScene {
                     &item
                 }
                 // Web: the button says what it waits for.
+                Send if self.message_going() => web!("composer.sending"),
                 Send if self.chips_go() && self.chips.blocked(self.active) => {
                     web!("composer.waitForAttachments")
                 }
@@ -1168,9 +1169,15 @@ impl ChatScene {
                 }
                 // Web: the send button offers its menu wherever the field
                 // can schedule; open, the menu is all a reader is given.
-                Send if self.channel_schedules() => {
-                    node.set_has_popup(HasPopup::Menu);
-                    node.set_expanded(false);
+                Send => {
+                    if self.channel_schedules() {
+                        node.set_has_popup(HasPopup::Menu);
+                        node.set_expanded(false);
+                    }
+                    if self.message_going() {
+                        node.set_busy();
+                        node.set_disabled();
+                    }
                 }
                 _ => {}
             }

@@ -306,6 +306,10 @@ impl ChatScene {
             .thread_place()
             .is_some_and(|place| self.chips.blocked(place));
         let schedules = self.thread_later_key().is_some();
+        let going = self.message_pending()
+            || self
+                .thread_place()
+                .is_some_and(|place| self.sending_later(&place));
         let (mut picked, mut listed) = (None, false);
         for (i, stop) in self.thread_stops(&laid).into_iter().enumerate() {
             // Expand and Close stand in the header, over the messages.
@@ -350,6 +354,7 @@ impl ChatScene {
                 Some(Hit::Tool(Control::Gif)) => web!("gif.browse"),
                 Some(Hit::Tool(Control::Record)) => web!("composer.recordVoice"),
                 Some(Hit::Tool(Control::Tape(knob))) => self.tape_name(knob),
+                Some(Hit::Send) if going => web!("composer.sending"),
                 Some(Hit::Send) if blocked => web!("composer.waitForAttachments"),
                 Some(Hit::Send) if laid.at.is_some() => web!("composer.schedule.send"),
                 Some(Hit::Send) => web!("composer.send"),
@@ -390,6 +395,10 @@ impl ChatScene {
             if stop == Some(Hit::Send) && schedules {
                 node.set_has_popup(accesskit::HasPopup::Menu);
                 node.set_expanded(false);
+            }
+            if stop == Some(Hit::Send) && going {
+                node.set_busy();
+                node.set_disabled();
             }
             // The chip's file and how far it is, as the channel's chips say.
             if let Some(about) = about {

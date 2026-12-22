@@ -501,6 +501,15 @@ pub(crate) fn refusal_height(words: &str, width: u32) -> u32 {
 
 // Channel composer.
 impl ChatScene {
+    /// The last message of the channel or its thread waits for its answer.
+    pub(crate) fn message_pending(&self) -> bool {
+        let live = self.live.as_ref();
+        live.is_some_and(|l| l.pending[self.active].is_some())
+    }
+    /// What the send button sent is on its way, for now or for later.
+    pub(crate) fn message_going(&self) -> bool {
+        self.message_pending() || self.channel_sending_later(self.active)
+    }
     pub(super) fn show_send(&self) -> bool {
         self.live.as_ref().is_none_or(|l| {
             l.pending[self.active].is_some()
@@ -876,16 +885,12 @@ impl ChatScene {
             &self.composer_hint(),
             self.focus.focused == Some(Input) && !self.keys_over_field(),
         );
-        let pending = self
-            .live
-            .as_ref()
-            .is_some_and(|l| l.pending[self.active].is_some());
+        let pending = self.message_pending();
         // A draft with a time: the accent edge, its chip and Zaplanuj.
         let timed = self.channel_later_at().is_some();
-        let scheduling = self.channel_sending_later(self.active);
         self.paint_channel_time(s);
         let empty = self.live.is_some() && self.room().draft.body.trim().is_empty();
-        let go = if pending || scheduling {
+        let go = if self.message_going() {
             Go::Sending
         } else if self.chips_go() && self.chips.blocked(self.active) {
             Go::Waiting
