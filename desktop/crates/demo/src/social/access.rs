@@ -268,10 +268,7 @@ impl ChatScene {
                         node.set_description(about)
                     }
                     self.call_state(*c, node);
-                    if let Some(open) = self.popover_open(*c) {
-                        node.set_has_popup(HasPopup::Dialog);
-                        node.set_expanded(open);
-                    } else if *c == Control::Directory {
+                    if !self.opens_panel(*c, node) && *c == Control::Directory {
                         node.set_expanded(self.launcher_open());
                     }
                 }

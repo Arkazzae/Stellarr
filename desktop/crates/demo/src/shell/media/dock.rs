@@ -124,15 +124,14 @@ impl Call {
     pub(crate) fn about(self, v: &Controller) -> Option<String> {
         self.title(v).filter(|title| title != self.label(v))
     }
-    /// Whether it is pressed, or the choice in force. `Mic` and `Sound` are
-    /// pressed while they are off, as on the web.
+    /// Whether it is pressed. `Mic` and `Sound` are while they are off, as on
+    /// the web.
     pub(crate) fn pressed(self, v: &Controller) -> Option<bool> {
         Some(match self {
             Call::Mic => v.muted,
             Call::Sound => v.deaf,
             Call::Camera => v.camera(),
             Call::Screen => v.sharing(),
-            Call::Pick(id) => super::menus::picked(v, id),
             _ => return None,
         })
     }

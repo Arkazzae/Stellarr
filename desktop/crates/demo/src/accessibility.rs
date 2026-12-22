@@ -57,6 +57,8 @@ pub(super) enum Target {
     Account(shell::AccountPart),
     /// A control of the open soundboard.
     Board(chat_ops::BoardPart),
+    /// A row of another panel of the call.
+    Pop(shell::Call),
     /// Words read beside the controls, never pressed.
     Read,
     /// A row of the list a slash or an "@" opens over the message field.
@@ -345,6 +347,7 @@ impl Item {
             (Target::ActionStop(k), None, Some(chat)) => return chat.action_sheet_focus(*k),
             (Target::Board(part), None, Some(chat)) => return chat.board_focus(*part),
             (Target::Card(k), None, Some(chat)) => return chat.card_focus(*k),
+            (Target::Pop(row), None, Some(chat)) => return chat.focus_pop(*row),
             (Target::Viewer(k), None, Some(chat)) => return chat.focus_viewer(*k),
             (Target::Shell(Control::EntryMenu(k)), None, Some(chat))
                 if chat.entries.menu.is_some() =>
@@ -435,6 +438,7 @@ impl ChatScene {
             // The open panel's background takes presses, not a name, and the
             // clock is told with the line it stands in.
             c if c.rests() => None,
+            Control::Call(call) if call.in_panel() => None,
             Control::Call(call) => {
                 let v = self.voice.as_ref()?;
                 Some(match call {
@@ -474,8 +478,9 @@ impl ChatScene {
         match c {
             Control::AccountMenu => Some(self.account_open()),
             Control::Notifications => Some(self.inbox_open()),
-            Control::Call(shell::Call::Board) | Control::Tune(24, _) => Some(self.board_open()),
-            Control::Call(shell::Call::Menu(m)) => Some(self.shell.pop.menu == Some(m)),
+            Control::Call(shell::Call::Board | shell::Call::Menu(_)) | Control::Tune(24, _) => {
+                Some(self.pop_open_at(c))
+            }
             _ => None,
         }
     }
@@ -633,6 +638,9 @@ impl ChatScene {
     fn accessible_stage(&self, tree: &mut Snapshot) {
         let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
         for item in self.stage_nodes() {
+            if matches!(item.control, Some(Control::Call(c)) if c.in_panel()) {
+                continue;
+            }
             let Some(r) = item.rect.intersection(window) else {
                 continue;
             };
@@ -645,10 +653,6 @@ impl ChatScene {
                         Role::Button
                     };
                     let node = tree.control(Target::Shell(c), r, role, &item.label, focused);
-                    if let Some(open) = self.popover_open(c) {
-                        node.set_has_popup(HasPopup::Dialog);
-                        node.set_expanded(open);
-                    }
                     if matches!(c, Control::TileMore(_)) {
                         node.set_has_popup(HasPopup::Menu);
                     }
@@ -659,6 +663,7 @@ impl ChatScene {
                         node.set_numeric_value_step(5.);
                     }
                     self.call_state(c, node);
+                    self.opens_panel(c, node);
                     node
                 }
                 None => {
@@ -672,6 +677,7 @@ impl ChatScene {
             }
             tree.items.last_mut().unwrap().identity = item.identity;
         }
+        self.accessible_pop(tree);
         self.accessible_board(tree);
     }
 
@@ -754,6 +760,7 @@ impl ChatScene {
         self.accessible_account(tree);
         // The call's view describes the one over it itself.
         if !self.stage_shown() {
+            self.accessible_pop(tree);
             self.accessible_board(tree);
         }
         // A person's card holds the keyboard over the messages and the room.
@@ -814,7 +821,9 @@ impl ChatScene {
         }
         let aside = aside && self.panel_has_focus();
         let window = Rect::new(0, 0, g.w, g.h);
-        let controls = self.controls();
+        let mut controls = self.controls();
+        // The open panel of the call reads its own.
+        controls.retain(|(c, _)| !matches!(c, Call(k) if k.in_panel()));
         let shifted = self.shifted_rail(&controls);
         let list = shifted.as_deref().unwrap_or(&controls);
         let hint = self.drag_hint();
@@ -1127,7 +1136,10 @@ impl ChatScene {
                     node.set_expanded(false);
                 }
                 Directory => node.set_expanded(self.launcher_open()),
-                Call(_) => self.call_state(c, node),
+                Call(_) => {
+                    self.call_state(c, node);
+                    self.opens_panel(c, node);
+                }
                 Social if self.direct_unread() > 0 => node.set_description(format!(
                     "{}{}",
                     self.direct_unread(),

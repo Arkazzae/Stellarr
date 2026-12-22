@@ -12,12 +12,11 @@ pub(crate) enum Part {
     Thread,
     Panel,
     People,
-    /// A channel's menu, and the panel of the call's dock.
+    /// A channel's menu.
     Menu,
-    Pop,
 }
 /// The ones beside each other in the window, first to last.
-const ORDER: [Part; 8] = [
+const ORDER: [Part; 7] = [
     Part::Servers,
     Part::Rail,
     Part::Room,
@@ -25,7 +24,6 @@ const ORDER: [Part; 8] = [
     Part::Panel,
     Part::People,
     Part::Menu,
-    Part::Pop,
 ];
 
 impl Part {
@@ -33,11 +31,9 @@ impl Part {
     /// list of people is there, with the button that hides it.
     pub(super) fn of(c: Control, members: bool) -> Self {
         use Control::*;
-        use shell::Call as In;
         match c {
             Server(_) | Social | Directory | Launch(_) => Self::Servers,
             RailMenu(_) => Self::Menu,
-            Call(In::Pick(_) | In::More(_) | In::Footer | In::Pop) => Self::Pop,
             Events | Group(_) | VoiceGroup | Channel(_) | ThreadList(_) | ThreadRow(..)
             | ChannelCog(_) | Voice(_) | VoiceCog(_) | VoiceMark(_) | Occupant(..)
             | RailSettings(_) | Manage | Invite | RailActivity | RailActivityClose | Call(_)
@@ -54,7 +50,6 @@ impl Part {
             Self::Log => Role::Log,
             Self::Thread | Self::Panel | Self::People => Role::Complementary,
             Self::Menu => Role::Menu,
-            Self::Pop => Role::Group,
         }
     }
 }
@@ -119,11 +114,6 @@ impl ChatScene {
             Part::Panel => node.set_label(web!("room.channelMaterials")),
             Part::People => node.set_label(web!("roster.people")),
             Part::Menu => node.set_label(self.channel_menu_name().unwrap_or_default()),
-            Part::Pop => {
-                if let Some(menu) = self.shell.pop.menu {
-                    node.set_label(menu.label())
-                }
-            }
         }
         tree.plain(Target::Part(part), r, node);
         tree.items.len() - 1

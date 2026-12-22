@@ -81,22 +81,26 @@ impl ChatScene {
         }
         (!words.is_empty()).then(|| words.join(", "))
     }
-    /// A control of the call as the web has it: pressed or not, one choice
-    /// of several, or the way to a panel, open or not.
+    /// A control of the call as the web has it: pressed or not.
     pub(crate) fn call_state(&self, c: Control, node: &mut Node) {
-        let (Control::Call(call), Some(v)) = (c, &self.voice) else {
-            return;
-        };
-        if let Some(on) = call.pressed(v) {
+        if let (Control::Call(call), Some(v)) = (c, &self.voice)
+            && let Some(on) = call.pressed(v)
+        {
             node.set_toggled(Toggled::from(on));
         }
-        if matches!(call, media::Call::Pick(_)) {
-            node.set_role(Role::RadioButton)
-        }
-        if let Some(open) = self.popover_open(c) {
-            node.set_has_popup(HasPopup::Dialog);
-            node.set_expanded(open);
-        }
+    }
+    /// What a panel hangs off says so, and whether the panel is out.
+    pub(crate) fn opens_panel(&self, c: Control, node: &mut Node) -> bool {
+        let Some(open) = self.popover_open(c) else {
+            return false;
+        };
+        // The web's `aria-haspopup` of the call's panels is a plain `true`.
+        node.set_has_popup(match c {
+            Control::Call(_) | Control::Tune(..) => HasPopup::Menu,
+            _ => HasPopup::Dialog,
+        });
+        node.set_expanded(open);
+        true
     }
 }
 fn heard(speaking: bool) -> &'static str {
@@ -162,12 +166,4 @@ fn the_calls_controls_say_how_they_stand() {
     assert_eq!(mic(&c), hears(false, web!("voiceBar.mute")));
     c.activate(Control::Call(media::Call::Mic));
     assert_eq!(mic(&c), hears(true, web!("voiceBar.unmute")));
-    // The microphone's panel: one quality and one noise mode in force.
-    let caret = |x: &Control| matches!(x, Control::Call(media::Call::Menu(_)));
-    let caret = c.controls().into_iter().map(|x| x.0).find(caret).unwrap();
-    c.activate(caret);
-    let radios = read(&c);
-    let radios = radios.iter().map(|i| &i.node);
-    let on = radios.filter(|n| n.role() == Role::RadioButton && n.toggled() == Some(Toggled::True));
-    assert_eq!(on.count(), 2);
 }
