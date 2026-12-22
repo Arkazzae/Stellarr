@@ -577,7 +577,7 @@ impl ChatScene {
             && !self.no_text()
             && !self.panel.reading()
             && !self.social.open
-            && !self.shell.media_open
+            && !self.room_in_call()
     }
     /// The field that takes files now: the open thread's, or else the
     /// channel's, as the web's composer moves into an open thread. A thread
@@ -586,7 +586,7 @@ impl ChatScene {
         if !self.panel.reading() {
             return self.takes_chips().then(|| self.active.into());
         }
-        if self.live.is_none() || self.social.open || self.shell.media_open {
+        if self.live.is_none() || self.social.open || self.room_in_call() {
             return None;
         }
         self.thread_place()

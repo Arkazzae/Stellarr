@@ -60,10 +60,59 @@ pub(crate) struct Beside {
 impl ChatScene {
     /// The call of the conversation on screen has its room.
     pub(crate) fn call_has_room(&self) -> bool {
-        self.social.open && self.shell.media_open && self.in_this_call()
+        self.social.open && self.stage_shown()
     }
     fn side_is_drawer(&self) -> bool {
         self.geometry.w < COLUMN_FROM
+    }
+    /// The call's room: the conversation's under its header, less what stands
+    /// beside it.
+    pub(crate) fn dm_call_room(&self) -> Rect {
+        let (x, end) = self.room_span();
+        let h = self.geometry.h.saturating_sub(room::HEAD as u32);
+        Rect::new(x, room::HEAD, (end - x).max(0) as u32, h)
+    }
+    /// Something of this side lies over the call and takes the input first.
+    pub(crate) fn dm_call_covered(&self) -> bool {
+        let p = &self.social;
+        p.security.is_some()
+            || p.extra.open()
+            || p.later.when.is_some()
+            || p.later.menu.is_some()
+            || self.dm_menu_open()
+            || self.overlay_open()
+            || self.rail_only()
+    }
+    /// The conversation on this side whose call is on opens, as its row in
+    /// the rail opens it. False while something here has to end first.
+    pub(crate) fn go_to_conversation(&mut self, id: String) -> bool {
+        let p = &mut self.social;
+        if self.action.is_some() || p.open && (p.pending || p.security.is_some()) {
+            return false;
+        }
+        let list = std::mem::take(&mut p.list);
+        self.open_social();
+        self.social.list = list;
+        self.action = Some(Action::Social(Op::Read(id, None)));
+        true
+    }
+    /// The conversations' drawer goes from over the call.
+    pub(crate) fn dm_close_drawer(&mut self) {
+        self.social.home.drawer = false;
+    }
+    /// The keyboard is on this side's own controls or in one of its fields.
+    pub(crate) fn dm_has_keys(&self) -> bool {
+        self.social.home.focus.is_some() || self.social_typing()
+    }
+    /// The call takes the keyboard from this side.
+    pub(crate) fn dm_drop_keys(&mut self) {
+        self.social.home.focus = None;
+        self.social.home.find = false;
+        self.shell.beside.keys = false;
+    }
+    /// The pointer went over the call.
+    pub(crate) fn dm_pointer_left(&mut self) {
+        self.social.hover = None;
     }
     /// What stands beside the call now.
     pub(super) fn call_side(&self) -> Option<Side> {
@@ -388,4 +437,4 @@ impl Panel {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

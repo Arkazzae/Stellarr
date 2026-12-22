@@ -7,6 +7,7 @@ mod dock;
 mod menus;
 mod popout;
 mod problem;
+mod room;
 mod stage;
 mod tiles;
 use crate::view::label;
@@ -15,6 +16,7 @@ pub(crate) use dock::{Call, Clock, ellipsize, ellipsize_face};
 pub(crate) use menus::{Menu, Pop, noise_hint, noise_label};
 pub use popout::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use popout::{PipView, Popout};
+pub(super) use room::ring_step;
 use stellarr_client::voice::Picture;
 use stellarr_client::voice::Source;
 use stellarr_ui::paint::{Fit, Yuv};
@@ -119,12 +121,10 @@ impl ChatScene {
                     }
                     return;
                 }
-                self.shell.media_open = !self.shell.media_open;
-                self.shell.stage_full = false;
-                if self.shell.media_open {
-                    v.open_stage(&self.shell.me_id)
+                if self.stage_shown() {
+                    self.leave_call_view()
                 } else {
-                    v.monitor(false)
+                    self.open_call_view()
                 }
             }
             StopVideo => {
@@ -238,8 +238,11 @@ impl ChatScene {
         }
         buttons
     }
-    pub(crate) fn paint_media(&self, s: &mut Surface) {
-        let Some(v) = self.voice.as_ref() else { return };
+    /// The question before a share, over the whole window.
+    pub(crate) fn paint_share_question(&self, s: &mut Surface) {
+        let Some(v) = self.voice.as_ref().filter(|_| self.shell.share_warning) else {
+            return;
+        };
         let r = self.media_rect();
         let x = r.x + 12;
         let end = r.x + r.width as i32 - 12;
@@ -247,10 +250,6 @@ impl ChatScene {
             Rect::new(0, 0, self.geometry.w, self.geometry.h),
             Color::rgba(0, 0, 0, 165),
         );
-        if self.stage_panel() {
-            self.paint_stage(s, v);
-            return;
-        }
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
         label(s, x, r.y + 13, end, v.share_warning(), 18, INK);
@@ -329,7 +328,7 @@ mod tests {
         scene
     }
     fn enter(scene: &mut ChatScene, control: Control) {
-        for _ in 0..50 {
+        for _ in 0..200 {
             scene.event(Event::Tab { reverse: false }, 0);
             let focused = if scene.shell.media_open {
                 scene.shell.media_focus
@@ -375,8 +374,12 @@ mod tests {
     #[test]
     fn voice_consent_keyboard_and_stop() {
         let mut scene = call(320, 300);
+        // The line leads to the call's view, over which the drawer it is in
+        // stays until it is put away, as on the web.
         scene.activate(Menu);
         enter(&mut scene, Control::Call(Call::Status));
+        assert!(scene.stage_panel() && scene.shell.drawer);
+        scene.event(Event::Key(Key::Escape), 0);
         enter(&mut scene, Share);
         assert!(scene.shell.share_warning);
         assert_eq!(scene.voice.as_ref().unwrap().share_kind(), "Cały pulpit");
@@ -416,8 +419,12 @@ mod tests {
         }
         assert!(scene.voice.as_ref().unwrap().source().is_none());
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());
+        // The line leads to the call's view, over which the drawer it is in
+        // stays until it is put away, as on the web.
         scene.activate(Menu);
         enter(&mut scene, Control::Call(Call::Status));
+        assert!(scene.stage_panel() && scene.shell.drawer);
+        scene.event(Event::Key(Key::Escape), 0);
         enter(&mut scene, Share);
         assert!(!scene.voice.as_ref().unwrap().sharing_audio());
         scene.event(Event::Key(Key::Escape), 0);
@@ -428,7 +435,7 @@ mod tests {
         assert!(scene.voice.as_ref().unwrap().preview_only());
         scene.event(Event::Key(Key::Escape), 0);
         assert!(scene.voice.as_ref().unwrap().source().is_none());
-        enter(&mut scene, Control::Call(Call::Status));
+        scene.media_action(Media);
         enter(&mut scene, Camera);
         scene.voice.as_mut().unwrap().preview = Some(fixture_picture(64, 36, |_| {}));
         enter(&mut scene, PublishCamera);

@@ -1,8 +1,7 @@
 use super::tiles::StageLayout;
 use super::*;
 use stellarr_client::voice::Controller;
-use stellarr_ui::icons::draw as icon;
-use stellarr_ui::text::{Face, centred, centred_in};
+use stellarr_ui::text::Face;
 
 pub(super) type Button = (Control, Rect, &'static str);
 
@@ -52,31 +51,17 @@ impl ChatScene {
                 self.place_activity();
             }
         }
-        let obscured = hidden || !self.stage_panel();
+        let obscured = hidden || !self.stage_shown();
         if let Some(v) = &mut self.voice {
             v.stage_hidden(obscured)
         }
     }
-    /// The window goes full screen for the stage, or for a screen on it.
-    pub fn stage_fullscreen(&self) -> bool {
-        self.shell.media_open && (self.shell.stage_full || self.screen_full())
-    }
+    /// The stage is on screen with nothing asked over it.
     pub(crate) fn stage_panel(&self) -> bool {
-        self.shell.media_open && !self.shell.share_warning
+        self.stage_shown() && !self.shell.share_warning
     }
-    pub(super) fn stage_rect(&self) -> Rect {
-        let g = &self.geometry;
-        let pad = if self.shell.stage_full {
-            0
-        } else if g.w < 580 || g.h < 420 {
-            6
-        } else {
-            24
-        };
-        Rect::new(pad, pad, g.w - 2 * pad as u32, g.h - 2 * pad as u32)
-    }
-    /// The tiles' part of the stage: under the title, over the hint and the
-    /// bar. A screen in full screen has the whole window.
+    /// The tiles' part of the stage: over the hint and the bar. A screen in
+    /// full screen has the whole window.
     pub(super) fn stage_area(&self, v: &Controller) -> Rect {
         if self.screen_full() {
             return Rect::new(0, 0, self.geometry.w, self.geometry.h);
@@ -90,9 +75,9 @@ impl ChatScene {
             + if r.width > 540 { 28 } else { 26 };
         Rect::new(
             r.x + 10,
-            r.y + 44,
+            r.y + 10,
             r.width.saturating_sub(20),
-            r.height.saturating_sub(44 + below),
+            r.height.saturating_sub(10 + below),
         )
     }
     pub(super) fn stage_buttons(&self, v: &Controller) -> Vec<Button> {
@@ -122,21 +107,6 @@ impl ChatScene {
             .unwrap_or(r.x + r.width as i32 - 16);
         buttons.extend(self.bar_side(r, layout.activity.is_some(), end));
         buttons.extend(last);
-        // The stage is a panel of its own here, closed from its header; the
-        // web's is the room's view.
-        let mut end = r.x + r.width as i32 - 8;
-        let mut header = |c, title, w: u32| {
-            end -= w as i32;
-            buttons.push((c, Rect::new(end, r.y + 7, w, 30), title));
-            end -= 5;
-        };
-        header(Media, web!("e2ee.safety.close"), 30);
-        if let Some(t) = self.stage_focus(v)
-            && t.user != self.shell.me_id
-            && let Some(i) = v.participants().iter().position(|m| m.user_id == t.user)
-        {
-            header(Level(i), tr!("Głośność", "Volume", "Lautstärke"), 54);
-        }
         buttons
     }
     pub(super) fn paint_stage(&self, s: &mut Surface, v: &Controller) {
@@ -148,9 +118,10 @@ impl ChatScene {
             return;
         }
         let r = self.stage_rect();
-        s.rounded(r, if self.shell.stage_full { 0 } else { 16 }, PANEL);
+        // The room's own ground, as the web's stage has none.
+        s.fill(r, ROOM);
         let hover = self
-            .pointer
+            .stage_pointer()
             .and_then(|(x, y)| {
                 buttons
                     .iter()
@@ -158,36 +129,6 @@ impl ChatScene {
                     .map(|b| b.0)
             })
             .or(self.shell.media_focus);
-        let right = buttons
-            .iter()
-            .filter(|(_, b, _)| b.y == r.y + 7)
-            .map(|(_, b, _)| b.x)
-            .min()
-            .unwrap_or(r.x + r.width as i32);
-        let name = v
-            .current
-            .map_or(web!("dm.toolbar"), |i| v.rooms[i].name.as_str());
-        let title = format!("{}{}", if v.encrypted() { "E2EE · " } else { "" }, name);
-        icon(
-            s,
-            if v.encrypted() { "lock" } else { "signal" },
-            r.x + 14,
-            r.y + 13,
-            18,
-            MINT,
-        );
-        // `.room-header h2`: 16 px at 550.
-        let face = Face::new(16, 550);
-        let title = fit_face(&title, face, (right - r.x - 44).max(0) as u32);
-        crate::view::label_face(
-            s,
-            r.x + 40,
-            r.y + centred_in(16, 16 * 140, 44),
-            right - 4,
-            &title,
-            face,
-            INK,
-        );
         self.paint_tiles(s, v, &layout, &buttons);
         let mut hint = if v.preview_only() {
             tr!(
@@ -219,8 +160,8 @@ impl ChatScene {
                 v.save_notice.to_string()
             }
         };
+        // The tiles, the bar and the activity paint their own controls.
         for (c, b, title) in buttons {
-            // The tiles paint their own controls.
             if super::tiles::on_tiles(c) {
                 continue;
             }
@@ -230,63 +171,6 @@ impl ChatScene {
             }
             if matches!(c, Cinema | FullStage | PopOut | Control::Call(Call::Invite)) {
                 self.paint_side(s, c, b, hot);
-                continue;
-            }
-            // The bar and the activity paint theirs.
-            if bar::bar_control(c) || matches!(c, Act(_)) {
-                continue;
-            }
-            let glyph = match c {
-                Media => "x",
-                MicToggle if v.muted => "micSlash",
-                MicToggle => "mic",
-                SoundToggle if v.deaf => "headphonesSlash",
-                SoundToggle => "headphones",
-                PublishCamera => "broadcast",
-                StopCamera => "cameraSlash",
-                Camera => "camera",
-                Share => "screencast",
-                StopScreen => "screencastOff",
-                Tune(26, _) => "apps",
-                Tune(..) => "board",
-                Hangup => "phoneX",
-                _ => "sliders",
-            };
-            let bg = match c {
-                Hangup | StopScreen | StopCamera => rgb(171, 48, 62),
-                PublishCamera => BRAND,
-                _ if hot => SOFT,
-                _ => ROOM,
-            };
-            s.rounded(b, b.height / 2, bg);
-            if hot {
-                s.border(b, b.height / 2, 1, LILAC)
-            }
-            if let Level(i) = c {
-                let level = v.level(&v.participants()[i].user_id);
-                label(
-                    s,
-                    b.x + 9,
-                    b.y + centred(13, b.height),
-                    b.x + 53,
-                    &format!("{level}%"),
-                    13,
-                    LILAC,
-                );
-            } else {
-                let size = if b.width >= 42 { 20 } else { 16 };
-                icon(
-                    s,
-                    glyph,
-                    b.x + ((b.width - size) / 2) as i32,
-                    b.y + ((b.height - size) / 2) as i32,
-                    size,
-                    if matches!(c, Hangup | StopScreen | StopCamera | PublishCamera) {
-                        WHITE
-                    } else {
-                        INK
-                    },
-                );
             }
         }
         let over = 10
@@ -389,7 +273,7 @@ mod tests {
         }
     }
 
-    /// Layout is `media_buttons`, paint is `paint_media` into a recorder.
+    /// Layout is `media_buttons`, paint is `paint_call_view` into a recorder.
     /// Every camera and the screen receive a synthetic frame first.
     #[test]
     #[ignore = "records stage layout and paint costs"]
@@ -427,7 +311,7 @@ mod tests {
                         let laid = t.elapsed().as_nanos();
                         rec.reset();
                         let t = Instant::now();
-                        scene.paint_media(&mut rec);
+                        scene.paint_call_view(&mut rec);
                         let painted = t.elapsed().as_nanos();
                         if n >= 10 {
                             layout.push(laid);

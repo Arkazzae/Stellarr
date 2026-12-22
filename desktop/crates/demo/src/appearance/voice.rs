@@ -292,11 +292,11 @@ impl ChatScene {
             return;
         }
         let call = self.voice.as_ref().is_some_and(|v| v.connected);
-        let free = !self.shell.media_open && !self.popped() && !self.tools.is_open();
+        let free = !self.stage_shown() && !self.popped() && !self.tools.is_open();
         // The sheet's own reads may still wait to be sent; only signing out
         // leaves nothing to come back to.
         if call && free && !matches!(self.action, Some(Action::Logout)) {
-            self.media_action(Control::Media);
+            self.open_call_view();
         }
     }
     fn voice_pane_event(&mut self, e: &Event, now_ms: u64) -> bool {
@@ -631,7 +631,7 @@ impl ChatScene {
     /// event and tick, so no way out of the pane is missed.
     pub(crate) fn follow_voice_pane(&mut self) {
         let a = &mut self.appearance;
-        let seen = a.open && !self.shell.media_open;
+        let seen = a.open && !self.shell.share_warning;
         let page = Some(a.page).filter(|p| seen && matches!(p, Page::Sounds | Page::Voice));
         let state = &mut a.voice;
         let before = std::mem::replace(&mut state.shown, page);

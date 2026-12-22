@@ -505,21 +505,29 @@ fn every_dock_control_works_from_the_messages_rail() {
     assert!(call(&s).deaf && call(&s).muted);
     press(&mut s, Control::Call(Call::Sound));
     assert!(!call(&s).deaf);
-    // The camera and the screen keep their consent on the call's stage.
+    // The camera and the screen keep their consent on the call's stage,
+    // which is in the server's room.
+    let back = |s: &mut ChatScene| {
+        s.media_action(Control::Media);
+        assert!(!s.shell.media_open && call(s).source().is_none());
+        s.activate(Control::Social);
+        s.take_action();
+        s.social_result(View::List(list()));
+        assert!(s.social.open);
+    };
     press(&mut s, Control::Call(Call::Camera));
-    assert!(s.stage_panel() && call(&s).preview_only());
-    s.event(Event::Key(Key::Escape), 0);
-    assert!(s.social.open && call(&s).source().is_none());
+    assert!(s.stage_panel() && !s.social.open && call(&s).preview_only());
+    s.media_action(Control::StopCamera);
+    back(&mut s);
     press(&mut s, Control::Call(Call::Screen));
-    assert!(s.shell.share_warning && call(&s).source().is_none());
+    assert!(s.shell.share_warning && !s.social.open && call(&s).source().is_none());
     s.event(Event::Key(Key::Escape), 0);
-    s.event(Event::Key(Key::Escape), 0);
-    assert!(s.social.open && !s.shell.media_open);
+    assert!(s.stage_panel());
+    back(&mut s);
     // The line leads back to the call.
     press(&mut s, Control::Call(Call::Status));
-    assert!(s.stage_panel());
-    s.event(Event::Key(Key::Escape), 0);
-    assert!(s.social.open && !s.stage_panel());
+    assert!(s.stage_panel() && !s.social.open);
+    back(&mut s);
     // The caret's panel opens over the rail, its rows answer, and it
     // closes as it opened.
     let caret = s

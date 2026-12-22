@@ -816,8 +816,8 @@ fn gate_and_suppression_are_per_person_and_reach_the_call() {
     // Turning the gate off again leaves her with no preference at all.
     assert!(ui.set_gate("Mira Lis", false));
     assert!(!rx.borrow().clone().unwrap().people.contains_key("Mira Lis"));
-    // The level's cycle keeps the switches.
-    ui.cycle_level(1);
+    // A new level keeps the switches.
+    ui.set_level("Emil", 125);
     assert_eq!(ui.level("Emil"), 125);
     assert!(ui.suppressed("Emil"));
 }

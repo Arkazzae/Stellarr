@@ -103,12 +103,12 @@ impl ChatScene {
     }
     /// The room shows this channel itself, not a thread of it nor the call.
     pub(crate) fn channel_shown(&self, i: usize) -> bool {
-        i == self.active && !self.in_thread() && !self.shell.media_open
+        i == self.active && !self.in_thread() && !self.room_in_call()
     }
     /// The room shows the call in this channel. Being in the call lights
     /// nothing by itself.
     pub(crate) fn call_shown(&self, i: usize) -> bool {
-        self.shell.media_open && self.voice.as_ref().is_some_and(|v| v.current == Some(i))
+        self.stage_shown() && self.voice.as_ref().is_some_and(|v| v.current == Some(i))
     }
     pub(super) fn rail_cog(&mut self, c: Control) {
         let row = match c {

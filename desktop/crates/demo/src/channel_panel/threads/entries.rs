@@ -46,7 +46,7 @@ impl Reader {
 impl ChatScene {
     /// The open thread, while it is the open channel's and on screen.
     fn shown_thread(&self) -> Option<&Reader> {
-        if !self.panel.open {
+        if !self.panel.open || self.room_in_call() {
             return None;
         }
         self.panel

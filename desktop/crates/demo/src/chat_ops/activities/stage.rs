@@ -117,14 +117,6 @@ impl ChatScene {
         self.sync_stage_tiles();
     }
 
-    /// The call's view, as the web's `returnToChannel`: the stage opens on
-    /// the call, whatever of the call's panels was open over it.
-    pub(super) fn open_call_view(&mut self) {
-        if !self.shell.media_open {
-            self.media_action(Control::Media);
-        }
-    }
-
     /// The activity is on the stage now, in its part of it.
     pub(super) fn on_stage(&self) -> bool {
         self.activity.staged && self.activity_mode() == Some(Mode::Stage)
@@ -267,7 +259,7 @@ impl ChatScene {
     /// way back to it.
     pub(crate) fn activity_away(&self) -> Option<&str> {
         let s = self.activity.session.as_ref()?;
-        (self.activity.staged && !self.stage_panel()).then_some(s.handle.title.as_str())
+        (self.activity.staged && !self.stage_shown()).then_some(s.handle.title.as_str())
     }
 
     /// What of the activity is under the pointer among its own controls,
@@ -275,7 +267,7 @@ impl ChatScene {
     fn stage_hover(&self, parts: &Parts) -> Option<Target> {
         let covered = self.shell.pop.menu.is_some() && self.pop_covers_pointer();
         self.pointer
-            .filter(|_| !covered)
+            .filter(|_| !covered && !self.call_covered())
             .and_then(|xy| self.session_hit(parts, xy))
     }
 

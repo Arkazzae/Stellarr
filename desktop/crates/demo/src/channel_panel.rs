@@ -330,6 +330,7 @@ impl ChatScene {
         if self.no_text() || self.live.is_none() {
             return;
         }
+        self.leave_call_view();
         if self.panel.reading() {
             self.close_channel_panel()
         }
@@ -392,6 +393,7 @@ impl ChatScene {
             return;
         }
         self.panel.error = None;
+        self.leave_call_view();
         if channel != self.active {
             self.focus.focused = Some(Control::Channel(channel));
             self.activate(Control::Channel(channel));

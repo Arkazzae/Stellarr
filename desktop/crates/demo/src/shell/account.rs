@@ -469,7 +469,7 @@ impl ChatScene {
             && !self.appearance.open
             && !self.tools.is_open()
             && !self.sheet.open
-            && !self.stage_panel()
+            && !self.stage_fullscreen()
     }
     /// The row pressed: opens the panel over itself, or closes it.
     pub(crate) fn toggle_account(&mut self) {

@@ -39,6 +39,10 @@ pub(crate) enum Call {
 const HANG: Color = rgb(171, 48, 62);
 const WARN: Color = rgb(232, 179, 76);
 const DANGER_SOFT: Color = Color::rgba(255, 131, 136, 40);
+/// The dock while the call's view is up, which has its controls: the status
+/// line alone.
+const LINE_ONLY: u32 = 52;
+const LINE_ONLY_COARSE: u32 = 64;
 const DOCK: u32 = 96;
 const DOCK_COARSE: u32 = 176;
 
@@ -168,10 +172,14 @@ impl ChatScene {
             0
         } else if self.live_call().is_none() {
             self.problem_height_at(dm)
-        } else if self.shell.coarse {
-            DOCK_COARSE + self.problem_height_at(dm)
         } else {
-            DOCK + self.problem_height_at(dm)
+            let call = match (self.stage_shown(), self.shell.coarse) {
+                (true, false) => LINE_ONLY,
+                (true, true) => LINE_ONLY_COARSE,
+                (false, false) => DOCK,
+                (false, true) => DOCK_COARSE,
+            };
+            call + self.problem_height_at(dm)
         }
     }
     /// The problem notice in the dock, laid out at its top in the rail's width.
@@ -249,6 +257,9 @@ impl ChatScene {
             Call::Hang,
             Rect::new(end - side, d.y + 10, side as u32, side as u32),
         ));
+        if self.stage_shown() {
+            return (list, pills);
+        }
         let y = d.y + 20 + side;
         for (row, group) in self.dock_groups(v).into_iter().enumerate() {
             let n = group.len() as i32;
@@ -329,11 +340,7 @@ impl ChatScene {
             | Call::Fix(_)
             | Call::Invite => {}
             Call::Hang => self.leave_voice(),
-            Call::Status if v.connected => {
-                if !self.shell.media_open {
-                    self.media_action(Media)
-                }
-            }
+            Call::Status if v.connected => self.open_call_view(),
             Call::Status => {}
             _ if !v.connected => {}
             Call::Mic => v.mute(),
@@ -350,9 +357,11 @@ impl ChatScene {
                 });
             }
             Call::Camera | Call::Screen => {
-                if !self.shell.media_open {
-                    self.media_action(Media);
-                }
+                // The preview and the question are on the stage, so no
+                // drawer stays over it.
+                self.close_drawers();
+                self.dm_close_drawer();
+                self.open_call_view();
                 self.media_action(if c == Call::Camera { Camera } else { Share });
             }
             Call::Board => {
@@ -365,7 +374,7 @@ impl ChatScene {
     /// and width, and its bottom over the dock's top edge, as on the web.
     pub(crate) fn board_anchor(&self) -> Option<(i32, u32, i32)> {
         let d = self.dock_rect();
-        (self.shell.pop.board && !self.shell.media_open && d.height > 0)
+        (self.shell.pop.board && !self.stage_shown() && d.height > 0)
             .then(|| (d.x, d.width, d.y + 6))
     }
     /// Advances the call's clock; true when its second turned over.
@@ -478,7 +487,7 @@ impl ChatScene {
         // The call's activity running on out of view makes the line a way
         // back to it, as your screen does.
         let away = self.activity_away();
-        let live = v.sharing() || away.is_some();
+        let live = !self.stage_shown() && v.sharing() || away.is_some();
         if live || self.shell_hover() == Some(control) {
             s.rounded(r, 10, if live { OVER } else { ROOM });
         }

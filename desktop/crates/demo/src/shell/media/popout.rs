@@ -147,12 +147,12 @@ impl ChatScene {
     }
     /// The stage shows, in this window or in its own.
     pub(crate) fn stage_anywhere(&self) -> bool {
-        self.stage_panel()
+        self.stage_shown()
             || self
                 .shell
                 .popout
                 .as_ref()
-                .is_some_and(|p| !p.active && p.media_open && !p.share_warning)
+                .is_some_and(|p| !p.active && p.media_open)
     }
     /// Runs `f` with the stage's window in use. None without one.
     pub fn with_popout<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
@@ -268,6 +268,7 @@ impl ChatScene {
         }
         self.drop_tile_menu();
         self.sync_stage_tiles();
+        self.settle_call_view();
         // An activity that took the stage back shows in its slot at once.
         self.place_activity();
     }
@@ -318,14 +319,14 @@ impl ChatScene {
             c.sync_stage_tiles();
         });
     }
-    /// An input in the stage's window: its member menu, the stage, then the
-    /// call's controls, as the main window's reach them.
+    /// An input in the stage's window: its member menu, the call's keys and
+    /// its question, then the stage, as the main window's reach them.
     pub fn popout_event(&mut self, event: Event, now: u64) -> bool {
         self.with_popout(|c| {
             c.pointer_event(&event)
                 || c.menu_event(&event)
-                || c.stage_event(&event, now)
                 || c.voice_event(&event)
+                || c.call_view_event(&event, now)
         })
         .unwrap_or(false)
     }
@@ -333,13 +334,14 @@ impl ChatScene {
         self.with_popout(|c| {
             s.with_palette(c.appearance.colors, |s| {
                 s.clear(CANVAS);
-                c.paint_media(s);
+                c.paint_call_view(s);
+                c.paint_share_question(s);
                 c.paint_menu(s);
             })
         });
     }
     pub fn popout_cursor(&mut self) -> Cursor {
-        self.with_popout(|c| c.voice_overlay_hit().is_some())
+        self.with_popout(|c| c.call_hit().is_some())
             .map_or(Cursor::Default, |hot| {
                 if hot {
                     Cursor::Pointer
@@ -567,8 +569,9 @@ mod tests {
     use super::*;
     use stellarr_client::voice::{Update, fixture};
 
+    /// In a room wide enough for the bar's right end.
     fn call(people: usize) -> ChatScene {
-        let mut scene = ChatScene::new(1280, 800, 12);
+        let mut scene = ChatScene::new(1600, 900, 12);
         scene.voice = Some(fixture());
         scene.activate(Voice(0));
         scene.voice_update(Update::Connected(1));
@@ -610,7 +613,7 @@ mod tests {
                 c.stage_rect()
             })
             .unwrap();
-        assert_eq!(inside, Rect::new(24, 24, w - 48, h - 48));
+        assert_eq!(inside, Rect::new(0, 0, w, h));
         // Each window has its own pointer.
         assert!(scene.popout_event(Event::Move(400, 300), 0));
         assert_eq!(scene.pointer, None);
@@ -658,12 +661,7 @@ mod tests {
         scene.voice_update(Update::Failed(1, "lost"));
         assert!(!scene.windows().popout && !scene.stage_panel());
         // A direct call has no window of its own, as on the web.
-        let mut dm = ChatScene::new(1280, 800, 12);
-        let mut v = fixture();
-        v.call("dm", "Mira", "mira", false);
-        dm.voice = Some(v);
-        dm.voice_update(Update::Connected(1));
-        dm.media_action(Media);
+        let dm = crate::social::in_call(1600, 900);
         assert!(dm.stage_panel() && has(&dm, PopOut).is_none());
     }
 
@@ -682,7 +680,8 @@ mod tests {
         one_stage(&mut scene);
         assert!(scene.windows().raise);
         assert!(scene.with_popout(|c| c.shell.share_warning).unwrap());
-        assert!(!scene.stage_anywhere());
+        // The stage shows on under the question.
+        assert!(scene.stage_anywhere());
         // Closing that window lets the question go; the stage comes back.
         scene.popout_closed();
         assert!(!scene.shell.share_warning && scene.stage_panel());
@@ -729,7 +728,7 @@ mod tests {
         // once its own view is back.
         let rail = scene.geometry.rail;
         scene.with_popout(|c| c.relayout());
-        assert_eq!(scene.geometry.w, 1280);
+        assert_eq!(scene.geometry.w, 1600);
         assert_eq!(scene.geometry.rail.width, rail.width);
     }
 
@@ -816,7 +815,7 @@ mod tests {
         let screen = v.tiles().iter().position(|t| t.screen).unwrap();
         scene.media_action(Tile(screen));
         feed(&mut scene);
-        let mut main = Surface::new(1280, 800);
+        let mut main = Surface::new(1600, 900);
         scene.draw(&mut main);
         save("stage-main", &main);
         scene.media_action(PopOut);
@@ -826,7 +825,7 @@ mod tests {
         let mut popout = Surface::new(w, h);
         scene.draw_popout(&mut popout);
         save("popout", &popout);
-        let mut main = Surface::new(1280, 800);
+        let mut main = Surface::new(1600, 900);
         scene.draw(&mut main);
         save("popout-main", &main);
         scene.with_popout(|c| c.media_action(Pip));

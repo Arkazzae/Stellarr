@@ -134,7 +134,7 @@ impl ChatScene {
     /// A right click on a message of the open thread opens its menu at the
     /// pointer; the author's face and name do not.
     pub(crate) fn raise_thread_menu(&mut self, x: i32, y: i32) -> bool {
-        if !self.panel.open {
+        if !self.panel.open || self.room_in_call() {
             return false;
         }
         let b = self.thread_body();

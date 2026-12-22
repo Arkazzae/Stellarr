@@ -584,7 +584,7 @@ impl ChatScene {
             || self.shell.drawer
             || self.overlay()
             || self.shell.card.is_some()
-            || self.shell.media_open
+            || self.room_in_call()
             || self.suggesting()
         {
             return false;

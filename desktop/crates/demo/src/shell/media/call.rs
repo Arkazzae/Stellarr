@@ -151,7 +151,7 @@ impl ChatScene {
         let v = self.voice.as_ref()?;
         let st = &self.shell.stage;
         let since = st.since?;
-        (self.stage_panel() && v.direct().is_some() && self.peer_joined(v))
+        (self.stage_shown() && v.direct().is_some() && self.peer_joined(v))
             .then(|| st.now.saturating_sub(since) / 1000)
     }
 

@@ -63,8 +63,9 @@ impl ChatScene {
         order
     }
 
-    /// Tab and Shift+Tab while the stage is open: on round, wrapping at the
-    /// ends, scrolling a tile into view when the keyboard reaches it.
+    /// Tab and Shift+Tab on the stage, scrolling a tile into view when the
+    /// keyboard reaches it. Past its ends the rest of the window goes on; a
+    /// stage that is all there is goes round.
     pub(super) fn stage_tab(&mut self, reverse: bool) -> bool {
         let Some(v) = self.voice.as_ref() else {
             return false;
@@ -78,6 +79,11 @@ impl ChatScene {
         let at = order
             .iter()
             .position(|&c| Some(c) == self.shell.media_focus);
+        let last = if reverse { 0 } else { n - 1 };
+        if at == Some(last) && self.tab_out(reverse) {
+            self.follow_keyboard();
+            return true;
+        }
         let next = match (at, reverse) {
             (None, false) => 0,
             (None, true) => n - 1,
@@ -237,7 +243,7 @@ impl ChatScene {
             .voice
             .as_ref()
             .is_some_and(|v| v.tiles().iter().any(|t| !t.screen && t.user == menu.id));
-        if !seated || !self.stage_panel() {
+        if !seated || !self.stage_shown() {
             self.shell.menu = None;
         }
     }
@@ -436,7 +442,7 @@ mod tests {
         scene.stage_layout(v, scene.stage_area(v))
     }
     fn tab_to(scene: &mut ChatScene, c: Control, reverse: bool) {
-        for _ in 0..64 {
+        for _ in 0..200 {
             if scene.shell.media_focus == Some(c) {
                 return;
             }

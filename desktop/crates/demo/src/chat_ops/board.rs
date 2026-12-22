@@ -48,9 +48,10 @@ impl ChatScene {
         let Some(v) = self.voice.as_mut() else { return };
         v.stop_talking();
         v.monitor(false);
-        self.shell.media_open = false;
-        if keys {
-            self.tools.bindings(v.keys.clone())
+        let keys = keys.then(|| v.keys.clone());
+        self.leave_call_view();
+        if let Some(keys) = keys {
+            self.tools.bindings(keys)
         } else {
             self.tools.show(
                 tr!("Tablica dźwięków", "Soundboard", "Soundboard"),

@@ -521,7 +521,6 @@ macro_rules! web {
     ("dm.messages") => { tr!("Wiadomości", "Messages", "Nachrichten") };
     ("dm.newConversation") => { tr!("Nowa rozmowa", "New conversation", "Neue Unterhaltung") };
     ("dm.showConversations") => { tr!("Pokaż rozmowy", "Show conversations", "Gespräche anzeigen") };
-    ("dm.toolbar") => { tr!("Rozmowa", "Conversation", "Gespräch") };
     ("dm.you") => { tr!("Ty", "You", "Sie") };
     ("drop.limits") => { tr!("Obrazy do 10 MB, audio do 25 MB, wideo do 100 MB", "Images up to 10 MB, audio up to 25 MB, video up to 100 MB", "Bilder bis zu 10 MB, Audio bis 25 MB, Video bis 100 MB") };
     ("e2ee.card.body") => { tr!("Po potwierdzeniu nowe wiadomości i pliki odczytacie tylko Wy. Wcześniejsze wiadomości zostaną, jakie są.", "Once you confirm, only the two of you can read new messages and files. Earlier messages stay as they are.", "Sobald Sie zustimmen, können nur Sie beide neue Nachrichten und Dateien lesen. Frühere Nachrichten bleiben unverändert.") };

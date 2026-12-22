@@ -28,6 +28,52 @@ pub(super) fn field_order(buttons: &[&Button], composing: bool) -> Vec<usize> {
     order
 }
 
+impl ChatScene {
+    /// Tab's stops on this side in their order, and where the keyboard is
+    /// among them.
+    pub(super) fn dm_ring(
+        &self,
+        controls: &[(Button, Rect, &'static str)],
+    ) -> (Vec<Button>, Option<usize>) {
+        // The dock's open panel takes presses on its background, which is no
+        // stop for the keyboard.
+        let pop = Button::Footer(Control::Call(crate::shell::Call::Pop));
+        let stops: Vec<_> = controls
+            .iter()
+            .map(|(b, ..)| b)
+            .filter(|b| **b != pop)
+            .collect();
+        let ring: Vec<_> = field_order(&stops, self.dm_composing())
+            .into_iter()
+            .map(|i| stops[i].clone())
+            .collect();
+        // Beside a call the field holds the keyboard by itself.
+        let field = self.chat_open() && self.field_has_keys();
+        let held = field.then_some(&Button::Input);
+        let from = self.social.home.focus.as_ref().or(held);
+        let at = ring.iter().position(|b| Some(b) == from);
+        (ring, at)
+    }
+    pub(super) fn dm_tab_to(&mut self, b: Button) {
+        self.social.home.find = b == Button::Find;
+        self.give_field_keys(b == Button::Input);
+        self.social.home.focus = Some(b);
+    }
+    /// The next Tab would go round to the first stop.
+    pub(crate) fn dm_ring_ends(&self, reverse: bool) -> bool {
+        let (ring, at) = self.dm_ring(&self.social_buttons());
+        at.is_none_or(|i| if reverse { i == 0 } else { i + 1 == ring.len() })
+    }
+    /// Tab comes in at the first stop, or Shift+Tab at the last.
+    pub(crate) fn dm_tab_in(&mut self, reverse: bool) {
+        let (ring, _) = self.dm_ring(&self.social_buttons());
+        let stop = if reverse { ring.last() } else { ring.first() };
+        if let Some(b) = stop.cloned() {
+            self.dm_tab_to(b)
+        }
+    }
+}
+
 impl Panel {
     /// Adds a file to the open conversation's message, unless it is there
     /// already or the message is full.

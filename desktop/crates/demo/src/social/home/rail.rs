@@ -78,7 +78,7 @@ impl ChatScene {
     /// The dock's open panel: its rows, then its background, which takes any
     /// other press inside it.
     pub(in crate::social) fn dm_pop_controls(&self) -> Controls {
-        if self.shell.media_open {
+        if self.stage_shown() {
             return vec![];
         }
         self.pop_buttons()

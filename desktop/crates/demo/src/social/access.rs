@@ -56,7 +56,8 @@ impl ChatScene {
             && !p.extra.open()
             && self.shell.card.is_none()
             && !self.gallery_open()
-            && !self.shell.media_open
+            && !self.shell.share_warning
+            && !self.stage_fullscreen()
             && !matches!(
                 self.activity_layer(),
                 ActivityLayer::Alone | ActivityLayer::Room

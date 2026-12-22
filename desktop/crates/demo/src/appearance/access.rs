@@ -365,41 +365,30 @@ mod tests {
     fn the_call_panels_drawn_over_the_sheet_have_the_tree_until_they_close() {
         let mut c = sheet(Page::Privacy, &[]);
         c.voice = Some(stellarr_client::voice::fixture());
+        c.voice.as_mut().unwrap().select(Some(0));
+        c.voice_update(stellarr_client::voice::Update::Connected(1));
         let dialog = |c: &ChatScene| {
             tree(c).items.iter().any(|i| {
                 i.node.role() == Role::Dialog
                     && i.node.label() == Some(web!("settings.userSettings"))
             })
         };
-        let close = |c: &mut ChatScene| {
-            for _ in 0..3 {
-                if !c.shell.media_open {
-                    break;
-                }
-                c.event(Event::Key(Key::Escape), 0);
-            }
-        };
         assert!(dialog(&c));
         // A voice shortcut opens the stage while the sheet is open. The stage
-        // is drawn alone and takes the keys, so the reader gets the stage.
-        c.shell.media_open = true;
+        // is in the room under the sheet, which keeps the reader and the keys.
+        c.open_call_view();
         assert!(c.stage_panel());
-        assert!(!dialog(&c));
-        assert!(tree(&c).items.iter().all(|i| i.node.role() != Role::Switch));
-        let before = c.appearance.focus;
-        c.event(Event::Tab { reverse: false }, 0);
-        assert_eq!(c.appearance.focus, before);
-        // Closing the stage brings the sheet back as it was.
-        close(&mut c);
-        assert!(!c.shell.media_open && c.appearance.open);
         assert!(dialog(&c));
-        // The call's question over the stage covers it the same way.
-        c.shell.media_open = true;
+        c.appearance.focus = None;
+        c.event(Event::Tab { reverse: false }, 0);
+        assert!(c.appearance.focus.is_some() && c.shell.media_focus.is_none());
+        // The call's question lies over the whole window, the sheet included.
         c.shell.share_warning = true;
         assert!(!c.stage_panel());
         assert!(!dialog(&c));
-        close(&mut c);
-        assert!(!c.shell.media_open && c.appearance.open);
+        assert!(tree(&c).items.iter().all(|i| i.node.role() != Role::Switch));
+        c.event(Event::Key(Key::Escape), 0);
+        assert!(!c.shell.share_warning && c.appearance.open);
         assert!(dialog(&c));
     }
 

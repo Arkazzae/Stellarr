@@ -4,7 +4,7 @@ use crate::social::tests::{page, person, state};
 use stellarr_client::voice::{Update, fixture};
 
 /// The conversation with Maja, open, with its call on the stage.
-fn call(w: u32, h: u32) -> ChatScene {
+pub(crate) fn call(w: u32, h: u32) -> ChatScene {
     let mut scene = dm_plain(w, h);
     ring(&mut scene);
     scene
@@ -31,13 +31,9 @@ fn arrival(id: &str) -> Message {
         attachments: vec![],
     }
 }
-/// Input as the conversation gets it beside the stage.
+/// Input as the window gets it, with the call on the stage.
 fn send(scene: &mut ChatScene, e: Event) {
-    if matches!(e, Event::Down) {
-        scene.leave_field();
-    }
-    scene.social_event(e);
-    scene.settle_side();
+    scene.event(e, 0);
 }
 fn press(scene: &mut ChatScene, b: Button) {
     let r = at(scene, &b).unwrap();
@@ -123,6 +119,25 @@ fn the_chat_takes_a_column_from_1024_and_a_drawer_below() {
     }
 }
 
+/// The stage goes by the room it has left, so beside the open chat it is
+/// the one a window that much narrower has.
+#[test]
+fn the_call_beside_its_chat_is_laid_out_as_in_a_narrower_room() {
+    let stage = |scene: &ChatScene| {
+        let all = scene.media_buttons().into_iter();
+        (
+            scene.dm_call_room(),
+            all.map(|b| (b.0, b.1)).collect::<Vec<_>>(),
+        )
+    };
+    let mut scene = call(1500, 800);
+    let before = stage(&scene);
+    press(&mut scene, Button::Chat);
+    let beside = stage(&scene);
+    assert_ne!(beside, before);
+    assert_eq!(beside, stage(&call(1500 - CHAT as u32, 800)));
+}
+
 #[test]
 fn chat_and_profile_share_the_side_and_end_with_the_call() {
     let mut scene = call(1280, 800);
@@ -176,7 +191,7 @@ fn a_drawer_shuts_with_the_rail_the_scrim_and_escape() {
     // Escape leaves a column where it is.
     let mut scene = call(1280, 800);
     press(&mut scene, Button::Chat);
-    send(&mut scene, Event::Key(Key::Escape));
+    scene.social_event(Event::Key(Key::Escape));
     assert!(scene.chat_open());
 }
 

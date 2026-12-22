@@ -381,7 +381,7 @@ impl ChatScene {
             && (self.social.open
                 || self.tools.is_open()
                 || self.appearance.open
-                || self.stage_panel())
+                || self.room_in_call())
         {
             self.gifs.close();
             self.notice("");
@@ -395,7 +395,7 @@ impl ChatScene {
             || self.overlay()
             || self.appearance.open
             || self.gallery_open()
-            || self.stage_panel()
+            || self.room_in_call()
             || self.no_text()
         {
             if self.gifs.open() || self.gifs.pending.is_some() || !self.gifs.visible.is_empty() {

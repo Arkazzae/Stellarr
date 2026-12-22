@@ -398,11 +398,6 @@ impl ChatScene {
             return;
         }
         self.focus.focused = None;
-        // The A/V panel's pages are drawn over everything; the picker takes
-        // their place. The call's stage stays under it, as on the web.
-        if !self.stage_panel() {
-            self.shell.media_open = false;
-        }
         self.action = Some(Action::Chat(
             self.active,
             Op::Activity(Request::List(place.clone())),
@@ -556,7 +551,7 @@ impl ChatScene {
             self.sync_stage_activity();
             self.open_call_view();
         } else {
-            self.shell.media_open = false;
+            self.leave_call_view();
         }
         self.sync_body();
     }
@@ -770,20 +765,22 @@ impl ChatScene {
         self.activity.picker.is_some() && !self.social.open && !self.gallery_open()
     }
     /// A surface the app draws over the activity takes the input first.
-    /// Over the call's stage only the member menu is drawn.
+    /// The call's stage keeps its own account of that.
     pub(super) fn activity_covered(&self, mode: Mode) -> bool {
         if mode == Mode::Stage {
-            return self.shell.menu.is_some();
+            return self.call_covered();
         }
         mode != Mode::Full
             && (self.tools.is_open()
                 || self.appearance.open
                 || self.sheet.open
                 || self.shell.menu.is_some()
-                || self.shell.media_open
+                || self.stage_shown()
                 || (self.panel.open && !self.panel.docked(self.geometry.w))
                 || (mode == Mode::Room
-                    && (self.shell.drawer || self.overlay() || self.drawn_over_room())))
+                    && (self.shell.drawer
+                        || self.overlay()
+                        || self.drawn_over(self.room_column()))))
     }
     /// The composer's surfaces and a person's card count only where they are
     /// drawn over the activity. The emoji and GIF pickers, the suggestions,
@@ -792,8 +789,8 @@ impl ChatScene {
     /// so they cover a room activity where they reach into its column, and
     /// never a window. The formatting bar sits inside the composer, which a
     /// room activity is painted over, so it covers neither.
-    fn drawn_over_room(&self) -> bool {
-        let over = |r: Rect| r.intersection(self.room_column()).is_some();
+    pub(crate) fn drawn_over(&self, room: Rect) -> bool {
+        let over = |r: Rect| r.intersection(room).is_some();
         (self.emoji.is_open() && over(self.picker_area()))
             || self.gif_panel().is_some_and(over)
             || (self.suggesting() && over(self.suggestion_rect().0))
@@ -960,7 +957,7 @@ impl ChatScene {
         if s.mode == Mode::Full {
             return Some(Mode::Full);
         }
-        if self.stage_panel() {
+        if self.stage_shown() {
             return None;
         }
         Some(match s.mode {

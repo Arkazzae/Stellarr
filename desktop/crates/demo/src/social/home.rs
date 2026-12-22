@@ -499,9 +499,7 @@ impl ChatScene {
         let floating = self.floating();
         let h = self.geometry.h.saturating_sub(self.voice_inset()) as i32;
         let most = self.rail_max_scroll();
-        let composing = self.dm_composing();
         let keys = self.field_has_keys();
-        let beside = self.chat_open();
         if matches!(event, Event::Key(Key::Escape))
             && self.call_side().is_some()
             && self.overlay_open()
@@ -527,33 +525,16 @@ impl ChatScene {
                 return None;
             }
             Event::Tab { reverse } if !controls.is_empty() => {
-                // The dock's open panel takes presses on its background,
-                // which is no stop for the keyboard.
-                let pop = Button::Footer(Control::Call(crate::shell::Call::Pop));
-                let stops: Vec<_> = controls.iter().filter(|(b, ..)| *b != pop).collect();
-                let buttons: Vec<_> = stops.iter().map(|(b, ..)| b).collect();
-                let stops: Vec<_> = super::keys::field_order(&buttons, composing)
-                    .into_iter()
-                    .map(|i| stops[i])
-                    .collect();
-                // Beside a call the field holds the keyboard by itself.
-                let held = (beside && keys).then_some(&Button::Input);
-                let from = p.home.focus.as_ref().or(held);
-                let i = stops.iter().position(|(b, ..)| Some(b) == from);
-                let n = stops.len();
-                if n == 0 {
-                    return None;
+                let (ring, at) = self.dm_ring(controls);
+                let n = ring.len();
+                if n > 0 {
+                    let next = if reverse {
+                        (at.unwrap_or(0) + n - 1) % n
+                    } else {
+                        at.map_or(0, |i| (i + 1) % n)
+                    };
+                    self.dm_tab_to(ring[next].clone());
                 }
-                let next = if reverse {
-                    (i.unwrap_or(0) + n - 1) % n
-                } else {
-                    i.map_or(0, |i| (i + 1) % n)
-                };
-                let b = stops[next].0.clone();
-                p.home.find = b == Button::Find;
-                let field = b == Button::Input;
-                p.home.focus = Some(b);
-                self.give_field_keys(field);
                 return None;
             }
             Event::Key(Key::Escape)
@@ -704,7 +685,7 @@ impl ChatScene {
     }
     /// Leaves for the server side, the open conversation's draft kept for
     /// it. False while a security step holds the panel.
-    pub(super) fn leave_direct(&mut self) -> bool {
+    pub(crate) fn leave_direct(&mut self) -> bool {
         let p = &mut self.social;
         if p.security.is_some() {
             return false;

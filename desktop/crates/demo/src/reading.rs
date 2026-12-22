@@ -246,6 +246,7 @@ impl ChatScene {
             || self.social.open
             || self.gallery_open()
             || self.room_covered()
+            || self.room_in_call()
             || self.at_bottom()
         {
             return None;

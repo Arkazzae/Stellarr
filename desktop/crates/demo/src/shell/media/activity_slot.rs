@@ -184,7 +184,7 @@ impl ChatScene {
             height: at.height,
             scale: if st.scale > 0. { st.scale } else { 1. },
             hidden: r.is_none() || st.window_hidden,
-            full: self.shell.media_open && self.shell.stage_full,
+            full: self.stage_shown() && self.shell.stage_full,
             cinema: a.cinema,
         })
     }
@@ -233,7 +233,7 @@ impl ChatScene {
     fn activity_has_controls(&self, v: &stellarr_client::voice::Controller) -> bool {
         self.shell.stage.activity.is_some()
             && self.activity_staged()
-            && self.stage_panel()
+            && self.stage_shown()
             && !self.screen_full()
             && self.stage_focus(v).is_none()
     }
@@ -270,7 +270,7 @@ impl ChatScene {
     /// The slot while the activity shows on the stage.
     pub(crate) fn activity_rect(&self) -> Option<Rect> {
         let v = self.voice.as_ref()?;
-        if !self.stage_panel() {
+        if !self.stage_shown() {
             return None;
         }
         self.stage_layout(v, self.stage_area(v)).activity

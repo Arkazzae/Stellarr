@@ -90,7 +90,7 @@ impl ChatScene {
         p.current().is_some_and(|c| encrypted(c) && !p.callable(c))
     }
     /// The call of the open conversation is the one this device is in.
-    pub(super) fn in_this_call(&self) -> bool {
+    pub(crate) fn in_this_call(&self) -> bool {
         let p = &self.social;
         p.current().is_some_and(|c| {
             self.voice
@@ -165,8 +165,8 @@ impl ChatScene {
             let on = self.voice.as_ref().is_some_and(|v| v.camera());
             if on {
                 self.media_action(Control::StopCamera)
-            } else if !self.shell.media_open {
-                self.media_action(Control::Media)
+            } else {
+                self.open_call_view()
             }
             return;
         }
@@ -194,9 +194,7 @@ impl ChatScene {
             self.social.friends.camera = None;
         } else if v.connected {
             self.social.friends.camera = None;
-            if !self.shell.media_open {
-                self.media_action(Control::Media);
-            }
+            self.open_call_view();
         }
     }
     pub(super) fn draw_room_head(&self, s: &mut Surface) {

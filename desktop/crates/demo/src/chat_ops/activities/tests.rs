@@ -792,11 +792,14 @@ fn surfaces_over_the_activity_take_the_input_first() {
     c.event(Event::Text("2".into()), 0);
     assert!(rx.try_recv().is_err());
     c.appearance.open = false;
-    // So is the A/V panel.
+    // A call's stage takes the room itself.
+    c.voice = Some(stellarr_client::voice::fixture());
     c.shell.media_open = true;
+    assert_eq!(c.activity_mode(), None);
     c.event(Event::Text("2".into()), 0);
     assert!(rx.try_recv().is_err());
     c.shell.media_open = false;
+    c.voice = None;
     c.event(Event::Text("2".into()), 0);
     assert!(matches!(rx.try_recv(), Ok(Input::Quiz(Move::Answer(3, 1)))));
     // The social screen replaces even a full-screen activity, which then
@@ -1579,7 +1582,7 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
         View::Playing(VOICE.into(), handle, state(hosting, board())),
     );
     // The stage's stop names the activity; what it says is read after it,
-    // and nothing of the chat under the stage.
+    // and the rail beside the stage, but nothing of the channel under it.
     let tree = read(&c);
     let slot = tree.items.iter().find(|i| i.node.label() == Some("Orbita"));
     assert_eq!(slot.unwrap().node.role(), Role::Button);
@@ -1588,7 +1591,7 @@ fn screen_readers_read_and_press_a_call_activity_and_its_bar() {
         |c: &ChatScene, words: &str| read(c).items.iter().any(|i| i.node.value() == Some(words));
     assert!(says(&c, "Jak długo światło ze Słońca leci na Ziemię?"));
     assert!(says(&c, "Orbita, wynik 1 z 4"));
-    assert!(!named(&c, "ogólny"));
+    assert!(named(&c, "ogólny"));
     assert!(
         tree.items
             .iter()
@@ -1704,7 +1707,7 @@ fn slot_rect(c: &ChatScene) -> Rect {
 #[test]
 fn a_call_activity_takes_the_stage_with_its_controls_in_the_bar() {
     use window::Target as T;
-    for w in [1280, 1000, 860, 380] {
+    for w in [1600, 1280, 860, 380] {
         let mut c = in_call(w);
         c.voice.as_mut().unwrap().fixture_crowd(3, 0);
         let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
@@ -1734,7 +1737,7 @@ fn a_call_activity_takes_the_stage_with_its_controls_in_the_bar() {
         // host's menu at its right end: on screen, off the slot, clear of
         // the call's controls, in a row of their own at 920 px and below.
         let bar = c.activity_bar().unwrap();
-        assert_eq!(bar.call.is_none(), c.geometry.w - 48 <= 920, "{w}");
+        assert_eq!(bar.call.is_none(), c.stage_rect().width <= 920, "{w}");
         let hang = buttons.iter().find(|b| b.0 == Control::Hangup).unwrap().1;
         let parts = c.session_parts().unwrap();
         let own: Vec<_> = parts
@@ -1919,7 +1922,7 @@ fn the_stage_hands_the_body_its_input_and_takes_the_keyboard_back() {
 
 #[test]
 fn full_screen_and_cinema_give_the_activity_the_stage() {
-    let mut c = in_call(1280);
+    let mut c = in_call(1600);
     c.voice.as_mut().unwrap().fixture_crowd(3, 0);
     let (handle, _rx) = Handle::fixture("room-1", QUIZ, "Orbita");
     deliver(&mut c, View::Playing(VOICE.into(), handle, playing()));
@@ -1950,7 +1953,7 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     assert!(k.cinema && slot_rect(&c).height > before.height);
     assert!(named(&c, "Wyjdź z trybu kinowego (Esc)"));
     assert!(log.has(&format!("resize {}x{} @1", k.width, k.height)));
-    shot(&c, "stage-cinema-1280");
+    shot(&c, "stage-cinema-1600");
     c.event(Event::Key(Key::Escape), 0);
     assert!(!c.activity_slot().unwrap().cinema && c.stage_panel());
     assert_eq!(slot_rect(&c), before);
@@ -1974,7 +1977,7 @@ fn full_screen_and_cinema_give_the_activity_the_stage() {
     let g = (c.geometry.w, c.geometry.h);
     assert!(log.has(&format!("resize {}x{} @1", g.0, g.1)));
     assert!(c.activity.session.as_ref().unwrap().dock);
-    shot(&c, "stage-full-1280");
+    shot(&c, "stage-full-1600");
     // Escape and the dock's way back both return to the stage.
     c.event(Event::Key(Key::Escape), 0);
     assert_eq!(c.activity_mode(), Some(Mode::Stage));

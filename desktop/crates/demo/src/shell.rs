@@ -34,7 +34,6 @@ pub(super) enum Control {
     Admin,
     Welcome(bool),
     Voice(usize),
-    Level(usize),
     Occupant(usize, usize),
     Mute,
     Deafen,
@@ -475,8 +474,10 @@ impl ChatScene {
         }
         self.shell.layout_file = file;
     }
+    /// The list panel stands beside the room or over it; the call's view
+    /// puts it aside.
     fn list_panel_open(&self) -> bool {
-        self.panel.open && !self.panel.reading()
+        self.panel.open && !self.panel.reading() && !self.room_in_call()
     }
     /// Below 1280 px the channel panel lies over the room, in the drawers'
     /// place: opening one of those puts it away.
@@ -562,6 +563,7 @@ impl ChatScene {
         if !self.geometry.viewport.contains(x, y)
             || self.overlay()
             || self.shell.drawer
+            || self.room_in_call()
             || self.format_pop().is_some_and(|r| r.contains(x, y))
         {
             return None;
@@ -722,6 +724,10 @@ impl ChatScene {
     /// The header, the search under it and the bars over the field.
     fn room_top_controls(&self, list: &mut Vec<(Control, Rect)>) {
         self.header_controls(list);
+        // The call's view has the room: no search and no bars.
+        if self.room_in_call() {
+            return;
+        }
         if self.shell.search {
             let end = self.geometry.end();
             list.push((Query, self.geometry.query));
@@ -736,6 +742,9 @@ impl ChatScene {
     /// The jump to the newest message and the field, or what an empty server
     /// has in their place.
     fn room_field_controls(&self, list: &mut Vec<(Control, Rect)>) {
+        if self.room_in_call() {
+            return;
+        }
         let g = &self.geometry;
         let v = g.viewport;
         if let Some(r) = self.latest_place() {
@@ -842,7 +851,7 @@ impl ChatScene {
             self.room_field_controls(&mut list);
         }
         self.channel_menu_controls(|c, r| list.push((c, r)));
-        if !self.shell.media_open {
+        if !self.stage_shown() {
             // The dock's panel lies over everything; its background goes first,
             // as the last control pushed takes the pointer.
             let mut pop = self.pop_buttons();
@@ -1113,22 +1122,16 @@ impl ChatScene {
             // leaves it: the rail holds the call's dock.
             Social => self.open_social(),
             Occupant(..) => {}
-            Level(i) => {
-                if let Some(v) = &mut self.voice {
-                    v.cycle_level(i);
-                }
-            }
             Voice(i) => {
                 if let Some(voice) = &mut self.voice
                     && voice.current != Some(i)
                 {
                     voice.select(Some(i));
                     self.notice("");
-                } else if self.voice.as_ref().is_some_and(|v| v.connected) && !self.shell.media_open
-                {
+                } else if self.voice.as_ref().is_some_and(|v| v.connected) {
                     // As on the web, the joined room's row leads to its call view.
                     self.close_drawers();
-                    self.media_action(Media);
+                    self.open_call_view();
                     return self.relayout();
                 }
                 self.close_drawers();
@@ -1255,7 +1258,9 @@ impl ChatScene {
             ThreadList(i) => self.toggle_threads(i),
             ThreadRow(i, n) => self.choose_thread(i, n),
             Channel(i) => {
-                // The row leads out of a thread too, to the channel itself.
+                // The row leads out of a thread and of the call's view too,
+                // to the channel itself.
+                self.leave_call_view();
                 if self.panel.reading() {
                     self.close_channel_panel();
                 }
@@ -1359,6 +1364,7 @@ impl ChatScene {
     pub fn leave_voice(&mut self) {
         self.shell.media_open = false;
         self.shell.share_warning = false;
+        self.shell.stage_full = false;
         self.shell.media_focus = None;
         self.shell.pop.menu = None;
         if let Some(v) = &mut self.voice {
@@ -1451,7 +1457,7 @@ impl ChatScene {
     }
     pub(super) fn voice_overlay_hit(&self) -> Option<Control> {
         let (x, y) = self.pointer?;
-        if self.shell.media_open {
+        if self.shell.share_warning {
             return self
                 .media_buttons()
                 .into_iter()
@@ -1462,6 +1468,14 @@ impl ChatScene {
             .find(|(_, r)| r.contains(x, y))
             .map(|(c, _)| c)
     }
+    /// The call's control under the pointer: of what lies over the window,
+    /// or of the stage.
+    pub(super) fn call_hit(&self) -> Option<Control> {
+        self.voice_overlay_hit().or_else(|| self.stage_hit())
+    }
+    /// The call's keys, which work wherever the keyboard is, and what of the
+    /// call lies over the window: its strip and the question before a share.
+    /// The stage in its room has `call_view_event`.
     pub(super) fn voice_event(&mut self, event: &Event) -> bool {
         // An open panel closes on Escape and on a press elsewhere, which
         // still goes on to whatever is under the pointer, as on the web.
@@ -1476,6 +1490,7 @@ impl ChatScene {
                 _ => {}
             }
         }
+        let shown = self.stage_shown();
         if let Some(v) = &mut self.voice {
             match event {
                 Event::Key(Key::VoiceCommand(n)) => {
@@ -1483,7 +1498,7 @@ impl ChatScene {
                     if v.connected {
                         match n {
                             0 if !v.muted || free && v.can_toggle_by_key() => v.mute(),
-                            0 if free && !self.shell.media_open => self.media_action(Media),
+                            0 if free && !shown => self.media_action(Media),
                             1 if !v.deaf || free => v.deafen(),
                             2 if v.camera() => self.media_action(StopCamera),
                             2 if free && !v.camera() && !self.shell.share_warning => {
@@ -1494,7 +1509,7 @@ impl ChatScene {
                                             chat.media_action(Camera)
                                         }
                                     });
-                                } else if self.shell.media_open {
+                                } else if shown {
                                     self.media_action(Camera)
                                 } else {
                                     self.media_action(Media)
@@ -1513,34 +1528,15 @@ impl ChatScene {
                 _ => {}
             }
         }
-        let panel = self.shell.media_open;
+        let asked = self.shell.share_warning;
         let action = match event {
-            Event::Key(Key::Escape) if panel && self.shell.stage_full && self.stage_panel() => {
-                FullStage
-            }
-            // Cinema goes first, as on the web.
-            Event::Key(Key::Escape) if panel && self.cinema_shown() && self.stage_panel() => Cinema,
-            Event::Key(Key::Escape) if panel => Media,
-            Event::Tab { reverse } if panel => {
-                let mut buttons = self.media_buttons();
-                // An open panel keeps the keyboard until it closes.
-                let pop = self.shell.pop.menu.is_some();
-                buttons.retain(|(c, _, _)| match c {
-                    Call(media::Call::Pop) => false,
-                    Call(media::Call::Pick(_) | media::Call::More(_) | media::Call::Footer) => true,
-                    _ => !pop,
-                });
-                if *reverse {
-                    buttons.reverse();
-                }
-                let idx = buttons
-                    .iter()
-                    .position(|(c, _, _)| Some(*c) == self.shell.media_focus)
-                    .map_or(0, |i| i + 1);
-                self.shell.media_focus = buttons.get(idx).or_else(|| buttons.first()).map(|b| b.0);
+            Event::Key(Key::Escape) if asked => Media,
+            Event::Tab { reverse } if asked => {
+                let ring = self.media_buttons().into_iter().map(|(c, ..)| c).collect();
+                self.shell.media_focus = media::ring_step(ring, self.shell.media_focus, *reverse);
                 return true;
             }
-            Event::Key(Key::Enter) if panel => {
+            Event::Key(Key::Enter) if asked => {
                 let Some(c) = self.shell.media_focus else {
                     return true;
                 };
@@ -1557,9 +1553,9 @@ impl ChatScene {
                 return false;
             }
             Event::Move(x, y) => {
-                if panel || self.voice_overlay().is_some() {
+                if asked || self.voice_overlay().is_some() {
                     self.pointer = Some((*x, *y));
-                    if panel {
+                    if asked {
                         self.shell.media_focus = None;
                         return true;
                     }
@@ -1568,29 +1564,32 @@ impl ChatScene {
             }
             Event::Down => {
                 self.voice_press = self.voice_overlay_hit();
-                return panel || self.voice_press.is_some();
+                return asked || self.voice_press.is_some();
             }
             Event::Up if self.voice_press.is_some() => {
                 let pressed = self.voice_press.take();
-                if self.voice_overlay_hit() != pressed {
+                if self.call_hit() != pressed {
                     return true;
                 }
                 pressed.unwrap()
             }
-            _ => return panel,
+            _ => return asked,
         };
+        self.call_press(action);
+        true
+    }
+    /// A control of the call was pressed.
+    pub(super) fn call_press(&mut self, action: Control) {
         if self.voice.as_ref().is_some_and(|v| v.current.is_none())
             && matches!(action, Media | Tune(..))
         {
-            self.media_action(action);
-            return true;
+            return self.media_action(action);
         }
         // Safety shortcuts are one-way. Only explicitly activated call controls can start capture.
         if let Some(v) = &mut self.voice
             && v.current.is_some()
         {
             match action {
-                Level(i) if panel => v.cycle_level(i),
                 Hangup => self.leave_voice(),
                 Media | Tune(..) | StopVideo | Camera | PublishCamera | Share | ShareTarget
                 | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid
@@ -1603,7 +1602,6 @@ impl ChatScene {
             }
             self.focus.pressed = None;
         }
-        true
     }
 }
 mod media;

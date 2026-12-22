@@ -255,7 +255,7 @@ impl ChatScene {
     }
     /// The rows that take the pointer: nothing lies over the transcript.
     fn entries_open(&self) -> bool {
-        !self.overlay() && !self.shell.drawer && !self.no_text()
+        !self.overlay() && !self.shell.drawer && !self.no_text() && !self.room_in_call()
     }
     /// The web's `.msg-entry` of row `i`: the message itself, eight pixels
     /// wider than its column on both sides, under the author line.

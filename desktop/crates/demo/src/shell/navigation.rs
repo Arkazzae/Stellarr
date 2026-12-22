@@ -171,7 +171,7 @@ impl ChatScene {
                         Some(if folded.contains(&i) { Group(i) } else { row })
                     })
                 }
-                Occupant(..) | Level(_) => None,
+                Occupant(..) => None,
                 other => Some(other),
             };
             self.focus.focused = self.focus.focused.and_then(remap);
@@ -253,6 +253,10 @@ impl ChatScene {
     ) -> Option<stellarr_client::chat_ops::admin::Room> {
         let nav = self.shell.navigation.as_ref()?;
         nav.room(c).map(|j| nav.layout.rooms[j].clone())
+    }
+    pub(crate) fn rail_topic(&self, c: Control) -> Option<&str> {
+        let nav = self.shell.navigation.as_ref()?;
+        nav.room(c).map(|j| nav.layout.rooms[j].topic.as_str())
     }
     pub(in crate::shell) fn rail_room_id(&self, c: Control) -> Option<&str> {
         let nav = self.shell.navigation.as_ref()?;

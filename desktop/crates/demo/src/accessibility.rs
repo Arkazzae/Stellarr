@@ -226,8 +226,10 @@ impl Item {
             ) => {
                 return chat.channel_timing_focus(*c);
             }
-            (Target::Shell(c), None, Some(chat)) if chat.stage_panel() && !chat.menu_here() => {
-                chat.shell.media_focus = Some(*c);
+            (Target::Shell(c), None, Some(chat))
+                if chat.stage_panel() && !chat.menu_here() && chat.stage_has(*c) =>
+            {
+                chat.focus_stage(*c);
             }
             (Target::Shell(c), None, Some(chat))
                 if !chat.dragging_rail()
@@ -236,6 +238,7 @@ impl Item {
             {
                 chat.blur_panel();
                 chat.blur_activity();
+                chat.drop_stage_keys();
                 chat.focus.focused = Some(*c);
                 chat.focus.pressed = None;
             }
@@ -447,7 +450,7 @@ impl ChatScene {
         }
     }
 
-    /// The call stage covers the window: its tiles and controls alone.
+    /// The call's stage: its tiles and controls.
     fn accessible_stage(&self, tree: &mut Snapshot) {
         let window = Rect::new(0, 0, self.geometry.w, self.geometry.h);
         for item in self.stage_nodes() {
@@ -484,6 +487,18 @@ impl ChatScene {
         }
     }
 
+    /// The stage where it stands, unless something lies over it or it is not
+    /// on screen.
+    fn accessible_call(&self, tree: &mut Snapshot, layer: ActivityLayer) {
+        if !self.stage_panel() || self.call_covered() {
+            return;
+        }
+        self.accessible_stage(tree);
+        if layer == ActivityLayer::Stage {
+            self.accessible_activity(tree);
+        }
+    }
+
     fn accessible_chat(&self, tree: &mut Snapshot) {
         use Control::*;
         // A question about an activity's device lies over everything.
@@ -512,14 +527,10 @@ impl ChatScene {
         if layer == ActivityLayer::Alone {
             return self.accessible_activity(tree);
         }
-        // The stage is drawn over everything but an incoming call, the
-        // call's activity on it included.
-        if self.stage_panel() && self.banner().is_none() {
-            self.accessible_stage(tree);
-            if layer == ActivityLayer::Stage {
-                self.accessible_activity(tree);
-            }
-            return;
+        // In full screen the stage is drawn over everything but an incoming
+        // call, the call's activity on it included.
+        if self.stage_fullscreen() && self.banner().is_none() {
+            return self.accessible_call(tree, layer);
         }
         // A message's video over the whole window is all there is.
         if self.clip_viewer_open() && !self.gallery_open() {
@@ -528,7 +539,7 @@ impl ChatScene {
         // The sheet is in front when its events reach it and nothing drawn
         // over it, the call's panels included, takes them first.
         if self.appearance.open
-            && !self.shell.media_open
+            && !self.shell.share_warning
             && !self.tools.is_open()
             && !self.gallery_open()
             && !self.gifs.open()
@@ -549,10 +560,10 @@ impl ChatScene {
         // The scheduled list over a conversation covers it, as the
         // soundboard over the dock does.
         if self.direct_in_front() && !self.conversation_list_open() && !self.dock_board_open() {
-            return self.accessible_social(tree);
+            self.accessible_social(tree);
+            return self.accessible_call(tree, layer);
         }
-        if self.stage_panel()
-            || self.shell.media_open
+        if self.shell.share_warning
             || self.appearance.open
             || self.gallery_open()
             || self.shell.card.is_some()
@@ -571,11 +582,12 @@ impl ChatScene {
             return;
         }
         // The thread reader is read on its own, its buttons and its field.
-        if self.panel.reading() {
+        let call = self.room_in_call();
+        if self.panel.reading() && !call {
             return self.accessible_thread(tree);
         }
         let g = &self.geometry;
-        if self.panel.open && !self.panel.docked(g.w) {
+        if self.panel.open && !self.panel.docked(g.w) && !call {
             // The drawer covers the room, so only the panel is read.
             self.accessible_panel(tree);
             return;
@@ -863,6 +875,9 @@ impl ChatScene {
         }
         if self.rail_shown() {
             self.accessible_drag(tree);
+        }
+        if call {
+            return self.accessible_call(tree, layer);
         }
         self.accessible_panel(tree);
         if self.overlay() || self.shell.drawer || self.no_text() || under.is_some() {

@@ -679,29 +679,6 @@ impl Controller {
         }
         true
     }
-    pub fn cycle_level(&mut self, member: usize) {
-        let Some(id) = self
-            .current
-            .and_then(|i| self.members.get(&self.rooms[i].id))
-            .and_then(|people| people.get(member))
-            .map(|m| m.user_id.clone())
-        else {
-            return;
-        };
-        let old = self.level(&id);
-        let volume = if old == 0 {
-            100
-        } else {
-            old.saturating_sub(25)
-        };
-        let preference = people::Preference {
-            volume,
-            ..self.people.get(&id)
-        };
-        if self.people.set(&id, preference) {
-            self.send();
-        }
-    }
     fn send(&mut self) {
         // Sound beside the call plays on the speaker chosen for it; a
         // detached controller leaves that to the app's own.

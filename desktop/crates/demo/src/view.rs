@@ -662,21 +662,23 @@ impl ChatScene {
         }
     }
     fn paint_scene(&self, s: &mut Surface) {
-        // Reserve the transient sprite atlas for live video. A gallery or
-        // attachment behind the call must not displace a visible participant.
-        if self.stage_panel() {
-            s.clear(CANVAS);
-            self.paint_media(s);
-            self.paint_activity_overlay(s);
-            return;
-        }
-        // A room that comes back from a call or the private messages comes in
-        // anew; one behind a picture only waits.
-        let entrance = if self.social.open || self.shell.media_open {
+        // The channel and the call each come in anew when they take the room;
+        // one behind a picture or in full screen only waits.
+        let call = self.room_in_call();
+        let entrance = if self.social.open {
             Pose::REST
         } else {
-            s.play("room.view", (), &VIEW_IN)
+            s.play("room.view", call, &VIEW_IN)
         };
+        // Reserve the transient sprite atlas for live video. A gallery or
+        // attachment behind the call must not displace a visible participant.
+        if self.stage_fullscreen() {
+            s.clear(CANVAS);
+            self.paint_call_view(s);
+            self.paint_activity_overlay(s);
+            self.paint_share_question(s);
+            return;
+        }
         if self.paint_gallery(s) {
             self.paint_voice_overlay(s);
             return;
@@ -689,7 +691,7 @@ impl ChatScene {
             self.draw_social(s);
             // The dock in the messages rail opens its panel and the
             // soundboard as the server rail's does.
-            if !self.shell.media_open {
+            if !self.stage_shown() {
                 self.paint_pop(s);
             }
             self.paint_account_panel(s);
@@ -711,7 +713,13 @@ impl ChatScene {
         let list = self.room_controls();
         s.clear(ROOM);
         self.paint_header(s, &list);
-        s.group(entrance, g.view, |s| self.paint_room_view(s, &list));
+        s.group(entrance, g.view, |s| {
+            if call {
+                self.paint_call_view(s)
+            } else {
+                self.paint_room_view(s, &list)
+            }
+        });
         self.paint_activity_room(s);
         // The room's own panel, so the drawers and their dimmer go over it.
         self.paint_channel_panel(s);
@@ -751,7 +759,7 @@ impl ChatScene {
         self.paint_account_panel(s);
         self.paint_activity_overlay(s);
         self.draw_server_sheet(s);
-        if !self.shell.media_open {
+        if !self.stage_shown() {
             self.paint_pop(s);
         }
         if self.appearance.open {
@@ -821,9 +829,8 @@ impl ChatScene {
         }
     }
     fn paint_voice_overlay(&self, s: &mut Surface) {
-        if self.shell.media_open {
-            self.paint_media(s);
-            return;
+        if self.shell.share_warning {
+            return self.paint_share_question(s);
         }
         let Some(r) = self.voice_overlay() else {
             return;

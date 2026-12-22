@@ -392,8 +392,8 @@ impl ChatScene {
             && !self.dragging_rail()
             && !self.social.open
             && !self.appearance.open
-            && !self.stage_panel()
-            && !self.shell.media_open
+            && !self.stage_fullscreen()
+            && !self.shell.share_warning
     }
     /// Right click at the pointer or the menu key on the focused control.
     pub(crate) fn raise_menu(&mut self, e: &Event) -> bool {

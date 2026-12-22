@@ -98,7 +98,8 @@ impl ChatScene {
             tool(Roster, side, side);
         }
         if self.live.is_some() {
-            if !self.no_text() {
+            // The call's view puts the panel aside, and its button with it.
+            if !self.no_text() && !self.room_in_call() {
                 tool(History, side, side);
             }
             tool(Notifications, side, side);
@@ -126,6 +127,13 @@ impl ChatScene {
         };
         let x = r.x + (r.width - size) as i32 / 2;
         icon(s, name, x, r.y + (r.height - size) as i32 / 2, size, color);
+    }
+    /// The call's channel and its topic, while the call has the room.
+    fn call_title(&self) -> Option<(&str, &str)> {
+        let v = self.voice.as_ref().filter(|_| self.room_in_call())?;
+        let i = v.current?;
+        let topic = self.rail_topic(Voice(i)).unwrap_or_default();
+        Some((&v.rooms[i].name, topic))
     }
     pub(super) fn paint_header(&self, s: &mut Surface, list: &[(Control, Rect)]) {
         let g = &self.geometry;
@@ -166,30 +174,23 @@ impl ChatScene {
             }
             tools = tools.min(r.x);
         }
-        let name = if self.no_text() {
-            web!("srv.audit.kind.server")
+        let topic = self.shell.channels.get(self.active);
+        let (glyph, name, topic) = if let Some((name, topic)) = self.call_title() {
+            ("speaker", name, topic)
+        } else if self.no_text() {
+            ("server", web!("srv.audit.kind.server"), "")
         } else {
-            self.channel(self.active)
+            let topic = topic.map_or("", |(topic, _)| topic.as_str());
+            ("hash", self.channel(self.active), topic)
         };
-        icon(
-            s,
-            if self.no_text() { "server" } else { "hash" },
-            left,
-            17,
-            18,
-            DIM,
-        );
+        icon(s, glyph, left, 17, 18, DIM);
         // `.room-header h2`: 16 px at 550.
         let title = left + 18 + gap;
         let limit = tools - gap;
         let y = LineBox::in_head(16, 2240, 0, TOP as u32);
         elide_face(s, (title, y, limit), name, Face::new(16, 550), INK);
         let start = title + weighted_width(name, 16, 550) as i32 + 12;
-        if !compact
-            && limit - start > 36
-            && let Some((topic, _)) = self.shell.channels.get(self.active)
-            && !topic.is_empty()
-        {
+        if !compact && limit - start > 36 && !topic.is_empty() {
             let rule = self.appearance.tones.line_subtle;
             s.fill(Rect::new(start, 16, 1, 20), rule);
             let y = LineBox::in_head(13, 2080, 0, TOP as u32);

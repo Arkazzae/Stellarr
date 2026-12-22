@@ -1,6 +1,8 @@
 mod access;
 mod beside;
 pub(crate) use beside::Beside;
+#[cfg(test)]
+pub(crate) use beside::tests::call as in_call;
 mod composer;
 pub(crate) use composer::EmojiPicker;
 mod dialogs;
@@ -1861,6 +1863,7 @@ impl ChatScene {
             return;
         }
         self.draw_room_head(s);
+        self.paint_call_view(s);
         self.draw_chat_column(s);
         let controls = self.social_layer();
         if matches!(place, beside::Place::Room | beside::Place::Column) {

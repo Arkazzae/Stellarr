@@ -834,7 +834,7 @@ impl ChatScene {
 impl ChatScene {
     pub(crate) fn channel_panel_event(&mut self, e: &Event, now: u64) -> bool {
         // A drawer and its dimmer lie over a thread that lies over the room.
-        if !self.panel.open || self.shell.drawer || self.overlay() {
+        if !self.panel.open || self.shell.drawer || self.overlay() || self.room_in_call() {
             return false;
         }
         let r = self.panel_rect();
@@ -1042,6 +1042,9 @@ impl ChatScene {
     /// The panel beside the room, or under 1280 px over it: there the list
     /// slides in and out, while a thread is there and gone at once.
     pub(crate) fn paint_channel_panel(&self, s: &mut Surface) {
+        if self.room_in_call() {
+            return;
+        }
         let p = &self.panel;
         if p.reading() || self.geometry.w >= 1280 {
             if p.open {

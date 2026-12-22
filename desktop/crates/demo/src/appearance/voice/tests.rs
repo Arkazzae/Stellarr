@@ -240,12 +240,11 @@ fn a_check_that_failed_says_why_and_offers_another_try() {
 /// The checks belong to the pane on screen, whichever way it is left.
 #[test]
 fn the_pane_is_left_by_every_way_out() {
-    let ways: [fn(&mut ChatScene); 4] = [
+    let ways: [fn(&mut ChatScene); 3] = [
         |c| c.activate_setting(Target::Nav(Page::Language)),
         |c| {
             c.event(Event::Key(Key::Escape), 0);
         },
-        |c| c.shell.media_open = true,
         |c| {
             c.composer_permissions(["manageServer".to_owned()].into());
             assert!(c.open_server_settings(crate::chat_ops::sheet::Pane::Sounds));

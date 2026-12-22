@@ -37,6 +37,9 @@ impl ChatScene {
     /// Tab past the last shell control enters the docked panel at its first
     /// control, Shift+Tab past the first one at its last.
     pub(crate) fn tab_into_panel(&mut self, reverse: bool) -> bool {
+        if self.room_in_call() {
+            return false;
+        }
         if self.panel.reading() {
             return self.tab_into_thread(reverse);
         }

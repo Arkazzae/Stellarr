@@ -248,6 +248,7 @@ impl ChatScene {
         if self.live.is_none() || self.no_text() {
             return;
         }
+        self.leave_call_view();
         let switching = i != self.active;
         if switching {
             self.focus.focused = Some(Channel(i));

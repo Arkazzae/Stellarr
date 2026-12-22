@@ -16,9 +16,9 @@ impl ChatScene {
             && !self.tools.is_open()
             && !self.social.open
             && !self.appearance.open
-            && !self.shell.media_open
+            && !self.shell.share_warning
             && !self.menu_here()
-            && !self.stage_panel()
+            && !self.stage_fullscreen()
             && !self.gallery_open()
             && !self.gifs.open()
             && self.banner().is_none()

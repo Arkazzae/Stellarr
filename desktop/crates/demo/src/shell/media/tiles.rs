@@ -97,6 +97,8 @@ pub(crate) struct StageView {
     pub slot: super::activity_slot::SlotState,
     /// The pointer drags the watched screen's volume.
     pub(super) sliding: bool,
+    /// The window's layout was made with the stage on screen.
+    pub laid_out: bool,
     /// The watched screen and, while it is fresh, when it stops being so.
     watched: Option<(stellarr_client::voice::Track, Option<u64>)>,
 }
@@ -299,7 +301,7 @@ impl ChatScene {
 
     pub(crate) fn screen_full(&self) -> bool {
         self.shell.stage.screen_full
-            && self.stage_panel()
+            && self.stage_shown()
             && self.voice.as_ref().is_some_and(|v| {
                 let tiles = v.tiles();
                 self.focus_index(v, &tiles).is_some_and(|i| tiles[i].screen)
@@ -660,7 +662,7 @@ impl ChatScene {
     ) {
         let tiles = &layout.seats;
         let st = &self.shell.stage;
-        let pointer = self.pointer;
+        let pointer = self.stage_pointer();
         let inside = |r: Rect| pointer.is_some_and(|(x, y)| r.contains(x, y));
         let keyboard = |of: &[Control]| self.shell.media_focus.is_some_and(|c| of.contains(&c));
         let on_screen = layout
@@ -1342,7 +1344,7 @@ impl ChatScene {
             return;
         }
         self.keep_tile_menu();
-        if !self.stage_panel() {
+        if !self.stage_shown() {
             return;
         }
         let key = self.shell.stage.activity.as_ref().map(|a| a.key.clone());
@@ -1396,7 +1398,7 @@ impl ChatScene {
         } else {
             self.shell.stage.since = None;
         }
-        if !self.stage_panel() {
+        if !self.stage_shown() {
             return changed;
         }
         let second = self.clock_second();
@@ -1481,6 +1483,12 @@ mod tests {
         let v = scene.voice.as_ref().unwrap();
         scene.stage_layout(v, scene.stage_area(v))
     }
+    /// The wheel over the stage.
+    fn wheel(scene: &mut ChatScene, by: i64) {
+        let r = scene.stage_rect();
+        scene.event(Event::Move(r.x + 20, r.y + 20), 0);
+        scene.event(Event::Scroll(by), 0);
+    }
     fn has(scene: &ChatScene, c: Control) -> bool {
         scene.media_buttons().iter().any(|b| b.0 == c)
     }
@@ -1539,18 +1547,22 @@ mod tests {
                     let below = l.area.y + ah as i32 - bottom.unwrap();
                     assert!((top - below).abs() <= 1, "{w} {people}");
                 } else {
-                    scene.event(Event::Scroll(100_000), 0);
+                    wheel(&mut scene, 100_000);
                     let l = layout(&scene);
                     let bottom = l.tiles.iter().map(|(_, r)| r.y + r.height as i32).max();
                     assert_eq!(bottom, Some(l.area.y + ah as i32), "{w} {people}");
                 }
             }
         }
-        // 1280 × 800: four people, a screen and you in two rows of three.
-        let l = layout(&crowd(1280, 800, 4, 0));
+        // A room of 1280 × 800: four people, a screen and you in two rows of
+        // three.
+        let scene = crowd(1860, 852, 4, 0);
+        let room = scene.stage_rect();
+        assert_eq!((room.width, room.height), (1280, 800));
+        let l = layout(&scene);
         let rows: Vec<_> = l.tiles.iter().map(|(_, r)| (r.y, r.width)).collect();
         assert_eq!(rows.iter().filter(|r| r.0 == rows[0].0).count(), 3);
-        assert!(rows.iter().all(|r| r.1 == 396));
+        assert!(rows.iter().all(|r| r.1 == 412));
         // A phone: square tiles at their floor, one to a row.
         let l = layout(&crowd(320, 600, 13, 0));
         assert!(
@@ -1571,7 +1583,7 @@ mod tests {
         let first = index(&scene, "Osoba 0", false);
         let last = index(&scene, "Osoba 12", false);
         assert!(shown(v, first) && !shown(v, last));
-        scene.event(Event::Scroll(100_000), 0);
+        wheel(&mut scene, 100_000);
         feed(&mut scene);
         let v = scene.voice.as_ref().unwrap();
         assert!(!shown(v, first) && shown(v, last));
@@ -1594,7 +1606,7 @@ mod tests {
                 (160, 90, area.y + area.height as i32 - 90)
             );
         }
-        assert!(!has(&scene, Tile(person)) && has(&scene, Grid) && has(&scene, Level(1)));
+        assert!(!has(&scene, Tile(person)) && has(&scene, Grid));
         scene.media_action(Strip);
         let l = layout(&scene);
         assert_eq!((l.tiles.len(), l.focus.unwrap().height), (1, area.height));
@@ -1615,7 +1627,10 @@ mod tests {
         scene.media_action(Tile(person));
         let l = layout(&scene);
         let f = l.focus.unwrap();
-        assert_eq!((f.width, f.height), (l.area.width, l.area.width * 9 / 16));
+        assert_eq!(
+            (f.width, f.height),
+            (l.area.width, (l.area.width * 9 + 8) / 16)
+        );
         assert_eq!(l.tiles[1].1.y, l.tiles[2].1.y);
         assert_eq!(l.tiles[1].1.width, (l.area.width - 10) / 2);
         assert!(!has(&scene, Strip));

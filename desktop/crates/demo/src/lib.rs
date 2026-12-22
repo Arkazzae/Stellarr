@@ -385,7 +385,10 @@ impl ChatScene {
             .height
             .saturating_sub(self.footer_height_at(width, false));
         next.compact_actions = self.live.is_some() && width < 768;
-        self.panel.constrain(&mut next);
+        if !self.room_in_call() {
+            self.panel.constrain(&mut next);
+        }
+        self.shell.stage.laid_out = self.stage_shown();
         if self.panel.reading() {
             next.viewport.height = height.saturating_sub(next.viewport.y as u32);
         } else {
@@ -449,7 +452,7 @@ impl ChatScene {
         if let Some(cursor) = self.activity_cursor() {
             return cursor;
         }
-        if self.banner_hover() || self.gallery_open() || self.voice_overlay_hit().is_some() {
+        if self.banner_hover() || self.gallery_open() || self.call_hit().is_some() {
             return Cursor::Pointer;
         }
         if self.gifs.open() {
@@ -503,6 +506,7 @@ impl ChatScene {
         let redraw = self.handle_event(event, now_ms) || landed || listed != self.over_people();
         self.follow_field();
         self.settle_side();
+        self.settle_call_view();
         self.place_activity();
         self.follow_voice_pane();
         self.settle_voice();
@@ -526,8 +530,8 @@ impl ChatScene {
             return true;
         }
         if self.banner_event(&event)
-            || self.stage_event(&event, now_ms)
             || self.voice_event(&event)
+            || self.stage_fullscreen() && self.call_view_event(&event, now_ms)
             || self.gallery_event(&event, now_ms)
             || self.clip_viewer_event(&event)
         {
@@ -557,7 +561,7 @@ impl ChatScene {
             }
             // A profile card opened from the friends lists takes the input
             // until it closes.
-            if !self.card_event(&event) {
+            if !self.card_event(&event) && !self.call_view_event(&event, now_ms) {
                 self.social_event(event);
             }
             return true;
@@ -604,6 +608,7 @@ impl ChatScene {
             return true;
         }
         if self.rail_drag(&event, now_ms)
+            || self.call_view_event(&event, now_ms)
             || self.raise_menu(&event)
             || self.raise_message_menu(&event)
         {

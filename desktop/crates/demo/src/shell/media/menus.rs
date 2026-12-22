@@ -312,7 +312,7 @@ impl ChatScene {
                 .find(|b| b.0 == trigger)
                 .map(|b| (b.1, false));
         }
-        if self.shell.media_open {
+        if self.stage_shown() {
             return None;
         }
         self.dock_layout()
@@ -329,7 +329,6 @@ impl ChatScene {
         }
         let v = self.live_call()?;
         let (anchor, dock) = self.pop_anchor(menu)?;
-        let g = &self.geometry;
         let coarse = self.shell.coarse;
         let (x, width, bottom) = if dock {
             let d = self.dock_rect();
@@ -339,9 +338,11 @@ impl ChatScene {
             let w = r.width.saturating_sub(24).min(420);
             (r.x + (r.width - w) as i32 / 2, w, anchor.y - 25)
         } else {
-            let w = if menu == Menu::Mic { 300 } else { 256 }.min(g.w.saturating_sub(16));
+            let r = self.stage_rect();
+            let w = if menu == Menu::Mic { 300 } else { 256 }.min(r.width.saturating_sub(16));
             let centre = anchor.x + anchor.width as i32 - 33;
-            let x = (centre - w as i32 / 2).clamp(8, (g.w - w) as i32 - 8);
+            let end = r.x + (r.width - w) as i32 - 8;
+            let x = (centre - w as i32 / 2).clamp(r.x + 8, end);
             // Clear of the hint line between the tiles and the bar.
             (x, w, anchor.y - 25)
         };
@@ -496,7 +497,7 @@ impl ChatScene {
         );
         let focused = |c: Call| {
             let c = Some(Control::Call(c));
-            self.shell.media_focus == c || !self.shell.media_open && self.shell_focus() == c
+            self.shell.media_focus == c || !self.stage_shown() && self.shell_focus() == c
         };
         s.with_clip(l.inner, |s| {
             for (row, r) in &l.rows {
