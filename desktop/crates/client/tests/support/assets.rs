@@ -94,6 +94,16 @@ pub(super) async fn exercise(reader: &mut Reader, server: &Server) {
             matches!(v, ResultView::Admin(Panel::Account(account)) if Picture::Avatar.url(account).is_none())
         })
         .await;
+    // A profile's background, put on and taken off without a word on the
+    // one before; taking it off twice is no fault.
+    for path in [Some(file.clone()), Some(file.clone()), None, None] {
+        let put = path.is_some();
+        reader
+            .operation(Op::Admin(Request::Banner(path)), |v| {
+                matches!(v, ResultView::Admin(Panel::Account(account)) if Picture::Banner.url(account).is_some() == put)
+            })
+            .await;
+    }
     let op = |action| Op::Admin(Request::Assets(action));
     let icon = std::cell::RefCell::new(None);
     reader

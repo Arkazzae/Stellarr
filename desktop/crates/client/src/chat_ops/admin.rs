@@ -28,6 +28,8 @@ pub enum Request {
     /// Writes the theme to a file with the account's picture, which is at
     /// this address, in it.
     ThemeFile(Box<super::appearance::Theme>, String, PathBuf),
+    /// A new profile background, or the built-in one again.
+    Banner(Option<PathBuf>),
     Ownership(Option<Box<ownership::Verified>>),
     Assets(assets::Action),
     Notices(notices::Source, Option<notices::Edit>),
@@ -535,6 +537,7 @@ pub(crate) async fn execute(api: &Api, scope: &Scope, request: Request) -> Resul
         }
         Framed(place,picture)=>assets::framed(api,scope,place,picture).await?,
         ThemeFile(theme,address,path)=>Panel::ThemeFile(wallpaper::export(api,*theme,&address,path).await?),
+        Banner(path)=>Panel::Account(assets::banner(api,path).await?),
         Account=>Panel::Account(read(get("me")).await?),
         Profile{display_name,status,bio,pronouns}=>Panel::UpdatedProfile(read(patch("me",keep_status(json!({"displayName":display_name,"customStatus":status,"bio":bio,"pronouns":pronouns})))).await?),
         Preference(key,enabled)=>{

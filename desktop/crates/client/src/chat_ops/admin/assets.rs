@@ -230,6 +230,28 @@ pub(super) async fn picture(
     }
     Ok(account)
 }
+/// Puts the picture at `path` behind the profile, or takes the one there
+/// away. As on the web, it takes the place of whatever is there by now.
+pub(super) async fn banner(api: &Api, path: Option<PathBuf>) -> ResultWire<Account> {
+    let url = format!("{}/api/me/images/banner", api.origin);
+    let put = path.is_some();
+    let send = if let Some(path) = path {
+        let limit = Picture::Banner.mib() * 1024 * 1024;
+        let part = tokio::task::spawn_blocking(move || image_part(&path, limit))
+            .await
+            .map_err(|_| INVALID)??;
+        api.client
+            .post(url)
+            .multipart(Form::new().part("file", part))
+    } else {
+        api.client.delete(url)
+    };
+    let account: Account = read(api.session(send)).await?;
+    if Picture::Banner.url(&account).is_some() != put {
+        return Err(INVALID);
+    }
+    Ok(account)
+}
 
 /// Where a picture set on the crop card goes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
