@@ -266,7 +266,11 @@ impl Setup {
         #[cfg(test)]
         if let Some(mode) = &self.fake {
             let mode = *mode.lock().unwrap();
-            return Engine::spawn_fake(&config, mode, Some(wake));
+            let started = Engine::spawn_fake(&config, mode, Some(wake));
+            if let Err(error) = &started {
+                self.watch.refused.lock().unwrap().push(error.kind())
+            }
+            return started;
         }
         Engine::spawn(&config, Some(wake))
     }
@@ -345,6 +349,8 @@ pub(super) struct Watch {
     /// Console lines, each after the number of the start that said it.
     pub console: std::sync::Mutex<Vec<(usize, String)>>,
     pub starts: std::sync::atomic::AtomicUsize,
+    /// Why each start of the stand-in failed, in order.
+    pub refused: std::sync::Mutex<Vec<io::ErrorKind>>,
     pub frames: std::sync::atomic::AtomicUsize,
     pub audio: std::sync::atomic::AtomicUsize,
     /// How long taking each frame into the picture took.

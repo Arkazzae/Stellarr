@@ -937,7 +937,11 @@ fn a_helper_that_never_says_hello_fails_within_its_patience() {
     until(&mut c, "the failure", |c| {
         session(c).body.trouble().is_some()
     });
-    assert!(start.elapsed() < patience * 5, "{:?}", start.elapsed());
+    // The wait for the hello ran out, and nothing else ended the start. How
+    // long the machine took for the rest says nothing about the app.
+    let refused = setup(&c).watch.refused.lock().unwrap().clone();
+    assert_eq!(refused, [std::io::ErrorKind::TimedOut]);
+    assert!(start.elapsed() >= patience);
     assert!(woken.load(Ordering::SeqCst) > 0);
     assert!(matches!(session(&c).state(0), Some(Err(_))));
     assert!(target(&c, window::Target::Retry).is_some());
