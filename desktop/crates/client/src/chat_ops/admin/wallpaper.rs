@@ -4,7 +4,7 @@
 //! embedded in a theme file. Encoding it again leaves behind all the file
 //! carried besides its pixels, a phone photo's location included.
 use super::*;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, metadata::Orientation};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
 use std::{io::Cursor, sync::Arc};
 
 /// Sharp on a 1440p screen.
@@ -12,6 +12,9 @@ const EDGE: u32 = 2560;
 const QUALITY: u8 = 86;
 /// What is read at all; a larger file is refused before it is decoded.
 const BYTES: u64 = 25 * 1024 * 1024;
+/// What a picture may take once it is decoded, which a small file can claim
+/// to be anything. A photo of 170 megapixels fits.
+const DECODED: u64 = 512 * 1024 * 1024;
 
 const TOO_LARGE: &str = "Ten plik jest za duży, by go wczytać. Najwięcej 25 MB.";
 const VECTOR: &str = "Obraz SVG nie może być tapetą. Wybierz zdjęcie albo plik PNG, JPEG lub WebP.";
@@ -57,18 +60,40 @@ fn vector(data: &[u8]) -> bool {
     let head = head.trim_start_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
     head.starts_with("<svg") || head.starts_with("<?xml") && head.contains("<svg")
 }
+fn limits() -> Limits {
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(DECODED);
+    limits
+}
 fn animated(data: &[u8], format: ImageFormat) -> bool {
     use image::{AnimationDecoder, codecs};
     let data = Cursor::new(data);
     match format {
-        ImageFormat::Gif => codecs::gif::GifDecoder::new(data)
-            .is_ok_and(|d| d.into_frames().take(2).filter(Result::is_ok).count() == 2),
+        // A frame says its own size, whatever the picture's is.
+        ImageFormat::Gif => codecs::gif::GifDecoder::new(data).is_ok_and(|mut d| {
+            d.set_limits(limits()).is_ok()
+                && d.into_frames().take(2).filter(Result::is_ok).count() == 2
+        }),
         ImageFormat::Png => {
             codecs::png::PngDecoder::new(data).is_ok_and(|d| d.is_apng().unwrap_or_default())
         }
         ImageFormat::WebP => codecs::webp::WebPDecoder::new(data).is_ok_and(|d| d.has_animation()),
         _ => false,
     }
+}
+/// The picture before its pixels are read. One too large to decode is told
+/// apart by what it says about itself.
+fn opened(data: &[u8]) -> ResultWire<(impl ImageDecoder + '_, ImageFormat)> {
+    let mut reader = ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .map_err(|_| UNDECODABLE)?;
+    reader.limits(limits());
+    let format = reader.format().ok_or(UNDECODABLE)?;
+    let decoder = reader.into_decoder().map_err(|_| UNDECODABLE)?;
+    if decoder.total_bytes() > DECODED {
+        return Err(UNDECODABLE);
+    }
+    Ok((decoder, format))
 }
 /// The picture upright, inside the longest edge and as a JPEG; true when it
 /// was an animation and only its first frame is left.
@@ -80,11 +105,7 @@ fn prepare(source: Source) -> ResultWire<(Vec<u8>, bool)> {
     if vector(&data) {
         return Err(VECTOR);
     }
-    let reader = ImageReader::new(Cursor::new(&data[..]))
-        .with_guessed_format()
-        .map_err(|_| UNDECODABLE)?;
-    let format = reader.format().ok_or(UNDECODABLE)?;
-    let mut decoder = reader.into_decoder().map_err(|_| UNDECODABLE)?;
+    let (mut decoder, format) = opened(&data)?;
     let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| UNDECODABLE)?;
     picture.apply_orientation(turn);
@@ -166,4 +187,12 @@ fn a_wallpaper_is_fitted_and_encoded_again_and_others_are_told_apart() {
     assert_eq!(bytes(drawing), Err(VECTOR));
     assert_eq!(bytes(b"words".to_vec()), Err(UNDECODABLE));
     assert_eq!(bytes(vec![0; BYTES as usize + 1]), Err(TOO_LARGE));
+}
+#[test]
+fn a_small_file_that_claims_a_huge_picture_is_refused_before_it_is_decoded() {
+    // A header of 60000 x 60000 in 24 bits, 10 GB once decoded.
+    let huge = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\xea\x60\0\0\xea\x60\x08\x02\0\0\0\x0f\xb0\xe2\x15\0\0\0\0IDAT5\xaf\x06\x1e\0\0\0\0IEND\xaeB`\x82";
+    let claimed = ImageReader::with_format(Cursor::new(huge), ImageFormat::Png);
+    assert_eq!(claimed.into_dimensions().unwrap(), (60_000, 60_000));
+    assert_eq!(opened(huge).err(), Some(UNDECODABLE));
 }
