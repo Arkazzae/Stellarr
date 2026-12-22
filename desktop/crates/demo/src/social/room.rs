@@ -252,7 +252,7 @@ impl ChatScene {
             return;
         };
         let (p, tones) = (&self.social, &self.appearance.tones);
-        // The history goes on under it, so its own ground comes first.
+        // A call's view goes on under it, so its own ground comes first.
         s.rounded(card, 10, ROOM);
         s.rounded(card, 10, tones.danger_soft);
         s.border(card, 10, 1, self.appearance.tones.danger_line);

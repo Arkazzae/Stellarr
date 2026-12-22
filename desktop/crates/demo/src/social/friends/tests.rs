@@ -895,8 +895,12 @@ fn a_call_that_cannot_be_made_says_why_under_the_header() {
         assert!(card.y >= room::HEAD && close.x + close.width as i32 <= w as i32);
         assert!(lines.concat().contains("szyfrowania"));
         paint(&scene);
+        // It stands in the flow: the history starts under it.
+        let rows = |scene: &ChatScene| scene.private_front().unwrap().view.y;
+        assert_eq!(rows(&scene), card.y + card.height as i32);
         press(&mut scene, |b| *b == Button::CloseNotice);
         assert!(scene.refusal_layout().is_none());
+        assert_eq!(rows(&scene), room::HEAD);
         // A code said to differ lets no call start either, and says so.
         let mut scene = dm(w, h, friends());
         scene

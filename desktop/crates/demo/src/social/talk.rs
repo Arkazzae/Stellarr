@@ -458,7 +458,13 @@ impl ChatScene {
         } else {
             area.bottom + 15
         };
-        let top = if beside && phone { 56 } else { room::HEAD };
+        // Why a call was refused stands over the rows and pushes them down.
+        let refused = self.refusal_layout().filter(|_| !beside);
+        let top = match refused {
+            Some((card, ..)) => card.y + card.height as i32,
+            None if beside && phone => 56,
+            None => room::HEAD,
+        };
         let mut style = self.appearance.style;
         if beside {
             // `.dm-chat-body`: the web's tighter lines.
