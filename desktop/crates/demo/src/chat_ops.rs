@@ -750,6 +750,7 @@ impl ChatScene {
             return;
         }
         let Some(result) = self.settings_result(i, result) else {
+            self.settle_voice();
             return;
         };
         let Some(result) = self.sheet_result(i, result) else {

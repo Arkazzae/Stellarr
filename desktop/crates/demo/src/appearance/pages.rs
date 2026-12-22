@@ -121,9 +121,7 @@ impl Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Link {
     Notices,
-    Media,
     Keys,
-    Sounds,
 }
 impl Link {
     pub fn label(self) -> &'static str {
@@ -133,17 +131,7 @@ impl Link {
                 "My channel mutes",
                 "Meine Kanalstummschaltungen"
             ),
-            Self::Media => tr!(
-                "Urządzenia i jakość rozmowy",
-                "Devices and call quality",
-                "Geräte und Anrufqualität"
-            ),
             Self::Keys => tr!("Skróty głosowe", "Voice shortcuts", "Sprachtasten"),
-            Self::Sounds => tr!(
-                "Tablica dźwięków i dźwięk wejścia",
-                "Soundboard and join sound",
-                "Soundboard und Beitrittston"
-            ),
         }
     }
     /// One sentence on what the dialog does, so the row is not a bare name.
@@ -154,26 +142,16 @@ impl Link {
                 "Channels on this server that stay quiet",
                 "Kanäle dieses Servers ohne Benachrichtigung"
             ),
-            Self::Media => tr!(
-                "Mikrofon, odtwarzanie, kamera i zapis lokalny",
-                "Microphone, playback, camera and local saving",
-                "Mikrofon, Wiedergabe, Kamera und lokales Speichern"
-            ),
             Self::Keys => tr!(
                 "Mikrofon, odsłuch, rozłączenie i mówienie z klawisza",
                 "Microphone, deafen, leave and push to talk",
                 "Mikrofon, Ton aus, Verlassen und Push-to-Talk"
             ),
-            Self::Sounds => tr!(
-                "Klipy na kanale głosowym i Twój dźwięk wejścia",
-                "Clips in the voice channel and your arrival sound",
-                "Clips im Sprachkanal und dein Beitrittston"
-            ),
         }
     }
     /// Voice dialogs work only during a call; the row says so instead of failing.
     pub fn needs_call(self) -> bool {
-        matches!(self, Self::Media | Self::Keys | Self::Sounds)
+        self == Self::Keys
     }
     /// The sentence under the row's name, or that it waits for a call.
     pub fn detail_in(self, call: bool) -> &'static str {
@@ -202,9 +180,7 @@ impl ChatScene {
         }
         match link {
             Link::Notices => self.setting_request(2),
-            Link::Media => self.setting_request(4),
             Link::Keys => self.sound_menu(true),
-            Link::Sounds => self.sound_menu(false),
         }
     }
 }

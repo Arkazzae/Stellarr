@@ -65,6 +65,7 @@ impl ChatScene {
                         }
                     }
                 }
+                Target::Voice(knob) => self.accessible_knob(node, knob),
                 Target::Launch(link) => node.set_description(link.detail_in(self.voice.is_some())),
                 // Formatting waits while the bio shows as the card will.
                 Target::Format(k) if k < 4 && a.profile.preview => node.set_disabled(),
@@ -80,7 +81,7 @@ impl ChatScene {
             // Only buttons take a click from the base; these act on Enter too.
             if matches!(
                 role,
-                Role::Tab | Role::RadioButton | Role::Switch | Role::CheckBox
+                Role::Tab | Role::RadioButton | Role::Switch | Role::CheckBox | Role::ComboBox
             ) {
                 node.add_action(accesskit::Action::Click);
             }
@@ -131,6 +132,7 @@ impl ChatScene {
             node.set_label(text);
             tree.plain(Access::Status, l.bar.unwrap_or(l.body), node);
         }
+        self.accessible_voice_status(tree, &l);
     }
     /// What a control is to a screen reader, and its name where the sheet
     /// draws an icon or a box instead of words.
@@ -152,6 +154,7 @@ impl ChatScene {
                 (Role::Switch, label)
             }
             Target::Fact(_) => (Role::Label, label),
+            Target::Voice(knob) => (super::voice::role(knob), label),
             Target::Field(i) => (
                 if i == 2 {
                     Role::MultilineTextInput
@@ -204,8 +207,6 @@ impl ChatScene {
             | Target::Commit
             | Target::Reload
             | Target::Unblock(_)
-            | Target::Device(_)
-            | Target::Volume(_)
             | Target::Shortcut(_)
             | Target::Sound
             | Target::TestPopup
@@ -392,9 +393,9 @@ mod tests {
         close(&mut c);
         assert!(!c.shell.media_open && c.appearance.open);
         assert!(dialog(&c));
-        // The full voice panel opened from the sheet's row covers it the same way.
+        // The call's question over the stage covers it the same way.
         c.shell.media_open = true;
-        c.shell.sound_page = Some(6);
+        c.shell.share_warning = true;
         assert!(!c.stage_panel());
         assert!(!dialog(&c));
         close(&mut c);

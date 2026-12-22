@@ -20,9 +20,11 @@ mod profile;
 mod question;
 mod security;
 mod switches;
+mod voice;
 use pages::{Link, Page};
 use pane::Target;
 pub use switches::describe_app;
+pub(crate) use voice::{modifier_alone, refusal};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Type {
@@ -248,6 +250,7 @@ pub(super) struct Appearance {
     switches: switches::Switches,
     popups: notifications::System,
     encryption: encryption::Encryption,
+    voice: voice::Voice,
 }
 impl Appearance {
     pub fn initial() -> Self {
@@ -364,6 +367,7 @@ impl ChatScene {
         });
         a.profile.open(&self.shell.me_id);
         a.switches.open();
+        a.voice.stage = false;
         // The sheet covers the composer, so its grid does not wait underneath.
         self.emoji.close();
         let a = &mut self.appearance;
@@ -433,9 +437,14 @@ impl ChatScene {
                 self.profile_action(target);
                 return;
             }
-            Switch(_) | Giphy | Startup | Unblock(_) | Device(_) | Volume(_) | Shortcut(_) => {
+            Switch(_) | Giphy | Startup | Unblock(_) | Shortcut(_) => {
                 a.error = None;
                 self.switch_action(target);
+                return;
+            }
+            Voice(knob) => {
+                a.error = None;
+                self.voice_action(knob);
                 return;
             }
             Cell(_) | Fact(_) | Sound | TestPopup => {
@@ -1209,9 +1218,6 @@ mod tests {
         // The dialog takes the keys while it is open, and Escape returns.
         c.event(Event::Key(Key::Escape), 0);
         assert!(!c.tools.is_open() && c.appearance.open);
-        c.activate_setting(Target::Nav(Page::Voice));
-        c.activate_setting(Target::Launch(Link::Media));
-        assert!(c.appearance.error.is_some() && !c.tools.is_open());
     }
     /// Writes the panes beside the web captures (320 × 700, 680 × 680, 1280 × 800).
     #[test]

@@ -140,8 +140,6 @@ impl ChatScene {
         }
         self.shell.media_open = false;
         self.shell.stage_full = false;
-        self.shell.sound_page = None;
-        self.shell.devices_open = false;
         self.shell.media_focus = None;
         self.open_server_invites();
     }
@@ -518,16 +516,18 @@ mod tests {
         }
         scene.event(Event::Key(Key::Enter), 0);
         assert_eq!(scene.voice.as_ref().unwrap().choice(16), 2);
-        // The way out to the settings closes the panel.
-        click(&mut scene, MIC);
-        click(&mut scene, Control::Call(Call::Footer));
-        assert!(scene.shell.pop.menu.is_none() && scene.shell.sound_page.is_some());
-        // Settings wait while video runs; the call's device list opens instead.
-        let mut scene = stage(1440, 900);
+        // The way out to the settings closes the panel, and closing the
+        // settings brings the stage back, with the camera as it was.
         scene.media_action(Camera);
+        scene.voice.as_mut().unwrap().preview = Some(fixture_picture(64, 36, |_| {}));
+        scene.media_action(PublishCamera);
         click(&mut scene, MIC);
         click(&mut scene, Control::Call(Call::Footer));
-        assert!(scene.shell.devices_open && scene.shell.sound_page.is_none());
+        assert!(scene.shell.pop.menu.is_none() && !scene.shell.media_open);
+        assert!(scene.appearance.open);
+        scene.event(Event::Key(Key::Escape), 0);
+        assert!(!scene.appearance.open && scene.stage_panel());
+        assert!(scene.voice.as_ref().unwrap().camera());
     }
     #[test]
     fn voice_view_controls_end_the_bar_and_wait_in_more_when_narrow() {

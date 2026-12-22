@@ -55,9 +55,6 @@ impl Pads {
         self.down = None;
         self.row = 0;
     }
-    pub(super) fn saved(&mut self) {
-        self.level = None
-    }
 }
 struct Layout {
     r: Rect,
@@ -372,12 +369,8 @@ impl ChatScene {
             }
             Arrival => self.choose(1),
             Volume => {
-                if let Some(level) = p.level.take() {
-                    self.tools.busy = true;
-                    self.action = Some(Action::Chat(
-                        self.active,
-                        Op::Board(Box::new(R::Volume(level))),
-                    ));
+                if let (Some(level), Some(v)) = (p.level.take(), &mut self.voice) {
+                    v.set_board_volume(level)
                 }
             }
             Previous | Next => {

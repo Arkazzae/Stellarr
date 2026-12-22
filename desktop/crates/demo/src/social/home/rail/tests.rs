@@ -549,10 +549,10 @@ fn every_dock_control_works_from_the_messages_rail() {
     // Escape brings this side back.
     click(&mut s, caret.1);
     press(&mut s, Control::Call(Call::Footer));
-    assert!(s.shell.pop.menu.is_none() && s.shell.media_open);
-    assert!(s.shell.sound_page.is_some());
+    assert!(s.shell.pop.menu.is_none() && s.appearance.open);
+    s.draw(&mut Surface::recorder(1280, 800));
     s.event(Event::Key(Key::Escape), 0);
-    assert!(s.social.open && !s.shell.media_open);
+    assert!(s.social.open && !s.appearance.open && !s.shell.media_open);
     // The soundboard hangs over the dock and closes on Escape.
     press(&mut s, Control::Call(Call::Board));
     assert!(s.dock_board_open());

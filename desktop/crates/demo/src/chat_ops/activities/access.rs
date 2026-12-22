@@ -334,7 +334,7 @@ impl ChatScene {
                 Bar::Volume | Bar::CallVolume => {
                     let level = match t {
                         Bar::Volume => s.volume,
-                        _ => self.voice.as_ref().map_or(0, |v| v.position(1)),
+                        _ => self.voice.as_ref().map_or(0, |v| v.volume()),
                     };
                     node.set_numeric_value(f64::from(level));
                     node.set_min_numeric_value(0.);

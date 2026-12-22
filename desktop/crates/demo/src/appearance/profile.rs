@@ -193,8 +193,8 @@ impl ChatScene {
     pub(crate) fn settings_result(&mut self, i: usize, result: ResultView) -> Option<ResultView> {
         let result = self.security_result(i, result)?;
         let p = &mut self.appearance.profile;
-        let switching = self.appearance.switches.asked.is_some();
-        if p.waiting == Some(i) && super::switches::sheet_answer(&result, switching) {
+        let asked = self.appearance.switches.asked;
+        if p.waiting == Some(i) && super::switches::sheet_answer(&result, asked) {
             p.waiting = None;
             if let Some(ask) = self.appearance.switches.asked.take() {
                 self.switch_answer(ask, result);

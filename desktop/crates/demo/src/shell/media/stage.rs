@@ -37,6 +37,9 @@ impl ChatScene {
     /// In its own window the stage follows that window instead. The slot
     /// is the main window's, as an activity keeps the stage there.
     pub fn stage_visibility(&mut self, hidden: bool, scale: f64) {
+        if hidden && !self.in_popout() {
+            self.hide_voice_pane();
+        }
         if self.parked() {
             return;
         }
@@ -59,10 +62,7 @@ impl ChatScene {
         self.shell.media_open && (self.shell.stage_full || self.screen_full())
     }
     pub(crate) fn stage_panel(&self) -> bool {
-        self.shell.media_open
-            && self.shell.sound_page.is_none()
-            && !self.shell.devices_open
-            && !self.shell.share_warning
+        self.shell.media_open && !self.shell.share_warning
     }
     pub(super) fn stage_rect(&self) -> Rect {
         let g = &self.geometry;

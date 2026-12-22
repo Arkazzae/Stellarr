@@ -25,8 +25,6 @@ pub(crate) struct Popout {
     geometry: Geometry,
     media_open: bool,
     /// The call's panels over the stage: each window has its own.
-    sound_page: Option<u8>,
-    devices_open: bool,
     share_warning: bool,
     media_focus: Option<Control>,
     pointer: Option<(i32, i32)>,
@@ -40,6 +38,8 @@ pub(crate) struct Popout {
     pub(crate) closing: bool,
     /// The main window's layout is due once its view is back.
     pub(crate) relayout: bool,
+    /// The settings were asked for here. They open in the main window.
+    pub(crate) settings: bool,
 }
 
 impl Popout {
@@ -47,8 +47,6 @@ impl Popout {
         Self {
             geometry: Geometry::alone(w, h),
             media_open: true,
-            sound_page: None,
-            devices_open: false,
             share_warning: false,
             media_focus: None,
             pointer: None,
@@ -58,14 +56,13 @@ impl Popout {
             raise: true,
             closing: false,
             relayout: false,
+            settings: false,
         }
     }
     /// The stage and its panels close, as an error closes them in the
     /// main window.
     pub(crate) fn shut(&mut self) {
         self.media_open = false;
-        self.sound_page = None;
-        self.devices_open = false;
         self.share_warning = false;
         self.media_focus = None;
         self.press = None;
@@ -86,6 +83,8 @@ pub struct Windows {
     pub popout: bool,
     /// Bring the stage's window to the front.
     pub raise: bool,
+    /// Bring the main window to the front.
+    pub front: bool,
     /// A screen over the other windows, by its title.
     pub pip: Option<String>,
 }
@@ -149,13 +148,11 @@ impl ChatScene {
     /// The stage shows, in this window or in its own.
     pub(crate) fn stage_anywhere(&self) -> bool {
         self.stage_panel()
-            || self.shell.popout.as_ref().is_some_and(|p| {
-                !p.active
-                    && p.media_open
-                    && p.sound_page.is_none()
-                    && !p.devices_open
-                    && !p.share_warning
-            })
+            || self
+                .shell
+                .popout
+                .as_ref()
+                .is_some_and(|p| !p.active && p.media_open && !p.share_warning)
     }
     /// Runs `f` with the stage's window in use. None without one.
     pub fn with_popout<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
@@ -169,11 +166,16 @@ impl ChatScene {
         self.swap_views();
         let p = self.shell.popout.as_mut()?;
         let (closing, relayout) = (p.closing, std::mem::take(&mut p.relayout));
+        let settings = std::mem::take(&mut p.settings);
         if closing {
             self.finish_close();
         }
         if relayout {
             self.relayout();
+        }
+        if settings {
+            self.more_settings();
+            self.shell.front = true;
         }
         Some(result)
     }
@@ -187,8 +189,6 @@ impl ChatScene {
         std::mem::swap(&mut self.voice_press, &mut p.press);
         std::mem::swap(&mut self.focus, &mut p.focus);
         std::mem::swap(&mut self.shell.media_open, &mut p.media_open);
-        std::mem::swap(&mut self.shell.sound_page, &mut p.sound_page);
-        std::mem::swap(&mut self.shell.devices_open, &mut p.devices_open);
         std::mem::swap(&mut self.shell.share_warning, &mut p.share_warning);
         std::mem::swap(&mut self.shell.media_focus, &mut p.media_focus);
     }
@@ -304,6 +304,7 @@ impl ChatScene {
         Windows {
             popout: self.popped(),
             raise,
+            front: std::mem::take(&mut self.shell.front),
             pip,
         }
     }
@@ -674,7 +675,7 @@ mod tests {
         // Never the stage in both windows.
         let one_stage = |s: &mut ChatScene| {
             assert!(!s.stage_panel(), "the main window holds the room");
-            assert!(!s.shell.media_open && s.shell.sound_page.is_none());
+            assert!(!s.shell.media_open);
         };
         // The dock's screen button asks there, and brings the window up.
         scene.call_action(super::Call::Screen);
@@ -692,24 +693,14 @@ mod tests {
         one_stage(&mut scene);
         assert!(scene.voice.as_ref().unwrap().camera());
         assert!(scene.windows().raise);
-        // The voice settings from the user settings open over that stage.
-        scene
-            .voice
-            .as_mut()
-            .unwrap()
-            .stop(stellarr_client::voice::Source::Camera);
-        scene.setting_request(4);
+        // The settings asked for there open in the main window, which comes
+        // to the front, and the stage stays in its own.
+        scene.with_popout(|c| c.call_action(super::Call::Footer));
         one_stage(&mut scene);
-        assert_eq!(scene.with_popout(|c| c.shell.sound_page).unwrap(), Some(6));
-        assert!(!scene.stage_anywhere());
-        // The camera waits while they cover the stage, and readers there get
-        // no stage under them.
-        scene.event(Event::Key(Key::VoiceCommand(2)), 0);
-        scene.call_action(super::Call::Camera);
-        assert!(!scene.voice.as_ref().unwrap().camera());
-        assert!(scene.popout_snapshot(1.).items.is_empty());
-        // Escape there closes them, and the stage shows again.
-        scene.popout_event(Event::Key(Key::Escape), 0);
+        assert!(scene.appearance.open && scene.windows().front);
+        scene.event(Event::Key(Key::Escape), 0);
+        one_stage(&mut scene);
+        assert!(!scene.appearance.open && !scene.windows().front);
         assert!(scene.stage_anywhere() && scene.windows().popout);
         // An error that closes the stage in the main window closes this one.
         scene.shell.popout.as_mut().unwrap().shut();

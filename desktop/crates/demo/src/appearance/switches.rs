@@ -1,14 +1,11 @@
-//! The switch panes: privacy, notifications, sounds and advanced, and the
-//! voice panes drawn from the call's own settings. Each row is a setting with
-//! a sentence saying what it changes, like the web's `frm-row`.
+//! The switch panes: privacy, notifications and advanced, and the voice
+//! shortcuts drawn from the call's own. Each row is a setting with a sentence
+//! saying what it changes, like the web's `frm-row`.
 use super::pane::{Decor, Item, Layout, Pane, Target, launch_height};
 use super::*;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::{Panel, Request};
 use stellarr_client::chat_ops::{Op, ResultView};
-use stellarr_client::voice::DeviceKind;
-use stellarr_client::voice::board::{Request as Board, View as BoardView};
-use stellarr_ui::icons::draw as icon;
 use stellarr_ui::text::{Face, centred};
 
 /// Starting with the system is offered where the client can set it.
@@ -24,11 +21,6 @@ pub fn describe_app(version: &'static str, log: Option<String>) {
 const TRACK: (u32, u32) = crate::controls::SWITCH;
 /// Below this column width a shortcut sits under its sentence.
 pub(super) const STACK: u32 = 480;
-const DEVICES: [DeviceKind; 3] = [
-    DeviceKind::Microphone,
-    DeviceKind::Speaker,
-    DeviceKind::Camera,
-];
 
 /// A change the sheet asked for. One runs at a time, with the profile's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +29,7 @@ pub(super) enum Ask {
     /// A switch in the notifications table: one setting, or two together.
     Cell(u8, (&'static str, bool), Option<(&'static str, bool)>),
     Startup(Option<bool>),
-    Volume(u8),
+    Voice(super::voice::Wish),
 }
 #[derive(Default)]
 pub(super) struct Switches {
@@ -59,15 +51,15 @@ impl Switches {
         }
     }
 }
-/// The answers the sheet waits for; a switch may also wait for the system's
-/// startup entry or the soundboard volume.
-pub(super) fn sheet_answer(result: &ResultView, switching: bool) -> bool {
-    match result {
-        ResultView::Admin(Panel::Account(_) | Panel::UpdatedProfile(_)) | ResultView::Error(_) => {
-            true
-        }
-        ResultView::Admin(Panel::Startup(_)) => switching,
-        ResultView::Board(b) => switching && matches!(**b, BoardView::Volume(_)),
+/// Whether the sheet waits for this answer to what it `asked`; its account
+/// is asked for without one.
+pub(super) fn sheet_answer(result: &ResultView, asked: Option<Ask>) -> bool {
+    match (result, asked) {
+        (ResultView::Error(_), _) => true,
+        (ResultView::Board(view), Some(Ask::Voice(wish))) => wish.answered(view),
+        (_, Some(Ask::Voice(_))) => false,
+        (ResultView::Admin(Panel::Account(_) | Panel::UpdatedProfile(_)), _) => true,
+        (ResultView::Admin(Panel::Startup(_)), asked) => asked.is_some(),
         _ => false,
     }
 }
@@ -169,22 +161,6 @@ pub(super) fn switch_hit(row: Rect) -> Rect {
         TRACK.0,
         TRACK.1 + 18,
     )
-}
-/// The stepper's two buttons at a row's end: quieter, then louder.
-fn steps(row: Rect) -> [Rect; 2] {
-    // A narrow column puts the stepper under its sentence.
-    let (y, end) = if row.width < STACK {
-        (row.y + row.height as i32 - 46, row.x + 140)
-    } else {
-        (
-            row.y + (row.height as i32 - 32) / 2,
-            row.x + row.width as i32 - 20,
-        )
-    };
-    [
-        Rect::new(end - 120, y, 32, 32),
-        Rect::new(end - 32, y, 32, 32),
-    ]
 }
 impl ChatScene {
     pub(super) fn failed(&self, target: Target) -> Option<&'static str> {
@@ -325,54 +301,6 @@ impl ChatScene {
         }
         p.close();
     }
-    pub(super) fn sounds_pane(&self, p: &mut Pane) {
-        if self.account_missing(p) {
-            return;
-        }
-        p.heading(web!("sounds.inCall"));
-        p.open();
-        let target = Target::Switch("joinLeaveSound");
-        p.switch(
-            target,
-            web!("preference.joinLeaveSound"),
-            web!("preference.joinLeaveSoundDetail"),
-            self.failed(target),
-        );
-        p.rule();
-        let detail = if self.voice.is_some() {
-            web!("sounds.soundboardVolumeDetail")
-        } else {
-            tr!(
-                "Dostępne po dołączeniu do kanału głosowego.",
-                "Available after joining a voice channel.",
-                "Verfügbar nach dem Beitritt zu einem Sprachkanal."
-            )
-        };
-        let failed = self.failed(Target::Volume(true));
-        let stacked = p.width < STACK;
-        let mut row = p.described(
-            web!("voice.soundboardVolume"),
-            detail.into(),
-            failed,
-            if self.voice.is_some() && !stacked {
-                136
-            } else {
-                0
-            },
-        );
-        if self.voice.is_some() && stacked {
-            row.height += 44;
-            p.y += 44;
-        }
-        if self.voice.is_some() {
-            let [down, up] = steps(row);
-            let label = web!("voice.soundboardVolume");
-            p.item(down, Target::Volume(false), label);
-            p.item(up, Target::Volume(true), label);
-        }
-        p.close();
-        p.links(&[Link::Sounds], self.voice.is_some());
-    }
     pub(super) fn advanced_pane(&self, p: &mut Pane) {
         if STARTUP {
             p.heading(web!("preference.system"));
@@ -408,44 +336,6 @@ impl ChatScene {
                 web!("preference.developerModeDetail"),
             )],
         );
-    }
-    pub(super) fn voice_pane(&self, p: &mut Pane) {
-        let Some(v) = &self.voice else {
-            p.note(tr!(
-                "Urządzenia i jakość obrazu ustawisz po dołączeniu do kanału głosowego.",
-                "Devices and video quality can be set after joining a voice channel.",
-                "Geräte und Bildqualität lassen sich nach dem Beitritt zu einem Sprachkanal einstellen."
-            ));
-            p.y += 20;
-            p.links(&[Link::Media], self.voice.is_some());
-            return;
-        };
-        p.heading(web!("voice.device"));
-        p.open();
-        let rows = [
-            web!("voice.microphone"),
-            web!("voice.speakers"),
-            web!("voice.camera"),
-            tr!("Jakość obrazu", "Video quality", "Bildqualität"),
-        ];
-        for (i, title) in rows.into_iter().enumerate() {
-            if i > 0 {
-                p.rule();
-            }
-            let value = if i < 3 {
-                v.device(DEVICES[i])
-            } else {
-                v.quality()
-            };
-            let room = (width(value, 14) + 40).min(p.width / 2);
-            let row = p.described(title, "".into(), None, room);
-            p.item(row, Target::Device(i as u8), title);
-        }
-        p.close();
-        p.y -= 20;
-        p.note(web!("voice.deviceImmediateDetail"));
-        p.y += 20;
-        p.links(&[Link::Media], self.voice.is_some());
     }
     pub(super) fn shortcuts_pane(&self, p: &mut Pane) {
         p.heading(web!("keybinds.voiceControls"));
@@ -556,17 +446,6 @@ impl ChatScene {
                 self.appearance.popups.ask = Some(super::notifications::PopupAsk::Check)
             }
             Page::Encryption => self.encryption_entered(),
-            Page::Voice => {
-                if let Some(v) = &mut self.voice
-                    && v.source().is_none()
-                {
-                    if v.connected {
-                        v.discover()
-                    } else {
-                        v.scan_local()
-                    }
-                }
-            }
             _ => {}
         }
     }
@@ -595,6 +474,7 @@ impl ChatScene {
     }
     pub(super) fn switch_action(&mut self, target: Target) {
         match target {
+            Target::Switch(_) if self.switch_later(target) => {}
             Target::Switch(key) => {
                 if let Some(on) = self.switch_value(target) {
                     self.ask(
@@ -620,58 +500,23 @@ impl ChatScene {
                     self.action = Some(Action::Social(stellarr_client::social::Op::Unblock(id)))
                 }
             }
-            Target::Volume(up) => {
-                let Some(v) = &self.voice else { return };
-                let now = match self.appearance.switches.asked {
-                    Some(Ask::Volume(level)) => level,
-                    _ => v.board_volume(),
-                };
-                let level = if up {
-                    (now / 5 * 5 + 5).min(100)
-                } else {
-                    now.div_ceil(5).saturating_sub(1) * 5
-                };
-                if level != now {
-                    self.ask(
-                        Ask::Volume(level),
-                        Op::Board(Box::new(Board::Volume(level))),
-                    )
-                }
-            }
-            Target::Device(i) => {
-                let Some(v) = &mut self.voice else { return };
-                // Changing a device under live video would cut it, as the
-                // voice panel also refuses; the preset follows at once.
-                let device = DEVICES.get(i as usize);
-                if device.is_some() && v.source().is_some() {
-                    self.appearance.error = Some(tr!(
-                        "Najpierw zatrzymaj obraz.",
-                        "Stop video first.",
-                        "Zuerst Video stoppen."
-                    ));
-                    return;
-                }
-                match device {
-                    Some(&kind) => v.cycle_device(kind),
-                    None => v.cycle_quality(),
-                }
-                // Only the device and preset keep at once; other unsaved tuning waits.
-                v.save_choices()
-            }
             Target::Shortcut(_) => self.open_link(Link::Keys),
             _ => {}
         }
     }
-    /// Takes the answer to a switch: the account with the new value, the
-    /// startup entry or the volume, or why it did not change.
+    /// Takes the answer to a switch: the account with the new value or the
+    /// startup entry, or why it did not change.
     pub(super) fn switch_answer(&mut self, ask: Ask, result: ResultView) {
+        if let Ask::Voice(wish) = ask {
+            return self.voice_answer(wish, result);
+        }
         match result {
             ResultView::Error(e) => {
                 let failed = match ask {
                     Ask::Preference(key, _) => (Target::Switch(key), language::worker_message(e)),
                     Ask::Cell(i, ..) => (Target::Cell(i), language::worker_message(e)),
                     Ask::Startup(_) => (Target::Startup, web!("preference.startupFailed")),
-                    Ask::Volume(_) => (Target::Volume(true), language::worker_message(e)),
+                    Ask::Voice(_) => return,
                 };
                 self.appearance.switches.failed = Some(failed);
             }
@@ -681,7 +526,7 @@ impl ChatScene {
                     && let Some(&on) = a.preferences.get("joinLeaveSound")
                     && let Some(v) = &mut self.voice
                 {
-                    v.board_settings(v.board_volume(), on)
+                    v.set_board_arrivals(on)
                 }
                 // Menus offer "Kopiuj identyfikator" from the next one opened.
                 if let Ask::Preference("developerMode", _) = ask {
@@ -691,13 +536,6 @@ impl ChatScene {
             }
             ResultView::Admin(Panel::UpdatedProfile(a)) => self.take_account(a),
             ResultView::Admin(Panel::Startup(on)) => self.appearance.switches.startup = Some(on),
-            ResultView::Board(b) => {
-                if let BoardView::Volume(level) = *b
-                    && let Some(v) = &mut self.voice
-                {
-                    v.board_settings(level, v.board_arrivals())
-                }
-            }
             _ => {}
         }
     }
@@ -731,68 +569,6 @@ impl ChatScene {
                     ..State::default()
                 };
                 self.kit(Place::Sheet, ROOM).switch(s, at, on, state)
-            }
-            Target::Volume(up) => {
-                let Some(v) = &self.voice else { return true };
-                s.rounded(r, 8, if hot { OVER } else { FIELD });
-                s.border(
-                    r,
-                    8,
-                    if focus { 2 } else { 1 },
-                    if focus { INK } else { LINE },
-                );
-                if up {
-                    icon(s, "plus", r.x + 7, r.y + 7, 18, INK);
-                    let level = match a.switches.asked {
-                        Some(Ask::Volume(level)) => level,
-                        _ => v.board_volume(),
-                    };
-                    let text = format!("{level}%");
-                    let gap = Rect::new(r.x - 56, r.y, 56, r.height);
-                    // `.vad-value`: 13 px, tabular.
-                    let face = Face::regular(13).tabular();
-                    let w = face.width(&text);
-                    face.draw(
-                        s,
-                        gap.x + (gap.width.saturating_sub(w) / 2) as i32,
-                        r.y + centred(13, r.height),
-                        &text,
-                        INK,
-                    );
-                } else {
-                    s.fill(Rect::new(r.x + 10, r.y + 15, 12, 2), INK);
-                }
-            }
-            Target::Device(i) => {
-                let Some(v) = &self.voice else { return true };
-                tint(s);
-                let value = if i < 3 {
-                    v.device(DEVICES[i as usize])
-                } else {
-                    v.quality()
-                };
-                let end = r.x + r.width as i32 - 44;
-                let w = width(value, 14).min(r.width / 2);
-                view::label(
-                    s,
-                    end - w as i32,
-                    r.y + centred(14, r.height),
-                    end,
-                    value,
-                    14,
-                    BODY,
-                );
-                icon(
-                    s,
-                    "caretR",
-                    end + 6,
-                    r.y + (r.height as i32 - 18) / 2,
-                    18,
-                    DIM,
-                );
-                if focus {
-                    s.border(r, 12, 2, INK);
-                }
             }
             Target::Shortcut(i) => {
                 tint(s);
@@ -887,77 +663,12 @@ mod tests {
         assert!(!c.tools.is_open());
     }
     #[test]
-    fn notifications_and_sounds_draw_the_account_switches() {
+    fn notifications_draw_the_account_switches() {
         let c = sheet(Page::Notifications, &["messageSound"]);
         assert_eq!(count(&c, |t| matches!(t, Target::Switch(_))), 2);
         assert_eq!(count(&c, |t| t == Target::Launch(Link::Notices)), 1);
         assert_eq!(c.preference("messageSound"), Some(true));
         assert_eq!(c.preference("mentionsOnly"), Some(false));
-        let c = sheet(Page::Sounds, &[]);
-        assert_eq!(count(&c, |t| t == Target::Switch("joinLeaveSound")), 1);
-        // The volume belongs to the call, so it has no buttons outside one.
-        assert_eq!(count(&c, |t| matches!(t, Target::Volume(_))), 0);
-    }
-    #[test]
-    fn sound_settings_reach_the_running_call() {
-        let mut c = sheet(Page::Sounds, &[]);
-        let mut voice = stellarr_client::voice::fixture();
-        voice.board_settings(50, false);
-        c.voice = Some(voice);
-        assert_eq!(count(&c, |t| matches!(t, Target::Volume(_))), 2);
-        c.activate_setting(Target::Volume(false));
-        assert_eq!(
-            c.take_action(),
-            Some(Action::Chat(0, Op::Board(Box::new(Board::Volume(45)))))
-        );
-        c.chat_result(0, ResultView::Board(Box::new(BoardView::Volume(45))));
-        assert_eq!(c.voice.as_ref().unwrap().board_volume(), 45);
-        c.activate_setting(Target::Switch("joinLeaveSound"));
-        assert_eq!(
-            c.take_action(),
-            Some(Action::Chat(
-                0,
-                Op::Admin(Request::Preference("joinLeaveSound", true))
-            ))
-        );
-        let me = Account::fixture("me", "Ada", "ada", "", "").with_preferences(&["joinLeaveSound"]);
-        c.chat_result(0, ResultView::Admin(Panel::Account(me)));
-        let v = c.voice.as_ref().unwrap();
-        assert!(v.board_arrivals());
-        assert_eq!(v.board_volume(), 45);
-        // The soundboard dialog turns it off in the call; the row follows.
-        c.voice.as_mut().unwrap().board_settings(45, false);
-        assert_eq!(
-            c.switch_value(Target::Switch("joinLeaveSound")),
-            Some(false)
-        );
-    }
-    #[test]
-    fn voice_rows_cycle_the_call_devices() {
-        let mut c = sheet(Page::Voice, &[]);
-        assert_eq!(count(&c, |t| matches!(t, Target::Device(_))), 0);
-        assert_eq!(count(&c, |t| t == Target::Launch(Link::Media)), 1);
-        c.voice = Some(stellarr_client::voice::fixture());
-        assert_eq!(count(&c, |t| matches!(t, Target::Device(_))), 4);
-        let before = c.voice.as_ref().unwrap().quality();
-        c.activate_setting(Target::Device(3));
-        assert_ne!(c.voice.as_ref().unwrap().quality(), before);
-        assert_eq!(c.appearance.error, None);
-    }
-    #[test]
-    fn live_video_takes_a_new_preset_but_keeps_its_devices() {
-        let mut c = sheet(Page::Voice, &[]);
-        let mut v = stellarr_client::voice::fixture();
-        v.connected = true;
-        v.preview_camera();
-        assert!(v.source().is_some());
-        c.voice = Some(v);
-        let before = c.voice.as_ref().unwrap().quality();
-        c.activate_setting(Target::Device(3));
-        assert_ne!(c.voice.as_ref().unwrap().quality(), before);
-        assert_eq!(c.appearance.error, None);
-        c.activate_setting(Target::Device(2));
-        assert!(c.appearance.error.is_some());
     }
     #[test]
     fn appearance_carries_the_reduced_motion_switch() {
@@ -1115,8 +826,6 @@ mod tests {
                 Page::Sessions,
                 Page::Encryption,
                 Page::Notifications,
-                Page::Sounds,
-                Page::Voice,
             ] {
                 let mut c = sheet(page, &[]);
                 c.resize(320, 660);
@@ -1127,14 +836,15 @@ mod tests {
                     };
                     let column = super::super::pane::launch_text(i.rect.width);
                     let detail = link.detail_in(false);
+                    let (name, small) = (super::super::pane::LAUNCH, Face::regular(13));
                     // Every line fits beside the caret: no word is cut off.
-                    for (text, size) in [(link.label(), 14), (detail, 13)] {
-                        for row in wrap(text, size, column) {
-                            assert!(width(row, size) <= column, "{row:?} in {locale:?}");
+                    for (text, face) in [(link.label(), name), (detail, small)] {
+                        for row in face.wrap(text, column) {
+                            assert!(face.width(row) <= column, "{row:?} in {locale:?}");
                         }
                     }
-                    let lines = |text, size| wrap(text, size, column).count() as u32;
-                    let text = 13 + lines(link.label(), 14) * 20 + 2 + lines(detail, 13) * 19;
+                    let lines = |text, face: Face| face.wrap(text, column).count() as u32;
+                    let text = 13 + lines(link.label(), name) * 20 + 2 + lines(detail, small) * 19;
                     assert!(text <= i.rect.height, "{} in {locale:?}", link.label());
                 }
             }

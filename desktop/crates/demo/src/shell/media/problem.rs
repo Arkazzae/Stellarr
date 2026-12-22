@@ -298,7 +298,7 @@ impl ChatScene {
             } else {
                 Call::Screen
             }),
-            Fix::Settings => self.more_settings(if p.kind == Kind::Mic { 0 } else { 2 }),
+            Fix::Settings => self.more_settings(),
             Fix::Copy => {
                 self.action = Some(Action::Copy(diagnostics(v, &p)));
                 self.shell.pop.copied = true;

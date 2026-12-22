@@ -309,7 +309,7 @@ impl ChatScene {
                     return self.shell.pop.open(m, popout);
                 }
                 Call::Menu(_) => return,
-                Call::Footer | Call::More(_) => return self.menu_action(open, c),
+                Call::Footer | Call::More(_) => return self.menu_action(c),
                 Call::Invite => return self.invite_from_call(),
                 _ => {}
             }
@@ -320,8 +320,7 @@ impl ChatScene {
         match c {
             Call::Pick(id) => {
                 let (index, value) = super::menus::pick(id);
-                v.choose(index, value);
-                v.save_choices()
+                v.choose(index, value)
             }
             Call::Menu(_)
             | Call::More(_)
@@ -330,15 +329,12 @@ impl ChatScene {
             | Call::Fix(_)
             | Call::Invite => {}
             Call::Hang => self.leave_voice(),
-            Call::Status => {
-                if self.activity_away().is_some() {
-                    self.shell.sound_page = None;
-                    self.shell.devices_open = false;
-                }
+            Call::Status if v.connected => {
                 if !self.shell.media_open {
                     self.media_action(Media)
                 }
             }
+            Call::Status => {}
             _ if !v.connected => {}
             Call::Mic => v.mute(),
             Call::Sound => v.deafen(),

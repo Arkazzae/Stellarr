@@ -1,0 +1,404 @@
+use super::*;
+use crate::controls::select_height;
+use stellarr_client::chat_ops::admin::{Account, Panel, Request as Admin};
+use stellarr_client::voice::board::{Group, Library, Sound};
+use stellarr_client::voice::check::Trouble;
+use stellarr_client::voice::{Update, fixture};
+
+const MIC: DeviceKind = DeviceKind::Microphone;
+
+fn sheet(page: Page, w: u32) -> ChatScene {
+    let mut c = ChatScene::connected(w, 800, "Klub".into(), "Ada".into(), vec!["ogólny".into()]);
+    let mut v = fixture();
+    v.stage_devices(
+        [
+            &["Mikrofon USB", "Kamera HD"],
+            &["Głośniki", "Słuchawki"],
+            &["Kamera HD"],
+        ],
+        ["Mikrofon USB", "Głośniki"],
+    );
+    c.voice = Some(v);
+    c.open_settings(Some(page));
+    c.take_action();
+    let me = Account::fixture("me", "Ada", "ada", "", "");
+    c.chat_result(0, ResultView::Admin(Panel::Account(me)));
+    c.event(Event::Move(1, 1), 0);
+    c
+}
+fn call(c: &ChatScene) -> &Controller {
+    c.voice.as_ref().unwrap()
+}
+fn has(c: &ChatScene, knob: Knob) -> bool {
+    let l = c.settings_layout();
+    l.items.iter().any(|i| i.target == Target::Voice(knob))
+}
+/// Where a control is once it is scrolled to.
+fn at(c: &mut ChatScene, knob: Knob) -> Rect {
+    let find = |l: &Layout| {
+        let item = l.items.iter().find(|i| i.target == Target::Voice(knob));
+        item.unwrap_or_else(|| panic!("missing {knob:?}")).rect
+    };
+    let l = c.settings_layout();
+    c.appearance.scroll = l.bring(find(&l));
+    find(&c.settings_layout())
+}
+fn press(c: &mut ChatScene, x: i32, y: i32) {
+    for e in [Event::Move(x, y), Event::Down, Event::Up] {
+        c.event(e, 0);
+    }
+}
+fn click(c: &mut ChatScene, knob: Knob) {
+    let r = at(c, knob);
+    press(c, r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
+}
+fn asked(c: &mut ChatScene) -> Option<Request> {
+    match c.take_action()? {
+        Action::Chat(_, Op::Board(request)) => Some(*request),
+        other => panic!("{other:?}"),
+    }
+}
+fn answer(c: &mut ChatScene, view: View) {
+    c.chat_result(0, ResultView::Board(Box::new(view)));
+}
+fn library(chosen: Option<&str>) -> Library {
+    let sound = |id: &str, name: &str| Sound {
+        id: id.into(),
+        name: name.into(),
+        glyph: "🔔".into(),
+        url: "/assets/abc".into(),
+        duration_seconds: 2.,
+        trim_start_seconds: 0.,
+        trim_end_seconds: 2.,
+    };
+    Library {
+        servers: vec![Group {
+            server_name: "Klub".into(),
+            sounds: vec![sound("bell", "Dzwonek"), sound("clap", "Oklaski")],
+        }],
+        selected_id: chosen.map(str::to_owned),
+        max_seconds: 5.,
+    }
+}
+fn chord(code: &str, ctrl: bool) -> Chord {
+    Chord {
+        code: code.into(),
+        ctrl,
+        alt: false,
+        shift: false,
+        meta: false,
+    }
+}
+
+#[test]
+fn a_device_is_picked_from_the_list_by_pointer_and_by_keyboard() {
+    let mut c = sheet(Page::Voice, 1280);
+    let r = at(&mut c, Knob::Device(MIC));
+    assert_eq!(r.height, select_height(1280));
+    press(&mut c, r.x + 20, r.y + 20);
+    assert!(c.appearance.voice.list.is_open());
+    // The system's own, then the two microphones, under the field.
+    press(
+        &mut c,
+        r.x + 30,
+        r.y + r.height as i32 + 6 + 5 + 3 * 35 - 10,
+    );
+    assert!(!c.appearance.voice.list.is_open());
+    assert_eq!(call(&c).chosen_device(MIC), Some("Kamera HD"));
+    // The arrows open it and move; Escape leaves the choice and the sheet.
+    c.event(Event::Key(Key::Down), 0);
+    c.event(Event::Key(Key::Up), 0);
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(c.appearance.open);
+    assert_eq!(call(&c).chosen_device(MIC), Some("Kamera HD"));
+    for key in [Key::Down, Key::Home, Key::Enter] {
+        c.event(Event::Key(key), 0);
+    }
+    assert_eq!(call(&c).chosen_device(MIC), None);
+}
+
+#[test]
+fn a_slider_follows_the_hand_off_its_track_and_the_keys() {
+    let mut c = sheet(Page::Voice, 1280);
+    let volume = Knob::Dial(Dial::Volume);
+    let r = at(&mut c, volume);
+    c.event(Event::Move(r.x + r.width as i32 / 2, r.y + 10), 0);
+    c.event(Event::Down, 0);
+    assert_eq!(call(&c).dial(Dial::Volume), 50);
+    c.event(Event::Move(r.x - 300, r.y + 200), 0);
+    assert_eq!(call(&c).dial(Dial::Volume), 0);
+    c.event(Event::Up, 0);
+    c.event(Event::Move(r.x + 200, r.y + 10), 0);
+    assert_eq!(call(&c).dial(Dial::Volume), 0);
+    c.event(Event::Key(Key::Right), 0);
+    assert_eq!(call(&c).dial(Dial::Volume), 5);
+    assert_eq!(c.appearance.focus, Some(Target::Voice(volume)));
+}
+
+#[test]
+fn the_quality_rests_while_the_connection_decides_and_stays_when_taken_over() {
+    let mut c = sheet(Page::Voice, 1280);
+    assert_eq!(call(&c).choice(3), 0);
+    let r = at(&mut c, Knob::Quality);
+    press(&mut c, r.x + 9, r.y + 10);
+    assert_eq!(call(&c).choice(3), 0);
+    let r = at(&mut c, Knob::Auto);
+    press(&mut c, r.x + r.width as i32 - 20, r.y + 20);
+    assert_eq!(call(&c).choice(3), PREMIUM);
+    let r = at(&mut c, Knob::Quality);
+    press(&mut c, r.x + 9, r.y + 10);
+    assert_eq!(call(&c).choice(3), 1);
+    assert_eq!(quality_said(1), format!("{}, 32 kb/s", quality_name(1)));
+}
+
+#[test]
+fn a_ladder_takes_the_arrows_round_and_shows_what_it_opens() {
+    let mut c = sheet(Page::Voice, 1280);
+    assert!(!has(&c, Knob::Record) && has(&c, Knob::Switch(Switch::Gate)));
+    click(&mut c, Knob::Talk(true));
+    assert!(call(&c).push_to_talk());
+    // The key has a row of its own, and the gate is the key's.
+    assert!(has(&c, Knob::Record) && !has(&c, Knob::Switch(Switch::Gate)));
+    c.event(Event::Key(Key::Right), 0);
+    assert!(!call(&c).push_to_talk());
+    let custom = Knob::Dial(Dial::Warmth);
+    assert!(!has(&c, custom));
+    click(&mut c, Knob::Profile(0));
+    c.event(Event::Key(Key::Left), 0);
+    assert_eq!(call(&c).choice(9), 4);
+    assert!(has(&c, custom));
+}
+
+#[test]
+fn the_talk_key_is_recorded_kept_at_once_and_put_back_when_refused() {
+    let mut c = sheet(Page::Voice, 1280);
+    click(&mut c, Knob::Talk(true));
+    let key = chord("KeyV", false);
+    assert!(!c.record_key(&key));
+    click(&mut c, Knob::Record);
+    assert!(c.record_key(&chord("ShiftLeft", false)) && c.appearance.voice.recording);
+    // Refused, it goes on waiting, and says why.
+    assert!(c.record_key(&chord("Enter", false)));
+    assert!(c.appearance.voice.recording && c.appearance.voice.refused.is_some());
+    assert!(c.record_key(&key));
+    c.event(Event::Key(Key::Talk(false)), 0);
+    assert!(!c.appearance.voice.recording);
+    assert_eq!(call(&c).keys.talk(), Some(&key));
+    let saved = call(&c).keys.clone();
+    assert_eq!(asked(&mut c), Some(Request::Bindings(saved.clone())));
+    answer(&mut c, View::Keys(saved));
+    // Cleared here, and refused by the server.
+    click(&mut c, Knob::Unbind);
+    assert_eq!(call(&c).keys.talk(), None);
+    assert!(asked(&mut c).is_some());
+    c.chat_result(0, ResultView::Error("Brak połączenia"));
+    assert_eq!(call(&c).keys.talk(), Some(&key));
+    assert!(c.appearance.voice.refused.is_some());
+    // Escape only ends the recording.
+    click(&mut c, Knob::Record);
+    assert!(c.record_key(&chord("Escape", false)));
+    assert!(!c.appearance.voice.recording && c.appearance.open);
+    assert_eq!(call(&c).keys.talk(), Some(&key));
+}
+
+#[test]
+fn the_defaults_come_back_only_after_the_question() {
+    let mut c = sheet(Page::Voice, 1280);
+    c.voice.as_mut().unwrap().set_dial(Dial::Volume, 20);
+    click(&mut c, Knob::Reset);
+    assert!(has(&c, Knob::Restore) && !has(&c, Knob::Reset));
+    click(&mut c, Knob::Keep);
+    assert_eq!(call(&c).dial(Dial::Volume), 20);
+    click(&mut c, Knob::Reset);
+    click(&mut c, Knob::Restore);
+    assert_eq!(call(&c).dial(Dial::Volume), 100);
+    assert!(has(&c, Knob::Reset));
+}
+
+#[test]
+fn a_check_that_failed_says_why_and_offers_another_try() {
+    let mut c = sheet(Page::Voice, 1280);
+    assert!(!has(&c, Knob::Again(MIC)));
+    c.voice.as_mut().unwrap().stage_checks(Shown {
+        microphone: Check::Failed(Trouble::Denied),
+        ..Shown::default()
+    });
+    assert!(has(&c, Knob::Again(MIC)));
+    let said = |c: &ChatScene| {
+        let tree = crate::accessibility::Snapshot::new(1., None, Some(c));
+        let mut items = tree.items.iter();
+        let status = items.find(|i| i.node.role() == accesskit::Role::Status);
+        status.and_then(|i| i.node.label().map(str::to_owned))
+    };
+    let denied = checks::refusal(MIC, Trouble::Denied, false)[1];
+    assert_eq!(said(&c).as_deref(), Some(denied));
+    // One that was chosen by name is gone; none at all is something else.
+    let [gone, none] = [true, false].map(|chosen| checks::refusal(MIC, Trouble::Missing, chosen));
+    assert_ne!(gone[1], none[1]);
+}
+
+/// The checks belong to the pane on screen, whichever way it is left.
+#[test]
+fn the_pane_is_left_by_every_way_out() {
+    let ways: [fn(&mut ChatScene); 4] = [
+        |c| c.activate_setting(Target::Nav(Page::Language)),
+        |c| {
+            c.event(Event::Key(Key::Escape), 0);
+        },
+        |c| c.shell.media_open = true,
+        |c| c.open_server_settings(crate::chat_ops::sheet::Pane::Sounds),
+    ];
+    for (i, leave) in ways.into_iter().enumerate() {
+        let mut c = sheet(Page::Voice, 1280);
+        assert_eq!(c.appearance.voice.shown, Some(Page::Voice));
+        click(&mut c, Knob::Reset);
+        leave(&mut c);
+        c.tick(1);
+        assert_eq!(c.appearance.voice.shown, None, "{i}");
+        assert!(!c.appearance.voice.asking);
+    }
+}
+
+#[test]
+fn a_join_sound_is_chosen_by_ear_and_a_refusal_puts_it_back() {
+    let mut c = sheet(Page::Sounds, 1280);
+    assert_eq!(asked(&mut c), Some(Request::Arrivals));
+    // Nothing is claimed or offered before the list is here.
+    click(&mut c, Knob::JoinSound);
+    assert!(!c.appearance.voice.list.is_open());
+    answer(&mut c, View::Library(library(Some("bell"))));
+    click(&mut c, Knob::Audition);
+    assert_eq!(asked(&mut c), Some(Request::Preview("bell".into(), true)));
+    c.chat_result(0, ResultView::Error("Brak połączenia"));
+    let r = at(&mut c, Knob::JoinSound);
+    press(&mut c, r.x + 20, r.y + 20);
+    for key in [Key::Down, Key::Enter] {
+        c.event(Event::Key(key), 0);
+    }
+    assert_eq!(c.appearance.voice.sounds.chosen(), Some("clap"));
+    assert_eq!(asked(&mut c), Some(Request::Choose("clap".into())));
+    // A switch pressed meanwhile waits for its turn.
+    let switch = Target::Switch("joinLeaveSound");
+    c.activate_setting(switch);
+    c.event(Event::Move(2, 2), 0);
+    assert_eq!(c.take_action(), None);
+    c.chat_result(0, ResultView::Error("Brak połączenia"));
+    assert_eq!(c.appearance.voice.sounds.chosen(), Some("bell"));
+    assert_eq!(
+        c.take_action(),
+        Some(Action::Chat(
+            0,
+            Op::Admin(Admin::Preference("joinLeaveSound", true))
+        ))
+    );
+    let me = Account::fixture("me", "Ada", "ada", "", "").with_preferences(&["joinLeaveSound"]);
+    c.chat_result(0, ResultView::Admin(Panel::Account(me)));
+    assert!(call(&c).board_arrivals());
+}
+
+#[test]
+fn a_sound_of_a_server_that_was_left_stays_chosen_and_a_failed_list_can_be_asked_for_again() {
+    let mut c = sheet(Page::Sounds, 1280);
+    asked(&mut c);
+    c.chat_result(0, ResultView::Error("Brak połączenia"));
+    assert_eq!(c.appearance.voice.sounds.status(), "");
+    click(&mut c, Knob::Reload);
+    assert_eq!(
+        c.appearance.voice.sounds.status(),
+        web!("voice.joinSoundLoading")
+    );
+    assert_eq!(asked(&mut c), Some(Request::Arrivals));
+    answer(&mut c, View::Library(library(Some("gone"))));
+    let offer = c.offer(Knob::JoinSound);
+    let shown = &offer.rows[offer.chosen.unwrap()];
+    assert_eq!(shown.label, web!("voice.joinSoundUnavailable"));
+    assert!(c.knob_off(Knob::Audition) && !has(&c, Knob::Reload));
+    let none = offer.rows.iter().position(|row| row.id.is_empty());
+    assert_eq!(none, Some(0));
+}
+
+#[test]
+fn the_panel_stays_in_view_beside_the_settings_and_stands_before_them_in_a_narrow_window() {
+    let place = |c: &ChatScene, knob| {
+        let l = c.settings_layout();
+        l.items
+            .iter()
+            .find(|i| i.target == Target::Voice(knob))
+            .unwrap()
+            .rect
+    };
+    let (check, field) = (Knob::Check(MIC), Knob::Device(MIC));
+    let mut c = sheet(Page::Voice, 1280);
+    let before = (place(&c, check), place(&c, field));
+    assert!(before.0.x > before.1.x + before.1.width as i32);
+    c.appearance.scroll = 300;
+    assert_eq!(place(&c, field).y, before.1.y - 300);
+    assert!((before.0.y - place(&c, check).y) <= 30);
+    // At the end the panel goes with the settings rather than past them.
+    c.appearance.scroll = i32::MAX;
+    let l = c.settings_layout();
+    let foot = l.items.iter().map(|i| i.rect.y + i.rect.height as i32);
+    assert!(foot.max().unwrap() <= l.body.y + l.body.height as i32);
+    for w in [900, 390] {
+        let c = sheet(Page::Voice, w);
+        assert!(place(&c, check).y < place(&c, field).y, "{w}");
+    }
+}
+
+/// Every width the web lays the panes out for keeps its controls inside
+/// their column and apart from each other.
+#[test]
+fn nothing_overlaps_or_leaves_the_column_at_any_width() {
+    use stellarr_client::language::{Locale, activate};
+    let before = activate(Locale::Pl);
+    for locale in Locale::ALL {
+        activate(locale);
+        for w in [320, 390, 620, 700, 767, 768, 900, 1001, 1100, 1280] {
+            for page in [Page::Voice, Page::Sounds] {
+                let mut c = sheet(page, w);
+                asked(&mut c);
+                c.chat_result(0, ResultView::Error("Brak połączenia"));
+                let v = c.voice.as_mut().unwrap();
+                v.set_push_to_talk(true);
+                v.choose(9, 4);
+                v.stage_checks(Shown {
+                    microphone: Check::Failed(Trouble::Denied),
+                    speaker: Check::Failed(Trouble::Failed),
+                    camera: Check::Failed(Trouble::Missing),
+                });
+                c.appearance.voice.asking = true;
+                let l = c.settings_layout();
+                let knobs: Vec<_> = l.items.iter().filter(|i| i.scrolling).collect();
+                for (i, a) in knobs.iter().enumerate() {
+                    let r = a.rect;
+                    let inside =
+                        r.x >= l.body.x && r.x + r.width as i32 <= l.body.x + l.body.width as i32;
+                    assert!(inside && r.width >= 24, "{:?} at {w}: {r:?}", a.target);
+                    for b in &knobs[i + 1..] {
+                        let over = r.intersection(b.rect);
+                        assert!(over.is_none(), "{:?} on {:?} at {w}", a.target, b.target);
+                    }
+                }
+                c.draw(&mut Surface::recorder(w, 800));
+            }
+        }
+    }
+    activate(before);
+}
+
+#[test]
+fn settings_opened_from_the_stage_give_it_back_only_while_the_call_goes_on() {
+    let mut c = sheet(Page::Voice, 1280);
+    c.close_settings();
+    c.activate(Control::Voice(0));
+    c.voice_update(Update::Connected(1));
+    c.media_action(Control::Media);
+    c.more_settings();
+    assert!(c.appearance.open && !c.stage_panel());
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.appearance.open && c.stage_panel());
+    c.more_settings();
+    c.leave_voice();
+    c.event(Event::Key(Key::Escape), 0);
+    assert!(!c.appearance.open && !c.shell.media_open);
+}

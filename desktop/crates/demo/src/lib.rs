@@ -492,6 +492,8 @@ impl ChatScene {
         self.follow_field();
         self.settle_side();
         self.place_activity();
+        self.follow_voice_pane();
+        self.settle_voice();
         redraw
     }
     fn handle_event(&mut self, event: Event, now_ms: u64) -> bool {
@@ -526,7 +528,7 @@ impl ChatScene {
             return true;
         };
         if self.appearance.open && !self.tools.is_open() {
-            self.appearance_event(event);
+            self.settings_event(event, now_ms);
             return true;
         }
         if self.direct_in_front() {
@@ -830,16 +832,18 @@ impl ChatScene {
         self.expire_typing(now_ms);
         self.animate_gallery(now_ms);
         self.tick_gifs(now_ms);
-        // A device test's meter and a device scan's list change as they
-        // run, and the window looks at them this often meanwhile.
-        const PROBE_MS: u64 = 50;
-        let busy = self.voice.as_mut().is_some_and(|v| v.poll_probe());
-        self.shell.probe_due = busy.then_some(now_ms + PROBE_MS);
+        // The settings' checks bring a level and a picture as they run, and
+        // the devices they show come and go.
+        self.follow_voice_pane();
+        let checks = self.voice.as_mut().map(|v| v.poll_checks());
+        let (checked, next) = checks.unwrap_or_default();
+        self.shell.probe_due = next.map(|ms| now_ms + ms);
         self.sound_tick(now_ms);
         self.invite_tick(now_ms);
         self.memo_tick(now_ms);
         self.events_tick(now_ms);
         self.rail_tick(now_ms)
+            | checked
             | self.sheet_tick(now_ms)
             | self.board_tick(now_ms)
             | self.call_tick(now_ms)

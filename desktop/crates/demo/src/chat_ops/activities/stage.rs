@@ -120,8 +120,6 @@ impl ChatScene {
     /// The call's view, as the web's `returnToChannel`: the stage opens on
     /// the call, whatever of the call's panels was open over it.
     pub(super) fn open_call_view(&mut self) {
-        self.shell.sound_page = None;
-        self.shell.devices_open = false;
         if !self.shell.media_open {
             self.media_action(Control::Media);
         }
@@ -492,7 +490,7 @@ impl ChatScene {
                 let step = if *k == Key::Left { -5 } else { 5 };
                 let level = match t {
                     Target::Volume => s.volume,
-                    _ => self.voice.as_ref().map_or(0, |v| v.position(1)),
+                    _ => self.voice.as_ref().map_or(0, |v| v.volume()),
                 };
                 let level = (i32::from(level) + step).clamp(0, 100) as u8;
                 slide(s, &mut self.voice, t, level);

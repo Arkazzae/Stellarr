@@ -10,30 +10,6 @@ impl ChatScene {
                 web!("settings.sessions.title"),
                 Op::Security(stellarr_client::chat_ops::security::Op::Activity),
             ),
-            4 => {
-                if self.in_stage_window(|chat| chat.setting_request(4)) {
-                    return;
-                }
-                if let Some(v) = &mut self.voice {
-                    if v.source().is_some() {
-                        self.notice(tr!(
-                            "Najpierw zatrzymaj obraz.",
-                            "Stop video first.",
-                            "Zuerst Video stoppen."
-                        ));
-                        return;
-                    }
-                    self.shell.media_open = true;
-                    self.shell.media_focus = None;
-                    self.shell.sound_page = Some(6);
-                    if v.connected {
-                        v.discover()
-                    } else {
-                        v.scan_local()
-                    }
-                }
-                return;
-            }
             _ => return self.open_admin(),
         };
         self.tools.show(pick.0.clone(), "", vec![pick]);

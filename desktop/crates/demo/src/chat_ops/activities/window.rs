@@ -5,7 +5,7 @@
 use super::consent::{device_icon, device_name, device_stop};
 use super::*;
 use stellarr_client::chat_ops::activities::{Device, dock};
-use stellarr_client::voice::Controller;
+use stellarr_client::voice::{Controller, Dial};
 use stellarr_ui::text::{Face, centred, line_count};
 
 const MIN: (u32, u32) = (360, 260);
@@ -869,7 +869,7 @@ impl ChatScene {
                 let t = s.focus.unwrap();
                 let level = match t {
                     Target::Volume => s.volume,
-                    _ => self.voice.as_ref().map_or(0, |v| v.position(1)),
+                    _ => self.voice.as_ref().map_or(0, |v| v.volume()),
                 };
                 let level = (i32::from(level) + step).clamp(0, 100) as u8;
                 slide(s, &mut self.voice, t, level);
@@ -973,7 +973,7 @@ impl ChatScene {
                 }
             }
             self.activity_full_screen(false);
-            self.more_settings(0);
+            self.more_settings();
             return;
         }
         // A call's activity is full screen with the stage, which the window
@@ -1426,7 +1426,7 @@ impl ChatScene {
         }
         if let (Some(track), Some(v)) = (at(Target::CallVolume), self.voice.as_ref()) {
             rule(s, track.y - 29);
-            let level = v.position(1);
+            let level = v.volume();
             let name = web!("activities.callVolume");
             slider(
                 s,
@@ -1768,11 +1768,10 @@ fn tab(s: &mut Session, order: &[Target], content: Rect, reverse: bool) {
 pub(super) fn volume_at(track: Rect, x: i32) -> u8 {
     ((x - track.x).clamp(0, track.width as i32) as u32 * 100 / track.width.max(1)) as u8
 }
-/// The call's volume is kept at once, as the web keeps it; the voice
-/// settings' other unsaved changes stay unsaved.
+/// The call's volume is kept as soon as the slider is let go of.
 pub(super) fn keep_call_volume(voice: &mut Option<Controller>) {
     if let Some(v) = voice {
-        v.save_output_volume()
+        v.write_settings()
     }
 }
 /// Sets what a slider stands for: the game's volume, or the call's, which
@@ -1782,7 +1781,7 @@ pub(super) fn slide(s: &mut Session, voice: &mut Option<Controller>, t: Target, 
         Target::Volume => set_volume(s, level),
         _ => {
             if let Some(v) = voice {
-                v.set_position(1, level)
+                v.set_dial(Dial::Volume, level.into())
             }
         }
     }

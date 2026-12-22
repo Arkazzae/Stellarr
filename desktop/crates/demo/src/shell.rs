@@ -40,13 +40,7 @@ pub(super) enum Control {
     Deafen,
     Hangup,
     Media,
-    AudioPage,
     Tune(u8, bool),
-    Devices,
-    InputRoute,
-    OutputRoute,
-    CameraRoute,
-    VideoQuality,
     StopVideo,
     Camera,
     PublishCamera,
@@ -204,14 +198,14 @@ pub(super) struct Shell {
     pub clock: media::Clock,
     pub pop: media::Pop,
     pub stage_full: bool,
-    pub sound_page: Option<u8>,
-    pub devices_open: bool,
-    /// When a running device test or device scan is next looked at, in
-    /// scene time.
+    /// When the settings' checks and the devices they follow are next
+    /// looked at, in scene time.
     pub probe_due: Option<u64>,
     pub(crate) events: events_row::EventsRow,
     pub share_warning: bool,
     pub media_focus: Option<Control>,
+    /// The main window is to come to the front.
+    pub front: bool,
     pub stage: media::StageView,
     /// What stands beside a conversation's call.
     pub beside: crate::social::Beside,
@@ -1094,8 +1088,7 @@ impl ChatScene {
         let room = &mut self.rooms[a];
         let pending = self.live.as_ref().is_some_and(|l| l.pending[a].is_some());
         match c {
-            Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
-            | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
+            Media | Tune(..) | StopVideo | Camera | PublishCamera | Share | ShareTarget
             | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid | FullStage
             | Strip | Unwatch | ScreenFull | StopCamera | StopScreen | ShareVolume
             | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut | Pip => {
@@ -1352,9 +1345,7 @@ impl ChatScene {
 impl ChatScene {
     pub fn leave_voice(&mut self) {
         self.shell.media_open = false;
-        self.shell.sound_page = None;
         self.shell.share_warning = false;
-        self.shell.devices_open = false;
         self.shell.media_focus = None;
         self.shell.pop.menu = None;
         if let Some(v) = &mut self.voice {
@@ -1378,11 +1369,8 @@ impl ChatScene {
                 return;
             }
             if (!v.connected && v.current.is_some()) || error.is_some() {
-                v.stop_probe();
                 self.shell.media_open = false;
-                self.shell.sound_page = None;
                 self.shell.share_warning = false;
-                self.shell.devices_open = false;
                 self.shell.media_focus = None;
                 self.voice_press = None;
                 if let Some(p) = self.shell.popout.as_mut() {
@@ -1485,12 +1473,7 @@ impl ChatScene {
                             0 if free && !self.shell.media_open => self.media_action(Media),
                             1 if !v.deaf || free => v.deafen(),
                             2 if v.camera() => self.media_action(StopCamera),
-                            2 if free
-                                && !v.camera()
-                                && self.shell.sound_page.is_none()
-                                && !self.shell.share_warning
-                                && !self.shell.devices_open =>
-                            {
+                            2 if free && !v.camera() && !self.shell.share_warning => {
                                 if self.parked() {
                                     // Only over the stage there; a panel in front waits.
                                     self.in_stage_window(|chat| {
@@ -1513,10 +1496,7 @@ impl ChatScene {
                     v.talk(*down);
                     return true;
                 }
-                Event::Blur => {
-                    v.stop_talking();
-                    v.stop_probe();
-                }
+                Event::Blur => v.stop_talking(),
                 _ => {}
             }
         }
@@ -1530,8 +1510,6 @@ impl ChatScene {
             Event::Key(Key::Escape) if panel => Media,
             Event::Tab { reverse } if panel => {
                 let mut buttons = self.media_buttons();
-                // Each pointer track has a pair of focusable step buttons.
-                buttons.retain(|(control, _, _)| !matches!(control, Tune(40..=55, _)));
                 // An open panel keeps the keyboard until it closes.
                 let pop = self.shell.pop.menu.is_some();
                 buttons.retain(|(c, _, _)| match c {
@@ -1589,7 +1567,7 @@ impl ChatScene {
             _ => return panel,
         };
         if self.voice.as_ref().is_some_and(|v| v.current.is_none())
-            && matches!(action, Media | AudioPage | Tune(..))
+            && matches!(action, Media | Tune(..))
         {
             self.media_action(action);
             return true;
@@ -1601,8 +1579,7 @@ impl ChatScene {
             match action {
                 Level(i) if panel => v.cycle_level(i),
                 Hangup => self.leave_voice(),
-                Media | AudioPage | Tune(..) | Devices | InputRoute | OutputRoute | CameraRoute
-                | VideoQuality | StopVideo | Camera | PublishCamera | Share | ShareTarget
+                Media | Tune(..) | StopVideo | Camera | PublishCamera | Share | ShareTarget
                 | ShareAudio | ConfirmShare | Tile(_) | Slot | Act(_) | Cinema | Grid
                 | FullStage | Strip | Unwatch | ScreenFull | StopCamera | StopScreen
                 | ShareVolume | SharePreview | ShareStop | MicToggle | SoundToggle | PopOut
@@ -1623,7 +1600,8 @@ pub(crate) use account::Part as AccountPart;
 #[cfg(test)]
 pub(crate) use media::fixture_picture;
 pub(crate) use media::{
-    ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize, ellipsize_face, video,
+    ActivityBar, Call, SlotInput, SlotKey, StageActivity, ellipsize, ellipsize_face, noise_hint,
+    noise_label, video,
 };
 pub use media::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use motion::{SideKey, fade, mix};

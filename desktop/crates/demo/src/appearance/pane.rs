@@ -46,10 +46,8 @@ pub(super) enum Target {
     Startup,
     /// The n-th person on the blocked list.
     Unblock(u16),
-    /// Microphone, speakers, camera, then video quality.
-    Device(u8),
-    /// The soundboard volume, louder or quieter.
-    Volume(bool),
+    /// A control of the voice and the sounds panes.
+    Voice(super::voice::Knob),
     /// A voice shortcut by its place in the call's bindings.
     Shortcut(u8),
     /// A switch in the notifications table, by row and column.
@@ -105,6 +103,16 @@ pub(super) enum Decor {
     Card(Rect),
     /// A small filled bar, like a segment of a strength meter.
     Bar(Rect, Color),
+    /// What the voice and the sounds panes draw besides their controls.
+    Voice(Rect, super::voice::Part),
+}
+/// A part of a pane that stays in view beside the rest as it scrolls.
+pub(super) struct Pinned {
+    pub items: std::ops::Range<usize>,
+    pub decor: std::ops::Range<usize>,
+    pub top: i32,
+    /// How far down it may go: the pane's end.
+    pub room: i32,
 }
 /// Stacks a pane's sections down the scrolling column, the way the web
 /// stacks `.sc` sections: a heading on the sheet, then a box of rows.
@@ -114,6 +122,7 @@ pub(super) struct Pane {
     pub y: i32,
     pub items: Vec<Item>,
     pub decor: Vec<Decor>,
+    pub pinned: Option<Pinned>,
     group: Option<usize>,
 }
 impl Pane {
@@ -124,6 +133,7 @@ impl Pane {
             y,
             items: vec![],
             decor: vec![],
+            pinned: None,
             group: None,
         }
     }
@@ -190,6 +200,8 @@ impl Pane {
         self.y += r.height as i32;
     }
 }
+/// A launch row's name, as `.frm-lab` sets a setting's.
+pub(super) const LAUNCH: Face = Face::new(14, 500);
 /// The text column of a launch row, between its padding and the caret.
 pub(super) fn launch_text(row: u32) -> u32 {
     row.saturating_sub(68)
@@ -197,7 +209,7 @@ pub(super) fn launch_text(row: u32) -> u32 {
 /// A launch row is as tall as its name and sentence once they wrap.
 pub(super) fn launch_height(label: &str, detail: &str, row: u32) -> u32 {
     let w = launch_text(row);
-    let names = wrap(label, 14, w).count().max(1) as u32;
+    let names = LAUNCH.wrap(label, w).count().max(1) as u32;
     let lines = wrap(detail, 13, w).count().max(1) as u32;
     64 + (names - 1) * 20 + (lines - 1) * 19
 }
@@ -215,6 +227,8 @@ pub(super) struct Layout {
     pub offset: i32,
     /// The profile's save bar under the pane column.
     pub bar: Option<Rect>,
+    /// The decorations that stay in view, and how far down they moved.
+    pinned: Option<(std::ops::Range<usize>, i32)>,
     sample: i32,
     titles: Vec<(&'static str, i32, Face)>,
     captions: Vec<(&'static str, i32)>,
@@ -228,6 +242,11 @@ impl Layout {
         } else {
             self.dialog
         }
+    }
+    /// How far up a decoration is drawn from where it was laid out.
+    pub fn lift(&self, i: usize) -> i32 {
+        let pinned = self.pinned.as_ref().filter(|(kept, _)| kept.contains(&i));
+        self.offset - pinned.map_or(0, |(_, down)| *down)
     }
     pub fn reveal(&self, r: Rect) -> i32 {
         let (start, end) = if self.rail == 0 {
@@ -461,6 +480,7 @@ impl ChatScene {
             max: 0,
             offset: 0,
             bar,
+            pinned: None,
             sample: 0,
             titles: vec![],
             captions,
@@ -486,6 +506,13 @@ impl ChatScene {
         }
         layout.max = (pane.y + tail - body.y - body.height as i32).max(0);
         layout.offset = a.scroll.clamp(0, layout.max);
+        if let Some(pin) = pane.pinned {
+            let down = (layout.offset + body.y + 6 - pin.top).clamp(0, pin.room);
+            for item in &mut pane.items[pin.items] {
+                item.rect.y += down;
+            }
+            layout.pinned = Some((pin.decor, down));
+        }
         for item in &mut pane.items {
             item.rect.y -= layout.offset;
         }
@@ -917,11 +944,12 @@ impl ChatScene {
             center(s, err, error, 13, Face::regular(13), RED)
         }
         self.draw_bio_emoji(s);
+        self.draw_voice_layers(s, &l);
         self.paint_palette_question(s);
     }
     fn paint_decor(&self, s: &mut Surface, l: &Layout) {
-        let dy = l.offset;
-        for d in &l.decor {
+        for (i, d) in l.decor.iter().enumerate() {
+            let dy = l.lift(i);
             match d {
                 Decor::Group(r) => {
                     let r = Rect::new(r.x, r.y - dy, r.width, r.height);
@@ -962,6 +990,9 @@ impl ChatScene {
                 }
                 Decor::Bar(r, color) => {
                     s.rounded(Rect::new(r.x, r.y - dy, r.width, r.height), 2, *color)
+                }
+                Decor::Voice(r, part) => {
+                    self.paint_voice_part(s, Rect::new(r.x, r.y - dy, r.width, r.height), part)
                 }
             }
         }
@@ -1123,6 +1154,7 @@ impl ChatScene {
         if self.paint_profile_item(s, item, hot)
             || self.paint_switch_item(s, item, hot)
             || self.paint_slot_item(s, item, state)
+            || self.paint_voice_item(s, item, state)
             || self.paint_notification_item(s, item, hot)
         {
             return;
@@ -1193,8 +1225,8 @@ impl ChatScene {
                 // The same column `launch_height` measured, so nothing is cut.
                 let w = launch_text(rect.width);
                 let mut top = y + 14;
-                for row in wrap(item.label, 14, w) {
-                    draw(s, x + 20, top, row, 14, INK);
+                for row in LAUNCH.wrap(item.label, w) {
+                    LAUNCH.draw(s, x + 20, top, row, INK);
                     top += 20;
                 }
                 top += 2;

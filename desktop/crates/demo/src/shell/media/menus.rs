@@ -442,41 +442,37 @@ impl ChatScene {
         pop.scroll = (pop.scroll as i64 + delta).clamp(0, most) as u32;
         true
     }
-    pub(crate) fn menu_action(&mut self, open: Option<Menu>, c: Call) {
+    pub(crate) fn menu_action(&mut self, c: Call) {
         match c {
-            Call::Footer => self.more_settings(if open == Some(Menu::Camera) { 2 } else { 0 }),
             Call::More(0) => self.sound_menu(false),
             Call::More(1) => self.shell.stage_full = !self.shell.stage_full,
-            Call::More(2) => self.more_settings(0),
             Call::More(4) => self.media_action(Cinema),
             Call::More(5) => self.invite_from_call(),
-            Call::More(_) => self.more_settings(2),
+            Call::Footer | Call::More(_) => self.more_settings(),
             _ => {}
         }
     }
-    /// The full voice settings on a tab. They wait while video runs, so the
-    /// call's device list opens then, or its own pages during a share.
-    pub(crate) fn more_settings(&mut self, tab: u8) {
-        if self.in_stage_window(|chat| chat.more_settings(tab)) {
+    /// The account's voice settings, in the main window. They take the
+    /// stage's place there, which comes back when they close.
+    pub(crate) fn more_settings(&mut self) {
+        if let Some(p) = self.shell.popout.as_mut().filter(|p| p.active) {
+            p.settings = true;
             return;
         }
-        if let Some(sharing) = self
-            .live_call()
-            .filter(|v| v.source().is_some())
-            .map(|v| v.sharing())
-        {
-            self.shell.media_open = true;
-            if sharing {
-                self.shell.sound_page = Some(0);
-            } else {
-                self.media_action(Devices);
+        let stage = std::mem::take(&mut self.shell.media_open);
+        if stage {
+            if let Some(v) = self.voice.as_mut() {
+                if self.shell.share_warning {
+                    v.cancel_share();
+                }
+                v.monitor(false);
             }
-            return;
+            self.shell.stage_full = false;
+            self.shell.share_warning = false;
+            self.shell.media_focus = None;
+            self.sync_stage_tiles();
         }
-        self.setting_request(4);
-        if self.shell.sound_page == Some(6) {
-            self.shell.sound_page = Some(6 + tab)
-        }
+        self.open_voice_settings(stage);
     }
     pub(crate) fn paint_pop(&self, s: &mut Surface) {
         let Some(l) = self.pop_layout() else { return };

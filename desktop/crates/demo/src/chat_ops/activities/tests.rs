@@ -1220,9 +1220,9 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
         &mut c,
         Rect::new(track.x + track.width as i32 / 2 - 1, track.y, 2, 20),
     );
-    assert_eq!(c.voice.as_ref().unwrap().position(1), 50);
+    assert_eq!(c.voice.as_ref().unwrap().volume(), 50);
     c.event(Event::Key(Key::Right), 0);
-    assert_eq!(c.voice.as_ref().unwrap().position(1), 55);
+    assert_eq!(c.voice.as_ref().unwrap().volume(), 55);
     let s = c.activity.session.as_ref().unwrap();
     assert!(s.settings && s.volume == 100 && !s.muted);
     let tree = read(&c);
@@ -1239,17 +1239,15 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
     assert!(c.activity.dock_always && c.activity.session.as_ref().unwrap().settings);
     press(&mut c, "Zawsze wysuwaj dok przy krawędzi");
     assert!(!c.activity.dock_always);
-    // The call's sound settings take the stage, as from the call's own
+    // The voice settings take the stage's place, as from the call's own
     // panels; the activity runs on out of sight until they close.
     let voice = session_target(&c, T::VoiceSettings).unwrap();
     click(&mut c, voice);
-    assert!(c.shell.sound_page.is_some() && !c.activity.session.as_ref().unwrap().settings);
+    assert!(c.appearance.open && !c.activity.session.as_ref().unwrap().settings);
     assert!(c.activity_slot().unwrap().hidden && c.activity.session.is_some());
-    // The dock's line leads back from there too.
-    assert_eq!(c.activity_away(), Some("Orbita"));
-    c.activate(Control::Call(crate::shell::Call::Status));
+    c.event(Event::Key(Key::Escape), 0);
     c.sync_body();
-    assert!(c.stage_panel() && c.shell.sound_page.is_none());
+    assert!(c.stage_panel() && !c.appearance.open);
     assert!(!c.activity_slot().unwrap().hidden);
     // Your own window has no call: only the game's sound and the rest.
     let mut c = scene(1280);
@@ -1268,7 +1266,7 @@ fn settings_hold_the_call_volume_the_dock_rule_and_the_voice_settings() {
 }
 
 #[test]
-fn the_call_volume_is_kept_at_once_and_alone() {
+fn the_call_volume_is_kept_when_its_slider_is_let_go() {
     use stellarr_client::voice::fixture_kept;
     let dir = std::env::temp_dir().join(format!(
         "stellarr-voice-{}",
@@ -1277,10 +1275,6 @@ fn the_call_volume_is_kept_at_once_and_alone() {
     let file = dir.join("voice-v1.json");
     let mut c = scene(1280);
     let (mut voice, _saving) = fixture_kept(file.clone());
-    // Another tuning edit waits for Zapisz lokalnie.
-    voice.tune(0, true);
-    let pending = voice.parameter(0);
-    assert_eq!(pending, "+1 dB");
     // Its rooms, to be in a call there.
     voice.rooms = std::mem::take(&mut stellarr_client::voice::fixture().rooms);
     c.voice = Some(voice);
@@ -1295,19 +1289,11 @@ fn the_call_volume_is_kept_at_once_and_alone() {
         &mut c,
         Rect::new(track.x + track.width as i32 / 2 - 1, track.y, 2, 20),
     );
-    // The file has the new volume and not the other edit, which the voice
-    // settings still show beside the new volume.
     let kept = || fixture_kept(file.clone()).0;
-    assert_eq!(
-        (kept().position(1), kept().parameter(0)),
-        (50, "+0 dB".into())
-    );
-    let v = c.voice.as_ref().unwrap();
-    assert_eq!((v.position(1), v.parameter(0)), (50, pending.clone()));
+    assert_eq!(kept().volume(), 50);
     // A step with the keyboard is kept as well.
     c.event(Event::Key(Key::Right), 0);
-    assert_eq!(kept().position(1), 55);
-    assert_eq!(c.voice.as_ref().unwrap().parameter(0), pending);
+    assert_eq!(kept().volume(), 55);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

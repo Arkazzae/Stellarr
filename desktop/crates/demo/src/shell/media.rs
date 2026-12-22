@@ -7,17 +7,16 @@ mod dock;
 mod menus;
 mod popout;
 mod problem;
-mod settings;
 mod stage;
 mod tiles;
 use crate::view::label;
 pub(crate) use activity_slot::{ActivityBar, SlotInput, SlotKey};
 pub(crate) use dock::{Call, Clock, ellipsize, ellipsize_face};
-pub(crate) use menus::{Menu, Pop};
+pub(crate) use menus::{Menu, Pop, noise_hint, noise_label};
 pub use popout::{Edge, PIP_SIZE, POPOUT_SIZE, PipInput, Windows};
 pub(crate) use popout::{PipView, Popout};
 use stellarr_client::voice::Picture;
-use stellarr_client::voice::{DeviceKind, Source};
+use stellarr_client::voice::Source;
 use stellarr_ui::paint::{Fit, Yuv};
 use stellarr_ui::text::centred;
 pub(crate) use tiles::{StageActivity, StageView};
@@ -49,41 +48,6 @@ pub(crate) fn fixture_picture(
     std::sync::Arc::new(Picture::from_rgba(width, height, frame.pixels(), stream).unwrap())
 }
 
-fn pages() -> [&'static str; 6] {
-    [
-        tr!("Poziomy i głos", "Levels and voice", "Pegel und Stimme"),
-        tr!("Przetwarzanie", "Processing", "Verarbeitung"),
-        tr!(
-            "Odsłuch i jakość",
-            "Playback and quality",
-            "Wiedergabe und Qualität"
-        ),
-        tr!("Korektor głosu", "Voice EQ", "Sprach-EQ"),
-        tr!("Obraz i zapis", "Video and saving", "Video und Speichern"),
-        tr!("Urządzenia", "Devices", "Geräte"),
-    ]
-}
-fn params() -> [&'static str; 17] {
-    [
-        web!("voiceBar.micDrawerTitle"),
-        tr!("Głośność", "Volume", "Lautstärke"),
-        tr!("Mówienie", "Input mode", "Sprechen"),
-        "Opus",
-        web!("voice.noiseReduction"),
-        "Echo · AEC3",
-        "Auto · AGC2",
-        tr!("Bramka", "Gate", "Gate"),
-        tr!("Czułość", "Sensitivity", "Empfindlichkeit"),
-        web!("srv.profile"),
-        web!("voice.eq.compression"),
-        web!("voiceBar.cameraDrawerTitle"),
-        tr!("Bas · 160 Hz", "Bass · 160 Hz", "Bass · 160 Hz"),
-        tr!("Dół · 360 Hz", "Low · 360 Hz", "Tiefen · 360 Hz"),
-        tr!("3,1 kHz", "3.1 kHz", "3,1 kHz"),
-        tr!("Góra · 8 kHz", "High · 8 kHz", "Höhen · 8 kHz"),
-        tr!("Ekran", "Screen", "Bildschirm"),
-    ]
-}
 impl ChatScene {
     pub(crate) fn media_action(&mut self, c: Control) {
         if let Control::Call(c) = c {
@@ -115,69 +79,24 @@ impl ChatScene {
             }
             return;
         }
-        if let Tune(n @ (24 | 25), _) = c {
-            self.sound_menu(n == 25);
+        if let Tune(24, _) = c {
+            self.sound_menu(false);
             return;
         }
-        let wide = self.wide_audio();
+        let Some(connected) = self.voice.as_ref().map(|v| v.connected) else {
+            return;
+        };
+        if c == Media && !connected && !self.shell.media_open {
+            return self.more_settings();
+        }
         let had = self.stage_had();
         let keyboard = self.shell.media_focus == Some(c);
         let Some(v) = self.voice.as_mut() else { return };
-        v.stop_probe();
         v.save_notice = "";
         self.shell.media_focus = None;
         match c {
-            AudioPage if self.shell.media_open => {
-                self.shell.sound_page = Some(self.shell.sound_page.map_or(0, |p| (p + 1) % 6));
-                if self.shell.sound_page == Some(5) {
-                    if v.connected {
-                        v.discover()
-                    } else {
-                        v.scan_local()
-                    }
-                }
-                return;
-            }
-            Tune(i, up) if self.shell.sound_page.is_some() => {
-                match i {
-                    17 => v.save_voice_settings(),
-                    18 => v.reset_voice_settings(),
-                    19..=21 => {
-                        v.cycle_device(
-                            [
-                                DeviceKind::Microphone,
-                                DeviceKind::Speaker,
-                                DeviceKind::Camera,
-                            ][(i - 19) as usize],
-                        );
-                        v.save_choices()
-                    }
-                    22 => v.test_device(up),
-                    30..=32 => self.shell.sound_page = Some(6 + i - 30),
-                    40..=55 => {
-                        if let Some((x, _)) = self.pointer
-                            && let Some(p) = wide.and_then(|w| w.position(i - 40, x))
-                        {
-                            v.set_position(i - 40, p);
-                        }
-                    }
-                    _ => {
-                        v.tune(i, up);
-                        self.shell.media_focus = Some(c);
-                    }
-                }
-                return;
-            }
-            Media if self.shell.sound_page.is_some_and(|p| p >= 6) => {
-                self.shell.sound_page = None;
-                // The stage's own window goes back to the stage.
-                self.shell.media_open = self.shell.popout.as_ref().is_some_and(|p| p.active);
-                return;
-            }
-            Media if self.shell.sound_page.take().is_some() && v.connected => return,
             Media if !v.connected => {
-                self.shell.media_open = !self.shell.media_open;
-                self.shell.sound_page = self.shell.media_open.then_some(0);
+                self.shell.media_open = false;
                 return;
             }
             _ if !v.connected => return,
@@ -185,10 +104,6 @@ impl ChatScene {
         }
         match c {
             Media => {
-                if self.shell.devices_open {
-                    self.shell.devices_open = false;
-                    return;
-                }
                 if self.shell.share_warning {
                     v.cancel_share();
                     self.shell.share_warning = false;
@@ -211,20 +126,6 @@ impl ChatScene {
                 } else {
                     v.monitor(false)
                 }
-            }
-            Devices if self.shell.media_open && !v.sharing() => {
-                self.shell.devices_open = true;
-                v.discover();
-            }
-            InputRoute | OutputRoute | CameraRoute | VideoQuality => {
-                match c {
-                    InputRoute => v.cycle_device(DeviceKind::Microphone),
-                    OutputRoute => v.cycle_device(DeviceKind::Speaker),
-                    CameraRoute => v.cycle_device(DeviceKind::Camera),
-                    _ => v.cycle_quality(),
-                }
-                // Quick choices keep at once, as on the web.
-                v.save_choices()
             }
             StopVideo => {
                 self.shell.share_warning = false;
@@ -286,22 +187,13 @@ impl ChatScene {
     fn media_rect(&self) -> Rect {
         let g = &self.geometry;
         let w = g.w.saturating_sub(20).min(484);
-        let h = g.h.saturating_sub(20).min(
-            if self.shell.sound_page.is_some() || self.shell.devices_open {
-                264
-            } else {
-                224
-            },
-        );
+        let h = g.h.saturating_sub(20).min(224);
         Rect::new(((g.w - w) / 2) as i32, ((g.h - h) / 2) as i32, w, h)
     }
     pub(crate) fn media_buttons(&self) -> Vec<(Control, Rect, &'static str)> {
         let Some(v) = self.voice.as_ref() else {
             return vec![];
         };
-        if let Some(panel) = self.wide_audio() {
-            return panel.buttons(v.current.is_some());
-        }
         let r = self.media_rect();
         let bottom = r.y + r.height as i32 - 12;
         let w = r.width.saturating_sub(32) / 2;
@@ -318,100 +210,7 @@ impl ChatScene {
                 name,
             ))
         };
-        if let Some(page) = self.shell.sound_page.map(|p| p % 6) {
-            add(Media, web!("activities.back"), 0, false);
-            add(
-                AudioPage,
-                tr!("Następna  ›", "Next  ›", "Weiter  ›"),
-                0,
-                true,
-            );
-            if page == 5 {
-                for (i, name) in [
-                    tr!("Mikrofon  ›", "Mic  ›", "Mikrofon  ›"),
-                    tr!("Głośniki  ›", "Speakers  ›", "Lautsprecher  ›"),
-                    tr!("Kamera  ›", "Camera  ›", "Kamera  ›"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    add(Tune(19 + i as u8, true), name, 4 - i as i32, false);
-                }
-                if v.current.is_none() {
-                    add(
-                        Tune(22, true),
-                        tr!("Test mikrofonu", "Test mic", "Mikrofontest"),
-                        1,
-                        false,
-                    );
-                    add(
-                        Tune(22, false),
-                        tr!("Test głośników", "Test speakers", "Tontest"),
-                        1,
-                        true,
-                    );
-                }
-                return buttons;
-            }
-            if page == 4 {
-                add(Tune(24, true), web!("srv.sounds.title"), 2, false);
-                add(
-                    Tune(25, true),
-                    tr!("Skróty", "Shortcuts", "Tasten"),
-                    2,
-                    true,
-                );
-                add(
-                    Tune(17, true),
-                    tr!("Zapisz lokalnie", "Save locally", "Lokal speichern"),
-                    1,
-                    true,
-                );
-                add(
-                    Tune(18, true),
-                    tr!("Domyślne", "Defaults", "Standard"),
-                    1,
-                    false,
-                );
-            }
-            for row in 0..if page == 4 { 1 } else { 4 } {
-                for up in [false, true] {
-                    let left = bottom - 34 - (4 - row) * 40;
-                    let x = if up {
-                        r.x + r.width as i32 - 46
-                    } else {
-                        r.x + 12
-                    };
-                    buttons.push((
-                        Tune(page * 4 + row as u8, up),
-                        Rect::new(x, left, 34, 34),
-                        if up { "+" } else { "−" },
-                    ));
-                }
-            }
-        } else if self.shell.devices_open {
-            add(Media, web!("activities.back"), 0, false);
-            add(AudioPage, tr!("Dźwięk  ›", "Audio  ›", "Ton  ›"), 0, true);
-            add(VideoQuality, v.quality(), 4, false);
-            add(
-                InputRoute,
-                tr!("Mikrofon  ›", "Mic  ›", "Mikrofon  ›"),
-                3,
-                false,
-            );
-            add(
-                OutputRoute,
-                tr!("Głośniki  ›", "Speakers  ›", "Lautsprecher  ›"),
-                2,
-                false,
-            );
-            add(
-                CameraRoute,
-                tr!("Kamera  ›", "Camera  ›", "Kamera  ›"),
-                1,
-                false,
-            );
-        } else if self.shell.share_warning {
+        if self.shell.share_warning {
             add(Media, web!("friends.cancel"), 0, false);
             add(ConfirmShare, tr!("Udostępnij", "Share", "Teilen"), 0, true);
             if v.can_share_audio() {
@@ -444,128 +243,18 @@ impl ChatScene {
         let r = self.media_rect();
         let x = r.x + 12;
         let end = r.x + r.width as i32 - 12;
-        let bottom = r.y + r.height as i32;
         s.fill(
             Rect::new(0, 0, self.geometry.w, self.geometry.h),
             Color::rgba(0, 0, 0, 165),
         );
-        if let Some(panel) = self.wide_audio() {
-            panel.paint(self, s);
-            return;
-        }
         if self.stage_panel() {
             self.paint_stage(s, v);
             return;
         }
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);
-        let title = if let Some(p) = self.shell.sound_page {
-            pages()[(p % 6) as usize]
-        } else if self.shell.devices_open {
-            tr!("Urządzenia", "Devices", "Geräte")
-        } else {
-            v.share_warning()
-        };
-        if self.shell.sound_page == Some(5) && v.current.is_none() {
-            label(s, x, r.y + 14, end - 46, &v.probe_status(), 13, MINT);
-        } else {
-            label(s, x, r.y + 13, end, title, 18, INK);
-        }
-        // The lines beside the buttons stand on the words in them.
-        let beside = centred(13, 34);
-        if let Some(page) = self.shell.sound_page.map(|p| p % 6) {
-            label(
-                s,
-                end - 43,
-                r.y + 16,
-                end,
-                &format!("{} / 6", page + 1),
-                13,
-                DIM,
-            );
-            if page == 5 {
-                for (i, kind) in [
-                    DeviceKind::Microphone,
-                    DeviceKind::Speaker,
-                    DeviceKind::Camera,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    label(
-                        s,
-                        r.x + r.width as i32 / 2 + 4,
-                        bottom - 206 + beside + i as i32 * 40,
-                        end,
-                        v.device(kind),
-                        13,
-                        BODY,
-                    );
-                }
-                if v.current.is_some() {
-                    label(
-                        s,
-                        x,
-                        bottom - 86 + beside,
-                        end,
-                        tr!(
-                            "Testy dostępne poza rozmową.",
-                            "Leave the call to test.",
-                            "Zum Testen auflegen."
-                        ),
-                        13,
-                        DIM,
-                    );
-                }
-            } else if page == 4 {
-                let message = if v.save_notice.is_empty() {
-                    tr!(
-                        "Zapis obejmuje nazwy urządzeń.",
-                        "Device names are saved too.",
-                        "Gerätenamen werden gespeichert."
-                    )
-                } else {
-                    v.save_notice
-                };
-                label(s, x, bottom - 166 + beside, end, message, 13, MINT);
-            }
-            for row in 0..match page {
-                4 => 1,
-                5 => 0,
-                _ => 4,
-            } {
-                let id = page * 4 + row;
-                let top = bottom - 206 + beside + row as i32 * 40;
-                let value = if id == 4 {
-                    menus::noise_label(v.choice(4)).into()
-                } else {
-                    v.parameter(id)
-                };
-                let vx = end - 42 - width(&value, 13) as i32;
-                label(s, x + 42, top, vx - 3, params()[id as usize], 13, BODY);
-                label(s, vx, top, end - 40, &value, 13, LILAC);
-            }
-        } else if self.shell.devices_open {
-            let mid = r.x + r.width as i32 / 2;
-            for (i, kind) in [
-                DeviceKind::Microphone,
-                DeviceKind::Speaker,
-                DeviceKind::Camera,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                label(
-                    s,
-                    mid + 4,
-                    bottom - 166 + beside + 40 * i as i32,
-                    end,
-                    v.device(kind),
-                    13,
-                    BODY,
-                );
-            }
-        } else if self.shell.share_warning {
+        label(s, x, r.y + 13, end, v.share_warning(), 18, INK);
+        if self.shell.share_warning {
             label(s, x, r.y + 44, end, &v.share_label(), 14, LILAC);
             let warning = if v.sharing_audio() {
                 [
@@ -653,52 +342,6 @@ mod tests {
             }
         }
         panic!("missing {control:?}");
-    }
-    #[test]
-    fn voice_settings_before_call_never_select_a_seat() {
-        let mut scene = call(320, 300);
-        scene.leave_voice();
-        scene.event(Event::Key(Key::VoicePanel), 0);
-        assert!(scene.shell.media_open);
-        enter(&mut scene, Tune(1, false));
-        assert_eq!(scene.voice.as_ref().unwrap().parameter(1), "95%");
-        for page in 1..=5 {
-            enter(&mut scene, AudioPage);
-            assert_eq!(scene.shell.sound_page, Some(page));
-        }
-        scene.event(Event::Key(Key::Escape), 0);
-        let v = scene.voice.as_ref().unwrap();
-        assert!(!scene.shell.media_open && v.muted && v.current.is_none());
-    }
-    #[test]
-    fn voice_account_tabs_and_slider_do_not_join_or_test_devices() {
-        let mut scene = call(1100, 680);
-        scene.leave_voice();
-        scene.setting_request(4);
-        assert!(scene.wide_audio().is_some());
-        enter(&mut scene, Tune(31, true));
-        let (_, track, _) = scene
-            .media_buttons()
-            .into_iter()
-            .find(|b| b.0 == Tune(41, true))
-            .unwrap();
-        for event in [
-            Event::Move(track.x + (track.width as i32 + 1) / 2, track.y + 2),
-            Event::Down,
-            Event::Up,
-        ] {
-            scene.event(event, 0);
-        }
-        assert_eq!(scene.voice.as_ref().unwrap().parameter(1), "50%");
-        enter(&mut scene, Tune(1, false));
-        assert_eq!(scene.voice.as_ref().unwrap().parameter(1), "45%");
-        enter(&mut scene, Tune(32, true));
-        // Up from balanced is the sharper camera preset.
-        enter(&mut scene, Tune(11, true));
-        assert_eq!(scene.voice.as_ref().unwrap().parameter(11), "1080p/30");
-        scene.event(Event::Key(Key::Escape), 0);
-        assert!(!scene.shell.media_open);
-        assert!(scene.voice.as_ref().unwrap().current.is_none());
     }
     #[test]
     fn voice_talk_releases_on_blur() {
@@ -830,27 +473,11 @@ mod tests {
             let mut scene = call(w, h);
             for (name, action) in [
                 ("panel", Media),
-                ("devices", Devices),
-                ("levels", AudioPage),
-                ("processing", AudioPage),
-                ("playback", AudioPage),
-                ("equalizer", AudioPage),
-                ("save", AudioPage),
-                ("routes", AudioPage),
-                ("return", Media),
-                ("back", Media),
                 ("warning", Share),
                 ("sharing", ConfirmShare),
                 ("status", Media),
                 ("stopped", StopVideo),
-                ("wide-mic", Tune(30, true)),
-                ("wide-playback", Tune(31, true)),
-                ("wide-video", Tune(32, true)),
             ] {
-                if name == "wide-mic" {
-                    scene.leave_voice();
-                    scene.setting_request(4);
-                }
                 scene.media_action(action);
                 let mut surface = Surface::new(w, h);
                 scene.draw(&mut surface);

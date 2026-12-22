@@ -1,8 +1,9 @@
 use super::*;
 mod pads;
+use crate::appearance::{modifier_alone, refusal};
 use stellarr_client::voice::{
     board::{Board, Request as R, Sound, View},
-    keys::{Bindings, Chord, Refusal, labels},
+    keys::{Bindings, Chord, labels},
     memo::Playback,
 };
 
@@ -45,12 +46,9 @@ impl ChatScene {
     pub(crate) fn sound_menu(&mut self, keys: bool) {
         self.shell.pop.board = false;
         let Some(v) = self.voice.as_mut() else { return };
-        v.stop_probe();
         v.stop_talking();
         v.monitor(false);
         self.shell.media_open = false;
-        self.shell.sound_page = None;
-        self.shell.devices_open = false;
         if keys {
             self.tools.bindings(v.keys.clone())
         } else {
@@ -203,12 +201,8 @@ impl ChatScene {
                 )
                 .into()
             }
-            View::Volume(level) => {
-                v.board_settings(level, v.board_arrivals());
-                t.board.pads.saved();
-            }
             View::Audible(on) => {
-                v.board_settings(v.board_volume(), on);
+                v.set_board_arrivals(on);
                 if let Some(board) = t.board.board.take() {
                     self.board_view(View::Board((*board).clone()))
                 }
@@ -364,16 +358,15 @@ impl ChatScene {
         self.shell.card.is_some() || self.tools.is_open() || self.social.private_fields()
     }
     pub fn record_key(&mut self, c: &Chord) -> bool {
+        if self.record_talk_key(c) {
+            return true;
+        }
         let t = &mut self.tools;
         let Some(i) = t.board.pending else {
             return false;
         };
         // Modifiers alone do not make a chord; the main key is still to come.
-        if ["Shift", "Control", "Alt", "Meta"].iter().any(|m| {
-            c.code
-                .strip_prefix(m)
-                .is_some_and(|s| s == "Left" || s == "Right")
-        }) {
+        if modifier_alone(c) {
             return true;
         }
         if let Some(mut keys) = t.board.draft.clone() {
@@ -382,16 +375,7 @@ impl ChatScene {
                 t.bindings(keys)
             } else if let Err(e) = keys.assign(i, (!clear).then(|| c.clone())) {
                 // As on the web, a refused chord leaves the recording open.
-                t.error = match e {
-                    Refusal::NeedsModifier => web!("keybinds.needsModifier").into(),
-                    Refusal::Reserved => web!("keybinds.reserved").into(),
-                    Refusal::Conflict(n) => tr_fmt!(
-                        "Ta kombinacja jest już przypisana do: {}.",
-                        "That shortcut is already assigned to: {}.",
-                        "Diese Verknüpfung ist bereits zugeordnet: {}.",
-                        labels()[n]
-                    ),
-                }
+                t.error = refusal(e).into_owned()
             } else {
                 t.bindings(keys);
                 t.selected = i;
@@ -525,8 +509,6 @@ mod tests {
         s.board_view(View::Board(sounds()));
         s.event(Event::Tab { reverse: false }, 4);
         s.event(Event::Key(Key::Left), 5);
-        assert!(matches!(s.take_action(),Some(Action::Chat(_,Op::Board(r))) if *r==R::Volume(95)));
-        s.chat_result(0, ResultView::Board(Box::new(View::Volume(95))));
         assert_eq!(s.voice.as_ref().unwrap().board_volume(), 95);
         assert!(s.pad_touch(100, 50));
         s.event(Event::Down, 6);
@@ -541,7 +523,7 @@ mod tests {
         let dir = PathBuf::from(std::env::var_os("STELLARR_PREVIEW_DIR").unwrap());
         for (w, h) in [(320, 560), (1100, 680)] {
             let mut s = scene(w, h);
-            for n in ["board", "clip", "bindings", "voice-settings"] {
+            for n in ["board", "clip", "bindings"] {
                 match n {
                     "board" => {
                         let mut board = sounds();
@@ -573,12 +555,7 @@ mod tests {
                         ));
                     }
                     "clip" => s.choose(3),
-                    "bindings" => s.sound_menu(true),
-                    _ => {
-                        s.tools = Tools::default();
-                        s.leave_voice();
-                        s.setting_request(4);
-                    }
+                    _ => s.sound_menu(true),
                 }
                 let mut surface = Surface::new(w, h);
                 s.draw(&mut surface);

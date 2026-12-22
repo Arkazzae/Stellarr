@@ -1078,6 +1078,15 @@ impl State {
                     .request_user_attention(Some(UserAttentionType::Informational));
             }
         }
+        // Settings asked for in the call's window open in the main one.
+        if want.front {
+            let window = &self.main.window;
+            window.set_minimized(false);
+            window.focus_window();
+            if wayland(events) {
+                window.request_user_attention(Some(UserAttentionType::Informational));
+            }
+        }
         match want.pip {
             Some(title) if self.pip.is_none() => {
                 changed = true;
