@@ -96,7 +96,7 @@ pub fn report(
     dialog("Stellarr", &text)
 }
 
-/// The system's own message box: Windows' message box, or zenity on Linux
+/// The system's own message box: Windows' and macOS' own, or zenity on Linux
 /// when it is installed. Without one the log and the standard error stay.
 pub fn dialog(title: &str, text: &str) {
     // zenity reads its text as Pango markup.

@@ -343,6 +343,8 @@ struct Win {
     full: bool,
     /// F11 filled the screen, whatever the view asks for besides.
     wide: bool,
+    /// When the app last asked the system to fill the screen or to stop.
+    turned: Option<Instant>,
     /// How large the view is over the screen's scale, in percent, and what
     /// that comes to in this window.
     percent: u32,
@@ -458,6 +460,7 @@ impl Win {
             retry: None,
             full: false,
             wide: false,
+            turned: None,
             percent: 100,
             zoom: 1.,
             ime_allowed: false,
@@ -552,6 +555,7 @@ impl Win {
         let full = full || self.wide;
         if self.full != full {
             self.full = full;
+            self.turned = Some(Instant::now());
             self.window
                 .set_fullscreen(full.then_some(winit::window::Fullscreen::Borderless(None)));
         }
@@ -1457,7 +1461,29 @@ impl State {
         self.redraw(Cause::Input);
     }
 
+    /// On macOS a button in the window's frame and an entry of the menu bar
+    /// fill the screen too. What they did counts as F11.
+    fn follow_frames(&mut self) {
+        // The system takes most of a second over it, and meanwhile the window
+        // does not say what was last asked of it.
+        let differs = |win: &Win| {
+            win.full != win.window.fullscreen().is_some()
+                && win
+                    .turned
+                    .is_none_or(|at| at.elapsed() > Duration::from_secs(1))
+        };
+        if differs(&self.main) {
+            self.toggle_full(Role::Main);
+        }
+        if self.popout.as_ref().is_some_and(differs) {
+            self.toggle_full(Role::Popout);
+        }
+    }
+
     fn sync_stage(&mut self) {
+        if cfg!(target_os = "macos") {
+            self.follow_frames();
+        }
         let Self {
             main,
             popout,
@@ -2033,6 +2059,8 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        stellarr_client::menu::sync();
         let interactive = self.mode == Mode::Interactive;
         if let Some(s) = &mut self.state {
             s.scene.keep_drafts();

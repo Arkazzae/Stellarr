@@ -4,8 +4,9 @@ use super::*;
 use voice::Knob;
 
 /// The keys that do the same as two of the bar's buttons.
-const BOLD: &str = " (Ctrl+B)";
-const ITALIC: &str = " (Ctrl+I)";
+const MAC: bool = cfg!(target_os = "macos");
+const BOLD: &str = if MAC { " (⌘B)" } else { " (Ctrl+B)" };
+const ITALIC: &str = if MAC { " (⌘I)" } else { " (Ctrl+I)" };
 
 impl ChatScene {
     /// What the box says of its button `c`: some have a `title` on the web,

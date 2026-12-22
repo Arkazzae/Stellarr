@@ -22,6 +22,8 @@ pub mod layout;
 pub mod live;
 pub mod mascot;
 pub mod media;
+#[cfg(target_os = "macos")]
+pub mod menu;
 pub mod recent_reactions;
 pub mod social;
 mod socket;
