@@ -2,7 +2,7 @@
 //! server, the web's `PermissionOverrideEditor`: the roles with what is
 //! allowed and denied to them, and under them the editor of the open one.
 use super::frame::{Frame, Paint, mix, sized};
-use super::panes::{Block, Button, Tone, button, hex};
+use super::panes::{Block, Button, Tone, button, tint};
 use super::piece::{Drawn, Piece};
 use super::prose::Prose;
 use super::roles::permission;
@@ -92,7 +92,7 @@ impl ChatScene {
             let said = web_form!("settings.permission.editForRole");
             b.push(Block::Own(Box::new(Line {
                 name: r.name.clone(),
-                color: hex(&r.color).unwrap_or(BRAND),
+                color: tint(&r.color).unwrap_or(BRAND),
                 allowed: rule.map_or(0, |r| r.allow.len()),
                 denied: rule.map_or(0, |r| r.deny.len()),
                 on,

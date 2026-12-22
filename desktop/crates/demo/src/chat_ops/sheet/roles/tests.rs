@@ -102,3 +102,23 @@ fn any_colour_is_taken_from_the_card() {
     assert!(s.sheet.colour.is_none());
     assert_ne!(s.sheet.form.perms.len(), before);
 }
+
+#[test]
+fn a_new_servers_own_roles_show_their_colour() {
+    let white = Some(rgb(255, 255, 255));
+    assert_eq!(tint("oklch(1 0 0)"), white);
+    assert_eq!(tint("#fff"), white);
+    assert_eq!(tint("#1DB954"), Some(rgb(0x1d, 0xb9, 0x54)));
+    for other in ["", "red", "#12", "oklch(1 0)", "oklch(1 0 0 1)"] {
+        assert_eq!(tint(other), None, "{other}");
+    }
+}
+
+#[test]
+fn everybody_has_the_default_role() {
+    let s = opened(1280, 800, ROLES, "me", Pane::Roles);
+    let detail = web!("srv.roles.defaultDetail");
+    let text = shown(&s);
+    assert!(text.contains(&format!("Członek | {detail} | 3")), "{text}");
+    assert!(text.contains("Moderator |  | 1"), "{text}");
+}

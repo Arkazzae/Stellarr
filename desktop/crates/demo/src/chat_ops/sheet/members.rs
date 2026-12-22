@@ -3,7 +3,7 @@
 //! the menu beside it.
 use super::frame::{Frame, Paint};
 use super::menu::Item;
-use super::panes::{Block, Tone, button, hex};
+use super::panes::{Block, Tone, button, tint};
 use super::piece::Piece;
 use super::rows::{End, Role, Row, Words};
 use super::*;
@@ -66,7 +66,7 @@ impl ChatScene {
                 };
                 ends.push(End::Role(Role {
                     name: role.name.clone(),
-                    color: hex(&role.color),
+                    color: tint(&role.color),
                     menu: opens.then(|| (Act::RoleMenu(id.clone()), said())),
                     off: self.sheet.busy(),
                 }));
@@ -107,7 +107,7 @@ impl ChatScene {
         let roles = c.roles.iter().filter(|r| !r.is_owner).map(|r| Item {
             label: r.name.clone(),
             icon: "shield",
-            color: hex(&r.color),
+            color: tint(&r.color),
             chosen: Some(r.id == member.role_id),
             danger: false,
             act: Act::Assign(user.into(), r.id.clone()),

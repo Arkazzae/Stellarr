@@ -3,7 +3,7 @@
 //! to what changed. An older one, written before the server kept its parts,
 //! stays the sentence it was written as.
 use super::frame::{Frame, Paint};
-use super::panes::{Block, Tone, button, hex};
+use super::panes::{Block, Tone, button, tint};
 use super::picks::Picked;
 use super::piece::{Drawn, Piece, Said};
 use super::prose::{Faces, Run, wrapped};
@@ -280,7 +280,7 @@ fn value(c: &Change, before: bool) -> Token {
     } else {
         (&c.to, &c.to_color)
     };
-    let color = color.as_deref().and_then(hex);
+    let color = color.as_deref().and_then(tint);
     let text = |t: &str| Token::Text(t.into(), before);
     let Some(raw) = raw.as_deref() else {
         return text(if c.field == "section" {
@@ -291,7 +291,7 @@ fn value(c: &Change, before: bool) -> Token {
     };
     match (c.field.as_str(), raw) {
         ("role", _) => Token::Role(raw.into(), color),
-        ("color", _) => match color.or_else(|| hex(raw)) {
+        ("color", _) => match color.or_else(|| tint(raw)) {
             Some(color) => Token::Swatch(color, raw.into(), before),
             None => text(raw),
         },

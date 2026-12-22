@@ -250,10 +250,29 @@ pub(super) enum Block {
     /// One that stands between the cards.
     Loose(Box<dyn super::piece::Piece>),
 }
-pub(super) fn hex(value: &str) -> Option<Color> {
-    let v = value.strip_prefix('#')?;
-    let n = u32::from_str_radix(v, 16).ok().filter(|_| v.len() == 6)?;
-    Some(rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+/// A role's colour as the server keeps it, free text that the web hands to
+/// the browser: `#rrggbb`, `#rgb`, or `oklch(l c h)` as a new server's own
+/// roles have it.
+pub(super) fn tint(value: &str) -> Option<Color> {
+    let value = value.trim();
+    if let Some(v) = value.strip_prefix('#') {
+        let n = u32::from_str_radix(v, 16).ok()?;
+        let part = |at: u32| match v.len() {
+            6 => Some((n >> (8 * at)) as u8),
+            3 => Some((n >> (4 * at)) as u8 % 16 * 17),
+            _ => None,
+        };
+        return Some(rgb(part(2)?, part(1)?, part(0)?));
+    }
+    let parts = value.strip_prefix("oklch(")?.strip_suffix(')')?;
+    let mut parts = parts.split_whitespace().map(str::parse::<f32>);
+    let mut part = || parts.next()?.ok().filter(|n| n.is_finite());
+    let (l, c, hue) = (part()?, part()?, part()?);
+    let hue = hue.rem_euclid(360.).round() as u32;
+    parts
+        .next()
+        .is_none()
+        .then(|| super::super::oklch(l, c, hue))
 }
 pub(super) fn edit() -> &'static str {
     web!("settings.permission.edit")

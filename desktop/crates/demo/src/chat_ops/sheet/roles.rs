@@ -2,7 +2,7 @@
 //! then the others with how many hold them, and the editor a role opens to
 //! in place of the list. What each permission is called is here too.
 use super::frame::{Frame, Paint};
-use super::panes::{Block, Control, Tone, button, hex};
+use super::panes::{Block, Control, Tone, button, tint};
 use super::piece::{Drawn, Piece, Said};
 use super::rows::{self, End, Row};
 use super::*;
@@ -55,17 +55,22 @@ pub(super) fn mark(role: &Role) -> &'static str {
 }
 
 pub(super) fn roles(c: &Context, off: bool, b: &mut Vec<Block>) {
+    let fallback = |r: &&Role| r.is_system && !r.is_owner;
     let row = |r: &Role, detail: &'static str| {
         Block::Own(Box::new(Line {
             id: r.id.clone(),
             name: r.name.clone(),
             detail,
-            color: hex(&r.color).unwrap_or(BRAND),
+            color: tint(&r.color).unwrap_or(BRAND),
             mark: mark(r),
-            count: holders(c, &r.id).len(),
+            // Everybody has the role a server gives by default.
+            count: if fallback(&r) {
+                c.members.len()
+            } else {
+                holders(c, &r.id).len()
+            },
         }))
     };
-    let fallback = |r: &&Role| r.is_system && !r.is_owner;
     if let Some(r) = c.roles.iter().find(fallback) {
         b.push(Block::Section(web!("srv.roles.default").into()));
         b.push(row(r, web!("srv.roles.defaultDetail")));
@@ -92,7 +97,7 @@ impl ChatScene {
             b.push(Block::Note(web!("srv.roles.defaultLock").into()))
         }
         let f = &self.sheet.form;
-        let color = hex(&f.color).unwrap_or(BRAND);
+        let color = tint(&f.color).unwrap_or(BRAND);
         let name = match f.value(0) {
             "" => &role.name,
             name => name,
@@ -375,7 +380,7 @@ impl Piece for Colours {
             .iter()
             .map(|(code, name)| {
                 let dot = Dot {
-                    color: hex(code),
+                    color: tint(code),
                     name: (*name).into(),
                     chosen: same(code),
                     ..Dot::default()
@@ -385,7 +390,7 @@ impl Piece for Colours {
             .collect();
         if !offered.iter().any(|o| same(o.0)) {
             let own = Dot {
-                color: hex(&self.chosen).or(Some(BRAND)),
+                color: tint(&self.chosen).or(Some(BRAND)),
                 name: self.chosen.clone(),
                 chosen: true,
                 ..Dot::default()
