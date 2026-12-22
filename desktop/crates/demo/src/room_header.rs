@@ -3,7 +3,9 @@
 //! allocates nothing.
 use super::*;
 use Control::*;
+use shell::mix;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::FAST;
 use stellarr_ui::text::{Face, LineBox, draw_weighted, weighted_width};
 
 /// Draws one line, cut with an ellipsis where it would cross `end`.
@@ -102,19 +104,25 @@ impl ChatScene {
             tool(Notifications, side, side);
         }
     }
-    /// `.pill-btn`: the overlay and the ink fade in over 90 ms, and keyboard
-    /// focus draws the page's outline two pixels out.
+    /// `.pill-btn`: the overlay and the ink fade in over 90 ms, under the
+    /// pointer and while pressed, and keyboard focus draws the page's
+    /// outline two pixels out.
     fn pill(&self, s: &mut Surface, c: Control, r: Rect, name: &str, size: u32, pressed: bool) {
         let hover = self.rail_hover(c);
         let radius = if c == Menu { 6 } else { r.width / 2 };
-        self.rail_wash(s, r, radius, OVER, if pressed { 255 } else { hover });
+        let on = if pressed { 1f32 } else { 0. };
+        let on = s.ease("header.pressed", std::mem::discriminant(&c), on, FAST);
+        let on = (on * 255.).round() as u8;
+        self.rail_wash(s, r, radius, OVER, hover.max(on));
         if self.focus.focused == Some(c) {
             self.rail_focus_ring(s, r, radius, 2, false);
         }
-        let color = if pressed || c == Roster {
-            self.rail_tone(LILAC)
-        } else {
-            self.rail_lit(BODY, INK, hover)
+        let accent = self.rail_tone(LILAC);
+        let color = match on {
+            _ if c == Roster => accent,
+            0 => self.rail_lit(BODY, INK, hover),
+            255 => accent,
+            _ => mix(self.rail_lit(BODY, INK, hover), accent, on),
         };
         let x = r.x + (r.width - size) as i32 / 2;
         icon(s, name, x, r.y + (r.height - size) as i32 / 2, size, color);
@@ -174,15 +182,18 @@ impl ChatScene {
         // `.room-header h2`: 16 px at 550.
         let title = left + 18 + gap;
         let limit = tools - gap;
-        elide_face(s, (title, 15, limit), name, Face::new(16, 550), INK);
+        let y = LineBox::in_head(16, 2240, 0, TOP as u32);
+        elide_face(s, (title, y, limit), name, Face::new(16, 550), INK);
         let start = title + weighted_width(name, 16, 550) as i32 + 12;
         if !compact
             && limit - start > 36
             && let Some((topic, _)) = self.shell.channels.get(self.active)
             && !topic.is_empty()
         {
-            s.fill(Rect::new(start, 16, 1, 20), LINE);
-            elide(s, start + 13, 17, limit, topic, 13, DIM);
+            let rule = self.appearance.tones.line_subtle;
+            s.fill(Rect::new(start, 16, 1, 20), rule);
+            let y = LineBox::in_head(13, 2080, 0, TOP as u32);
+            elide(s, start + 13, y, limit, topic, 13, DIM);
         }
         s.fill(
             Rect::new(v.x, 51, (self.header_end() - v.x) as u32, 1),

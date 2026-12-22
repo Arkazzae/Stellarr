@@ -453,7 +453,8 @@ impl ChatScene {
             .live
             .as_ref()
             .map_or("Klub Nocny", |l| l.server.as_str());
-        label(s, x + 10, 14, self.header_name_end(), server, 20, INK);
+        let y = LineBox::in_head(20, 2500, 0, TOP as u32);
+        label(s, x + 10, y, self.header_name_end(), server, 20, INK);
         let inside = rail.width - u32::from(!drawer);
         let rule = self.appearance.tones.line_subtle;
         s.fill(Rect::new(x, 51, inside, 1), rule);
