@@ -294,6 +294,39 @@ fn links_and_covered_spoilers_in_a_message_take_the_keyboard() {
 }
 
 #[test]
+fn the_keyboard_stays_on_a_file_or_a_links_card_as_messages_come_in() {
+    use stellarr_client::chat_ops::Embed;
+    let mut m = wire("a", "emil", "https://mapy.example/noc");
+    m.embeds.push(Embed {
+        url: m.content.clone(),
+        domain: "mapy.example".into(),
+        title: Some("Nocna wyprawa".into()),
+        ..Default::default()
+    });
+    m.attachments.push(Attachment {
+        id: "plan".into(),
+        name: "trasa.pdf".into(),
+        size: 4096,
+        content_type: "application/pdf".into(),
+        ..Default::default()
+    });
+    let wants: [fn(&Control) -> bool; 2] = [
+        |c| matches!(c, Control::Preview(0, _)),
+        |c| matches!(c, Control::Fetch(0, _)),
+    ];
+    for want in wants {
+        let mut c = scene(1280, 800);
+        sync(&mut c, std::slice::from_ref(&m));
+        let mut stops = vec![];
+        c.entry_stops(&mut stops);
+        let on = stops.into_iter().map(|(c, _)| c).find(want).unwrap();
+        c.focus.focused = Some(on);
+        sync(&mut c, &[wire("0", "emil", "Wcześniej"), m.clone()]);
+        assert_eq!(c.focus.focused, Some(entry_moved(on, 1)));
+    }
+}
+
+#[test]
 fn the_answered_message_and_the_author_take_the_keyboard() {
     use crate::accessibility::{Item, Snapshot, Target};
     let mut c = scene(1280, 800);

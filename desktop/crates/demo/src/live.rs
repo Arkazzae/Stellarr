@@ -498,28 +498,15 @@ impl ChatScene {
         }
         let Some(l) = &mut self.live else { return };
         l.older = older;
-        if matches!(
-            self.focus.focused,
-            Some(Control::Preview(..) | Control::More(_) | Control::Fetch(..))
-        ) {
-            self.focus.focused = None;
-        }
         // Row indices move with the merge: a control held on a row lets
         // go, and one focused on a message follows the message below.
         let held = self.focus.focused.and_then(|c| {
-            let i = transcript::entry_of(c)?;
+            let i = transcript::row_control(c)?;
             Some((self.room().messages.get(i)?.id(i), c))
         });
-        if matches!(
-            self.focus.pressed,
-            Some(
-                Control::RowAt(_)
-                    | Control::Preview(..)
-                    | Control::More(_)
-                    | Control::Picture(..)
-                    | Control::Fetch(..)
-            )
-        ) || self.focus.pressed.and_then(transcript::entry_of).is_some()
+        let pressed = self.focus.pressed;
+        if matches!(pressed, Some(Control::RowAt(_) | Control::Picture(..)))
+            || pressed.and_then(transcript::row_control).is_some()
         {
             self.focus.pressed = None;
             self.focus.focused = None;
