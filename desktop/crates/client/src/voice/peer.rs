@@ -905,6 +905,13 @@ pub(super) async fn run(
                     out.emit(Event::Voice(Update::Connected(target.generation)))
                         .await;
                 }
+                // The media server said goodbye, which can come before the
+                // hub's word of it, or without one while that is away. This
+                // connection sends nothing any more.
+                RtcOutput::Event(RtcEvent::Closed) => {
+                    lost = true;
+                    break Instant::now();
+                }
                 RtcOutput::Event(RtcEvent::IceConnectionStateChange(state)) => match state {
                     IceConnectionState::Disconnected => {
                         ice_lost.get_or_insert_with(Instant::now);

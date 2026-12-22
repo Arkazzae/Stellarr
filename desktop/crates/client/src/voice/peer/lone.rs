@@ -43,6 +43,13 @@ impl Media {
         let made: Value = made.json().await.unwrap();
         made["sessionId"].as_str().unwrap().to_owned()
     }
+    async fn end(&self, session: &str) {
+        let url = format!(
+            "http://{}/v1/sessions/{session}",
+            self.server.control_addr()
+        );
+        self.ask(self.client.delete(url)).await;
+    }
     async fn events(&mut self) -> Vec<Value> {
         let (addr, epoch) = (self.server.control_addr(), self.server.epoch());
         let url = format!("http://{addr}/v1/events?epoch={epoch}&after={}", self.seq);
@@ -127,8 +134,13 @@ impl Pair {
                 .post(&format!("/{}/{kind}", self.mine), &body)
                 .await;
         }
+        let mut value = Value::Null;
+        if asked["method"] == "OpenMediaSession" {
+            self.mine = self.media.session(ME).await;
+            value = json!({"sessionId":self.mine});
+        }
         let id = &asked["id"];
-        self.say(json!({"type":"result","id":id,"value":null}))
+        self.say(json!({"type":"result","id":id,"value":value}))
             .await;
     }
     async fn events(&mut self) {
@@ -239,6 +251,27 @@ async fn a_private_call_waits_for_the_other_person_and_sends_nothing_meanwhile()
         pair.say(json!({"type":"event","name":"DirectCallDeclined","data":declined}))
             .await;
         assert_eq!(pair.call.ended().await, LOST);
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_goodbye_from_the_media_server_costs_the_session_and_not_the_call() {
+    let dial = |ui: &mut Controller| ui.call("dm", "Mira", THEM, false);
+    against(dial, no_keys, |call, _ends, _| async move {
+        let mut pair = Pair::begin(call).await;
+        pair.say(seated(1, &[ME, THEM])).await;
+        pair.say(plain_state(THEM)).await;
+        let up = |pair: &Pair| pair.call.ui.connected && pair.peer.rtc.is_connected();
+        assert!(pair.run(4_000, up).await);
+        pair.call.ui.mute();
+        assert!(pair.hears().await);
+        // The hub says nothing of it, as while it is away or still on its way.
+        let ended = pair.mine.clone();
+        pair.media.end(&ended).await;
+        assert!(pair.run(4_000, |pair| pair.mine != ended).await);
+        pair.heard = 0;
+        assert!(pair.run(10_000, |pair| pair.heard > 0).await);
     })
     .await
 }
