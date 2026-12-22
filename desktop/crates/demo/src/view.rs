@@ -197,12 +197,25 @@ pub(super) fn label_face(
     face: Face,
     color: Color,
 ) {
-    let space = (end - x).max(0) as u32;
-    if face.width(value) <= space {
-        face.draw(s, x, y, value, color);
-    } else {
-        let cut = crate::shell::ellipsize_face(value, face, space);
-        face.draw(s, x, y, &cut, color);
+    label_run(s, i64::from(x) << 6, y, end, value, face, color)
+}
+/// `label_face` from a pen position in 1/64 pixels, for what follows other
+/// words on its line: those end within a pixel, as in the browser.
+pub(super) fn label_run(
+    s: &mut Surface,
+    pen: i64,
+    y: impl Into<LineBox>,
+    end: i32,
+    value: &str,
+    face: Face,
+    color: Color,
+) {
+    let space = ((i64::from(end) << 6) - pen).max(0);
+    // Half a pixel more passes for a box as wide as its own words.
+    if face.run_advance(value) as i64 <= space + 31 {
+        face.draw_run(s, pen, y, value, color);
+    } else if let end @ 1.. = face.cut(value, space) {
+        face.draw_run(s, pen, y, &format!("{}…", &value[..end]), color);
     }
 }
 /// `.msg-head`: the name at 15/600, 550 for `.sys-name`, the `.msg-tag`

@@ -17,19 +17,8 @@ pub(super) fn fit_face(text: &str, face: Face, space: u32) -> String {
     if space < face.width("…") {
         return String::new();
     }
-    let mut result = String::new();
-    for c in text.chars() {
-        result.push(c);
-        result.push('…');
-        let too_wide = face.width(&result) > space;
-        result.pop();
-        if too_wide {
-            result.pop();
-            break;
-        }
-    }
-    result.push('…');
-    result
+    let end = face.cut(text, i64::from(space) << 6);
+    format!("{}…", &text[..end])
 }
 impl ChatScene {
     /// What the window says each frame: whether it is hidden, and its

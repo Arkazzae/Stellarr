@@ -12,23 +12,6 @@ use stellarr_client::chat_ops::agenda::{
 };
 use stellarr_ui::text::Face;
 
-/// `text` cut to `limit` pixels with an ellipsis.
-pub(super) fn elide(text: &str, size: u32, limit: u32) -> String {
-    if width(text, size) <= limit {
-        return text.into();
-    }
-    let room = limit.saturating_sub(width("…", size));
-    let mut out = String::new();
-    for c in text.chars() {
-        out.push(c);
-        if width(&out, size) > room {
-            out.pop();
-            break;
-        }
-    }
-    format!("{}…", out.trim_end())
-}
-
 /// The list of coming events is 340 px wide at most.
 const LIST: u32 = 340;
 /// A row's calendar leaf, and how tall a row is before the events are read.

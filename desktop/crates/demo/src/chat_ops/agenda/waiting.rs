@@ -3,17 +3,18 @@
 //! **Pokaż** opening their list. It stands while any wait, with no timeout,
 //! and reads the list the scene keeps current from the hub.
 use super::*;
-use event_card::elide;
 use stellarr_client::chat_ops::agenda::{
     Scheduled,
     clock::{TimeZone, Timestamp},
 };
-use stellarr_ui::text::{Face, centred};
+use stellarr_ui::text::{Face, LineBox};
 
 /// Web `.bar`: 36 px tall, its last pixel over the box's border.
 const HEIGHT: i32 = 36;
 /// What the bar takes from the conversation above the field.
 const RESERVE: i32 = HEIGHT - 1;
+/// Its line and the 12 px before the clock.
+const LEAD: i32 = 1 + 12;
 /// Web `.barText b` and `.barShow`: 13 px at 550.
 fn strong() -> Face {
     Face::new(13, 550)
@@ -65,10 +66,11 @@ pub(crate) fn frame(field: Rect) -> Rect {
         HEIGHT as u32,
     )
 }
-/// **Pokaż** at the bar's right end: 30 px tall, 10 px either side.
+/// **Pokaż** at the bar's right end: 30 px tall, 10 px either side, and as
+/// everything in the bar in the middle of what its line leaves.
 pub(crate) fn show_button(bar: Rect) -> Rect {
     let w = strong().width(web!("scheduled.bar.show")) + 20;
-    Rect::new(bar.x + bar.width as i32 - 6 - w as i32, bar.y + 3, w, 30)
+    Rect::new(bar.x + bar.width as i32 - 7 - w as i32, bar.y + 4, w, 30)
 }
 /// Paints the bar: the raised surface with its top corners rounded and no
 /// bottom edge, the accent clock, the count in ink and the rest muted.
@@ -86,22 +88,20 @@ pub(crate) fn paint(
         s.rounded(body, 10, PANEL);
         s.border(body, 10, 1, line);
     });
-    let x = bar.x + 12;
-    stellarr_ui::icons::draw(s, "clock", x, bar.y + 10, 15, LILAC);
+    let x = bar.x + LEAD;
+    stellarr_ui::icons::draw(s, "clock", x, bar.y + 11, 15, LILAC);
     let x = x + 15 + 8;
     let end = show.x - 8;
-    let room = (end - x).max(0) as u32;
-    let lead = format!("{count} ");
-    let y = bar.y + centred(13, bar.height);
-    if strong().width(&lead) >= room {
-        // `elide` measures the regular cut; the clip holds the heavier one.
-        let cut = elide(count, 13, room);
-        crate::view::label_face(s, x, y, end, &cut, strong(), INK);
+    let y = LineBox::centred(13, bar.y + 1, bar.height - 1);
+    let plain = Face::regular(13);
+    // One line in two weights, in 1/64 pixels.
+    let lead = (strong().run_advance(count) + plain.run_advance(" ")) as i64;
+    if lead >= i64::from(end - x) << 6 {
+        crate::view::label_face(s, x, y, end, count, strong(), INK);
     } else {
         strong().draw(s, x, y, count, INK);
-        let at = x + strong().width(&lead) as i32;
-        let rest = elide(rest, 13, (end - at).max(0) as u32);
-        draw(s, at, y, &rest, 13, BODY);
+        let pen = (i64::from(x) << 6) + lead;
+        crate::view::label_run(s, pen, y, end, rest, plain, BODY)
     }
     if hover {
         s.rounded(show, 6, OVER)
@@ -111,7 +111,6 @@ pub(crate) fn paint(
     }
     let label = web!("scheduled.bar.show");
     let color = if hover { INK } else { BODY };
-    let y = show.y + centred(13, show.height);
     strong().draw(s, show.x + 10, y, label, color);
 }
 

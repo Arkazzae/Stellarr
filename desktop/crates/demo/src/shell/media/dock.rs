@@ -253,19 +253,10 @@ pub(crate) fn ellipsize_face(text: &str, face: Face, space: u32) -> String {
     if face.width(text) <= space {
         return text.into();
     }
-    let mut out = String::new();
-    for c in text.chars() {
-        out.push(c);
-        if face.width(&out) + face.width("…") > space {
-            out.pop();
-            break;
-        }
+    match face.cut(text, i64::from(space) << 6) {
+        0 => String::new(),
+        end => format!("{}…", &text[..end]),
     }
-    if out.is_empty() {
-        return out;
-    }
-    out.push('…');
-    out
 }
 /// The talk key as a legend shows it, or that none is chosen yet.
 #[cfg(test)]
@@ -1045,6 +1036,11 @@ pub(super) mod tests {
             assert!(width(&text, 13) <= n);
             assert!(text.is_empty() || text.ends_with('…') || text == "Przy ognisku i gwiazdach");
         }
+        let title = "Postawiłem drugą instancję testową za Cloudflare";
+        assert_eq!(
+            ellipsize_face(title, Face::new(12, 550), 165),
+            "Postawiłem drugą instancję …"
+        );
     }
     #[test]
     fn voice_clock_turns_over_each_second_and_resets_on_leave() {

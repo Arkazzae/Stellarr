@@ -186,6 +186,23 @@ impl Face {
         let (font, mut kern) = (self.font_for(value), Kerning::default());
         units(value).map(move |(i, unit)| (i, unit, kern.unit(font, unit)))
     }
+    /// How much of `value` stays before an ellipsis where only `room` is
+    /// left, in 1/64 pixels: as many letters as `text-overflow` keeps, a
+    /// space at the end included.
+    pub fn cut(self, value: &str, room: i64) -> usize {
+        let room = room - self.run_advance("…") as i64;
+        if bidi::directional(value) {
+            let ends = value.grapheme_indices(true).map(|(i, unit)| i + unit.len());
+            let fits = |end: &usize| self.run_advance(&value[..*end]) as i64 <= room;
+            return ends.take_while(fits).last().unwrap_or(0);
+        }
+        let mut pen = 0;
+        let over = |(i, _, step): (usize, &str, i64)| {
+            pen += step;
+            (pen > room).then_some(i)
+        };
+        self.steps(value).find_map(over).unwrap_or(value.len())
+    }
     /// See [caret_at].
     pub fn caret_at(self, value: &str, x: u32) -> usize {
         caret(value, self.font_for(value), x)
@@ -1348,6 +1365,32 @@ mod tests {
             assert_eq!(face.width("21:07"), face.width("10:00"));
             assert_eq!(face.run_advance("a:"), plain.run_advance("a:"));
         }
+    }
+
+    #[test]
+    fn an_ellipsis_leaves_as_many_letters_as_fit_beside_it() {
+        let said = "Postawiłem drugą instancję testową za Cloudflare";
+        for face in faces() {
+            let dots = face.run_advance("…") as i64;
+            for room in (0..14_000).step_by(611) {
+                let end = face.cut(said, room);
+                let wide = |end: usize| face.run_advance(&said[..end]) as i64 + dots;
+                assert!(end == 0 || wide(end) <= room);
+                if let Some(next) = said[end..].chars().next() {
+                    assert!(wide(end + next.len_utf8()) > room);
+                }
+            }
+        }
+        // The browser's cut of a title in the rail, whose letters and dots
+        // rounded on their own let one more in.
+        let title = Face::new(12, 550);
+        assert_eq!(
+            &said[..title.cut(said, 165 << 6)],
+            "Postawiłem drugą instancję "
+        );
+        let mixed = "abc אבג";
+        assert_eq!(title.cut(mixed, 0), 0);
+        assert_eq!(title.cut(mixed, 400 << 6), mixed.len());
     }
 
     #[test]

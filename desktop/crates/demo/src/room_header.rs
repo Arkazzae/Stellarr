@@ -29,25 +29,17 @@ pub(super) fn elide_face(
     color: Color,
 ) {
     let y = y.into();
-    let measure = |t: &str| face.width(t);
-    let put = |s: &mut Surface, x: i32, t: &str| face.draw(s, x, y, t, color);
     let room = (end - x).max(0) as u32;
-    let full = measure(text);
-    if full <= room {
-        put(s, x, text);
+    if face.width(text) <= room {
+        return face.draw(s, x, y, text, color);
+    }
+    if room < face.width("…") {
         return;
     }
-    let dots = measure("…");
-    if room < dots {
-        return;
-    }
-    let mut cut = face.caret_at(text, room - dots);
-    while cut > 0 && measure(&text[..cut]) > room - dots {
-        cut = text[..cut].char_indices().next_back().map_or(0, |(i, _)| i);
-    }
-    let head = text[..cut].trim_end();
-    put(s, x, head);
-    put(s, x + measure(head) as i32, "…");
+    let head = &text[..face.cut(text, i64::from(room) << 6)];
+    face.draw(s, x, y, head, color);
+    let at = (i64::from(x) << 6) + face.run_advance(head) as i64;
+    face.draw_run(s, at, y, "…", color);
 }
 
 /// The bell's count, as the web badge writes it.

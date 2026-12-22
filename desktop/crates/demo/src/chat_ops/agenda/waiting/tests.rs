@@ -119,8 +119,9 @@ fn the_bar_makes_room_over_the_field_and_goes_with_the_last() {
     assert_eq!(bar.y + bar.height as i32, g.field.y + 1);
     assert!(bar.y >= g.viewport.y + g.viewport.height as i32);
     let button = show(&c).unwrap();
-    assert_eq!(button.x + button.width as i32, bar.x + bar.width as i32 - 6);
-    assert_eq!(button.height, 30);
+    // Its line lies round what it holds.
+    assert_eq!(button.x + button.width as i32, bar.x + bar.width as i32 - 7);
+    assert_eq!((button.y, button.height), (bar.y + 4, 30));
     // A reply's bar stands over it, as the web stacks them.
     c.rooms[0].mode = Some(Mode::Reply("1".into(), "Ala · hej".into()));
     c.relayout();
@@ -151,6 +152,31 @@ fn the_bar_makes_room_over_the_field_and_goes_with_the_last() {
     c.take_scheduled(vec![row("x", TOMORROW, Some(1))]);
     assert_eq!(c.geometry.viewport.height, base);
     assert!(show(&c).is_none());
+}
+
+#[test]
+fn the_bars_clock_and_words_stand_inside_its_line() {
+    let bar = Rect::new(100, 200, 400, 36);
+    let mut s = Surface::recorder(800, 600);
+    paint(
+        &mut s,
+        bar,
+        show_button(bar),
+        ("2 zaplanowane", "na tym kanale, jutro o 9:00"),
+        false,
+        false,
+        LINE,
+    );
+    let at = |s: &Surface, color| -> Vec<Rect> {
+        let own = s.commands().iter().filter(|c| c.color == color);
+        own.map(|c| c.rect).collect()
+    };
+    let mut want = Surface::recorder(800, 600);
+    stellarr_ui::icons::draw(&mut want, "clock", 113, 211, 15, LILAC);
+    assert_eq!(at(&s, LILAC), at(&want, LILAC));
+    let line = LineBox::centred(13, 201, 35);
+    strong().draw(&mut want, 136, line, "2 zaplanowane", INK);
+    assert_eq!(at(&s, INK), at(&want, INK));
 }
 
 #[test]
