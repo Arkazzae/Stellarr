@@ -186,7 +186,9 @@ jobs:
         # The images desktop-packages.yml builds the packages on.
         os: [ubuntu-22.04, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # A build without a cache takes a slow Windows runner 45 minutes, and a job
+    # stopped before its end saves no cache for the next one.
+    timeout-minutes: 70
     defaults:
       run:
         working-directory: desktop
