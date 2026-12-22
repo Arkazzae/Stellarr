@@ -91,8 +91,8 @@ pub(crate) struct Activities {
     rail_row: bool,
     /// The engine package pages run in, and how they wake the app.
     pages: page::Pages,
-    /// What the pointer rests on.
-    hinted: hint::Hinted,
+    /// Where the control with a `title` under the pointer is.
+    hinted: Option<Rect>,
 }
 /// Whose activity: your own, in its window or in the room, or the one of the
 /// call you are in, on its stage. The two run side by side, as the web's

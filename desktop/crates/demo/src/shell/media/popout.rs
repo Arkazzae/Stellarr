@@ -361,11 +361,16 @@ impl ChatScene {
     }
     /// The same, past the menu of a field.
     pub(crate) fn popout_input(&mut self, event: Event, now: u64) -> bool {
-        self.pointer_event(&event)
+        if matches!(event, Event::Down | Event::Secondary) {
+            self.hush_titles(matches!(event, Event::Down))
+        }
+        let redraw = self.pointer_event(&event)
             || self.menu_event(&event)
             || self.voice_event(&event)
             || self.bar_event(&event)
-            || self.call_view_event(&event, now)
+            || self.call_view_event(&event, now);
+        self.unhush_titles(matches!(event, Event::Up | Event::Leave | Event::Blur));
+        redraw
     }
     pub fn draw_popout(&mut self, s: &mut Surface) {
         self.with_popout(|c| {

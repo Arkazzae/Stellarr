@@ -227,7 +227,9 @@ pub(super) struct Shell {
     pub rail_quiet: Option<(usize, String, bool)>,
     pub media_open: bool,
     pub clock: media::Clock,
-    pub titled: title::Titled,
+    /// Where the pointer is on something of the frame with a `title`.
+    titled: Option<Rect>,
+    hush: title::Hush,
     pub pop: media::Pop,
     pub board: crate::chat_ops::Soundboard,
     pub stage_full: bool,

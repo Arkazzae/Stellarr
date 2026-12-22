@@ -208,6 +208,15 @@ impl ChatScene {
             self.title_note(s, ("stage", &title), at, &title)
         }
     }
+    /// The words of that title, before any of it is painted.
+    pub(crate) fn stage_told(&self) -> Option<String> {
+        let shown = self.stage_shown() && !self.screen_full();
+        let v = self.voice.as_ref().filter(|_| shown)?;
+        let layout = self.stage_layout(v, self.stage_area(v));
+        let buttons = self.stage_buttons_in(v, &layout);
+        let (_, words) = self.stage_title(v, &layout, &buttons)?;
+        Some(words.into_owned())
+    }
     /// What the control under the pointer says, as the web's `title`. A
     /// chip that has the words on it needs none.
     fn stage_title(

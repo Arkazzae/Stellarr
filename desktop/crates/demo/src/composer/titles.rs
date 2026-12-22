@@ -38,7 +38,7 @@ impl ChatScene {
     /// The button of the box under the pointer that has something to say,
     /// in the channel or in the open thread. None while a button is held, or
     /// while something open over the box has the pointer.
-    fn box_titled(&self) -> Option<(Rect, String)> {
+    pub(crate) fn box_titled(&self) -> Option<(Rect, String)> {
         let open = self.keys_over_field()
             || self.plus_open()
             || self.entry_layer_open()
@@ -113,12 +113,16 @@ mod tests {
         c.event(Event::Down, 0);
         assert!(c.box_titled().is_none());
         c.event(Event::Up, 0);
-        // Nor does it talk under what it opened.
+        // Nor does it say again what was just done.
         assert!(c.shell.format);
+        let again = c.box_titled();
+        assert!(again.is_none_or(|(_, words)| c.title_hushed(&words)));
         c.shell.format = false;
         assert!(told(&mut c, Control::Emoji).is_none());
+        assert!(!c.title_hushed(web!("composer.format")));
         c.event(Event::Down, 0);
         c.event(Event::Up, 0);
+        // Nor does a button talk under an open picker.
         assert!(c.emoji.is_open());
         assert!(told(&mut c, Control::Format).is_none());
     }

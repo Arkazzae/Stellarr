@@ -50,8 +50,12 @@ impl Kit<'_> {
 
 impl ChatScene {
     /// The web's `title`: `words` on what the pointer rests on, as long
-    /// after it came there as a browser takes. Another `id` waits anew.
+    /// after it came there as a browser takes, and until it is pressed.
+    /// Another `id` waits anew.
     pub(crate) fn title_note(&self, s: &mut Surface, id: impl Hash, at: Rect, words: &str) {
+        if self.title_hushed(words) {
+            return;
+        }
         let shown = s.ease_in("title", id, 0., 1., FAST.after(500));
         if shown > 0. {
             let window = (self.geometry.w, self.geometry.h);

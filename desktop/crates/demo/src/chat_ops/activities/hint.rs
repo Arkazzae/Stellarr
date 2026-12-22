@@ -4,18 +4,9 @@
 use super::window::Target as Bar;
 use super::*;
 
-/// The control the pointer rests on, by its place.
-#[derive(Default)]
-pub(super) struct Hinted {
-    at: Option<Rect>,
-    /// It was pressed since the pointer came: it says no more until the
-    /// pointer leaves it.
-    used: bool,
-}
-
 impl ChatScene {
     /// The web's `title` under the pointer and what it belongs to.
-    pub(super) fn activity_hint(&self) -> Option<(Rect, String)> {
+    pub(crate) fn activity_hint(&self) -> Option<(Rect, String)> {
         let (x, y) = self.pointer?;
         if self.picker_shown() {
             return self.picker_hint((x, y));
@@ -89,22 +80,16 @@ impl ChatScene {
     }
     /// Follows the pointer. True when it came onto one of these controls or
     /// left one.
-    pub(crate) fn activity_pointed(&mut self, pressed: bool) -> bool {
+    pub(crate) fn activity_pointed(&mut self) -> bool {
         let at = self.activity_hint().map(|(r, _)| r);
-        let last = &mut self.activity.hinted;
-        if last.at == at {
-            last.used |= pressed;
-            return false;
-        }
-        *last = Hinted { at, used: false };
-        true
+        std::mem::replace(&mut self.activity.hinted, at) != at
     }
     pub(super) fn paint_activity_hint(&self, s: &mut Surface) {
-        let Hinted { at, used } = self.activity.hinted;
-        if used || self.focus.pressed.is_some() {
+        if self.focus.pressed.is_some() {
             return;
         }
-        if let Some((r, words)) = self.activity_hint().filter(|(r, _)| Some(*r) == at) {
+        let hint = self.activity_hint();
+        if let Some((r, words)) = hint.filter(|(r, _)| Some(*r) == self.activity.hinted) {
             self.title_note(s, ("activity", r.x, r.y), r, &words)
         }
     }
@@ -135,14 +120,27 @@ mod tests {
         assert_eq!(rest(&mut c, close), web!("activities.close"));
         let sound = at(&c, Bar::Sound);
         assert_eq!(rest(&mut c, sound), web!("activities.gameMute"));
-        assert!(!c.activity.hinted.used);
-        // Pressed it does the other thing, and says so to the next pointer.
+        // Pressed it is quiet, until it does the other thing and says so.
         c.event(Event::Down, 0);
+        assert!(c.title_hushed(web!("activities.gameMute")));
         c.event(Event::Up, 0);
-        assert!(c.activity.hinted.used);
+        let (_, words) = c.activity_hint().unwrap();
+        assert_eq!(words, web!("activities.gameUnmute"));
+        assert!(!c.title_hushed(&words));
+        // Carried by its bar, the window is quiet though the bar moves.
+        let words = rest(&mut c, grab);
+        let (x, y) = (
+            grab.x + grab.width as i32 / 2,
+            grab.y + grab.height as i32 / 2,
+        );
+        for event in [Event::Down, Event::Move(x - 20, y - 20), Event::Up] {
+            c.event(event, 0);
+            assert!(c.title_hushed(&words), "{words}");
+        }
+        assert_ne!(at(&c, Bar::Grab), grab);
+        let close = at(&c, Bar::Close);
         rest(&mut c, close);
-        assert_eq!(rest(&mut c, sound), web!("activities.gameUnmute"));
-        assert!(!c.activity.hinted.used);
+        assert!(!c.title_hushed(&words));
         // The window is drawn anew as the pointer leaves it.
         let frame = c.session_parts().unwrap().frame;
         assert!(c.event(Event::Move(frame.x - 4, frame.y + 90), 0));

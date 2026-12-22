@@ -756,7 +756,10 @@ impl ChatScene {
         // What the pointer leaves in the channel panel goes out.
         let lit = self.panel_hover();
         let pressed = matches!(event, Event::Down);
-        let used = pressed || matches!(event, Event::Secondary);
+        if pressed || matches!(event, Event::Secondary) {
+            self.hush_titles(pressed)
+        }
+        let let_go = matches!(event, Event::Up | Event::Leave | Event::Blur);
         let picked = self.pick_follow(&event, now_ms);
         let yields = match event {
             Event::Down | Event::Extend(_) | Event::Key(Key::SelectAll) => Some(true),
@@ -771,8 +774,9 @@ impl ChatScene {
         if pressed {
             self.begin_turning(now_ms)
         }
-        let redraw = self.activity_pointed(pressed) || redraw;
-        let redraw = self.title_pointed(used) || redraw;
+        let redraw = self.activity_pointed() || redraw;
+        let redraw = self.title_pointed() || redraw;
+        self.unhush_titles(let_go);
         if let Some(field) = yields {
             self.pick_yield(field);
         }

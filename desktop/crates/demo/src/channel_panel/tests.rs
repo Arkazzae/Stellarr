@@ -54,6 +54,50 @@ fn click(c: &mut ChatScene, t: Target) {
     c.event(Event::Up, 0);
 }
 
+/// A chosen tab grows by its name, and is the one that was pressed all the
+/// same: its words stay away from the field under it.
+#[test]
+fn a_chosen_tab_says_no_more_until_the_pointer_has_left_it() {
+    let mut c = scene(1280, 720);
+    c.open_channel_panel(1);
+    let mut s = Surface::recorder(1280, 720);
+    let mut told = |c: &ChatScene, now| {
+        for now in [now, now + 1000] {
+            s.frame(now, stellarr_ui::motion::Reduce::Off);
+            s.reset();
+            c.paint_frame_title(&mut s, c.frame_title());
+        }
+        !s.commands().is_empty()
+    };
+    let near = |c: &ChatScene, tab| {
+        let r = c.panel_target_rect(Target::Tab(tab)).unwrap();
+        (r.x + 5, r.y + r.height as i32 / 2)
+    };
+    let mut now = 0;
+    for tab in [2, 0, 3] {
+        let (x, y) = near(&c, tab);
+        c.event(Event::Move(x, y), now);
+        assert!(told(&c, now), "{tab}");
+        let narrow = c.panel_target_rect(Target::Tab(tab)).unwrap();
+        c.event(Event::Down, now + 2000);
+        c.event(Event::Up, now + 2000);
+        assert_eq!(c.panel.tab, tab);
+        let wide = c.panel_target_rect(Target::Tab(tab)).unwrap();
+        assert!(wide.width > narrow.width && wide.contains(x, y));
+        assert!(!told(&c, now + 2000), "{tab}");
+        c.event(Event::Move(x - 1, y), now + 4000);
+        assert!(!told(&c, now + 4000), "{tab}");
+        // The next one speaks, and this one again after it.
+        let other = near(&c, 1);
+        c.event(Event::Move(other.0, other.1), now + 6000);
+        assert!(told(&c, now + 6000), "{tab}");
+        let (x, y) = near(&c, tab);
+        c.event(Event::Move(x, y), now + 8000);
+        assert!(told(&c, now + 8000), "{tab}");
+        now += 10_000;
+    }
+}
+
 #[test]
 fn a_press_in_the_panel_closes_the_formatting_bar_beside_it() {
     let mut c = scene(1280, 720);

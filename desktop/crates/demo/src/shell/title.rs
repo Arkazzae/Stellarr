@@ -98,39 +98,87 @@ impl ChatScene {
         }
         list.into_iter().find(|(k, _)| *k == c).map(|(_, r)| r)
     }
-    /// Follows the pointer, which was `pressed` or not. True when it came
-    /// onto something with a title or left it.
-    pub(crate) fn title_pointed(&mut self, pressed: bool) -> bool {
+    /// Follows the pointer. True when it came onto something with a title
+    /// or left it.
+    pub(crate) fn title_pointed(&mut self) -> bool {
         let title = self.inbox_title().or_else(|| self.frame_title());
         let at = title.map(|(r, _)| r);
-        let last = &mut self.shell.titled;
-        if last.at == at {
-            last.used |= pressed;
-            return false;
-        }
-        *last = Titled { at, used: pressed };
-        true
+        std::mem::replace(&mut self.shell.titled, at) != at
     }
-    /// Writes `title` beside what it belongs to, unless that was pressed
-    /// since the pointer came.
+    /// Writes `title` beside what it belongs to.
     pub(crate) fn paint_frame_title(&self, s: &mut Surface, title: Option<(Rect, String)>) {
-        let Titled { at, used } = self.shell.titled;
-        if used || self.focus.pressed.is_some() {
+        if self.focus.pressed.is_some() {
             return;
         }
-        if let Some((r, words)) = title.filter(|(r, _)| Some(*r) == at) {
+        if let Some((r, words)) = title.filter(|(r, _)| Some(*r) == self.shell.titled) {
             self.title_note(s, ("frame", r.x, r.y), r, &words)
         }
     }
+    /// The words of every `title` under the pointer, whichever part of the
+    /// window writes it.
+    fn titles(&self) -> Vec<String> {
+        let stage = self.stage_told();
+        if self.in_popout() {
+            return stage.into_iter().collect();
+        }
+        let side = if self.social.open {
+            self.dm_titled()
+        } else {
+            self.box_titled()
+        };
+        let rest = [
+            self.inbox_title(),
+            self.frame_title(),
+            self.activity_hint(),
+            self.dock_note(),
+            side,
+        ];
+        let rest = rest.into_iter().flatten().map(|(_, words)| words);
+        rest.chain(stage).collect()
+    }
+    fn title_on(&self) -> On {
+        let control = self.column_hot().or_else(|| self.shell_hover());
+        (self.panel_hover(), control)
+    }
+    /// A press takes the words away from what the pointer is on, before it
+    /// does anything there.
+    pub(crate) fn hush_titles(&mut self, held: bool) {
+        self.shell.hush = Hush {
+            on: self.title_on(),
+            words: self.titles(),
+            held,
+        }
+    }
+    /// The words may come again once the pointer is on something else, or
+    /// on something that says something else by now.
+    pub(crate) fn unhush_titles(&mut self, let_go: bool) {
+        let hush = &mut self.shell.hush;
+        hush.held &= !let_go;
+        if hush.held || hush.words.is_empty() {
+            return;
+        }
+        let hush = &self.shell.hush;
+        if self.title_on() != hush.on || self.titles() != hush.words {
+            self.shell.hush = Hush::default()
+        }
+    }
+    pub(crate) fn title_hushed(&self, words: &str) -> bool {
+        self.shell.hush.words.iter().any(|w| w == words)
+    }
 }
 
-/// What the pointer is on that has a title, by its place.
+/// The control under the pointer, itself and not its place: a tab grows by
+/// its name as it is pressed, and a window moves with its bar.
+type On = (Option<crate::channel_panel::Target>, Option<Control>);
+
+/// What was pressed and says no more until the pointer has left it, as in a
+/// browser.
 #[derive(Default)]
-pub(crate) struct Titled {
-    at: Option<Rect>,
-    /// It was pressed since the pointer came: it says no more until the
-    /// pointer has left it, as in a browser.
-    used: bool,
+pub(crate) struct Hush {
+    on: On,
+    words: Vec<String>,
+    /// The button is still down, and nothing says anything.
+    held: bool,
 }
 
 #[cfg(test)]

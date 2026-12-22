@@ -1356,8 +1356,12 @@ pub(super) mod tests {
         };
         let says = |words: &str| Some(words.to_owned());
         assert_eq!(note(&mut scene, Call::Mic), says("Wycisz"));
-        press(&mut scene, Call::Mic);
-        assert_eq!(note(&mut scene, Call::Mic), says("Wyłącz wyciszenie"));
+        // Pressed it is quiet, until it does the other thing and says so.
+        scene.event(Event::Down, 0);
+        assert!(scene.title_hushed("Wycisz"));
+        scene.event(Event::Up, 0);
+        assert_eq!(scene.dock_note().map(|n| n.1), says("Wyłącz wyciszenie"));
+        assert!(!scene.title_hushed("Wyłącz wyciszenie"));
         press(&mut scene, Call::Mic);
         assert_eq!(note(&mut scene, Call::Camera), says("Włącz kamerę"));
         press(&mut scene, Call::Camera);

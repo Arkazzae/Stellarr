@@ -6,7 +6,7 @@ use rail::{call_mark, lock_mark, row_face};
 
 impl ChatScene {
     /// What the pointer rests on that has a `title`, and its words.
-    fn titled(&self) -> Option<(Rect, String)> {
+    pub(crate) fn dm_titled(&self) -> Option<(Rect, String)> {
         let p = &self.social;
         let held = self.shell.coarse || p.pressed.is_some();
         if held || self.dm_rail_covered() || self.shell.card.is_some() {
@@ -79,7 +79,7 @@ impl ChatScene {
         Some((r, words.into()))
     }
     pub(crate) fn paint_dm_title(&self, s: &mut Surface) {
-        if let Some((at, words)) = self.titled() {
+        if let Some((at, words)) = self.dm_titled() {
             self.title_note(s, ("dm", at.x, at.y, &words), at, &words)
         }
     }
@@ -95,7 +95,7 @@ mod tests {
     fn told(scene: &mut ChatScene, r: Rect) -> Option<String> {
         let at = Event::Move(r.x + r.width as i32 / 2, r.y + r.height as i32 / 2);
         scene.event(at, 0);
-        scene.titled().map(|(_, words)| words)
+        scene.dm_titled().map(|(_, words)| words)
     }
 
     #[test]
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(told(&mut scene, line).as_deref(), Some("W górach"));
         // A press puts the note away.
         scene.event(Event::Down, 0);
-        assert!(scene.titled().is_none());
+        assert!(scene.dm_titled().is_none());
     }
 
     #[test]
