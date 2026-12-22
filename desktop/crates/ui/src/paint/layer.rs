@@ -119,6 +119,12 @@ impl Surface {
         self.group_about(pose, area, (0.5, 0.5), draw)
     }
 
+    /// [Surface::group] of what a box with clipped edges holds, a scroller's
+    /// content for one: the content moves, the edges stay.
+    pub fn group_in<T>(&mut self, clip: Rect, pose: Pose, draw: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_clip(clip, |s| s.group(pose, clip, draw))
+    }
+
     /// [Surface::group] with a `transform-origin` in shares of the box:
     /// (0, 0) its top left, (0.5, 1) the middle of its bottom edge.
     pub fn group_about<T>(

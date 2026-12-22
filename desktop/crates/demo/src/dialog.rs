@@ -1,7 +1,8 @@
 //! How dialogs come and go, after the web's `Modal`: the scrim fades with
 //! everything on it while the card fades and rises in its place, and a
 //! closed one goes the same way back before it is gone.
-use stellarr_ui::motion::{BASE, Calm, Pose, SLOW, Timing};
+use std::hash::Hash;
+use stellarr_ui::motion::{BASE, Calm, Keyframes, Pose, SLOW, STANDARD, Timing};
 use stellarr_ui::paint::{Color, Rect, Surface};
 
 /// The transitions of one of the web's dialog wrappers.
@@ -118,6 +119,49 @@ pub(crate) fn show<T>(
     });
 }
 
+/// `viewIn var(--dur-base) var(--ease-standard)`: the settings' wrapper with
+/// its scrim, and a pane of theirs that was just chosen.
+pub(crate) const VIEW_IN: Keyframes<Pose> = Keyframes::new(
+    140,
+    STANDARD,
+    Pose::REST,
+    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
+);
+/// `actIn var(--dur-slow) var(--ease-standard)`: the settings' sheet.
+const ACT_IN: Keyframes<Pose> = Keyframes::new(
+    200,
+    STANDARD,
+    Pose::REST,
+    &[
+        (0., Pose::faded(0.).moved(0., 8.).scaled(0.985)),
+        (1., Pose::REST),
+    ],
+);
+
+/// Draws open settings, the web's `.sv-wrap`: `sheet` is their box, `paint`
+/// draws them without a scrim. They play an animation on the way in and are
+/// gone once they are closed, so ask only while they are open. Another `id`
+/// is another window, which comes in anew.
+pub(crate) fn settings(
+    s: &mut Surface,
+    id: impl Hash + Copy,
+    scrim: Color,
+    sheet: impl FnOnce() -> Rect,
+    paint: impl FnOnce(&mut Surface),
+) {
+    let window = Rect::new(0, 0, s.width(), s.height());
+    let whole = s.play("settings", id, &VIEW_IN);
+    let card = s.play("settings sheet", id, &ACT_IN);
+    s.group(whole, window, |s| {
+        s.fill(window, scrim);
+        if card == Pose::REST {
+            paint(s)
+        } else {
+            s.group(card, sheet(), paint)
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +243,30 @@ mod tests {
             assert!(at(300, true).1);
             assert_eq!(at(310, false), (vec![], false, None));
         }
+    }
+
+    #[test]
+    fn settings_come_in_with_their_scrim() {
+        let mut s = Surface::recorder(100, 80);
+        let scrim = Color::rgba(0, 0, 0, 150);
+        let mut at = |now, id: u8| {
+            s.frame(now, Reduce::Off);
+            s.reset();
+            let red = Color::rgb(255, 0, 0);
+            settings(&mut s, id, scrim, || CARD, |s| s.fill(CARD, red));
+            let groups: Vec<f32> = s.layers().iter().map(|l| l.opacity).collect();
+            (groups, s.next_frame())
+        };
+        assert_eq!(at(0, 0), (vec![], Some(0)));
+        let (groups, next) = at(70, 0);
+        // The sheet, then the wrapper it lies in.
+        assert_eq!(groups, vec![STANDARD.at(0.35), STANDARD.at(0.5)]);
+        assert_eq!(next, Some(70));
+        assert_eq!(at(150, 0).0.len(), 1);
+        assert_eq!(at(200, 0), (vec![], None));
+        // Another window's settings come in anew.
+        assert_eq!(at(210, 1), (vec![], Some(210)));
+        assert_eq!(at(280, 1).0.len(), 2);
     }
 
     #[test]

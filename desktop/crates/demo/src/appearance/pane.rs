@@ -1,8 +1,10 @@
 use super::*;
 use crate::controls::{Button, Look, Place, State};
+use crate::dialog::VIEW_IN;
 use std::borrow::Cow;
 use stellarr_client::chat_ops::admin::assets::Picture;
 use stellarr_ui::icons::draw as icon;
+use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{Face, centred, centred_in};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
@@ -820,15 +822,17 @@ impl ChatScene {
         l.offset = offset;
         l.titles = titles;
     }
+    /// The account's settings over the window, coming in as the web's.
+    pub(crate) fn paint_account_settings(&self, s: &mut Surface) {
+        let scrim = self.appearance.tones.scrim_strong;
+        let sheet = || self.settings_layout().dialog;
+        crate::dialog::settings(s, "account", scrim, sheet, |s| self.draw_appearance(s));
+    }
     pub(crate) fn draw_appearance(&self, s: &mut Surface) {
         let l = self.settings_layout();
         let r = l.dialog;
         let b = l.body;
         let a = &self.appearance;
-        s.fill(
-            Rect::new(0, 0, self.geometry.w, self.geometry.h),
-            Color::rgba(0, 0, 0, 164),
-        );
         let narrow = l.rail == 0;
         let nav = l.nav;
         let live = self.live.is_some();
@@ -910,7 +914,8 @@ impl ChatScene {
                 LINE,
             );
         }
-        s.with_clip(b, |s| {
+        let pane = s.play("account pane", a.page as u8, &VIEW_IN);
+        s.group_in(b, pane, |s| {
             self.paint_decor(s, &l);
             if a.page == Page::Appearance {
                 self.paint_sample(s, &l);
@@ -918,7 +923,8 @@ impl ChatScene {
         });
         self.paint_save_bar(s, &l);
         for item in &l.items {
-            s.with_clip(l.clip(item), |s| self.paint_item(s, &l, item));
+            let pose = if item.scrolling { pane } else { Pose::REST };
+            s.group_in(l.clip(item), pose, |s| self.paint_item(s, &l, item));
         }
         if l.max > 0 {
             let h = b.height as i32;

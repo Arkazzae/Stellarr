@@ -3,18 +3,12 @@
 //! that takes files. With a thread open, its field takes them, as the web's
 //! composer moves into the thread.
 use super::*;
+use crate::dialog::VIEW_IN;
 use stellarr_client::chat_ops::uploads::Source;
 use stellarr_ui::motion::{Keyframes, Pose, STANDARD};
 
 /// `--veil`, the same in both schemes.
 const VEIL: Color = Color::rgba(10, 10, 10, 191);
-/// `viewIn var(--dur-base) var(--ease-standard)`.
-const VIEW_IN: Keyframes<Pose> = Keyframes::new(
-    140,
-    STANDARD,
-    Pose::REST,
-    &[(0., Pose::faded(0.).moved(0., 6.)), (1., Pose::REST)],
-);
 /// `bob 1.4s var(--ease-standard) infinite`, on the tray.
 const BOB: Keyframes<Pose> = Keyframes::new(
     1400,

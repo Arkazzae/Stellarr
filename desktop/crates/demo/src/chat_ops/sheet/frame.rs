@@ -3,9 +3,11 @@
 //! 768 px the sheet fills the window and the panes become a strip of tabs.
 use super::*;
 use crate::controls::{self, Look, Place, State, Well};
+use crate::dialog::VIEW_IN;
 use panes::{Block, Control, Mark, Tone};
 use sorting::Sort;
 use stellarr_ui::icons::{avatar, avatar_index, draw as icon};
+use stellarr_ui::motion::Pose;
 use stellarr_ui::text::{
     Face, centred, centred_in, draw_weighted, in_input, line_count, weighted_width,
 };
@@ -1247,20 +1249,28 @@ impl ChatScene {
         }
     }
 
-    pub(crate) fn draw_server_sheet(&self, s: &mut Surface) {
+    /// The open sheet over the window. The settings come in as the web's.
+    pub(crate) fn paint_server_sheet(&self, s: &mut Surface) {
+        let scope = &self.sheet.scope;
+        let scrim = self.appearance.tones.scrim_strong;
         if !self.sheet.open {
             return;
         }
+        if scope.dialog() {
+            s.fill(Rect::new(0, 0, s.width(), s.height()), scrim);
+            return self.draw_server_sheet(s);
+        }
+        let id = std::mem::discriminant(scope);
+        let sheet = || self.sheet_frame().dialog;
+        crate::dialog::settings(s, id, scrim, sheet, |s| self.draw_server_sheet(s));
+    }
+    fn draw_server_sheet(&self, s: &mut Surface) {
         let f = self.sheet_frame();
         let c = &self.appearance.colors;
         let side_bg = mix(c[13], c[0], 45);
         let hover_at = |r: Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
         let tint = |base: Color, p| mix(base, c[4], p);
         let d = f.dialog;
-        s.fill(
-            Rect::new(0, 0, self.geometry.w, self.geometry.h),
-            Color::rgba(0, 0, 0, 164),
-        );
         let radius = if f.full { 0 } else { 18 };
         s.rounded(d, radius, ROOM);
         let sheet = &self.sheet;
@@ -1424,7 +1434,13 @@ impl ChatScene {
                 ..State::default()
             }
         };
-        s.with_clip(f.main, |s| {
+        let pose = if sheet.scope.dialog() {
+            Pose::REST
+        } else {
+            let pane = (std::mem::discriminant(&sheet.scope), sheet.pane as u8);
+            s.play("sheet pane", pane, &VIEW_IN)
+        };
+        s.group_in(f.main, pose, |s| {
             for p in &f.paint {
                 match p {
                     Paint::Card(r) => {

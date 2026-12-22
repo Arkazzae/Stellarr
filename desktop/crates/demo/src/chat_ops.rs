@@ -1552,7 +1552,7 @@ impl ChatScene {
         let (r, top, count) = self.tools_rect();
         s.fill(
             Rect::new(0, 0, self.geometry.w, self.geometry.h),
-            Color::rgba(0, 0, 0, 150),
+            self.appearance.tones.scrim_strong,
         );
         s.rounded(r, 15, PANEL);
         s.border(r, 15, 1, LINE);

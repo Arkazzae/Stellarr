@@ -700,7 +700,7 @@ impl ChatScene {
             }
             self.paint_dm_menu(s);
             if self.appearance.open {
-                self.draw_appearance(s);
+                self.paint_account_settings(s);
                 self.paint_security_step(s);
                 self.draw_tools(s);
             }
@@ -758,12 +758,12 @@ impl ChatScene {
         self.paint_channel_timing(s);
         self.paint_account_panel(s);
         self.paint_activity_overlay(s);
-        self.draw_server_sheet(s);
+        self.paint_server_sheet(s);
         if !self.stage_shown() {
             self.paint_pop(s);
         }
         if self.appearance.open {
-            self.draw_appearance(s);
+            self.paint_account_settings(s);
             self.paint_security_step(s);
         }
         self.draw_tools(s);
